@@ -9,15 +9,15 @@ import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, sel
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=48998ff98ced';
-import { appear, farewell, listMotion } from './motion.js?v=2f0ab1142e3d';
-import { longTexts } from './fold.js?v=874a6fcbe3cd';
+import { appear, farewell, listMotion } from './motion.js?v=3a2580461b6a';
+import { longTexts } from './fold.js?v=042e24fff7b6';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=8fc3613aa117';
-import { threadViews } from './thread.js?v=9e4d878e7d6d';
+import { chatCalls, conversationStore } from './conversations.js?v=cd3878f4aae6';
+import { threadViews } from './thread.js?v=75c924a9c788';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=f123453b79f8';
+import { DELETE_FAILED, navigation } from './menu.js?v=ccebded80e0f';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=2279a2694695';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=6e205ef43a1e';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=043afb3748e5';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -2466,6 +2466,7 @@ function boot() {
       sheetEnterTimer = window.setTimeout(stopSheetEnter, 300);
       return;
     }
+    const grown = sheetGrowth();
     swapSheet(layer, nodes);
     if (sheetEntering && !reduced()) {
       const elapsed = nowMs - sheetEnteredAt;
@@ -2476,6 +2477,37 @@ function boot() {
         }
       } else stopSheetEnter();
     }
+    grown();
+  };
+  /** The slide of a sheet that changed its height. */
+  let sheetSlides = [];
+  const sheetWaits = (sheet) => sheet.querySelector('.rg')?.getAttribute('aria-busy') === 'true';
+  /** Notes how high the open sheet stands; called after it was built anew, what this returns slides it by the difference. */
+  const sheetGrowth = () => {
+    const old = layer.querySelector('.sheet');
+    if (old === null || typeof old.animate !== 'function') return () => {};
+    const from = old.offsetHeight;
+    const off = Number(/^matrix\(([^)]*)\)$/.exec(globalThis.getComputedStyle(old).transform ?? '')?.[1].split(',')[5] ?? 0);
+    const waited = sheetWaits(old);
+    return () => {
+      const sheet = layer.querySelector('.sheet');
+      const by = sheet.offsetHeight - from;
+      if (waited && !sheetWaits(sheet)) appear([...sheet.querySelectorAll('.rg, .sh-line')], reduced() ? undefined : 160);
+      if (reduced() || (by === 0 && sheetSlides.length === 0)) return;
+      const y = by + off;
+      const timing = { duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' };
+      sheet.classList.remove('entering');
+      // One that gets lower keeps the ground under it filled on its way down.
+      const ground = y < 0 ? { boxShadow: `0 ${-y}px 0 var(--bg)` } : {};
+      const slides = [sheet.animate([{ transform: `translateY(${y}px)`, ...ground }, { transform: 'none', ...ground }], timing)];
+      // The button stays where it is while the list grows out from behind it.
+      const foot = sheet.querySelector('.sh-f');
+      if (y > 0 && off === 0 && foot !== null) slides.push(foot.animate([{ transform: `translateY(${-y}px)` }, { transform: 'none' }], timing));
+      sheetSlides = slides;
+      slides[0].onfinish = () => {
+        if (sheetSlides === slides) sheetSlides = [];
+      };
+    };
   };
   const closeSheetDom = () => {
     if (!sheetOpen || sheetLeaving) return;
@@ -2488,6 +2520,8 @@ function boot() {
     sheetLeaving = true;
     holdSheet();
     stopSheetEnter();
+    for (const slide of sheetSlides) slide.cancel();
+    sheetSlides = [];
     for (const node of layer.querySelectorAll('.scrim, .sheet')) {
       node.classList.add('leaving');
       node.inert = true;
@@ -2876,10 +2910,12 @@ function boot() {
     }
     pins.clear();
     const closed = was === null ? null : closing();
+    const read = was === null ? null : motion.reading();
     list.sync(screen.msgs.nodes, listId);
     closed?.();
     if (spent !== null) toolbarOf(spent)?.classList.add('spent');
     threads.paint(state);
+    read?.();
     // What is open on a row that was drawn anew does not enter a second time.
     for (const node of msgs.querySelectorAll('.pick.still')) if (!node.classList.contains('on')) node.classList.remove('still');
     if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');

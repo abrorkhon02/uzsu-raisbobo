@@ -303,11 +303,12 @@ div.qblock{cursor:inherit}
 .latest.unread .udot{opacity:1;transform:scale(1);transition:opacity .16s ease-out,transform .16s ease-out}
 @media (hover:hover) and (pointer:fine){.latest:hover{background:var(--box)}}
 
-/* Loading: muted bubble placeholders hold the thread layout while the history is on its way */
-.skb{display:block;border-radius:24px;background:var(--surface);animation:skPulse 1.4s ease-in-out infinite alternate}
+/* Loading: muted bubble placeholders hold the thread layout while the history is on its way; a short wait shows none */
+.skb{display:block;border-radius:24px;background:var(--surface);animation:skIn .16s linear calc(.15s - var(--waited,0ms)) backwards,skPulse 1.4s ease-in-out calc(.31s - var(--waited,0ms)) infinite alternate}
 .skb.u{align-self:flex-end;width:58%;height:56px}
 .skb.a{align-self:flex-start;width:78%;height:132px}
 .skb.u.s{width:42%}
+@keyframes skIn{from{opacity:0}to{opacity:.5}}
 @keyframes skPulse{from{opacity:.5}to{opacity:1}}
 
 /* Thinking: avatar bob, accent halo ring, three dots wave in sequence; the status slot below the bubble is reserved */
@@ -514,7 +515,8 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .sh-line.err{color:var(--danger);margin-top:var(--s2)}
 .sh-msg{display:flex;align-items:center;justify-content:center;gap:6px;min-height:40px;margin:var(--s2) 0 0;color:var(--danger);font:400 14px/20px var(--sans)}
 .sh-msg svg{flex:none}
-.sh-f{flex:none}
+/* Over the list that grows out from behind it */
+.sh-f{flex:none;background:var(--bg);box-shadow:0 calc(var(--s4) + var(--safe)) 0 var(--bg)}
 .sh-line svg{flex:none}
 .rg{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:var(--s1);padding:4px;margin:-4px;flex:0 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain}
 .gr{display:flex;align-items:center;gap:var(--s3);min-width:0;min-height:60px;padding:10px 12px;border-radius:16px;cursor:pointer;transition:transform .12s ease-out}
@@ -651,7 +653,8 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
   .thinking .avw,.thinking .av,.td i{animation:none}
   .td i{opacity:.6;transform:none}
   .ai.think .tw{transition:opacity .12s linear;transform:none}
-  .skb,.skl,.gr.sk .tile.g,.gr.sk .radio{animation:none}
+  .skl,.gr.sk .tile.g,.gr.sk .radio{animation:none}
+  .skb{opacity:.5;animation:skIn .12s linear calc(.15s - var(--waited,0ms)) backwards}
   .scrim.entering,.scrim.leaving,.sheet.entering,.sheet.leaving{animation:none}
   .sheet.entering,.sheet.leaving{transform:none}
   .scrim.entering,.scrim.leaving{opacity:1}

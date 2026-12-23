@@ -892,6 +892,132 @@ describe('the drawer in motion', () => {
   });
 });
 
+describe('what is read and what changes its name', () => {
+  const fades = (moves: Move[], cls: string) => moves.filter((move) => move.node.classList.contains(cls) && move.frames[0]!.opacity !== undefined).map((move) => [move.frames[0]!.opacity, move.frames.at(-1)!.opacity, move.options.duration]);
+  const bones = (opacity: string) => vi.stubGlobal('getComputedStyle', () => ({ opacity, transform: 'none', maxHeight: '144px' }));
+
+  it('fades the messages in as the placeholders of a long wait fade out', async () => {
+    const moves = animations();
+    const history = held();
+    const page = await open(world(), { serve: { ...world().serve, [HISTORY]: () => history.reply } });
+    bones('0.5');
+    await history.finish(ok({ rows: [row(1, 'user', 'Who approves leave?')], mark: 'm' }));
+
+    expect(messages(page)).toEqual(['Who approves leave?']);
+    expect(fades(moves, 'msgs')).toEqual([[0, 1, 160]]);
+    expect(fades(moves, 'skb')).toEqual([[0.5, 0, 160], [0.5, 0, 160], [0.5, 0, 160]]);
+  });
+
+  it('shows nothing of the placeholders when the messages come before they were seen', async () => {
+    const moves = animations();
+    const history = held();
+    const page = await open(world(), { serve: { ...world().serve, [HISTORY]: () => history.reply } });
+    bones('0');
+    await history.finish(ok({ rows: [row(1, 'user', 'Who approves leave?')], mark: 'm' }));
+
+    expect(page.byId('stage').querySelectorAll('.skb')).toEqual([]);
+    expect(fades(moves, 'msgs')).toEqual([[0, 1, 160]]);
+  });
+
+  it('fades the name of the chosen chat in over the one before it', async () => {
+    const page = await open(world([chatOf('c1', 'Budget', '2026-03-10T10:00:00.000Z')]));
+    await openMenu(page);
+    const moves = animations();
+    bones('1');
+    await page.click(inRow(page, 'Budget'));
+
+    const names = moves.filter(({ node }) => node.classList.contains('who')).map(({ node, frames, options }) => [node.textContent.trim(), frames.at(-1)!.opacity, options.duration]);
+    expect(names).toEqual([['Rais', 0, 140], ['Budget', 1, 140]]);
+  });
+
+  it('leaves the header without a name after a reload until the server gives it', async () => {
+    const server = world([chatOf('c1', 'Budget', '2026-03-10T10:00:00.000Z')], { c1: [row(5, 'user', 'How much is left?')] });
+    const history = held();
+    const page = await open(server, { storage: new Map([['rais.open', '{"conversation":"c1"}']]), serve: { ...server.serve, [HISTORY]: () => history.reply, [LIST]: () => DOWN } });
+    expect(header(page)).toBe('');
+
+    await history.finish(server.history({ conversation: 'c1' }));
+    expect(header(page)).toBe('Budget');
+  });
+
+  it('brings a restored row in from above, and the heading of its section with it', async () => {
+    const page = await open(world([threadOf('t1', 'Friday', '2026-03-10T10:00:00.000Z')]));
+    await openMenu(page);
+    await rowAction(page, 'Friday', 'delete');
+    const moves = animations();
+    await page.click(page.find('.undo', page.byId('toastw')));
+
+    const list = moves.filter(({ node }) => ['trow', 'dg'].some((name) => node.classList.contains(name)));
+    expect(list.map(({ node, frames, options }) => [node.tagName.toLowerCase(), frames[0], options.duration])).toEqual([
+      ['h2', { opacity: 0 }, 120],
+      ['li', { opacity: 0, transform: 'translateY(-6px)' }, 200],
+    ]);
+  });
+
+  it('lets the heading of a section fade when its last row was deleted', async () => {
+    const page = await open(world([threadOf('t1', 'Friday', '2026-03-10T10:00:00.000Z')]));
+    await openMenu(page);
+    const moves = animations();
+    bones('1');
+    await page.click(inRow(page, 'Friday', 'rowmenu'));
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+    await moves.find(({ node }) => node.classList.contains('trow'))!.finish();
+
+    const heads = moves.filter(({ node }) => node.classList.contains('dg')).map(({ node, frames, options }) => [node.textContent, frames, options.duration]);
+    expect(heads).toEqual([['Threads', [{ opacity: '1', transform: 'none' }, { opacity: 0, transform: 'none' }], 120]]);
+  });
+
+  it('lets the line of a thread come and go by a fade, and the count in it change by one', async () => {
+    const thread = { ...threadOf('t1', 'Friday', '2026-03-10T10:00:00.000Z'), messageId: 2, messages: 2 };
+    const server = world([thread]);
+    const page = await open(server);
+    const moves = animations();
+    bones('1');
+    server.conversations = [{ ...thread, messages: 4 } as Told];
+    await openMenu(page);
+    expect(fades(moves, 'tw2')).toEqual([[0, 1, 140]]);
+    await page.click(inRow(page, 'Friday', 'rowmenu'));
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+    await moves.find(({ node }) => node.classList.contains('trow'))!.finish();
+    await page.click(page.find('.undo', page.byId('toastw')));
+
+    expect(fades(moves, 'tline')).toEqual([['1', 0, 120], [0, 1, 120]]);
+  });
+
+  it('lets the words of the last offer of Undo fade out under those of the next', async () => {
+    const page = await open(world([chatOf('c1', 'Budget', '2026-03-10T10:00:00.000Z'), threadOf('t1', 'Friday', '2026-03-10T10:00:00.000Z')]));
+    await openMenu(page);
+    await rowAction(page, 'Budget', 'delete');
+    const moves = animations();
+    bones('1');
+    await page.click(inRow(page, 'Friday', 'rowmenu'));
+    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
+    await moves.find(({ node }) => node.classList.contains('trow'))!.finish();
+
+    const words = moves.filter(({ node }) => node.textContent.endsWith(' deleted') && node.tagName.toLowerCase() === 'span');
+    expect(words.map(({ node, frames }) => [node.textContent, frames.at(-1)!.opacity])).toEqual([['Chat deleted', 0], ['Thread deleted', 1]]);
+  });
+
+  it('slides the post sheet up by what the chats read add to its height, its button staying in place', async () => {
+    const targets = held();
+    const page = await open(world(), { serve: { ...world().serve, '/api/chat/targets': () => targets.reply } });
+    await page.click(page.find('[data-action="more"]', page.byId('msgs')));
+    await page.click(page.find('[data-action="post-open"]', page.byId('msgs')));
+    const moves = animations();
+    bones('1');
+    const waiting = page.byId('layer').querySelector('.sheet')!;
+    const height = vi.spyOn(FakeElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: FakeElement) {
+      return this === waiting ? 316 : 552;
+    });
+    onTestFinished(() => height.mockRestore());
+    await targets.finish(ok([{ chatId: 7, title: 'Team' }]));
+
+    const slid = moves.filter(({ node }) => ['sheet', 'sh-f'].some((name) => node.classList.contains(name)));
+    expect(slid.map(({ node, frames, options }) => [node.className, frames[0]!.transform, options.duration])).toEqual([['sheet', 'translateY(236px)', 200], ['sh-f', 'translateY(-236px)', 200]]);
+    expect(fades(moves, 'rg')).toEqual([[0, 1, 160]]);
+  });
+});
+
 describe('swiping the menu away', () => {
   const finger = async (page: Page, type: string, x: number, at: number, y = 400, on: FakeElement = inRow(page, 'Budget')) => {
     fire(on, type, { pointerType: 'touch', clientX: x, clientY: y, timeStamp: at });

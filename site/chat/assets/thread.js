@@ -3,9 +3,10 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=8fc3613aa117';
+import { cutTitle } from './conversations.js?v=cd3878f4aae6';
 import { byAge } from './sync.js?v=2279a2694695';
 import { cards, sourceRow } from './markdown.js?v=8bae4ea4b20c';
+import { appear, farewell } from './motion.js?v=3a2580461b6a';
 import { answerText } from './quote.js?v=7e59770dc57b';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
@@ -14,6 +15,8 @@ const OUT_MS = 240;
 /** How far the view underneath gives way, as a share of the width, and how much it darkens. */
 const UNDER = 0.24;
 const SHADED = 'brightness(.6)';
+const COUNT_MS = 140;
+const LINE_MS = 120;
 const RETRY_MS = 4000;
 const MAX_RETRY_MS = 60000;
 
@@ -41,6 +44,8 @@ const skeleton = () => [
 export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, build, reduced, current, show, redraw, heldBubble, height, answer, stateOf, say }) {
   /** The thread whose loading was told, so that drawing its skeleton again says nothing. */
   let toldLoading = null;
+  /** When that was. Its skeleton is made anew with every draw and goes on from there. */
+  let waitsSince = 0;
   const isThread = (entry) => entry.kind === 'thread';
 
   const startedFrom = (item, row) => (item.messageId !== undefined && item.messageId === row.id) || (item.pageId !== undefined && item.pageId === row.pageId);
@@ -328,8 +333,12 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
 
   // The line under an answer that has a thread. Inside a thread there is none: a thread under it opens from the menu.
 
+  /** The chat whose lines are on screen: only there is one seen to come and go. */
+  let linedFor = null;
   const lines = (state) => {
     const entry = current();
+    const seen = linedFor === entry;
+    linedFor = state.phase === 'ready' ? entry : null;
     entry.lines = new Set();
     // A line that says the same stays the node it was, so the focus on it stays too.
     const old = new Map([...msgs.querySelectorAll('.tline')].map((node) => [node.dataset.id, node]));
@@ -349,16 +358,20 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
             { class: thread.unread ? 'tline new' : 'tline', type: 'button', 'data-action': 'thread-open', 'data-id': String(row.id), 'aria-label': label },
             ...(thread.unread ? [el('span', { class: 'nd', 'aria-hidden': 'true' })] : []),
             icon('thread', 18),
-            el('span', null, `Thread · ${words}`),
+            el('span', { class: 'tw2' }, `Thread · ${words}`),
             icon('chevron', 16, '2.25'),
           ),
         ]);
-        if (line === undefined) line = drawn;
+        if (line === undefined) {
+          line = drawn;
+          if (seen) appear([line], LINE_MS);
+        }
         else {
           // The button stays; new words in it must not take the keyboard off it.
           line.className = drawn.className;
           line.setAttribute('aria-label', label);
           line.replaceChildren(...drawn.childNodes);
+          appear([line.querySelector('.tw2')], reduced() ? undefined : COUNT_MS);
         }
       }
       const nodes = [...msgs.children];
@@ -367,7 +380,11 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       if (nodes[at] !== line) msgs.insertBefore(line, nodes[at] ?? null);
       entry.lines.add(row.id);
     }
-    for (const node of old.values()) node.remove();
+    for (const node of old.values()) {
+      const go = seen ? farewell(node, { reduced, host: stage, to: 'none', ms: LINE_MS }) : null;
+      node.remove();
+      go?.();
+    }
   };
 
   /** Fades the header's title in once the answer's heading has scrolled away, and lines the header off the list. */
@@ -397,14 +414,20 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     const held = state.phase !== 'ready' && entry.followUp !== undefined ? heldBubble(entry) : [];
     if (node !== null) toldLoading = null;
     else {
-      if (toldLoading !== entry) say(LOADING_THREAD);
+      const now = globalThis.performance?.now?.() ?? Date.now();
+      if (toldLoading !== entry) {
+        say(LOADING_THREAD);
+        waitsSince = now;
+      }
       toldLoading = entry;
       // What was asked here on this visit stands under the skeleton, and at the end of the list once the answer is there.
       const asked = state.phase === 'ready' && state.rows.some((row) => row.local === true || row.localId !== undefined);
       if (asked) entry.place = 'end';
       msgs.classList.remove('center', 'empty');
       msgs.classList.add('msgs', 'load', 'inthread');
-      msgs.replaceChildren(...build(skeleton()), ...(asked ? msgs.children : held));
+      const bones = build(skeleton());
+      for (const node of bones) node.style.setProperty('--waited', `${Math.round(now - waitsSince)}ms`);
+      msgs.replaceChildren(...bones, ...(asked ? msgs.children : held));
       return;
     }
     // While the thread's messages are read, or the server is too busy for them, the answer stands alone.

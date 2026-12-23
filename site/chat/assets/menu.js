@@ -2,11 +2,13 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=4c3843422647';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=8fc3613aa117';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=cd3878f4aae6';
 import { mount } from './markdown.js?v=8bae4ea4b20c';
-import { appear, CURVE as OUT, farewell, wayOut } from './motion.js?v=2f0ab1142e3d';
+import { appear, CURVE as OUT, farewell, wayOut } from './motion.js?v=3a2580461b6a';
 
 const SEARCH_ABOVE = 8;
+const NAME_MS = 140;
+const HEAD_MS = 120;
 const HOLD_MS = 450;
 const HOLD_SLACK_PX = 8;
 const SWIPE_SLOP_PX = 8;
@@ -58,7 +60,11 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   /** Where the focus stood before the toast took it. */
   let cameFrom = null;
   let printedTitle = '';
+  /** The conversation whose name the header shows. */
+  let titled = null;
   let printedList = '';
+  /** The search the list was last drawn for. */
+  let listedFor = '';
   let hadRows = false;
   /** Conversations seen with nothing new in them, so that a reply is told once, when it comes. */
   const wasRead = new WeakSet();
@@ -110,12 +116,40 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
 
   const renameField = (entry) => make('input', { class: 'rin', maxlength: 60, 'aria-label': entry.kind === 'thread' ? 'Thread name' : 'Chat name', 'data-key': entry.key, value: titleFor(entry), enterkeyhint: 'done' });
 
+  /** A chat opened by its id alone, after a reload, has no name until the server gives it. */
+  const nameless = (entry) => entry.id !== null && entry.title === '' && entry.chat?.state.phase === 'loading';
+  /** What shows the name of the conversation on screen; null while it is being changed, or while a thread keeps it back. */
+  const nameNode = () => {
+    if (!who.hidden) return who;
+    const shown = chattl.querySelector('.rin') === null ? chattl.firstElementChild : null;
+    if (shown === null || !shown.classList.contains('way')) return shown;
+    return chattl.parentElement.classList.contains('titled') ? shown.querySelector('.ttl') : null;
+  };
+  /**
+   * Notes the name in the header before it is drawn anew; called after that, what this returns lets another name fade in
+   * as the one before it fades out. Into a thread and back the whole header moves instead.
+   */
+  const titleSwap = (entry) => {
+    const old = nameNode();
+    const unnamed = who.hidden && chattl.firstElementChild === null;
+    const apart = titled === null || (titled.kind === 'thread') !== (entry.kind === 'thread');
+    titled = entry;
+    if (apart || (old === null && !unnamed)) return () => {};
+    const words = old?.textContent.trim();
+    const go = old === null ? null : farewell(old, { reduced, host: chattl.parentElement, to: 'none', ms: NAME_MS });
+    return () => {
+      const name = nameNode();
+      if (name === null || name.textContent.trim() === words) return;
+      go?.();
+      appear([name], reduced() ? undefined : NAME_MS);
+    };
+  };
   const drawTitle = () => {
     const entry = current();
     const thread = entry.kind === 'thread';
     const gone = entry.removed || entry.chat?.state.phase === 'removed';
     // A thread is named by the server, or until then by the question of the answer it follows.
-    const title = entry.main ? '' : thread ? (gone ? '' : entry.title || entry.heading || '') : entry.id === null && !isUsed(entry) ? 'New chat' : titleFor(entry);
+    const title = entry.main ? '' : thread ? (gone ? '' : entry.title || entry.heading || '') : nameless(entry) ? '' : entry.id === null && !isUsed(entry) ? 'New chat' : titleFor(entry);
     const editing = renaming !== null && renaming.where === 'title' && renaming.entry === entry;
     const unread = store.unread(entry);
     const from = thread ? home(entry) : null;
@@ -124,6 +158,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const print = JSON.stringify([entry.key, entry.main, entry.id, title, editing, unread, pop?.entry === entry && pop.where === 'title', thread, backTo, held]);
     if (print === printedTitle) return;
     printedTitle = print;
+    const swapped = titleSwap(entry);
 
     menubtn.setAttribute('aria-label', unread ? 'Open history, new reply' : 'Open history');
     menubtn.querySelector('.nd')?.remove();
@@ -137,7 +172,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     thdots.hidden = editing || !thread || held;
     thdots.setAttribute('data-key', entry.key);
     thdots.setAttribute('aria-expanded', pop?.entry === entry && pop.where === 'title' ? 'true' : 'false');
-    if (entry.main) chattl.replaceChildren();
+    if (entry.main || (title === '' && !thread)) chattl.replaceChildren();
     else if (editing) {
       // A field that is being typed in is left alone.
       if (chattl.querySelector('.rin') === null) chattl.replaceChildren(renameField(entry));
@@ -160,6 +195,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       chattl.replaceChildren(button);
       if (heldHere) focus(button);
     }
+    swapped();
   };
 
   const row = (entry, here, thread) => {
@@ -185,8 +221,9 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     );
   };
 
-  /** Where the rows of the list stand, to slide them to their new places. */
-  const rowTops = (list) => new Map([...list.querySelectorAll('.trow')].map((node) => [node.dataset.row, node.getBoundingClientRect().top]));
+  /** What stands in the list by name: its rows, and the headings of its sections. */
+  const lineOf = (node) => node.dataset.row ?? node.textContent;
+  const listLines = (list) => [...list.querySelectorAll('.trow, .dg')].filter((node) => !node.classList.contains('leaving'));
 
   /** The main chat's row: the mark of the chat on screen, the dot of a new reply and when it was last written to. */
   const drawMain = (node, here) => {
@@ -222,7 +259,12 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const held = document.activeElement;
     const heldAs = held instanceof globalThis.HTMLElement && list.contains(held) ? { nav: held.dataset.nav, key: held.dataset.key, field: held.classList.contains('rin') } : null;
     const typed = list.querySelector('.rin')?.value;
-    const tops = hadRows ? rowTops(list) : new Map();
+    // What a search takes in and out just changes; anything else is seen to come and go.
+    const seen = hadRows && listedFor === query;
+    listedFor = query;
+    const lines = hadRows ? listLines(list) : [];
+    const tops = new Map(lines.map((node) => [lineOf(node), node.getBoundingClientRect().top]));
+    const goodbyes = seen ? lines.filter((node) => node.matches('.dg')).map((node) => [node.textContent, farewell(node, { reduced, host: list, to: 'none', ms: HEAD_MS })]) : [];
     const at = list.scrollTop;
     const sections = [
       ['Chats', chats, false],
@@ -236,11 +278,17 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (field !== null && typed !== undefined) field.value = typed;
     if (heldAs?.field) focus(field);
     else if (heldAs !== null) focus(find(list, heldAs.nav, heldAs.key) ?? find(drawer, 'main'));
-    for (const node of list.querySelectorAll('.trow')) {
-      const before = tops.get(node.dataset.row);
+    const now = listLines(list);
+    for (const node of now) {
+      const before = tops.get(lineOf(node));
       const by = before === undefined ? 0 : before - node.getBoundingClientRect().top;
       if (by !== 0) animate(node, [{ transform: `translateY(${by}px)` }, { transform: 'none' }], 200);
+      else if (before === undefined && seen) {
+        if (node.matches('.dg')) appear([node], HEAD_MS);
+        else animate(node, [{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], 200);
+      }
     }
+    for (const [name, go] of goodbyes) if (!now.some((node) => lineOf(node) === name)) go();
   };
 
   const drawSearch = () => {

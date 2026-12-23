@@ -17,6 +17,8 @@ const LEAVING = '.acts, .think, .rxs';
 const AROUND = '.fi, .retry, .why';
 const POP_MS = 160;
 const PART_MS = 140;
+/** A list that was read comes in as its placeholders go. */
+const READ_MS = 160;
 
 /** Takes from a node that is only seen going what a tap, a reader or a lookup could find it by. */
 const retire = (node) => {
@@ -32,21 +34,23 @@ const retire = (node) => {
  * Notes how `node`, something open over the page, stands before a change that may close it. What this returns is called
  * once it is closed: a copy of it fades where it was, in `host`, the positioned element its place is counted from. The
  * copy is out of reach at once, so the next one may open over it. `to` is the transform it leaves by. `foot` counts its
- * place from the foot of a host that stands on it and grows low as this goes.
+ * place from the foot of a host that stands on it and grows low as this goes. `ms` is how long it takes.
  */
-export function farewell(node, { reduced, host = node.parentElement, to = 'translateY(4px) scale(.95)', foot = false }) {
+export function farewell(node, { reduced, host = node.parentElement, to = 'translateY(4px) scale(.95)', foot = false, ms = GONE_MS }) {
   if (typeof node.animate !== 'function') return () => {};
   const { opacity, transform } = globalThis.getComputedStyle(node);
-  const place = { left: `${node.offsetLeft}px`, width: `${node.offsetWidth}px`, ...(foot ? { top: 'auto', bottom: `${host.offsetHeight - node.offsetTop - node.offsetHeight}px` } : { top: `${node.offsetTop}px`, bottom: 'auto' }) };
+  const place = { left: `${node.offsetLeft}px`, width: `${node.offsetWidth}px`, ...(foot ? { top: 'auto', bottom: `${host.offsetHeight - node.offsetTop - node.offsetHeight}px` } : { top: `${node.offsetTop - (node.parentElement?.scrollTop ?? 0)}px`, bottom: 'auto' }) };
+  // Taken now: the words in it may be exchanged before it goes.
+  const ghost = node.cloneNode(true);
   return () => {
-    const ghost = node.cloneNode(true);
     retire(ghost);
     ghost.classList.add('leaving');
-    Object.assign(ghost.style, { ...place, position: 'absolute', right: 'auto', boxSizing: 'border-box', margin: '0', animation: 'none', visibility: 'visible', pointerEvents: 'none' });
+    for (const named of [ghost, ...ghost.querySelectorAll('[id]')]) named.removeAttribute('id');
+    Object.assign(ghost.style, { ...place, position: 'absolute', right: 'auto', gridArea: 'auto', boxSizing: 'border-box', margin: '0', animation: 'none', visibility: 'visible', pointerEvents: 'none' });
     host.appendChild(ghost);
     const calm = reduced();
     const frames = [{ opacity, ...(calm ? {} : { transform }) }, { opacity: 0, ...(calm ? {} : { transform: to }) }];
-    ghost.animate(frames, { duration: calm ? CALM_MS : GONE_MS, easing: 'linear', fill: 'forwards' }).onfinish = () => ghost.remove();
+    ghost.animate(frames, { duration: calm ? CALM_MS : ms, easing: 'linear', fill: 'forwards' }).onfinish = () => ghost.remove();
   };
 }
 
@@ -116,12 +120,12 @@ export function listMotion({ msgs, stage, field, reduced }) {
   };
 
   /** Lets a node that has left the list fade where it was, moving on with its neighbours. */
-  const leave = ({ node, top, left, y }, shift, ms = GONE_MS) => {
+  const leave = ({ node, top, left, y, opacity = 1 }, shift, ms = GONE_MS) => {
     retire(node);
     Object.assign(node.style, { position: 'absolute', margin: '0', left: `${left}px`, top: `${msgs.offsetTop + top + y}px`, pointerEvents: 'none' });
     stage.appendChild(node);
     if (!reduced()) node.animate([{ transform: 'none' }, { transform: `translateY(${shift}px)` }], { duration: GLIDE_MS, easing: CURVE });
-    node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: reduced() ? CALM_MS : ms, easing: 'linear', fill: 'forwards' }).onfinish = () => node.remove();
+    node.animate([{ opacity }, { opacity: 0 }], { duration: reduced() ? CALM_MS : ms, easing: 'linear', fill: 'forwards' }).onfinish = () => node.remove();
   };
 
   /** What stands around a question comes in as its sending fails, and goes as it is tried again. */
@@ -241,6 +245,26 @@ export function listMotion({ msgs, stage, field, reduced }) {
       const change = open;
       open = null;
       if (change.moves) play(change);
+    },
+    /**
+     * Notes the placeholders of a list that is being read. What this returns is called after the next draw: when they
+     * have given way, what was read fades in as they fade out.
+     */
+    reading() {
+      const bones = [...msgs.querySelectorAll('.skb')].map((node) => ({ node, top: place(node), left: node.offsetLeft, width: node.offsetWidth, y: 0, opacity: Number(globalThis.getComputedStyle(node).opacity) }));
+      if (bones.length === 0 || typeof msgs.animate !== 'function') return () => {};
+      const held = new Set(msgs.children);
+      return () => {
+        if (msgs.querySelector('.skb') !== null) return;
+        const read = [...msgs.children].filter((node) => !held.has(node));
+        appear(read.length === msgs.children.length ? [msgs] : read, reduced() ? CALM_MS : READ_MS);
+        // Those of a short wait were never seen.
+        for (const bone of bones) {
+          if (!(bone.opacity > 0)) continue;
+          Object.assign(bone.node.style, { width: `${bone.width}px`, animation: 'none' });
+          leave(bone, 0, READ_MS);
+        }
+      };
     },
     /** The height of the list's content. A row on its way from below the end stretches what the browser reports, so it is read with every row in its place. */
     height() {
