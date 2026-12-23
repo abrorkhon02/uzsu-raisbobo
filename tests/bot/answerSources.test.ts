@@ -643,7 +643,7 @@ describe('an answer drawn from a chat summary', () => {
 describe('web results', () => {
   const urls = [YR, 'https://a.example/1', 'https://b.example/2', 'https://c.example/3'];
 
-  it('are listed, at most 3, under an answer whose text has no link', async () => {
+  it('are all listed in the app when the marker names four, under an answer whose text has no link', async () => {
     const { h, port } = await start();
     h.model.script(searched(...urls), text(`Cloudy, 4 degrees.\n---sources: ${urls.join(', ')}---`));
     await ask(port, signed(h, TG.member.id), 'weather in Berlin?');
@@ -652,6 +652,7 @@ describe('web results', () => {
       { title: 'yr.no: Result 1', url: YR },
       { title: 'a.example: Result 2', url: 'https://a.example/1' },
       { title: 'b.example: Result 3', url: 'https://b.example/2' },
+      { title: 'c.example: Result 4', url: 'https://c.example/3' },
     ]);
   });
 
@@ -744,11 +745,14 @@ describe('web results, per place they are shown', () => {
     expect((await openedPage(h, port, TG.amina.id, row.pageId!)).sources).toEqual([{ title: label, url: YR }]);
   });
 
-  it('are listed when the marker names one by its host alone', async () => {
+  it('are listed when the marker names one by its host alone, after the one the text cites', async () => {
     const { h, port } = await start();
     h.model.script(searched('https://a.example/1', YR), citing('Cloudy.\n---sources: yr.no---', 'https://a.example/1'));
 
-    expect(live((await ask(port, signed(h, TG.amina.id), 'weather?')).body).sources).toEqual([{ title: 'yr.no: Result 2', url: YR }]);
+    expect(live((await ask(port, signed(h, TG.amina.id), 'weather?')).body).sources).toEqual([
+      { title: 'a.example: Cited', url: 'https://a.example/1' },
+      { title: 'yr.no: Result 2', url: YR },
+    ]);
   });
 
   it('are not guessed when the marker names a host with two of them', async () => {

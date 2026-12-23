@@ -138,7 +138,7 @@ describe('member knowledge: published pages only', () => {
     h.model.script(tool('search_knowledge', { query: 'hall' }), text('One page.'));
     await h.send(privateText(TG.member, 'what about the hall?'));
     expect(lastResults(h)).toEqual([
-      { content: { results: [{ id: 'page-open', workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open', excerpt: PAGES[0]!.text }], saved_facts: [] }, isError: false },
+      { content: { results: [{ cite: 's1', id: 'page-open', workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open', excerpt: PAGES[0]!.text }], saved_facts: [] }, isError: false },
     ]);
 
     h.model.script(tool('search_knowledge', { query: 'hall' }), text('Two pages.'));
@@ -164,7 +164,7 @@ describe('member knowledge: published pages only', () => {
     const [closed, missing, open] = lastResults(h);
     expect(closed).toEqual({ content: { error: 'no knowledge page with that id among those this person may read; call search_knowledge to find pages' }, isError: true });
     expect(closed).toEqual(missing);
-    expect(open).toEqual({ content: { workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open', text: PAGES[0]!.text, truncated: false }, isError: false });
+    expect(open).toEqual({ content: { cite: 's1', workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open', text: PAGES[0]!.text, truncated: false }, isError: false });
 
     h.model.script(
       tools({ name: 'get_knowledge_page', input: { id: 'page-closed' } }, { name: 'get_knowledge_page', input: { id: 'page-open' } }),
@@ -172,8 +172,8 @@ describe('member knowledge: published pages only', () => {
     );
     await h.send(privateText(TG.amina, 'the budget page'));
     expect(lastResults(h)).toEqual([
-      { content: { workspace: 'DE', title: 'Hall budget', url: 'https://www.notion.so/page-closed', text: PAGES[1]!.text, truncated: false }, isError: false },
-      { content: { workspace: 'DE', title: 'Hall booking', url: 'https://www.notion.so/page-open', text: PAGES[0]!.text, truncated: false }, isError: false },
+      { content: { cite: 's1', workspace: 'DE', title: 'Hall budget', url: 'https://www.notion.so/page-closed', text: PAGES[1]!.text, truncated: false }, isError: false },
+      { content: { cite: 's2', workspace: 'DE', title: 'Hall booking', url: 'https://www.notion.so/page-open', text: PAGES[0]!.text, truncated: false }, isError: false },
     ]);
   });
 
@@ -219,10 +219,10 @@ describe('member knowledge: published pages only', () => {
     built.load([{ ...PAGES[0]!, publicUrl: 'https://uzsu.notion.site/page-open-moved' }, PAGES[1]!]);
     const { search, reads } = await memberReads(h);
     expect(search).toEqual([
-      { content: { results: [{ id: 'page-open', workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open-moved', excerpt: PAGES[0]!.text }], saved_facts: [] }, isError: false },
+      { content: { results: [{ cite: 's1', id: 'page-open', workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open-moved', excerpt: PAGES[0]!.text }], saved_facts: [] }, isError: false },
     ]);
     expect(reads).toEqual([
-      { content: { workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open-moved', text: PAGES[0]!.text, truncated: false }, isError: false },
+      { content: { cite: 's1', workspace: 'DE', title: 'Hall booking', url: 'https://uzsu.notion.site/page-open-moved', text: PAGES[0]!.text, truncated: false }, isError: false },
       NOT_FOUND,
     ]);
   });

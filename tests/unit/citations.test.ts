@@ -110,6 +110,8 @@ describe('the place of a mark in the text that is shown', () => {
   it('is kept for the marks around one that is dropped', () => {
     // Shown as "Go to [x.example](https://x.example/a) now. Then pay."
     expect(placed('Go to https://x.example/a now. Then pay.', 5, 15, 29, 39)).toEqual([5, 42, 52]);
+    // The place at the start of the second line is dropped, and the same words stand before it and behind it.
+    expect(placed('Go.\nGo.\nGo.', 4, 6)).toEqual([6]);
   });
 
   it('is kept behind links that touch, which the rule parts with a space', () => {
@@ -128,15 +130,15 @@ describe('the place of a mark in the text that is shown', () => {
   ])('costs less than 8 runs of the link rule for 40 marks in 20,000 characters: %s', (_, unit) => {
     const text = unit.repeat(20_000 / unit.length + 1).slice(0, 20_000);
     const marks = Array.from({ length: 40 }, (_, i) => (i + 1) * 500);
-    const fastest = (run: () => unknown): number =>
-      Math.min(
-        ...Array.from({ length: 8 }, () => {
-          const from = performance.now();
-          run();
-          return performance.now() - from;
-        }),
-      );
-    expect(fastest(() => placed(text, ...marks)) / fastest(() => filterMarkdownLinks(text, policy))).toBeLessThan(8);
+    // CPU time, and the two in turns: on a busy machine the clock on the wall charges the longer run for every wait.
+    const spent = (run: () => unknown): number => {
+      const from = process.cpuUsage();
+      run();
+      const { user, system } = process.cpuUsage(from);
+      return user + system;
+    };
+    const turns = Array.from({ length: 8 }, () => ({ marked: spent(() => placed(text, ...marks)), once: spent(() => filterMarkdownLinks(text, policy)) }));
+    expect(Math.min(...turns.map(({ marked }) => marked)) / Math.min(...turns.map(({ once }) => once))).toBeLessThan(8);
   });
 
   it('moves over the details marker', () => {
