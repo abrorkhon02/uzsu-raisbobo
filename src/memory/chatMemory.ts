@@ -911,6 +911,8 @@ export class ChatMemory {
     try {
       const purged = await store.purgeConversations({ deletedUpTo: new Date(now.getTime() - UNDO_MS), now });
       if (purged.conversations > 0) logger.info({ event: 'conversations_swept', ...purged }, 'deleted conversations removed');
+      const changes = await store.notes.sweep(now);
+      if (changes > 0) logger.info({ event: 'note_changes_swept', changes }, 'ended note changes cleared');
       return purged;
     } catch (error) {
       logError(logger, error, 'conversation_sweep_failed');

@@ -599,6 +599,8 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   set_reminder: 'Prepare a reminder',
   list_reminders: 'List reminders',
   cancel_reminder: 'Cancel a reminder',
+  remember: 'Update memory',
+  forget_notes: 'Update memory',
   create_meeting: 'Prepare a meeting',
   list_meetings: 'List meetings',
   update_meeting: 'Prepare a change to a meeting',
