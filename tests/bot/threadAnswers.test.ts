@@ -142,6 +142,19 @@ describe('a quote from a long answer', () => {
     expect((await rows(s, THREAD))[2]!.reply).toEqual({ messageId: ROW + 1 });
   });
 
+  it('in a thread is held against the stored part alone once its reader is out of a chat the page was drawn from', async () => {
+    const s = await start();
+    await thread(s.h, { sourceChatIds: [MEMBERS] });
+    s.h.tg.setStatus(MEMBERS, AMINA, 'left');
+    s.h.model.script(text('Since May.'), text('Since June.'));
+
+    answered(await ask(s, 'since when?', { conversation: THREAD, reply: { messageId: ROW + 1, quote: 'keeps the spare lamp' } }));
+    answered(await ask(s, 'and he?', { clientId: 'client-0009', conversation: THREAD, reply: { messageId: ROW + 1, quote: 'keeper answer' } }));
+
+    expect(prompt(s)).not.toContain('keeps the spare lamp');
+    expect((await rows(s, THREAD)).flatMap((row) => row.reply ?? [])).toEqual([{ messageId: ROW + 1 }, { messageId: ROW + 1, quote: 'keeper answer' }]);
+  });
+
   it('in a separate chat goes along as it was sent', async () => {
     const s = await start();
     await chat(s.h, TRIP, AMINA, 'Harbour trip');

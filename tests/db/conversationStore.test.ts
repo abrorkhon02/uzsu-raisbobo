@@ -556,3 +556,106 @@ describe('the quotes of a page in the threads that started from it', () => {
     expect(await quotes()).toEqual([{ message_id: -3, ...CLEARED }, { message_id: -4, ...CLEARED }, { message_id: -5, ...KEPT }, { message_id: -6, ...CLEARED }]);
   });
 });
+
+describe('the quotes of an answer inside a thread, which has a page', () => {
+  const LATER = new Date(NOW.getTime() + 60_000);
+  const quote = (messageId: number) =>
+    store.recordChatMessage({ chatId: AMINA, conversationId: THREAD, threadId: null, messageId, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: NOW, text: 'sure?', reply: { messageId: -2, quote: 'At noon.' }, quoteRank: 'exec' });
+  const quotes = () => prisma.$queryRaw`SELECT "message_id", "quoted_message_id", "quote_text", "quote_rank" FROM "chat_messages" WHERE "message_id" < -2 ORDER BY "message_id" DESC`;
+  const purge = () => store.purgeAnswerPages(LATER, new Date(0), LATER);
+  const CLEARED = { quoted_message_id: -2, quote_text: null, quote_rank: null };
+  const KEPT = { quoted_message_id: -2, quote_text: 'At noon.', quote_rank: 'exec' };
+
+  /** The answer -2 of the thread, whose row says less than its page, quoted by the question -3. */
+  beforeEach(async () => {
+    await put(null, 9, 'From where?');
+    await store.createConversation(thread({ originMessageId: 9 }));
+    await put(THREAD, -1, 'when?');
+    await page(THREAD);
+    await answer(THREAD, -2, -1, 'Soon.', PAGE);
+    await quote(-3);
+    expect(await quotes()).toEqual([{ message_id: -3, ...KEPT }]);
+  });
+
+  it('keep the page for the next purge while one of them is held, which the purge does not wait for', async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "chat_messages" WHERE "message_id" = -3 FOR UPDATE`;
+      const purged = purge();
+      expect(await Promise.race([purged, waiting(1).then(() => 'waits')])).toEqual({ pages: 0, tombstones: 0 });
+    });
+    expect(await quotes()).toEqual([{ message_id: -3, ...KEPT }]);
+
+    expect(await purge()).toEqual({ pages: 1, tombstones: 0 });
+    expect(await quotes()).toEqual([{ message_id: -3, ...CLEARED }]);
+  });
+
+  it('take no new one while the page is held by its delete, which the question does not wait for', async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "answer_pages" WHERE "id" = ${PAGE} FOR UPDATE`;
+      const asked = quote(-4);
+      expect(await Promise.race([asked, waiting(1).then(() => 'waits')])).toBe(true);
+    });
+
+    expect(await quotes()).toEqual([{ message_id: -3, ...KEPT }, { message_id: -4, ...CLEARED }]);
+  });
+});
+
+describe('the start of the history', () => {
+  const at = (messageId: number, date = NOW) => ({ date, messageId });
+
+  it('is one place for the main chat and one for each conversation, and the last one set holds', async () => {
+    await store.createConversation(conversation, { chatId: AMINA, conversationId: TRIP, threadId: null, messageId: 1, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: NOW, text: 'when?' });
+    expect(await store.historyStart(AMINA, null)).toBeNull();
+    await store.setHistoryStart(AMINA, null, at(5), NOW);
+    await store.setHistoryStart(AMINA, TRIP, at(-7), NOW);
+    await store.setHistoryStart(AMINA, null, at(6), NOW);
+    await store.setHistoryStart(AMINA, TRIP, at(-6), NOW);
+
+    expect(await store.historyStart(AMINA, null)).toEqual({ date: NOW, messageId: 6 });
+    expect(await store.historyStart(AMINA, TRIP)).toEqual({ date: NOW, messageId: -6 });
+    expect(await prisma.$queryRaw`SELECT count(*)::int AS "rows" FROM "conversation_memory"`).toEqual([{ rows: 2 }]);
+  });
+
+  it('goes with its conversation, and that of the main chat stays', async () => {
+    await store.createConversation(conversation, { chatId: AMINA, conversationId: TRIP, threadId: null, messageId: 1, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: NOW, text: 'when?' });
+    await store.setHistoryStart(AMINA, null, at(5), NOW);
+    await store.setHistoryStart(AMINA, TRIP, at(1), NOW);
+    expect((await store.purgeConversations({ deletedUpTo: NOW, idleUpTo: NOW, now: NOW })).conversations).toBe(1);
+
+    expect(await store.historyStart(AMINA, TRIP)).toBeNull();
+    expect(await store.historyStart(AMINA, null)).toEqual({ date: NOW, messageId: 5 });
+  });
+
+  it('is set by two first turns at once, for the main chat and for a conversation', async () => {
+    for (const id of [null, TRIP]) await Promise.all(Array.from({ length: 8 }, () => store.setHistoryStart(AMINA, id, at(5), NOW)));
+
+    expect(await prisma.$queryRaw`SELECT "conversation_id"::text AS "id", "from_message_id" AS "message" FROM "conversation_memory" ORDER BY 1`).toEqual([
+      { id: TRIP, message: 5 },
+      { id: null, message: 5 },
+    ]);
+  });
+
+  it('of the main chat goes with the purge once it is older than what is kept', async () => {
+    await put(null, 5, 'still kept');
+    await store.setHistoryStart(AMINA, null, at(5, new Date(NOW.getTime() - 1)), NOW);
+    await store.purgeChatMessages(NOW);
+    expect(await store.historyStart(AMINA, null)).toBeNull();
+  });
+
+  it('of the main chat stays through the purge at the first moment that is kept', async () => {
+    await put(null, 5, 'still kept');
+    await store.setHistoryStart(AMINA, null, at(5), NOW);
+    await store.purgeChatMessages(NOW);
+    expect(await store.historyStart(AMINA, null)).toEqual({ date: NOW, messageId: 5 });
+  });
+
+  it('of the main chat goes with the purge when no message of that chat is left, whatever a conversation still holds', async () => {
+    await put(TRIP, 6, 'in the conversation');
+    await store.setHistoryStart(AMINA, null, at(5), NOW);
+    await store.setHistoryStart(AMINA, TRIP, at(6), NOW);
+    await store.purgeChatMessages(NOW);
+
+    expect(await store.historyStart(AMINA, null)).toBeNull();
+    expect(await store.historyStart(AMINA, TRIP)).toEqual({ date: NOW, messageId: 6 });
+  });
+});

@@ -520,6 +520,10 @@ describe('chatContext', () => {
     expect(await cards()).toEqual(['pending']);
     await store.claimPending(id, at(3));
     expect(await cards()).toEqual(['running']);
+    const ended = async () => (await context()).filter((row) => row.card).map((row) => row.cardEndedAt);
+    expect(await ended()).toEqual([undefined]);
+    await store.finishPending(id, 'done', at(4));
+    expect(await ended()).toEqual([at(4)]);
     await prisma.pendingAction.deleteMany();
     expect(await cards()).toEqual([undefined]);
   });

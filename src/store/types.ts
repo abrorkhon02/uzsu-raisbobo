@@ -315,6 +315,8 @@ export interface ChatContextRow {
   card: boolean;
   /** What became of that card's action; absent once the action's row is purged, a day after it ended. */
   cardState?: PendingState;
+  /** When that action reached its final state; absent while it is open and once its row is purged. */
+  cardEndedAt?: Date;
   /** The answer page one of the bot's rows links to; absent when it links to none. */
   pageId?: string;
   /** The access rank of one of the bot's answers; null on a row written before ranks, absent on a person's row. */
@@ -1200,6 +1202,10 @@ export interface Store extends ReminderStore {
    * the exec tier.
    */
   chatContext(query: ChatContextQuery): Promise<ChatContextRow[]>;
+  /** Where the word for word history of a private conversation starts; null before its first turn. A place in the order, which may hold no message any more. */
+  historyStart(chatId: number, conversationId: ConversationId): Promise<ChatRowCursor | null>;
+  /** Sets that place. It goes with its conversation, and in the main chat with `purgeChatMessages`, once it is older than what is kept or no message of the chat is left. */
+  setHistoryStart(chatId: number, conversationId: ConversationId, start: ChatRowCursor, at: Date): Promise<void>;
   /**
    * An opaque mark of the rows of one conversation of the chat outside topics dated at or after `since`: it changes when a row is added, removed
    * or edited, or its reaction changes.

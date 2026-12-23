@@ -74,6 +74,8 @@ export interface ChatFile {
   voice?: true;
   /** The id the page gave a chosen file, under which it goes up. */
   fileId?: string;
+  /** The bubble of the question not sent that this file of the tray belongs to: it goes with the retry of that one alone. */
+  waitsFor?: string;
   /** The object URL of a chosen picture, while the chat holds it. */
   url?: string;
   error?: string;
@@ -115,8 +117,11 @@ export interface ChatState {
   pending: { clientId: string; text: string; pageId?: string; reply?: ChatReplyRef; localId: string; uploading?: boolean; voice?: ChatVoice } | null;
   /** The files of the composer: going up, waiting for their question, or refused. */
   tray: ChatFile[];
-  /** With `withTray` its files are in the tray, and a retry takes them along. */
-  failed: { clientId: string; text: string; localId: string; withTray?: boolean; pageId?: string; reply?: ChatReplyRef } | null;
+  /**
+   * The questions that were not sent; the rows give their order. A `lost` one may be stored all the same; while it is
+   * `seeking`, the conversation it may have started is looked for and no other question goes out.
+   */
+  failed: { clientId: string; text: string; localId: string; pageId?: string; reply?: ChatReplyRef; lost?: true; seeking?: true; crowded?: true }[];
   limit: boolean;
   draft: { text: string } | null;
   /** The answer page the composer's kept follow-up belongs to. */
@@ -158,8 +163,10 @@ export interface ChatApi {
   history(before?: { at: string; id: number | string }): Promise<ChatReply>;
   /** Every row from the given place on; counts as failed once it takes too long. */
   news(from: { at: string; id: number | string }): Promise<ChatReply>;
-  /** The mark of the chat's newest state, and whether Rais is answering. */
-  changes(): Promise<ChatReply>;
+  /** The mark of the chat's newest state, and whether Rais is answering. `seeking` says that it is still open whether a lost first send started this conversation. */
+  changes(): Promise<ChatReply & { seeking?: boolean }>;
+  /** Whether the server is not known to hold this conversation yet. */
+  unborn?(): boolean;
   send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef, fileIds?: string[]): Promise<ChatReply>;
   voice(blob: Blob, clientId: string, type: string): Promise<ChatReply>;
   sendVoice(clientId: string, pageId?: string, reply?: ChatReplyRef): Promise<ChatReply>;
@@ -189,7 +196,9 @@ export interface ChatController {
   sendVoice(recording: ChatRecording): Promise<void>;
   voiceNote(line: string): void;
   clearVoiceNote(): void;
-  retry(): Promise<void>;
+  retry(localId: string): Promise<void>;
+  /** The place a quote stands for while its words are not known. */
+  placeOf(reply: ChatReplyRef | undefined): { start: number; end: number } | undefined;
   freeRoom(): void;
   addFiles(chosen: Blob[], options?: { pasted?: boolean }): void;
   removeFile(key: string): void;

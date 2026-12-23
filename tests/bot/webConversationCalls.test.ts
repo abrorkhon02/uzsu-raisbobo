@@ -538,7 +538,7 @@ describe('a removed message', () => {
       const s = await start();
       await seedQuoted(s.h, conversation);
       for (let index = 0; index < RECENT_MESSAGES; index += 1) {
-        await s.h.rawStore.recordChatMessage({ chatId: AMINA, conversationId: conversation, threadId: null, messageId: 910_000 + index, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: ago(s.h, 20 * MINUTE), text: `filler ${index}` });
+        await s.h.rawStore.recordChatMessage({ chatId: AMINA, conversationId: conversation, threadId: null, messageId: 910_000 + index, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: ago(s.h, 20 * MINUTE), text: `filler ${index} ${'a'.repeat(480)}` });
       }
       expect(OLDER_MESSAGES).toBeGreaterThanOrEqual(5);
       await call(s, 'remove', { ...at(conversation), message: 900_021 });

@@ -26,13 +26,16 @@ function entryOf(fields) {
   return { key: `c${serial}`, id: null, main: false, kind: 'chat', title: '', at: '', unread: false, removed: false, chat: null, draft: '', scroll: null, restored: null, asked: null, waiting: null, answered: 0, ...fields };
 }
 
+/** Whether a call came to nothing for a reason that passes: no connection, or a server too busy or broken. */
+const passes = (status) => status === 0 || status === 429 || status >= 500;
+
 const isConversation = (value) => value !== null && typeof value === 'object' && typeof value.id === 'string' && value.id !== '' && (value.kind === 'chat' || value.kind === 'thread') && typeof value.title === 'string';
 
 /** Whether the first send of this entry still waits here for its answer or a retry. */
 function sending({ start, chat, removed, restoring }) {
   if (start === undefined || removed || restoring === true) return false;
-  const { pending, failed } = chat?.state ?? {};
-  return pending?.clientId === start.clientId || failed?.clientId === start.clientId;
+  const { pending, failed = [] } = chat?.state ?? {};
+  return pending?.clientId === start.clientId || failed.some((item) => item.clientId === start.clientId);
 }
 
 /**
@@ -158,12 +161,16 @@ export function chatCalls(initData, told = () => {}) {
     const nothing = (body) => Promise.resolve({ status: 200, body });
     /** The conversations already looked through, each as it stood then. */
     const looked = new Set();
-    /** A first send whose reply was lost may have started the conversation: the listed one that holds it is this one. */
+    /**
+     * A first send whose reply was lost may have started the conversation: the listed one that holds it is this one.
+     * Resolves to true when a call that failed in passing left that open, for the next check to look again.
+     */
     const adopt = async () => {
-      const failed = entry.chat?.state.failed;
-      if (!unborn() || failed?.lost !== true) return;
+      const lost = new Set((entry.chat?.state.failed ?? []).filter((item) => item.lost === true).map((item) => item.clientId));
+      if (!unborn() || lost.size === 0) return;
       const { status, body } = await within(CHECK_LIMIT_MS, '/api/chat/conversations', {});
-      if (status !== 200 || !Array.isArray(body?.conversations)) return;
+      if (status !== 200 || !Array.isArray(body?.conversations)) return passes(status);
+      let open = false;
       // The rows ahead of a place still to come are the newest ones, and a read of those marks nothing as seen.
       const before = { at: new Date(Date.now() + DAY_MS).toISOString(), id: Number.MAX_SAFE_INTEGER };
       for (const item of body.conversations.filter((item) => isConversation(item) && item.kind === entry.kind).slice(0, LOOKED_THROUGH)) {
@@ -171,21 +178,28 @@ export function chatCalls(initData, told = () => {}) {
         if (looked.has(stood)) continue;
         const read = await within(CHECK_LIMIT_MS, '/api/chat/history', { conversation: item.id, before });
         if (!unborn()) return;
-        if (read.status !== 200 || !Array.isArray(read.body?.rows)) continue;
+        if (read.status !== 200 || !Array.isArray(read.body?.rows)) {
+          open ||= passes(read.status);
+          continue;
+        }
         looked.add(stood);
-        if (!read.body.rows.some((row) => row.clientId === failed.clientId)) continue;
+        if (!read.body.rows.some((row) => lost.has(row.clientId))) continue;
         learn(entry, item);
-        return told(entry);
+        told(entry);
+        return false;
       }
+      return open;
     };
     const empty = () => nothing({ rows: [], mark: 'new', answering: false, ...seed() });
     return {
+      /** Whether the server is not known to hold this conversation, so that any other send than its first would start one more. */
+      unborn,
       history: (before) => (unborn() ? empty() : hears(call('/api/chat/history', { ...own(), ...(before === undefined ? {} : { before }) }), { unstored: empty })),
       news: (from) => (unborn() ? empty() : hears(within(CHECK_LIMIT_MS, '/api/chat/history', { ...own(), from }), { unstored: empty })),
       changes: async () => {
-        await adopt();
+        const seeking = await adopt();
         const unstored = () => nothing({ mark: 'new' });
-        return unborn() ? unstored() : hears(within(CHECK_LIMIT_MS, '/api/chat/changes', own()), { unstored });
+        return unborn() ? { ...(await unstored()), seeking } : hears(within(CHECK_LIMIT_MS, '/api/chat/changes', own()), { unstored });
       },
       send: (text, clientId, pageId, reply, files) => sends(clientId, pageId, { text, ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) }),
       sendVoice: (clientId, pageId, reply) => sends(clientId, pageId, { voice: true, ...(reply === undefined ? {} : { reply }) }),

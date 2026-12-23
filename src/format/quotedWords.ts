@@ -19,6 +19,7 @@ const SPACES = /[^\S\r\n\u2028\u2029]+/g;
 
 const isBlank = (line: string | undefined): boolean => line === undefined || line.trim() === '';
 const isItem = (line: string): boolean => ITEM_MARKER.test(line) && !RULE.test(line);
+const withoutMarker = (line: string): string => (isItem(line) ? line.replace(ITEM_MARKER, '') : line);
 const startsTable = (line: string, next: string | undefined): boolean => line.includes('|') && next !== undefined && next.includes('|') && TABLE_RULE.test(next);
 
 /** The text of a line without its inline markup. */
@@ -46,14 +47,17 @@ function bare(text: string): string {
 function shownWords(markdown: string): string {
   const lines = markdown.split(/\r\n?|\n/);
   const out: string[] = [];
-  let within: 'code' | 'table' | 'text' | undefined;
+  let within: 'code' | 'table' | 'list' | 'text' | undefined;
   for (const [at, line] of lines.entries()) {
     const next = lines[at + 1];
     if (within === 'code') {
       if (FENCE_CLOSE.test(line)) within = undefined;
       else out.push(line);
     } else if (isBlank(line)) within = undefined;
-    else if (within === 'table' && line.includes('|')) {
+    else if (within === 'list' && (isItem(line) || (/^\s/.test(line) && !FENCE_OPEN.test(line)))) {
+      // An indented line goes on with the item above it, whatever it looks like; any other line ends the list.
+      out.push(shown(withoutMarker(line)));
+    } else if (within === 'table' && line.includes('|')) {
       if (!startsTable(lines[at - 1] ?? '', line)) out.push(shown(cellsOf(line)));
     } else if (FENCE_OPEN.test(line)) within = 'code';
     else if (RULE.test(line)) within = undefined;
@@ -63,11 +67,14 @@ function shownWords(markdown: string): string {
     } else if (startsTable(line, next)) {
       within = 'table';
       out.push(shown(cellsOf(line)));
+    } else if (isItem(line)) {
+      within = 'list';
+      out.push(shown(withoutMarker(line)));
     } else {
       const alone = within !== 'text' && (isBlank(next) || startsBlock(next ?? '', lines[at + 2]));
       const title = alone ? BOLD_TITLE.exec(line)?.[1] : undefined;
       within = 'text';
-      out.push(shown(title ?? (isItem(line) ? line.replace(ITEM_MARKER, '') : line)));
+      out.push(shown(title ?? line));
     }
   }
   return out.join('\n');

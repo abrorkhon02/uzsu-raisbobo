@@ -278,7 +278,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   /**
    * What a reply may carry, judged by the stored row it names in the conversation the call names: the quote is the
    * client's word. A summary shown without a row, or whose page is gone, leaves nothing to tell it by, so a quote is then
-   * dropped unless the row itself holds it. A thread shows its answers whole, so there the page must hold the quote.
+   * dropped unless the row itself holds it. A thread shows its answers whole, so there the page must hold the quote, or the
+   * row when the page does not open for this person now.
    * `summary` is the summary page the row shows.
    */
   const repliedTo = async (userId: number, conversationId: ConversationId, reply: ChatReplyRef, origin: FollowUpContext | undefined, inThread: boolean): Promise<Named> => {
@@ -288,7 +289,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (row === null) return { reply: withoutQuote(reply) };
     if (row.answerPageId === undefined) return { reply };
     const page = await answer.store.getAnswerPage(row.answerPageId);
-    const held = page?.markdown ?? row.text;
+    const shown = inThread && page !== null ? (await threadRowParts(answer, userId, [{ messageId: reply.messageId, bot: true, pageId: page.id, text: row.text }], now)).whole.get(reply.messageId) : undefined;
+    const held = shown ?? row.text;
     const kept = (page !== null && !inThread) || (reply.quote !== undefined && holdsQuote(held, reply.quote)) ? reply : withoutQuote(reply);
     return page?.kind === 'summary' ? { reply: kept, summary: page } : { reply: kept };
   };

@@ -12,7 +12,7 @@ import { FORWARD_QUESTION } from '../../src/bot/messages';
 import { STATUS_REPLY_BLOCK } from '../../src/statusRoundRules';
 import { PING_TURN_REFUSAL } from '../../src/tools/runner';
 import type { Transcriber } from '../../src/model/transcribe';
-import { contextOf } from '../helpers/context';
+import { contextOf, turnContent } from '../helpers/context';
 import { text, tool } from '../helpers/fakeModel';
 import { TEST_LINKS } from '../helpers/doorSpec';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -65,7 +65,7 @@ function dated(h: Harness, update: Update): Update {
 const fromBek = { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } } as const;
 
 function blocksOf(h: Harness, index = 0): string[] {
-  const content: string | Anthropic.ContentBlockParam[] = h.model.requests[index]!.messages[0]!.content;
+  const content: string | Anthropic.ContentBlockParam[] = turnContent(h.model.requests[index]!);
   if (typeof content === 'string') return [content];
   return content.filter((b): b is Anthropic.TextBlockParam => b.type === 'text').map((b) => b.text);
 }
@@ -281,7 +281,7 @@ describe('a burst of messages', () => {
     await h.deliver(dated(h, photoMessage(TG.amina, groupChat(GROUP_ID), [{ id: 'p1', size: JPEG.length, width: 800 }])));
     await quiet(h);
     expect(h.model.requests).toHaveLength(1);
-    const content = h.model.requests[0]!.messages[0]!.content as Anthropic.ContentBlockParam[];
+    const content = turnContent(h.model.requests[0]!);
     expect(content.filter((b) => b.type === 'image')).toHaveLength(1);
     expect(questionOf(h)).toBe('is this the ladder?');
   });
