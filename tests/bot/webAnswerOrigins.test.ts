@@ -4,7 +4,7 @@ import type { ChatReplyRef, StoredSource } from '../../src/store/types';
 import type { Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID } from '../helpers/harness';
-import { AMINA, answered, ask, BUSY, call, chat, DAY, exchange, failLookups, MAIN_ROW, MEMBERS, outcome, page, PAGE_ID, REFUSED, register, REMOVED, start, started, TRIP, TRIP_ROW } from '../helpers/webConversations';
+import { AMINA, answered, ask, BUSY, call, chat, DAY, exchange, failLookups, heard, MAIN_ROW, MEMBERS, outcome, page, PAGE_ID, REFUSED, register, REMOVED, speak, start, started, TRIP, TRIP_ROW, uploaded } from '../helpers/webConversations';
 
 // Answers without a page, drawn from a chat their reader may leave, over the HTTP routes of the web chat: what is left of
 // them in the history, in a thread, in a post and in a quote.
@@ -314,6 +314,68 @@ describe('a quote of an answer', () => {
       expect(s.h.model.requests).toHaveLength(2);
     });
 
+    describe('and whose turn posted a card, left a step off it and cannot go on', () => {
+      const FAILED = '⚠️ The rest did not work, and it is my fault.';
+      const LEFT_OFF = 'Not done: step 2 (create "Pay 40 for the lamps")';
+      const BATCH = tool('linear_batch', {
+        steps: [
+          { action: 'create', team: 'OPS', title: 'Order badges' },
+          { action: 'create', team: 'OPS', title: 'Pay 40 for the lamps', assignee: 'Zorro Nobody' },
+        ],
+      });
+
+      /** The line the turn ends with and its stored row; `stop` runs once the card is posted. */
+      async function endingOf(stop: (s: Started) => void): Promise<{ s: Started; line: string; stored: unknown }> {
+        const s = await setup();
+        await exchange(s.h, TRIP, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+        s.h.model.script(BATCH, () => {
+          stop(s);
+          return text('Two tasks for the 40.');
+        });
+        const { answer } = answered(await ask(s, 'make tasks of that', { conversation: TRIP, reply: REPLY }));
+        return { s, line: answer!.markdown, stored: await s.h.rawStore.getChatMessage(AMINA, TRIP, answer!.id) };
+      }
+
+      it.each<[string, (s: Started) => void]>([
+        ['the person left its chat', leave],
+        ['Telegram stops answering', ({ h }) => failLookups(h, MEMBERS)],
+      ])('names no step when %s, and binds the line to the chat', async (_why, stop) => {
+        const { line, stored } = await endingOf(stop);
+
+        expect(line).toBe(FAILED);
+        expect(stored).toMatchObject({ text: FAILED, answerSourceChatIds: [MEMBERS] });
+      });
+
+      it('names the step while the answer is open, and no longer once its reader left the chat', async () => {
+        const { s, line, stored } = await endingOf(({ h }) => h.failStore('getConversation'));
+        expect(line).toContain(LEFT_OFF);
+        expect(stored).toMatchObject({ answerSourceChatIds: [MEMBERS] });
+
+        leave(s);
+
+        expect((await history(s, TRIP)).rows.at(-1)).toMatchObject({ markdown: CLOSED, closed: true });
+      });
+    });
+
+    it('stores a question with a file once when Telegram stops answering and the send is repeated', async () => {
+      const s = await setup();
+      await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
+      const file = await uploaded(s, 'plan words');
+      s.h.model.script(() => {
+        failLookups(s.h, MEMBERS);
+        return text('Dropped.');
+      }, text('Yes, 40 is enough.'));
+      const send = () => ask(s, 'is that enough?', { reply: REPLY, files: [file] });
+      expect(outcome(await send())).toEqual(BUSY);
+      recover(s);
+      expect(answered(await send()).answer!.markdown).toBe('Yes, 40 is enough.');
+
+      const rows = (await history(s, null)).rows.map(({ markdown }) => markdown);
+
+      expect(rows.filter((markdown) => markdown.includes('is that enough?'))).toHaveLength(1);
+      expect(rows.at(-1)).toBe('Yes, 40 is enough.');
+    });
+
     describe('and gets a fixed line in place of an answer', () => {
       /** The stored row of the line that answers a question about the quoted answer. */
       async function lineOf(s: Started, body: object): Promise<{ markdown: string; stored: Record<string, unknown> }> {
@@ -462,5 +524,23 @@ describe('a question that quotes nothing', () => {
     expect(answered(await send()).answer!.markdown).toBe('In the cellar.');
 
     expect((await history(s, null)).rows.map(({ markdown }) => markdown)).toEqual(['where is the ladder?', 'In the cellar.']);
+  });
+
+  it('is stored once when it was spoken, put off and sent again', async () => {
+    const s = await setup(heard('where is the ladder?'));
+    await speak(s);
+    s.h.model.script(() => {
+      s.h.now.value = new Date(s.h.now.value.getTime() + 5 * 60_000);
+      failLookups(s.h, GROUP_ID);
+      return text('Dropped.');
+    }, text('In the cellar.'));
+    const send = () => call(s, 'send', { clientId: 'client-0001', voice: true });
+    expect(outcome(await send())).toEqual(BUSY);
+    recover(s);
+    expect(answered(await send()).answer!.markdown).toBe('In the cellar.');
+
+    const rows = (await history(s, null)).rows.map(({ markdown }) => markdown);
+
+    expect(rows).toEqual([expect.stringContaining('where is the ladder?'), 'In the cellar.']);
   });
 });

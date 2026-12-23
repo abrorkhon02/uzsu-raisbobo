@@ -70,7 +70,8 @@ export interface AnswerOrigins {
 /**
  * The one rule of an answer drawn from other chats, for its rows and its page alike: it is given to its reader only while
  * they are in the group it is bound to and may read every chat its files came from, on fresh lookups. An answer drawn from
- * neither is open without a lookup. A lookup that failed is `unknown`, never `open` and never proof that it closed.
+ * neither is open without a lookup. A lookup that failed is `unknown`, never `open` and never proof that it closed; one
+ * that throws is logged besides, once per decision.
  */
 export async function judgeOrigins(access: Access, userId: number, { kind, rank, sourceChatIds = [], originChatId }: AnswerOrigins, reads?: PageReads, lookups?: DecisionLookups): Promise<PageVerdict> {
   const log: LookupLog = { failed: false };
@@ -82,7 +83,8 @@ export async function judgeOrigins(access: Access, userId: number, { kind, rank,
   try {
     if ((await inOriginGroup(access, userId, originChatId, { log, ...(lookups === undefined ? {} : { lookups }) })) && (await readsSources())) return 'open';
     return log.failed ? 'unknown' : 'closed';
-  } catch {
+  } catch (error) {
+    access.authorizeFailed(error, sourceChatIds.length);
     return 'unknown';
   }
 }

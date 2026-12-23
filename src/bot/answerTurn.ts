@@ -196,7 +196,7 @@ export interface AnswerTurnAnswer {
 
 export type AnswerTurnResult =
   | { kind: 'refused' }
-  /** A lookup failed once the model was done, so nothing says whether the answer may be kept: it is dropped, and a question already stored stays for the retry, which takes it over. */
+  /** A lookup failed once the model was done, so nothing says whether the answer may be kept: it is dropped. A question already stored stays for the retry, which takes it over; one with files or a recording is withdrawn, since a retry stores it anew. */
   | { kind: 'busy' }
   | {
       kind: 'answered';
@@ -263,8 +263,9 @@ export const privateTurnKey = (userId: number, conversationId: ConversationId): 
  * is returned or stored; a long one is stored whole as a page and returned as its summary. A follow-up to an answer
  * page carries the page as context, and its answer keeps a rank at least the page's own. Files go to the model as in
  * the private chat, and the stored question keeps only their placeholders. A question that starts a conversation is
- * stored together with it, and a turn that is refused or fails takes both back; one that ends busy takes nothing back. A
- * question that repeats the newest one of its conversation, stored and never answered, takes that row over.
+ * stored together with it, and a turn that is refused or fails takes both back; one that ends busy does so only for a
+ * question with files or a recording. Any other question that repeats the newest one of its conversation, stored and never
+ * answered, takes that row over.
  */
 export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): Promise<AnswerTurnResult> {
   const tier = await deps.access.tier(input.userId, { fresh: true });
@@ -333,6 +334,9 @@ async function withdraw({ store }: Pick<AnswerTurnDeps, 'store'>, { userId, conv
   if (start !== undefined && conversationId !== null) await store.discardEmptyConversation(userId, conversationId);
 }
 
+/** Whether a repeated question can take over its stored row: two photos with one caption, or two recordings with the same words, are two questions. */
+const mayTakeOver = ({ files = [], voice }: AnswerTurnInput): boolean => files.length === 0 && voice !== true;
+
 /** The text a question is stored with: a placeholder for each file, then the person's own words. */
 function questionText({ files = [], text, voice }: AnswerTurnInput): string {
   return [...files.map(uploadMarker), ...(text === '' ? [] : [voice === true ? `${VOICE_MARKER} ${text}` : text])].join('\n');
@@ -358,8 +362,7 @@ export function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | und
  * on it. A question from Telegram is stored before its turn has the lock and may still wait for it, so it is never taken.
  */
 async function standingQuestion({ memory, store }: Pick<AnswerTurnDeps, 'memory' | 'store'>, input: AnswerTurnInput): Promise<{ id: number; at: Date } | undefined> {
-  // Two photos with one caption, or two recordings with the same words, are two questions.
-  if ((input.files ?? []).length > 0 || input.voice === true) return undefined;
+  if (!mayTakeOver(input)) return undefined;
   const reply = storedReplyOf(input);
   // A quote the row may not hold cannot be compared.
   if (reply?.quote !== input.reply?.quote) return undefined;
@@ -487,12 +490,24 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   if (!(await conversationStands(deps, input).catch(() => true))) return { kind: 'refused' };
   // Telegram is asked anew, which the memory goes by when it stores the answer. The caller reads the access again before it shows any of it.
   await deps.access.tier(userId, { fresh: true });
+  // The notes name steps in words that may come from the followed or the quoted answer, so they stay out once it is not open.
+  if (!(await drawnStillOpen(input))) facts.sourceLost = true;
   // The final answer of a turn that left something behind and cannot go on: a retry gets it again and runs nothing twice.
   const markdown = endTurn({ kind: 'fixed', text: '', ...afterChange('failed') }, facts)?.text ?? '';
   const at = clock();
   input.onRow?.(answerId);
-  await memory.recordAnswer({ chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId, messageId: answerId, text: markdown, tier: path.tier, rank });
+  await memory.recordAnswer({ chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId, messageId: answerId, text: markdown, tier: path.tier, rank, ...joinOrigins(input.followUp, input.quoted) });
   return { kind: 'answered', question, answer: { id: answerId, at, markdown, sources: [] }, rank };
+}
+
+/** Whether the answers this question follows and quotes are open to the asker now; a check that failed counts as not open. */
+async function drawnStillOpen({ followUp, quoted }: AnswerTurnInput): Promise<boolean> {
+  try {
+    const verdicts = await Promise.all([followUp?.verdictNow(), quoted?.verdictNow()]);
+    return verdicts.every((verdict) => verdict === undefined || verdict === 'open');
+  } catch {
+    return false;
+  }
 }
 
 /** What a turn holds once the model is done. */
@@ -522,7 +537,7 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   // Model calls to the answering provider are inside the boundary; nothing else has left the app.
   const followUp = input.followUp;
   // What a quoted answer was drawn from is in this one too, so it is kept only while that is open.
-  // Proven closed refuses; a lookup that failed proves nothing, so the turn ends as busy and takes nothing back.
+  // Proven closed refuses; a lookup that failed proves nothing, so the turn ends as busy.
   const quoted = input.quoted === undefined ? 'open' : await input.quoted.verdictNow();
   if (followUp !== undefined) {
     if (input.start === undefined && !(await conversationStands(deps, input))) return { kind: 'refused' };
@@ -532,12 +547,13 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
     if (!(await recordQuestion())) return { kind: 'refused' };
   } else {
     const allowed = quoted === 'open' ? await stillAllowed(deps, userId, path) : quoted;
-    if (allowed === 'closed' || !(await conversationStands(deps, input))) {
-      // A question whose turn left something behind stays, or the answer that says so would be hidden with it.
-      if (!takenOver && !leftBehind(facts)) await withdraw(deps, input, questionId);
-      return { kind: 'refused' };
+    const refused = allowed === 'closed' || !(await conversationStands(deps, input));
+    if (refused || allowed === 'unknown') {
+      // A question whose turn left something behind stays, or the answer that says so would be hidden with it. One put off
+      // stays for the retry to take over, unless the retry would store it a second time.
+      if (!takenOver && !leftBehind(facts) && (refused || !mayTakeOver(input))) await withdraw(deps, input, questionId);
+      return { kind: refused ? 'refused' : 'busy' };
     }
-    if (allowed === 'unknown') return { kind: 'busy' };
   }
 
   if (reply === null) return { kind: 'answered', question, answer: null, rank, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };
