@@ -13,4 +13,11 @@ describe('off-topic humour', () => {
     expect(MEMBER_PROMPT).toContain('a real joke with some cheek, warm teasing of the situation or yourself, never a dry disclaimer');
     expect(MEMBER_PROMPT).toContain('short, playful, proud lines praising UzSU Adlers');
   });
+
+  it('keeps jokes out of concrete questions about working with UzSU, for every tier', () => {
+    for (const prompt of [SYSTEM_PROMPT, MEMBER_PROMPT]) {
+      expect(prompt).toContain('gets a friendly, plain answer with no joke, no sarcasm and no teasing');
+      expect(prompt).not.toContain('Every answer carries a little humour');
+    }
+  });
 });

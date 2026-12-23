@@ -787,3 +787,10 @@ Decision: a search of the chat memory asked in a person's main chat or a separat
 Why: owner, 2026-12-23, use of other chats "yes". What was settled in a separate chat was not found from the main chat.
 Status: built, not released.
 Overrules: none.
+
+### D-109 2026-12-23 No jokes in answers about UzSU work
+
+Decision: a concrete question about working with or in UzSU gets a friendly, plain answer without a joke, for every rank, in private and in groups. The TL;DR of an opinion on UzSU work is serious too. Banter, small talk and questions that are not fully serious may be joked with. In doubt the answer is serious.
+Why: owner, 2026-12-23.
+Status: built, not released.
+Overrules: the rule that every answer carries a little humour, and D-007 for concrete work questions.
