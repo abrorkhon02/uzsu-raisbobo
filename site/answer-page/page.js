@@ -3,11 +3,11 @@
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
-import { cards, mount as mountTree } from './markdown.js?v=e53c3ecfbda0';
+import { cards, mount as mountTree } from './markdown.js?v=1dfb22f56072';
 import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
 import { pageHold } from './layers.js?v=042c171b2880';
-import { sourceLayers, sourceRow } from './sources.js?v=32790a678ec3';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=87e44908e5e2';
+import { sourceLayers, sourceRow } from './sources.js?v=b3f9ea4d86dd';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=9cb5bb343a9f';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
 

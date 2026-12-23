@@ -565,7 +565,8 @@ function filesOf(list) {
  */
 export const cards = (markdown, avatarSrc, cited = {}) => drawNumbered(markdown, cited, (text) => cardsOf(text, avatarSrc));
 
-function cardsOf(markdown, avatarSrc) {
+/** The tree of `cards` without numbers; with no `avatarSrc` the lead stands without the name over it, as in the chat. */
+export function cardsOf(markdown, avatarSrc) {
   const lead = [];
   const cards = [];
   let current = null;
@@ -581,6 +582,7 @@ function cardsOf(markdown, avatarSrc) {
     }
   }
   if (lead.length === 0) return cards;
+  if (avatarSrc === undefined) return [{ tag: 'section', attrs: { class: 'rais' }, children: lead }, ...cards];
   const who = {
     tag: 'div',
     attrs: { class: 'who' },

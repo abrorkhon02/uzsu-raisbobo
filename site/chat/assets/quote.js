@@ -2,10 +2,13 @@
 // the plain text of a full answer, in which a quote is a place (start and end) wherever its words may not be stored.
 
 import { el, icon } from './common.js?v=4c3843422647';
-import { cards } from './markdown.js?v=e53c3ecfbda0';
+import { cards } from './markdown.js?v=1dfb22f56072';
 import { MAX_QUOTE_CHARS } from './handoff.js?v=3566f8853dde';
 
 const EDGE = 8;
+/** What a phone draws around a selection: its handles hang this far below the words, its own menu stands this far above them. */
+const HANDLES = 28;
+const PHONE_MENU = 64;
 
 /** A quote cut to the limit, trimmed at both ends; the cut never splits an emoji or another character of two code units. */
 export function quoteOf(text) {
@@ -99,7 +102,7 @@ export function quoteAt(text, { start, end }) {
 const elementOf = (node) => (node instanceof Element ? node : node.parentElement);
 
 /**
- * The pop-up with Quote and Reply over selected words. `hostOf` gives the element the words are quoted from by the one
+ * The pop-up with Quote and Reply by selected words. `hostOf` gives the element the words are quoted from by the one
  * the selection starts in, `pick(host, range, words)` what is quoted there; null from either shows none. `clips(host)`
  * says that `pick` takes only what stands in the host. `opening` runs before it shows, `bounds` gives the top and bottom
  * it stays between. `parting(node)` is called before it goes and what that returns after; one that follows a
@@ -108,7 +111,10 @@ const elementOf = (node) => (node instanceof Element ? node : node.parentElement
 export function selectionPop({ build, hostOf, pick, clips = () => false, opening = () => {}, bounds, parting = () => () => {} }) {
   let pop = null;
 
-  /** Places it above the selected range, or below it, inside the bounds. */
+  /**
+   * Places it by the selected range, inside the bounds. With a mouse it stands above the words, or below them. By touch
+   * the phone puts its own menu (Copy, Translate) right above them, so it stands below the handles, or over that menu.
+   */
   const place = () => {
     if (pop === null || !pop.node.isConnected) return;
     const { node, range, host } = pop;
@@ -116,17 +122,20 @@ export function selectionPop({ build, hostOf, pick, clips = () => false, opening
     const height = node.offsetHeight;
     const rect = range.getBoundingClientRect();
     const { top: highest, bottom: lowest } = bounds();
+    const touch = globalThis.matchMedia?.('(pointer:coarse)').matches === true;
     const left = Math.max(EDGE, Math.min(rect.right - width, document.documentElement.clientWidth - width - EDGE));
-    let top = rect.top - height - EDGE;
-    if (top < highest + EDGE) {
-      const below = rect.bottom + EDGE;
-      top = below <= lowest - EDGE - height ? below : top;
-    }
+    const above = rect.top - height - (touch ? PHONE_MENU : EDGE);
+    const below = rect.bottom + (touch ? HANDLES : EDGE);
+    const fitsAbove = above >= highest + EDGE;
+    const fitsBelow = below <= lowest - EDGE - height;
+    let top = (touch ? fitsBelow || !fitsAbove : !fitsAbove && fitsBelow) ? below : above;
     top = Math.max(highest + EDGE, Math.min(top, lowest - EDGE - height));
     const base = host.getBoundingClientRect();
     node.style.right = 'auto';
     node.style.left = `${left - base.left}px`;
     node.style.top = `${top - base.top}px`;
+    // It grows out of the words it belongs to.
+    node.style.transformOrigin = top >= rect.bottom ? '80% 0' : '';
   };
 
   const clear = () => {

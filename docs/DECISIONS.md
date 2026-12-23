@@ -717,3 +717,10 @@ Decision: a thread always shows an answer in full. It starts no thread of its ow
 Why: owner, 2026-12-22, "threads do not create another inner threads, always show a full answer in a thread unless it leads to useful pages", and "quotes in replys in threads are created right? apparently the init thread answer doesnt have that".
 Status: released 2026-12-23 with #149.
 Overrules: nothing.
+
+### D-099 2026-12-23 Section cards in the chat
+
+Decision: in the Mini App an answer with two or more sections shows as cards in the main chat, in separate chats and among the follow-ups of a thread, as a thread shows it, one step smaller. The text before the first section stays a bubble. With one section or none the answer stays the bubble it was. A quote made in a card belongs to the whole answer, and the jump back marks the whole answer. Telegram messages, the answer page and the model's instructions are unchanged.
+Why: owner, 2026-12-23, "Can we have the formatting from threads in normal chat? It's really amazing and I would love to have similar one in normal chats, even if a bit narrower version".
+Status: built, not released.
+Overrules: nothing.

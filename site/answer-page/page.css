@@ -25,6 +25,7 @@
   --skel:color-mix(in srgb,var(--text) 9%,var(--bg));
 }
 
+html{-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%;background:var(--bg)}
 body{margin:0;background:var(--bg);color:var(--text);font:400 17px/27px var(--sans);-webkit-font-smoothing:antialiased}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
