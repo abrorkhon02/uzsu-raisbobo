@@ -2,9 +2,9 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=4c3843422647';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=a2dbe10913ac';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=b01de7185f75';
 import { mount } from './markdown.js?v=515c66728472';
-import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=ec08355477e0';
+import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=917b85c094b6';
 
 const SEARCH_ABOVE = 8;
 const NAME_MS = 140;
@@ -647,7 +647,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     window.clearTimeout(toastTimer);
     toast = null;
     draw();
-    focus(open ? find(drawer, 'main') : menubtn);
+    // Only for the keyboard: by finger or mouse the focus stays where it is.
+    if (keyboard) focus(open ? find(drawer, 'main') : menubtn);
     void mine.undo(keyboard);
   };
 
@@ -883,6 +884,9 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     true,
   );
 
+  toastslot.addEventListener('mousedown', (event) => {
+    if (event.target.closest?.('[data-nav="undo"]')) event.preventDefault();
+  });
   toastslot.addEventListener('focusin', (event) => {
     if (event.relatedTarget && !toastslot.contains(event.relatedTarget)) cameFrom = event.relatedTarget;
   });

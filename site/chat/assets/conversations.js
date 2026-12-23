@@ -5,7 +5,7 @@
 
 import { caller } from './common.js?v=4c3843422647';
 import { uploadRequest } from './files.js?v=54dca3ed000a';
-import { voiceRequest } from './voice.js?v=9c6a6fe68b32';
+import { voiceRequest } from './voice.js?v=9f13b95f9117';
 
 const UNLOAD_LIMIT_MS = 5000;
 const CHECK_LIMIT_MS = 20000;
@@ -74,7 +74,7 @@ export function cutTitle(text) {
 const firstAsked = (chat) => chat?.state.rows.find((row) => row.role === 'user');
 
 /** Whether anything was said in the conversation: only then does a chat the server has not named show in the menu. */
-export const isUsed = (entry) => entry.id !== null || entry.chat?.state.rows.length > 0;
+export const isUsed = (entry) => entry.id !== null || entry.chat?.state.rows.length > 0 || entry.chat?.state.waiting != null;
 
 /** The title an entry shows: the server's, else the first words of what was asked, else what was recorded. */
 export function titleFor(entry) {
@@ -224,10 +224,15 @@ export function chatCalls(initData, told = () => {}) {
   };
 }
 
-/** The entries of the page: the main chat and, newest first, the chats and threads the server or this visit knows. */
-export function conversationStore(calls) {
+/**
+ * The entries of the page: the main chat and, newest first, the chats and threads the server or this visit knows.
+ * `dropped` is told each entry that goes because the server no longer has its conversation.
+ */
+export function conversationStore(calls, dropped = () => {}) {
   const main = entryOf({ main: true });
   let entries = [];
+  /** The conversations a read of the list no longer had. */
+  const lost = new Set();
   const byId = (id) => entries.find((entry) => entry.id === id);
 
   /** The threads under a conversation, and theirs. */
@@ -253,6 +258,7 @@ export function conversationStore(calls) {
     const listedIds = new Set();
     for (const told of body.conversations.filter(isConversation)) {
       listedIds.add(told.id);
+      lost.delete(told.id);
       // The chat whose first question started this one takes its id, before the reply to that question brings it.
       const starter = entries.find((item) => startedAs(item, told));
       let entry = starter ?? byId(told.id);
@@ -271,7 +277,11 @@ export function conversationStore(calls) {
       entry.unread = told.unread === true && entry.chat?.state.pending == null && !keep(entry);
     }
     for (const entry of entries) if (before.has(entry.id) && !listedIds.has(entry.id) && sending(entry)) move(entry, null);
-    entries = entries.filter((entry) => entry.removed || entry.restoring === true || entry.id === null || listedIds.has(entry.id) || !before.has(entry.id) || keep(entry) || entry.chat?.state.pending != null);
+    const stays = (entry) => entry.removed || entry.restoring === true || entry.id === null || listedIds.has(entry.id) || !before.has(entry.id) || keep(entry) || entry.chat?.state.pending != null;
+    const gone = entries.filter((entry) => !stays(entry));
+    entries = entries.filter((entry) => !gone.includes(entry));
+    for (const entry of gone) lost.add(entry.id);
+    gone.forEach(dropped);
     return true;
   };
 
@@ -282,6 +292,7 @@ export function conversationStore(calls) {
     count: () => listed('chat').length + listed('thread').length,
     find: (id) => byId(id),
     all: () => [main, ...entries],
+    isLost: (id) => lost.has(id),
     under,
     unread: (except) => entries.some((entry) => entry !== except && entry.unread && !entry.removed && isUsed(entry)),
     /** A new chat. It joins the menu with its first message, and nowhere else is it kept. */

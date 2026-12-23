@@ -239,6 +239,21 @@ button.rx:active{transform:scale(.94)}
 @keyframes popFade{from{opacity:0}to{opacity:1}}
 
 /* Reply bar above the composer: icon, label, one ellipsised line and cancel */
+.waitslot:empty{display:none}
+.waitrow{display:flex;align-items:center;gap:var(--s2);min-height:48px;padding:2px 6px 2px 14px;border-radius:24px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line)}
+.waitrow .wi{display:grid;place-items:center;flex:none;width:20px;color:var(--muted)}
+.waitrow.held .wi{color:var(--danger)}
+.waitrow.held .wi svg{stroke:none}
+.waitrow .wb{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0;padding:4px 0;color:var(--text);font:400 15px/20px var(--sans);overflow-wrap:anywhere}
+.waitrow .wt{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:pre-line;text-wrap:pretty}
+.waitrow .wn{color:var(--danger);font:500 13px/18px var(--sans)}
+.waitrow .wf{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font:400 13px/18px var(--sans)}
+.waitrow .wfm{display:flex;gap:var(--s2)}
+.waitrow .wfn{overflow:hidden;text-overflow:ellipsis}
+.waitrow .wfx{flex:none}
+.waitrow .ib{width:44px;height:44px;border-radius:50%;color:var(--muted)}
+.waitrow .ib::after{inset:0}
+.waitrow .ib+.ib{margin-left:calc(-1 * var(--s2))}
 .replyslot{display:grid}
 .replyslot:empty{display:none}
 .replybar{display:flex;align-items:center;gap:10px;min-height:48px;padding:4px 4px 4px 12px;border-radius:16px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--edge);animation:replyIn .16s ease-out both}
@@ -410,6 +425,7 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .fl{display:flex;align-items:center;gap:var(--s2);max-width:100%}
 .fl .me{max-width:calc(100% - 28px)}
 .fi{display:grid;place-items:center;flex:none;width:20px;height:20px;color:var(--danger)}
+.mw .again{display:flex;gap:var(--s2)}
 .mw .retry{margin-right:-2px}
 .mw .retry::after{inset:-4px}
 .mw .retry:disabled{opacity:.4;cursor:default;transform:none}
@@ -458,8 +474,11 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .popmenu button svg{flex:none;color:var(--muted)}
 .popmenu button:active{background:var(--box)}
 @media (hover:hover) and (pointer:fine){.popmenu button:hover,.pb:hover:not(:disabled){background:var(--box)}}
-.trayslot{display:grid;grid-template-rows:0fr;grid-template-columns:minmax(0,1fr);margin-bottom:calc(-1 * var(--s2));transition:grid-template-rows .16s ease-out,margin-bottom .16s ease-out}
-.trayslot.on{grid-template-rows:1fr;margin-bottom:0}
+.trayslot{display:grid;grid-template-rows:0fr;grid-template-columns:minmax(0,1fr);transition:grid-template-rows .16s ease-out}
+.trayslot.on{grid-template-rows:1fr}
+/* An empty tray takes no gap. A grid track does not go below zero, so the pill moves up over the gap. */
+.pill{transition:margin-top .16s ease-out}
+.trayslot:not(.on)~.pill{margin-top:calc(-1 * var(--s2))}
 .traybox{min-height:0;min-width:0;overflow:hidden}
 .tray{display:flex;gap:var(--s3);overflow-x:auto;padding:12px 16px 4px 4px;overscroll-behavior:contain}
 .pend{position:relative;flex:none;display:flex;align-items:center;gap:var(--s3);height:56px;max-width:264px;padding:8px 16px 8px 8px;border-radius:14px;background:var(--surface);color:var(--text)}
@@ -679,7 +698,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
   .pill textarea{transition:none}
   .popmenu,.pend.enter{animation:popFade .12s linear both}
   .popmenu.leaving{animation:popFade .12s linear reverse both}
-  .trayslot{transition:none}
+  .trayslot,.pill{transition:none}
   .pb{transition:none}
   .pb:active{transform:none}
   .pill>.mic,.pill>.mic[hidden]{transition:opacity .12s linear;transform:none}

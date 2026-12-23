@@ -498,6 +498,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
               },
         ...(result.notice === undefined ? {} : { notice: result.notice }),
         ...(start === undefined || conversationId === null ? {} : { conversation: { id: conversationId, kind: start.kind, title: start.title, ...('joined' in target ? { joined: true as const } : {}) } }),
+        // Rais could only give his fixed line: the page sends nothing by itself on top of it.
+        ...(result.unanswered === true ? { unanswered: true } : {}),
         // Asked now and not at the turn: a replay comes later, when the files may be gone.
         ...(result.unanswered === true && fileIds.length > 0 && waiting.has(userId, fileIds) ? { filesKept: true } : {}),
         // The page offers the transcript as typed text; the server asks nothing again.

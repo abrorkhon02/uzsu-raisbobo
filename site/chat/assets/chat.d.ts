@@ -197,6 +197,12 @@ export interface ChatController {
   voiceNote(line: string): void;
   clearVoiceNote(): void;
   retry(localId: string): Promise<void>;
+  /** Removes a question that was not sent; `undo` brings it back, `commit` gives up its files. Null when there is none. */
+  removeUnsent(localId: string): { undo(): void; commit(): void } | null;
+  /** Adds a question that was not sent, for words that come back to the chat and have no room in its field. */
+  addUnsent(message: { text: string; pageId?: string | null; reply?: ChatReplyDraft | null }): void;
+  /** Empties a chat that is gone of all it did not send and returns the words. */
+  takeUnsent(): string[];
   /** The place a quote stands for while its words are not known. */
   placeOf(reply: ChatReplyRef | undefined): { start: number; end: number } | undefined;
   freeRoom(): void;
@@ -287,7 +293,7 @@ export function hideBackOnPageshow(
  * or returns the entry to keep while the chat is not ready.
  */
 export function deliverFollowUp(
-  chat: Pick<ChatController, 'state' | 'send'> & Partial<Pick<ChatController, 'keep'>>,
+  chat: Pick<ChatController, 'state' | 'send'> & Partial<Pick<ChatController, 'keep' | 'addUnsent'>>,
   entry: { pageId: string; text: string; reply?: ChatReplyDraft } | null,
   field: { value: string },
 ): Promise<{ pageId: string; text: string } | null>;

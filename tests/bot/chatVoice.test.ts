@@ -447,6 +447,27 @@ describe('a transcript waiting for its send', () => {
     expect(started.h.model.requests).toHaveLength(1);
   });
 
+  it('says that a typed question was not answered, also on a replay, and says nothing of it once one was', async () => {
+    const started = await start();
+    started.h.model.script(new Error('overloaded'), text('In the cellar.'));
+    const ask = async (clientId: string) => {
+      const res = await post(started.port, 'send', { initData: signed(started.h, MEMBER), clientId, text: 'where is the ladder?' });
+      return (JSON.parse(res.body) as { unanswered?: boolean }).unanswered;
+    };
+
+    expect([await ask('client-0001'), await ask('client-0001'), await ask('client-0002')]).toEqual([true, true, undefined]);
+  });
+
+  it('does not say so when the turn had done something before the model failed', async () => {
+    const started = await start();
+    started.h.model.script(tool('set_reminder', { text: 'Receipts', due: '2026-11-13T09:00:00+01:00', target: 'me' }), new Error('overloaded'));
+
+    const res = await post(started.port, 'send', { initData: signed(started.h, MEMBER), clientId: 'client-0001', text: 'Remind me of the receipts' });
+
+    expect(answerOf(res)).toBe('Already done: your private reminder for 13 Nov 2026, 09:00 Berlin is set.\n⚠️ The rest did not work, and it is my fault.');
+    expect(JSON.parse(res.body)).not.toHaveProperty('unanswered');
+  });
+
   it('hands no words back when the turn set a reminder before the model failed', async () => {
     const started = await start(stt().transcribe);
     started.h.model.script(tool('set_reminder', { text: 'Receipts', due: '2026-11-13T09:00:00+01:00', target: 'me' }), new Error('overloaded'));

@@ -1,0 +1,81 @@
+// The one message of a conversation that waits while Rais answers: what may join it, how it stands above the field and
+// how it outlasts the page. When it waits, goes or stays is decided in chat.js, which holds it as `state.waiting`:
+//   clientId  the id it is sent under, made when it starts to wait and never changed
+//   text, files, voice, bar (its reply bar), pageId (its answer page)
+//   stage     'waiting' while Rais answers, 'due' once that answer is on the page, 'held' after anything else: a held
+//             one goes only when the reader sends it, or tries the failed question again and that is answered.
+//   behind    the bubble of the question it was held behind, when that question ended without an answer
+
+import { el, icon } from './common.js?v=4c3843422647';
+import { MAX_TEXT_CHARS } from './handoff.js?v=3566f8853dde';
+import { clock } from './voice.js?v=9f13b95f9117';
+
+/** Where the waiting messages of this visit are kept, in sessionStorage only. */
+export const WAITING_KEY = 'rais.waiting';
+
+/**
+ * `more` added to the waiting message as a new line, or null when the two cannot be one message: a recording holds no
+ * text, a message has one quote and one answer page, a follow-up to an answer page takes no files, and the server takes
+ * no longer text.
+ */
+export function joinWaiting(first, more, stage) {
+  if (first.voice !== undefined || more.voice !== undefined) return null;
+  if (first.bar !== null && more.bar !== null) return null;
+  if (first.pageId !== null && more.pageId !== null && first.pageId !== more.pageId) return null;
+  const text = [first.text, more.text].filter((part) => part !== '').join('\n');
+  const files = [...first.files, ...more.files];
+  const pageId = first.pageId ?? more.pageId;
+  if (text.length > MAX_TEXT_CHARS || (pageId !== null && files.length > 0)) return null;
+  return { ...first, text, files, bar: first.bar ?? more.bar, pageId, stage };
+}
+
+/** The names of the files in two lines at most; the second one ends with how many more there are. */
+function fileLines(files) {
+  const rest = files.length - 2;
+  return files.slice(0, 2).map((file, at) =>
+    at === 1 && rest > 0
+      ? el('span', { class: 'wf wfm' }, el('span', { class: 'wfn' }, file.name), el('span', { class: 'wfx' }, `+${rest}`))
+      : el('span', { class: 'wf' }, file.name),
+  );
+}
+
+/** The row above the field: its sign, the words, the names of the files, the pencil and the x. A recording has no pencil. */
+export function waitingRow(waiting) {
+  const held = waiting.stage === 'held';
+  const words = waiting.voice === undefined ? waiting.text : `Voice message, ${clock(waiting.voice.seconds)}`;
+  const sign = held ? 'pause' : waiting.voice !== undefined ? 'mic' : waiting.files.length > 0 ? 'file' : 'clock';
+  return el(
+    'div',
+    { class: held ? 'waitrow held' : 'waitrow', role: 'group', 'aria-label': 'Next message' },
+    el('span', { class: 'wi', role: 'img', 'aria-label': held ? 'Not sent' : 'Waiting' }, icon(sign, 18)),
+    el(
+      'span',
+      { class: 'wb' },
+      ...(held ? [el('span', { class: 'wn', 'aria-hidden': 'true' }, 'Not sent')] : []),
+      ...(words === '' ? [] : [el('span', { class: 'wt' }, words)]),
+      ...fileLines(waiting.files),
+    ),
+    ...(waiting.voice === undefined ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Edit next message', 'data-action': 'waiting-edit' }, icon('edit', 20))] : []),
+    el('button', { class: 'ib', type: 'button', 'aria-label': 'Remove next message', 'data-action': 'waiting-remove' }, icon('close', 20)),
+  );
+}
+
+/** Keeps the text of the messages that wait, each with its conversation; files and recordings do not outlast the page. */
+export function keepWaiting(storage, items) {
+  try {
+    if (items.length === 0) storage?.removeItem(WAITING_KEY);
+    else storage?.setItem(WAITING_KEY, JSON.stringify(items));
+  } catch {
+    // Storage refuses: the messages wait in this page only.
+  }
+}
+
+/** The messages an earlier visit left waiting. */
+export function keptWaiting(storage) {
+  try {
+    const items = JSON.parse(storage?.getItem(WAITING_KEY) ?? '[]');
+    return Array.isArray(items) ? items.filter((item) => typeof item?.text === 'string' && item.text !== '') : [];
+  } catch {
+    return [];
+  }
+}

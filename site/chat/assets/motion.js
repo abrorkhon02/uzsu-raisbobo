@@ -22,6 +22,8 @@ const LEAVING = '.acts, .think, .rxs';
 const AROUND = '.fi, .retry, .why';
 const POP_MS = 160;
 const PART_MS = 140;
+/** A row of the composer that opens or closes. */
+const ROW_MS = 240;
 /** A list that was read comes in as its placeholders go. */
 const READ_MS = 160;
 
@@ -66,6 +68,100 @@ export function farewell(node, { reduced, host = node.parentElement, to = 'trans
 /** Lets nodes that were added come in by a short fade, or a text that was exchanged. */
 export function appear(nodes, ms = CALM_MS) {
   for (const node of nodes) node.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: 'linear' });
+}
+
+/**
+ * The row of `slot`, one item of a column with a gap, such as the message that waits above the field. It opens its
+ * height as it comes, closes it as it goes and follows a change of it, so that the list above takes or gives the room
+ * frame by frame and can hold its reader at the end. Reduced motion takes the places at once and only fades; what
+ * leaves fades under the list, never over a message.
+ */
+export function rowSlot({ slot, reduced }) {
+  /** The height move under way: { runs, from, to, done }. */
+  let move = null;
+  const standing = () => [...slot.children].find((node) => !node.inert) ?? null;
+  const stop = () => {
+    if (move === null) return;
+    for (const run of move.runs) run.cancel();
+    slot.style.overflow = slot.style.display = '';
+    move = null;
+  };
+  /** A height of 0 is no row: it is not seen, and the column takes no gap for it. */
+  const start = (from, to, ms, done = () => {}) => {
+    const frame = (height) => ({ height: `${height}px`, opacity: height === 0 ? 0 : 1 });
+    slot.style.overflow = 'hidden';
+    // Between two heights the row stretches with its slot, so it keeps its shape.
+    if (from > 0 && to > 0) slot.style.display = 'grid';
+    // Each holds its last frame until what was done with the row stands in the page.
+    const timing = { duration: ms, easing: CURVE, fill: 'forwards' };
+    const runs = [slot.animate([frame(from), frame(to)], timing)];
+    if (from === 0 || to === 0) {
+      // A grid keeps its gap beside a row of no height, so the column gives it up from its padding.
+      const column = slot.parentElement;
+      const style = globalThis.getComputedStyle(column);
+      const pad = Number.parseFloat(style.paddingTop) || 0;
+      const space = (height) => ({ paddingTop: `${height === 0 ? pad - (Number.parseFloat(style.rowGap) || 0) : pad}px` });
+      runs.push(column.animate([space(from), space(to)], timing));
+    }
+    move = { runs, from, to, done };
+    runs[0].onfinish = () => {
+      done();
+      stop();
+    };
+  };
+
+  return {
+    /** Puts `next` where the row is, null for none. `still` draws it with no motion, as on a change of chat. */
+    put(next, { still = false, ms = 200 } = {}) {
+      const old = standing();
+      const height = old?.offsetHeight ?? 0;
+      const words = old?.querySelector?.('.wt') ?? null;
+      const line = words === null ? null : { top: words.offsetTop - old.offsetTop, height: words.offsetHeight };
+      stop();
+      if (still || typeof slot.animate !== 'function') return slot.replaceChildren(...(next === null ? [] : [next]));
+      const calm = reduced();
+      if (next === null) {
+        if (old === null) return slot.replaceChildren();
+        if (calm) {
+          old.style.zIndex = '-1';
+          const gone = farewell(old, { reduced, host: slot.parentElement, foot: true });
+          slot.replaceChildren();
+          return gone();
+        }
+        const open = slot.offsetHeight;
+        retire(old);
+        slot.replaceChildren(old);
+        return start(open, 0, ROW_MS, () => slot.replaceChildren());
+      }
+      slot.replaceChildren(next);
+      if (old === null) return calm ? appear([next]) : start(0, slot.offsetHeight, ROW_MS);
+      const turned = old.classList.contains('held') !== next.classList.contains('held');
+      if (turned) appear([...next.querySelectorAll('.wi, .wn')], calm ? CALM_MS : ms);
+      if (calm) return;
+      if (next.offsetHeight !== height) start(height, next.offsetHeight, ms);
+      const now = next.querySelector?.('.wt') ?? null;
+      if (now === null || line === null) return;
+      // The words travel to their new place, and a line that joined them unrolls under them.
+      const y = line.top - (now.offsetTop - next.offsetTop);
+      const more = Math.max(0, now.offsetHeight - line.height);
+      if (y !== 0 || more > 0) now.animate([{ transform: `translateY(${y}px)`, clipPath: `inset(0 0 ${more}px 0)` }, { transform: 'translateY(0)', clipPath: 'inset(0 0 0 0)' }], { duration: ms, easing: CURVE });
+    },
+    /**
+     * The rest of the column grew by `px` at once, negative for less, as the row began to move: the move sets out so
+     * much lower, or higher, and nothing above jumps.
+     */
+    give(px) {
+      if (move === null || px === 0) return;
+      const { from, to, done } = move;
+      const gap = from === 0 ? Number.parseFloat(globalThis.getComputedStyle(slot.parentElement).rowGap) || 0 : 0;
+      const first = Math.max(0, from - px - gap);
+      if (first === from) return;
+      const ms = move.runs[0].effect?.getComputedTiming().duration ?? ROW_MS;
+      stop();
+      if (first === 0 && to === 0) done();
+      else start(first, to, ms, done);
+    },
+  };
 }
 
 /**
@@ -170,7 +266,7 @@ export function listMotion({ msgs, stage, field, reduced }) {
     }
   };
 
-  const play = ({ before, held, sent, from }) => {
+  const play = ({ before, held, sent, from, rise }) => {
     const after = near();
     const calm = reduced();
     const room = msgs.clientHeight;
@@ -224,6 +320,13 @@ export function listMotion({ msgs, stage, field, reduced }) {
         if (thought === undefined) news.push([row, node]);
         const y = thought === undefined ? 0 : thought.top + thought.y - now.top;
         if (!calm && Math.abs(y) >= 1 && Math.abs(y) <= room) start(row, node, { y }, { duration: GLIDE_MS });
+      } else if (rise !== undefined && row.classList.contains('enter') && row.classList.contains('me')) {
+        // The message that waited rises out of the row it stood in.
+        if (calm) fade(node, { duration: CALM_MS });
+        else {
+          start(row, node, { y: rise - now.top }, { duration: FAR_MS });
+          node.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: FAR_MS, easing: CURVE });
+        }
       } else if (!calm && row.classList.contains('enter') && row.classList.contains('me')) {
         if (far !== null) start(row, node, { y: far }, { duration: FAR_MS });
         else if (from !== undefined) start(row, node, { y: from - now.top }, { duration: GLIDE_MS });
@@ -274,14 +377,16 @@ export function listMotion({ msgs, stage, field, reduced }) {
     },
     /**
      * After it, once the list stands where it will. `moves` says that this change is to be seen, `sent` that a question
-     * left the field, `from` how far down the view that question stood already, when it did.
+     * left the field, `from` how far down the view that question stood already, when it did, and `rise` how far down it
+     * the row stands that a waiting message leaves.
      */
-    end({ moves: seen = false, sent = false, from } = {}) {
+    end({ moves: seen = false, sent = false, from, rise } = {}) {
       depth -= 1;
       if (open === null) return;
       open.moves ||= seen;
       open.sent ||= sent;
       open.from ??= from;
+      open.rise ??= rise;
       if (depth > 0) return;
       const change = open;
       open = null;
