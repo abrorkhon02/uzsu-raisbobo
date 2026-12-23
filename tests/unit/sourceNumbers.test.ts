@@ -8,6 +8,7 @@ import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
 interface Source {
   title: string;
   url: string;
+  ours?: boolean;
 }
 interface Mark {
   at: number;
@@ -150,9 +151,20 @@ describe('a number', () => {
 
     const buttons = bubble(page).querySelectorAll('.cite');
     expect(buttons.map((node) => [node.getAttribute('role'), node.getAttribute('tabindex'), node.getAttribute('aria-label')])).toEqual([
-      ['button', '0', 'Source 2, Booking a room'],
-      ['button', '0', 'Source 1, Membership fees; Source 2, Booking a room'],
+      ['button', '0', 'Source 2, Booking a room, example.org'],
+      ['button', '0', 'Source 1, Membership fees, example.org; Source 2, Booking a room, example.org'],
     ]);
+  });
+
+  it('says the site of a source that is not ours, and no site for ours', async () => {
+    const page = await chat(
+      answer('Pay{1} now{2}.', [
+        { title: 'UzSU fees', url: 'https://www.evil.example/fees' },
+        { title: 'About rooms', url: 'https://uzsu.notion.site/rooms', ours: true },
+      ]),
+    );
+
+    expect(bubble(page).querySelectorAll('.cite').map((node) => node.getAttribute('aria-label'))).toEqual(['Source 1, UzSU fees, evil.example', 'Source 2, About rooms']);
   });
 
   it('holds no text, so what is selected over it has none of it', async () => {
@@ -359,7 +371,7 @@ describe('the numbers of a row read again', () => {
     const page = await again(answer('Pay{1} now{2}.'), answer('Pay now{1}.', [ROOMS]));
 
     expect(blocks(page)).toEqual(['Pay now{1}.']);
-    expect(page.find('.cite', bubble(page)).getAttribute('aria-label')).toBe('Source 1, Booking a room');
+    expect(page.find('.cite', bubble(page)).getAttribute('aria-label')).toBe('Source 1, Booking a room, example.org');
   });
 
   it('go when the new read has none', async () => {

@@ -3,7 +3,7 @@
 
 import { icon } from './common.js?v=4c3843422647';
 import { isUsed, titleFor, whenLabel } from './conversations.js?v=e0fbbce25467';
-import { mount } from './markdown.js?v=4e40e26764e8';
+import { mount } from './markdown.js?v=515c66728472';
 
 const SEARCH_ABOVE = 8;
 const HOLD_MS = 450;

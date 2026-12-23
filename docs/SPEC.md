@@ -491,11 +491,13 @@ Answers and Sources, option A). Code: `src/format/`.
   rests on it (`MARKS_RULE`). A valid mark makes its page a source, also when the marker leaves
   it out. A web result gets its place from the citations of the API, never from a mark of the
   model. Every mark is taken off before anything reads the answer, so stored text, history, Telegram
-  and posts hold none. A mark is any `[[...]]` on one line that holds an `s<number>`, whatever else is
+  and posts hold none. In an answer a mark is any `[[...]]` on one line that holds an `s<number>`, whatever else is
   in it; the ids in it that this turn gave become numbers. Single or round brackets around nothing
-  but ids this turn gave (`[s1, s2]`, `(s1)`) go too, without a number. In code, and in every text of a tool's
-  input, which is read before the call runs, double brackets go only with an id of this turn; single
-  ones in code stay. Any other bracket is the text's own. Places are UTF-16 offsets beside the
+  but ids this turn gave (`[s1, s2]`, `(s1)`) go too, without a number; a `[` or `(` right behind a letter, a
+  digit or `_` is no mark (`rows[s1]`, `strcmp(s1, s2)`). In code, double brackets go only with an id of this
+  turn and single ones stay. In every text of a tool's input, which is read before the call runs, only double
+  brackets that hold nothing but ids of this turn go, one or a list; everything else stays word for word.
+  Any other bracket is the text's own. Places are UTF-16 offsets beside the
   text and move with it through the link rule and the details marker; one that cannot be
   carried over for certain, or that would stand inside a word, a link or code, is dropped, and
   its source stays. At most 40 marks of an answer are read.
@@ -503,7 +505,8 @@ Answers and Sources, option A). Code: `src/format/`.
   one. `shownSources` numbers what the reader may see, after the others are taken out with
   their marks, so nothing tells that one is missing. The Mini App gets `marks: [{ at, n }]` beside
   `sources` with a sent answer, in the history, for the answer a thread follows and on the page of a long
-  answer; `n` stands at offset `at` of the text. None come with a single source, with an
+  answer; `n` stands at offset `at` of the text. The spoken label of a number is its source's number and
+  title, and the site too for a source not marked `ours`. None come with a single source, with an
   answer from before marks, or with the row of a Telegram message.
 - Sources in the Mini App (`site/chat/assets/sources.js`): a chat bubble, the answers of a
   thread and the answer page draw them alike. Under the answer stands one line: "N sources",

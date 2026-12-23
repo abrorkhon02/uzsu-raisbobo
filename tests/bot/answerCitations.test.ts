@@ -22,6 +22,7 @@ const register: AccessRegister = {
   members: { dailyRequests: 20, maxAnswerTokens: 2000 },
 };
 
+const MEMBERS_ID = -1002000000300;
 const EXTRA = ['p4', 'p5', 'p6', 'p7', 'p8', 'p9'];
 const pages = ['rooms', 'fees', 'keys', ...EXTRA].map((name) => knowledgePage({ id: `page-${name}`, title: `About ${name}`, text: `All on ${name}.`, publicUrl: `https://uzsu.notion.site/${name}` }));
 const ROOMS = { title: 'About rooms', url: 'https://uzsu.notion.site/rooms', ours: true };
@@ -104,6 +105,23 @@ const block = (value: string, ...urls: string[]): Anthropic.TextBlock => ({
 
 const DETAILS = Array.from({ length: 60 }, (_, i) => `- Step ${i}: a line that keeps the details long`).join('\n');
 
+describe('the rule for the marks', () => {
+  it.each([
+    { rank: 'exec' as const, who: TG.amina, chat: null },
+    { rank: 'officer' as const, who: TG.member, chat: GROUP_ID },
+    { rank: 'member' as const, who: TG.stranger, chat: MEMBERS_ID },
+  ])('is in the instructions of a turn of the rank $rank', async ({ rank, who, chat }) => {
+    const h = await createHarness({ register: { ...register, groups: [...register.groups, { key: 'members', chatId: MEMBERS_ID, country: 'DE', kind: 'members' }] } });
+    if (chat !== null) h.tg.setStatus(chat, who.id, 'member');
+    expect((await h.app.access.tier(who.id)).kind).toBe(rank);
+    h.model.script(text('Hello.'));
+
+    await h.send(privateText(who, 'what now?'));
+
+    expect(JSON.stringify(h.model.requests[0]!.system)).toContain('Right behind each sentence that rests on such a page, write its id in double square brackets');
+  });
+});
+
 describe('numbers in an answer', () => {
   it('come from the ids code put beside the pages of the turn', async () => {
     const { h, port } = await start();
@@ -114,6 +132,35 @@ describe('numbers in an answer', () => {
     });
 
     expect(cited(await live(h, port, TG.member.id))).toEqual({ markdown: 'Book a room. It is free.', sources: [ROOMS, FEES, KEYS], marks: [{ at: 11, n: 1 }, { at: 23, n: 2 }] });
+  });
+
+  it('come from the ids of the pages looked up before the model was asked', async () => {
+    const { h, port } = await start();
+    h.model.script((request) => {
+      expect(JSON.stringify(request.messages.at(-1)!.content)).toContain('\\"cite\\":\\"s1\\"');
+      return text('Book a room [[s1]].\n---sources: page-rooms, page-fees---');
+    });
+    const res = await ask(port, signed(h, TG.member.id), 'all rooms fees');
+    const shown = (JSON.parse(res.body) as { answer: Shown }).answer;
+
+    expect(h.model.requests).toHaveLength(1);
+    // The lookup ranks the page on fees first, so it is s1.
+    expect(cited(shown)).toEqual({ markdown: 'Book a room.', sources: [FEES, ROOMS], marks: [{ at: 11, n: 1 }] });
+  });
+
+  it('stay behind their words when a note on a step left off the card goes in front', async () => {
+    const { h, port } = await start();
+    const steps = [
+      { action: 'create', team: 'OPS', title: 'Order keys' },
+      { action: 'create', team: 'OPS', title: 'Order tea', assignee: 'Zorro Nobody' },
+    ];
+    h.model.script(readAll, tools({ name: 'linear_batch', input: { steps } }), text(`Book a room [[s1]]. It is free [[s2]].\n\nThe card waits for you.${ALL}`));
+    const answer = await live(h, port, TG.amina.id);
+    const opened = answer.pageId === undefined ? answer : await openedPage(h, port, TG.amina.id, answer.pageId);
+
+    const note = 'Not done: step 2 (create "Order tea"): no person "Zorro Nobody"';
+    expect(opened.markdown.startsWith(`${note}\nBook a room. It is free.`)).toBe(true);
+    expect(opened.marks).toEqual([{ at: note.length + 12, n: 1 }, { at: note.length + 24, n: 2 }]);
   });
 
   it('follow the first appearance in the text, live and in the history, and a source without a mark comes last', async () => {

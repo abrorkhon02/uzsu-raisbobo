@@ -82,6 +82,15 @@ describe('reading the marks', () => {
     expect(turn().read('Take exit [s1, s9] or (s9).')).toEqual({ text: 'Take exit [s1, s9] or (s9).', marks: [] });
   });
 
+  it('keeps a call and an index written right behind a word, a number or an underscore', () => {
+    const written = 'Use strcmp(s1, s2) and rows[s1], not 3(s2) or row_[s1].';
+    expect(turn().read(written)).toEqual({ text: written, marks: [] });
+  });
+
+  it('takes double brackets written right behind a word', () => {
+    expect(turn().read('Book it[[s1]].')).toEqual({ text: 'Book it.', marks: [{ at: 7, url: A }] });
+  });
+
   it('takes from code only double brackets with an id of the turn', () => {
     expect(turn().read('Run `go [[s1]]` or `df[[s9]]`.')).toEqual({ text: 'Run `go` or `df[[s9]]`.', marks: [{ at: 7, url: A }] });
   });
@@ -112,6 +121,28 @@ describe('the place of a citation of the web search', () => {
     const citations = new Citations();
     expect(citations.read(citations.blockText(cited(written)))).toEqual({ text: left, marks: [{ at: 9, url: 'https://yr.example/' }] });
   });
+
+  it('stays at the end of a block whose last reaction line is code', () => {
+    const citations = new Citations();
+    const written = 'Run:\n```\n---react:👍---';
+    expect(citations.read(citations.blockText(cited(written)))).toEqual({ text: written, marks: [{ at: written.length, url: 'https://yr.example/' }] });
+  });
+
+  /** CPU time of a run in milliseconds, which a busy machine does not stretch as it does the clock. */
+  const spentOn = (run: () => void): number => {
+    const from = process.cpuUsage();
+    run();
+    const { user, system } = process.cpuUsage(from);
+    return (user + system) / 1000;
+  };
+
+  it('is found before 100,000 characters of reaction lines in well under a second', () => {
+    const citations = new Citations();
+    const written = `It rains.\n${'---react:👍---\n'.repeat(7_000)}`;
+    let block = '';
+    expect(spentOn(() => (block = citations.blockText(cited(written))))).toBeLessThan(1_000);
+    expect(citations.read(block).marks).toEqual([{ at: 9, url: 'https://yr.example/' }]);
+  });
 });
 
 describe('a text the model writes for a tool', () => {
@@ -121,7 +152,7 @@ describe('a text the model writes for a tool', () => {
       due: 5,
       me: true,
       team: null,
-      blocks: [{ text: 'Go now' }, 'Pay', 'Row [1]'],
+      blocks: [{ text: 'Go now' }, 'Pay (s1)', 'Row [1]'],
     });
   });
 
@@ -132,6 +163,24 @@ describe('a text the model writes for a tool', () => {
 
   it('keeps brackets with an id the turn did not give', () => {
     expect(turn().withoutMarks('Seat map [[s9]] [[s1]]')).toBe('Seat map [[s9]]');
+  });
+
+  it('keeps single and round brackets around ids of the turn', () => {
+    const written = 'Fix strcmp(s1, s2) and rooms [s1] and [s2] (s1).';
+    expect(turn().withoutMarks(written)).toBe(written);
+  });
+
+  it('keeps double brackets that hold more than ids', () => {
+    const written = 'Gate [[Halle S1 Gleis 2]], seat [[s1|Room]], train [[S1 to s2 late]].';
+    expect(turn().withoutMarks(written)).toBe(written);
+  });
+
+  it('keeps a list in double brackets with an id the turn did not give among them', () => {
+    expect(turn().withoutMarks('Seat map [[s1, s9]].')).toBe('Seat map [[s1, s9]].');
+  });
+
+  it('has no list of ids of the turn in double brackets', () => {
+    expect(turn().withoutMarks('Seat map [[s1, s2]].')).toBe('Seat map.');
   });
 
   it('has no page id of the turn in double brackets, and keeps any other', () => {

@@ -18,8 +18,13 @@ const API_CLOSE = '\uFDD1';
 const API_CHARS = /[\uFDD0\uFDD1]/g;
 
 const ID = '[sS]\\d{1,4}';
-const NAMED = `(?:\\^|(?:[Cc]ite|[Ss]ources?)[ \\t]*(?:[:=][ \\t]*)?)?${ID}`;
-const LIST = `[ \\t]*${NAMED}(?:(?:[ \\t]*[,;|&/][ \\t]*|[ \\t]+(?:and[ \\t]+)?)${NAMED})*[ \\t]*`;
+const PAGE_ID = '[0-9a-f]{8}-?[0-9a-f-]{23,27}';
+/** One id or a list of them, as a mark writes them. */
+function listOf(id: string): string {
+  const named = `(?:\\^|(?:[Cc]ite|[Ss]ources?)[ \\t]*(?:[:=][ \\t]*)?)?${id}`;
+  return `[ \\t]*${named}(?:(?:[ \\t]*[,;|&/][ \\t]*|[ \\t]+(?:and[ \\t]+)?)${named})*[ \\t]*`;
+}
+const LIST = listOf(ID);
 /** What may be a mark; `Citations.isMark` says whether it is one. */
 const MARK = new RegExp(
   [
@@ -27,15 +32,17 @@ const MARK = new RegExp(
     '(?<!\\[)\\[{2,}(?:[^\\[\\]\\n]|\\[[^\\[\\]\\n]*\\])*\\]{2,}',
     // Double brackets that are not closed, around ids alone.
     `(?<!\\[)\\[{2,}${LIST}\\]?(?![\\p{L}\\p{N}\\]])`,
-    // One bracket of any kind around ids alone, unless it is the label of a link.
-    `[\\[(\u3010]${LIST}(?:\\]{1,2}|[)\u3011])(?!\\((?!s\\d))`,
+    // One bracket of any kind around ids alone, unless it is the label of a link. A "[" or "(" right behind a word is a call or an index.
+    `(?:(?<![\\p{L}\\p{N}_])[\\[(]|\u3010)${LIST}(?:\\]{1,2}|[)\u3011])(?!\\((?!s\\d))`,
     `${API_OPEN}\\d+${API_CLOSE}`,
   ].join('|'),
   'gu',
 );
 const DOUBLE = /^\[\[.*\]\]$/;
+/** Double brackets that hold nothing but ids. */
+const IDS_ALONE = new RegExp(`^\\[{2,}${listOf(`(?:${ID}|${PAGE_ID})`)}\\]{2,}$`, 'u');
 /** An id inside a mark, or the id of a page. */
-const IDS = new RegExp(`(?<![\\p{L}\\p{N}])(?:${ID}|[0-9a-f]{8}-?[0-9a-f-]{23,27})(?![\\p{L}\\p{N}])`, 'gu');
+const IDS = new RegExp(`(?<![\\p{L}\\p{N}])(?:${ID}|${PAGE_ID})(?![\\p{L}\\p{N}])`, 'gu');
 /** What may stand between two marks that count as one place. */
 const BETWEEN_MARKS = /^[ \t]*(?:[,;][ \t]*)?$/;
 
@@ -106,6 +113,7 @@ export class Citations {
   blockText(block: Anthropic.TextBlock): string {
     const text = block.text.replace(API_CHARS, '');
     const urls = [...new Set((block.citations ?? []).flatMap((citation) => (citation.type === 'web_search_result_location' ? [citation.url] : [])))];
+    if (urls.length === 0) return text;
     // A sources line and a reaction line in the same block stay the end of the text.
     let body = text;
     for (let before = ''; before !== body; ) {
@@ -113,15 +121,15 @@ export class Citations {
       body = takeSources(beforeReaction(body)).text.trimEnd();
     }
     const from = text.indexOf(body);
-    if (urls.length === 0 || body === '' || from < 0) return text;
+    if (body === '' || from < 0) return text;
     const end = from + body.length;
     return text.slice(0, end) + urls.map((url) => `${API_OPEN}${this.api.push(url) - 1}${API_CLOSE}`).join('') + text.slice(end);
   }
 
   /**
    * Takes every mark out of an answer, with the space before it. An id of this turn in double brackets, or a citation of
-   * the API, leaves its place, right behind the words it follows; one that opens its line follows none. `givenOnly` leaves
-   * a mark without an id of this turn as it is.
+   * the API, leaves its place, right behind the words it follows; one that opens its line follows none. `givenOnly` takes
+   * only double brackets that hold nothing but ids of this turn.
    */
   read(answer: string, givenOnly = false): MarkedText {
     const marks: Mark[] = [];
@@ -148,7 +156,7 @@ export class Citations {
     return { text: text + answer.slice(last), marks };
   }
 
-  /** What a tool gets of an input the model wrote: every text in it without the marks of this turn. Other brackets are the text's own. */
+  /** What a tool gets of an input the model wrote: every text in it without the marks of this turn (`givenOnly`). Everything else is the text's own, word for word. */
   withoutMarks(input: unknown): unknown {
     if (typeof input === 'string') return this.read(input, true).text;
     if (Array.isArray(input)) return input.map((entry) => this.withoutMarks(entry));
@@ -174,16 +182,17 @@ export class Citations {
   }
 
   /**
-   * Double brackets that hold an id are a mark, in code and in a text for a tool only with an id of this turn. Other
-   * brackets are one when this turn gave every id in them, and never in code, where `a[s1]` is an index.
+   * In an answer, double brackets that hold an id are a mark, in code only with an id of this turn; other brackets are one
+   * when this turn gave every id in them, and never in code, where `a[s1]` is an index. In a text for a tool (`givenOnly`)
+   * a mark is double brackets around nothing but ids of this turn.
    */
   private isMark(mark: string, givenOnly: boolean, inCode: boolean): boolean {
     if (mark.startsWith(API_OPEN)) return true;
     const ids = idsIn(mark);
     const given = (id: string): boolean => this.urls.has(id) || this.pages.has(id.replaceAll('-', ''));
+    if (givenOnly) return IDS_ALONE.test(mark) && ids.length > 0 && ids.every(given);
     if (!mark.startsWith('[[')) return !inCode && ids.every(given);
-    if (inCode && !DOUBLE.test(mark)) return false;
-    return givenOnly || inCode ? ids.some(given) : ids.length > 0;
+    return inCode ? DOUBLE.test(mark) && ids.some(given) : ids.length > 0;
   }
 
   /** The addresses a mark names: none for one in other brackets than double ones. */

@@ -57,6 +57,12 @@ const unnumbered = (text) => text.replace(NUMBERS, '');
 /** Whether an entry of a list of sources can be shown: with a title, and an address the pages open. */
 export const isSource = (source) => typeof source?.url === 'string' && typeof source.title === 'string' && webAddress(source.url) !== null;
 
+/** Where a source leads, as its second line says it. Only the server knows which pages are ours (`ours`): a Notion address may be anyone's. */
+export const siteOf = ({ url, ours }) => (ours === true ? { kind: 'file', site: 'UzSU page' } : { kind: 'globe', site: new URL(url).hostname.replace(/^www\./, '') });
+
+/** The second line of a source, left out where the title already says it. */
+export const under = (title, site) => (title.toLowerCase().replace(/^www\./, '') === site.toLowerCase() ? [] : [site]);
+
 /** The marks that have a place in the text and a source in the list, in order; none when a source of the list is not shown, as the numbers count them all. */
 function usableMarks(text, { sources, marks }) {
   if (!Array.isArray(sources) || !Array.isArray(marks) || !sources.every(isSource)) return [];
@@ -90,7 +96,8 @@ function unnumberedTree(nodes) {
 
 /** The number of one or more sources behind a sentence. It holds no text, so neither a copy nor a quote ever has it. */
 function numberNode(numbers, sources) {
-  const label = numbers.map((n) => `Source ${n}, ${sources[n - 1].title}`).join('; ');
+  const spoken = (source) => [source.title, ...(source.ours === true ? [] : under(source.title, siteOf(source).site))];
+  const label = numbers.map((n) => [`Source ${n}`, ...spoken(sources[n - 1])].join(', ')).join('; ');
   return { tag: 'span', attrs: { class: 'cite', role: 'button', tabindex: '0', 'data-n': numbers.join(', '), 'aria-label': label }, children: [] };
 }
 

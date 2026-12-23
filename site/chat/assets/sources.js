@@ -4,7 +4,7 @@
 
 import { el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
-import { isSource, link, mount, numberOf, sourcesOf } from './markdown.js?v=4e40e26764e8';
+import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=515c66728472';
 
 const POPOVER_FROM = '(min-width: 560px)';
 /** Room between a popover and the window's edges, and between it and what opened it. */
@@ -22,9 +22,6 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
 /** What holds one answer and its line: a chat bubble, the answer of a thread, the answer page. */
 const ANSWER = '.ai, .ans, #app';
 
-/** Where a source leads, as its second line says it. Only the server knows which pages are ours (`ours`): a Notion address may be anyone's. */
-const siteOf = ({ url, ours }) => (ours === true ? { kind: 'file', site: 'UzSU page' } : { kind: 'globe', site: new URL(url).hostname.replace(/^www\./, '') });
-
 /** A link to a source, which holds what `listed` reads back from the page. */
 function sourceLink(source, className, children, attrs = {}) {
   const anchor = link(source.url, children);
@@ -32,9 +29,6 @@ function sourceLink(source, className, children, attrs = {}) {
 }
 
 const tile = (kind) => el('span', { class: 'src-tile', 'aria-hidden': 'true' }, icon(kind, 18));
-
-/** The second line of a source, left out where the title already says it. */
-const under = (title, site) => (title.toLowerCase().replace(/^www\./, '') === site.toLowerCase() ? [] : [site]);
 
 const words = (title, site) => el('span', { class: 'src-text' }, el('span', { class: 'src-title' }, title), ...under(title, site).map((line) => el('span', { class: 'src-site' }, line)));
 

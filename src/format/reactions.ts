@@ -28,9 +28,16 @@ function takeLeading(text: string): { rest: string; emoji?: string } {
 
 /** A text without the marker lines it ends with, unless they stand in a code block. */
 export function beforeReaction(text: string): string {
-  const body = text.trimEnd();
-  const line = body.lastIndexOf('\n') + 1;
-  return MARKER_LINE.test(body.slice(line).trim()) && !hasOpenFence(body.slice(0, line)) ? beforeReaction(body.slice(0, line)) : text;
+  let cut: number | undefined;
+  let end = text.trimEnd().length;
+  while (end > 0) {
+    const line = text.lastIndexOf('\n', end - 1) + 1;
+    if (!MARKER_LINE.test(text.slice(line, end).trim())) break;
+    cut = line;
+    end = text.slice(0, line).trimEnd().length;
+  }
+  // Neither a marker line nor an empty one opens or closes a block, so the fences before the first of them decide for all.
+  return cut === undefined || hasOpenFence(text.slice(0, cut)) ? text : text.slice(0, cut);
 }
 
 /**
