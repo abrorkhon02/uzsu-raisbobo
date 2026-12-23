@@ -3,17 +3,24 @@
 // removing emails and phone numbers. Access decisions stay in scope.ts.
 
 import type { AccessGroup, AccessRegister } from '../accessRegister';
-import { berlinDate, berlinDateTime } from '../clock';
-import { indentLaterLines } from '../memory/chatMemory';
-import { BOT_LABEL, MEMORY_MS } from '../memory/constants';
+import { addDays, berlinDate, berlinDateTime, berlinDayStart, type IsoDate } from '../clock';
+import { logError, type Logger } from '../logger';
+import { indentLaterLines, senderLabel } from '../memory/chatMemory';
+import { MEMORY_DAYS, MEMORY_MS } from '../memory/constants';
 import { redactEmails } from '../notion/write';
+import type { People } from '../people';
 import type { Store } from '../store/types';
+import { truncate } from '../text';
 import { summaryScope, type AskerRole, type SummaryBranch, type SummaryTarget, type SummaryTeam } from './scope';
 
 /** The newest stored messages handed to the summary model. */
-export const SUMMARY_MESSAGE_LIMIT = 30;
+export const SUMMARY_MESSAGE_LIMIT = 200;
+/** The most characters of messages a summary reads, about 20,000 tokens: long posts leave out older ones. */
+export const SUMMARY_MATERIAL_CHARS = 60_000;
 /** The most saved facts of the target chat handed to the summary model. */
 export const SUMMARY_FACT_LIMIT = 50;
+/** The saved facts of one chat read to find those of asked days, so newer ones do not crowd them out. */
+const SUMMARY_FACT_SCAN = 1000;
 /** The longest summary text delivered, leaving room for the first line and link defanging under Telegram's limit. */
 export const SUMMARY_MAX_CHARS = 3800;
 
@@ -33,6 +40,48 @@ export const SUMMARY_PRIVATELY = 'I replied to you privately.';
 export const SUMMARY_SEND_FAILED = 'Start a private chat with me first, then ask again.';
 /** The same line without the invitation to ask again, for a turn that changed something first. */
 export const SUMMARY_SEND_FAILED_AFTER = 'I can write to you only once you start a private chat with me.';
+
+/** The fixed line for asked days that hold no message; `newest` is absent when the chat holds none at all. */
+export function summaryNoMessages(title: string, days: string, newest: string | undefined): string {
+  return `No messages in ${title} on these days: ${days}.${newest === undefined ? '' : ` The newest is from ${newest}.`}`;
+}
+
+/** The private answer in place of a tool error about the days, so the group it was asked in learns nothing. */
+export const SUMMARY_WRONG_DAYS = `I cannot read those days. Ask for days within the last ${MEMORY_DAYS}, up to today.`;
+
+/** A summary within SUMMARY_MAX_CHARS, cut after its last whole line. */
+export function fitSummary(summary: string): string {
+  if (summary.length <= SUMMARY_MAX_CHARS) return summary;
+  const lines = summary.slice(0, summary.lastIndexOf('\n', SUMMARY_MAX_CHARS)).trim();
+  return lines.includes('\n') ? lines : truncate(summary, SUMMARY_MAX_CHARS);
+}
+
+/** The days a summary reads: the Berlin days it names, both included, and the instants they span. */
+export interface SummaryRange {
+  first: IsoDate;
+  last: IsoDate;
+  since: Date;
+  until: Date;
+}
+
+/**
+ * The asked days, cut to what is kept and to today. An `error` is for the model to correct the call with. Call it only
+ * for an asker who may summarise the chat.
+ */
+export function summaryRange(from: IsoDate | undefined, to: IsoDate | undefined, now: Date): { range?: SummaryRange } | { error: string } {
+  if (from === undefined && to === undefined) return {};
+  const today = berlinDate(now);
+  const kept = new Date(now.getTime() - MEMORY_MS);
+  const oldest = berlinDate(kept);
+  if (from !== undefined && from > today) return { error: `from is in the future: today is ${today}.` };
+  if (from !== undefined && to !== undefined && from > to) return { error: 'from must not be after to.' };
+  if (to !== undefined && to < oldest) return { error: `Messages are kept for ${MEMORY_DAYS} days: the oldest day that can be read is ${oldest}.` };
+  const first = from !== undefined && from > oldest ? from : oldest;
+  const last = to !== undefined && to < today ? to : today;
+  const start = berlinDayStart(first);
+  // The last day is included up to its last millisecond, Berlin time.
+  return { range: { first, last, since: start > kept ? start : kept, until: new Date(berlinDayStart(addDays(last, 1)).getTime() - 1) } };
+}
 
 /** The target chat a request named, with its key and stored title when known. */
 export interface ResolvedSummaryTarget extends SummaryTarget {
@@ -244,18 +293,47 @@ export function redact(text: string): string {
 
 export interface SummaryMaterial {
   messages: number;
-  /** Older stored messages were left out: the chat holds more than SUMMARY_MESSAGE_LIMIT. */
+  /** Older stored messages were left out: the chat holds more than a summary reads. */
   partial: boolean;
   facts: number;
   /** When its oldest and newest messages were sent; absent without messages. */
   from?: Date;
   to?: Date;
+  /** When the asked days hold no message: when the chat's newest one was sent; absent when it holds none. */
+  newestOutside?: Date;
   text: string;
 }
 
 /**
- * The material of one summary: the last 30 stored messages of the chat and
- * the saved facts of that chat. Exec-only rows and facts are included only
+ * A register name that could pass for the bot, for someone unregistered or for the end of a line's bracket. An entry
+ * made from a Telegram profile carries the name its owner typed.
+ */
+const FORGED_NAME = /^\s*(?:unregistered|raisbobo)\b|["[\]]/iu;
+
+/** The register names of the senders, in one read; none when it fails, which costs no summary. */
+async function registerNames(store: Store, senderIds: readonly number[], logger: Logger): Promise<Map<number, string>> {
+  try {
+    return await store.registerNamesByTelegramId(senderIds, { confirmed: true });
+  } catch (error) {
+    logError(logger, error, 'summary_names_failed');
+    return new Map();
+  }
+}
+
+/** A sender as the other transcripts write one, by register name where there is one, with emails and phone numbers removed. */
+function materialSender(row: { bot?: boolean; senderId: number | null; senderName: string }, names: ReadonlyMap<number, string>, people: People): string {
+  // Judged as it will be written: removing addresses also undoes look-alike and encoded characters.
+  const held = row.senderId === null ? undefined : names.get(row.senderId);
+  const registered = held === undefined ? undefined : redact(held);
+  const person = registered !== undefined && !FORGED_NAME.test(registered) ? registered : row.senderId === null ? undefined : people.byTelegramId(row.senderId)?.name;
+  const display = row.senderName.trim();
+  if (row.bot !== true && person === undefined && display === '') return 'unknown';
+  return senderLabel({ bot: row.bot === true, person: person === undefined ? undefined : redact(person), senderName: redact(display) });
+}
+
+/**
+ * The material of one summary: the last 200 stored messages of the chat and
+ * the saved facts of that chat, or of the asked days of both. Exec-only rows and facts are included only
  * when the caller determined the delivery may carry them, and the bot's
  * officer-rank answers only for a requester of at least officer rank, with emails and
  * phone numbers redacted from message text, sender names, the title and facts.
@@ -265,36 +343,46 @@ export async function collectSummaryMaterial(
   target: ResolvedSummaryTarget,
   include: { exec: boolean; officer: boolean },
   now: Date,
+  { people, logger }: { people: People; logger: Logger },
   excludeMessageIds: readonly number[] = [],
+  range?: SummaryRange,
 ): Promise<SummaryMaterial> {
-  const since = new Date(now.getTime() - MEMORY_MS);
   const excluded = new Set(excludeMessageIds);
-  const [rows, facts] = await Promise.all([
-    store.searchChatMessages({
+  const newestRows = async (span: { since: Date; until?: Date }) => {
+    const rows = await store.searchChatMessages({
       chatIds: [target.chatId],
       conversationId: null,
       terms: [],
       match: 'all',
-      since,
+      ...span,
       // One more than is read tells whether older ones were left out.
       limit: SUMMARY_MESSAGE_LIMIT + excluded.size + 1,
       includeExecRows: include.exec,
       includeOfficerRows: include.officer,
-    }),
+    });
+    return rows.filter((row) => !excluded.has(row.messageId) && row.text.trim() !== '');
+  };
+  const kept = new Date(now.getTime() - MEMORY_MS);
+  const [readable, found] = await Promise.all([
+    newestRows(range === undefined ? { since: kept } : { since: range.since, until: range.until }),
     store.searchSavedFacts({
       terms: [],
       match: 'all',
       membersOnly: !include.exec,
-      limit: SUMMARY_FACT_LIMIT,
+      limit: range === undefined ? SUMMARY_FACT_LIMIT : SUMMARY_FACT_SCAN,
       sourceChatId: target.chatId,
     }),
   ]);
-  const readable = rows.filter((row) => !excluded.has(row.messageId) && row.text.trim() !== '');
-  const messages = readable.slice(0, SUMMARY_MESSAGE_LIMIT).reverse();
-  const lines = messages.map((row) => {
-    const sender = row.bot === true ? BOT_LABEL : row.senderName.trim() === '' ? 'unknown' : JSON.stringify(redact(row.senderName.trim()));
-    return `[${berlinDateTime(row.date)} ${sender}] ${indentLaterLines(redact(row.text))}`;
-  });
+  const facts =
+    range === undefined ? found : found.filter((fact) => fact.sourceDate >= range.since && fact.sourceDate <= range.until).slice(0, SUMMARY_FACT_LIMIT);
+  const newestOutside = range === undefined || readable.length > 0 ? undefined : (await newestRows({ since: kept }))[0]?.date;
+  let room = SUMMARY_MATERIAL_CHARS;
+  const newest = readable.slice(0, SUMMARY_MESSAGE_LIMIT);
+  const over = newest.findIndex((row) => (room -= row.text.length) < 0);
+  const messages = (over === -1 ? newest : newest.slice(0, Math.max(1, over))).reverse();
+  const senderIds = new Set(messages.flatMap((row) => (row.bot === true || row.senderId === null ? [] : [row.senderId])));
+  const names = await registerNames(store, [...senderIds], logger);
+  const lines = messages.map((row) => `[${berlinDateTime(row.date)} ${materialSender(row, names, people)}] ${indentLaterLines(redact(row.text))}`);
   const factLines = facts.map((fact) => `[${berlinDate(fact.sourceDate)}] ${indentLaterLines(redact(fact.text))}`);
   const blocks = [
     `Chat: ${redact(target.title ?? target.key)}`,
@@ -302,5 +390,5 @@ export async function collectSummaryMaterial(
     factLines.length === 0 ? 'Saved facts: none' : `Saved facts of this chat:\n${factLines.join('\n')}`,
   ];
   const [first, last] = [messages[0], messages.at(-1)];
-  return { messages: messages.length, partial: readable.length > messages.length, facts: facts.length, ...(first === undefined || last === undefined ? {} : { from: first.date, to: last.date }), text: blocks.join('\n\n') };
+  return { messages: messages.length, partial: readable.length > messages.length, facts: facts.length, ...(first === undefined || last === undefined ? {} : { from: first.date, to: last.date }), ...(newestOutside === undefined ? {} : { newestOutside }), text: blocks.join('\n\n') };
 }

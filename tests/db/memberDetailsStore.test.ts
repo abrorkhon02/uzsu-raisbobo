@@ -191,3 +191,16 @@ describe('the migration on a database that already holds register entries', () =
     expect(await after.detailsStanding(13)).toEqual({ submitted: false, register: { beforeDetails: false, email: null, role: null } });
   }, 60_000);
 });
+
+describe('the register names of Telegram accounts', () => {
+  it('leave out, when only confirmed ones count, a bare Telegram profile and an account tied by username alone', async () => {
+    await store.insertRegisterPerson({ name: 'Malika', telegramId: 1, source: 'card', now: FIRST });
+    await store.insertRegisterPerson({ name: 'Aziz', telegramId: 2, source: 'telegram', now: FIRST });
+    await store.insertRegisterPerson({ name: 'Sardor', telegramId: 3, source: 'telegram', email: 'sardor@example.org', now: FIRST });
+    const tied = await store.insertRegisterPerson({ name: 'Nilufar', telegramId: 4, source: 'card', now: FIRST });
+    await prisma.registerPerson.update({ where: { id: tied!.id }, data: { telegramIdByUsername: true } });
+
+    expect(await store.registerNamesByTelegramId([1, 2, 3, 4, 5], { confirmed: true })).toEqual(new Map([[1, 'Malika'], [3, 'Sardor']]));
+    expect(await store.registerNamesByTelegramId([1, 2, 3, 4, 5])).toEqual(new Map([[1, 'Malika'], [2, 'Aziz'], [3, 'Sardor'], [4, 'Nilufar']]));
+  });
+});

@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import type { Access, DecisionLookups } from './access';
 import type { AccessGroup, AccessRegister, MemberLimits } from './accessRegister';
 import type { LiveStatus } from './bot/liveStatus';
-import { berlinClockLabel, berlinDate, berlinDateTime, type Clock } from './clock';
+import { berlinClockLabel, berlinDate, berlinDateTime, spokenDateTime, spokenDays, type Clock } from './clock';
 import { DEFAULT_MODEL, EXEC_MAX_TOKENS } from './config';
 import { afterChange, line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
@@ -20,16 +20,17 @@ import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { takeSources } from './format/sources';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, HISTORY_INTRO, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, countryNote, newestCardBlock } from './model/prompt';
 import { languageOf } from './language';
+import type { People } from './people';
 import { namesOwnCard, NO_CARD_POSTED } from './model/cardClaims';
 import { takesBack } from './services/corrections';
 import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import type { AnswerRank, MemberRequestOutcome, SpendPool, Store } from './store/types';
-import { canSummariseGroup, collectSummaryMaterial, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_OWN_CHAT, SUMMARY_MAX_CHARS, SUMMARY_UNREACHABLE, summaryRefusal, type SummaryMaterial, type TargetResolution } from './summaries/chatSummaries';
-import { summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
+import { canSummariseGroup, collectSummaryMaterial, fitSummary, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_OWN_CHAT, SUMMARY_WRONG_DAYS, SUMMARY_UNREACHABLE, summaryNoMessages, summaryRange, summaryRefusal, type SummaryMaterial, type SummaryRange, type TargetResolution } from './summaries/chatSummaries';
+import { summaryDays, summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
-import { truncate, type Pick } from './text';
+import type { Pick } from './text';
 import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, mailTools, TOOLS } from './tools/definitions';
 import { closePings, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext, type FileTurn, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
@@ -162,6 +163,8 @@ export interface AssistantOptions {
   store: Store;
   /** The stored messages of the chat: the shared context of each turn is read back from here. */
   memory: ChatMemory;
+  /** The allowlist: names a summary's sender whom the people register does not. */
+  people: People;
   clock: Clock;
   /** Random source for the model joke of the preamble; Math.random when absent. */
   random?: () => number;
@@ -1161,6 +1164,9 @@ export class Assistant {
     const targetGroup = register.groups.find((group) => group.chatId === target.chatId);
     if (targetGroup === undefined || !(await canSummarise(targetGroup))) return outcome(SUMMARY_DENIED, elsewhere);
     if ((register.memory?.exclude ?? []).includes(target.chatId)) return outcome(SUMMARY_DENIED, elsewhere);
+    // Judged only now, so a refused asker learns nothing about dates.
+    const days = summaryRange(parsed.data.from, parsed.data.to, clock());
+    if ('error' in days) return elsewhere ? outcome(SUMMARY_WRONG_DAYS, true, [target.chatId]) : fail(days.error);
     const reachable = this.options.probeChat === undefined ? true : await this.options.probeChat(target.chatId).catch(() => false);
     if (!reachable) return { summary: { kind: 'summary_line', text: SUMMARY_UNREACHABLE, targetIds: [target.chatId], placement, ...concerns } };
     const includeExec = isExec && (placement === 'private' || currentChatId === askerId);
@@ -1171,16 +1177,23 @@ export class Assistant {
         currentChatId === target.chatId && current !== undefined ? [current.messageId, ...(current.siblingIds ?? [])] : [];
       // Officer-rank answers only for a requester of that rank: an exec, or a member on the officer path.
       const include = { exec: includeExec, officer: isExec || (turn.context.tier === 'member' && turn.context.officer === true) };
-      material = await collectSummaryMaterial(store, target, include, clock(), excludeMessageIds);
+      material = await collectSummaryMaterial(store, target, include, clock(), { people: this.options.people, logger }, excludeMessageIds, days.range);
     } catch (error) {
       logError(logger, error, 'summary_material_failed');
       return failed(elsewhere);
     }
+    const titled = async (): Promise<string> => redact(target.title ?? (await this.storedTitle(target.chatId)) ?? UNTITLED_CHAT);
+    if (days.range !== undefined && material.messages === 0) {
+      const newest = material.newestOutside === undefined ? undefined : berlinDate(material.newestOutside);
+      const line = this.summaryFilter(summaryNoMessages(await titled(), spokenDays(days.range.first, days.range.last, clock(), 'en'), newest === undefined ? undefined : spokenDays(newest, newest, clock(), 'en')));
+      if (containsEmail(line)) return failed(elsewhere);
+      return { summary: { kind: 'summary_line', text: line, targetIds: [target.chatId], placement, ...concerns } };
+    }
     const raw = await this.brief.summarize(material.text, turn.text, { pool: turn.pool, userId: turn.userId });
     if (raw === null) return failed(elsewhere);
-    const summary = truncate(redact(raw).trim(), SUMMARY_MAX_CHARS);
-    const title = redact(target.title ?? (await this.storedTitle(target.chatId)) ?? UNTITLED_CHAT);
-    const text = this.summaryText(title, summary, material);
+    const summary = fitSummary(redact(raw).trim());
+    const title = await titled();
+    const text = this.summaryText(title, summary, material, days.range);
     if (containsEmail(text)) return failed(elsewhere);
     return { summary: { kind: 'summary', text, about: { title, period: summaryPeriod(material.from, material.to) }, targetIds: [target.chatId], placement, ...concerns } };
   }
@@ -1214,12 +1227,13 @@ export class Assistant {
     return this.options.filterSummary(text);
   }
 
-  /** The delivered summary text: one plain first line naming the chat in the summary's language, a line on how much was read when older messages were left out, then the summary, through the link filter. */
-  private summaryText(title: string, summary: string, { messages, partial, from }: SummaryMaterial): string {
+  /** The delivered summary text: one plain first line naming the chat in the summary's language, a line naming the days when days were asked, a line on how much was read when older messages were left out, then the summary, through the link filter. */
+  private summaryText(title: string, summary: string, { messages, partial, from }: SummaryMaterial, range?: SummaryRange): string {
     const body = withoutOwnHeading(summary, title);
     const language = languageOf(body);
-    const extent = partial && from !== undefined ? `\n${summaryExtent(messages, berlinDateTime(from), language)}` : '';
-    return this.summaryFilter(`${summaryHeader(title, language)}${extent}\n\n${body}`);
+    const extent = partial && from !== undefined ? `\n${summaryExtent(messages, spokenDateTime(from, this.options.clock(), language), language)}` : '';
+    const days = range === undefined ? '' : `\n${summaryDays(spokenDays(range.first, range.last, this.options.clock(), language), language)}`;
+    return this.summaryFilter(`${summaryHeader(title, language)}${days}${extent}\n\n${body}`);
   }
 
   /**

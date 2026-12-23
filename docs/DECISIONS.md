@@ -647,3 +647,10 @@ Decision: the main chat and every separate chat send their history as a growing 
 Why: owner, 2026-12-23, "A concrete tokens number would be a more sensible number here". Measured before the change, on production from 15 to 22 December: the first model call of a question wrote the whole chat context anew, up to 12,515 tokens, and never read it from the cache.
 Status: built, not released. The saving is not measured yet; `history_built` logs the cached and written tokens of each question. Needs the additive migration `20261223100000_conversation_memory`. The stored summary of what left the history is not built; the context brief covers it until then.
 Overrules: the 100 messages and 60,000 characters of the recent messages, for private conversations only.
+
+### D-090 2026-12-23 The leadership pool may go up to USD 150 a month
+
+Decision: `MONTHLY_BUDGET_USD` may be set up to 150, the member pool stays at 50, so both together end at USD 200 a month. The default stays 70 and the server sets 150.
+Why: owner, 2026-12-23, "We can raise that up to 200$ if needed, no worries". The exec pool cost USD 17 in eight days and 4.29 on the busiest one, at which pace 70 would end after about 16 days.
+Status: built, not released.
+Overrules: the exec ceiling of USD 70.
