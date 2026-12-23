@@ -498,14 +498,14 @@ describe('voice messages: Telegram Back during a recording', () => {
 });
 
 describe('voice messages: after a typed question that was not sent', () => {
-  it('puts the typed text back into the field as the recording takes its place', async () => {
+  it('keeps the typed question above the recording', async () => {
     const page = await open({ send: [{ status: 500, body: null }, answered()] });
     await submit(page, 'Who books the hall?');
 
     await speak(page);
     await heard();
 
-    expect([field(page), bubbles(page).length, retries(page), sends(page).map((body) => body.voice)]).toEqual(['Who books the hall?', 1, 0, [undefined, true]]);
+    expect([field(page), bubbles(page).length, retries(page), sends(page).map((body) => body.voice)]).toEqual(['', 1, 1, [undefined, true]]);
   });
 });
 
@@ -913,7 +913,7 @@ describe('voice messages: an upload that fails', () => {
     chat.keep({ reply: null, pageId: 'page-1' });
     await chat.sendVoice({ blob: new Blob(['spoken']), type: 'audio/mp4', seconds: 2, bars: [1] });
 
-    await chat.retry();
+    await chat.retry('l-client-1');
 
     expect([uploads, chat.state.rows[0]!.markdown]).toEqual([2, 'heard 2']);
   });

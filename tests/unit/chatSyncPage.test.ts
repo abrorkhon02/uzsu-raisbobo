@@ -636,11 +636,11 @@ describe('an open chat: the reader’s own send', () => {
     const chat = createChat({ api, newId: () => 'voice-send-01', now: () => new Date(), urls });
     await chat.load();
     await chat.sendVoice({ blob: new Blob(['spoken']), type: 'audio/webm', seconds: 2, bars: [1, 2] });
-    expect(chat.state.failed?.clientId).toBe('voice-send-01');
+    expect(chat.state.failed[0]?.clientId).toBe('voice-send-01');
 
     await chat.sync();
 
-    expect(chat.state.failed).toBeNull();
+    expect(chat.state.failed).toEqual([]);
     expect(chat.state.rows.slice(2).map((row) => [row.id, row.markdown, row.voice?.url])).toEqual([
       [3, 'When is it?', 'blob:recording'],
       [4, 'On Friday.', undefined],

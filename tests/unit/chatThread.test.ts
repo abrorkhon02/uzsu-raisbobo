@@ -13,6 +13,7 @@ interface Row {
   /** In a thread: the text of the whole page. */
   whole?: string;
   sources?: Array<{ title: string; url: string }>;
+  reply?: { messageId?: number; quote?: string };
 }
 
 interface Told {
@@ -74,7 +75,7 @@ function world(conversations: Told[] = [], rows: Record<string, Row[]> = {}) {
       }
       const stored = (server.rows[id] ??= []);
       const next = 500 + stored.length;
-      stored.push(row(next, 'user', body.text as string), row(next + 1, 'rais', 'Noted.'));
+      stored.push(row(next, 'user', body.text as string, body.reply === undefined ? {} : { reply: body.reply as Row['reply'] }), row(next + 1, 'rais', 'Noted.'));
       // A send leaves its own answer unread until the history is read.
       for (const item of server.conversations) if (item.id === id) Object.assign(item, { unread: true, messages: stored.length });
       return ok({ question: { id: next, at: stored.at(-2)!.at }, answer: { id: next + 1, at: stored.at(-1)!.at, markdown: 'Noted.' }, ...(conversation === undefined ? {} : { conversation }) });
@@ -1289,5 +1290,191 @@ describe('a question refused with 503', () => {
 
     expect(msgs(page).querySelectorAll('.retry')).toHaveLength(1);
     expect(why(page)).toEqual([]);
+  });
+});
+
+describe('a question that waits while its answer page cannot be read', () => {
+  const BUSY: Reply = { status: 503, body: { state: 'busy' } };
+  const RETRY = '[data-action="retry"]';
+  /** The first `count` reads of the page answer 503. */
+  const failing = (server: ReturnType<typeof world>, count: number) => {
+    let left = count;
+    server.serve[`/api/answers/${PAGE}`] = () => ((left -= 1) >= 0 ? BUSY : server.pages[PAGE]!);
+  };
+  const followUp = (quote?: { start: number; end: number }) => new Map([['rais.followup', JSON.stringify({ pageId: PAGE, text: 'Why Hall B?', ...(quote === undefined ? {} : { quote }) })]]);
+  const HALL_B = { start: 0, end: 6 };
+  /** The questions on screen in order: the text, whether it can be tried again, and the quote it shows. */
+  const questions = (page: Page) =>
+    msgs(page)
+      .querySelectorAll('.me[data-id]')
+      .map((node) => [node.querySelector('.q-t')?.textContent ?? null, node.querySelectorAll('p').at(-1)!.textContent, msgs(page).querySelector(`${RETRY}[data-id="${node.dataset.id}"]`) === null ? 'sent' : 'not sent']);
+  const tryAgain = (page: Page, at: number) => page.click(msgs(page).querySelectorAll(RETRY)[at]!);
+  const skeleton = (page: Page) => msgs(page).querySelectorAll('.skb').length;
+  const sends = (page: Page) => bodies(page, SEND).map(({ text, reply }) => [text, (reply as { quote?: string } | undefined)?.quote ?? null]);
+  const ids = (page: Page) => new Set(bodies(page, SEND).map((body) => body.clientId)).size;
+
+  it.each([2, 5])('stands under the skeleton through %i failed reads when it was handed over, then with its quote', async (reads) => {
+    const server = world();
+    failing(server, reads);
+    const page = await open(server, { storage: followUp(HALL_B) });
+
+    const during = [skeleton(page), questions(page)];
+    await wait(120_000);
+
+    expect(during).toEqual([3, [[null, 'Why Hall B?', 'not sent']]]);
+    expect([skeleton(page), questions(page), sends(page)]).toEqual([0, [['Hall B', 'Why Hall B?', 'not sent']], []]);
+    await tryAgain(page, 0);
+    expect([questions(page), sends(page)]).toEqual([[['Hall B', 'Why Hall B?', 'sent']], [['Why Hall B?', 'Hall B']]]);
+  });
+
+  it.each([2, 5])('stands under the skeleton through %i failed reads when it was typed in the thread, and at the end of the list after them', async (reads) => {
+    const server = world();
+    failing(server, reads);
+    const send = server.send;
+    server.send = () => BUSY;
+    const page = await open(server);
+    await page.click(fullAnswer(page, 2));
+
+    await ask(page, 'Who books lunch?');
+    const during = [skeleton(page), questions(page)];
+    await wait(120_000);
+
+    expect(during).toEqual([3, [[null, 'Who books lunch?', 'not sent']]]);
+    expect([skeleton(page), questions(page), msgs(page).scrollTop]).toEqual([0, [[null, 'Who books lunch?', 'not sent']], 1500]);
+    server.send = send;
+    await tryAgain(page, 0);
+    expect([questions(page), sends(page).length, ids(page)]).toEqual([[[null, 'Who books lunch?', 'sent']], 2, 1]);
+  });
+
+  it('stands under the skeleton as sending while the words of its quote are being read', async () => {
+    const server = world();
+    server.serve[`/api/answers/${PAGE}`] = () => new Promise<Reply>(() => {});
+
+    const page = await open(server, { storage: followUp(HALL_B) });
+
+    expect([skeleton(page), questions(page), msgs(page).querySelectorAll('.think').length]).toEqual([3, [[null, 'Why Hall B?', 'sent']], 1]);
+  });
+
+  it('stands under the answer while the messages of its thread cannot be read', async () => {
+    const server = world([venue]);
+    const history = server.history;
+    server.history = (body) => (body.conversation === 't1' ? BUSY : history(body));
+
+    const page = await open(server, { storage: followUp(HALL_B) });
+
+    expect([heading(page), questions(page), sends(page)]).toEqual(['Venue meeting', [['Hall B', 'Why Hall B?', 'sent']], []]);
+    server.history = history;
+    await wait(4000);
+    expect([questions(page).at(-1), sends(page)]).toEqual([['Hall B', 'Why Hall B?', 'sent'], [['Why Hall B?', 'Hall B']]]);
+  });
+
+  /** Two questions that wait in the thread with messages, each with a quote: of the answer and of a message. */
+  const both = async () => {
+    const server = world([venue]);
+    failing(server, 4);
+    const send = server.send;
+    server.send = () => BUSY;
+    const page = await open(server, { storage: followUp(HALL_B) });
+    await page.click(msgs(page).querySelector('[data-action="reply"][data-id="22"]')!);
+    await ask(page, 'And parking?');
+    server.send = send;
+    return { server, page };
+  };
+  const EARLIER = [null, 'How many seats?', 'sent'];
+
+  it('stays above a second one that waits too, and both go out once, in order, each with its quote', async () => {
+    const { server, page } = await both();
+    const during = questions(page);
+    server.mark = 'm2';
+    await wait(120_000);
+
+    expect(during).toEqual([EARLIER, [null, 'Why Hall B?', 'not sent'], ['One hundred and twenty.', 'And parking?', 'not sent']]);
+    expect(questions(page)).toEqual([EARLIER, ['Hall B', 'Why Hall B?', 'not sent'], ['One hundred and twenty.', 'And parking?', 'not sent']]);
+    await tryAgain(page, 0);
+    expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.', 'Why Hall B?', 'Noted.', 'And parking?']);
+    await tryAgain(page, 0);
+    expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.', 'Why Hall B?', 'Noted.', 'And parking?', 'Noted.']);
+    // The first send of the second one was refused; its id stays the same.
+    expect([sends(page), ids(page)]).toEqual([[['And parking?', 'One hundred and twenty.'], ['Why Hall B?', 'Hall B'], ['And parking?', 'One hundred and twenty.']], 2]);
+  });
+
+  it('is left waiting by Try again of the second one, and is asked below it later', async () => {
+    const { page } = await both();
+    await wait(120_000);
+
+    await tryAgain(page, 1);
+    expect(questions(page)).toEqual([EARLIER, ['Hall B', 'Why Hall B?', 'not sent'], ['One hundred and twenty.', 'And parking?', 'sent']]);
+    await tryAgain(page, 0);
+
+    expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.', 'And parking?', 'Noted.', 'Why Hall B?', 'Noted.']);
+    expect(sends(page).slice(1)).toEqual([['And parking?', 'One hundred and twenty.'], ['Why Hall B?', 'Hall B']]);
+  });
+
+  it('offers no Try again of the other one while one is on its way', async () => {
+    const { server, page } = await both();
+    await wait(120_000);
+    server.serve[SEND] = () => new Promise<Reply>(() => {});
+
+    await tryAgain(page, 0);
+
+    expect(msgs(page).querySelectorAll(RETRY).map((node) => node.hasAttribute('disabled'))).toEqual([true]);
+    const list = msgs(page).children.map((node) => node.className);
+    expect(list.indexOf('ai think')).toBe(list.indexOf('mw') - 1);
+  });
+
+  it('is still there with the second one after the thread was left and opened again', async () => {
+    const { page } = await both();
+
+    await goBack(page);
+    await wait(400);
+    await openLine(page);
+    const during = questions(page);
+    await wait(120_000);
+
+    expect(during).toEqual([EARLIER, [null, 'Why Hall B?', 'not sent'], ['One hundred and twenty.', 'And parking?', 'not sent']]);
+    expect(questions(page).slice(1)).toEqual([['Hall B', 'Why Hall B?', 'not sent'], ['One hundred and twenty.', 'And parking?', 'not sent']]);
+  });
+
+  it('comes back with the second one to the composer of the main chat when the page turns out to be gone', async () => {
+    const { server, page } = await both();
+    server.pages[PAGE] = { status: 410, body: { state: 'removed' } };
+
+    await wait(120_000);
+
+    expect(page.byId('msgs').textContent).toBe('This thread was removed');
+    await goBack(page);
+    await wait(400);
+    expect(page.byId('text').value).toBe('Why Hall B?\nAnd parking?');
+  });
+
+  it('leaves no word of the answer in storage, with its quote on screen', async () => {
+    const { page } = await both();
+    await wait(120_000);
+
+    expect(questions(page)[1]).toEqual(['Hall B', 'Why Hall B?', 'not sent']);
+    expect(JSON.stringify([[...page.storage], [...lasting]])).not.toMatch(/Hall B|holds/);
+  });
+
+  it('gives way to the stored one, as does the second, once their lost answers are found', async () => {
+    const server = world([venue]);
+    const page = await open(server);
+    await openLine(page);
+    const send = server.send;
+    server.send = (body) => {
+      send(body);
+      const stored = server.rows.t1!;
+      for (const item of stored.slice(-2)) Object.assign(item, { clientId: body.clientId });
+      return { status: 500, body: null };
+    };
+    await ask(page, 'Who books lunch?');
+    await ask(page, 'And parking?');
+    const during = questions(page);
+    server.mark = 'm2';
+
+    await wait(60_000);
+
+    expect(during).toEqual([EARLIER, [null, 'Who books lunch?', 'not sent'], [null, 'And parking?', 'not sent']]);
+    expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.', 'Who books lunch?', 'Noted.', 'And parking?', 'Noted.']);
+    expect(msgs(page).querySelectorAll(RETRY)).toEqual([]);
   });
 });

@@ -160,8 +160,8 @@ export function chatCalls(initData, told = () => {}) {
     const looked = new Set();
     /** A first send whose reply was lost may have started the conversation: the listed one that holds it is this one. */
     const adopt = async () => {
-      const failed = entry.chat?.state.failed;
-      if (!unborn() || failed?.lost !== true) return;
+      const lost = new Set((entry.chat?.state.failed ?? []).filter((item) => item.lost === true).map((item) => item.clientId));
+      if (!unborn() || lost.size === 0) return;
       const { status, body } = await within(CHECK_LIMIT_MS, '/api/chat/conversations', {});
       if (status !== 200 || !Array.isArray(body?.conversations)) return;
       // The rows ahead of a place still to come are the newest ones, and a read of those marks nothing as seen.
@@ -173,7 +173,7 @@ export function chatCalls(initData, told = () => {}) {
         if (!unborn()) return;
         if (read.status !== 200 || !Array.isArray(read.body?.rows)) continue;
         looked.add(stood);
-        if (!read.body.rows.some((row) => row.clientId === failed.clientId)) continue;
+        if (!read.body.rows.some((row) => lost.has(row.clientId))) continue;
         learn(entry, item);
         return told(entry);
       }

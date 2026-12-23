@@ -113,8 +113,8 @@ export interface ChatState {
   pending: { clientId: string; text: string; pageId?: string; reply?: ChatReplyRef; localId: string; uploading?: boolean; voice?: ChatVoice } | null;
   /** The files of the composer: going up, waiting for their question, or refused. */
   tray: ChatFile[];
-  /** With `withTray` its files are in the tray, and a retry takes them along. */
-  failed: { clientId: string; text: string; localId: string; withTray?: boolean; pageId?: string; reply?: ChatReplyRef } | null;
+  /** The questions that were not sent; the rows give their order. With `withTray` its files are in the tray, and a retry takes them along. */
+  failed: { clientId: string; text: string; localId: string; withTray?: boolean; pageId?: string; reply?: ChatReplyRef }[];
   limit: boolean;
   draft: { text: string } | null;
   /** The answer page the composer's kept follow-up belongs to. */
@@ -187,7 +187,9 @@ export interface ChatController {
   sendVoice(recording: ChatRecording): Promise<void>;
   voiceNote(line: string): void;
   clearVoiceNote(): void;
-  retry(): Promise<void>;
+  retry(localId: string): Promise<void>;
+  /** The place a quote stands for while its words are not known. */
+  placeOf(reply: ChatReplyRef | undefined): { start: number; end: number } | undefined;
   freeRoom(): void;
   addFiles(chosen: Blob[], options?: { pasted?: boolean }): void;
   removeFile(key: string): void;

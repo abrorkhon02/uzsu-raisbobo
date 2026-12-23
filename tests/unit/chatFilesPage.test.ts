@@ -962,17 +962,20 @@ describe('chat files: after the send', () => {
     expect([second!.clientId === first!.clientId, second!.files]).toEqual([true, ['id-0']]);
   });
 
-  it('puts the files of a failed message back in the tray when a new message takes its place', async () => {
+  it('keeps a failed message with its files when a new message goes out, and sends both by Try again', async () => {
     const page = await ready([{ status: 503, body: { state: 'busy' } }, answered()]);
 
     await submit(page, 'Something else');
+    const kept = chips(page);
+    await page.click(page.byId('msgs').querySelector('[data-action="retry"]')!);
 
-    expect([sends(page).map((body) => [body.text, body.files]), chips(page).map((chip) => chip[0])]).toEqual([
+    expect([sends(page).map((body) => [body.text, body.files]), kept]).toEqual([
       [
         ['Read it', ['id-0']],
         ['Something else', undefined],
+        ['Read it', ['id-0']],
       ],
-      ['report.pdf'],
+      [],
     ]);
   });
 

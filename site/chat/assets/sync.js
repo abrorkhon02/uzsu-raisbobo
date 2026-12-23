@@ -38,17 +38,17 @@ function refreshed(row, next, last) {
 /**
  * The rows of the page after a read of the history from the page's oldest row on. The history decides which rows there
  * are and their order, with two exceptions. A row it never held (`readAs` has the text of each it did) is an answer
- * the server gave but did not store, and stays at its time. The page's own unsettled question (`own`, sent under
- * `clientId`) stays the bubble it is, and what the history holds of that send is left out, until `settled`: then the
- * stored question takes the bubble's place.
+ * the server gave but did not store, and stays at its time. The page's own unsettled questions (`own`, each the `bubble`
+ * of a send under `clientId`) stay the bubbles they are, and what the history holds of those sends is left out, until one
+ * is `settled`: then the stored question takes the bubble's place.
  */
-export function mergeRows(rows, { fresh, origin }, { readAs, own, clientId, running, settled }) {
+export function mergeRows(rows, { fresh, origin }, { readAs, own }) {
   const held = new Map(rows.filter((row) => row.local !== true).map((row) => [row.id, row]));
-  const mine = (row) => own !== undefined && origin.get(row.id) === clientId;
-  const asked = fresh.findLast((row) => row.role === 'user' && mine(row));
+  const sends = new Map(own.map((item) => [item.clientId, { ...item, asked: fresh.findLast((row) => row.role === 'user' && origin.get(row.id) === item.clientId) }]));
   const merged = fresh.flatMap((row) => {
-    if (row === asked) return [settled ? { ...refreshed(own, row), id: row.id, localId: own.id, at: row.at, markdown: row.markdown, local: undefined } : own];
-    if (mine(row) && !settled) return [];
+    const mine = sends.get(origin.get(row.id));
+    if (mine !== undefined && row === mine.asked) return [mine.settled ? { ...refreshed(mine.bubble, row), id: row.id, localId: mine.bubble.id, at: row.at, markdown: row.markdown, local: undefined } : mine.bubble];
+    if (mine !== undefined && !mine.settled) return [];
     const old = held.get(row.id);
     return [old === undefined ? row : refreshed(old, row, readAs.get(row.id))];
   });
@@ -59,13 +59,23 @@ export function mergeRows(rows, { fresh, origin }, { readAs, own, clientId, runn
     while (at > 0 && (merged[at - 1].local === true || byAge(merged[at - 1], row) > 0)) at -= 1;
     merged.splice(at, 0, row);
   }
-  if (own === undefined || asked !== undefined) return merged;
-  // Nothing of the send is stored yet: a running one comes after all that is, a failed one stays below the row it followed.
-  if (running) return [...merged, own];
-  const ids = new Set(merged.map((row) => row.id));
-  const above = rows.slice(0, rows.indexOf(own)).findLast((row) => ids.has(row.id));
-  merged.splice(above === undefined ? 0 : merged.findIndex((row) => row.id === above.id) + 1, 0, own);
-  return merged;
+  // Nothing of these sends is stored yet: a running one comes after all that is, one not sent stays below the row it followed.
+  const loose = [...sends.values()].filter((item) => item.asked === undefined);
+  merged.push(...loose.filter((item) => item.running).map((item) => item.bubble));
+  return placeUnsent(merged, rows, loose.filter((item) => !item.running).map((item) => ({ localId: item.bubble.id })));
+}
+
+/** Puts the bubbles of the questions not sent into `placed`, each below the row it follows in `rows`. */
+export function placeUnsent(placed, rows, unsent) {
+  const waits = new Set(unsent.map((item) => item.localId));
+  const result = [...placed];
+  rows.forEach((row, at) => {
+    if (!waits.has(row.id)) return;
+    const there = new Set(result.map((item) => item.id));
+    const above = rows.slice(0, at).findLast((item) => there.has(item.id));
+    result.splice(above === undefined ? 0 : result.findIndex((item) => item.id === above.id) + 1, 0, row);
+  });
+  return result;
 }
 
 /** Rows as text, each with the reaction `reactionOf` gives it, so that two readings of them can be compared. */

@@ -232,6 +232,7 @@ describe('chat screen: history', () => {
       'onUpload',
       'openSheet',
       'pick',
+      'placeOf',
       'post',
       'quoteAnswer',
       'react',
@@ -537,14 +538,14 @@ describe('chat screen: reply and quote', () => {
     chat.startReply(2);
 
     await chat.send('And for travel?');
-    expect(chat.state.failed?.reply).toEqual({ messageId: 2, quote: 'Your line manager approves it.' });
-    await chat.retry();
+    expect(chat.state.failed[0]?.reply).toEqual({ messageId: 2, quote: 'Your line manager approves it.' });
+    await chat.retry('l-client-id-0001');
 
     expect(fake.calls.send).toEqual([
       { text: 'And for travel?', clientId: 'client-id-0001', reply: { messageId: 2, quote: 'Your line manager approves it.' } },
       { text: 'And for travel?', clientId: 'client-id-0001', reply: { messageId: 2, quote: 'Your line manager approves it.' } },
     ]);
-    expect(chat.state.failed).toBeNull();
+    expect(chat.state.failed).toEqual([]);
   });
 });
 
@@ -736,12 +737,23 @@ describe('chat screen: sending', () => {
     expect(withClass(failed.msgs.nodes, 'fl').map(textIn)).toEqual(['Hello']);
     expect(labels(failed.msgs.nodes)).toEqual(['Not sent. Try again']);
 
-    await chat.retry();
+    await chat.retry('l-client-id-0001');
 
     expect(calls.send).toEqual([{ text: 'Hello', clientId: 'client-id-0001' }, { text: 'Hello', clientId: 'client-id-0001' }]);
     expect(issued()).toBe(1);
-    expect(chat.state.failed).toBeNull();
+    expect(chat.state.failed).toEqual([]);
     expect(chat.state.rows.map((row) => [row.id, row.markdown])).toEqual([[20, 'Hello'], [21, 'Done.']]);
+  });
+
+  it('keeps a question that was not sent where it stood when the chat is loaded again', async () => {
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(200, { rows: HISTORY })], send: [reply(500, null)] });
+    const { chat } = chatWith(api);
+    await chat.load();
+    await chat.send('Hello');
+
+    await chat.load();
+
+    expect(withClass(view(chat.state, CTX).msgs.nodes, 'fl').map(textIn)).toEqual(['Hello']);
   });
 
   it('counts a send whose result added a Rais row as answered', async () => {
@@ -776,7 +788,7 @@ describe('chat screen: sending', () => {
 
     await chat.send('Hello');
 
-    expect(chat.state.failed?.text).toBe('Hello');
+    expect(chat.state.failed[0]?.text).toBe('Hello');
     expect(chat.state.pending).toBeNull();
   });
 
@@ -797,7 +809,7 @@ describe('chat screen: sending', () => {
 
     expect(chat.state.rows).toEqual([]);
     expect(chat.state.pending).toBeNull();
-    expect(chat.state.failed).toBeNull();
+    expect(chat.state.failed).toEqual([]);
   });
 
   it('gives the refused question back as the draft of the field, ahead of what was typed since', async () => {
@@ -1122,13 +1134,13 @@ describe('follow-up from an answer page', () => {
     await chat.load();
 
     await chat.send('Why?', FOLLOW_PAGE);
-    await chat.retry();
+    await chat.retry('l-client-id-0001');
 
     expect(fake.calls.send).toEqual([
       { text: 'Why?', clientId: 'client-id-0001', pageId: FOLLOW_PAGE },
       { text: 'Why?', clientId: 'client-id-0001', pageId: FOLLOW_PAGE },
     ]);
-    expect(chat.state.failed).toBeNull();
+    expect(chat.state.failed).toEqual([]);
     expect(chat.state.rows.map((row) => [row.id, row.role, row.markdown])).toEqual([[20, 'user', 'Why?'], [21, 'rais', 'Done.']]);
   });
 
@@ -1148,7 +1160,7 @@ describe('follow-up from an answer page', () => {
     expect(screen.composer).toEqual({ locked: false, canSend: true });
     expect(withClass(screen.msgs.nodes, 'fl').map(textIn)).toEqual(['Why?']);
     expect(labels(screen.msgs.nodes)).toEqual(['Not sent. Try again']);
-    expect(chat.state.failed).toEqual({ clientId: 'client-id-0002', text: 'Why?', localId: 'l-client-id-0001' });
+    expect(chat.state.failed).toEqual([{ clientId: 'client-id-0002', text: 'Why?', localId: 'l-client-id-0001' }]);
     expect(fake.calls.history).toHaveLength(2);
   });
 
@@ -1161,7 +1173,7 @@ describe('follow-up from an answer page', () => {
     await chat.load();
 
     await chat.send('Why?', FOLLOW_PAGE);
-    await chat.retry();
+    await chat.retry('l-client-id-0001');
 
     expect(fake.calls.send).toEqual([
       { text: 'Why?', clientId: 'client-id-0001', pageId: FOLLOW_PAGE },
