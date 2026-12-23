@@ -253,7 +253,7 @@ describe('a card about a private message', () => {
   ] as const)('is not posted for a found message of another %s: the person is told what they can do', async (kind, line) => {
     const h = await harness();
     const BOAT = '55555555-5555-4555-8555-555555555555';
-    await h.rawStore.createConversation({ id: BOAT, userId: AMINA, kind, title: 'Harbour trip', originPageId: null, originMessageId: null, parentConversationId: null, createdAt: h.now.value });
+    await h.rawStore.createConversation({ id: BOAT, userId: AMINA, kind, title: 'Harbour trip', originPageId: null, originMessageId: kind === 'thread' ? MAIN_ROW : null, parentConversationId: null, createdAt: h.now.value });
     await put(h, BOAT, TRIP_ROW + 10, 'when is the oar race');
     h.model.script(tool('search_chat_memory', { query: 'oar race' }), tool('forget_message', { ref: `${AMINA}:${TRIP_ROW + 10}` }), text('Not here.'));
     await ask(h, null, 'forget that');
