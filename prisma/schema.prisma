@@ -513,10 +513,29 @@ model Conversation {
   // The person chose the title; otherwise it holds words of the first question and goes with it.
   titleChosen          Boolean       @default(false) @map("title_chosen")
   messages             ChatMessage[]
+  memory               ConversationMemory[]
 
   @@unique([id, userId])
   @@index([userId, lastMessageAt])
   @@map("conversations")
+}
+
+// Where the history of a private conversation starts that is sent to the model word for word. One row a conversation, and
+// one for the main chat, whose conversation id is null (a unique index over an expression in the migration).
+model ConversationMemory {
+  id             Int           @id @default(autoincrement())
+  chatId         BigInt        @map("chat_id")
+  conversationId String?       @map("conversation_id") @db.Uuid
+  conversation   Conversation? @relation(fields: [conversationId, chatId], references: [id, userId], onDelete: Cascade, onUpdate: Restrict)
+  // The message it starts with. No foreign key: the place holds when the message is forgotten.
+  fromSentAt     DateTime      @map("from_sent_at") @db.Timestamptz(3)
+  fromMessageId  Int           @map("from_message_id")
+  // A summary of what left the history and the rank its sources need (member, officer or exec); not written yet.
+  summary        String?
+  summaryRank    String?       @map("summary_rank") @db.VarChar(8)
+  updatedAt      DateTime      @map("updated_at") @db.Timestamptz(3)
+
+  @@map("conversation_memory")
 }
 
 // The last message id given out in a chat for a message that did not come through Telegram (the web chat). Ids
