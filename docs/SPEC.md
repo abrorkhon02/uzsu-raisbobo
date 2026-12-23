@@ -700,10 +700,12 @@ the pages holds for answers too.
   they name a person a ping-granting tool returned in the turn (`LinkPolicy.register`).
   Any other `@` gets a zero-width joiner after it, so Telegram neither links nor notifies.
   A `tg://user?id=` link stays only for an id of the same granted set.
-- A plain email address that Telegram would link is shown in a `<code>` span (kept in one
-  it already sits in); a surrounding formatting tag is closed and reopened around the code
-  span. An email split by a tag or inside a spoiler is made inert instead, and the plain
-  text fallback makes every email inert.
+- A plain email address always stays as written, so it can be copied. Where Telegram would link
+  it, it is shown in a `<code>` span (kept in one it already sits in); a surrounding formatting
+  tag is closed and reopened around the code span. An email split by a tag, inside a spoiler or
+  in plain text has no code span. An address the model copies from an older message in the
+  earlier form (`anna[@]example[.]com`) is written normally again before the answer is stored or
+  shown, and a mail link becomes its label and address.
 - Web chat and answer pages: `filterMarkdownLinks` applies the same rule to Markdown and
   writes every link itself, in one form, `[label](https address)`; the pages show no other
   link. An allowed Markdown link and a bare allowed https address (named by its site, such
@@ -3563,8 +3565,8 @@ Rais) can ask for a meeting. Rais's own Google account is the organizer; invitee
 Every write posts a confirm card first (title, time, duration, invitees) and changes Google
 only when the asker presses "Do it". Nobody else can press. After the press the card says what happened; for a
 new meeting it shows the Meet link. A create or update card shows an address the asker typed in full, because the
-asker checks it; a cancel card shows no address to readers who may not see addresses (Disclosure, below). The link rule of the bot (`filterLinks`) makes email addresses inert on the
-card (`anna[@]example[.]com`); the Meet link of a created meeting is the one address kept as written.
+asker checks it; a cancel card shows no address to readers who may not see addresses (Disclosure, below). Email addresses stand on the
+card as written; the Meet link of a created meeting is the one web address kept clickable.
 
 **Open access.** After the event is created the Meet space is set to open access (read the conference code,
 resolve the space, patch `config.accessType` to `OPEN`). If that step fails the meeting stays created and the
