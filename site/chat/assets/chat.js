@@ -14,19 +14,19 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=ac9ad2234f83';
 import { longTexts } from './fold.js?v=c347965eea4a';
-import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=40e6f88a8a37';
-import { threadViews } from './thread.js?v=0da4344b3ac4';
-import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=097fdd15c60c';
+import { attachMenu, trayDrawing } from './attach.js?v=972b5798a99a';
+import { chatCalls, conversationStore } from './conversations.js?v=194013ca0049';
+import { threadViews } from './thread.js?v=94b0935046d5';
+import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=34b37e847fd7';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=9e4a50b8d7d9';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=05c13ad01a39';
+import { DELETE_FAILED, navigation } from './menu.js?v=c1d7516d9b57';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c33c6c6dbb8f';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=e9b96cde351c';
 import { cardsView } from './cards.js?v=2e0d7fe43946';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=d27ccd69eb75';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=1c8fa87830f5';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=95caae527165';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';

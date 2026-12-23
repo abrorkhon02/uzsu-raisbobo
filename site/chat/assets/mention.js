@@ -310,7 +310,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     const rest = text.value.slice(at + tagText(tag).length);
     const label = make('b', {}, make('i', {}, `${MARK}\u00a0\u00a0\u00a0\u00a0`, glyph(kind.icon, 16)), kind.name);
     mirror.replaceChildren(text.value.slice(0, at), label, rest, ...(rest.trim() === '' ? [make('em', {}, `${rest === '' ? ' ' : ''}${kind.hint}`)] : []));
-    Object.assign(mirror.style, { left: `${text.offsetLeft}px`, top: `${text.offsetTop}px`, width: `${text.clientWidth}px`, height: `${text.offsetHeight}px`, padding: getComputedStyle(text).padding });
+    Object.assign(mirror.style, { left: `${text.offsetLeft}px`, top: `${text.offsetTop}px`, width: `${text.clientWidth}px`, height: `${text.offsetHeight}px`, padding: globalThis.getComputedStyle(text).padding });
     mirror.scrollTop = text.scrollTop;
     text.setAttribute('aria-description', `Searching in ${kind.name}`);
   };
