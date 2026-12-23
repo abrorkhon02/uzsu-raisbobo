@@ -98,7 +98,8 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .msgs>.ai+.ai,.msgs>.me+.me,.msgs>.me+.mrow{margin-top:var(--s1)}
 .msgs>.ts+*{margin-top:var(--s3)}
 .msgs>*+.ts{margin-top:28px}
-.msgs>.ai+.acts{margin-top:4px}
+.msgs>.ai+.acts,.msgs>.ai+.foot,.msgs>.rxs+.foot{margin-top:4px}
+.msgs>.foot:has(>.open:not([hidden]))+.ai{margin-top:var(--s2)}
 .msgs>.ai:has(>.pick.on)+*,.msgs>.me:has(>.pick.on)+*,.msgs>.mrow:has(>.me>.pick.on)+*{margin-top:42px}
 .ts{align-self:center;max-width:100%;color:var(--muted);font:400 13px/18px var(--sans);text-align:center}
 .ts.enter{animation:tsIn .18s cubic-bezier(.2,.8,.2,1) .1s backwards}
@@ -129,12 +130,6 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .tbl thead th{border-top:0;background:color-mix(in srgb,var(--text) 6%,var(--surface));font-weight:600}
 .tbl tbody th{font-weight:500}
 /* The way into a thread is offered as a button of its own, in the accent */
-.ai>button.open{position:relative;display:flex;align-items:center;gap:8px;width:fit-content;max-width:100%;margin-top:var(--s3);padding:8px 10px 8px 12px;border:0;border-radius:19px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--ink);font:600 15px/22px var(--sans);text-align:left;cursor:pointer}
-.ai>button.open[hidden]{display:none}
-.ai>button.open svg{flex:none}
-.ai>button.open svg:last-child{margin-left:-4px}
-.ai>button.open::after{content:"";position:absolute;inset:-3px 0}
-@media (hover:hover) and (pointer:fine){.ai>button.open:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}}
 
 /* A number behind a sentence: its digit is drawn, never text. Links stand above the area around it. */
 .cite{position:relative;margin-left:4px;padding:2.5px 7px;border-radius:9px;background:color-mix(in srgb,var(--text) 9%,transparent);color:var(--muted);font:600 11px/1 var(--sans);font-variant-numeric:tabular-nums;vertical-align:1px;white-space:nowrap;cursor:pointer}
@@ -166,6 +161,17 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 @media (hover:hover) and (pointer:fine){.ab:hover{background:var(--box)}}
 /* React while its answer is still being revealed: not there, its place held */
 .ab:disabled{visibility:hidden}
+
+/* Under an answer: the button into its thread, first in the row; the newest answer's actions follow it, and wrap below it where both do not fit */
+.foot{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:8px 2px;align-self:flex-start}
+.foot>.tools{position:relative;display:flex;gap:2px}
+.foot>.moremenu{left:max(0px,calc(100% - 196px));transform-origin:calc(100% - 24px) 100%}
+.foot>button.open{position:relative;display:flex;align-items:center;gap:8px;max-width:100%;padding:8px 10px 8px 12px;border:0;border-radius:19px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--ink);font:600 15px/22px var(--sans);text-align:left;cursor:pointer}
+.foot>button.open[hidden]{display:none}
+.foot>button.open svg{flex:none}
+.foot>button.open svg:last-child{margin-left:-4px}
+.foot>button.open::after{content:"";position:absolute;inset:-3px 0}
+@media (hover:hover) and (pointer:fine){.foot>button.open:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}}
 
 /* The boxed toolbar of an older answer: shown on tap (on) or hover with a fine pointer, floating clear of the bubble below */
 .pick{position:absolute;left:8px;top:calc(100% - 10px);z-index:2;display:flex;height:36px;padding:0 4px;border-radius:18px;background:var(--raise);box-shadow:0 0 0 1px var(--line),0 6px 16px -6px rgba(0,0,0,.45);opacity:0;visibility:hidden;pointer-events:none}
@@ -204,7 +210,7 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .msgs>.rxs+*{margin-top:24px}
 .msgs>.rxs+.acts{margin-top:4px}
 /* The newest answer's chip takes its 44 px upward: the action row's buttons start right under it */
-.msgs>.rxs:has(+.acts) button.rx::after{inset:-16px 0 0}
+.msgs>.rxs:has(+.acts) button.rx::after,.msgs>.rxs:has(+.foot) button.rx::after{inset:-16px 0 0}
 .rx{position:relative;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px 0 8px;border:0;border-radius:14px;background:var(--raise);box-shadow:0 0 0 1px var(--edge);color:var(--text);font:500 13px/18px var(--sans)}
 button.rx{cursor:pointer}
 button.rx::after{content:"";position:absolute;inset:-8px 0}
@@ -500,7 +506,7 @@ html[data-scheme="dark"] .qpop{--accent:#2f2f2f;--on-accent:#ededed;box-shadow:0
 /* After the last request, and a single request once answered: one line in the same card */
 /* The quiet line: the steps under an answer and what was done after a card. No box; opened, the list stands in its own. */
 .turn .kard.folded,.turn .kard.closed{background:none;box-shadow:none;border-radius:0;overflow:visible}
-.ui .msgs>.me+.turn.quietline,.ui .msgs>.ai+.turn.quietline,.ui .msgs>.turn.quietline+.ai,.ui .msgs>.turn.quietline+.acts{margin-top:0}
+.ui .msgs>.me+.turn.quietline,.ui .msgs>.ai+.turn.quietline,.ui .msgs>.turn.quietline+.ai,.ui .msgs>.turn.quietline+.acts,.ui .msgs>.foot+.turn.quietline{margin-top:0}
 .ui .turn .folded>.phead,.ui .turn .closed>.phead,.ui .turn .closed>.line{display:inline-flex;align-items:center;gap:var(--s2);width:auto;max-width:100%;min-height:44px;padding:var(--s1) var(--s4) var(--s1) 17px;border-radius:12px;color:var(--muted);font:500 15px/20px var(--sans);font-variant-numeric:tabular-nums;text-align:left}
 .ui .turn .folded>.phead>.slot,.ui .turn .closed>:is(.phead,.line)>.slot{color:var(--muted)}
 .ui .turn :is(.folded,.closed)>[data-worst="failed"]>.slot{color:var(--bad)}
@@ -908,6 +914,9 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 /* The line under an answer: the only trace a thread leaves in its chat. */
 .msgs>.ai+.tline,.msgs>.rxs+.tline{margin-top:4px}
 .msgs>.tline+.acts{margin-top:0}
+/* A button that stays under the thread line keeps its touch area clear of the line's */
+.msgs>.tline+.foot{margin-top:8px}
+.msgs>.tline+.foot:has(>.open[hidden]){margin-top:0}
 .tline{position:relative;align-self:flex-start;display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:0 8px 0 12px;border:0;border-radius:12px;background:none;font:500 14px/20px var(--sans);cursor:pointer;font-variant-numeric:tabular-nums}
 .ui .tline{color:var(--ink)}
 .tline::after{content:"";position:absolute;inset:-4px 0}
@@ -1012,10 +1021,30 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 .ai.deck{--card-gap:var(--s2);--card-radius:20px;--ch-gap:10px;--head-gap:var(--s3);--em:32px;--em-size:18px;--em-radius:10px;--title:600 17px/24px var(--sans);width:94%;max-width:94%;padding:0;border-radius:var(--card-radius);background:none}
 .ai.deck>.rais{width:fit-content;max-width:100%;padding:14px 20px;border-radius:24px;background:var(--surface)}
 .ai.deck>.card:first-child{margin-top:0}
-.ai.deck>:is(button.open,.src){margin-left:var(--s4)}
+.ai.deck>.src{margin-left:var(--s4)}
 .ai.deck>.src{margin-top:var(--s2);margin-bottom:0}
-/* The toolbar clears the button and the sources, which have no padding of a bubble under them */
-.ai.deck:has(>button.open:not([hidden]),>.src)>.pick{top:calc(100% + 4px)}
+/* The toolbar clears the sources, which have no padding of a bubble under them */
+.ai.deck:has(>.src)>.pick{top:calc(100% + 4px)}
+/* An older answer with the button right under it: the toolbar stands under the button, and a tapped one leaves the button
+   in its place and makes its room after it */
+.ui .msgs>.ai:has(+.foot)>.pick{top:calc(100% + 46px)}
+.msgs>.ai:has(>.pick.on)+.foot{margin-top:4px}
+.msgs>.ai:has(>.pick.on)+.foot+*{margin-top:52px}
+/* The button is outside its bubble, so the toolbar is held while the pointer or the keyboard is on the button */
+@media (hover:hover) and (pointer:fine){
+  .msgs>.ai:has(+.foot:hover)>.pick.auto:not(.spent),.msgs>.ai:has(+.foot:focus-within)>.pick.auto:not(.spent){visibility:visible;opacity:1;transform:none;transition-delay:0s}
+}
+/* A phone holds the button and the four actions on one line: a smaller pill without its chevron, its touch area still 44 px.
+   The thread line keeps its icon where the button's stands. */
+@media (max-width:439px){
+  .foot{column-gap:0}
+  .foot>.tools{gap:0}
+  .foot>button.open{gap:6px;padding:8px 10px;border-radius:18px;font-size:14px;line-height:20px}
+  .foot>button.open::after{inset:-4px 0}
+  .foot>button.open svg:last-child{display:none}
+  .tline{padding-left:10px}
+  .ui .msgs>.ai:has(+.foot)>.pick{top:calc(100% + 44px)}
+}
 .ai.deck.hl{animation:none;box-shadow:none}
 .ai.deck.hl::after{content:"";position:absolute;inset:-6px;border-radius:26px;box-shadow:0 0 0 2px var(--accent);animation:hlflash 1.8s ease-out both;pointer-events:none}
 @media (prefers-reduced-motion:reduce){.ai.deck.hl::after{animation:none}}

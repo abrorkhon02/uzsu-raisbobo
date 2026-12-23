@@ -797,7 +797,7 @@ Overrules: nothing.
 
 ### D-108 2026-12-23 The phone keyboard stays as it is, and a thread is offered in blue
 
-Decision: with the phone keyboard open, the plus menu opens and closes over it, so nothing moves. Opening the card of a person named in a sent message never opens the keyboard. The Quote and Reply pop-up is gray in the dark scheme and stays blue in the light one. "Continue in a thread" is a blue button with the thread icon, the same under a cut answer and under a full one.
+Decision: with the phone keyboard open, the plus menu opens and closes over it, so nothing moves. Opening the card of a person named in a sent message never opens the keyboard. The Quote and Reply pop-up is gray in the dark scheme and stays blue in the light one. "Continue in a thread" is a blue button with the thread icon, the same under a cut answer and under a full one. It stands under the answer, leftmost, before the actions.
 Why: owner, 2026-12-23, after using the app on the phone. The gray text link was easy to miss.
 Status: built, not released.
 Overrules: the gray style of the offered thread link.

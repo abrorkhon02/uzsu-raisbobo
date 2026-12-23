@@ -11,7 +11,7 @@
 import { el, icon } from './common.js?v=4c3843422647';
 import { joinPicks, MAX_PICKS } from './mention.js?v=4de5cc057f13';
 import { MAX_TEXT_CHARS } from './handoff.js?v=3566f8853dde';
-import { clock } from './voice.js?v=e9b96cde351c';
+import { clock } from './voice.js?v=2f619771bebd';
 
 /** Where the waiting messages of this visit are kept, in sessionStorage only. */
 export const WAITING_KEY = 'rais.waiting';

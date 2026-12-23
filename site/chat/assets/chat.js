@@ -6,28 +6,28 @@ import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=1dfb22f56072';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=e489801aa9ee';
-import { sourceLayers, sourceRow } from './sources.js?v=104f4d83e975';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=7da7c9a7e478';
+import { sourceLayers, sourceRow } from './sources.js?v=ed88ac5e53e9';
 import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=47f17b1e8293';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
-import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=ac9ad2234f83';
-import { longTexts } from './fold.js?v=c347965eea4a';
+import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=22ceab49f190';
+import { longTexts } from './fold.js?v=33e3d15dc6ad';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=9f6db6a16321';
-import { chatCalls, conversationStore } from './conversations.js?v=194013ca0049';
-import { threadViews } from './thread.js?v=138cd8c15f6a';
+import { chatCalls, conversationStore } from './conversations.js?v=8904f232b9a1';
+import { threadViews } from './thread.js?v=ff6accf27885';
 import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=4de5cc057f13';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=0fa9a6253cf2';
+import { DELETE_FAILED, navigation } from './menu.js?v=cceffa9831bb';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c33c6c6dbb8f';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=e9b96cde351c';
-import { cardsView } from './cards.js?v=2e0d7fe43946';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=2f619771bebd';
+import { cardsView } from './cards.js?v=eb134e6e646b';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=d27ccd69eb75';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=6fd0efa65bea';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=2c51f068eb02';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -1766,8 +1766,21 @@ function toolbar(row, state, options) {
   );
 }
 
+/** The button into the thread of an answer. */
+const threadWay = (row) =>
+  el('button', { class: row.thread === 'offer' ? 'open offer' : 'open', type: 'button', 'data-action': 'thread-start', 'data-id': String(row.id) }, icon('thread', 18), 'Continue in a thread', icon('chevron', 16, '2.25'));
+
+/**
+ * The row under an answer: the button into its thread first, then the actions of the newest answer. An older answer keeps
+ * the button alone. Both rows are of the class `foot`, so the node stays and the button with it as the actions go. The
+ * menu stands beside the actions, not in them, to be placed by the whole row.
+ */
 function actsBar(row, state, options) {
-  return el('div', { class: 'acts', role: 'toolbar', 'aria-label': 'Message actions' }, ...answerTools(row, state, 'ab', options));
+  const tools = answerTools(row, state, 'ab', options);
+  const attrs = { class: 'acts', role: 'toolbar', 'aria-label': 'Message actions' };
+  if (row.thread === undefined) return el('div', attrs, ...tools);
+  const isMenu = (node) => node.attrs.class === 'moremenu';
+  return el('div', { ...attrs, class: 'foot acts' }, threadWay(row), el('div', { class: 'tools' }, ...tools.filter((node) => !isMenu(node))), ...tools.filter(isMenu));
 }
 
 function jumpButton() {
@@ -1857,9 +1870,6 @@ function answerBubble(row, state, withRow, options) {
   // The tables of a card are laid out as in a thread; those of a bubble scroll sideways.
   const wide = !deck && blocks.some(isTable);
   const children = deck ? blocks.map((node) => (node.attrs.class === 'rais' ? { ...node, children: node.children.map(namedTable) } : node)) : blocks.map(namedTable);
-  if (row.thread !== undefined) {
-    children.push(el('button', { class: row.thread === 'offer' ? 'open offer' : 'open', type: 'button', 'data-action': 'thread-start', 'data-id': String(row.id) }, icon('thread', 18), 'Continue in a thread', icon('chevron', 16, '2.25')));
-  }
   const line = sourceRow(lineSources(row, taken));
   if (line !== null) children.push(line);
   // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
@@ -1985,9 +1995,13 @@ function messageNodes(state, ctx, options) {
       place(spots.after.get(row.id));
     } else {
       const withRow = acted !== undefined && acted.id === row.id;
-      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, withRow, options), ...chip);
+      const actions = withRow && row.closed !== true ? actsBar(row, state, options) : null;
+      const under = actions ?? (row.thread === undefined ? null : el('div', { class: 'foot' }, threadWay(row)));
+      // The button stands right under the answer, where the line of its thread comes; actions without one follow the cards.
+      const close = row.thread === undefined ? [] : [under];
+      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, withRow, options), ...chip, ...close);
       place(spots.after.get(row.id));
-      if (withRow && row.closed !== true) nodes.push(actsBar(row, state, options));
+      if (actions !== null && row.thread === undefined) nodes.push(actions);
     }
   }
   place(tail);
@@ -2522,11 +2536,15 @@ function boot() {
   };
   /** The More menu's items that take focus, in order. */
   const menuItems = () => [...msgs.querySelectorAll('.moremenu')].filter((menu) => !menu.inert).flatMap((menu) => [...menu.querySelectorAll('button')]).filter((node) => node instanceof globalThis.HTMLElement && !node.hasAttribute('disabled'));
-  /** Notes the menu and the toolbars that a tap opened, before a draw; what this returns lets those that it closed fade. */
+  /**
+   * Notes the menu, the toolbars that a tap opened and the actions beside a thread button, before a draw; what this
+   * returns lets those that it took away fade.
+   */
   const closing = () => {
-    const open = [...msgs.querySelectorAll('.moremenu, .pick.on')].filter((node) => !node.inert).map((node) => {
+    const open = [...msgs.querySelectorAll('.moremenu, .pick.on, .foot>.tools')].filter((node) => !node.inert).map((node) => {
       const host = node.parentElement;
-      return { node, host, go: farewell(node, { reduced, to: node.matches('.pick') ? 'translateY(-4px)' : undefined }) };
+      const to = node.matches('.pick') ? 'translateY(-4px)' : node.matches('.tools') ? 'none' : undefined;
+      return { node, host, go: farewell(node, { reduced, to }) };
     });
     return () => {
       for (const { node, host, go } of open) if (msgs.contains(host) && (!host.contains(node) || (node.matches('.pick') && !node.matches('.on')))) go();
@@ -2825,10 +2843,10 @@ function boot() {
     const tag = node.tagName.toLowerCase();
     return tag === 'img' || tag === 'svg' || tag === 'br' || node.classList.contains('pick');
   };
-  /** Shown in one piece: code, a table, the sources, a number, the button into a thread and any link, so its underline never shows ahead of its words. */
+  /** Shown in one piece: code, a table, the sources, a number and any link, so its underline never shows ahead of its words. */
   const isRevealWhole = (node) => {
     const tag = node.tagName.toLowerCase();
-    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('cite') || node.classList.contains('tbl') || node.classList.contains('src') || node.classList.contains('open');
+    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('cite') || node.classList.contains('tbl') || node.classList.contains('src');
   };
   /** Inline code, a number and a link in the text only fade: a transform does not apply to them. */
   const isInlineWhole = (node) => {

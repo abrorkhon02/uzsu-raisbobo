@@ -1438,7 +1438,9 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   no `whole` and no `thread`: the row then shows the stored first part alone, or the closed
   line for a summary, and leaves no way to the page.
 - "Continue in a thread" is a button in the accent with the thread icon in front, alike under a cut
-  answer and an answer shown whole. Under an answer shown whole it gives way to the thread line.
+  answer and an answer shown whole. It stands under the bubble, first from the left; the actions of the
+  newest answer follow it on the same line, or below it where the screen is too narrow for both. The
+  toolbar of an older answer opens under it. Under an answer shown whole it gives way to the thread line.
 - On a phone, with the composer's keyboard open, the plus menu opens and closes without taking the
   focus from the field. A press on a person in a sent message takes the focus off it, so their card
   never comes with the keyboard.

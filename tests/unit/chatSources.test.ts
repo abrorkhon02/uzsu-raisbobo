@@ -363,7 +363,7 @@ describe('the sheet of a narrow screen', () => {
 
   it('is closed by Telegram Back before the thread it is over', async () => {
     const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE, thread: 'button' })]);
-    await page.click(page.find('.open', bubble(page)));
+    await page.click(page.find('[data-action="thread-start"][data-id="2"]'));
     await later();
     const block = () => page.find('.ans');
     await press(page, lineOf(block()));
@@ -695,7 +695,7 @@ describe('a number in the text', () => {
 
   it('opens its source in the answer a thread follows', async () => {
     const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE, thread: 'button' })]);
-    await page.click(page.find('.open', bubble(page)));
+    await page.click(page.find('[data-action="thread-start"][data-id="2"]'));
     await later();
 
     await press(page, numbers(page.find('.ans'))[1]!);
@@ -705,7 +705,7 @@ describe('a number in the text', () => {
 
   it('opens its source in a message of a thread', async () => {
     const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE, thread: 'button' })], [answer(22, TEXT, { sources: [BUDGET, GUIDE], marks: MARKS })]);
-    await page.click(page.find('.open', bubble(page)));
+    await page.click(page.find('[data-action="thread-start"][data-id="2"]'));
     await later();
 
     await press(page, numbers(bubble(page, 22))[1]!);

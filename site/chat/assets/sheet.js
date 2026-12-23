@@ -1,7 +1,7 @@
 // The pull that closes a sheet from the bottom edge: a finger on its head takes it down, and past a third or by a flick
 // it closes. One owner for every sheet; how a sheet comes in and leaves stays with the module that draws it.
 
-import { CURVE, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=ac9ad2234f83';
+import { CURVE, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=22ceab49f190';
 
 /** Telegram takes a finger that goes down for its own way out of the app; while a sheet is open it is the sheet's. */
 export function keepsVertical(webApp, on) {

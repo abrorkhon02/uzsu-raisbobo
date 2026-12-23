@@ -162,7 +162,7 @@ const wait = async (ms: number): Promise<void> => {
   await vi.advanceTimersByTimeAsync(ms);
   await flush();
 };
-const fullAnswer = (page: Page, id: number): FakeElement => page.find('.open', page.find(`.ai[data-id="${id}"]`, msgs(page)));
+const fullAnswer = (page: Page, id: number): FakeElement => page.find(`[data-action="thread-start"][data-id="${id}"]`, msgs(page));
 const openLine = async (page: Page): Promise<void> => {
   await page.click(lines(page)[0]!);
 };

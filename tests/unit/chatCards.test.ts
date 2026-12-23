@@ -72,8 +72,8 @@ describe('an answer of sections in the chat', () => {
       ['rais', 'Here is what I do.'],
       ['card rich', '🏛️UzSUHow it works'],
       ['card rich', '👥PeopleLook up people'],
-      ['open', 'Continue in a thread'],
     ]);
+    expect(row(page).nextElementSibling?.querySelector('[data-action="thread-start"]')?.textContent).toBe('Continue in a thread');
   });
 
   it('leaves each number at the words it cites', async () => {

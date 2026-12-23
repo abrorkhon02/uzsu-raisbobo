@@ -26,7 +26,7 @@ const PART_MS = 140;
 const FOLLOW_MS = 200;
 const FOLLOW_STEP_MS = 50;
 const FOLLOW_Y = 4;
-const FOLLOW_ORDER = ['.deckrow', 'button.open', '.acts'];
+const FOLLOW_ORDER = ['.deckrow', 'button.open', '.tools', '.acts'];
 /** The share of a move after which its rows have made room: CURVE has them all but there. */
 const ROOM = 0.75;
 /** A row of the composer that opens or closes. */
@@ -198,7 +198,7 @@ const wordsLeft = (answer) =>
   Math.max(
     0,
     ...(answer.getAnimations?.({ subtree: true }) ?? [])
-      .filter(({ effect }) => effect.target.matches('.w, .rb') && !effect.target.matches('button.open'))
+      .filter(({ effect }) => effect.target.matches('.w, .rb'))
       .map((run) => run.effect.getComputedTiming().endTime - (run.currentTime ?? 0)),
   );
 
@@ -211,7 +211,7 @@ export function listMotion({ msgs, stage, field, reduced, shown = () => {} }) {
   let depth = 0;
   let open = null;
   /** Whether a part of an answer is still on its way in; its actions are none. */
-  const coming = () => [...waiting.keys()].some((node) => node.parentNode !== null && !node.matches('.acts'));
+  const coming = () => [...waiting.keys()].some((node) => node.parentNode !== null && !node.matches('.acts, .tools'));
 
   /** The newest question is in a row with its arrow, one not sent in a block with Try again; these come and go, the bubble stays. */
   const rowOf = (node) => (node.matches('.mrow, .mw') ? (node.querySelector('.me') ?? node) : node);
@@ -339,7 +339,7 @@ export function listMotion({ msgs, stage, field, reduced, shown = () => {} }) {
     const news = [];
     /** Messages that come in with no entry of their own, such as one whose delete was taken back, and what is new around them. */
     const back = [...after].filter(([row, now]) => seen(now) && row.matches('.me, .ai') && !row.matches('.enter, .rev, .think') && !held.has(row) && !held.has(row.dataset.id));
-    const comers = back.length === 0 ? [] : [...after].filter(([row, now]) => seen(now) && !held.has(row) && (back.some(([other]) => other === row) || now.node.matches('.ts, .acts, .rxs, .tline, .tr')));
+    const comers = back.length === 0 ? [] : [...after].filter(([row, now]) => seen(now) && !held.has(row) && (back.some(([other]) => other === row) || now.node.matches('.ts, .acts, .foot, .rxs, .tline, .tr')));
     let answer = null;
     const arrived = [...after].find(([row]) => !before.has(row) && row.matches('.ai.enter, .ai.rev'))?.[1];
     // A card that another row passes does not travel across it: it goes at once and comes in at its new place. One that
@@ -425,10 +425,12 @@ export function listMotion({ msgs, stage, field, reduced, shown = () => {} }) {
       const wait = Math.max(cleared, crossed && !calm ? making() : 0);
       if (wait > 0) fade(arrived.node, { duration: calm ? CALM_MS : GONE_MS, delay: wait });
     }
-    const thread = arrived?.node.querySelector('button.open');
+    const thread = arrived === undefined ? null : msgs.querySelector(`[data-action="thread-start"][data-id="${arrived.node.dataset.id}"]`);
     const acts = brings ? [...after.keys()].filter((row) => row.matches('.acts') && !before.has(row)) : [];
+    // A row with the button into a thread comes in as two: the button, then the actions beside it.
+    const ways = [thread, ...acts.map((row) => row.querySelector('button.open'))].filter((node) => node != null && !node.hidden);
     const words = Math.max(0, ...[...after.keys()].filter((row) => row.matches('.ai.rv')).map(wordsLeft));
-    follow([...cards, ...(thread && !thread.hidden ? [thread] : []), ...acts], Math.max(cleared, calm ? 0 : making(), words));
+    follow([...cards, ...ways, ...acts.map((row) => row.querySelector('.tools') ?? row)], Math.max(cleared, calm ? 0 : making(), words));
     // From the last one up, so the row a leaving node stood under is the next one still there.
     const all = [...before];
     all.forEach(([row, was], at) => {
