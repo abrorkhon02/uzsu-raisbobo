@@ -26,6 +26,7 @@ function build(): Composer<BotContext> {
     doneStateName: 'In Review',
     clock: () => new Date(),
     departments: { chatId: -1, departments: [] },
+    users: {} as never,
   });
 }
 

@@ -114,13 +114,14 @@ describe('while paused', () => {
 
     const summary = await h.app.reminders.run();
 
-    expect(summary).toMatchObject({ paused: 1, sent: 1 });
+    expect(summary).toMatchObject({ paused: 1, posted: 1 });
     expect(ops()).toHaveLength(1);
     expect(ops()[0]).toContain('OPS-2 Bek task');
     expect(await h.store.listSnoozes(amina.id, '2099-12-31')).toEqual([]);
   });
 
   it('holds new-task notices and announces them after the pause, leaving boards alone', async () => {
+    h.tg.notStarted.add(TG.amina.id); // has the bot blocked, so the group is the way back
     assign({ id: 'old', identifier: 'OPS-1', title: 'Existing' });
     h.now.value = new Date('2026-10-28T08:01:00.000Z');
     await h.app.poll();
@@ -130,7 +131,7 @@ describe('while paused', () => {
 
     const summary = await h.app.newTasks.run();
 
-    expect(summary).toMatchObject({ paused: 1, announced: 1 });
+    expect(summary).toMatchObject({ paused: 1, posted: 1 });
     expect(ops()).toHaveLength(1);
     expect(ops()[0]).toContain('OPS-10 Print flyers');
     // The board lists the task all the same.
@@ -156,6 +157,7 @@ describe('while paused', () => {
     late.linear.setIssue(makeIssue({ id: 'old', identifier: 'OPS-1', title: 'Existing', assigneeId: LINEAR_IDS.amina }));
     await late.app.poll();
     await late.send(privateText(TG.amina, '/pause 1'));
+    late.tg.notStarted.add(TG.amina.id);
     late.linear.setIssue(makeIssue({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners', assigneeId: LINEAR_IDS.amina }));
     late.now.value = new Date('2026-10-29T22:00:00.000Z'); // 23:00 Berlin, end of the pause
     late.tg.reset();
@@ -175,6 +177,7 @@ describe('the end of a pause', () => {
 
   it('is announced once when the daily run reaches it, and reminders go on in the same run', async () => {
     assign({ id: 'a1', identifier: 'OPS-1', title: 'Amina task', dueDate: '2026-11-04' });
+    h.tg.notStarted.add(TG.amina.id); // has the bot blocked, so the group is the way back
     h.now.value = PAUSE_END;
 
     await h.app.reminders.run();
@@ -216,6 +219,7 @@ describe('/resume', () => {
     expect(await pausedUntil()).toBeNull();
     expect(ops()).toEqual(["▶️ Amina's reminders are back."]);
     expect(h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic)[0]!.payload.disable_notification).toBe(true);
+    h.tg.notStarted.add(TG.amina.id); // has the bot blocked, so the group is the way back
     await h.app.reminders.run();
     expect(ops().filter((t) => t.includes('OPS-1 Amina task'))).toHaveLength(1);
   });
@@ -248,6 +252,7 @@ describe('what the group hears', () => {
     await h.send(privateText(TG.amina, '/pause'));
     await h.send(privateText(TG.amina, '/resume'));
     h.now.value = new Date(h.now.value.getTime() + 24 * 60 * 60 * 1000);
+    h.tg.notStarted.add(TG.amina.id); // has the bot blocked, so the group is the way back
     await h.app.reminders.run(); // the snoozed task
 
     const posts = h.tg

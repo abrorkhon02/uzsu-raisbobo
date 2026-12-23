@@ -380,9 +380,13 @@ export function modelJoke(random: () => number = Math.random): string {
   return `Model joke for this turn: ${MODEL_JOKES[Math.min(MODEL_JOKES.length - 1, Math.floor(random() * MODEL_JOKES.length))]!}.`;
 }
 
+const WEEKDAY = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'long' });
+/** Named so that "since Saturday" needs no counting. */
+const weekday = (date: string): string => WEEKDAY.format(new Date(`${date}T00:00:00Z`));
+
 /** The user-side preamble of each request; it is never part of a cached system block. */
 export function preamble(today: string, clockLabel: string, askerName: string, random: () => number = Math.random): string {
-  return `Today is ${today}, ${clockLabel} (Europe/Berlin). The person asking is ${askerName}. ${modelJoke(random)}`;
+  return `Today is ${weekday(today)}, ${today}, ${clockLabel} (Europe/Berlin). The person asking is ${askerName}. ${modelJoke(random)}`;
 }
 
 /** Told when the register knows the asker's country: whose pages and groups to send them to. */
@@ -393,7 +397,7 @@ export function countryNote(country: 'DE' | 'UK'): string {
 
 /** The user-side preamble of a member request: the date only, no name. */
 export function memberPreamble(today: string, clockLabel: string, random: () => number = Math.random, officer = false): string {
-  return `Today is ${today}, ${clockLabel} (Europe/Berlin). The person asking is ${officer ? 'a UzSU officer' : 'a member of UzSU'}. ${modelJoke(random)}`;
+  return `Today is ${weekday(today)}, ${today}, ${clockLabel} (Europe/Berlin). The person asking is ${officer ? 'a UzSU officer' : 'a member of UzSU'}. ${modelJoke(random)}`;
 }
 
 /**

@@ -1,27 +1,33 @@
-import { GrammyError } from 'grammy';
 import type { Api } from 'grammy';
 import type { Clock } from '../clock';
 import type { LinearClient, LinearIssue } from '../linear/types';
 import { logError, type Logger } from '../logger';
-import type { People } from '../people';
+import { People } from '../people';
 import type { Store } from '../store/types';
-import { newTaskText } from './copy';
+import { newTaskText, privateNewTaskText } from './copy';
 import { isQuietHour } from './dates';
-import { departmentOf, type DepartmentEntry, type DepartmentsConfig } from './departments';
+import { departmentOf, isGroupTask, workspaceOf, type DepartmentEntry, type DepartmentsConfig } from './departments';
+import { reminderDirectory, type Recipient } from './directory';
+import type { LinearUsers } from './dueReads';
 import type { HonkService } from './honks';
-import { HTML_OPTIONS } from './html';
 import { isOpen, listAssigned, snapshotOf } from './issues';
 import { reminderKeyboard } from './keyboards';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
-import { pingPrivately } from './pings';
+import { sendInGroup, sendPrivately } from './privateSend';
 import type { ExecGate, Member } from './members';
+import { liftDoneMutes } from './reminders';
 import { loadRoster } from './roster';
+import type { IssueSnapshot } from './types';
 
 export interface NewTaskServiceOptions {
   store: Store;
   linear: LinearClient;
   api: Pick<Api, 'sendMessage' | 'deleteMessage'>;
   people: People;
+  /** The only person served, in owner mode. */
+  only?: number;
+  /** The Linear users, which tie a person to the assignee of their tasks. */
+  users: Pick<LinearUsers, 'read'>;
   logger: Logger;
   clock: Clock;
   doneStateName: string;
@@ -29,72 +35,76 @@ export interface NewTaskServiceOptions {
   departments: DepartmentsConfig;
   /** Keeps track of the messages posted, so that old ones are removed. */
   honks: HonkService;
-  /** With the access register: only execs in the reminders group are read from Linear and posted, and the private ping goes only to an exec right now. */
+  /** With the access register: only execs in the reminders group are read from Linear and written to. */
   execGate?: ExecGate;
+  botUsername: () => string | undefined;
 }
 
 /** What one poll did, in counts only. */
 export interface NewTaskSummary {
   people: number;
-  /** People left out because their department is not in config/departments.json. */
-  noDepartment: number;
   /** People left out because they paused their reminders. */
   paused: number;
   /** People left out because the access register denies them as an exec in the reminders group; a failed lookup counts under failures. */
   withheld: number;
-  /** Private pings sent after a group post. */
-  pinged: number;
-  /** Announcements whose private ping was refused, failed or withheld by the access register, for example because the person never pressed Start. */
-  noPing: number;
+  /** Notices that reached nobody: the person has not started the bot, and the task cannot go to a department topic. */
+  unreached: number;
   /** People whose existing issues were recorded silently. */
   seeded: number;
-  /** People Linear does not know yet, left unseeded until their account exists. */
+  /** People who cannot be tied to one Linear user (yet), left as they are until they can. */
   unresolved: number;
+  /** Private notices sent. */
   announced: number;
+  /** Notices posted in a department topic instead. */
+  posted: number;
   /** New tasks kept for later because of the quiet hours. */
   held: number;
   failures: number;
 }
 
-/** The workspace label of a composite issue id (`LABEL:id`); empty for an id without one. */
-function workspaceOf(issueId: string): string {
-  const at = issueId.indexOf(':');
-  return at > 0 ? issueId.slice(0, at) : '';
-}
-
 /**
- * Announces an issue newly assigned to a person of config/people.json, in
- * the topic of their department, mentioning them. A person's first poll only
+ * Announces an issue newly assigned to a person of config/people.json in
+ * private, or, when they have not started the bot, in the topic of their
+ * department. A person's first poll only
  * records their current issues, so nobody is flooded; from then on an issue
  * the bot has not seen assigned to them is announced once. Announcing is
  * claim-then-send, like the reminders: the (person, issue) slot is taken
  * first and freed when the message was not delivered. Nothing is posted
  * between 22:00 and 08:00 Berlin time; such issues stay unseen and go out at
- * the first poll after 08:00. The group message is silent, so a private ping
- * with sound follows it (see pings.ts).
+ * the first poll after 08:00.
  */
 export class NewTaskService {
   constructor(private readonly options: NewTaskServiceOptions) {}
 
   async run(): Promise<NewTaskSummary> {
-    const { store, people, logger, clock, departments } = this.options;
+    const { store, people, only, logger, clock, departments } = this.options;
     const now = clock();
     const quiet = isQuietHour(now);
-    const summary: NewTaskSummary = { people: 0, noDepartment: 0, paused: 0, withheld: 0, pinged: 0, noPing: 0, seeded: 0, unresolved: 0, announced: 0, held: 0, failures: 0 };
+    const summary: NewTaskSummary = { people: 0, paused: 0, withheld: 0, unreached: 0, seeded: 0, unresolved: 0, announced: 0, posted: 0, held: 0, failures: 0 };
     const execGate = this.options.execGate;
-    const roster = await loadRoster({ store, people, logger, ...(execGate ? { gate: { execGate, chatId: departments.chatId } } : {}) });
+    const roster = await loadRoster({ store, people: only === undefined ? people : new People(people.all.filter((person) => person.telegramId === only)), logger, ...(execGate ? { gate: { execGate, chatId: departments.chatId } } : {}) });
     summary.failures += roster.failures;
     summary.withheld += roster.withheld;
+    const recipients = await this.recipients().catch((error: unknown) => {
+      logError(logger, error, 'new_task_users_failed');
+      return null;
+    });
     for (const member of roster.members) {
-      const department = departmentOf(departments, member.entry.linearEmail);
-      if (!department) {
-        summary.noDepartment += 1;
-        continue;
-      }
       summary.people += 1;
       try {
         await endExpiredPause({ store, api: this.options.api, departments, logger }, member.person, member.entry, now);
-        await this.pollPerson(member, department, departments.chatId, quiet, isPaused(member.person, now), summary);
+        if (recipients === null) {
+          summary.failures += 1;
+          continue;
+        }
+        // Someone Linear does not know has no tasks to record yet. Seeding them now would announce
+        // every task they already have as new on the day their account appears, so wait for it.
+        const recipient = recipients.get(member.entry.telegramId);
+        if (recipient === undefined) {
+          summary.unresolved += 1;
+          continue;
+        }
+        await this.pollPerson(member, recipient.assigneeEmail, quiet, isPaused(member.person, now), summary);
       } catch (error) {
         logError(logger, error, 'new_task_poll_failed');
         summary.failures += 1;
@@ -104,25 +114,27 @@ export class NewTaskService {
     return summary;
   }
 
+  /** The people the daily run would write to, by Telegram id. */
+  private async recipients(): Promise<Map<number, Recipient>> {
+    const { store, people, users } = this.options;
+    const { recipients } = await reminderDirectory({ store, people, users: await users.read() });
+    return new Map(recipients.map((recipient) => [recipient.entry.telegramId, recipient]));
+  }
+
   private async pollPerson(
     member: Member,
-    department: DepartmentEntry,
-    chatId: number,
+    assigneeEmail: string,
     quiet: boolean,
     paused: boolean,
     summary: NewTaskSummary,
   ): Promise<void> {
     const { store, linear, clock, doneStateName } = this.options;
     const { person } = member;
-    const mine = await listAssigned(linear, person.email);
+    const mine = await listAssigned(linear, assigneeEmail);
+    // The daily run reads only tasks with a due date, so a task reopened without one is noticed here.
+    await liftDoneMutes(store, person.id, mine, doneStateName);
 
     if (!person.seededAt) {
-      // A person Linear does not know has no tasks to record yet. Seeding them now would announce
-      // every task they already have as new on the day their account appears, so wait for it.
-      if ((await linear.findUserByEmail(person.email)) === null) {
-        summary.unresolved += 1;
-        return;
-      }
       await store.seedSeen(person.id, mine.map((issue) => issue.id), clock());
       summary.seeded += 1;
       return;
@@ -152,60 +164,65 @@ export class NewTaskService {
         summary.held += 1;
         continue;
       }
-      await this.announce(member, department, chatId, issue, summary);
+      await this.announce(member, issue, summary);
     }
   }
 
-  private async announce(
-    member: Member,
-    department: DepartmentEntry,
-    chatId: number,
-    issue: LinearIssue,
-    summary: NewTaskSummary,
-  ): Promise<void> {
-    const { store, api, logger } = this.options;
+  private async announce(member: Member, issue: LinearIssue, summary: NewTaskSummary): Promise<void> {
+    const { store, departments } = this.options;
     const { person, entry } = member;
     const snapshot = snapshotOf(issue);
     if (!(await store.claimSeen(person.id, snapshot))) return;
-    try {
-      const text = newTaskText(snapshot, issue.dueDate, mentionOf(entry));
-      const sent = await api.sendMessage(chatId, text, {
-        ...HTML_OPTIONS,
-        message_thread_id: department.topicId,
-        disable_notification: true,
-        reply_markup: reminderKeyboard(issue.id, snapshot.url),
-      });
+    const result = await sendPrivately(
+      this.options,
+      { telegramId: entry.telegramId, personId: person.id },
+      privateNewTaskText(snapshot, issue.dueDate),
+      reminderKeyboard(issue.id, snapshot.url),
+    ).catch(async (error: unknown) => {
+      await store.releaseSeen(person.id, issue.id);
+      throw error;
+    });
+    if (result.outcome === 'sent') {
       summary.announced += 1;
-      // The buttons under the message find their person through this record.
-      await store.recordAnnouncement(person.id, issue.id, chatId, sent.message_id).catch((error: unknown) => {
-        logError(logger, error, 'new_task_record_failed');
-      });
-      await this.options.honks.record({
-        chatId,
-        messageId: sent.message_id,
-        personId: person.id,
-        issueId: issue.id,
-        kind: 'NEW_TASK',
-        identifier: snapshot.identifier,
-        title: snapshot.title,
-        url: snapshot.url,
-        postedAt: this.options.clock(),
-      });
-      // Group messages are silent; the person is pinged privately. Whatever happens to the ping, the announcement stands.
-      const ping = await pingPrivately(
-        { api, logger, store, now: this.options.clock(), ...(this.options.execGate ? { execGate: this.options.execGate } : {}) },
-        entry,
-        { kind: 'new task', departmentName: department.name, issue: snapshot },
-        { chatId, topicId: department.topicId, messageId: sent.message_id },
-      );
-      if (ping === 'sent') summary.pinged += 1;
-      if (ping !== 'sent') summary.noPing += 1;
-    } catch (error) {
-      logError(logger, error, 'new_task_send_failed');
-      // A bot that was removed from the group (403) is not asked again every five minutes; any other failure is retried at the next poll.
-      if (error instanceof GrammyError && error.error_code === 403) return;
+      await this.recordNotice(person.id, issue.id, entry.telegramId, result.messageId);
+      return;
+    }
+    if (result.outcome === 'refused') {
+      await store.releaseSeen(person.id, issue.id);
+      summary.failures += 1;
+      return;
+    }
+    // Possibly delivered: never announced a second time.
+    if (result.outcome === 'uncertain') return;
+    const department = departmentOf(departments, entry.linearEmail);
+    if (department && isGroupTask(departments, issue.id)) await this.postInGroup(member, department, issue, snapshot, summary);
+    else summary.unreached += 1;
+  }
+
+  /** The buttons under the message find their person through this record. */
+  private async recordNotice(personId: string, issueId: string, chatId: number, messageId: number): Promise<void> {
+    await this.options.store.recordAnnouncement(personId, issueId, chatId, messageId).catch((error: unknown) => {
+      logError(this.options.logger, error, 'new_task_record_failed');
+    });
+  }
+
+  private async postInGroup(member: Member, department: DepartmentEntry, issue: LinearIssue, snapshot: IssueSnapshot, summary: NewTaskSummary): Promise<void> {
+    const { store, clock, departments } = this.options;
+    const { person, entry } = member;
+    const { chatId } = departments;
+    const result = await sendInGroup(this.options, { chatId, topicId: department.topicId }, newTaskText(snapshot, issue.dueDate, mentionOf(entry)), snapshot);
+    if (result.outcome === 'sent') {
+      summary.posted += 1;
+      await this.recordNotice(person.id, issue.id, chatId, result.messageId);
+      const { identifier, title, url } = snapshot;
+      await this.options.honks.record({ chatId, messageId: result.messageId, personId: person.id, issueId: issue.id, kind: 'NEW_TASK', identifier, title, url, postedAt: clock() });
+      return;
+    }
+    if (result.outcome === 'refused') {
       await store.releaseSeen(person.id, issue.id);
       summary.failures += 1;
     }
+    // A bot that was removed from the group is not asked again every five minutes, and a post that may be out is never repeated.
+    if (result.outcome === 'unreachable') summary.unreached += 1;
   }
 }

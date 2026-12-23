@@ -110,12 +110,52 @@ const SPOKEN_MONTHS: Record<Language, readonly string[]> = {
 export function spokenDateTime(instant: Date, now: Date, language: Language): string {
   const p = berlinParts(instant);
   const two = (n: number): string => String(n).padStart(2, '0');
-  const month = SPOKEN_MONTHS[language][p.month - 1]!;
   const year = p.year === berlinParts(now).year ? undefined : p.year;
-  let date: string;
-  if (language === 'uz') date = `${year === undefined ? '' : `${year}-yil `}${p.day}-${month}`;
-  else date = `${p.day}${language === 'de' ? '.' : ''} ${month}${year === undefined ? '' : ` ${year}`}`;
-  return `${date}, ${two(p.hour)}:${two(p.minute)}`;
+  return `${withYear(spokenDay(p.day, p.month, language), year, language)}, ${two(p.hour)}:${two(p.minute)}`;
+}
+
+function spokenDay(day: number, month: number, language: Language): string {
+  const name = SPOKEN_MONTHS[language][month - 1]!;
+  if (language === 'uz') return `${day}-${name}`;
+  return `${day}${language === 'de' ? '.' : ''} ${name}`;
+}
+
+function withYear(date: string, year: number | undefined, language: Language): string {
+  if (year === undefined) return date;
+  return language === 'uz' ? `${year}-yil ${date}` : `${date} ${year}`;
+}
+
+/**
+ * One calendar day, or a span of days with both ends included, as a sentence in `language` names it: "22 Dec",
+ * "20 to 22 Dec". The year stands when it is not that of `now`, and on both ends of a span that crosses a new year.
+ */
+export function spokenDays(first: IsoDate, last: IsoDate, now: Date, language: Language): string {
+  const [from, to] = [first, last].map((date) => {
+    const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+    return { year, month, day };
+  }) as [{ year: number; month: number; day: number }, { year: number; month: number; day: number }];
+  const thisYear = berlinParts(now).year;
+  const crosses = from.year !== to.year;
+  const endYear = crosses || to.year !== thisYear ? to.year : undefined;
+  const end = spokenDay(to.day, to.month, language);
+  if (first === last) return withYear(end, endYear, language);
+  // Within one month the month is named once, except in Uzbek, whose endings need it on both days.
+  const shared = !crosses && from.month === to.month && language !== 'uz';
+  const full = spokenDay(from.day, from.month, language);
+  const start = withYear(shared ? `${from.day}${language === 'de' ? '.' : ''}` : full, crosses ? from.year : undefined, language);
+  switch (language) {
+    case 'en':
+      return `${start} to ${withYear(end, endYear, language)}`;
+    case 'de':
+      return `${start} bis ${withYear(end, endYear, language)}`;
+    case 'ru':
+      return `${from.day === 2 ? 'со' : 'с'} ${start} по ${withYear(end, endYear, language)}`;
+    case 'uz': {
+      // The year of a span within one year leads it and is said once.
+      const span = `${start}dan ${crosses ? withYear(end, endYear, language) : end}gacha`;
+      return crosses ? span : withYear(span, endYear, language);
+    }
+  }
 }
 
 const londonFormatter = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });

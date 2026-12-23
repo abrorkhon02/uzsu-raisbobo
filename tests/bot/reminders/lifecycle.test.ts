@@ -60,7 +60,7 @@ describe('shutdown', () => {
     await shutdown;
     expect(stopped).toBe(true);
     // The run finished before the shutdown returned: its message is out.
-    expect((await run).sent).toBe(1);
+    expect((await run).posted).toBe(1);
     expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
   });
 

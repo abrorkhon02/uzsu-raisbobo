@@ -8,7 +8,6 @@ import type { Store } from '../store/types';
 import { closedHonkText, replacedHonkText } from './copy';
 import { HTML_OPTIONS } from './html';
 import { isAssignedTo, isOpen, listAssigned } from './issues';
-import { dismissPing } from './pings';
 import type { HonkRecord } from './types';
 
 /** A handled honk stays this long after the person pressed a button. */
@@ -106,15 +105,13 @@ export class HonkService {
 
   /**
    * Removes one message by delete, else by cutting it to one line. Marks it
-   * gone when the outcome is final, and a replaced or closed message takes
-   * its private ping with it.
+   * gone when the outcome is final.
    */
   async remove(honk: HonkRecord, reason: RemovalReason): Promise<Removal> {
-    const { store, api, logger } = this.options;
+    const { store } = this.options;
     const result = await this.takeDown(honk, reason);
     if (result === 'retry') return result;
     await store.markHonkGone(honk.chatId, honk.messageId);
-    if (reason !== 'handled') await dismissPing({ api, logger, store }, honk.chatId, honk.messageId);
     return result;
   }
 

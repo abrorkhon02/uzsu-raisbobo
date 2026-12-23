@@ -5,19 +5,21 @@
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
 import { linkOf, openLink, webAddress } from './links.js?v=52288b8c5115';
 import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=8bae4ea4b20c';
-import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
+import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=844811d11d52';
+import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { longTexts } from './fold.js?v=5fe9abe2e44e';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=f1bed7d9679b';
-import { threadViews } from './thread.js?v=6bae0c670bbb';
+import { chatCalls, conversationStore } from './conversations.js?v=ea5610872c30';
+import { threadViews } from './thread.js?v=35de9795ef02';
 import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=777bfb020475';
-import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=614a4d6f7f8a';
+import { DELETE_FAILED, navigation } from './menu.js?v=d113631d6875';
+import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=64f868c4331a';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
 
-export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
+export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
+export { quoteOf } from './quote.js?v=844811d11d52';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -108,6 +110,10 @@ function rowFrom(value) {
       delete row.pageId;
     }
   }
+  // In a thread an answer comes with the text of its whole page beside the first part.
+  if (value.role === 'rais' && row.closed !== true && typeof value.whole === 'string') Object.assign(row, { markdown: value.whole, whole: true });
+  // Whether its page opens could not be told just now: what the page shows of it already stays.
+  if (value.role === 'rais' && value.unproven === true) row.unproven = true;
   if (value.role === 'user') {
     const spoken = storedVoice(value.markdown);
     if (spoken !== null) {
@@ -120,9 +126,12 @@ function rowFrom(value) {
   }
   if (value.role === 'user' && value.reply !== null && typeof value.reply === 'object') {
     const { messageId, quote } = value.reply;
+    const quoteOk = typeof quote === 'string' && quote !== '' && quote === quote.trim() && quote.length <= MAX_QUOTE_CHARS;
     const idOk = typeof messageId === 'number' && Number.isInteger(messageId) && messageId >= MIN_MESSAGE_ID && messageId <= MAX_MESSAGE_ID;
     if (idOk && quote === undefined) row.reply = { messageId };
-    else if (idOk && typeof quote === 'string' && quote !== '' && quote === quote.trim() && quote.length <= MAX_QUOTE_CHARS) row.reply = { messageId, quote };
+    else if (idOk && quoteOk) row.reply = { messageId, quote };
+    // Without a message it quotes the answer its thread follows.
+    else if (messageId === undefined && quoteOk) row.reply = { quote };
   }
   return row;
 }
@@ -166,15 +175,6 @@ function reactionIn(state, row) {
   return set === undefined ? row.reaction : (set ?? undefined);
 }
 
-/** A quote cut to the limit, trimmed at both ends; the cut never splits an emoji or another character of two code units. */
-export function quoteOf(text) {
-  const clean = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
-  if (clean.length <= MAX_QUOTE_CHARS) return clean;
-  const last = clean.charCodeAt(MAX_QUOTE_CHARS - 1);
-  const end = last >= 0xd800 && last <= 0xdbff ? MAX_QUOTE_CHARS - 1 : MAX_QUOTE_CHARS;
-  return clean.slice(0, end).trimEnd();
-}
-
 /** Every file the chat holds: those of the tray and those on a question's row. */
 const allFiles = ({ tray, rows }) => [...tray, ...rows.flatMap((row) => row.files ?? [])];
 
@@ -192,7 +192,7 @@ const shownState = (state) => (state.hidden === undefined || state.hidden.length
  * chosen pictures and recordings. `fits(text)` tells whether the composer can take a text back next to what was typed
  * since, `blank()` whether its field is empty.
  */
-export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, held = () => false, sending = () => {}, gone = () => false, fileKey }) {
+export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, held = () => false, sending = () => {}, gone = () => false, placed = () => Promise.resolve(null), fileKey }) {
   let state = {
     phase: 'loading',
     rows: [],
@@ -280,6 +280,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   };
   /** Whether the reader may still see the message a reply names, as far as the page knows. */
   const quotable = (id, { rows, hasMore } = state) => {
+    // The answer a thread follows is read apart from its messages, and takes the thread with it.
+    if (id === undefined) return true;
     const row = rows.find((item) => item.id === id);
     return row === undefined ? hasMore && !lost.has(id) : row.closed !== true;
   };
@@ -303,7 +305,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed', busy: status === 503 });
     const rows = body.rows.filter(isRow).map(rowFrom);
     const hasMore = body.rows.length >= PAGE_SIZE;
-    mark = body.mark;
+    mark = body.mark ?? null;
     readAs = new Map(rows.map((row) => [row.id, row.markdown]));
     noteLost(rows, hasMore);
     // The limit is set from every read, so a reload of a chat that was locked unlocks it once the day has a free request again.
@@ -323,6 +325,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ olderBusy: false, olderFailed: true });
     const older = body.rows.filter(isRow).map(rowFrom);
     for (const row of older) readAs.set(row.id, row.markdown);
+    if (older.some((row) => row.unproven === true)) mark = null;
     const page = { hasMore: body.rows.length >= PAGE_SIZE, rows: [...older, ...state.rows] };
     return set({ olderBusy: false, olderFailed: false, ...page, reply: barOn(state.reply, page) }, 'top');
   };
@@ -363,7 +366,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
         reply: barOn(state.reply, { rows, hasMore }),
       });
     }
-    mark = body.mark;
+    mark = body.mark ?? null;
   };
 
   /** Locks the chat on the server's refusal of a reader who lost access; says whether `status` was one. */
@@ -402,7 +405,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (state.rows === rows && state.reactions === reactions && !busy(offScreen)) merge(body);
     // A read asked before the reader came back does not count for that visit.
     if (asked !== visits) mark = null;
-    return true;
+    // A page of a row could not be judged: read again, later each time.
+    return typeof body.mark === 'string';
   };
   /** Reads this chat again for a thread on screen that shows one of its answers; false when no read of it landed. */
   const lookAgain = async () => {
@@ -585,7 +589,25 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     set({ rows: state.rows.map((row) => (row.id === state.pending.localId ? { ...row, files } : row)) });
   };
 
+  /** Puts the words of a quote known by its place alone on the question that waits for them; its bar keeps the place. */
+  const withWords = (reply, quote) => {
+    const named = quote === '' ? undefined : { quote };
+    if (named !== undefined) bars.set(named, bars.get(reply));
+    const put = ({ reply: _place, ...rest }) => ({ ...rest, ...(named === undefined ? {} : { reply: named }) });
+    set({ pending: put(state.pending), rows: state.rows.map((row) => (row.id === state.pending.localId ? put(row) : row)) }, 'end');
+    return named;
+  };
+
   const dispatch = async (clientId, text, pageId, reply, localId = `l-${clientId}`) => {
+    // The one spot where a place becomes words: a bar, a draft and a handed over question hold the place alone.
+    const at = bars.get(reply)?.at;
+    if (at !== undefined && reply.quote === undefined) {
+      const quote = await placed(at);
+      if (state.pending?.clientId !== clientId) return;
+      // The answer could not be read just now: the question waits with its quote and never goes without it.
+      if (quote === null) return set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), reply } }, 'end');
+      reply = withWords(reply, quote);
+    }
     if (removing.size > 0) {
       await Promise.all(removing);
       // Withdrawn while it waited.
@@ -646,9 +668,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       if (voice !== undefined) voice.words = undefined;
       return set({ pending: null, failed: { clientId: newId(), text, localId, ...(reply === undefined ? {} : { reply }) } }, 'end');
     }
-    // Over today's limit nothing was kept: the bubble goes, the text returns to the field and the chat locks.
+    // Over today's limit nothing was kept: the bubble goes, the text returns to the field with its quote and the chat locks.
     if (status === 200 && body !== null && typeof body === 'object' && body.notice === 'limit' && (body.question === undefined || body.question === null)) {
-      return withdraw({ back: files, limit: true, note: { kind: 'info', text: LIMIT_NOTE }, reply: state.reply });
+      return withdraw({ back: files, limit: true, note: { kind: 'info', text: LIMIT_NOTE } });
     }
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
     // With no reply, or a server that broke while answering, the question may be stored all the same.
@@ -686,14 +708,15 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   /**
    * Starts a turn for typed text, files or a recording, all in one change of state: the question's bubble, what returns
    * to the tray and what the composer gives up. `pageId` is named by an answer page (its id) or a suggestion (null),
-   * which take nothing the composer holds. Returns the answer page and quoted reply the question goes with.
+   * which take nothing the composer holds; `quoted` is the quote a page's question comes with. Returns the answer page
+   * and quoted reply the question goes with.
    */
-  const startTurn = (clientId, { text = '', files = [], voice, pageId }) => {
+  const startTurn = (clientId, { text = '', files = [], voice, pageId, quoted = null }) => {
     sending();
     const own = pageId !== undefined;
     const spoken = voice === undefined ? {} : { voice };
-    const bar = own ? null : state.reply;
-    const reply = bar === null ? undefined : { messageId: bar.messageId, ...(bar.quote === '' ? {} : { quote: bar.quote }) };
+    const bar = own ? quoted : state.reply;
+    const reply = bar === null ? undefined : { ...(bar.messageId === undefined ? {} : { messageId: bar.messageId }), ...(bar.quote === '' ? {} : { quote: bar.quote }) };
     if (reply !== undefined) bars.set(reply, bar);
     const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true, ...spoken, ...(files.length > 0 ? { files } : {}), ...(reply === undefined ? {} : { reply }) };
     // The files of a failed message this one replaces return to the tray, so they can still be sent.
@@ -725,13 +748,13 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     return { followUp, reply };
   };
 
-  const send = async (raw, pageId) => {
+  const send = async (raw, pageId, quoted) => {
     const text = typeof raw === 'string' ? raw.trim() : '';
     // Only the composer (no pageId) takes what it holds; an answer page names its page and a suggestion passes null.
     const files = pageId !== undefined || state.draftPage !== null ? [] : state.tray.filter(goesAlong);
     if ((text === '' && files.length === 0) || !canSend(state)) return;
     const clientId = newId();
-    const { followUp, reply } = startTurn(clientId, { text, files, pageId });
+    const { followUp, reply } = startTurn(clientId, { text, files, pageId, quoted });
     await dispatch(clientId, text, followUp, reply);
   };
 
@@ -778,6 +801,32 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     await dispatch(failed.clientId, failed.text, failed.pageId, reply, failed.localId);
   };
 
+  /**
+   * Makes the question sent under `clientId` one to send as new, for a conversation the server deleted under it: a retry
+   * under the same id would come back to the deleted one. Resolves once that send has ended, to false when no such
+   * question waits here.
+   */
+  const renew = async (clientId) => {
+    if (clientId === undefined) return false;
+    if (state.pending?.clientId === clientId) {
+      await new Promise((ended) => {
+        const listener = (next) => {
+          if (next.pending?.clientId === clientId) return;
+          listeners.delete(listener);
+          ended();
+        };
+        listeners.add(listener);
+      });
+    }
+    const { failed } = state;
+    if (failed?.clientId !== clientId) return false;
+    const voice = rowOf(failed.localId)?.voice;
+    // A recording is heard again under the new id.
+    if (voice !== undefined) voice.words = undefined;
+    set({ failed: { ...failed, clientId: newId(), lost: undefined } });
+    return true;
+  };
+
   const select = (id) => {
     const row = rowOf(id);
     if (row === undefined || row.local === true || row.closed === true) return;
@@ -794,7 +843,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const row = rowOf(id);
     if (state.limit || row === undefined || row.role !== 'rais' || row.unsaved === true || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text === undefined ? plainTextOf(row.markdown) : text);
-    set({ reply: { messageId: row.id, quote, label: 'Replying to Rais', icon: 'reply', ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
+    set({ reply: { messageId: row.id, ...replying(quote), ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
   };
 
   const startQuote = (id, text) => {
@@ -802,8 +851,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (state.limit || row === undefined || row.role !== 'rais' || row.unsaved === true || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text);
     if (quote === '') return;
-    set({ reply: { messageId: row.id, quote, label: 'Quoting', icon: 'quote', ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
+    set({ reply: { messageId: row.id, ...quoting(quote), ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
   };
+
+  /** Puts a quote of the answer a thread follows into the bar: `bar.at` is its place in that answer, and its words stay out of the state. */
+  const quoteAnswer = (bar) => !state.limit && set({ reply: { ...bar, quote: '' }, menu: null, picker: null, selected: null, highlight: null });
 
   const cancelReply = () => state.reply !== null && set({ reply: null });
 
@@ -984,6 +1036,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     voiceNote,
     clearVoiceNote,
     retry,
+    renew,
     freeRoom,
     addFiles,
     unsent,
@@ -996,6 +1049,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     select,
     startReply,
     startQuote,
+    quoteAnswer,
     cancelReply,
     keep,
     dropPage,
@@ -1024,6 +1078,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
 /** A thread whose answer no longer opens to the reader. */
 const isRemoved = (status, body) => status === 410 && body !== null && typeof body === 'object' && body.state === 'removed';
+
+/** Whether words can be quoted: with no field to ask in, or none that takes a question today, there is nothing to quote for. */
+export const canQuote = (state) => state.phase === 'ready' && !state.limit;
 
 /** Whether the chat takes a question now: loaded, under the limit and not waiting for an answer. */
 const canSend = (state) => state.phase === 'ready' && !state.limit && state.pending === null && !state.sealing;
@@ -1223,6 +1280,7 @@ function quoteBlock(reply, state) {
   const loaded = state.rows.some((row) => row.id === reply.messageId);
   const label = el('span', { class: 'q-l' }, 'Rais');
   const quote = el('span', { class: 'q-t' }, reply.quote);
+  if (reply.messageId === undefined) return el('button', { class: 'qblock', type: 'button', 'data-action': 'answer-jump' }, label, quote);
   if (!loaded) return el('div', { class: 'qblock' }, label, quote);
   return el('button', { class: 'qblock', type: 'button', 'data-action': 'quote-jump', 'data-id': String(reply.messageId) }, label, quote);
 }
@@ -1276,7 +1334,8 @@ function answerBubble(row, state, withRow, options) {
   const blocks = takeSources(readBlocks(row.markdown).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener))))), taken);
   const wide = blocks.some((node) => node.tag === 'div' && node.attrs?.class === 'tbl');
   const children = blocks.map((node) => (node.tag === 'div' && node.attrs?.class === 'tbl' ? { ...node, attrs: { ...node.attrs, role: 'region', 'aria-label': 'Table, scrolls sideways' } } : node));
-  if (row.pageId !== undefined) children.push(el('a', { class: 'open', href: `/a/${row.pageId}` }, 'Open full answer', icon('chevron', 16, '2.25')));
+  // Nothing in a thread leads into another one.
+  if (row.pageId !== undefined && options?.thread !== true) children.push(el('a', { class: 'open', href: `/a/${row.pageId}` }, 'Open full answer', icon('chevron', 16, '2.25')));
   const sources = sourceLinks(row, taken);
   if (sources.length > 0) children.push(el('div', { class: 'src' }, ...sources));
   // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
@@ -1438,16 +1497,6 @@ function sheetTree(sheet) {
   ];
 }
 
-function replyBar(reply) {
-  return el(
-    'div',
-    { class: 'replybar' },
-    el('span', { class: 'rb-i', 'aria-hidden': 'true' }, icon(reply.icon, 18)),
-    el('span', { class: 'rb-tt' }, el('span', { class: 'rb-l' }, reply.label), el('span', { class: 'rb-t' }, reply.quote)),
-    el('button', { class: 'ib rb-x', type: 'button', 'aria-label': 'Cancel reply', 'data-action': 'cancel-reply' }, icon('close', 18)),
-  );
-}
-
 /**
  * What the screen shows for a state: the message list (class and nodes), the note line, the reply bar, the composer
  * flags, the gate flag (the chat is not available: no composer) and the target sheet. ctx is { now, locale, timeZone }.
@@ -1599,10 +1648,11 @@ export async function deliverFollowUp(chat, entry, field) {
   if (chat.state.phase !== 'ready') return entry;
   if (chat.state.limit) {
     restoreDraft(field, { text: entry.text });
+    if (entry.reply !== undefined) chat.keep({ reply: entry.reply, pageId: chat.state.draftPage });
     return null;
   }
   if (chat.state.pending !== null) return entry;
-  await chat.send(entry.text, entry.pageId);
+  await chat.send(entry.text, entry.pageId, entry.reply);
   return null;
 }
 
@@ -1611,7 +1661,8 @@ const OPEN_KEY = 'rais.open';
 
 /**
  * Keeps a message that is not sent yet while the details form is open or its files go up: its text, quoted reply and
- * answer page. The words of a chat summary are never stored: a reply to one keeps only the message it names.
+ * answer page. The words of a chat summary are never stored: a reply to one keeps only the message it names. The bar of
+ * a quote of the answer a thread follows holds only its place in it.
  */
 function keepDraft(storage, draft) {
   const reply = draft.reply?.summary === true ? { ...draft.reply, quote: '' } : draft.reply;
@@ -1782,7 +1833,6 @@ function boot() {
   let sheetEnterTimer = 0;
   let sheetLeaving = false;
   let sheetLeaveTimer = 0;
-  let selPop = null;
   let scrollAnim = 0;
   let seen = new Set();
   let baseline = true;
@@ -1865,6 +1915,26 @@ function boot() {
   /** The reaction picker that is open, not one on its way out. */
   const openPanel = () => [...msgs.querySelectorAll('.rxp')].find((node) => !node.classList.contains('leaving')) ?? null;
   const pickerOptions = () => [...(openPanel()?.querySelectorAll('.emo-b') ?? [])];
+  /**
+   * With a mouse, an older answer's floating toolbar goes with the picker once an emoji is chosen and is back at the next
+   * hover, so the chip never moves it under the pointer. `spent` names that answer meanwhile.
+   */
+  let spent = null;
+  const toolbarOf = (id) => msgs.querySelector(`.ai[data-id="${id}"]`)?.querySelector('.pick') ?? null;
+  const unspend = () => {
+    if (spent === null) return;
+    toolbarOf(spent)?.classList.remove('spent');
+    spent = null;
+  };
+  const spend = (id) => {
+    const bar = toolbarOf(id);
+    if (bar === null || globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches !== true) return;
+    unspend();
+    spent = id;
+    bar.classList.add('spent');
+    // Focus left in the answer would show the toolbar again without a hover.
+    if (bar.parentElement.contains(document.activeElement)) document.activeElement.blur();
+  };
   /** Gives focus back to the React button of an answer, or to the answer when the button is gone. */
   const focusReact = (id) => {
     const back = msgs.querySelector(`[data-action="react"][data-id="${id}"]`) ?? msgs.querySelector(`.ai[data-id="${id}"]`);
@@ -2147,6 +2217,17 @@ function boot() {
     else if (item.followUp !== undefined) globalThis.queueMicrotask(() => void deliver(item));
     else if (state.pending === null && state.failed === null && !state.sealing) delete item.asks;
   };
+  /**
+   * The quote at a place in the answer a thread follows: of the text the thread shows, else of its page read now. Empty
+   * when the place does not fit or the page is closed, null when the answer cannot be read.
+   */
+  const quoteIn = async (item, at) => {
+    if (item.block !== undefined) return quoteAt(item.block.text, at);
+    if (item.pageId === undefined) return null;
+    const { status, body } = await calls.answer(item.pageId);
+    if (status === 200 && typeof body?.markdown === 'string') return quoteAt(answerText(body.markdown), at);
+    return status === 403 || status === 404 || status === 410 ? '' : null;
+  };
   /** A follow-up from the page of a full answer goes to the thread of that page. */
   const followThread = async (waiting) => {
     // The list says whether the page has a thread already.
@@ -2156,7 +2237,7 @@ function boot() {
     const holder = row.id === undefined ? (await calls.answer(waiting.pageId)).body?.conversation : undefined;
     // A reader who went elsewhere while this waited stays there: the thread answers off screen and is marked as new.
     const thread = threads.openFrom(row, typeof holder === 'string' ? store.known(holder) : undefined, { onScreen: entry.main });
-    thread.followUp = waiting;
+    thread.followUp = { pageId: waiting.pageId, text: waiting.text, ...(waiting.quote === undefined ? {} : { reply: { ...quoting(''), at: waiting.quote } }) };
     await deliver(thread);
   };
   const loadChat = async () => {
@@ -2197,81 +2278,30 @@ function boot() {
     }
   };
 
-  /** Places the selection popover above the selected range, or below it, clamped inside the viewport below the header. */
-  const placeSelPop = (node, range, bubble) => {
-    const width = node.offsetWidth;
-    const height = node.offsetHeight;
-    const rect = range.getBoundingClientRect();
-    const vw = document.documentElement.clientWidth;
-    const vh = globalThis.innerHeight;
-    const edge = 8;
-    const topMin = HEADER + edge;
-    const left = Math.max(edge, Math.min(rect.right - width, vw - width - edge));
-    let top = rect.top - height - edge;
-    if (top < topMin) {
-      const below = rect.bottom + edge;
-      top = below <= vh - edge - height ? below : top;
-    }
-    top = Math.max(topMin, Math.min(top, vh - edge - height));
-    const base = bubble.getBoundingClientRect();
-    node.style.right = 'auto';
-    node.style.left = `${left - base.left}px`;
-    node.style.top = `${top - base.top}px`;
-  };
-
-  const clearSelPop = () => {
-    if (selPop !== null) {
-      selPop.node.remove();
-      selPop = null;
-    }
-  };
-  const updateSelPop = () => {
-    const selection = document.getSelection();
-    if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) {
-      clearSelPop();
-      return;
-    }
-    const selectedText = selection.toString();
-    if (selectedText.trim() === '') {
-      clearSelPop();
-      return;
-    }
-    const range = selection.getRangeAt(0);
-    const startNode = range.startContainer;
-    const endNode = range.endContainer;
-    const startEl = startNode instanceof Element ? startNode : startNode.parentElement;
-    const endEl = endNode instanceof Element ? endNode : endNode.parentElement;
-    const bubble = startEl?.closest('.ai') ?? null;
-    if (bubble === null || bubble !== endEl?.closest('.ai') || !msgs.contains(bubble) || bubble.classList.contains('think')) {
-      clearSelPop();
-      return;
-    }
-    const id = bubble.dataset.id;
-    // Quote and Reply both name the stored message.
-    if (id === undefined || chat.state.rows.some((row) => String(row.id) === id && row.unsaved === true)) {
-      clearSelPop();
-      return;
-    }
-    if (selPop !== null && selPop.id === id && selPop.text === selectedText && selPop.node.parentElement === bubble) return;
-    clearSelPop();
-    chat.closeMenu();
-    chat.closePicker();
-    const node = build([
-      el(
-        'div',
-        { class: 'qpop', role: 'toolbar', 'aria-label': 'Selection actions' },
-        el('button', { class: 'qp', type: 'button', 'data-action': 'quote-sel' }, icon('quote', 16), el('span', null, 'Quote')),
-        el('button', { class: 'qp', type: 'button', 'data-action': 'reply-sel' }, icon('reply', 16), el('span', null, 'Reply')),
-      ),
-    ])[0];
-    if (!(node instanceof globalThis.HTMLElement)) return;
-    node.addEventListener('pointerdown', (event) => event.preventDefault());
-    node.addEventListener('mousedown', (event) => event.preventDefault());
-    bubble.appendChild(node);
-    placeSelPop(node, range, bubble);
-    selPop = { node, id, text: selectedText, range: range.cloneRange(), bubble };
-  };
-  document.addEventListener('selectionchange', updateSelPop);
+  const selPop = selectionPop({
+    build,
+    hostOf: (element) => {
+      const host = element?.closest('.ai, .ans') ?? null;
+      return host === null || !msgs.contains(host) || host.classList.contains('think') ? null : host;
+    },
+    pick: (host, range, words) => {
+      if (!canQuote(chat.state)) return null;
+      if (host.classList.contains('ans')) {
+        const answer = threads.textIn(host);
+        const at = answer === undefined ? null : placeOf(host, range, answer);
+        return at === null || quoteAt(answer, at) === '' ? null : { at };
+      }
+      const { id } = host.dataset;
+      // Quote and Reply both name the stored message.
+      return id === undefined || chat.state.rows.some((row) => String(row.id) === id && row.unsaved === true) ? null : { id, words };
+    },
+    opening: () => {
+      chat.closeMenu();
+      chat.closePicker();
+    },
+    clips: (host) => host.classList.contains('ans'),
+    bounds: () => ({ top: HEADER, bottom: composer.getBoundingClientRect().top || globalThis.innerHeight }),
+  });
 
   const stopSheetEnter = () => {
     sheetEntering = false;
@@ -2392,10 +2422,11 @@ function boot() {
   };
   const syncReply = (state, screen) => {
     const draft = state.reply;
-    const key = draft === null ? null : `${draft.messageId}\u0001${draft.label}\u0001${draft.quote}`;
+    const quote = draft === null ? '' : takeQuoted(state, draft);
+    const key = draft === null ? null : `${draft.messageId}\u0001${draft.label}\u0001${quote}`;
     if (key === replyKey) return;
     replyKey = key;
-    replySlot.replaceChildren(...(screen.reply === null ? [] : build([screen.reply])));
+    replySlot.replaceChildren(...(draft === null ? [] : build([draft.at === undefined ? screen.reply : replyBar({ ...draft, quote })])));
   };
 
   const settleScroll = () => {
@@ -2444,6 +2475,20 @@ function boot() {
     const dest = rect.height > free ? top - CLEAR : top - CLEAR - (free - rect.height) / 2;
     const end = Math.max(0, msgs.scrollHeight - msgs.clientHeight);
     msgs.scrollTo({ top: Math.max(0, Math.min(dest, end)), behavior: reduced() ? 'auto' : 'smooth' });
+  };
+
+  let answerLit = 0;
+  /** Shows the answer the thread follows, marked for as long as a message jumped to. */
+  const jumpToAnswer = () => {
+    const answer = msgs.querySelector('.ans');
+    if (answer === null) return;
+    jumpToRow(answer);
+    window.clearTimeout(answerLit);
+    answer.classList.remove('hl');
+    // Read so that a second jump starts the highlight over.
+    void answer.offsetWidth;
+    answer.classList.add('hl');
+    answerLit = window.setTimeout(() => answer.classList.remove('hl'), 1800);
   };
 
   /** Swaps the copy icons for the confirmation and back, and keeps the timer that takes it away. */
@@ -2609,7 +2654,7 @@ function boot() {
     root.classList.toggle('blocked', state.phase === 'blocked');
     composer.hidden = screen.gate;
 
-    clearSelPop();
+    selPop.clear();
     const animated = new Set();
     const liveAnswers = new Set();
     // A reaction that arrives on a row already on screen pops; one read with the history just shows.
@@ -2660,6 +2705,7 @@ function boot() {
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');
     msgs.replaceChildren(...build(screen.msgs.nodes));
+    if (spent !== null) toolbarOf(spent)?.classList.add('spent');
     threads.paint(state);
     if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');
     player.paint();
@@ -2806,6 +2852,16 @@ function boot() {
 
     if (state.phase === 'ready' && state.hasMore && !state.olderBusy && !state.olderFailed && msgs.scrollHeight <= msgs.clientHeight) void chat.loadOlder();
   };
+  /** The text the bar shows. A quote known by its place gets it from the answer on screen, and none until that shows; one that does not fit it goes. */
+  const takeQuoted = (state, draft) => {
+    if (draft.at === undefined) return draft.quote;
+    const answer = state.phase === 'ready' ? threads.textIn() : undefined;
+    if (answer === undefined) return '';
+    const quote = quoteAt(answer, draft.at);
+    const own = chat;
+    if (quote === '') globalThis.queueMicrotask(() => own.state.reply === draft && own.cancelReply());
+    return quote;
+  };
   /** The conversation whose waiting question the one kept draft belongs to. */
   let draftOwner = null;
   /** A thread keeps what it starts from, so it is a thread again after a reload, stored or not. */
@@ -2858,6 +2914,7 @@ function boot() {
   const refreshList = () =>
     void store.refresh((item) => item === entry).then(() => {
       store.all().forEach(seek);
+      noteOpen();
       menu?.draw();
       redrawLines();
     });
@@ -2897,7 +2954,7 @@ function boot() {
     // A chat that is not on screen has its typed text kept on its entry.
     const field = () => (item === entry ? text : { value: item.draft });
     const seed = () => ({ limit: store.main.chat.state.limit, details: store.main.chat.state.details });
-    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, fileKey: () => (fileKeys += 1) });
+    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, placed: (at) => quoteIn(item, at), fileKey: () => (fileKeys += 1) });
     item.chat = made;
     made.subscribe((state) => {
       if (item.kind === 'thread') follows(item, state);
@@ -2960,14 +3017,14 @@ function boot() {
     if (recorder.active()) recorder.cancel();
     player.stop();
     plusMenu.close();
-    document.getSelection()?.removeAllRanges();
-    clearSelPop();
+    selPop.take();
     finishReveal();
     window.cancelAnimationFrame(scrollAnim);
     scrollAnim = 0;
     chat.closeSheet();
     chat.closeMenu();
     chat.closePicker();
+    spent = null;
     chat.clearHighlight();
     chat.clearNote();
     entry.draft = text.value;
@@ -3079,11 +3136,8 @@ function boot() {
       { open: () => chat.state.picker !== null, close: closeReactions },
       {
         quiet: true,
-        open: () => selPop !== null,
-        close: () => {
-          clearSelPop();
-          document.getSelection()?.removeAllRanges();
-        },
+        open: selPop.isOpen,
+        close: selPop.take,
       },
       ...(menu === null ? [] : [menu.layers.toast, menu.layers.drawer]),
       // A recording is not left: its own buttons send or discard it.
@@ -3154,13 +3208,18 @@ function boot() {
     if (chat.state.picker !== null && Math.abs(msgs.scrollTop - pickerTop) > 4) chat.closePicker();
     if (follow !== null) return;
     syncEnd();
-    if (selPop !== null && selPop.node.isConnected) placeSelPop(selPop.node, selPop.range, selPop.bubble);
+    selPop.place();
     if (msgs.scrollTop < 160) void chat.loadOlder();
   });
   // Reader input that scrolls counts on the event itself, before another frame can move the list.
   msgs.addEventListener('wheel', yieldToReader, { passive: true });
   msgs.addEventListener('pointerdown', yieldToReader);
+  msgs.addEventListener('pointerout', (event) => {
+    const bubble = spent === null ? null : event.target.closest?.(`.ai[data-id="${spent}"]`);
+    if (bubble && !bubble.contains(event.relatedTarget)) unspend();
+  });
   document.addEventListener('keydown', (event) => {
+    unspend();
     // With nothing focused the keys still scroll the list; in the composer or the sheet they belong to that field.
     if (SCROLL_KEYS.has(event.key) && (event.target === document.body || msgs.contains(event.target))) yieldToReader();
   });
@@ -3302,12 +3361,12 @@ function boot() {
       if (chat.state.menu !== null) menuItems()[0]?.focus({ preventScroll: true });
     }
     else if (action === 'react') {
-      clearSelPop();
-      document.getSelection()?.removeAllRanges();
+      selPop.take();
       chat.togglePicker(id);
       const options = pickerOptions();
       (options.find((node) => node.getAttribute('aria-pressed') === 'true') ?? options[0])?.focus({ preventScroll: true });
     } else if (action === 'react-pick') {
+      if (!keyboard) spend(id);
       const inPicker = document.activeElement?.closest?.('.rxp') != null;
       void chat.react(id, target.textContent);
       if (inPicker) focusReact(id);
@@ -3328,14 +3387,13 @@ function boot() {
       // A second jump to the same message changes nothing by itself, so the highlight starts over.
       chat.clearHighlight();
       chat.jumpTo(id);
-    }
+    } else if (action === 'answer-jump') jumpToAnswer();
     else if (action === 'quote-sel' || action === 'reply-sel') {
-      const pop = selPop;
-      if (pop === null) return;
-      clearSelPop();
-      document.getSelection()?.removeAllRanges();
-      if (action === 'quote-sel') chat.startQuote(pop.id, pop.text);
-      else chat.startReply(pop.id, pop.text);
+      const picked = selPop.take();
+      if (picked === null) return;
+      if (picked.at !== undefined) chat.quoteAnswer({ ...(action === 'quote-sel' ? quoting : replying)(''), at: picked.at });
+      else if (action === 'quote-sel') chat.startQuote(picked.id, picked.words);
+      else chat.startReply(picked.id, picked.words);
       text.focus();
     } else if (action === 'jump') scrollToEnd();
     else if (action === 'latest') {

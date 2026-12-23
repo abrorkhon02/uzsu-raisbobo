@@ -14,12 +14,19 @@ export const byAge = (one, two) => (one.at === two.at ? one.id - two.id : one.at
  * A row on the page brought up to date from the history. What only this visit holds stays: the time the row was drawn
  * with, its local id, its recording and its files. Its sources are those of the history, which lists only what the reader
  * may open now: none there means none here. `last` is the text the history gave before, undefined for a row it never gave: the server may store a shorter text than the one it answered
- * with, so the page's text goes only when the stored one changes, or when the page of a summary no longer opens.
+ * with, so the page's text goes only when the stored one changes, or when the page of a summary no longer opens. Of a row
+ * whose page could not be judged just now, all that depends on that page stays as it is shown.
  */
 function refreshed(row, next, last) {
   const result = { ...row };
-  if (next.closed === true || (last !== undefined && last !== next.markdown)) result.markdown = next.markdown;
-  for (const key of ['pageId', 'sources', 'reaction', 'card', 'reply', 'summary', 'closed']) {
+  if (next.unproven === true) {
+    if (next.reaction === undefined) delete result.reaction;
+    else result.reaction = next.reaction;
+    return result;
+  }
+  // A row shown whole and one shown in part are different texts of the same answer.
+  if (next.closed === true || next.whole !== row.whole || (last !== undefined && last !== next.markdown)) result.markdown = next.markdown;
+  for (const key of ['pageId', 'sources', 'reaction', 'card', 'reply', 'summary', 'closed', 'whole', 'unproven']) {
     if (next[key] === undefined) delete result[key];
     else result[key] = next[key];
   }

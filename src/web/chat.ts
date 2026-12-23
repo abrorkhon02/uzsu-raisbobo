@@ -1,11 +1,12 @@
 import { TIER_RANK, type LookupLog, type Tier } from '../access';
-import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, sameReply, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
+import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, sameReply, withoutQuote, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { FileRefusal } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
-import { DETAILS_MARKER, toPlainText } from '../format/html';
+import { DETAILS_MARKER } from '../format/html';
 import { unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
+import { holdsQuote } from '../format/quotedWords';
 import { isReaction } from '../format/reactions';
 import { movedMarks, placedMarks } from '../format/citations';
 import { shownSources, type ShownSources } from '../format/sources';
@@ -13,7 +14,7 @@ import { logError } from '../logger';
 import { isPageId, pageEnd, pageExpired, pageLink } from '../pages/answerPages';
 import { inOriginGroup, newDecision, type Decision } from '../pages/pageAccess';
 import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, PageOrigin, StoredSource } from '../store/types';
-import { summaryRowParts, type SummaryRowPart } from '../summaries/summaryRows';
+import { summaryRowParts, threadRowParts, type SummaryRowPart } from '../summaries/summaryRows';
 import { conversationTitle } from '../conversationTitle';
 import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
 import { Conversations, holds, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
@@ -87,6 +88,8 @@ interface ReplayEntry {
   reply: ChatReplyRef | undefined;
   /** Whether the send asks with the transcript of its recording; a retry must too. */
   voice: boolean;
+  /** Set once the turn ended, whatever came of it. */
+  ended?: true;
   /** Set once the turn ended with an answer. */
   answered?: boolean;
   /** Set once its question or its answer was removed: neither comes back, from the running turn or a retry. */
@@ -125,22 +128,17 @@ function parseReply(value: unknown): ChatReplyRef | undefined | null {
   if (value === undefined) return undefined;
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const { messageId, quote } = value as { messageId?: unknown; quote?: unknown };
-  if (!isMessageId(messageId)) return null;
-  if (quote === undefined) return { messageId };
+  if (messageId !== undefined && !isMessageId(messageId)) return null;
+  // Without a message it quotes the answer its thread follows, and is nothing without the quote.
+  if (quote === undefined) return messageId === undefined ? null : { messageId };
   if (typeof quote !== 'string') return null;
   const trimmed = quote.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_QUOTE_CHARS || !wellFormed(trimmed)) return null;
-  return { messageId, quote: trimmed };
+  return { ...(messageId === undefined ? {} : { messageId }), quote: trimmed };
 }
 
-/** A reply that names its message and nothing of what it says. */
-const withoutQuote = ({ messageId }: ChatReplyRef): ChatReplyRef => ({ messageId });
-
-/** Whether a stored answer shows the quoted words, whatever its Markdown and line breaks. */
-function holdsQuote(markdown: string, quote: string): boolean {
-  const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
-  return flat(toPlainText(markdown)).includes(flat(quote));
-}
+/** What a send replies to: a message by its id, or with a quote alone the answer its thread follows. */
+type Named = { reply?: ChatReplyRef; summary?: { id: string } & PageOrigin };
 
 /** A place in the history a request names, undefined when it names none; null when it is malformed. */
 function parseCursor(value: unknown): ChatRowCursor | undefined | null {
@@ -159,10 +157,10 @@ function parseFiles(value: unknown): string[] | null {
   return new Set(value).size === value.length ? value : null;
 }
 
-/** What a history row says of a summary: that it is one, and the first part of its page, or that the page does not open. */
+/** What a history row says of a summary: that it is one, and the first part of its page, or that the page is closed; neither when that could not be told. */
 function summaryFields(part: SummaryRowPart | undefined): { summary?: true; firstPart?: string; closed?: true } {
   if (part === undefined) return {};
-  return { summary: true, ...(part.state === 'open' ? { firstPart: part.firstPart } : { closed: true }) };
+  return { summary: true, ...(part.state === 'open' ? { firstPart: part.firstPart } : part.state === 'closed' ? { closed: true } : {}) };
 }
 
 /** Counts one call by a person; false once `limit` of them fall within the last LIMIT_WINDOW_MS. */
@@ -252,6 +250,17 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         if (entry !== undefined) entry.removed = true;
       }
     },
+    startedBy: (userId) => {
+      const own = `${userId}:`;
+      const at = now().getTime();
+      return new Map(
+        [...replays].flatMap(([key, entry]) =>
+          key.startsWith(own) && entry.start !== undefined && entry.conversationId !== null && at - entry.at < REPLAY_MS
+            ? [[entry.conversationId, { clientId: key.slice(own.length), running: entry.ended !== true }] as const]
+            : [],
+        ),
+      );
+    },
   });
 
   const prune = (at: number): void => {
@@ -269,15 +278,19 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   /**
    * What a reply may carry, judged by the stored row it names in the conversation the call names: the quote is the
    * client's word. A summary shown without a row, or whose page is gone, leaves nothing to tell it by, so a quote is then
-   * dropped unless the row itself holds it. `summary` is the summary page the row shows.
+   * dropped unless the row itself holds it. A thread shows its answers whole, so there the page must hold the quote.
+   * `summary` is the summary page the row shows.
    */
-  const repliedTo = async (userId: number, conversationId: ConversationId, reply: ChatReplyRef): Promise<{ reply: ChatReplyRef; summary?: { id: string } & PageOrigin }> => {
+  const repliedTo = async (userId: number, conversationId: ConversationId, reply: ChatReplyRef, origin: FollowUpContext | undefined, inThread: boolean): Promise<Named> => {
+    // The answer a thread follows was read fresh, under its own access rule, as the thread was opened.
+    if (reply.messageId === undefined) return origin !== undefined && reply.quote !== undefined && holdsQuote(origin.markdown, reply.quote) ? { reply } : {};
     const row = await answer.store.getChatMessage(userId, conversationId, reply.messageId);
     if (row === null) return { reply: withoutQuote(reply) };
     if (row.answerPageId === undefined) return { reply };
     const page = await answer.store.getAnswerPage(row.answerPageId);
-    if (page === null) return { reply: reply.quote !== undefined && holdsQuote(row.text, reply.quote) ? reply : withoutQuote(reply) };
-    return page.kind === 'summary' ? { reply, summary: page } : { reply };
+    const held = page?.markdown ?? row.text;
+    const kept = (page !== null && !inThread) || (reply.quote !== undefined && holdsQuote(held, reply.quote)) ? reply : withoutQuote(reply);
+    return page?.kind === 'summary' ? { reply: kept, summary: page } : { reply: kept };
   };
 
   const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, reply, carried, voice }: Turn): Promise<AnswerTurnResult> => {
@@ -293,6 +306,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     };
     sent.then(
       (outcome) => {
+        entry.ended = true;
         if (outcome.kind === 'refused' || outcome.kind === 'details' || outcome.kind === 'failed' || outcome.kind === 'file_refused') release();
         entry.answered = outcome.kind === 'answered' && outcome.unanswered !== true;
         // The conversation now stands: what is left of the send belongs to it.
@@ -300,6 +314,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         held.release(entry.answered);
       },
       () => {
+        entry.ended = true;
         release();
         held.release(false);
       },
@@ -367,7 +382,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (origin !== undefined && fileIds.length > 0) return { kind: 'bad_request' };
     const followedPage = starts ? undefined : pageId;
     // The conversation a reply is in is the one the call names; a conversation it starts has no messages yet.
-    const named = reply === undefined ? undefined : await repliedTo(userId, 'start' in target ? target.start.parentConversationId : conversationId, reply);
+    const named = reply === undefined ? undefined : await repliedTo(userId, 'start' in target ? target.start.parentConversationId : conversationId, reply, origin, !starts && origin !== undefined);
     const summary = named?.summary;
     // A thread always follows the answer it started from. Elsewhere a follow-up names the page it continues, and a reply to
     // a summary follows the summary's page, unless the send names another page or carries files. The page's own access
@@ -380,7 +395,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (opened === undefined && followedPage !== undefined) return { kind: 'refused' };
     // The quote of a summary goes along only with a question that follows it, or a thread under a summary of the same chats.
     const quotable = summary === undefined || (followsSummary && opened !== undefined) || (origin?.kind === 'summary' && drawnFrom(summary, origin));
-    const carried = named === undefined || quotable ? named?.reply : withoutQuote(named.reply);
+    const carried = named?.reply === undefined || quotable ? named?.reply : withoutQuote(named.reply);
     const followed = opened === undefined ? undefined : wanted;
     let followUp = origin ?? opened;
     /** The refusal of this send: a thread whose answer closed on the way says so to its person. */
@@ -451,6 +466,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // Over the daily cap: nothing was stored, so there is no question to show, only the limit.
     if (result.kind === 'limit') return { kind: 'ok', body: LIMIT_BODY };
     const answerRow = result.answer;
+    // A thread shows its answers whole, from their pages under the rule of opening them; one that does not open now leaves the part above.
+    const whole = origin === undefined || answerRow?.pageId === undefined ? undefined : (await threadRowParts(answer, userId, [{ messageId: answerRow.id, bot: true, pageId: answerRow.pageId, text: answerRow.markdown }], now)).whole.get(answerRow.id);
+    if (whole !== undefined && answerRow !== null && answerRow.ofSummary !== true) {
+      const { kind } = await answer.access.tier(userId, { fresh: true });
+      sources = kind === 'none' ? {} : await sourcesNow(userId, conversationId, kind, answerRow.id, whole);
+    }
     return {
       kind: 'ok',
       body: {
@@ -463,6 +484,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 id: answerRow.id,
                 at: answerRow.at.toISOString(),
                 markdown: answerRow.markdown,
+                ...(whole === undefined ? {} : { whole }),
                 ...(answerRow.pageId === undefined ? {} : { pageId: answerRow.pageId }),
                 ...(answerRow.ofSummary === true ? { summary: true } : {}),
                 ...(answerRow.unsaved === true ? { unsaved: true } : {}),
@@ -501,14 +523,15 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   });
 
   /** Stored sources judged for this reader and against the text above them, as every read returns them. */
-  const sourcesFor = (stored: readonly StoredSource[], reader: Exclude<Tier['kind'], 'none'>, text: string): ShownSources =>
-    shownSources(stored, { tier: reader === 'exec' ? 'exec' : 'member', memberPage: answer.memberPage }, text, 'marks');
+  const sourcesFor = (stored: readonly StoredSource[], reader: Exclude<Tier['kind'], 'none'>, text: string, places: 'marks' | 'pageMarks' = 'marks'): ShownSources =>
+    shownSources(stored, { tier: reader === 'exec' ? 'exec' : 'member', memberPage: answer.memberPage }, text, places);
 
-  /** The sources of the rows of one read, by message id; an answer bound to a group lists them only for someone in that group now. */
-  const rowSources = async (userId: number, rows: readonly ChatContextRow[], reader: Exclude<Tier['kind'], 'none'>, { access }: Decision): Promise<Map<number, ShownSources>> => {
+  /** The sources of the rows of one read, by message id; an answer bound to a group lists them only for someone in that group now. `whole` has the text of rows shown whole. */
+  const rowSources = async (userId: number, rows: readonly ChatContextRow[], reader: Exclude<Tier['kind'], 'none'>, { access }: Decision, whole: ReadonlyMap<number, string> = new Map()): Promise<Map<number, ShownSources>> => {
     const listed = await Promise.all(
       rows.map(async (row) => {
-        const sources = sourcesFor(row.sources ?? [], reader, row.text);
+        const page = whole.get(row.messageId);
+        const sources = page === undefined ? sourcesFor(row.sources ?? [], reader, row.text) : sourcesFor(row.sources ?? [], reader, page, 'pageMarks');
         const open = sources.sources !== undefined && (await inOriginGroup(access, userId, row.originChatId).catch(() => false));
         return open ? [[row.messageId, sources] as const] : [];
       }),
@@ -517,10 +540,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   /** The sources of one stored answer as a read of its conversation lists them now; a failed read costs the sources, never the answer. */
-  const sourcesNow = async (userId: number, conversationId: ConversationId, reader: Exclude<Tier['kind'], 'none'>, messageId: number): Promise<ShownSources> => {
+  const sourcesNow = async (userId: number, conversationId: ConversationId, reader: Exclude<Tier['kind'], 'none'>, messageId: number, whole?: string): Promise<ShownSources> => {
     try {
       const shown = await conversations.shownAnswer(userId, conversationId, reader, messageId);
-      return shown === null ? {} : ((await rowSources(userId, [shown.row], reader, newDecision(answer))).get(messageId) ?? {});
+      return shown === null ? {} : ((await rowSources(userId, [shown.row], reader, newDecision(answer), whole === undefined ? undefined : new Map([[messageId, whole]]))).get(messageId) ?? {});
     } catch (error) {
       logError(answer.logger, error, 'replay_sources_failed');
       return {};
@@ -554,11 +577,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // Seen up to the last message date read before the rows: a row is stored before it moves the conversation's date, so a
     // message that arrives during the read stays new.
     const row = before === undefined ? target.row : undefined;
-    const [limit, details, summaries, sources] = await Promise.all([
+    const paged = (target.row?.kind === 'thread' ? threadRowParts : summaryRowParts)(answer, userId, rows, now);
+    const [limit, details, { summaries, whole, unproven }, sources] = await Promise.all([
       tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
       before === undefined && owes(),
-      summaryRowParts(answer, userId, rows, now),
-      rowSources(userId, rows, tier.kind, decision),
+      paged,
+      paged.then(({ whole: texts }) => rowSources(userId, rows, tier.kind, decision, texts)),
       row !== undefined && markSeen(userId, row),
     ]);
     return {
@@ -568,6 +592,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         ...(limit ? { limit: true } : {}),
         ...(details ? { details: true } : {}),
         ...state,
+        // Without the mark the next check reads these rows again.
+        ...(unproven.size === 0 ? {} : { mark: undefined }),
         ...(row === undefined ? {} : { conversation: { ...conversationName(row), ...(target.origin === undefined ? {} : { origin: target.origin.markdown }), ...originSources, ...(target.origin?.kind === 'summary' ? { summary: true } : {}) } }),
         ...(more ? { more: true } : {}),
         rows: rows.map((row) => ({
@@ -581,6 +607,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
           ...sources.get(row.messageId),
           ...(row.card ? { card: true } : {}),
           ...summaryFields(summaries.get(row.messageId)),
+          ...(unproven.has(row.messageId) ? { unproven: true } : {}),
+          ...(whole.has(row.messageId) ? { whole: whole.get(row.messageId) } : {}),
           clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,
         })),
       },

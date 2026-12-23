@@ -434,7 +434,7 @@ describe('the purge of old pages', () => {
         started = store.createConversation(thread({ originPageId: PAGE, originMessageId: 2 }));
         await waiting(1);
         purged = store.purgeAnswerPages(new Date(NOW.getTime() + 60_000), new Date(0), NOW);
-        await waiting(2);
+        await Promise.race([purged, waiting(2)]);
         throw undone;
       })
       .catch((error: unknown) => expect(error).toBe(undone));
@@ -457,5 +457,102 @@ describe('the table rules', () => {
   ] as [string, Partial<NewConversation>, string][])('refuse %s', async (_name, over, rule) => {
     await put(null, 4, 'when?');
     await expect(store.createConversation({ ...conversation, id: other, ...over })).rejects.toThrow(rule);
+  });
+});
+
+describe('the quotes of a page in the threads that started from it', () => {
+  const BEK = 7002;
+  const LATER = new Date(NOW.getTime() + 60_000);
+  /** A question that quotes the page its thread started from, and names no message. */
+  const quote = (chatId: number, conversationId: string, messageId: number) =>
+    store.recordChatMessage({ chatId, conversationId, threadId: null, messageId, senderId: chatId, senderName: 'Asker', chatTitle: null, date: NOW, text: 'sure?', reply: { quote: 'At noon.' }, quoteRank: 'exec' });
+  const quotes = () => prisma.$queryRaw`SELECT "message_id", "quote_text", "quote_rank" FROM "chat_messages" WHERE "message_id" < -2 ORDER BY "message_id" DESC`;
+  const purge = () => store.purgeAnswerPages(LATER, new Date(0), LATER);
+  const CLEARED = { quote_text: null, quote_rank: null };
+  const KEPT = { quote_text: 'At noon.', quote_rank: 'exec' };
+  const BEKS = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const SHORT = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+
+  /** An answer of Amina's main chat on a summary page, quoted in her thread (-3), in Bek's (-4) and, of a short answer, in a third (-5). */
+  beforeEach(async () => {
+    await put(null, -1, 'when?');
+    await answer(null, -2, -1, 'At noon.', PAGE);
+    await store.createAnswerPage({ id: PAGE, chatId: AMINA, askerId: AMINA, threadId: null, requiredTier: 'exec', posted: false, question: 'when?', markdown: 'At noon.', createdAt: NOW, sourceChatIds: [-1001] });
+    await store.createConversation(thread({ originPageId: PAGE, originMessageId: -2 }));
+    await store.createConversation(thread({ id: BEKS, userId: BEK, originPageId: PAGE }));
+    await store.createConversation({ ...conversation, id: SHORT });
+    expect([await quote(AMINA, THREAD, -3), await quote(BEK, BEKS, -4), await quote(AMINA, SHORT, -5)]).toEqual([true, true, true]);
+    expect(await quotes()).toEqual([{ message_id: -3, ...KEPT }, { message_id: -4, ...KEPT }, { message_id: -5, ...KEPT }]);
+  });
+
+  it.each([
+    ['the purge of old pages', purge],
+    ['the delete of the page', () => store.deleteAnswerPage(PAGE)],
+    ['the removal of the question it answered', () => store.removeChatMessage(AMINA, null, -1, NOW)],
+  ] as [string, () => Promise<unknown>][])('go with it on %s, those of other people too, and a quote of another answer stays', async (_name, run) => {
+    await run();
+
+    expect(await prisma.answerPage.count()).toBe(0);
+    expect(await quotes()).toEqual([{ message_id: -3, ...CLEARED }, { message_id: -4, ...CLEARED }, { message_id: -5, ...KEPT }]);
+  });
+
+  it('are gone after a purge and a removal at the same time, which both end', async () => {
+    let removed: Promise<number[] | null> | undefined;
+    let purged: Promise<unknown> | undefined;
+    await prisma.$transaction(async (tx) => {
+      // The removal holds the page and stops at the thread, before it clears the quotes.
+      await tx.$queryRaw`SELECT 1 FROM "conversations" WHERE "id" = ${THREAD}::uuid FOR UPDATE`;
+      removed = store.removeChatMessage(AMINA, null, -1, NOW);
+      await waiting(1);
+      purged = purge();
+      await Promise.race([purged, waiting(2)]);
+    });
+
+    expect(await Promise.allSettled([removed, purged])).toEqual([
+      { status: 'fulfilled', value: expect.arrayContaining([-1, -2]) as unknown },
+      { status: 'fulfilled', value: { pages: 0, tombstones: 0 } },
+    ]);
+    expect(await quotes()).toEqual([{ message_id: -3, ...CLEARED }, { message_id: -4, ...CLEARED }, { message_id: -5, ...KEPT }]);
+  });
+
+  it('keep the page for the next purge while the page itself is held, which the purge does not wait for', async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "answer_pages" WHERE "id" = ${PAGE} FOR UPDATE`;
+      const purged = purge();
+      expect(await Promise.race([purged, waiting(1).then(() => 'waits')])).toEqual({ pages: 0, tombstones: 0 });
+    });
+
+    expect(await purge()).toEqual({ pages: 1, tombstones: 0 });
+  });
+
+  it('keep the page for the next purge while one of them is held', async () => {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "chat_messages" WHERE "message_id" = -4 FOR UPDATE`;
+      const purged = purge();
+      expect(await Promise.race([purged, waiting(1).then(() => 'waits')])).toEqual({ pages: 0, tombstones: 0 });
+    });
+    expect(await quotes()).toEqual([{ message_id: -3, ...KEPT }, { message_id: -4, ...KEPT }, { message_id: -5, ...KEPT }]);
+
+    expect(await purge()).toEqual({ pages: 1, tombstones: 0 });
+    expect(await quotes()).toEqual([{ message_id: -3, ...CLEARED }, { message_id: -4, ...CLEARED }, { message_id: -5, ...KEPT }]);
+  });
+
+  it('take no new one from a question on its way during the removal, and both end', async () => {
+    let removed: Promise<number[] | null> | undefined;
+    let asked: Promise<boolean> | undefined;
+    await prisma.$transaction(async (tx) => {
+      // The question gets the thread first, while the removal holds the page and waits for that thread.
+      await tx.$queryRaw`SELECT 1 FROM "conversations" WHERE "id" = ${THREAD}::uuid FOR UPDATE`;
+      asked = quote(AMINA, THREAD, -6);
+      await waiting(1);
+      removed = store.removeChatMessage(AMINA, null, -1, NOW);
+      await waiting(2);
+    });
+
+    expect(await Promise.allSettled([asked, removed])).toEqual([
+      { status: 'fulfilled', value: true },
+      { status: 'fulfilled', value: expect.arrayContaining([-1, -2]) as unknown },
+    ]);
+    expect(await quotes()).toEqual([{ message_id: -3, ...CLEARED }, { message_id: -4, ...CLEARED }, { message_id: -5, ...KEPT }, { message_id: -6, ...CLEARED }]);
   });
 });

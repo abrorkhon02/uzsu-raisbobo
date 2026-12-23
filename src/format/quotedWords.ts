@@ -1,0 +1,83 @@
+// Whether a stored answer holds the words a person quotes from the page that shows it. The pages draw the Markdown with
+// their own reader (`site/chat/assets/markdown.js`), so the two are compared as that reader shows them: without markup,
+// list markers, link addresses and the spaces between blocks.
+
+const FENCE_OPEN = /^\s*```/;
+const FENCE_CLOSE = /^\s*```\s*$/;
+const HEADING = /^#{1,6}\s+(.+?)(?:\s+#+)?\s*$/;
+const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+const ITEM_MARKER = /^\s*(?:[-*+]|\d{1,9}[.)])\s+/;
+/** A paragraph of bold text alone is a title, which loses its closing colon. */
+const BOLD_TITLE = /^\s*\*\*([^*\n]+?)\s*:?\*\*\s*:?\s*$/;
+/** Code, an escaped mark, a link by its label and address, and bold or italic text. */
+const INLINE =
+  /`([^`\n]+)`|\\([\\`*_[\]()#+\-.!|{}>~])|\[((?:[^[\]\n]|\[[^[\]\n]*\])*)\]\((https?:(?:[^\s()]|\([^\s()]*\))*)\)|\*\*(?![\s*])(.+?)(?<!\s)\*\*(?!\*)|\*(?![\s*])(.+?)(?<![\s*])\*(?!\*)/g;
+
+/** White space within a line; the two separators a dot does not match either stay as they are. */
+const SPACES = /[^\S\r\n\u2028\u2029]+/g;
+
+const isBlank = (line: string | undefined): boolean => line === undefined || line.trim() === '';
+const isItem = (line: string): boolean => ITEM_MARKER.test(line) && !RULE.test(line);
+const startsTable = (line: string, next: string | undefined): boolean => line.includes('|') && next !== undefined && next.includes('|') && TABLE_RULE.test(next);
+
+/** The text of a line without its inline markup. */
+function shown(line: string): string {
+  return line.replace(INLINE, (_whole, code?: string, escaped?: string, label?: string, address?: string, strong?: string, italic?: string) => {
+    if (code !== undefined) return code;
+    if (escaped !== undefined) return escaped;
+    return label === undefined ? shown(strong ?? italic ?? '') : shown(label) || (address ?? '');
+  });
+}
+
+/** The cells of a table row, apart from each other; an escaped bar is text. */
+const cellsOf = (row: string): string => row.replace(/\\?\|/g, (bar) => (bar === '|' ? ' ' : bar));
+
+/**
+ * Text without white space and marks. Between two digits they stand for something: a space stays one, so "10 30" is not
+ * "1030", and a mark that is shown there, as in "1_000", stays as it is.
+ */
+function bare(text: string): string {
+  const isDigit = (char: string | undefined): boolean => char !== undefined && /\d/.test(char);
+  return text.replace(/[\s\\`*_]+/g, (run, at: number) => (isDigit(text[at - 1]) && isDigit(text[at + run.length]) ? (/\s/.test(run) ? ' ' : run) : ''));
+}
+
+/** The text of an answer as the pages show it, a line for each of its lines. */
+function shownWords(markdown: string): string {
+  const lines = markdown.split(/\r\n?|\n/);
+  const out: string[] = [];
+  let within: 'code' | 'table' | 'text' | undefined;
+  for (const [at, line] of lines.entries()) {
+    const next = lines[at + 1];
+    if (within === 'code') {
+      if (FENCE_CLOSE.test(line)) within = undefined;
+      else out.push(line);
+    } else if (isBlank(line)) within = undefined;
+    else if (within === 'table' && line.includes('|')) {
+      if (!startsTable(lines[at - 1] ?? '', line)) out.push(shown(cellsOf(line)));
+    } else if (FENCE_OPEN.test(line)) within = 'code';
+    else if (RULE.test(line)) within = undefined;
+    else if (HEADING.test(line)) {
+      within = undefined;
+      out.push(shown(HEADING.exec(line)?.[1] ?? ''));
+    } else if (startsTable(line, next)) {
+      within = 'table';
+      out.push(shown(cellsOf(line)));
+    } else {
+      const alone = within !== 'text' && (isBlank(next) || startsBlock(next ?? '', lines[at + 2]));
+      const title = alone ? BOLD_TITLE.exec(line)?.[1] : undefined;
+      within = 'text';
+      out.push(shown(title ?? (isItem(line) ? line.replace(ITEM_MARKER, '') : line)));
+    }
+  }
+  return out.join('\n');
+}
+
+const startsBlock = (line: string, next: string | undefined): boolean => FENCE_OPEN.test(line) || HEADING.test(line) || isItem(line) || RULE.test(line) || startsTable(line, next);
+
+/** Whether a stored answer shows the quoted words, whatever its Markdown and line breaks. */
+export function holdsQuote(markdown: string, quote: string): boolean {
+  const words = bare(quote);
+  // A long run of spaces shows as one, and several of the patterns above would go back and forth over it.
+  return words !== '' && bare(shownWords(markdown.replace(SPACES, ' '))).includes(words);
+}

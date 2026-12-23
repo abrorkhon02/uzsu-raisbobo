@@ -54,8 +54,11 @@ export async function mayOpenPage(access: Access, userId: number, page: PageGate
   return (await judgePage(access, userId, page, reads)) === 'open';
 }
 
+/** What a page is to a reader: `unknown` when a lookup failed, so it may still be open to them. */
+export type PageVerdict = 'open' | 'closed' | 'unknown';
+
 /** The rule of `mayOpenPage`, a refusal told apart by whether every lookup behind it was answered (`closed`) or one failed (`unknown`). */
-async function judgePage(access: Access, userId: number, page: PageGate, reads?: PageReads): Promise<'open' | 'closed' | 'unknown'> {
+export async function judgePage(access: Access, userId: number, page: PageGate, reads?: PageReads): Promise<PageVerdict> {
   const log: LookupLog = { failed: false };
   try {
     if (!(await inOriginGroup(access, userId, page.originChatId, { log }))) return log.failed ? 'unknown' : 'closed';

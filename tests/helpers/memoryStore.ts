@@ -803,8 +803,17 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     for (const { id, chatId, askerId, requiredTier, posted } of gone) {
       this.answerPages.delete(id);
       this.answerPageTombstones.set(id, { id, chatId, askerId, requiredTier, posted, deletedAt: now });
+      this.clearPageQuotes(id);
     }
     return gone.length;
+  }
+
+  private clearPageQuotes(pageId: string): void {
+    for (const row of this.chatMessages.values()) {
+      if (row.reply === undefined || row.reply.messageId !== undefined || this.conversations.get(row.conversationId ?? '')?.originPageId !== pageId) continue;
+      delete row.reply;
+      delete row.quoteRank;
+    }
   }
 
   private keepCards(question: (key: string) => boolean): void {
@@ -872,7 +881,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       for (const id of ids) this.dropRow(`${userId}:${id}`);
     });
     for (const row of this.chatMessages.values()) {
-      if (row.chatId !== userId || row.reply === undefined || !ids.includes(row.reply.messageId)) continue;
+      if (row.chatId !== userId || row.reply?.messageId === undefined || !ids.includes(row.reply.messageId)) continue;
       row.reply = { messageId: row.reply.messageId };
       delete row.quoteRank;
     }
@@ -909,8 +918,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     }
     if (message.conversationId !== null && this.liveConversation(message.chatId, message.conversationId) === null) return Promise.resolve(false);
     const { answer, reply: named, quoteRank, ...row } = message;
-    const quoted = named?.quote !== undefined && this.chatMessages.get(`${message.chatId}:${named.messageId}`)?.conversationId === repliesIn;
-    const reply = named === undefined || quoted ? named : { messageId: named.messageId };
+    // A quote without a message is of the page its thread started from, or of a short answer, and goes with that.
+    const thread = this.conversations.get(message.conversationId ?? '');
+    const ofThread = thread !== undefined && (thread.originPageId === null || this.answerPages.has(thread.originPageId));
+    const stands = named?.messageId === undefined ? ofThread : this.chatMessages.get(`${message.chatId}:${named.messageId}`)?.conversationId === repliesIn;
+    const reply = named === undefined || stands ? named : named.messageId === undefined ? undefined : { messageId: named.messageId };
     if (answer !== undefined && !answer.card && message.chatId > 0 && answer.replyTo < 0 && !this.chatMessages.has(`${message.chatId}:${answer.replyTo}`)) return Promise.resolve(false);
     // As the table: the rank is kept only with a quote.
     this.chatMessages.set(key, {
@@ -1019,7 +1031,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         ...(answer === undefined ? {} : { rank: answer.rank }),
         ...(answer?.originChatId === undefined ? {} : { originChatId: answer.originChatId }),
         ...(answer?.sources === undefined || answer.sources.length === 0 ? {} : { sources: answer.sources.map((source) => ({ ...source })) }),
-        ...(message.reply === undefined ? {} : { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } }),
+        ...(message.reply?.messageId !== undefined ? { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } } : quote === undefined ? {} : { reply: { quote } }),
         ...(reaction === undefined ? {} : { reaction }),
       });
     }
@@ -1301,6 +1313,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     }
     if (this.registerClash(change.personId, change.after)) return Promise.resolve('conflict');
     const after = change.after;
+    const email = after.email == null ? null : normalizeEmail(after.email);
+    const keyStays = row.telegramId !== null && (change.stateKeptFor ?? []).includes(row.telegramId);
+    if (row.email !== null && email !== null && email !== row.email && !keyStays) this.moveReminderState(row.email, email);
     if (after.name !== undefined) row.name = after.name;
     if (after.telegramUsername !== undefined) row.telegramUsername = after.telegramUsername === null ? null : normalizeUsername(after.telegramUsername);
     if (after.email !== undefined) row.email = after.email === null ? null : normalizeEmail(after.email);
@@ -1973,12 +1988,18 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve({ ...shown, ...(dates.length === 0 ? {} : { threadAt: new Date(Math.max(...dates)) }) });
   }
 
+  async listAnswerPages(ids: readonly string[], readerId?: number): Promise<AnswerPage[]> {
+    const pages = await Promise.all([...new Set(ids)].map((id) => this.getAnswerPage(id, readerId)));
+    return pages.filter((page) => page !== null);
+  }
+
   listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]> {
     return Promise.resolve([...this.answerPages.values()].filter((page) => page.kind === 'summary' && ids.includes(page.id) && !this.isDeleted(page.conversationId)).map((page) => structuredClone(page)));
   }
 
   deleteAnswerPage(id: string): Promise<void> {
     this.answerPages.delete(id);
+    this.clearPageQuotes(id);
     return Promise.resolve();
   }
 

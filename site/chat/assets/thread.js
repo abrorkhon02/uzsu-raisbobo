@@ -3,9 +3,10 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=f1bed7d9679b';
-import { byAge } from './sync.js?v=614a4d6f7f8a';
+import { cutTitle } from './conversations.js?v=ea5610872c30';
+import { byAge } from './sync.js?v=64f868c4331a';
 import { cards, sourceRow } from './markdown.js?v=8bae4ea4b20c';
+import { answerText } from './quote.js?v=844811d11d52';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
 const IN_MS = 320;
@@ -298,22 +299,28 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       const paged = entry.pageId !== undefined;
       const head = page.state === 'ready' ? [el('h1', null, page.question), el('p', { class: 'by' }, el('time', { datetime: page.createdAt }, day(page.createdAt, ctx())))] : [];
       const [node] = build([el('div', { class: paged ? 'ans' : 'ans short' }, ...head, ...cards(markdown, avatar), ...(sources === null ? [] : [sources]))]);
-      entry.block = { print, node };
+      entry.block = { print, node, text: answerText(markdown) };
     }
     return entry.block.node;
   };
 
-  // The line under an answer that has a thread.
+  /** The plain text of the answer on screen, by its block; undefined while it does not show. */
+  const textIn = (node = msgs.querySelector('.ans')) => {
+    const { block: shown } = current();
+    return node !== null && shown?.node === node ? shown.text : undefined;
+  };
+
+  // The line under an answer that has a thread. Inside a thread there is none: a thread under it opens from the menu.
 
   const lines = (state) => {
     const entry = current();
     entry.lines = new Set();
     // A line that says the same stays the node it was, so the focus on it stays too.
     const old = new Map([...msgs.querySelectorAll('.tline')].map((node) => [node.dataset.id, node]));
-    for (const bubble of state.phase === 'ready' ? msgs.querySelectorAll('.ai[data-id]') : []) {
+    for (const bubble of state.phase === 'ready' && !isThread(entry) ? msgs.querySelectorAll('.ai[data-id]') : []) {
       const row = state.rows.find((item) => String(item.id) === bubble.dataset.id);
       const thread = row === undefined ? undefined : of(row);
-      const count = thread === undefined || thread === entry ? 0 : (thread.messages ?? 0);
+      const count = thread === undefined ? 0 : (thread.messages ?? 0);
       if (count === 0) continue;
       const words = `${count} ${count === 1 ? 'message' : 'messages'}`;
       const label = `Thread, ${words}${thread.unread ? ', new reply' : ''}`;
@@ -398,5 +405,5 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     return true;
   };
 
-  return { of, home, open, openAnswer, openFrom, back, paint, place, lines, head, isThread, awaits, recheck };
+  return { of, home, open, openAnswer, openFrom, back, paint, place, lines, head, textIn, isThread, awaits, recheck };
 }

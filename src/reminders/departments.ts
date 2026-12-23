@@ -22,6 +22,8 @@ export const departmentSchema = z
 export const departmentsSchema = z
   .object({
     chatId: z.number().int().refine((n) => n < 0, 'must be a group chat id (a negative number)'),
+    /** The label of the Linear workspace the group belongs to; without it nothing is posted in the group. */
+    workspace: z.string().trim().min(1).max(20).optional(),
     departments: z.array(departmentSchema).min(1).max(30),
   })
   .strict()
@@ -59,6 +61,17 @@ export type DepartmentsConfig = z.infer<typeof departmentsSchema>;
 export function departmentOf(config: DepartmentsConfig, email: string): DepartmentEntry | undefined {
   const lower = email.toLowerCase();
   return config.departments.find((department) => department.members.some((member) => member.toLowerCase() === lower));
+}
+
+/** The workspace label of a composite issue id (`LABEL:id`); empty for an id without one. */
+export function workspaceOf(issueId: string): string {
+  const at = issueId.indexOf(':');
+  return at > 0 ? issueId.slice(0, at) : '';
+}
+
+/** Whether a task may be shown in the group: only one of the group's own workspace. */
+export function isGroupTask(config: DepartmentsConfig, issueId: string): boolean {
+  return config.workspace !== undefined && workspaceOf(issueId) === config.workspace;
 }
 
 /**

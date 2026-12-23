@@ -300,7 +300,12 @@ function questionText({ files = [], text, voice }: AnswerTurnInput): string {
 }
 
 /** What a question quotes while it follows a summary page is the summary's text: the model reads it, the row never holds it. */
-const storedReplyOf = ({ reply, followUp }: AnswerTurnInput): ChatReplyRef | undefined => (reply !== undefined && followUp?.kind === 'summary' ? { messageId: reply.messageId } : reply);
+const storedReplyOf = ({ reply, followUp }: AnswerTurnInput): ChatReplyRef | undefined => (reply !== undefined && followUp?.kind === 'summary' ? withoutQuote(reply) : reply);
+
+/** A reply that names its message and nothing of what it says; nothing is left of one that names none. */
+export function withoutQuote({ messageId }: ChatReplyRef): ChatReplyRef | undefined {
+  return messageId === undefined ? undefined : { messageId };
+}
 
 /** Whether two questions carry the same reply, message id and quote together. */
 export function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | undefined): boolean {
