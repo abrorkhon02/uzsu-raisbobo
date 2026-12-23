@@ -953,8 +953,9 @@ hourly purge does it, and a page older than 30 days is refused even before the
 purge runs. A reader who would pass the page's checks then sees "The content has
 been redacted after 30 days for security reasons. If you need this again, ask
 Rais for an update." Anyone else gets the common 403. Tombstones are kept 180
-days. Chat history rows keep only the summary and the page id, never the
-details. A page is stored as long as a thread of anybody that started from it
+days. The chat history row of an answer with a page keeps only the summary and the
+page id, never the details. A row without a page holds the whole answer, for as long as
+the conversation keeps its messages. A page is stored as long as a thread of anybody that started from it
 stands, or its delete can be undone. Past its 30 days it opens only for a person
 with a standing thread of their own from it, until 180 days after the last
 message of that thread or of one under its short answers, and only while the page's access
@@ -1128,21 +1129,28 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   and the offers below it may move by one. An answer that has a thread carries no offer, and the page hides it as soon as
   the thread's line stands under the answer.
 - What the reader sees in the main chat or a separate chat, Rais remembers there: the row
-  holds it, not only a page, for as long as the row is kept. An answer given in a separate
-  chat gets no page; chat summaries keep theirs. One given in the main chat gets a page only
-  when it is shown in part and has details that make it longer than 1,500 characters. A
-  thread, Telegram and an answer drawn from the page of other chats, which must close with
-  them, keep the rule of `needsPage`.
+  holds it, not only a page, for as long as the conversation keeps its messages. An answer
+  given in a separate chat gets no page; chat summaries keep theirs. One given in the main
+  chat gets a page only when it is shown in part and has details that make it longer than
+  1,500 characters. A thread and Telegram keep the rule of `needsPage`.
+- An answer drawn from other chats or from the page of a group is the exception, in the
+  main chat and in a separate chat: when it has details and is longer than 1,200 characters,
+  or `needsPage` asks for a page, it stands on a page that closes with those chats, and its
+  row holds the summary only. A shorter one, or one the model wrote without details, has no
+  page and stands whole in its row.
 - A main chat answer longer than 1,200 characters without a page stands whole in its row.
-  The row then carries `firstPart` beside `markdown`: the summary, cut as that of a page
-  (`parseAnswer`). The page shows that part above the button, with the numbers that stand in
-  it, and the thread opened from it shows the whole with all of them. Without details to leave out there is no `firstPart` and the answer
-  stands whole above the button. An answer that could not be stored shows whole without a
+  The row then carries `firstPart` beside `markdown`, cut as the first part of a summary page
+  (`firstPart` in `src/summaries/summaryPage.ts`): at a line within 600 characters, never
+  ending with a heading, or at a word when that would leave 200 characters or less of a text
+  that goes on in the same line. The page shows that part above the button, with the numbers that stand in
+  it, and the thread opened from it shows the whole with all of them. An answer that could not be stored shows whole without a
   button.
 - Post to chat sends an answer without a page as Telegram shows a long answer: when it
-  passes Telegram's limits, the group gets a page of its own, headed by the question. Of a
-  question with files or a recording the heading has its words only, and "What is this?"
-  when it has none.
+  passes Telegram's limits, the group gets that same first part and a page of its own, headed by
+  the question. Of a question with files or a recording the heading has its words only, and
+  "What is this?" when it has none or was forwarded. A code answer is never stored as a page,
+  and no row says that it is one: a text with a code block, and an answer that came through
+  Telegram, whose row is plain text, go out without a page.
 - A bot row that is shown whole and has a page carries
   `whole`, the Markdown of that page, beside `markdown`, both in the answer of `send`
   and in `history`; summary pages are included. `whole` is read from the page on every

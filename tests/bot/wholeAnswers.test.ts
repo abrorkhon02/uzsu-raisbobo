@@ -205,22 +205,27 @@ describe('an answer drawn from a page that can close', () => {
     ['a short table', 'a group', 'a separate chat', `${TABLE}\n\n${END}`, FROM_GROUP, TRIP],
   ] as const;
 
-  /** Amina, in the members group, gets the answer to a question about that page. */
-  async function give(details: string, from: Partial<AnswerPage>, conversationId: string | null): Promise<{ s: Started; body: object; answerId: number }> {
+  /** Amina, in the members group, gets this answer to a question about that page. */
+  async function drawn(reply: ReturnType<typeof text>, from: Partial<AnswerPage>, conversationId: string | null) {
     const s = await start({ pages: true });
     s.h.tg.setStatus(MEMBERS, AMINA, 'member');
     s.h.tg.setStatus(GROUP_ID, AMINA, 'member');
     await chat(s.h, TRIP, AMINA, 'Harbour trip');
     await s.h.rawStore.createAnswerPage(page(s.h, from));
-    s.h.model.script(model('Hall B is free.', details));
+    s.h.model.script(reply);
     const deps = s.h.app.answerDeps;
     const followUp = await openFollowUp(deps, AMINA, PAGE_ID, () => s.h.now.value);
     if (typeof followUp === 'string') throw new Error(followUp);
     const result = await answerTurn(deps, { userId: AMINA, conversationId, senderName: 'Amina', text: 'which hall?', claim: { counted: false }, followUp });
     if (result.kind !== 'answered' || result.answer === null) throw new Error(result.kind);
+    return { s, answer: result.answer };
+  }
+
+  async function give(details: string, from: Partial<AnswerPage>, conversationId: string | null): Promise<{ s: Started; body: object; answerId: number }> {
+    const { s, answer } = await drawn(model('Hall B is free.', details), from, conversationId);
     const body = conversationId === null ? {} : { conversation: conversationId };
-    expect((await answers(s, body)).at(-1)!.whole ?? (await open(s, result.answer.pageId!)).body).toContain(END);
-    return { s, body, answerId: result.answer.id };
+    expect((await answers(s, body)).at(-1)!.whole ?? (await open(s, answer.pageId!)).body).toContain(END);
+    return { s, body, answerId: answer.id };
   }
 
   async function expectGone({ s, body, answerId }: Awaited<ReturnType<typeof give>>): Promise<void> {
@@ -236,6 +241,16 @@ describe('an answer drawn from a page that can close', () => {
     expect((await call(s, 'post', { ...body, answerId, targetChatId: GROUP_ID })).status).toBe(403);
     expect(s.h.tg.messagesTo(GROUP_ID)).toEqual([]);
   }
+
+  it.each([
+    [1200, false],
+    [1201, true],
+  ])('of %i characters without a table is stored as a page: %s', async (length, stored) => {
+    // "Hall B is free." and the line break take 16 of them.
+    const { answer } = await drawn(model('Hall B is free.', 'x'.repeat(length - 16)), FROM_GROUP, TRIP);
+
+    expect(answer.pageId !== undefined).toBe(stored);
+  });
 
   it.each(cases)('of %s from %s in %s is only its first part once its reader left the group', async (_what, _from, _where, details, from, conversationId) => {
     const given = await give(details, from, conversationId);

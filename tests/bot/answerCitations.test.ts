@@ -381,7 +381,9 @@ describe('numbers in a long answer', () => {
     h.model.script(readAll, text(`Book a room [[s2]].\n---details---\n${details}\n\nAsk for a key [[s3]].${ALL}`), text('At nine.'));
 
     const answer = (await live(h, port, TG.amina.id)) as Shown & { firstPart: string };
-    expect(answer).toMatchObject({ firstPart: 'Book a room.', markdown: `Book a room.\n\n${details}\n\nAsk for a key.`, marks });
+    // The first part ends at the last line within 600 characters.
+    const steps = details.split('\n').slice(0, 12).join('\n');
+    expect(answer).toMatchObject({ firstPart: `Book a room.\n\n${steps}…`, markdown: `Book a room.\n\n${details}\n\nAsk for a key.`, marks });
     expect(answer).not.toHaveProperty('pageId');
     expect((await reloaded(h, port, TG.amina.id)).marks).toEqual(marks);
 
