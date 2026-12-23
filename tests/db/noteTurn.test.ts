@@ -361,6 +361,17 @@ describe('an answer in Telegram', () => {
     expect(shown(h)).toEqual(answer);
   });
 
+  it('that forgot three notes lists each of them', async () => {
+    const h = await inTelegram();
+    for (const words of ['A plan', 'B plan', 'C plan']) await keep(h, words);
+    h.model.script(tool('forget_notes', { all: true }), text('Done.'));
+
+    await h.send(privateText(TG.amina, 'forget everything you know about me'));
+
+    expect(shown(h).text.split('\n').slice(2).sort()).toEqual(['🔖 Forgot: A plan', '🔖 Forgot: B plan', '🔖 Forgot: C plan']);
+    expect(shown(h).buttons).toHaveLength(3);
+  });
+
   it('that forgot four notes counts them, and one arrow brings them all back', async () => {
     const h = await inTelegram();
     for (const words of ['A plan', 'B plan', 'C plan', 'D plan']) await keep(h, words);
@@ -429,6 +440,33 @@ describe('the calls of the app', () => {
 
     expect([reply.status, JSON.parse(reply.body)]).toEqual([403, { state: 'not_available' }]);
     expect(await h.rawStore.notes.list(AMINA)).toMatchObject({ enabled: true, notes: [{ text: 'No calls before 10' }] });
+  });
+
+  it('refuse a person without access', async () => {
+    const { call } = await start();
+
+    const replies = [];
+    for (const action of CALLS) replies.push(await call(TG.stranger.id, action, { id: THREAD, change: THREAD, version: 1, text: 'Calls any time', enabled: false }));
+
+    expect(replies).toEqual(Array.from({ length: 7 }, () => ({ status: 403, body: { state: 'not_available' } })));
+    expect(await prisma.memorySetting.count()).toBe(0);
+  });
+
+  it('take 60 changes of one person in ten minutes and refuse the 61st', async () => {
+    const { h, call } = await start();
+    // The limit per address counts by the minute, so the clock moves past it halfway and before the last call.
+    const aMinuteLater = () => (h.now.value = new Date(h.now.value.getTime() + 61_000));
+
+    const statuses = [];
+    for (let i = 0; i < 60; i += 1) {
+      if (i === 30) aMinuteLater();
+      statuses.push((await call(AMINA, 'notesclear')).status);
+    }
+    aMinuteLater();
+
+    expect(statuses).toEqual(Array.from({ length: 60 }, () => 200));
+    expect(await call(AMINA, 'notesclear')).toEqual({ status: 429, body: { state: 'rate_limited', notice: 'limit' } });
+    expect(await call(BEK, 'notesclear')).toEqual({ status: 200, body: { state: 'cleared' } });
   });
 
   it('read, edit and delete a note while the notes are off', async () => {

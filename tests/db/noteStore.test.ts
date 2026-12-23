@@ -43,13 +43,20 @@ describe('the notes of another person', () => {
     expect(await texts()).toEqual(['No calls before 10']);
   });
 
-  it('are not brought back by an undo or a restore with their id', async () => {
+  it('are not brought back by an undo or a restore, nor listed beside a change, with their id', async () => {
     const { note } = await kept('No calls before 10');
     const [forgot] = await notes.forget(AMINA, [note], NOW);
 
     expect(await notes.undo(BEK, forgot!.id, LATER)).toEqual({ state: 'gone' });
     expect(await notes.restore(BEK, note, LATER)).toEqual({ state: 'gone' });
     expect(await texts(BEK)).toEqual([]);
+
+    // A message number counts inside one chat, so both people have changes under message 5.
+    await notes.placeChanges(AMINA, [forgot!.id], 5);
+    const his = await notes.remember(BEK, { text: 'Prefers trains', conversationId: null, now: NOW });
+    if (his.state !== 'done') throw new Error(`the note was not kept: ${his.state}`);
+    await notes.placeChanges(BEK, [his.change.id], 5);
+    expect(await notes.besideChange(BEK, forgot!.id, LATER)).toEqual([]);
 
     expect(await notes.undo(AMINA, forgot!.id, LATER)).toEqual({ state: 'undone', verb: 'forgot', text: 'No calls before 10', noteId: note });
     expect(await texts()).toEqual(['No calls before 10']);
@@ -120,6 +127,16 @@ describe('the limit of 50 notes', () => {
     expect(states.sort()).toEqual(['done', 'full']);
     expect(await prisma.memoryNote.count()).toBe(50);
   });
+});
+
+it('an undo of several forgotten notes brings back none when not all of them fit', async () => {
+  const first = await kept('A plan');
+  const second = await kept('B plan');
+  const forgot = await notes.forget(AMINA, [first.note, second.note], NOW);
+  await fill(49);
+
+  expect(await notes.undoForgotten(AMINA, forgot.map(({ id }) => id), LATER)).toEqual({ state: 'full' });
+  expect(await prisma.memoryNote.count()).toBe(49);
 });
 
 it('no note is made while the person has the notes switched off', async () => {
