@@ -9,7 +9,7 @@ import { chosenSources, shownSources, storedSources, type ShownSources } from '.
 import { filterMarkdownLinks, unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { errorSummary, logError } from '../logger';
 import { indentLaterLines, messageOrigins } from '../memory/chatMemory';
-import { RECENT_MAX_CHARS, RECENT_MESSAGES } from '../memory/constants';
+import { RECENT_MAX_CHARS, RECENT_MESSAGES, VOICE_MARKER } from '../memory/constants';
 import { FILE_QUESTION, fitTexts } from '../model/files';
 import { pageExpired } from '../pages/answerPages';
 import { drawnFromChats, joinOrigins, newDecision, openAnswerPage, oneGroup, originGroupOf, originsJudge, type BoundTo, type Decision, type PageOpening, type PageVerdict } from '../pages/pageAccess';
@@ -19,7 +19,7 @@ import { samePicks } from '../mentions/picks';
 import type { Person } from '../people';
 import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, MentionPick, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
-import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, VOICE_MARKER, type FileRefusal, type UploadedFile } from './attachments';
+import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeepSummary, type KeptAnswer } from './keepAnswer';
 import type { LiveStatusHandle } from './liveStatus';
 import { SUMMARY_FOLLOW_UP_LINE, summaryLine } from '../summaries/summaryPage';

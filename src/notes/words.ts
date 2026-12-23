@@ -1,31 +1,30 @@
 import { APOSTROPHES } from './said';
 
-// Whether the person's own words ask to forget everything Rais noted about them, in the languages he answers in.
+// Whether the person's own words ask to forget everything Rais noted about them, in the languages he answers in. Every
+// word of the sentence has to belong to such a request: "delete all but one" or "forget it, all good" holds a word that
+// does not. A sentence refused here by mistake only makes Rais ask.
 
-/** An Uzbek verb goes on with "ma" when it is negated. */
-const FORGET = /^(?:forget|delete|erase|remove|clear|wipe|vergiss|vergessen|l[öo]sch\p{L}*|entfern\p{L}*|забуд\p{L}*|удали\p{L}*|сотри\p{L}*|очисти\p{L}*|(?:unut|o'?chir|tozala|унут|ўчир|тозала)(?!ma|ма)\p{L}*)$/u;
-const ALL = /^(?:all|everything|alle[sn]?|вс[её]|hamma\p{L}*|barcha\p{L}*|ҳамма\p{L}*|барча\p{L}*)$/u;
+const FORGET =
+  /^(?:forget|delete|erase|remove|clear|wipe|vergiss|vergessen|l[öo]sch(?:e|en)?|entferne?n?|забудь(?:те)?|забыть|удали(?:те|ть)?|сотри(?:те)?|стереть|очисти(?:те|ть)?|unut(?:ing|gin|ib)?|o'?chir(?:ing|gin|ib)?|tozala(?:ng|gin|b)?|унут(?:инг|гин|иб)?|ўчир(?:инг|гин|иб)?|тозала(?:нг|гин|б)?)$/u;
+const ALL = /^(?:all|everything|alle[sn]?|вс[её]|hamma(?:si|sini)|barcha(?:si|sini)?|ҳамма(?:си|сини)|барча(?:си|сини)?)$/u;
 /** These say "everything" only of the memory itself: "the whole train thing" is one thing. */
-const WHOLE = /^(?:every|whole|entire|ganze\p{L}*|komplett\p{L}*|весь|всю)$/u;
-const MEMORY = /^(?:notes?|memory|memories|notiz\p{L}*|gedächtnis\p{L}*|erinnerung\p{L}*|память|замет\p{L}*)$/u;
-const NOT = /^(?:not|never|dont|\p{L}+n't|nicht|nie|niemals|не|никогда|tashlama\p{L}*|yuborma\p{L}*|ташлама\p{L}*|юборма\p{L}*)$/u;
-
-/** The most words between the two: "delete, please, all", and the other way round "alle Notizen über mich bitte löschen". */
-const BETWEEN = { forgetFirst: 2, allFirst: 4 };
+const WHOLE = /^(?:every|whole|entire|ganze[sn]?|komplette[sn]?|весь|всю)$/u;
+const MEMORY = /^(?:notes?|memory|memories|notiz(?:en)?|gedächtnis|erinnerung(?:en)?|память|заметк[аиу]|eslatma(?:lar)?(?:ni|ing|ingni|im|imni)?|xotira(?:ng|ngni|ngizni|ni)?|эслатма(?:лар)?(?:ни)?|хотира(?:нг|нгни|нгизни|ни)?)$/u;
+/** Courtesy, and what ties the words above together. */
+const BESIDE =
+  /^(?:please|now|yes|ok|okay|hi|hey|rais|the|of|my|your|about|me|from|bitte|jetzt|ja|hallo|über|mich|von|mir|meine?[nr]?|deine?[nr]?|das|die|пожалуйста|да|привет|раис|обо|мне|про|меня|мои|свою|твою|о|iltimos|ha|salom|men|haqimda|haqimdagi|mening|tashla(?:ng|gin)?|yubor(?:ing|gin)?|илтимос|ҳа|салом|мен|ҳақимда|ҳақимдаги|менинг|ташла(?:нг|гин)?|юбор(?:инг|гин)?)$/u;
+/** Turns of phrase that belong to the request only as a whole: "you forget everything" is a complaint. */
+const PHRASES =
+  /(?<![\p{L}'])(?:(?:can|could|would|will) you|(?:that )?you (?:know|knew|noted|remember|remembered|saved|have)|(?:that )?i(?:'ve| have)? (?:told|said to) you|was du (?:weißt|weisst|notiert hast)|(?:kannst|könntest) du|что (?:ты|вы) (?:знаешь|знаете|запомнил|запомнили)|bilgan(?:lar)?ing(?:iz)?ni|билган(?:лар)?инг(?:из)?ни)(?![\p{L}'])/gu;
 
 export const asksToForgetAll = (text: string): boolean => text.normalize('NFC').replace(APOSTROPHES, "'").toLowerCase().split(/[.!?;\n]+/).some(asksIn);
 
 function asksIn(sentence: string): boolean {
-  const words = sentence.match(/[\p{L}\p{N}']+/gu) ?? [];
-  const meansAll = (word: string, at: number): boolean => ALL.test(word) || (WHOLE.test(word) && MEMORY.test(words[at + 1] ?? ''));
-  return words.some(
-    (verb, forget) =>
-      FORGET.test(verb) &&
-      words.some((word, all) => {
-        const between = Math.abs(forget - all) - 1;
-        if (!meansAll(word, all) || between > (forget < all ? BETWEEN.forgetFirst : BETWEEN.allFirst)) return false;
-        // The negation stands before both, between them, or in German and Uzbek right behind.
-        return !words.slice(Math.max(0, Math.min(forget, all) - 2), Math.max(forget, all) + 2).some((near) => NOT.test(near));
-      }),
-  );
+  const words = sentence.replace(PHRASES, ' ').match(/[\p{L}\p{N}']+/gu) ?? [];
+  const verb = words.findIndex((word) => FORGET.test(word));
+  const all = words.findIndex((word, at) => ALL.test(word) || (WHOLE.test(word) && MEMORY.test(words[at + 1] ?? '')));
+  if (verb === -1 || all === -1) return false;
+  // "All clear" says that everything is fine.
+  if (words[verb] === 'clear' && all < verb) return false;
+  return words.every((word) => [FORGET, ALL, WHOLE, MEMORY, BESIDE].some((known) => known.test(word)));
 }

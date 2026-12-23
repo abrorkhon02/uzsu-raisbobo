@@ -17,6 +17,7 @@ import {
   type ImageType,
 } from '../model/files';
 import { logError, type Logger } from '../logger';
+import { VOICE_MARKER } from '../memory/constants';
 import { truncate, truncateMiddle, type Pick as PickLine } from '../text';
 
 /** The parts of a message that can carry a file. */
@@ -201,9 +202,6 @@ export function forwardLabel(message: Message): string {
   return promptLabel(name ?? '') || 'hidden sender';
 }
 
-/** What chat memory keeps of a recording before it is read: a marker, never the audio. */
-export const VOICE_MARKER = '[voice message]';
-
 const PHOTO_MARKER = '[photo]';
 const MARKER_LABEL = { image: 'image', pdf: 'PDF', text: 'file' } as const;
 const namedMarker = (kind: keyof typeof MARKER_LABEL, name: string): string => `[${MARKER_LABEL[kind]}: ${name}]`;
@@ -220,13 +218,14 @@ function markerOf(message: Message): string | undefined {
   if (message.photo !== undefined && message.photo.length > 0) return PHOTO_MARKER;
   const document = message.document;
   if (document === undefined) return undefined;
-  const name = document.file_name ?? 'file';
+  const file = document.file_name ?? 'file';
+  const name = fileLabel(file);
   if (document.mime_type === 'application/pdf') return namedMarker('pdf', name);
   if (isImageType(document.mime_type)) return namedMarker('image', name);
   // Only what may have been read leaves a marker. It stays when the file is refused after its download: a file was sent.
   if (documentRefusal(document) !== null) return undefined;
   if (isHeicDocument(document)) return namedMarker('image', name);
-  return readFormatOf(name) !== null ? namedMarker('text', name) : undefined;
+  return readFormatOf(file) !== null ? namedMarker('text', name) : undefined;
 }
 
 /** Downloads a file Telegram holds, by the path getFile gave; refuses to read more than `maxBytes`. */

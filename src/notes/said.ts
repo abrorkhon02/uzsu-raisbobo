@@ -1,5 +1,4 @@
-import { VOICE_MARKER } from '../bot/attachments';
-import { FILE_MARKER_PATTERN, FORWARD_MARKER } from '../memory/constants';
+import { FILE_MARKER_PATTERN, FORWARD_MARKER, VOICE_MARKER } from '../memory/constants';
 import { SUMMARY_FORWARD_MARKER } from '../summaries/summaryPage';
 
 // Whose words a stored message holds, and whether a note rests on words the person typed.
@@ -9,12 +8,13 @@ export const typedBy = (row: { bot?: boolean; senderId: number | null; text: str
   row.bot !== true && row.senderId === personId && !row.text.startsWith(FORWARD_MARKER) && !row.text.startsWith(SUMMARY_FORWARD_MARKER);
 
 const FILE_MARKERS = new RegExp(FILE_MARKER_PATTERN, 'gm');
+const STILL_MARKERS = /^\[(?:GIF|sticker(?: [^\n\]]*)?)\]$/gm;
 
 /**
- * What the person typed of a stored message `typedBy` them, without the names of its files. A transcript is left out: the
+ * What the person typed of a stored message `typedBy` them, without the markers of its files, GIFs and stickers. A transcript is left out: the
  * row of an uploaded recording, which may hold another person's voice, reads like that of a voice message.
  */
-export const typedPart = (stored: string): string => stored.split(VOICE_MARKER, 1)[0]!.replace(FILE_MARKERS, '').trim();
+export const typedPart = (stored: string): string => stored.split(VOICE_MARKER, 1)[0]!.replace(FILE_MARKERS, '').replace(STILL_MARKERS, '').trim();
 
 export const APOSTROPHES = /['`\u00B4\u02B9\u02BB\u02BC\u02BD\u2018\u2019\u201B\u2032\uFF07]/g;
 

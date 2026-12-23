@@ -330,25 +330,33 @@ export function memoryPage({ root, behind, api, ctx, reduced, toast, source, cha
   /** Brings back what the toast offered, the last deleted first. */
   const restore = async (list, keyboard) => {
     let first;
+    let lost = false;
+    let failed;
     for (const [index, { id }] of [...list].reverse().entries()) {
       const reply = await write('noterestore', { id });
       if (reply.status !== 200 || reply.body?.state !== 'restored' || typeof reply.body.note?.text !== 'string') {
-        // What is still deleted stays on offer, so that the arrow can be pressed again; a note that is gone for good does not.
-        const lost = reply.status === 403;
-        gone = [...list.slice(0, list.length - index - (lost ? 1 : 0)), ...gone];
-        const words = lost ? NOTE_CHANGED : reply.status === 200 && reply.body?.state === 'full' ? NOTE_FULL : FAILED;
-        if (gone.length > 0) offer(keyboard, words);
-        else toast.tell(words);
+        // A note that is gone for good does not keep the others from coming back.
+        if (reply.status === 403) {
+          lost = true;
+          continue;
+        }
+        // What is still deleted stays on offer, so that the arrow can be pressed again.
+        gone = [...list.slice(0, list.length - index), ...gone];
+        failed = reply.status === 200 && reply.body?.state === 'full' ? NOTE_FULL : FAILED;
         break;
       }
       const note = reply.body.note;
       first ??= note.id;
       state.notes = [...state.notes.filter((item) => item.id !== note.id), note].sort((a, b) => b.at.localeCompare(a.at));
     }
-    if (first === undefined) return;
-    changed();
-    if (state.open && state.load === 'loading') return load();
-    draw(true);
+    const words = failed ?? (lost ? NOTE_CHANGED : null);
+    if (words !== null) {
+      if (gone.length > 0) offer(keyboard, words);
+      else toast.tell(words);
+    }
+    if (first !== undefined) changed();
+    if (state.open && (lost || state.load === 'loading')) await load();
+    else if (first !== undefined) draw(true);
     if (keyboard) rowFor(first)?.querySelector('button')?.focus({ preventScroll: true });
   };
 
@@ -385,7 +393,8 @@ export function memoryPage({ root, behind, api, ctx, reduced, toast, source, cha
     const reply = await write('notedelete', { id: note.id });
     if (reply.status === 200 && reply.body?.state === 'deleted') return changed();
     gone = gone.filter((item) => item !== note);
-    if (gone.length > 0) offer(keyboard, FAILED);
+    // The arrow beside these words brings back what was deleted, not the note that stayed.
+    if (gone.length > 0) offer(false, `Only ${gone.length} ${gone.length === 1 ? 'note' : 'notes'} deleted`);
     else {
       forget();
       toast.tell(FAILED);

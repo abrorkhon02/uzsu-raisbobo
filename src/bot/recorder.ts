@@ -3,7 +3,7 @@ import type { Middleware } from 'grammy';
 import type { ChatMemory } from '../memory/chatMemory';
 import { FORWARD_MARKER } from '../memory/constants';
 import { isForwardedSummary, SUMMARY_FORWARD_MARKER } from '../summaries/summaryPage';
-import { forwardLabel, isForwarded, memoryText } from './attachments';
+import { forwardLabel, isForwarded, memoryText, promptLabel } from './attachments';
 import type { BotContext } from './context';
 
 export interface RecorderOptions {
@@ -37,7 +37,10 @@ export function messageRecorded(ctx: BotContext): Promise<void> {
  */
 function textOf(message: Message, botId: number): string | undefined {
   const text = isForwardedSummary(message, botId) ? SUMMARY_FORWARD_MARKER : memoryText(message);
-  return text !== undefined && isForwarded(message) ? `${FORWARD_MARKER}${forwardLabel(message)}] ${text}` : text;
+  if (text === undefined) return undefined;
+  // An inline bot wrote the words of a message sent through it.
+  const from = isForwarded(message) ? forwardLabel(message) : message.via_bot === undefined ? null : promptLabel(message.via_bot.first_name) || 'a bot';
+  return from === null ? text : `${FORWARD_MARKER}${from}] ${text}`;
 }
 
 function senderName(message: Message): string {
