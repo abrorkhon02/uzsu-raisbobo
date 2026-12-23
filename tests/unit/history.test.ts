@@ -115,6 +115,27 @@ describe('the history as messages', () => {
   });
 });
 
+describe('the cache marks of the history', () => {
+  /** The texts that carry a mark. */
+  const marked = (lines: readonly ContextLine[]): string[] => {
+    const { messages } = withQuestion(historyMessages(lines, 'INTRO'), [{ type: 'text', text: 'QUESTION' }], { type: 'ephemeral', ttl: '1h' });
+    return messages.flatMap(({ content }) => (content as Anthropic.TextBlockParam[]).filter((block) => block.cache_control != null).map((block) => block.text.slice(-2)));
+  };
+
+  it('stand at its end and right before the last message of the person', () => {
+    expect(marked([person(1, 'q1'), bot(2, 'a1'), person(3, 'q2'), bot(4, 'a2'), bot(5, 'b1')])).toEqual(['a1', 'b1']);
+  });
+
+  it('stand on two messages of the person when nothing came between them', () => {
+    expect(marked([person(1, 'q1'), person(2, 'q2')])).toEqual(['q1', 'q2']);
+  });
+
+  it('never stand on the opening line', () => {
+    expect(marked([person(1, 'q1'), bot(2, 'a1')])).toEqual(['a1']);
+    expect(marked([bot(1, 'b1')])).toEqual(['b1']);
+  });
+});
+
 describe('the lines beside the question', () => {
   it('hold every card with its state and every answer with a reaction, and nothing else', () => {
     const card: ContextLine = { ...bot(2, 'Create OPS-1\nLadder'), card: true, cardState: 'done' };

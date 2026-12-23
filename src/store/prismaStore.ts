@@ -1150,8 +1150,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async purgeChatMessages(before: Date): Promise<number> {
-    await this.prisma.$executeRaw`DELETE FROM "conversation_memory" WHERE "conversation_id" IS NULL AND "from_sent_at" < ${before}`;
-    return this.prisma.$executeRaw`DELETE FROM "chat_messages" WHERE "conversation_id" IS NULL AND "sent_at" < ${before}`;
+    const purged = await this.prisma.$executeRaw`DELETE FROM "chat_messages" WHERE "conversation_id" IS NULL AND "sent_at" < ${before}`;
+    await this.prisma.$executeRaw`
+      DELETE FROM "conversation_memory" s WHERE s."conversation_id" IS NULL
+        AND (s."from_sent_at" < ${before} OR NOT EXISTS (SELECT 1 FROM "chat_messages" m WHERE m."chat_id" = s."chat_id" AND m."conversation_id" IS NULL))`;
+    return purged;
   }
 
   async allocateChatMessageId(chatId: number): Promise<number> {

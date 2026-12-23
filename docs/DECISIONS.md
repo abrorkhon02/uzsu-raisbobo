@@ -640,3 +640,10 @@ Decision: an answer posted to a group lists its sources in the group text and on
 Why: user test 3, 2026-12-22, posted answers carried no sources, so the group could not check them.
 Status: built, not released. Needs the additive migration `20261222200000_posted_page_sources`.
 Overrules: the part of D-082 by which a page posted to a group lists no sources. A summary and an answer drawn from one still list none.
+
+### D-089 2026-12-23 A private chat remembers by tokens, not by 100 messages
+
+Decision: the main chat and every separate chat send their history as a growing conversation of up to 50,000 estimated tokens instead of the newest 100 messages. It is cut to the newest 15,000 when it passes that, or when the person comes back after more than an hour. What was sent before is read from the prompt cache. Groups and follow-ups on a page keep the 100 messages.
+Why: owner, 2026-12-23, "A concrete tokens number would be a more sensible number here". Measured before the change, on production from 15 to 22 December: the first model call of a question wrote the whole chat context anew, up to 12,515 tokens, and never read it from the cache.
+Status: built, not released. The saving is not measured yet; `history_built` logs the cached and written tokens of each question. Needs the additive migration `20261223100000_conversation_memory`. The stored summary of what left the history is not built; the context brief covers it until then.
+Overrules: the 100 messages and 60,000 characters of the recent messages, for private conversations only.

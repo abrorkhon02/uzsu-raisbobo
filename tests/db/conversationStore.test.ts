@@ -486,13 +486,36 @@ describe('the start of the history', () => {
     expect(await store.historyStart(AMINA, null)).toEqual({ date: NOW, messageId: 5 });
   });
 
-  it('of the main chat goes with the purge once it is older than every kept message', async () => {
-    const BEK = 7002;
+  it('is set by two first turns at once, for the main chat and for a conversation', async () => {
+    for (const id of [null, TRIP]) await Promise.all(Array.from({ length: 8 }, () => store.setHistoryStart(AMINA, id, at(5), NOW)));
+
+    expect(await prisma.$queryRaw`SELECT "conversation_id"::text AS "id", "from_message_id" AS "message" FROM "conversation_memory" ORDER BY 1`).toEqual([
+      { id: TRIP, message: 5 },
+      { id: null, message: 5 },
+    ]);
+  });
+
+  it('of the main chat goes with the purge once it is older than what is kept', async () => {
+    await put(null, 5, 'still kept');
     await store.setHistoryStart(AMINA, null, at(5, new Date(NOW.getTime() - 1)), NOW);
-    await store.setHistoryStart(BEK, null, at(5), NOW);
+    await store.purgeChatMessages(NOW);
+    expect(await store.historyStart(AMINA, null)).toBeNull();
+  });
+
+  it('of the main chat stays through the purge at the first moment that is kept', async () => {
+    await put(null, 5, 'still kept');
+    await store.setHistoryStart(AMINA, null, at(5), NOW);
+    await store.purgeChatMessages(NOW);
+    expect(await store.historyStart(AMINA, null)).toEqual({ date: NOW, messageId: 5 });
+  });
+
+  it('of the main chat goes with the purge when no message of that chat is left, whatever a conversation still holds', async () => {
+    await put(TRIP, 6, 'in the conversation');
+    await store.setHistoryStart(AMINA, null, at(5), NOW);
+    await store.setHistoryStart(AMINA, TRIP, at(6), NOW);
     await store.purgeChatMessages(NOW);
 
     expect(await store.historyStart(AMINA, null)).toBeNull();
-    expect(await store.historyStart(BEK, null)).toEqual({ date: NOW, messageId: 5 });
+    expect(await store.historyStart(AMINA, TRIP)).toEqual({ date: NOW, messageId: 6 });
   });
 });

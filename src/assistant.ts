@@ -8,7 +8,7 @@ import { afterChange, line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
 import { indentLaterLines, transcript, type ChatMemory, type ContextLine, type RecalledMessage, type WindowKey, OWN_MARK } from './memory/chatMemory';
 import { ContextBrief } from './memory/contextBrief';
-import { historyMessages, historyTokens, stateLines, withoutCopiedMark, withQuestion } from './memory/history';
+import { historyMessages, historyTokens, stateLines, withoutCopiedMark, withQuestion, type HistoryMessage } from './memory/history';
 import type { MailAccess, MailChat } from './mail/access';
 import type { ModelClient } from './model/client';
 import { tokenCounts, usageCost, webSearchRequests } from './model/cost';
@@ -252,7 +252,7 @@ export interface TurnLeft {
 
 /** The word for word history of a private conversation, as messages of the request, with the counts that are logged. */
 interface TurnHistory {
-  messages: Anthropic.MessageParam[];
+  messages: HistoryMessage[];
   rows: number;
   tokens: number;
   moved: boolean;
@@ -628,8 +628,8 @@ export class Assistant {
       const request: Anthropic.MessageCreateParamsNonStreaming = {
         model: turn.choice.model,
         max_tokens: turn.choice.maxTokens,
-        // A 1 hour system cache entry and one on the history of a private conversation, then the default 5 minute automatic cache on the conversation tail.
-        // The last call leaves the tail entry out: its other `tool_choice` makes the cached messages useless. The system entry still holds, and the mark of the history is gone by then (`unmark`).
+        // A 1 hour system cache entry and up to two on the history of a private conversation, then the default 5 minute automatic cache on the conversation tail: 4 marks, the most the API takes.
+        // The last call leaves the tail entry out: its other `tool_choice` makes the cached messages useless. The system entry still holds, and the marks of the history are gone by then (`unmark`).
         ...(lastCall ? {} : { cache_control: { type: 'ephemeral' as const } }),
         system: turn.system,
         // The last call keeps the turn's tools, since the model refuses a conversation whose tools changed, and may call none, a web search included.

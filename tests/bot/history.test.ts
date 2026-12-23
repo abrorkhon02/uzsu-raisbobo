@@ -5,7 +5,7 @@ import { MEMBERSHIP_TTL_MS } from '../../src/access';
 import { contextOf, turnContent } from '../helpers/context';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+import { BOT_MENTION, edited, groupText, privateText } from '../helpers/telegram';
 
 // The history of a private conversation in the request: what two turns share, and what may never change it.
 
@@ -44,12 +44,16 @@ function placed(request: Request): Placed[] {
   );
 }
 const bytes = (blocks: readonly Placed[]): string => JSON.stringify(blocks.map(({ role, block }) => [role, block]));
-/** What the cache keeps of a request: its blocks up to and with the marked one. */
-const upToMark = (request: Request): Placed[] => placed(request).slice(0, placed(request).findIndex((each) => each.marked) + 1);
-/** Whether `later` can read all that `earlier` wrote at its mark. */
+/** What the cache keeps of the history of a request: its blocks up to and with the last marked one. */
+const upToMark = (request: Request): Placed[] => placed(request).slice(0, placed(request).findLastIndex((each) => each.marked) + 1);
+/** The blocks the API checks from a mark on backwards for an earlier entry, the marked one included. */
+const LOOKBACK = 20;
+/** Whether `later` reads the whole history `earlier` wrote: the same bytes, ending within the lookback of one of its marks. */
 const reads = (later: Request, earlier: Request): boolean => {
   const kept = upToMark(earlier);
-  return kept.length > 0 && bytes(placed(later).slice(0, kept.length)) === bytes(kept);
+  const blocks = placed(later);
+  const found = blocks.some(({ marked }, index) => marked && index + 1 >= kept.length && index + 1 - kept.length < LOOKBACK);
+  return kept.length > 0 && found && bytes(blocks.slice(0, kept.length)) === bytes(kept);
 };
 const minutes = (h: Harness, count: number): void => {
   h.now.value = new Date(h.now.value.getTime() + count * 60_000);
@@ -83,16 +87,39 @@ describe('the history of a private conversation', () => {
     expect((turnContent(third).at(-1) as Anthropic.TextBlockParam).text).toBe('Is it heavy?');
   });
 
-  it('is marked for 1 hour once, beside the system mark and the one on the tail', async () => {
+  it('is marked for 1 hour at its end and where it ended one question ago, 4 marks with those of the system and the tail', async () => {
     const h = await createHarness({ register });
-    h.model.script(text('In the cellar.'), text('Yes.'));
+    h.model.script(text('In the cellar.'), text('Behind the door.'), text('Yes.'));
     await say(h, 'Where is the ladder?');
+    await say(h, 'Where exactly?');
     await say(h, 'Sure?');
 
-    const request = h.model.requests[1]!;
+    const request = h.model.requests[2]!;
+    expect(placed(request).filter((each) => each.marked).map(({ block }) => (block as Anthropic.TextBlockParam).text)).toEqual(['[2026-11-08 13:00] In the cellar.', '[2026-11-08 13:01] Behind the door.']);
     const marks = JSON.stringify([request.tools, request.system, request.messages]).match(/"cache_control":\{[^}]*\}/g);
-    expect(marks).toEqual(['"cache_control":{"type":"ephemeral","ttl":"1h"}', '"cache_control":{"type":"ephemeral","ttl":"1h"}']);
+    expect(marks).toEqual(Array(3).fill('"cache_control":{"type":"ephemeral","ttl":"1h"}'));
     expect(request.cache_control).toEqual({ type: 'ephemeral' });
+  });
+
+  it('is read from the cache also after 25 messages Rais sent by himself between two questions', async () => {
+    const h = await createHarness({ register });
+    h.model.script(text('In the cellar.'), text('Behind the door.'), text('Yes.'));
+    await say(h, 'Where is the ladder?');
+    const asked = privateText(TG.amina, 'Where exactly?');
+    await h.send(asked);
+    for (let index = 0; index < 25; index += 1) {
+      minutes(h, 1);
+      await h.rawStore.recordChatMessage({
+        chatId: TG.amina.id, conversationId: null, threadId: null, messageId: 910_000 + index, senderId: null, senderName: 'RaisBobo', chatTitle: null, date: h.now.value, text: `reminder ${index}`,
+        answer: { replyTo: asked.message!.message_id, askerId: TG.amina.id, tier: 'exec', rank: 'exec', card: false },
+      });
+    }
+    await say(h, 'Sure?');
+
+    const [, second, third] = h.model.requests as [Request, Request, Request];
+    // The question, its answer and the 25: out of the reach of the mark at the end.
+    expect(upToMark(third).length - upToMark(second).length).toBe(27);
+    expect(reads(third, second)).toBe(true);
   });
 
   it('keeps its bytes through a tool round', async () => {
@@ -110,11 +137,13 @@ describe('the history of a private conversation', () => {
 
   it('keeps its bytes when a card of it is pressed, and tells the new state beside the question', async () => {
     const h = await createHarness({ register });
-    h.model.script(tool('save_to_knowledge', { text: 'The gala is on the 5th.' }), text(''), text('It waits.'), text('It is saved.'));
-    await say(h, 'save that the gala is on the 5th');
-    const card = h.tg.visible(TG.amina.id).at(-1)!;
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('Card is up.'));
+    await say(h, 'move OPS-12 to the 30th');
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    h.model.script(text('It waits.'));
     await say(h, 'and now?');
     await h.press(TG.amina, card, '✅ Do it');
+    h.model.script(text('It is moved.'));
     await say(h, 'and now?');
 
     const [before, after] = h.model.requests.slice(-2) as [Request, Request];
@@ -150,6 +179,21 @@ describe('the history of a private conversation', () => {
 
     expect(JSON.stringify(h.model.requests[2]!.messages)).not.toContain('secret plan');
     expect(contextOf(h.model.requests[2]!).recent).toEqual(['[2026-11-08 13:01 Amina] ok?', '[2026-11-08 13:01 RaisBobo (bot)] Yes.']);
+  });
+
+  it('holds an edited message only in its new words', async () => {
+    const h = await createHarness({ register });
+    h.model.script(text('Noted.'), text('Yes.'), text('At six.'));
+    const first = privateText(TG.amina, 'The gala starts at five.');
+    await h.send(first);
+    minutes(h, 1);
+    await say(h, 'ok?');
+    expect(JSON.stringify(h.model.requests[1]!.messages)).toContain('The gala starts at five.');
+    await h.send(edited({ ...first, message: { ...first.message!, text: 'The gala starts at six.' } }));
+    await say(h, 'when?');
+
+    expect(contextOf(h.model.requests[2]!).recent[0]).toBe('[2026-11-08 13:00 Amina] The gala starts at six.');
+    expect(JSON.stringify(h.model.requests[2]!.messages)).not.toContain('at five');
   });
 
   it('loses the exec answers once the person is only a member', async () => {
@@ -204,14 +248,15 @@ describe('the history of a private conversation', () => {
 
   it('carries no mark on the last call, which cannot read the cache', async () => {
     const h = await createHarness({ register });
-    h.model.script(text('In the cellar.'));
+    h.model.script(text('In the cellar.'), text('Yes.'));
     await say(h, 'Where is the ladder?');
+    await say(h, 'Sure?');
     h.model.repeat((params) => (params.tool_choice?.type === 'none' ? text('Behind the door.') : tool('search_chat_memory', { query: 'ladder' })));
     await say(h, 'Where exactly?');
 
-    const [early, last] = [h.model.requests[1]!, h.model.requests.at(-1)!];
+    const [early, last] = [h.model.requests[2]!, h.model.requests.at(-1)!];
     expect(last.tool_choice).toEqual({ type: 'none' });
-    expect(placed(early).filter((each) => each.marked)).toHaveLength(1);
+    expect(placed(early).filter((each) => each.marked)).toHaveLength(2);
     expect(placed(last).filter((each) => each.marked)).toEqual([]);
   });
 

@@ -281,7 +281,7 @@ describe('a burst of messages', () => {
     await h.deliver(dated(h, photoMessage(TG.amina, groupChat(GROUP_ID), [{ id: 'p1', size: JPEG.length, width: 800 }])));
     await quiet(h);
     expect(h.model.requests).toHaveLength(1);
-    const content = turnContent(h.model.requests[0]!) as Anthropic.ContentBlockParam[];
+    const content = turnContent(h.model.requests[0]!);
     expect(content.filter((b) => b.type === 'image')).toHaveLength(1);
     expect(questionOf(h)).toBe('is this the ladder?');
   });

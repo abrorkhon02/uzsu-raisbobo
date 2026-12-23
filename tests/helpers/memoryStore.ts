@@ -723,7 +723,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   discardEmptyConversation(userId: number, id: string): Promise<void> {
     const holds = [...this.chatMessages.values()].some((message) => message.conversationId === id);
-    if (!holds && this.liveConversation(userId, id) !== null) this.conversations.delete(id);
+    if (!holds && this.liveConversation(userId, id) !== null) {
+      this.conversations.delete(id);
+      this.historyStarts.delete(`${userId}:${id}`);
+    }
     return Promise.resolve();
   }
 
@@ -1087,7 +1090,6 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   purgeChatMessages(before: Date): Promise<number> {
-    for (const [key, row] of this.historyStarts) if (row.conversationId === null && row.start.date < before) this.historyStarts.delete(key);
     let purged = 0;
     for (const [key, message] of this.chatMessages) {
       if (message.conversationId === null && message.date < before) {
@@ -1096,6 +1098,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         purged += 1;
       }
     }
+    const holds = (chatId: number): boolean => [...this.chatMessages.values()].some((message) => message.chatId === chatId && message.conversationId === null);
+    for (const [key, row] of this.historyStarts) if (row.conversationId === null && (row.start.date < before || !holds(row.chatId))) this.historyStarts.delete(key);
     return Promise.resolve(purged);
   }
 

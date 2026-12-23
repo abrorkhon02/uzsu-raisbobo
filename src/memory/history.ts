@@ -101,14 +101,20 @@ function cutAt(kept: readonly ContextLine[]): number {
   return person ?? any;
 }
 
+/** One message of the history, a text block a row. */
+export interface HistoryMessage {
+  role: 'user' | 'assistant';
+  content: Anthropic.TextBlockParam[];
+}
+
 /**
  * The history as messages of the request, oldest first: the person's rows as the user, the bot's as the assistant, one
  * text block a row and neighbours of one role in one message, so a later row only ever adds blocks. `intro` opens it,
  * which also makes the first message the user's when the first row is the bot's. Nothing for no rows.
  */
-export function historyMessages(lines: readonly ContextLine[], intro: string, askerId?: number): Anthropic.MessageParam[] {
+export function historyMessages(lines: readonly ContextLine[], intro: string, askerId?: number): HistoryMessage[] {
   if (lines.length === 0) return [];
-  const messages: { role: 'user' | 'assistant'; content: Anthropic.TextBlockParam[] }[] = [{ role: 'user', content: [{ type: 'text', text: intro }] }];
+  const messages: HistoryMessage[] = [{ role: 'user', content: [{ type: 'text', text: intro }] }];
   for (const line of lines) {
     const role = line.bot ? 'assistant' : 'user';
     const block: Anthropic.TextBlockParam = { type: 'text', text: historyText(line, askerId) };
@@ -119,22 +125,31 @@ export function historyMessages(lines: readonly ContextLine[], intro: string, as
   return messages;
 }
 
-/** The history with the blocks of this turn after it, joined to its last message when that is the person's; the last block of the history carries `mark`. */
-export function withQuestion(history: readonly Anthropic.MessageParam[], question: Anthropic.ContentBlockParam[], mark: Anthropic.CacheControlEphemeral): { messages: Anthropic.MessageParam[]; unmark: () => void } {
-  const messages = [...history];
-  const last = messages.at(-1);
-  if (last === undefined || typeof last.content === 'string') return { messages: [...messages, { role: 'user', content: question }], unmark: () => undefined };
-  const marked = { ...last.content.at(-1)!, cache_control: mark } as Anthropic.TextBlockParam;
-  const content = [...last.content.slice(0, -1), marked];
-  messages.pop();
-  if (last.role === 'user') messages.push({ role: 'user', content: [...content, ...question] });
-  else messages.push({ role: 'assistant', content }, { role: 'user', content: question });
+/**
+ * The history with the blocks of this turn after it, joined to its last message when that is the person's. Its last block
+ * carries `mark`, and so does the block the history ended with one question ago: the API finds an earlier cache entry only
+ * within 20 blocks of a mark, and briefs, reminders and posts can put more than that between two questions. `unmark`
+ * takes the marks off again.
+ */
+export function withQuestion(history: readonly HistoryMessage[], question: Anthropic.ContentBlockParam[], mark: Anthropic.CacheControlEphemeral): { messages: Anthropic.MessageParam[]; unmark: () => void } {
+  const earlier = history.map(({ role, content }) => ({ role, content: content.map((block) => ({ ...block })) }));
+  const marked = [previousEnd(earlier), earlier.at(-1)?.content.at(-1)].filter((block) => block !== undefined);
+  for (const block of marked) block.cache_control = mark;
+  const last = earlier.at(-1);
   return {
-    messages,
+    messages: last?.role === 'user' ? [...earlier.slice(0, -1), { role: 'user', content: [...last.content, ...question] }] : [...earlier, { role: 'user', content: question }],
     unmark: () => {
-      delete marked.cache_control;
+      for (const block of marked) delete block.cache_control;
     },
   };
+}
+
+/** The block right before the person's last message, where the history of the turn that answered it ended; none when only the opening line stands there. */
+function previousEnd(messages: readonly HistoryMessage[]): Anthropic.TextBlockParam | undefined {
+  const index = messages.findLastIndex(({ role }) => role === 'user');
+  const before = messages[index]?.content.at(-2);
+  if (before !== undefined) return index === 0 && messages[0]!.content.length === 2 ? undefined : before;
+  return messages[index - 1]?.content.at(-1);
 }
 
 /** An answer without the time or the card stub it copied from the earlier answers. */
