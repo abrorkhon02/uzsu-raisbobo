@@ -126,6 +126,7 @@ describe('the Memory page', () => {
     held = [first];
     await page.click(page.find('.toast .undo'));
     expect([texts(page), page.find('.toast span').textContent]).toEqual([['No calls before 10'], 'This note has changed since, or it is gone.']);
+    expect(sent(page, '/api/chat/noterestore')).toMatchObject([{ id: 'n2' }, { id: 'n1' }]);
   });
 
   it('keeps offering the note deleted before when the next delete fails', async () => {

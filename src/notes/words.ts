@@ -6,16 +6,16 @@ import { APOSTROPHES } from './said';
 
 const FORGET =
   /^(?:forget|delete|erase|remove|clear|wipe|vergiss|vergessen|l[öo]sch(?:e|en)?|entferne?n?|забудь(?:те)?|забыть|удали(?:те|ть)?|сотри(?:те)?|стереть|очисти(?:те|ть)?|unut(?:ing|gin|ib)?|o'?chir(?:ing|gin|ib)?|tozala(?:ng|gin|b)?|унут(?:инг|гин|иб)?|ўчир(?:инг|гин|иб)?|тозала(?:нг|гин|б)?)$/u;
-const ALL = /^(?:all|everything|alle[sn]?|вс[её]|hamma(?:si|sini)|barcha(?:si|sini)?|ҳамма(?:си|сини)|барча(?:си|сини)?)$/u;
+const ALL = /^(?:all|everything|alle[sn]?|вс[её]|hamma(?:si|sini)?|barcha(?:si|sini)?|ҳамма(?:си|сини)?|барча(?:си|сини)?)$/u;
 /** These say "everything" only of the memory itself: "the whole train thing" is one thing. */
 const WHOLE = /^(?:every|whole|entire|ganze[sn]?|komplette[sn]?|весь|всю)$/u;
 const MEMORY = /^(?:notes?|memory|memories|notiz(?:en)?|gedächtnis|erinnerung(?:en)?|память|заметк[аиу]|eslatma(?:lar)?(?:ni|ing|ingni|im|imni)?|xotira(?:ng|ngni|ngizni|ni)?|эслатма(?:лар)?(?:ни)?|хотира(?:нг|нгни|нгизни|ни)?)$/u;
 /** Courtesy, and what ties the words above together. */
 const BESIDE =
-  /^(?:please|now|yes|ok|okay|hi|hey|rais|the|of|my|your|about|me|from|bitte|jetzt|ja|hallo|über|mich|von|mir|meine?[nr]?|deine?[nr]?|das|die|пожалуйста|да|привет|раис|обо|мне|про|меня|мои|свою|твою|о|iltimos|ha|salom|men|haqimda|haqimdagi|mening|tashla(?:ng|gin)?|yubor(?:ing|gin)?|илтимос|ҳа|салом|мен|ҳақимда|ҳақимдаги|менинг|ташла(?:нг|гин)?|юбор(?:инг|гин)?)$/u;
+  /^(?:please|now|thanks?|danke|спасибо|rahmat|раҳмат|narsa(?:ni|larni)?|нарса(?:ни|ларни)?|yes|ok|okay|hi|hey|rais|the|of|my|your|about|me|from|bitte|jetzt|ja|hallo|über|mich|von|mir|meine?[nr]?|deine?[nr]?|das|die|пожалуйста|да|привет|раис|обо|мне|про|меня|мои|свою|твою|о|iltimos|ha|salom|men|haqimda|haqimdagi|mening|tashla(?:ng|gin)?|yubor(?:ing|gin)?|илтимос|ҳа|салом|мен|ҳақимда|ҳақимдаги|менинг|ташла(?:нг|гин)?|юбор(?:инг|гин)?)$/u;
 /** Turns of phrase that belong to the request only as a whole: "you forget everything" is a complaint. */
 const PHRASES =
-  /(?<![\p{L}'])(?:(?:can|could|would|will) you|(?:that )?you (?:know|knew|noted|remember|remembered|saved|have)|(?:that )?i(?:'ve| have)? (?:told|said to) you|was du (?:weißt|weisst|notiert hast)|(?:kannst|könntest) du|что (?:ты|вы) (?:знаешь|знаете|запомнил|запомнили)|bilgan(?:lar)?ing(?:iz)?ni|билган(?:лар)?инг(?:из)?ни)(?![\p{L}'])/gu;
+  /(?<![\p{L}'])(?:(?:can|could|would|will) you|(?:that )?you (?:know|knew|noted|remember|remembered|saved|have)|(?:that )?i(?:'ve| have)? (?:told|said to) you|was du (?:(?:alles )?(?:über mich|von mir) )?(?:alles )?(?:weißt|weisst|notiert hast)|(?:kannst|könntest) du|что (?:(?:ты|вы) )?(?:(?:обо мне|про меня) )?(?:знаешь|знаете|запомнил|запомнили)|bilgan(?:lar)?ing(?:iz)?ni|билган(?:лар)?инг(?:из)?ни)(?![\p{L}'])/gu;
 
 export const asksToForgetAll = (text: string): boolean => text.normalize('NFC').replace(APOSTROPHES, "'").toLowerCase().split(/[.!?;\n]+/).some(asksIn);
 
