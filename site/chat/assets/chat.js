@@ -7,7 +7,7 @@ import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=ad622aaec4c1';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=7aa356954b89';
 import { sourceLayers, sourceRow } from './sources.js?v=e51bd7579a9d';
-import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=cb58ce38d017';
+import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=335bb7a3b2ba';
 import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
 import { keyedList } from './list.js?v=26a6f2581157';
@@ -15,7 +15,7 @@ import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from '.
 import { longTexts } from './fold.js?v=b17a062dfa13';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
 import { chatCalls, conversationStore } from './conversations.js?v=b01de7185f75';
-import { threadViews } from './thread.js?v=b61210360468';
+import { threadViews } from './thread.js?v=d39679dc4630';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=91317fd7b93f';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=9f87f43d381c';
@@ -24,7 +24,7 @@ import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
-export { quoteOf } from './quote.js?v=cb58ce38d017';
+export { quoteOf } from './quote.js?v=335bb7a3b2ba';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
