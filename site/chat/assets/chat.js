@@ -3,23 +3,29 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
-import { linkOf, openLink, webAddress } from './links.js?v=52288b8c5115';
-import { link, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=0b5d3016ae1f';
-import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3732c1d73aec';
+import { linkOf, openLink } from './links.js?v=52288b8c5115';
+import { drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=e53c3ecfbda0';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=8d484c8ffd35';
+import { sourceLayers, sourceRow } from './sources.js?v=11e2f8d0f632';
+import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=87e44908e5e2';
+import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
-import { longTexts } from './fold.js?v=5fe9abe2e44e';
+import { keyedList } from './list.js?v=eb5c6f10bdc3';
+import { appear, CALM_MS, CURVE, farewell, listMotion, wayOut } from './motion.js?v=ec08355477e0';
+import { longTexts } from './fold.js?v=dd387f38ade5';
 import { attachMenu, trayDrawing } from './attach.js?v=7c655e803d25';
-import { chatCalls, conversationStore } from './conversations.js?v=33fa819a21ed';
-import { threadViews } from './thread.js?v=4effacc93ac5';
-import { announcer, backSteps, pageHold } from './layers.js?v=0c31afa6e647';
-import { DELETE_FAILED, navigation } from './menu.js?v=4d3671ff4afe';
-import { asksElsewhere, byAge, mergeRows, printed, watchChanges } from './sync.js?v=2615553e8c3a';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=a2c23c4922a9';
-import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards } from './cards.js?v=18759825bf8d';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=1872d09f4919';
+import { chatCalls, conversationStore } from './conversations.js?v=122221abfdb7';
+import { threadViews } from './thread.js?v=d07ab60aa1d2';
+import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
+import { DELETE_FAILED, navigation } from './menu.js?v=ca3457a4ef4a';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=05c13ad01a39';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=9c6a6fe68b32';
+import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards } from './cards.js?v=b4a0adcc9bbf';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=49357e5eb2b0';
 
-export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3732c1d73aec';
+export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
+export { quoteOf } from './quote.js?v=87e44908e5e2';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -95,8 +101,10 @@ function rowFrom(value) {
   const row = { id: value.id, role: value.role, at: value.at, markdown: value.markdown };
   if (typeof value.pageId === 'string' && PAGE_ID.test(value.pageId)) row.pageId = value.pageId;
   if (Array.isArray(value.sources)) {
-    const sources = value.sources.filter((source) => source !== null && typeof source === 'object' && typeof source.url === 'string' && webAddress(source.url) !== null);
-    if (sources.length > 0) row.sources = sources.map((source) => ({ title: typeof source.title === 'string' ? source.title : '', url: source.url }));
+    const sources = value.sources.filter(isSource);
+    if (sources.length > 0) row.sources = sources.map((source) => ({ title: source.title, url: source.url, ...(source.ours === true ? { ours: true } : {}) }));
+    // The marks count the sources as they came.
+    if (sources.length > 0 && sources.length === value.sources.length && Array.isArray(value.marks)) row.marks = value.marks;
   }
   if (REACTIONS.has(value.reaction)) row.reaction = value.reaction;
   if (value.role === 'rais' && value.card === true) row.card = true;
@@ -106,12 +114,23 @@ function rowFrom(value) {
     // The history row of a summary holds a neutral line; its text comes beside it, and only while its page opens.
     row.summary = true;
     if (typeof value.firstPart === 'string') row.markdown = value.firstPart;
+    // The marks belong to the text of the history row.
+    if (row.markdown !== value.markdown) delete row.marks;
     if (value.closed === true) {
       row.closed = true;
       row.markdown = SUMMARY_CLOSED;
+      delete row.marks;
       delete row.pageId;
     }
   }
+  // An answer shown whole comes with the text of its page beside the first part.
+  if (value.role === 'rais' && row.closed !== true && typeof value.whole === 'string') Object.assign(row, { markdown: value.whole, whole: true });
+  // A long answer without a page comes whole beside its first part, for the thread opened from it. The part is the start of
+  // the whole, so the marks count in both; those past its end are not drawn.
+  if (value.role === 'rais' && row.summary !== true && typeof value.firstPart === 'string') Object.assign(row, { full: row.markdown, markdown: value.firstPart });
+  if (value.role === 'rais' && row.closed !== true && (value.thread === 'button' || value.thread === 'offer')) row.thread = value.thread;
+  // Whether its page opens could not be told just now: what the page shows of it already stays.
+  if (value.role === 'rais' && value.unproven === true) row.unproven = true;
   if (value.role === 'user') {
     const spoken = storedVoice(value.markdown);
     if (spoken !== null) {
@@ -124,9 +143,12 @@ function rowFrom(value) {
   }
   if (value.role === 'user' && value.reply !== null && typeof value.reply === 'object') {
     const { messageId, quote } = value.reply;
+    const quoteOk = typeof quote === 'string' && quote !== '' && quote === quote.trim() && quote.length <= MAX_QUOTE_CHARS;
     const idOk = typeof messageId === 'number' && Number.isInteger(messageId) && messageId >= MIN_MESSAGE_ID && messageId <= MAX_MESSAGE_ID;
     if (idOk && quote === undefined) row.reply = { messageId };
-    else if (idOk && typeof quote === 'string' && quote !== '' && quote === quote.trim() && quote.length <= MAX_QUOTE_CHARS) row.reply = { messageId, quote };
+    else if (idOk && quoteOk) row.reply = { messageId, quote };
+    // Without a message it quotes the answer its thread follows.
+    else if (messageId === undefined && quoteOk) row.reply = { quote };
   }
   return row;
 }
@@ -170,15 +192,6 @@ function reactionIn(state, row) {
   return set === undefined ? row.reaction : (set ?? undefined);
 }
 
-/** A quote cut to the limit, trimmed at both ends; the cut never splits an emoji or another character of two code units. */
-export function quoteOf(text) {
-  const clean = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
-  if (clean.length <= MAX_QUOTE_CHARS) return clean;
-  const last = clean.charCodeAt(MAX_QUOTE_CHARS - 1);
-  const end = last >= 0xd800 && last <= 0xdbff ? MAX_QUOTE_CHARS - 1 : MAX_QUOTE_CHARS;
-  return clean.slice(0, end).trimEnd();
-}
-
 /** Every file the chat holds: those of the tray and those on a question's row. */
 const allFiles = ({ tray, rows }) => [...tray, ...rows.flatMap((row) => row.files ?? [])];
 
@@ -196,7 +209,7 @@ const shownState = (state) => (state.hidden === undefined || state.hidden.length
  * chosen pictures and recordings. `fits(text)` tells whether the composer can take a text back next to what was typed
  * since, `blank()` whether its field is empty.
  */
-export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, held = () => false, sending = () => {}, gone = () => false, fileKey }) {
+export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, held = () => false, sending = () => {}, gone = () => false, placed = () => Promise.resolve(null), fileKey }) {
   let state = {
     phase: 'loading',
     rows: [],
@@ -204,7 +217,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     olderBusy: false,
     olderFailed: false,
     pending: null,
-    failed: null,
+    failed: [],
     limit: false,
     draft: null,
     draftPage: null,
@@ -296,6 +309,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   };
   /** Whether the reader may still see the message a reply names, as far as the page knows. */
   const quotable = (id, { rows, hasMore } = state) => {
+    // The answer a thread follows is read apart from its messages, and takes the thread with it.
+    if (id === undefined) return true;
     const row = rows.find((item) => item.id === id);
     return row === undefined ? hasMore && !lost.has(id) : row.closed !== true;
   };
@@ -317,17 +332,29 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (status === 403) return set({ phase: 'blocked' });
     if (isRemoved(status, body)) return set({ phase: 'removed' });
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ phase: 'failed', busy: status === 503 });
-    const rows = body.rows.filter(isRow).map(rowFrom);
+    // A question that was not sent outlasts the read, unless its answer is in it.
+    const read = body.rows.filter(isRow);
+    const settled = state.failed.filter((item) => isAnswered(read, item.clientId));
+    const failed = settled.length === 0 ? state.failed : state.failed.filter((item) => !settled.includes(item));
+    // Stored without an answer, it stands here once, as the bubble that can be sent again.
+    const waits = (row) => row.role === 'user' && failed.some((item) => item.clientId === row.clientId && rowOf(item.localId) !== undefined);
+    const stored = read
+      .filter((row) => !waits(row))
+      .map((row) => {
+        const sent = row.role === 'user' ? settled.find((item) => item.clientId === row.clientId) : undefined;
+        return sent === undefined ? rowFrom(row) : { ...rowFrom(row), localId: sent.localId };
+      });
+    const rows = placeUnsent(stored, state.rows, failed);
     const hasMore = body.rows.length >= PAGE_SIZE;
-    mark = body.mark;
-    readAs = new Map(rows.map((row) => [row.id, row.markdown]));
+    mark = body.mark ?? null;
+    readAs = new Map(stored.map((row) => [row.id, row.markdown]));
     noteLost(rows, hasMore);
     // The limit is set from every read, so a reload of a chat that was locked unlocks it once the day has a free request again.
     const limit = body.limit === true;
     const note = limit ? { kind: 'info', text: LIMIT_NOTE } : state.note !== null && state.note.text === LIMIT_NOTE ? null : state.note;
     const selected = rows.some((row) => row.id === state.selected) ? state.selected : null;
     const menu = state.menu !== null && rows.some((row) => row.id === state.menu) ? state.menu : null;
-    return set({ phase: 'ready', answering: body.answering === true && asksElsewhere(rows, state.pending), details: body.details === true, rows, hasMore, limit, note, selected, menu, highlight: null, reply: state.reply?.kept === true ? barOn(state.reply, { rows, hasMore }) : null, reactions: {}, picker: null }, 'end', body);
+    return set({ phase: 'ready', answering: body.answering === true && asksElsewhere(rows, state.pending), details: body.details === true, rows, failed, hasMore, limit, note, selected, menu, highlight: null, reply: state.reply?.kept === true ? barOn(state.reply, { rows, hasMore }) : null, reactions: {}, picker: null }, 'end', body);
   };
 
   const loadOlder = async () => {
@@ -339,6 +366,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (status !== 200 || body === null || !Array.isArray(body.rows)) return set({ olderBusy: false, olderFailed: true });
     const older = body.rows.filter(isRow).map(rowFrom);
     for (const row of older) readAs.set(row.id, row.markdown);
+    if (older.some((row) => row.unproven === true)) mark = null;
     const page = { hasMore: body.rows.length >= PAGE_SIZE, rows: [...older, ...state.rows] };
     return set({ olderBusy: false, olderFailed: false, ...page, reply: barOn(state.reply, page) }, 'top');
   };
@@ -349,11 +377,16 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const fresh = read.map(rowFrom);
     /** The client id of the send each row came from, where the server still knows it. */
     const origin = new Map(read.map((row) => [row.id, row.clientId]));
-    const sent = state.pending ?? state.failed;
-    const own = sent === null ? undefined : state.rows.find((row) => row.local === true && row.id === sent.localId);
-    // A send that failed here but was answered there: its reply was lost on the way.
-    const settled = own !== undefined && state.pending === null && fresh.some((row) => row.role === 'rais' && origin.get(row.id) === sent.clientId);
-    const merged = mergeRows(state.rows, { fresh, origin }, { readAs, own, clientId: sent?.clientId, running: state.pending !== null, settled });
+    /** The questions of this page without an answer: the one under way and those not sent. */
+    const own = [...(state.pending === null ? [] : [state.pending]), ...state.failed].flatMap((sent) => {
+      const bubble = state.rows.find((row) => row.local === true && row.id === sent.localId);
+      const running = sent === state.pending;
+      // A send that failed here but was answered there: its reply was lost on the way.
+      const settled = !running && isAnswered(read, sent.clientId);
+      return bubble === undefined ? [] : [{ bubble, clientId: sent.clientId, running, settled }];
+    });
+    const settled = new Set(own.filter((item) => item.settled).map((item) => item.bubble.id));
+    const merged = mergeRows(state.rows, { fresh, origin }, { readAs, own });
     noteLost(merged.filter((row) => row.local !== true), body.more === true);
     const hasMore = body.more === true || state.hasMore;
     // A question not stored yet has its quote from the page alone; the history leaves it out of the stored ones itself.
@@ -369,7 +402,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       const still = (id) => (ids.has(id) ? id : null);
       set({
         rows,
-        failed: settled ? null : state.failed,
+        failed: settled.size === 0 ? state.failed : state.failed.filter((item) => !settled.has(item.localId)),
         reactions,
         ...flags,
         answered: state.answered + (rows.some((row) => row.role === 'rais' && rowOf(row.id) === undefined) ? 1 : 0),
@@ -379,7 +412,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
         reply: barOn(state.reply, { rows, hasMore }),
       }, 'keep', body);
     } else set({}, 'keep', body);
-    mark = body.mark;
+    mark = body.mark ?? null;
   };
 
   /** Locks the chat on the server's refusal of a reader who lost access; says whether `status` was one. */
@@ -399,7 +432,12 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
    */
   const sync = async ({ offScreen = false } = {}) => {
     if (state.phase !== 'ready') return true;
+    const sought = state.failed.filter((item) => item.seeking === true);
     const check = await api.changes(state.pending?.clientId);
+    // The look for the conversation a lost first send may have started has ended: other questions may go out again.
+    if (check.seeking !== true && state.failed.some((item) => sought.includes(item))) {
+      set({ failed: state.failed.map((item) => (sought.includes(item) ? { ...item, seeking: undefined } : item)) });
+    }
     if (state.phase !== 'ready' || locks(check)) return true;
     askRunning();
     // A chat that is not stored yet has no mark, only the work of the send that starts it.
@@ -429,7 +467,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (state.rows === rows && state.reactions === reactions && !busy(offScreen)) merge(body);
     // A read asked before the reader came back does not count for that visit.
     if (asked !== visits) mark = null;
-    return true;
+    // A page of a row could not be judged: read again, later each time.
+    return typeof body.mark === 'string';
   };
   /** Reads this chat again for a thread on screen that shows one of its answers; false when no read of it landed. */
   const lookAgain = async () => {
@@ -479,21 +518,21 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const item = cardById(id);
     if (item === undefined || !canSend(state) || text.length > MAX_TEXT_CHARS) return false;
     changeCard(id, (card) => ({ ...card, revising: true }));
-    void send(text, undefined, { messageId: item.messageId });
+    void send(text, undefined, undefined, { messageId: item.messageId });
     return true;
   };
   const askAboutCard = (id) => {
     const item = cardById(id);
     if (item === undefined || !canSend(state)) return;
     changeCard(id, (card) => ({ ...card, asked: true }));
-    void send(ASK_AGAIN, undefined, { messageId: item.messageId });
+    void send(ASK_AGAIN, undefined, undefined, { messageId: item.messageId });
   };
   /** The question above a failed answer, asked once more. */
   const askAnswerAgain = async (answerId) => {
     const at = state.rows.findIndex((row) => String(row.id) === String(answerId));
     const question = state.rows.slice(0, Math.max(0, at)).findLast((row) => row.role === 'user');
     if (question === undefined || question.markdown === '') return;
-    await send(question.markdown, undefined, question.reply);
+    await send(question.markdown, undefined, undefined, question.reply);
   };
 
   let serial = 0;
@@ -531,15 +570,19 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   /**
    * Takes a question that was not sent out of the thread: its text and quoted reply return to the composer, `back` to
-   * the tray. A text the composer has no room for stays as a failed message, whose retry takes the tray's files along.
+   * the tray. It stays as a question not sent when the composer has no room for the text, or holds another quote than
+   * the question's own; the files in the tray are then its own, and go with its retry alone.
    */
   const withdraw = ({ back = [], ...patch } = {}) => {
-    const { text, pageId, reply, localId } = state.pending;
+    const { text, pageId, reply, localId, voice } = state.pending;
     const tray = [...back, ...state.tray];
-    if (patch.form === undefined && text !== '' && !fits(text)) {
+    const asks = text !== '' || back.some(goesAlong) || (voice !== undefined && patch.limit === true);
+    if (patch.form === undefined && asks && ((text !== '' && !fits(text)) || (reply !== undefined && state.reply !== null))) {
       const rows = state.rows.map((row) => (row.id === localId ? { ...row, files: [] } : row));
-      const failed = { clientId: newId(), text, localId, withTray: pageId === undefined, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }) };
-      return set({ rows, pending: null, tray, failed, ...patch }, 'end');
+      for (const file of back) file.waitsFor = localId;
+      // A recording is heard again under the new id.
+      if (voice !== undefined) voice.words = undefined;
+      return set({ rows, pending: null, tray, failed: [...state.failed, notSent({ clientId: newId(), text, localId, pageId, reply })], ...patch }, 'end');
     }
     const bar = bars.get(reply);
     return set({
@@ -637,7 +680,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     for (const blob of chosen) {
       const file = fileRecord(blob, `f${nextSerial()}`, pasted);
       // The server counts every file of the person that still waits for an answer.
-      const held = [...tray.filter(goesAlong), ...sentFiles(), ...(state.failed === null ? [] : filesOn(state.failed.localId))];
+      const held = [...tray.filter(goesAlong), ...sentFiles(), ...state.failed.flatMap((item) => filesOn(item.localId))];
       const refusal = refusalOf(file, held);
       if (refusal === null) {
         if (file.kind === 'image') void preview(file, blob);
@@ -670,7 +713,25 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     set({ rows: state.rows.map((row) => (row.id === state.pending.localId ? { ...row, files } : row)) });
   };
 
+  /** Puts the words of a quote known by its place alone on the question that waits for them; its bar keeps the place. */
+  const withWords = (reply, quote) => {
+    const named = quote === '' ? undefined : { quote };
+    if (named !== undefined) bars.set(named, bars.get(reply));
+    const put = ({ reply: _place, ...rest }) => ({ ...rest, ...(named === undefined ? {} : { reply: named }) });
+    set({ pending: put(state.pending), rows: state.rows.map((row) => (row.id === state.pending.localId ? put(row) : row)) }, 'end');
+    return named;
+  };
+
   const dispatch = async (clientId, text, pageId, reply, localId = `l-${clientId}`) => {
+    // The one spot where a place becomes words: a bar, a draft and a handed over question hold the place alone.
+    const at = bars.get(reply)?.at;
+    if (at !== undefined && reply.quote === undefined) {
+      const quote = await placed(at);
+      if (state.pending?.clientId !== clientId) return;
+      // The answer could not be read just now: the question waits with its quote and never goes without it.
+      if (quote === null) return set({ pending: null, failed: [...state.failed, notSent({ clientId, text, localId, pageId, reply })] }, 'end');
+      reply = withWords(reply, quote);
+    }
     if (removing.size > 0) {
       await Promise.all(removing);
       // Withdrawn while it waited.
@@ -687,7 +748,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const fileIds = files.map((file) => file.fileId);
     const voice = state.pending?.voice;
     /** Keeps the question in the thread as one to retry. */
-    const fail = (patch = {}, why = {}) => set({ pending: null, failed: { clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...why }, ...patch }, 'end');
+    const fail = (patch = {}, why = {}) => set({ pending: null, failed: [...state.failed, notSent({ clientId, text, localId, pageId, reply, ...why })], ...patch }, 'end');
     let status;
     let body;
     if (voice === undefined) ({ status, body } = await api.send(text, clientId, pageId, reply, ...(fileIds.length > 0 ? [fileIds] : [])));
@@ -729,19 +790,20 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       // A fresh client id: the server binds a retry to the page its first send named, and this retry names none.
       // A recording is heard again under that id.
       if (voice !== undefined) voice.words = undefined;
-      return set({ pending: null, failed: { clientId: newId(), text, localId, ...(reply === undefined ? {} : { reply }) } }, 'end');
+      return set({ pending: null, failed: [...state.failed, notSent({ clientId: newId(), text, localId, reply })] }, 'end');
     }
-    // Over today's limit nothing was kept: the bubble goes, the text returns to the field and the chat locks.
+    // Over today's limit nothing was kept: the bubble goes, the text returns to the field with its quote and the chat locks.
     if (status === 200 && body !== null && typeof body === 'object' && body.notice === 'limit' && (body.question === undefined || body.question === null)) {
-      return withdraw({ back: files, limit: true, note: { kind: 'info', text: LIMIT_NOTE }, reply: state.reply });
+      return withdraw({ back: files, limit: true, note: { kind: 'info', text: LIMIT_NOTE } });
     }
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
     // With no reply, or a server that broke while answering, the question may be stored all the same.
     if (!ok) {
       // Turned away before anything of it was stored: other questions of this person are still being answered.
       if (status === 503 && body?.reason === 'crowded') return fail({}, { crowded: true });
+      // One that may have started this conversation is looked for before another question can start a second one.
       // 503 is a server too busy to take the question, so it only reads as not sent.
-      return fail({}, status === 0 || status >= 500 ? { lost: true, ...(status >= 500 && status !== 503 ? { broke: true } : {}) } : {});
+      return fail({}, status === 0 || status >= 500 ? { lost: true, ...(status >= 500 && status !== 503 ? { broke: true } : {}), ...(api.unborn?.() === true ? { seeking: true } : {}) } : {});
     }
     const reaction = REACTIONS.has(body.question.reaction) ? { reaction: body.question.reaction } : {};
     const answered = isRow({ ...body.answer, role: 'rais' });
@@ -750,10 +812,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // A check may have read this send already, after a lost reply or on a retry: its rows never show twice.
     const known = answered && state.rows.some((row) => row.id === body.answer.id);
     const stored = new Set([body.question.id, ...replies.map((row) => row.id)]);
-    const rows = state.rows.filter((row) => !stored.has(row.id)).map((row) => (row.id === localId ? { id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction } : row));
-    rows.push(...replies.map(rowFrom));
+    const drawn = state.rows.filter((row) => !stored.has(row.id)).flatMap((row) => (row.id === localId ? [{ id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction }, ...replies.map(rowFrom)] : [row]));
+    // A reload of the chat meanwhile may have taken the bubble; its answer shows all the same.
+    if (rowOf(localId) === undefined) drawn.push(...replies.map(rowFrom));
     // A question from elsewhere may have come in between: the rows stand in the history's order.
-    rows.sort(byAge);
+    const rows = placeUnsent(drawn.filter((row) => row.local !== true).sort(byAge), drawn, state.failed);
     // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.
     // An answered send says that no details form is owed.
     const patch = { rows, pending: null, details: false, answering: false, answered: state.answered + (answered && !known ? 1 : 0) };
@@ -770,36 +833,33 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   };
 
   /**
-   * Starts a turn for typed text, files or a recording, all in one change of state: the question's bubble, what returns
-   * to the tray and what the composer gives up. `pageId` is named by an answer page (its id) or a suggestion (null),
-   * which take nothing the composer holds. Returns the answer page and quoted reply the question goes with.
+   * Starts a turn for typed text, files or a recording, all in one change of state: the question's bubble and what the
+   * composer gives up. A question that was not sent stays above it. `pageId` is named by an answer page (its id) or a
+   * suggestion (null),
+   * which take nothing the composer holds; `quoted` is the quote a page's question comes with. Returns the answer page
+   * and quoted reply the question goes with.
    */
-  const startTurn = (clientId, { text = '', files = [], voice, pageId, about }) => {
+  const startTurn = (clientId, { text = '', files = [], voice, pageId, quoted = null, about }) => {
     sending();
     // A question that brings its own reply or page leaves the composer as it is.
     const own = pageId !== undefined || about !== undefined;
     const spoken = voice === undefined ? {} : { voice };
-    const bar = own ? null : state.reply;
-    const reply = about ?? (bar === null ? undefined : { messageId: bar.messageId, ...(bar.quote === '' ? {} : { quote: bar.quote }) });
+    const bar = own ? quoted : state.reply;
+    const reply = about ?? (bar === null ? undefined : { ...(bar.messageId === undefined ? {} : { messageId: bar.messageId }), ...(bar.quote === '' ? {} : { quote: bar.quote }) });
     if (bar !== null && reply !== undefined) bars.set(reply, bar);
     const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true, ...spoken, ...(files.length > 0 ? { files } : {}), ...(reply === undefined ? {} : { reply }) };
-    // The files of a failed message this one replaces return to the tray, so they can still be sent.
-    const returned = state.failed === null ? [] : filesOn(state.failed.localId);
     // A recording clears only the line about the microphone; typed text clears the refusals and takes its files.
     let stay = state.tray;
     if (voice !== undefined) stay = state.tray.filter((file) => file.voice !== true);
     else if (!own) stay = state.tray.filter((file) => file.status !== 'error' && !files.includes(file));
     const waits = files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {};
-    const rows = state.rows.filter((row) => state.failed === null || row.id !== state.failed.localId);
     const followUp = (own ? pageId : state.draftPage) ?? undefined;
-    // A recording replaces a typed message that was not sent: its text goes back to the field.
-    const typed = voice !== undefined && state.failed !== null && state.failed.text !== '' ? { text: state.failed.text } : null;
     set({
-      rows: [...rows, local],
+      rows: [...state.rows, local],
       pending: { clientId, localId: local.id, text, ...spoken, ...(followUp === undefined ? {} : { pageId: followUp }), ...(reply === undefined ? {} : { reply }), ...waits },
-      tray: [...returned, ...stay],
-      failed: null,
-      draft: voice === undefined && about === undefined ? null : (typed ?? state.draft),
+      tray: stay,
+      sealing: false,
+      draft: voice === undefined && about === undefined ? null : state.draft,
       selected: null,
       sheet: null,
       note: null,
@@ -812,13 +872,13 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     return { followUp, reply };
   };
 
-  const send = async (raw, pageId, about) => {
+  const send = async (raw, pageId, quoted, about) => {
     const text = typeof raw === 'string' ? raw.trim() : '';
     // Only the composer (no pageId) takes what it holds; an answer page names its page and a suggestion passes null.
-    const files = about !== undefined || pageId !== undefined || state.draftPage !== null ? [] : state.tray.filter(goesAlong);
+    const files = about !== undefined || pageId !== undefined || state.draftPage !== null ? [] : state.tray.filter(goesFree);
     if ((text === '' && files.length === 0) || !canSend(state)) return;
     const clientId = newId();
-    const { followUp, reply } = startTurn(clientId, { text, files, pageId, about });
+    const { followUp, reply } = startTurn(clientId, { text, files, pageId, quoted, about });
     await dispatch(clientId, text, followUp, reply);
   };
 
@@ -840,9 +900,12 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   /** Sends a recording, null when finishing it failed: its bubble shows at once, the words follow once Rais has heard it. */
   const sendVoice = async (recorded) => {
-    set({ sealing: false });
-    if (!canSend(state)) return;
-    if (recorded === null || recorded.blob.size === 0) return voiceNote('Nothing recorded');
+    // A recording that goes out gives the send back in the change that shows its bubble, so the list is drawn once.
+    if (!canSend({ ...state, sealing: false })) return set({ sealing: false });
+    if (recorded === null || recorded.blob.size === 0) {
+      set({ sealing: false });
+      return voiceNote('Nothing recorded');
+    }
     const { blob, type, seconds, bars: shape } = recorded;
     const clientId = newId();
     const voice = { key: `v-${clientId}`, url: urls.createObjectURL(blob), blob, type, seconds, bars: shape };
@@ -851,18 +914,50 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     await dispatch(clientId, '', followUp, reply);
   };
 
-  const retry = async () => {
-    const failed = state.failed;
-    if (failed === null || state.pending !== null || state.sealing) return;
+  /** Sends the question of the bubble `localId` again, once no other one is under way. */
+  const retry = async (localId) => {
+    const failed = state.failed.find((item) => item.localId === localId);
+    if (failed === undefined || !canRetry(state, failed)) return;
     sending();
     const reply = failed.reply;
-    const files = failed.withTray === true ? state.tray.filter(goesAlong) : filesOn(failed.localId);
+    const files = [...filesOn(localId), ...state.tray.filter((file) => goesAlong(file) && file.waitsFor === localId)];
+    for (const file of files) file.waitsFor = undefined;
     const waits = files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {};
-    const rows = state.rows.map((row) => (row.id === failed.localId && files.length > 0 ? { ...row, files } : row));
+    const others = state.failed.filter((item) => item !== failed);
+    const drawn = state.rows.map((row) => (row.id === localId && files.length > 0 ? { ...row, files } : row));
+    // It is asked now, so it follows everything that was said meanwhile.
+    const rows = placeUnsent([...drawn.filter((row) => row.local !== true), ...drawn.filter((row) => row.id === localId)], drawn, others);
     const voice = rowOf(failed.localId)?.voice;
     const spoken = voice === undefined ? {} : { voice };
-    set({ failed: null, rows, tray: state.tray.filter((file) => !files.includes(file) && !(voice !== undefined && file.voice === true)), pending: { ...spoken, localId: failed.localId, clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
+    set({ failed: others, rows, tray: state.tray.filter((file) => !files.includes(file) && !(voice !== undefined && file.voice === true)), pending: { ...spoken, localId: failed.localId, clientId: failed.clientId, text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
     await dispatch(failed.clientId, failed.text, failed.pageId, reply, failed.localId);
+  };
+
+  /**
+   * Makes the question sent under `clientId` one to send as new, for a conversation the server deleted under it: a retry
+   * under the same id would come back to the deleted one. Resolves once that send has ended, to false when no such
+   * question waits here.
+   */
+  const renew = async (clientId) => {
+    if (clientId === undefined) return false;
+    if (state.pending?.clientId === clientId) {
+      await new Promise((ended) => {
+        const listener = (next) => {
+          if (next.pending?.clientId === clientId) return;
+          listeners.delete(listener);
+          ended();
+        };
+        listeners.add(listener);
+      });
+    }
+    if (!state.failed.some((item) => item.clientId === clientId)) return false;
+    // A recording is heard again under the new id.
+    for (const { localId } of state.failed) {
+      const voice = rowOf(localId)?.voice;
+      if (voice !== undefined) voice.words = undefined;
+    }
+    set({ failed: state.failed.map((item) => ({ ...item, clientId: newId(), lost: undefined, seeking: undefined })) });
+    return true;
   };
 
   const select = (id) => {
@@ -881,7 +976,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const row = rowOf(id);
     if (state.limit || row === undefined || row.role !== 'rais' || row.unsaved === true || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text === undefined ? plainTextOf(row.markdown) : text);
-    set({ reply: { messageId: row.id, quote, label: 'Replying to Rais', icon: 'reply', ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
+    set({ reply: { messageId: row.id, ...replying(quote), ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
   };
 
   const startQuote = (id, text) => {
@@ -889,8 +984,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (state.limit || row === undefined || row.role !== 'rais' || row.unsaved === true || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text);
     if (quote === '') return;
-    set({ reply: { messageId: row.id, quote, label: 'Quoting', icon: 'quote', ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
+    set({ reply: { messageId: row.id, ...quoting(quote), ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
   };
+
+  /** Puts a quote of the answer a thread follows into the bar: `bar.at` is its place in that answer, and its words stay out of the state. */
+  const quoteAnswer = (bar) => !state.limit && set({ reply: { ...bar, quote: '' }, menu: null, picker: null, selected: null, highlight: null });
 
   const cancelReply = () => state.reply !== null && set({ reply: null });
 
@@ -1046,8 +1144,12 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     };
   };
 
+  /** The place in the answer a thread follows that this quote stands for while its words are not known; else undefined. */
+  const placeOf = (reply) => (reply?.quote === undefined ? bars.get(reply)?.at : undefined);
+
   return {
     takeOut,
+    placeOf,
     get state() {
       return state;
     },
@@ -1077,6 +1179,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     voiceNote,
     clearVoiceNote,
     retry,
+    renew,
     freeRoom,
     addFiles,
     unsent,
@@ -1089,6 +1192,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     select,
     startReply,
     startQuote,
+    quoteAnswer,
     cancelReply,
     keep,
     dropPage,
@@ -1118,11 +1222,29 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 /** A thread whose answer no longer opens to the reader. */
 const isRemoved = (status, body) => status === 410 && body !== null && typeof body === 'object' && body.state === 'removed';
 
+/** Whether words can be quoted: with no field to ask in, or none that takes a question today, there is nothing to quote for. */
+export const canQuote = (state) => state.phase === 'ready' && !state.limit;
+
+/** Whether a new question has to wait: one is under way, or a lost one is looked for that may have started this conversation. */
+const isTaken = (state) => state.pending !== null || state.sealing || state.failed.some((item) => item.seeking === true);
+
 /** Whether the chat takes a question now: loaded, under the limit and not waiting for an answer. */
-const canSend = (state) => state.phase === 'ready' && !state.limit && state.pending === null && !state.sealing;
+const canSend = (state) => state.phase === 'ready' && !state.limit && !isTaken(state);
+
+/** Whether a question not sent can be tried again now. One that is looked for can: it goes out under its own id. */
+const canRetry = (state, item) => !state.limit && (item.seeking === true ? state.pending === null && !state.sealing : !isTaken(state));
+
+/** The record of a question that was not sent; `why` holds what else is known of it. */
+const notSent = ({ clientId, text, localId, pageId, reply, ...why }) => ({ clientId, text, localId, ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...why });
+
+/** Whether rows of the history hold the answer to the send under `clientId`: it then waits no longer, though its reply was lost. */
+const isAnswered = (rows, clientId) => rows.some((row) => row.role === 'rais' && row.clientId === clientId);
+
+/** Whether a file of the tray goes with the next question: not one that waits for the retry of its own. */
+const goesFree = (file) => goesAlong(file) && file.waitsFor === undefined;
 
 /** Whether the composer holds files that would go with a question, which then needs no text. */
-const hasFiles = (state) => state.draftPage === null && state.tray?.some(goesAlong) === true;
+const hasFiles = (state) => state.draftPage === null && state.tray?.some(goesFree) === true;
 
 /**
  * Hands the text of a field to the chat when the chat takes it, and empties the field only then. While an answer is
@@ -1169,13 +1291,22 @@ export function swapSheet(layer, nodes) {
 
 // View
 
-function dayKey(date, timeZone) {
-  if (Number.isNaN(date.getTime())) return '';
-  try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
-  } catch {
-    return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+/** One formatter for each time zone: making one costs far more than using it, and every draw asks for every row. */
+const dayFormats = new Map();
+function dayFormat(timeZone) {
+  const parts = { year: 'numeric', month: '2-digit', day: '2-digit' };
+  if (!dayFormats.has(timeZone)) {
+    try {
+      dayFormats.set(timeZone, new Intl.DateTimeFormat('en-CA', { timeZone, ...parts }));
+    } catch {
+      dayFormats.set(timeZone, new Intl.DateTimeFormat('en-CA', parts));
+    }
   }
+  return dayFormats.get(timeZone);
+}
+
+function dayKey(date, timeZone) {
+  return Number.isNaN(date.getTime()) ? '' : dayFormat(timeZone).format(date);
 }
 
 /** "Today 9:12 AM", "Yesterday 5:47 PM", or the date; empty for an invalid time. */
@@ -1316,6 +1447,7 @@ function quoteBlock(reply, state) {
   const loaded = state.rows.some((row) => row.id === reply.messageId);
   const label = el('span', { class: 'q-l' }, 'Rais');
   const quote = el('span', { class: 'q-t' }, reply.quote);
+  if (reply.messageId === undefined) return el('button', { class: 'qblock', type: 'button', 'data-action': 'answer-jump' }, label, quote);
   if (!loaded) return el('div', { class: 'qblock' }, label, quote);
   return el('button', { class: 'qblock', type: 'button', 'data-action': 'quote-jump', 'data-id': String(reply.messageId) }, label, quote);
 }
@@ -1353,25 +1485,32 @@ function userBubble(row, state) {
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
 }
 
-/** The source row under an answer: its stored sources by the label the server made, then the web sources taken from its text, each address once. */
-function sourceLinks(row, taken) {
-  const shown = new Map();
-  for (const source of row.sources ?? []) shown.set(new URL(source.url).href, link(source.url, [source.title]));
+/** What the line under an answer lists: its stored sources, then the web sources taken from its text that are not among them, each address once. */
+function lineSources(row, taken) {
+  const stored = row.sources ?? [];
+  const shown = new Set(stored.map((source) => new URL(source.url).href));
+  const all = [...stored];
   for (const node of taken) {
     const address = new URL(node.attrs.href).href;
-    if (!shown.has(address)) shown.set(address, link(node.attrs.href, [textOf(node.children)]));
+    if (!shown.has(address)) all.push({ title: textOf(node.children), url: node.attrs.href });
+    shown.add(address);
   }
-  return [...shown.values()];
+  return all;
 }
 
 function answerBubble(row, state, withRow, options) {
-  const taken = [];
-  const blocks = takeSources(readBlocks(row.markdown).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener))))), taken);
+  let taken = [];
+  const blocks = drawNumbered(row.markdown, row, (text) => {
+    taken = [];
+    return takeSources(readBlocks(text).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener))))), taken);
+  });
   const wide = blocks.some((node) => node.tag === 'div' && node.attrs?.class === 'tbl');
   const children = blocks.map((node) => (node.tag === 'div' && node.attrs?.class === 'tbl' ? { ...node, attrs: { ...node.attrs, role: 'region', 'aria-label': 'Table, scrolls sideways' } } : node));
-  if (row.pageId !== undefined) children.push(el('a', { class: 'open', href: `/a/${row.pageId}` }, 'Open full answer', icon('chevron', 16, '2.25')));
-  const sources = sourceLinks(row, taken);
-  if (sources.length > 0) children.push(el('div', { class: 'src' }, ...sources));
+  if (row.thread !== undefined) {
+    children.push(el('button', { class: row.thread === 'offer' ? 'open quiet' : 'open', type: 'button', 'data-action': 'thread-start', 'data-id': String(row.id) }, 'Continue in a thread', icon('chevron', 16, '2.25')));
+  }
+  const line = sourceRow(lineSources(row, taken));
+  if (line !== null) children.push(line);
   // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
   const selectable = !withRow && row.closed !== true;
   if (selectable) children.push(toolbar(row, state, options));
@@ -1380,6 +1519,9 @@ function answerBubble(row, state, withRow, options) {
   if (state.highlight === row.id) classes.push('hl');
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(selectable ? { 'data-action': 'select', tabindex: '0' } : {}) }, ...children);
 }
+
+/** What is known of a question that was not sent, by its row; undefined for any other row. */
+const failureOf = (state, row) => state.failed.find((item) => item.localId === row.id);
 
 /** Under a question the server turned away because RUNNING_MAX others of this person still run. */
 const CROWDED = 'Rais is still answering three other questions. Try again when one is done.';
@@ -1390,25 +1532,27 @@ const errorCard = (attrs) =>
   el('div', { class: 'turn' }, el('div', { class: 'kard err' }, el('div', { class: 'errl' }, el('span', { class: 'slot' }, icon('alert')), el('p', null, FAILED_SENTENCE)), el('button', { class: 'yes', type: 'button', ...attrs }, 'Try again')));
 
 function failedBlock(row, state) {
+  const failure = failureOf(state, row);
   const quote = row.reply?.quote;
   const quoted = quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply, state)] : [];
   const files = row.files?.length > 0 ? bubbleFiles(row.files) : [];
   const classes = ['me', ...voiceClasses(row), ...(quoted.length > 0 ? ['reply'] : []), ...(files.length > 0 ? ['media'] : [])];
   const bubble = el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...quoted, ...files, ...ownWords(row));
   // The server broke on the way: the question arrived, and the card says so.
-  if (state.failed?.broke === true) return el('div', { class: 'mw broke' }, bubble, ...wordsUnder(row), errorCard({ 'data-action': 'retry' }));
+  if (failure.broke === true) return el('div', { class: 'broke mw' }, bubble, ...wordsUnder(row), errorCard({ 'data-action': 'retry', 'data-id': String(row.id), ...(canRetry(state, failure) ? {} : { disabled: '' }) }));
   return el(
     'div',
     { class: 'mw' },
     el('div', { class: 'fl' }, el('span', { class: 'fi', role: 'img', 'aria-label': 'Not sent. Try again' }, icon('alert')), bubble),
     ...wordsUnder(row),
-    el('button', { class: 'ib retry', type: 'button', 'aria-label': 'Not sent. Try again', 'data-action': 'retry' }, icon('retry')),
-    ...(state.failed?.crowded === true ? [el('p', { class: 'why' }, CROWDED)] : []),
+    el('button', { class: 'ib retry', type: 'button', 'aria-label': 'Not sent. Try again', 'data-action': 'retry', 'data-id': String(row.id), ...(canRetry(state, failure) ? {} : { disabled: '' }) }, icon('retry')),
+    ...(failure.crowded === true ? [el('p', { class: 'why' }, CROWDED)] : []),
   );
 }
 
-/** Holds the place of the run in the list; `workView` draws it there. */
-const THINKING = () => el('div', { class: 'turn think', role: 'group', 'aria-label': 'Rais is thinking' });
+/** The row of the run; `workView` fills it. Its plan is the same row, so the card stays as it folds. */
+const THINKING = (run) => el('div', { class: 'turn think', role: 'group', 'aria-label': 'Rais is thinking', ...(run ? { 'data-run': run.key } : {}) });
+const PLAN = ({ key }) => el('div', { class: 'turn', 'data-run': key });
 
 const thinks = (state) => (state.pending !== null ? state.pending.uploading !== true : Boolean(state.run));
 
@@ -1426,7 +1570,7 @@ function answerWithRow(state) {
     const row = state.rows[at];
     if (carded.has(row.id)) continue;
     if (row.role === 'rais') return row;
-    if (state.failed?.localId === row.id) continue;
+    if (failureOf(state, row) !== undefined) continue;
     if (row.local === true || row.localId !== undefined || thinks(state)) break;
   }
   return undefined;
@@ -1438,7 +1582,7 @@ function messageNodes(state, ctx, options) {
   let lastUser = null;
   for (let at = state.rows.length - 1; at >= 0; at -= 1) {
     const row = state.rows[at];
-    if (row.role === 'user' && !(state.failed !== null && state.failed.localId === row.id)) {
+    if (row.role === 'user' && failureOf(state, row) === undefined) {
       lastUser = row;
       break;
     }
@@ -1447,6 +1591,8 @@ function messageNodes(state, ctx, options) {
   const place = (keys = []) => nodes.push(...keys.map((key) => el('div', { class: 'turn deckrow', 'data-deck': key })));
   // Cards whose message this list does not hold stand above the question that is under way.
   let tail = spots.tail;
+  // While its files go up the question is not with Rais yet.
+  const thinking = thinks(state) ? [THINKING(state.run)] : [];
   let previous = null;
   const newest = state.rows.findLast((row) => row.role === 'rais' && !spots.hidden.has(row.id));
   for (const row of state.rows) {
@@ -1463,7 +1609,7 @@ function messageNodes(state, ctx, options) {
       if (stamp !== '') nodes.push(el('p', { class: 'ts' }, stamp));
     }
     previous = row;
-    if (state.failed !== null && state.failed.localId === row.id) {
+    if (failureOf(state, row) !== undefined) {
       nodes.push(failedBlock(row, state));
       place(spots.after.get(row.id));
       continue;
@@ -1474,20 +1620,20 @@ function messageNodes(state, ctx, options) {
       const bubble = userBubble(row, state);
       nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip, ...wordsUnder(row));
       place(spots.after.get(row.id));
+      // Questions that were not sent may stand below the one Rais is answering.
+      if (state.pending?.localId === row.id) nodes.push(...thinking.splice(0));
     } else if (row === newest && row.markdown === FAILED_ANSWER) {
       nodes.push(errorCard({ 'data-action': 'ask-again', 'data-id': String(row.id) }));
       place(spots.after.get(row.id));
     } else {
       const withRow = acted !== undefined && acted.id === row.id;
-      nodes.push(answerBubble(row, state, withRow, options), ...chip);
+      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, withRow, options), ...chip);
       place(spots.after.get(row.id));
       if (withRow && row.closed !== true) nodes.push(actsBar(row, state, options));
     }
   }
   place(tail);
-  // While its files go up the question is not with Rais yet.
-  if (thinks(state)) nodes.push(THINKING());
-  return nodes;
+  return [...nodes, ...thinking];
 }
 
 /** The tile text of a group: the first letter or digit of its first two words, never punctuation or quotes; '#' when it has none. */
@@ -1554,16 +1700,6 @@ function sheetTree(sheet) {
       ...body,
     ),
   ];
-}
-
-function replyBar(reply) {
-  return el(
-    'div',
-    { class: 'replybar' },
-    el('span', { class: 'rb-i', 'aria-hidden': 'true' }, icon(reply.icon, 18)),
-    el('span', { class: 'rb-tt' }, el('span', { class: 'rb-l' }, reply.label), el('span', { class: 'rb-t' }, reply.quote)),
-    el('button', { class: 'ib rb-x', type: 'button', 'aria-label': 'Cancel reply', 'data-action': 'cancel-reply' }, icon('close', 18)),
-  );
 }
 
 /**
@@ -1717,10 +1853,11 @@ export async function deliverFollowUp(chat, entry, field) {
   if (chat.state.phase !== 'ready') return entry;
   if (chat.state.limit) {
     restoreDraft(field, { text: entry.text });
+    if (entry.reply !== undefined) chat.keep({ reply: entry.reply, pageId: chat.state.draftPage });
     return null;
   }
-  if (chat.state.pending !== null) return entry;
-  await chat.send(entry.text, entry.pageId);
+  if (isTaken(chat.state)) return entry;
+  await chat.send(entry.text, entry.pageId, entry.reply);
   return null;
 }
 
@@ -1729,7 +1866,8 @@ const OPEN_KEY = 'rais.open';
 
 /**
  * Keeps a message that is not sent yet while the details form is open or its files go up: its text, quoted reply and
- * answer page. The words of a chat summary are never stored: a reply to one keeps only the message it names.
+ * answer page. The words of a chat summary are never stored: a reply to one keeps only the message it names. The bar of
+ * a quote of the answer a thread follows holds only its place in it.
  */
 function keepDraft(storage, draft) {
   const reply = draft.reply?.summary === true ? { ...draft.reply, quote: '' } : draft.reply;
@@ -1769,8 +1907,9 @@ function newId() {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** The easing function of a CSS cubic-bezier curve, for the scroll-to-latest motion. */
-function bezierEase(x1, y1, x2, y2) {
+/** The easing function of a CSS `cubic-bezier(...)`, for the scroll-to-latest motion. */
+function bezierEase(curve) {
+  const [x1, y1, x2, y2] = curve.match(/[\d.]+/g).map(Number);
   const cx = 3 * x1;
   const bx = 3 * (x2 - x1) - cx;
   const ax = 1 - cx - bx;
@@ -1872,6 +2011,12 @@ function boot() {
     return nodes.map((node) => mountTree(document, node, allowed));
   };
   const reduced = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+  const list = keyedList({ msgs, build });
+  const motion = listMotion({ msgs, stage, field: pill, reduced });
+  /** The id a question sent here went out under, which it keeps in the list once the server has given it another. */
+  const listId = (id) => String(chat.state.rows.find((row) => String(row.id) === id)?.localId ?? id);
+  /** Rows a chip holds in place by a margin, until the next full draw. */
+  const pins = new Set();
   /** The header height and the line where the top mask reaches full opacity. */
   const HEADER = 72;
   const CLEAR = HEADER + 12;
@@ -1900,7 +2045,6 @@ function boot() {
   let sheetEnterTimer = 0;
   let sheetLeaving = false;
   let sheetLeaveTimer = 0;
-  let selPop = null;
   let scrollAnim = 0;
   let seen = new Set();
   let baseline = true;
@@ -1918,12 +2062,24 @@ function boot() {
   /** What the composer's field says outside a thread. */
   const asked = { placeholder: text.placeholder, label: text.getAttribute('aria-label') };
   /** Draws the chat on screen again, for news that is not in its state. */
+  /** The quote of a question that waits is read from the answer whenever it is drawn, and kept nowhere. */
+  const withQuotes = (state) => {
+    if (state.phase !== 'ready' || !state.rows.some((row) => chat.placeOf(row.reply) !== undefined)) return state;
+    const answer = threads.words();
+    return { ...state, rows: state.rows.map((row) => (answer === undefined || chat.placeOf(row.reply) === undefined ? row : { ...row, reply: { quote: quoteAt(answer, chat.placeOf(row.reply)) } })) };
+  };
+  /** The bubble of a question from an answer page while the thread it goes to is still being read. */
+  const heldBubble = ({ followUp }) => {
+    const answer = followUp.reply === undefined ? undefined : threads.words();
+    const reply = answer === undefined ? {} : { reply: { quote: quoteAt(answer, followUp.reply.at) } };
+    return build([userBubble({ id: 'held', markdown: followUp.text, ...reply }, chat.state)]);
+  };
   const redraw = () => {
     drawn = null;
     render(chat.state);
     menu?.draw();
   };
-  const threads = threadViews({ root, msgs, stage, composer, store, avatar: AVATAR_SRC, ctx, build, reduced, current: () => entry, show: (next, how) => show(next, how), redraw, answer: calls.answer, say, stateOf: (item) => {
+  const threads = threadViews({ root, msgs, stage, composer, store, avatar: AVATAR_SRC, ctx, build, reduced, current: () => entry, show: (next, how) => show(next, how), redraw, heldBubble, height: () => motion.height(), shift: (node) => motion.shift(node), answer: calls.answer, say, stateOf: (item) => {
     if (item.chat === null) void chatFor(item).load();
     return item.chat.state;
   } });
@@ -1961,11 +2117,13 @@ function boot() {
   };
   /** Focuses the composer's field; while that is locked, the newest question, or else a file of the tray. */
   const focusField = () => (text.disabled ? (msgs.querySelector('.mrow')?.querySelector('.me') ?? tray.querySelector('button')) : text)?.focus({ preventScroll: true });
-  /** The control of a question's bubble that takes focus: Retry on one that failed, else the bubble; null once it is gone. */
+  /** The control of a question's bubble that takes focus: Retry on one that failed, else the bubble; null once it is gone or cannot be tried again now. */
   const questionNode = (id) => {
     const row = chat.state.rows.find((item) => String(item.id) === id || item.localId === id);
     if (row === undefined) return null;
-    return msgs.querySelector(chat.state.failed?.localId === row.id ? '[data-action="retry"]' : `.me[data-id="${row.id}"]`);
+    const failure = failureOf(chat.state, row);
+    if (failure !== undefined && !canRetry(chat.state, failure)) return null;
+    return msgs.querySelector(failure !== undefined ? `[data-action="retry"][data-id="${row.id}"]` : `.me[data-id="${row.id}"]`);
   };
   const refocus = (key) => {
     if (key === null || document.activeElement !== document.body) return;
@@ -1979,10 +2137,40 @@ function boot() {
     if (back instanceof globalThis.HTMLElement) focusControl(back);
   };
   /** The More menu's items that take focus, in order. */
-  const menuItems = () => [...msgs.querySelectorAll('.moremenu button')].filter((node) => node instanceof globalThis.HTMLElement && !node.hasAttribute('disabled'));
+  const menuItems = () => [...msgs.querySelectorAll('.moremenu')].filter((menu) => !menu.inert).flatMap((menu) => [...menu.querySelectorAll('button')]).filter((node) => node instanceof globalThis.HTMLElement && !node.hasAttribute('disabled'));
+  /** Notes the menu and the toolbars that a tap opened, before a draw; what this returns lets those that it closed fade. */
+  const closing = () => {
+    const open = [...msgs.querySelectorAll('.moremenu, .pick.on')].filter((node) => !node.inert).map((node) => {
+      const host = node.parentElement;
+      return { node, host, go: farewell(node, { reduced, to: node.matches('.pick') ? 'translateY(-4px)' : undefined }) };
+    });
+    return () => {
+      for (const { node, host, go } of open) if (msgs.contains(host) && (!host.contains(node) || (node.matches('.pick') && !node.matches('.on')))) go();
+    };
+  };
   /** The reaction picker that is open, not one on its way out. */
   const openPanel = () => [...msgs.querySelectorAll('.rxp')].find((node) => !node.classList.contains('leaving')) ?? null;
   const pickerOptions = () => [...(openPanel()?.querySelectorAll('.emo-b') ?? [])];
+  /**
+   * With a mouse, an older answer's floating toolbar goes with the picker once an emoji is chosen and is back at the next
+   * hover, so the chip never moves it under the pointer. `spent` names that answer meanwhile.
+   */
+  let spent = null;
+  const toolbarOf = (id) => msgs.querySelector(`.ai[data-id="${id}"]`)?.querySelector('.pick') ?? null;
+  const unspend = () => {
+    if (spent === null) return;
+    toolbarOf(spent)?.classList.remove('spent');
+    spent = null;
+  };
+  const spend = (id) => {
+    const bar = toolbarOf(id);
+    if (bar === null || globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches !== true) return;
+    unspend();
+    spent = id;
+    bar.classList.add('spent');
+    // Focus left in the answer would show the toolbar again without a hover.
+    if (bar.parentElement.contains(document.activeElement)) document.activeElement.blur();
+  };
   /** Gives focus back to the React button of an answer, or to the answer when the button is gone. */
   const focusReact = (id) => {
     const back = msgs.querySelector(`[data-action="react"][data-id="${id}"]`) ?? msgs.querySelector(`.ai[data-id="${id}"]`);
@@ -2005,18 +2193,41 @@ function boot() {
     if (!head.hasAttribute('tabindex')) head.setAttribute('tabindex', '-1');
     head.focus({ preventScroll: true });
   };
-  const autosize = () => {
-    const limit = Number.parseFloat(globalThis.getComputedStyle(text).maxHeight);
-    const cap = Number.isFinite(limit) ? limit : 144;
-    const previous = text.offsetHeight;
-    // Measure the content height at 0 px, then put the field back where it was so the new height eases there.
-    text.style.transition = 'none';
-    text.style.height = '0px';
-    const content = text.scrollHeight;
-    text.style.height = `${previous}px`;
-    void text.offsetHeight;
-    text.style.transition = '';
-    text.style.height = `${Math.min(content, cap)}px`;
+  /** The field as last measured: its text, the height of that and its own, the height it has when empty, and its width. */
+  let sized = { value: '', content: 0, height: 0, least: 0, width: 0 };
+  /** Fits the field to its text. One read for each input; the height is written only when it changes. */
+  const autosize = ({ instant = false } = {}) => {
+    const { value } = text;
+    const width = text.clientWidth;
+    // Hidden behind a recording it has no size to read; it is measured once it is back.
+    if (width === 0 && sized.width > 0) return;
+    let content = text.scrollHeight;
+    // Where it stands now, which on its way to a height is not yet that height.
+    const stands = text.clientHeight || sized.height;
+    // The field is never read lower than it stands, so after a cut, on its way down or at a new width it is measured at 0 px.
+    const shorter = sized.height > sized.least && (!value.startsWith(sized.value) || width !== sized.width);
+    const falling = sized.height > 0 && stands > sized.height;
+    const collapse = content <= Math.max(stands, sized.height) && (shorter || falling);
+    if (collapse) {
+      text.style.transition = 'none';
+      text.style.height = '0px';
+      content = text.scrollHeight;
+    }
+    let { height } = sized;
+    if (content !== sized.content) {
+      const limit = Number.parseFloat(globalThis.getComputedStyle(text).maxHeight);
+      height = Math.min(content, Number.isFinite(limit) ? limit : 144);
+    }
+    if (instant) text.style.transition = 'none';
+    // Back to where it was, so the new height eases there.
+    else if (collapse) text.style.height = `${stands}px`;
+    if (instant && (collapse || height !== sized.height)) text.style.height = `${height}px`;
+    if (instant || collapse) {
+      void text.offsetHeight;
+      text.style.transition = '';
+    }
+    if (!instant && (collapse || height !== sized.height)) text.style.height = `${height}px`;
+    sized = { value, content, height, least: value === '' ? content : sized.least, width };
   };
   const syncSend = () => {
     // The button always holds its place; `on` morphs it in, and without it CSS takes it out of reach.
@@ -2038,7 +2249,7 @@ function boot() {
   });
   /** The chat a recording was made in, which is where it goes. */
   let recordingFor = null;
-  const player = voicePlayer({ root: msgs, voiceOf: (key) => chat.state.rows.find((row) => row.voice?.key === key)?.voice ?? null, blocked: () => recorder.running() });
+  const player = voicePlayer({ root: msgs, voiceOf: (key) => chat.state.rows.find((row) => row.voice?.key === key)?.voice ?? null, blocked: () => recorder.running(), reduced });
   const recorder = voiceComposer({
     nodes: recNodes,
     reduced,
@@ -2055,6 +2266,8 @@ function boot() {
     started: () => player.stop(),
     refused: (line) => chat.voiceNote(line),
     announce: say,
+    // The field may hold the draft of another chat by now.
+    closed: () => autosize({ instant: true }),
     // While a recording is held, closing the Mini App asks first.
     holding: (on) => {
       try {
@@ -2077,7 +2290,7 @@ function boot() {
     reduced,
     clear: CLEAR,
     resized: () => {
-      if (stuck) msgs.scrollTop = msgs.scrollHeight;
+      if (stuck) msgs.scrollTop = motion.height();
       syncLatest();
     },
     settled: () => {
@@ -2089,7 +2302,7 @@ function boot() {
     for (const file of allFiles(chat.state)) if (file.status === 'up') paintProgress(root, file);
   };
   /** A new conversation whose first question is under way or unsent: what is added now would wait under the main chat. */
-  const unnamed = () => !entry.main && entry.id === null && (chat.state.pending !== null || chat.state.failed !== null || chat.state.sealing);
+  const unnamed = () => !entry.main && entry.id === null && (chat.state.pending !== null || chat.state.failed.length > 0 || chat.state.sealing);
   /** Whether files may be added now: the plus is there, the field takes text and the conversation can hold them. */
   const takesFiles = () =>
     !threads.isThread(entry) &&
@@ -2102,7 +2315,7 @@ function boot() {
     !(!entry.main && entry.id === null && recorder.active());
   /** The jump button shows once the newest message is more than a screen below, and takes over from the arrow beside the question. */
   const syncLatest = () => {
-    const far = follow === null && msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight > msgs.clientHeight;
+    const far = follow === null && motion.height() - msgs.scrollTop - msgs.clientHeight > msgs.clientHeight;
     latest.classList.toggle('on', far);
     latest.classList.toggle('unread', far && unread);
     msgs.classList.toggle('far', far);
@@ -2198,9 +2411,9 @@ function boot() {
     syncEnd();
   };
   /** Draws the run and the folded plans into the list, and takes the run away once it has been silent too long. */
-  const paintWork = (state, focused = null) => {
+  const paintWork = (state) => {
     const at = Date.now();
-    cardsOf().paint(msgs, state, at, focused);
+    cardsOf().paint(msgs, state, at);
     const showing = showsRun(state.run, at);
     root.classList.toggle('thinking', showing);
     window.clearTimeout(quietTimer);
@@ -2222,15 +2435,15 @@ function boot() {
     const tag = node.tagName.toLowerCase();
     return tag === 'img' || tag === 'svg' || tag === 'br' || node.classList.contains('pick');
   };
-  /** Shown in one piece: code, a table, the sources and any link, so its underline never shows ahead of its words. */
+  /** Shown in one piece: code, a table, the sources, a number, the button into a thread and any link, so its underline never shows ahead of its words. */
   const isRevealWhole = (node) => {
     const tag = node.tagName.toLowerCase();
-    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('tbl') || node.classList.contains('src');
+    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('cite') || node.classList.contains('tbl') || node.classList.contains('src') || node.classList.contains('open');
   };
-  /** Inline code and a link in the text only fade: a transform does not apply to them. */
+  /** Inline code, a number and a link in the text only fade: a transform does not apply to them. */
   const isInlineWhole = (node) => {
     const tag = node.tagName.toLowerCase();
-    return tag === 'code' || (tag === 'a' && !node.classList.contains('open'));
+    return tag === 'code' || tag === 'a' || node.classList.contains('cite');
   };
   const isRevealText = (node) => ['p', 'h3', 'li'].includes(node.tagName.toLowerCase());
   /** Wraps each word of a text node in an inline span, so line breaks and link underlines stay as they were. */
@@ -2312,7 +2525,7 @@ function boot() {
       let front = units[0];
       for (const unit of units) if (unit.delay <= at - began) front = unit;
       const bottom = front.el.getBoundingClientRect().bottom - msgs.getBoundingClientRect().top + msgs.scrollTop;
-      const target = Math.min(msgs.scrollHeight, bottom + FOLLOW_ROOM_PX) - msgs.clientHeight;
+      const target = Math.min(motion.height(), bottom + FOLLOW_ROOM_PX) - msgs.clientHeight;
       if (target > msgs.scrollTop) msgs.scrollTop += Math.max(1, (target - msgs.scrollTop) / 4);
       follow.frame = globalThis.requestAnimationFrame(step);
     };
@@ -2333,9 +2546,8 @@ function boot() {
   const deliver = async (item) => {
     const waiting = item.followUp;
     const { state } = item.chat;
-    if (waiting === undefined || state.phase !== 'ready' || state.pending !== null || state.sealing) return;
+    if (waiting === undefined || state.phase !== 'ready' || isTaken(state)) return;
     delete item.followUp;
-    if (!state.limit) item.asks = waiting.text;
     const field = item === entry ? text : { value: item.draft };
     await deliverFollowUp(item.chat, waiting, field);
     if (field !== text) item.draft = field.value;
@@ -2344,17 +2556,30 @@ function boot() {
       syncSend();
     }
   };
-  /** Follows a question from an answer page until its thread has taken it, and gives it back when the thread closes. */
+  /** Follows the questions of a chat that wait to be sent or answered, and gives their words back when the chat closes. */
   const settleFollowUp = (item, state) => {
-    const words = item.followUp?.text ?? item.asks;
-    if (words === undefined) return;
     if (state.phase === 'blocked' || state.phase === 'removed') {
+      const words = [...(item.asks ?? []), item.followUp?.text ?? ''].filter((text) => text !== '');
       delete item.followUp;
       delete item.asks;
-      giveBack(words);
+      if (!item.main && words.length > 0) giveBack(words.join('\n'));
     } else if (state.phase !== 'ready') return;
-    else if (item.followUp !== undefined) globalThis.queueMicrotask(() => void deliver(item));
-    else if (state.pending === null && state.failed === null && !state.sealing) delete item.asks;
+    else {
+      const open = new Set([state.pending, ...state.failed].map((sent) => sent?.localId));
+      item.asks = state.rows.filter((row) => row.local === true && open.has(row.id)).map((row) => row.markdown);
+      if (item.followUp !== undefined) globalThis.queueMicrotask(() => void deliver(item));
+    }
+  };
+  /**
+   * The quote at a place in the answer a thread follows: of the text the thread shows, else of its page read now. Empty
+   * when the place does not fit or the page is closed, null when the answer cannot be read.
+   */
+  const quoteIn = async (item, at) => {
+    if (item.block !== undefined) return quoteAt(item.block.text, at);
+    if (item.pageId === undefined) return null;
+    const { status, body } = await calls.answer(item.pageId);
+    if (status === 200 && typeof body?.markdown === 'string') return quoteAt(answerText(body.markdown), at);
+    return status === 403 || status === 404 || status === 410 ? '' : null;
   };
   /** A follow-up from the page of a full answer goes to the thread of that page. */
   const followThread = async (waiting) => {
@@ -2365,7 +2590,7 @@ function boot() {
     const holder = row.id === undefined ? (await calls.answer(waiting.pageId)).body?.conversation : undefined;
     // A reader who went elsewhere while this waited stays there: the thread answers off screen and is marked as new.
     const thread = threads.openFrom(row, typeof holder === 'string' ? store.known(holder) : undefined, { onScreen: entry.main });
-    thread.followUp = waiting;
+    thread.followUp = { pageId: waiting.pageId, text: waiting.text, ...(waiting.quote === undefined ? {} : { reply: { ...quoting(''), at: waiting.quote } }) };
     await deliver(thread);
   };
   const loadChat = async () => {
@@ -2377,13 +2602,14 @@ function boot() {
     await followThread(waiting);
   };
 
-  const nearEnd = () => msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
+  const nearEnd = (within = 80) => motion.height() - msgs.scrollTop - msgs.clientHeight < within;
   let stuck = true;
   /** Brings the arrows, the fade above the composer and the unread mark in line with where the list now stands. */
   const syncEnd = () => {
     stuck = nearEnd();
     if (stuck) unread = false;
-    msgs.classList.toggle('up', !stuck);
+    // On its way down the list counts as being there, so the arrow does not come up beside a new question.
+    msgs.classList.toggle('up', !stuck && scrollAnim === 0);
     lastScrollTop = msgs.scrollTop;
     syncLatest();
   };
@@ -2400,87 +2626,37 @@ function boot() {
   const fadeStamps = () => {
     const box = msgs.getBoundingClientRect();
     for (const node of msgs.querySelectorAll('.ts')) {
-      const top = node.getBoundingClientRect().top - box.top;
+      const top = node.getBoundingClientRect().top - motion.shift(node) - box.top;
       const fade = Math.max(0, Math.min(1, (top - HEADER) / (CLEAR - HEADER)));
       node.style.opacity = fade < 1 ? String(fade) : '';
     }
   };
 
-  /** Places the selection popover above the selected range, or below it, clamped inside the viewport below the header. */
-  const placeSelPop = (node, range, bubble) => {
-    const width = node.offsetWidth;
-    const height = node.offsetHeight;
-    const rect = range.getBoundingClientRect();
-    const vw = document.documentElement.clientWidth;
-    const vh = globalThis.innerHeight;
-    const edge = 8;
-    const topMin = HEADER + edge;
-    const left = Math.max(edge, Math.min(rect.right - width, vw - width - edge));
-    let top = rect.top - height - edge;
-    if (top < topMin) {
-      const below = rect.bottom + edge;
-      top = below <= vh - edge - height ? below : top;
-    }
-    top = Math.max(topMin, Math.min(top, vh - edge - height));
-    const base = bubble.getBoundingClientRect();
-    node.style.right = 'auto';
-    node.style.left = `${left - base.left}px`;
-    node.style.top = `${top - base.top}px`;
-  };
-
-  const clearSelPop = () => {
-    if (selPop !== null) {
-      selPop.node.remove();
-      selPop = null;
-    }
-  };
-  const updateSelPop = () => {
-    const selection = document.getSelection();
-    if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) {
-      clearSelPop();
-      return;
-    }
-    const selectedText = selection.toString();
-    if (selectedText.trim() === '') {
-      clearSelPop();
-      return;
-    }
-    const range = selection.getRangeAt(0);
-    const startNode = range.startContainer;
-    const endNode = range.endContainer;
-    const startEl = startNode instanceof Element ? startNode : startNode.parentElement;
-    const endEl = endNode instanceof Element ? endNode : endNode.parentElement;
-    const bubble = startEl?.closest('.ai') ?? null;
-    if (bubble === null || bubble !== endEl?.closest('.ai') || !msgs.contains(bubble) || bubble.classList.contains('think')) {
-      clearSelPop();
-      return;
-    }
-    const id = bubble.dataset.id;
-    // Quote and Reply both name the stored message.
-    if (id === undefined || chat.state.rows.some((row) => String(row.id) === id && row.unsaved === true)) {
-      clearSelPop();
-      return;
-    }
-    if (selPop !== null && selPop.id === id && selPop.text === selectedText && selPop.node.parentElement === bubble) return;
-    clearSelPop();
-    chat.closeMenu();
-    chat.closePicker();
-    const node = build([
-      el(
-        'div',
-        { class: 'qpop', role: 'toolbar', 'aria-label': 'Selection actions' },
-        el('button', { class: 'qp', type: 'button', 'data-action': 'quote-sel' }, icon('quote', 16), el('span', null, 'Quote')),
-        el('button', { class: 'qp', type: 'button', 'data-action': 'reply-sel' }, icon('reply', 16), el('span', null, 'Reply')),
-      ),
-    ])[0];
-    if (!(node instanceof globalThis.HTMLElement)) return;
-    node.addEventListener('pointerdown', (event) => event.preventDefault());
-    node.addEventListener('mousedown', (event) => event.preventDefault());
-    bubble.appendChild(node);
-    placeSelPop(node, range, bubble);
-    selPop = { node, id, text: selectedText, range: range.cloneRange(), bubble };
-  };
-  document.addEventListener('selectionchange', updateSelPop);
+  const selPop = selectionPop({
+    build,
+    parting: (node) => farewell(node, { reduced }),
+    hostOf: (element) => {
+      const host = element?.closest('.ai, .ans') ?? null;
+      return host === null || !msgs.contains(host) || host.classList.contains('think') ? null : host;
+    },
+    pick: (host, range, words) => {
+      if (!canQuote(chat.state)) return null;
+      if (host.classList.contains('ans')) {
+        const answer = threads.textIn(host);
+        const at = answer === undefined ? null : placeOf(host, range, answer);
+        return at === null || quoteAt(answer, at) === '' ? null : { at };
+      }
+      const { id } = host.dataset;
+      // Quote and Reply both name the stored message.
+      return id === undefined || chat.state.rows.some((row) => String(row.id) === id && row.unsaved === true) ? null : { id, words };
+    },
+    opening: () => {
+      chat.closeMenu();
+      chat.closePicker();
+    },
+    clips: (host) => host.classList.contains('ans'),
+    bounds: () => ({ top: HEADER, bottom: composer.getBoundingClientRect().top || globalThis.innerHeight }),
+  });
 
   const stopSheetEnter = () => {
     sheetEntering = false;
@@ -2491,23 +2667,31 @@ function boot() {
       node.style.animationDelay = '';
     }
   };
+  /** Holds where the sheet and its scrim stand now, for the move that takes over from there. */
+  const holdSheet = () => {
+    const sheet = layer.querySelector('.sheet');
+    const scrim = layer.querySelector('.scrim');
+    if (sheet === null || scrim === null) return;
+    const { transform } = globalThis.getComputedStyle(sheet);
+    const { opacity } = globalThis.getComputedStyle(scrim);
+    layer.style.setProperty('--sheet-from', transform);
+    layer.style.setProperty('--sheet-seen', globalThis.getComputedStyle(sheet).opacity);
+    layer.style.setProperty('--scrim-from', opacity);
+  };
   const isSheetNode = (node) => node instanceof globalThis.HTMLElement && (node.classList.contains('scrim') || node.classList.contains('sheet'));
   const mountSheet = (screen) => {
     const nodes = build(screen.sheet);
     const nowMs = globalThis.performance?.now?.() ?? Date.now();
     if (sheetLeaving) {
+      holdSheet();
       sheetLeaving = false;
       window.clearTimeout(sheetLeaveTimer);
       sheetLeaveTimer = 0;
       sheetOpen = false;
-    }
+    } else if (!sheetOpen) for (const name of ['--sheet-from', '--sheet-seen', '--scrim-from']) layer.style.removeProperty(name);
     if (!sheetOpen) {
       sheetOpen = true;
-      if (reduced()) {
-        sheetEntering = false;
-        swapSheet(layer, nodes);
-        return;
-      }
+      keepsVertical(webApp, true);
       sheetEntering = true;
       sheetEnteredAt = nowMs;
       for (const node of nodes) if (isSheetNode(node)) node.classList.add('entering');
@@ -2516,8 +2700,10 @@ function boot() {
       sheetEnterTimer = window.setTimeout(stopSheetEnter, 300);
       return;
     }
+    if (sheetGrip.pulling()) return sheetGrip.keep(() => swapSheet(layer, nodes));
+    const grown = sheetGrowth();
     swapSheet(layer, nodes);
-    if (sheetEntering && !reduced()) {
+    if (sheetEntering) {
       const elapsed = nowMs - sheetEnteredAt;
       if (elapsed < 300) {
         for (const node of layer.querySelectorAll('.scrim, .sheet')) {
@@ -2526,18 +2712,63 @@ function boot() {
         }
       } else stopSheetEnter();
     }
+    grown();
   };
+  const sheetWaits = (sheet) => sheet.querySelector('.rg')?.getAttribute('aria-busy') === 'true';
+  /** Notes how high the open sheet stands; called after it was built anew, what this returns slides it by the difference. */
+  const sheetGrowth = () => {
+    const old = layer.querySelector('.sheet');
+    if (old === null || typeof old.animate !== 'function') return () => {};
+    const from = old.offsetHeight;
+    const off = sheetOff(old);
+    const waited = sheetWaits(old);
+    return () => {
+      const sheet = layer.querySelector('.sheet');
+      const by = sheet.offsetHeight - from;
+      if (waited && !sheetWaits(sheet)) appear([...sheet.querySelectorAll('.rg, .sh-line')], reduced() ? undefined : 160);
+      if (reduced() || (by === 0 && !sheetGrip.sliding())) return;
+      const y = by + off;
+      const timing = { duration: 200, easing: CURVE };
+      sheet.classList.remove('entering');
+      // One that gets lower keeps the ground under it filled on its way down.
+      const ground = y < 0 ? { boxShadow: `0 ${-y}px 0 var(--bg)` } : {};
+      const slides = [sheet.animate([{ transform: `translateY(${y}px)`, ...ground }, { transform: 'none', ...ground }], timing)];
+      // The button stays where it is while the list grows out from behind it.
+      const foot = sheet.querySelector('.sh-f');
+      if (y > 0 && off === 0 && foot !== null) slides.push(foot.animate([{ transform: `translateY(${-y}px)` }, { transform: 'none' }], timing));
+      sheetGrip.slide(slides);
+    };
+  };
+
+  /** How the sheet leaves after a finger has flicked it; null when it is closed in another way. */
+  let sheetExit = null;
+  const sheetGrip = sheetPull({
+    root,
+    head: '.grab, .sh-h',
+    open: () => (!sheetOpen || sheetLeaving ? null : { sheet: layer.querySelector('.sheet'), scrim: layer.querySelector('.scrim') }),
+    reduced,
+    taken: stopSheetEnter,
+    close: (exit) => {
+      sheetExit = exit;
+      chat.closeSheet();
+    },
+  });
   const closeSheetDom = () => {
     if (!sheetOpen || sheetLeaving) return;
-    if (reduced()) {
-      stopSheetEnter();
-      swapSheet(layer, []);
-      sheetOpen = false;
-      return;
-    }
     sheetLeaving = true;
+    sheetGrip.drop();
+    keepsVertical(webApp, false);
+    holdSheet();
+    const { duration, easing } = sheetExit ?? wayOut(0);
+    sheetExit = null;
+    layer.style.setProperty('--sheet-ms', `${Math.round(duration)}ms`);
+    layer.style.setProperty('--sheet-ease', easing);
     stopSheetEnter();
-    for (const node of layer.querySelectorAll('.scrim, .sheet')) node.classList.add('leaving');
+    sheetGrip.settle();
+    for (const node of layer.querySelectorAll('.scrim, .sheet')) {
+      node.classList.add('leaving');
+      node.inert = true;
+    }
     window.clearTimeout(sheetLeaveTimer);
     sheetLeaveTimer = window.setTimeout(() => {
       sheetLeaveTimer = 0;
@@ -2545,7 +2776,7 @@ function boot() {
       swapSheet(layer, []);
       sheetOpen = false;
       sheetLeaving = false;
-    }, 200);
+    }, reduced() ? CALM_MS : 200);
   };
 
   const hideNote = () => {
@@ -2599,12 +2830,16 @@ function boot() {
       }, 2500);
     }
   };
-  const syncReply = (state, screen) => {
+  const syncReply = (was, state, screen) => {
     const draft = state.reply;
-    const key = draft === null ? null : `${draft.messageId}\u0001${draft.label}\u0001${draft.quote}`;
+    const quote = draft === null ? '' : takeQuoted(state, draft);
+    const key = draft === null ? null : `${draft.messageId}\u0001${draft.label}\u0001${quote}`;
     if (key === replyKey) return;
     replyKey = key;
-    replySlot.replaceChildren(...(screen.reply === null ? [] : build([screen.reply])));
+    const bar = was === null || draft !== null ? null : replySlot.firstElementChild;
+    const go = bar === null ? null : farewell(bar, { reduced, host: composer, to: 'translateY(6px)', foot: true });
+    replySlot.replaceChildren(...(draft === null ? [] : build([draft.at === undefined ? screen.reply : replyBar({ ...draft, quote })])));
+    go?.();
   };
 
   const settleScroll = () => {
@@ -2617,7 +2852,7 @@ function boot() {
   const scrollToEnd = () => {
     window.cancelAnimationFrame(scrollAnim);
     scrollAnim = 0;
-    const end = msgs.scrollHeight - msgs.clientHeight;
+    const end = motion.height() - msgs.clientHeight;
     if (end <= msgs.scrollTop) {
       settleScroll();
       return;
@@ -2628,12 +2863,12 @@ function boot() {
       return;
     }
     const start = msgs.scrollTop;
-    const delta = end - start;
     const began = globalThis.performance?.now?.() ?? Date.now();
-    const ease = bezierEase(0.2, 0.8, 0.2, 1);
+    const ease = bezierEase(CURVE);
     const step = (at) => {
       const t = Math.min(1, (at - began) / 280);
-      msgs.scrollTop = start + delta * ease(t);
+      // What came in on the way moves the end.
+      msgs.scrollTop = start + (motion.height() - msgs.clientHeight - start) * ease(t);
       if (t < 1) scrollAnim = globalThis.requestAnimationFrame(step);
       else {
         scrollAnim = 0;
@@ -2647,12 +2882,42 @@ function boot() {
   const jumpToRow = (target) => {
     const box = msgs.getBoundingClientRect();
     const rect = target.getBoundingClientRect();
-    const top = rect.top - box.top + msgs.scrollTop;
+    const top = rect.top - motion.shift(target) - box.top + msgs.scrollTop;
     const foot = 16;
     const free = msgs.clientHeight - CLEAR - foot;
     const dest = rect.height > free ? top - CLEAR : top - CLEAR - (free - rect.height) / 2;
-    const end = Math.max(0, msgs.scrollHeight - msgs.clientHeight);
+    const end = Math.max(0, motion.height() - msgs.clientHeight);
     msgs.scrollTo({ top: Math.max(0, Math.min(dest, end)), behavior: reduced() ? 'auto' : 'smooth' });
+  };
+
+  let answerLit = 0;
+  /** Shows the answer the thread follows, marked for as long as a message jumped to. */
+  const jumpToAnswer = () => {
+    const answer = msgs.querySelector('.ans');
+    if (answer === null) return;
+    jumpToRow(answer);
+    window.clearTimeout(answerLit);
+    answer.classList.remove('hl');
+    // Read so that a second jump starts the highlight over.
+    void answer.offsetWidth;
+    answer.classList.add('hl');
+    answerLit = window.setTimeout(() => answer.classList.remove('hl'), 1800);
+  };
+
+  /** Whether the field of this page has been drawn: what it starts with just shows. */
+  let fielded = false;
+  /** The plus, which is not there on a `bare` field, and the words of an empty one: each fades as it comes and goes. */
+  const syncField = ({ bare, words }) => {
+    const plus = add.hidden !== bare;
+    const other = text.placeholder !== words;
+    const seen = fielded && !composer.hidden && (plus || other);
+    fielded = true;
+    // The copy of the field stands after that of the plus, which is what gives it its room beside one.
+    const gone = !seen ? [] : [...(plus && bare ? [add] : []), ...(text.value === '' ? [text] : [])].map((node) => farewell(node, { reduced, host: pill, to: 'none' }));
+    add.hidden = bare;
+    text.placeholder = words;
+    for (const go of gone) go();
+    if (seen) appear([...(plus && !bare ? [add] : []), ...(text.value === '' ? [text] : [])]);
   };
 
   /** Swaps the copy icons for the confirmation and back, and keeps the timer that takes it away. */
@@ -2683,27 +2948,38 @@ function boot() {
     panel.parentElement.classList.remove('open');
     panel.classList.add('leaving');
     panel.inert = true;
-    window.setTimeout(() => panel.remove(), reduced() ? 120 : 100);
+    window.setTimeout(() => panel.remove(), reduced() ? CALM_MS : 100);
   };
+  /** The change of the open picker's height that is under way. */
+  let picking = null;
   const syncPicker = (was, state) => {
     const picker = state.picker;
-    const same = picker !== null && was.picker?.id === picker.id;
+    let panel = openPanel();
+    const same = panel !== null && picker !== null && panel.parentElement.querySelector(`[data-action="react"][data-id="${String(picker.id)}"]`) !== null;
     if (!same) dismissPicker();
     for (const trigger of msgs.querySelectorAll('[data-action="react"]')) trigger.setAttribute('aria-expanded', String(picker !== null && trigger.dataset.id === String(picker.id)));
     if (picker === null) return;
+    let stood = null;
     const row = state.rows.find((item) => item.id === picker.id);
-    let panel = openPanel();
     if (!same) {
       const trigger = msgs.querySelector(`[data-action="react"][data-id="${String(picker.id)}"]`);
       if (row === undefined || trigger === null) return;
       [panel] = build([reactPicker(row, state)]);
       trigger.parentElement.appendChild(panel);
       if (trigger.parentElement.classList.contains('pick')) trigger.parentElement.classList.add('open');
-    } else if (panel !== null) {
+      // Its row was drawn anew under an open picker.
+      if (was?.picker?.id === picker.id) panel.classList.add('still');
+    } else {
       // The plus adds or takes the second rows in place, so it keeps its focus; a reaction only moves the pressed state.
-      if (was.picker.more !== picker.more) {
+      if (picker.more !== (panel.querySelector('.plus').getAttribute('aria-expanded') === 'true')) {
+        stood = panel.offsetHeight;
+        picking?.cancel();
         for (const node of panel.querySelectorAll('.xtra')) node.remove();
-        if (picker.more) for (const node of build(reactionButtons(row, state, QUICK_REACTIONS))) panel.appendChild(node);
+        if (picker.more) {
+          const more = build(reactionButtons(row, state, QUICK_REACTIONS));
+          for (const node of more) panel.appendChild(node);
+          appear(more);
+        }
         panel.querySelector('.plus').setAttribute('aria-expanded', String(picker.more));
       }
       const current = reactionIn(state, row);
@@ -2712,7 +2988,10 @@ function boot() {
       }
       panel.classList.add('still');
     }
-    if (panel !== null) placePicker(panel);
+    placePicker(panel);
+    if (stood === null || reduced()) return;
+    const frames = [stood, panel.offsetHeight].map((height) => ({ height: `${height}px`, overflow: 'hidden' }));
+    picking = panel.animate?.(frames, { duration: 160, easing: CURVE }) ?? null;
   };
   /** Draws the chip of each answer whose reaction changed, without drawing the list again. */
   const syncChips = (was, state) => {
@@ -2727,26 +3006,22 @@ function boot() {
       // A short thread stands at its end by its first child's auto margin. An older answer keeps its place under the
       // reader's hand, so that margin is pinned until the next full draw and what follows the answer gives way.
       const first = msgs.firstElementChild;
+      for (const node of [first, msgs.lastElementChild]) pins.add(node);
       if (!under && first !== null) first.style.marginTop = globalThis.getComputedStyle(first).marginTop;
       // A pinned thread is measured with a full view of room at its end, so free space never hides what a chip takes and
       // the room an earlier change left there is not counted.
       const pinned = !under || first.style.marginTop !== '';
       const end = msgs.lastElementChild;
       if (pinned) end.style.marginBottom = `${msgs.clientHeight}px`;
-      const height = msgs.scrollHeight;
-      msgs.querySelector(`.rxs[data-id="${String(row.id)}"]`)?.remove();
-      if (reaction !== undefined) {
-        const [chip] = build([chipRow(row, reaction)]);
-        chip.querySelector('.rx').classList.add('pop');
-        const siblings = [...msgs.children];
-        msgs.insertBefore(chip, siblings[siblings.indexOf(bubble) + 1] ?? null);
-      }
+      const height = motion.height();
+      const chip = list.put(`rxs:${listId(String(row.id))}`, reaction === undefined ? null : chipRow(row, reaction), bubble);
+      chip?.querySelector('.rx').classList.add('pop');
       // The action row sits under the chip and stays where the finger is.
-      const want = under ? top + (msgs.scrollHeight - height) : top;
+      const want = under ? top + (motion.height() - height) : top;
       // A chip that goes at the end of the list leaves too little to scroll for the place to hold: what the place needs of
       // that room stays.
       if (pinned) {
-        const room = msgs.clientHeight - (msgs.scrollHeight - msgs.clientHeight - want);
+        const room = msgs.clientHeight - (motion.height() - msgs.clientHeight - want);
         end.style.marginBottom = room > 0 && want > 0 ? `${room}px` : '';
         // With nothing left to scroll, the action row is held from above.
         if (want < 0) first.style.marginTop = `${(Number.parseFloat(first.style.marginTop) || 0) - want}px`;
@@ -2760,9 +3035,23 @@ function boot() {
     const origin = msgs.getBoundingClientRect().top - msgs.scrollTop;
     return [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].map((node) => {
       const { top, bottom } = node.getBoundingClientRect();
-      return { id: node.dataset.id, top: top - origin, bottom: bottom - origin };
+      const shift = motion.shift(node);
+      return { id: node.dataset.id, top: top - origin - shift, bottom: bottom - origin - shift };
     });
   };
+
+  /** How far the first of these places whose message is still listed has moved in the list since they were read. */
+  const drift = (places) => {
+    const now = new Map(rowPlaces().map(({ id, top }) => [id, top]));
+    const stays = places.find(({ id }) => now.has(id));
+    return stays === undefined ? 0 : now.get(stays.id) - stays.top;
+  };
+
+  /** The screen of the chat; the open picker is no part of the list, `syncPicker` puts it there. */
+  const viewOf = (state) => view({ ...withQuotes(state), picker: null }, ctx(), { thread: threads.isThread(entry), started: (row) => threads.of(row) !== undefined });
+
+  /** Where in the view the bubble of a question from an answer page stood before the last draw, which took it out to be sent. */
+  let heldAt;
 
   const render = (state) => {
     const was = drawn;
@@ -2770,11 +3059,12 @@ function boot() {
     // A copy confirmation only swaps icons: drawing the list again would replay the entry of a floating toolbar.
     const onlyCopied = drawn !== null && Object.keys(state).every((key) => key === 'copied' || key === 'anchor' || state[key] === drawn[key]);
     // Closing the More menu only takes the menu away: a redraw would drop the control that focus or a tap is heading to.
-    const closedMenu = drawn !== null && drawn.menu !== null && state.menu === null && Object.keys(state).every((key) => key === 'menu' || key === 'anchor' || state[key] === drawn[key]) ? drawn.menu : null;
+    const closedMenu = drawn?.phase === 'ready' && drawn.menu !== null && state.menu === null && Object.keys(state).every((key) => key === 'menu' || key === 'anchor' || state[key] === drawn[key]) ? drawn.menu : null;
     drawn = state;
     if (closedMenu !== null) {
-      msgs.querySelector('.moremenu')?.remove();
-      msgs.querySelector(`[data-action="more"][data-id="${String(closedMenu)}"]`)?.setAttribute('aria-expanded', 'false');
+      const closed = closing();
+      list.sync(viewOf(state).msgs.nodes, listId);
+      closed();
       return;
     }
     if (onlyCopied) {
@@ -2788,12 +3078,20 @@ function boot() {
       return;
     }
     // News of the run alone changes its card. Where it also takes or gives back the answer's actions, the list is drawn.
-    if (was !== null && workOnly(was, state) && answerWithRow(shownState(was))?.id === answerWithRow(shownState(state))?.id) {
+    if (was !== null && workOnly(was, state) && was.run?.key === state.run?.key && answerWithRow(shownState(was))?.id === answerWithRow(shownState(state))?.id) {
       patchWork(state);
       return;
     }
     // A picker or a reaction is patched in place: a redraw would replay the toolbar's entry and end a running reveal.
     const changed = was === null ? [] : Object.keys(state).filter((key) => key !== 'anchor' && state[key] !== was[key]);
+    // Holding the send for a recording changes what the composer's buttons take, and in the list only Try again.
+    if (changed.length === 1 && changed[0] === 'sealing') {
+      if (state.failed.length > 0) list.sync(viewOf(state).msgs.nodes, listId);
+      syncSend();
+      add.disabled = chat.state.limit || chat.state.phase !== 'ready' || unnamed();
+      mic.disabled = unnamed();
+      return;
+    }
     // The tray is its own: drawing the list again for it would end a running reveal.
     if (changed.includes('tray') && changed.every((key) => ['tray', 'note'].includes(key))) {
       drawTray(state.tray);
@@ -2804,32 +3102,36 @@ function boot() {
     }
     if ((changed.includes('picker') || changed.includes('reactions')) && changed.every((key) => ['picker', 'reactions', 'note'].includes(key))) {
       // The chips go first: the picker then records where the list stands, so their scroll does not close it.
+      motion.begin();
       syncChips(was, state);
       syncPicker(was, state);
       syncNote(state, view(state, ctx()));
       syncEnd();
       fadeStamps();
+      motion.end({ moves: true });
       return;
     }
     // News from elsewhere draws the list again around the reader, so what was already open does not enter a second time.
     const background = ['rows', 'answering', 'run', 'decks'].some((key) => changed.includes(key)) && changed.every((key) => ['rows', 'failed', 'reactions', 'answered', 'answering', 'details', 'hasMore', 'run', 'decks'].includes(key));
     const inThread = threads.isThread(entry);
-    const screen = view(state, ctx(), { thread: inThread, started: (row) => threads.of(row) !== undefined });
+    const screen = viewOf(state);
     const key = focusKey();
     const hadModalFocus = layer.contains(document.activeElement);
     // A list that is still walking down an answer counts as being at its end.
-    const before = { top: msgs.scrollTop, height: msgs.scrollHeight, atEnd: follow !== null || nearEnd() };
+    const before = { top: msgs.scrollTop, height: motion.height(), atEnd: follow !== null || nearEnd() };
     // Older messages come in above the reader, in a thread under its answer: the first message in view keeps its place,
     // also with a part of the answer over it. With no message in view the lines of the answer do.
     const older = state.anchor === 'top';
     // Rows above the reader may come or go with news from elsewhere: the first one in view that stays keeps its place.
     const inView = older || (background && !before.atEnd) ? rowPlaces().filter(({ top, bottom }) => bottom > msgs.scrollTop && (!older || top < msgs.scrollTop + msgs.clientHeight)) : [];
+    motion.begin();
+    const from = heldAt;
+    heldAt = msgs.querySelector('.me[data-id="held"]')?.offsetTop;
+    if (heldAt !== undefined) heldAt -= msgs.scrollTop;
     root.classList.toggle('gate', screen.gate);
     root.classList.toggle('blocked', state.phase === 'blocked');
     composer.hidden = screen.gate;
 
-    clearSelPop();
-    const focused = msgs.contains(document.activeElement) ? document.activeElement : null;
     const animated = new Set();
     const liveAnswers = new Set();
     // A reaction that arrives on a row already on screen pops; one read with the history just shows.
@@ -2850,7 +3152,9 @@ function boot() {
         for (const row of rows) seen.add(String(row.id));
         baseline = false;
       } else {
-        const prevLast = prevRows.length > 0 ? String(prevRows[prevRows.length - 1].id) : null;
+        // An answer may come in above questions that were not sent.
+        const last = prevRows.findLast((row) => failureOf(state, row) === undefined);
+        const prevLast = last === undefined ? null : String(last.id);
         const lastIndex = prevLast === null ? -1 : rows.findIndex((row) => String(row.id) === prevLast);
         rows.forEach((row, at) => {
           const id = String(row.id);
@@ -2874,19 +3178,37 @@ function boot() {
       prevRows = [];
     }
 
-    // A re-render shows everything at once: the reveal belongs to the nodes that are about to be replaced.
+    // A draw shows a running reveal in full.
     finishReveal();
-    msgs.className = screen.msgs.className;
+    if (state.anchor === 'end') {
+      window.cancelAnimationFrame(scrollAnim);
+      scrollAnim = 0;
+    }
+    // What the scroll place gives the list stays, so nothing that hangs on it blinks; a list that goes to its end leaves it.
+    msgs.className = [screen.msgs.className, ...['up', 'far'].filter((name) => state.anchor !== 'end' && msgs.classList.contains(name))].join(' ');
     if (screen.msgs.busy) msgs.setAttribute('aria-busy', 'true');
     else msgs.removeAttribute('aria-busy');
     const errors = errorKeys();
-    msgs.replaceChildren(...build(screen.msgs.nodes));
+    for (const node of pins) {
+      node.style.marginBottom = '';
+      if (!folds.holds(node)) node.style.marginTop = '';
+    }
+    pins.clear();
+    const closed = was === null ? null : closing();
+    const read = was === null ? null : motion.reading(threads.covering());
+    list.sync(screen.msgs.nodes, listId);
+    closed?.();
+    if (spent !== null) toolbarOf(spent)?.classList.add('spent');
     threads.paint(state);
-    paintWork(state, focused);
-    actionsOf().paint(msgs, state.decks ?? [], focused);
+    paintWork(state);
+    actionsOf().paint(msgs, state.decks ?? []);
     // An answer that just arrived may have put cards up: they are read at once.
-    if (was?.pending != null && state.pending === null && state.failed === null) watch.check();
+    if (was?.pending != null && state.pending === null && state.failed.length <= was.failed.length) watch.check();
+    read?.();
+    // What is open on a row that was drawn anew does not enter a second time.
+    for (const node of msgs.querySelectorAll('.pick.still')) if (!node.classList.contains('on')) node.classList.remove('still');
     if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');
+    if (selPop.isOpen() && (!selecting() || !canQuote(state))) selPop.clear();
     player.paint();
     // Before anything reads a height or sets the scroll: a long message is never drawn in full first.
     folds.fit();
@@ -2920,9 +3242,8 @@ function boot() {
     holdPage?.();
 
     syncNote(state, screen);
-    syncReply(state, screen);
-    add.hidden = state.draftPage !== null || inThread;
-    text.placeholder = inThread ? FOLLOW_UP : asked.placeholder;
+    syncReply(was, state, screen);
+    syncField({ bare: state.draftPage !== null || inThread, words: inThread ? FOLLOW_UP : asked.placeholder });
     text.setAttribute('aria-label', inThread ? FOLLOW_UP : asked.label);
     add.disabled = screen.composer.locked || unnamed();
     mic.disabled = unnamed();
@@ -2930,17 +3251,16 @@ function boot() {
     drawTray(state.tray);
     paintAll();
 
-    if (inView.length > 0) {
-      const after = new Map(rowPlaces().map(({ id, top }) => [id, top]));
-      const stays = inView.find(({ id }) => after.has(id));
-      if (stays !== undefined) before.top += after.get(stays.id) - stays.top;
-    } else if (older && !inThread) before.top += msgs.scrollHeight - before.height;
+    if (inView.length > 0) before.top += drift(inView);
+    else if (older && !inThread) before.top += motion.height() - before.height;
 
     // A live answer never pulls a reader who scrolled up, and a long one is walked down rather than jumped to.
     const holdForAnswer = liveAnswers.size > 0 && !before.atEnd;
-    const walk = reveal !== null && before.atEnd && msgs.scrollHeight - msgs.clientHeight > before.top + 1;
+    // An answer that needs no more than half the view is not walked: it comes up with the list in one move.
+    const travel = motion.height() - msgs.clientHeight - before.top;
+    const walk = reveal !== null && before.atEnd && travel > msgs.clientHeight / 2;
     if (holdForAnswer || walk) msgs.scrollTop = before.top;
-    else if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = msgs.scrollHeight;
+    else if (state.anchor === 'end' || (state.anchor === 'keep' && before.atEnd)) msgs.scrollTop = motion.height();
     else msgs.scrollTop = before.top;
     threads.place(state);
     if (holdForAnswer) unread = true;
@@ -2955,11 +3275,11 @@ function boot() {
     if (was?.phase === 'ready' && state.phase === 'ready') growErrors(errors, before.atEnd);
     threads.head();
     fadeStamps();
-    const panel = openPanel();
-    if (panel !== null) {
-      if (was?.picker?.id === state.picker?.id) panel.classList.add('still');
-      placePicker(panel);
-    }
+    syncPicker(was, state);
+    selPop.place();
+    // Not for older messages coming in above, nor for messages that come or go elsewhere while the reader is further up.
+    const sameRows = was !== null && was.rows.length === state.rows.length && was.rows.every((row, at) => row.id === state.rows[at].id);
+    motion.end({ moves: was?.phase === 'ready' && state.phase === 'ready' && !older && (before.atEnd || !background || sameRows), sent: state.anchor === 'end' && state.rows.some((row) => row.local === true && animated.has(String(row.id))), from });
 
     if (state.draft !== null && state.draft !== restored) {
       restored = state.draft;
@@ -2985,7 +3305,7 @@ function boot() {
       say(LOADING);
     }
     // A failure that comes with a note is told by the note.
-    if (was !== null && was.pending !== null && state.pending === null && state.failed !== null && state.note === null) say(SEND_FAILED);
+    if (was !== null && was.pending !== null && state.pending === null && state.failed.length > was.failed.length && state.note === null) say(SEND_FAILED);
     const postFailed = state.sheet?.error ?? false;
     if (postFailed !== false && postFailed !== (was?.sheet?.error ?? false)) say(postError(postFailed));
     if (state.answered > announced) say(ANSWERED);
@@ -3032,6 +3352,16 @@ function boot() {
 
     if (state.phase === 'ready' && state.hasMore && !state.olderBusy && !state.olderFailed && msgs.scrollHeight <= msgs.clientHeight) void chat.loadOlder();
   };
+  /** The text the bar shows. A quote known by its place gets it from the answer on screen, and none until that shows; one that does not fit it goes. */
+  const takeQuoted = (state, draft) => {
+    if (draft.at === undefined) return draft.quote;
+    const answer = state.phase === 'ready' ? threads.textIn() : undefined;
+    if (answer === undefined) return '';
+    const quote = quoteAt(answer, draft.at);
+    const own = chat;
+    if (quote === '') globalThis.queueMicrotask(() => own.state.reply === draft && own.cancelReply());
+    return quote;
+  };
   /** The conversation whose waiting question the one kept draft belongs to. */
   let draftOwner = null;
   /** A thread keeps what it starts from, so it is a thread again after a reload, stored or not. */
@@ -3063,20 +3393,29 @@ function boot() {
       keepDraft(storage, { ...item.chat.unsent(), ...whereOf(item) });
     } else if (draftOwner === item) takeDraft(storage);
   };
-  /** The lines under the answers follow the list; a reader at the very end stays there. */
+  /** The lines under the answers follow the list; a reader at the very end stays there, any other one at the message in view. */
   const redrawLines = () => {
-    const atEnd = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 2;
+    const { scrollTop } = msgs;
+    const atEnd = motion.height() - scrollTop - msgs.clientHeight < 2;
+    // What stands under the header is not in view.
+    const inView = atEnd ? [] : rowPlaces().filter(({ bottom }) => bottom > scrollTop + HEADER);
+    motion.begin();
     threads.lines(chat.state);
-    if (follow !== null) return;
-    if (atEnd) msgs.scrollTop = msgs.scrollHeight;
-    syncEnd();
+    if (follow === null) {
+      const place = scrollTop + drift(inView);
+      if (atEnd) msgs.scrollTop = motion.height();
+      // The browser may have moved the list by a guess of its own.
+      else if (msgs.scrollTop !== place) msgs.scrollTop = place;
+      syncEnd();
+    }
+    motion.end({ moves: true });
   };
   /**
    * A new conversation whose first reply was lost is looked for, so that it is not listed a second time. One found while
    * off screen takes its new mark from the list.
    */
   const seek = (item) => {
-    if (item.main || item.id !== null || item.chat?.state.failed?.lost !== true) return;
+    if (item.main || item.id !== null || item.chat?.state.failed.some(({ lost }) => lost === true) !== true) return;
     void item.chat.sync().then(() => {
       if (item.id !== null && item !== entry) refreshList();
     });
@@ -3084,6 +3423,7 @@ function boot() {
   const refreshList = () =>
     void store.refresh((item) => item === entry).then(() => {
       store.all().forEach(seek);
+      noteOpen();
       menu?.draw();
       redrawLines();
     });
@@ -3123,7 +3463,7 @@ function boot() {
     // A chat that is not on screen has its typed text kept on its entry.
     const field = () => (item === entry ? text : { value: item.draft });
     const seed = () => ({ limit: store.main.chat.state.limit, details: store.main.chat.state.details });
-    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, fileKey: () => (fileKeys += 1) });
+    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, placed: (at) => quoteIn(item, at), fileKey: () => (fileKeys += 1) });
     item.chat = made;
     let last = made.state;
     made.subscribe((state) => {
@@ -3190,18 +3530,19 @@ function boot() {
     if (recorder.active()) recorder.cancel();
     player.stop();
     plusMenu.close();
-    document.getSelection()?.removeAllRanges();
-    clearSelPop();
+    selPop.take();
     finishReveal();
     window.cancelAnimationFrame(scrollAnim);
     scrollAnim = 0;
     chat.closeSheet();
     chat.closeMenu();
     chat.closePicker();
+    spent = null;
     chat.clearHighlight();
     chat.clearNote();
     entry.draft = text.value;
-    entry.scroll = !exact && nearEnd() ? null : msgs.scrollTop;
+    // The end is a place of its own: what comes in there while the reader is away is above it once they are back.
+    entry.scroll = nearEnd(exact ? 2 : 80) ? null : msgs.scrollTop;
     entry.restored = restored;
     // A thread that said it was removed takes its menu row and the line under its answer with its screen.
     if (entry.kind === 'thread' && chat.state.phase === 'removed' && chat.state.access !== true) entry.removed = true;
@@ -3214,6 +3555,7 @@ function boot() {
   /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */
   const show = (next, { exact = false, quiet = false } = {}) => {
     if (next === entry) return Promise.resolve();
+    const fade = !quiet && reduced() && typeof stage.animate === 'function' ? threads.hold() : null;
     leaveConversation({ exact });
     entry = next;
     const made = next.chat === null;
@@ -3226,6 +3568,8 @@ function boot() {
     seen = new Set();
     prevRows = [];
     prevCopied = null;
+    list.clear();
+    pins.clear();
     announced = chat.state.answered;
     restored = next.restored;
     replyKey = undefined;
@@ -3233,16 +3577,22 @@ function boot() {
     opener = null;
     unread = false;
     text.value = next.draft;
-    const placed = threads.isThread(next) && next.place !== undefined;
+    const at = threads.isThread(next) ? next.place : undefined;
+    // The composer stands at its height before the list is placed above it, so the list comes in by one move.
+    trayslot.style.transition = 'none';
     render(chat.state);
-    autosize();
+    autosize({ instant: true });
+    void trayslot.offsetHeight;
+    trayslot.style.transition = '';
     syncSend();
-    if (!threads.place(chat.state) && !placed) msgs.scrollTop = next.scroll ?? msgs.scrollHeight;
+    // The draw has placed a thread already, but over the composer of the view before.
+    if (!threads.place(chat.state) && at !== 'top') msgs.scrollTop = (at === 'end' ? null : next.scroll) ?? msgs.scrollHeight;
     syncEnd();
     threads.head();
     fadeStamps();
     menu?.draw();
-    if (!quiet) msgs.animate?.([{ opacity: 0 }, { opacity: 1 }], reduced() ? { duration: 120, easing: 'linear' } : { duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    if (fade !== null) fade();
+    else if (!quiet) msgs.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: CURVE });
     if (made || chat.state.phase === 'failed') return chat.load();
     readNewest();
     return Promise.resolve();
@@ -3253,9 +3603,9 @@ function boot() {
     const left = store.all().find((item) => item.kind === 'chat' && !item.removed && isBlank(item));
     void show(left ?? store.fresh(new Date().toISOString())).then(() => text.focus({ preventScroll: true }));
   };
-  const showThread = (item) => threads.open(item, { from: undefined, at: 'end' });
+  const showThread = (item, { still = false } = {}) => threads.open(item, { from: undefined, at: 'end', still });
   /** The chat a thread leads back to is gone back to; any other one is switched to. */
-  const visit = (next) => (threads.isThread(entry) && next === threads.home(entry) ? threads.back() : show(next));
+  const visit = (next, { still = false } = {}) => (threads.isThread(entry) && next === threads.home(entry) ? threads.back({ still }) : show(next, { quiet: still }));
   /** The one button back of a thread. */
   const back = () => {
     if (chat.state.sheet !== null) return chat.closeSheet();
@@ -3267,10 +3617,34 @@ function boot() {
     chat.clearNote();
     chat.notify(line);
   };
-  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.() });
+  const zoomed = () => (globalThis.visualViewport?.scale ?? 1) > 1;
+  globalThis.visualViewport?.addEventListener?.('resize', () => root.classList.toggle('zoomed', zoomed()));
+  /** A finger at the left edge pulls the menu in, but in a thread, over a sheet, while recording, zoomed in or with text selected. */
+  const edgeIsFree = () => !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
+  /** A pull of the menu closes what a tap on its button closes. */
+  const closeSmall = () => {
+    sourcesLayer.close(false);
+    plusMenu.close();
+    chat.closePicker();
+    chat.closeMenu();
+  };
+  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.() });
+
+  const sourcesLayer = sourceLayers({
+    host: root,
+    webApp,
+    // A phone would bring its keyboard up.
+    focusElse: () => {
+      if (globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches === true) focusField();
+    },
+    changed: () => {
+      holdPage?.();
+      syncBack?.();
+    },
+  });
 
   holdPage = pageHold({
-    sheet: () => (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
+    sheet: () => sourcesLayer.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
     behindBoth: [root.querySelector('.hdr'), stage, composer],
     behindSheet: ['drawer', 'navpop', 'toastw'].map((id) => document.getElementById(id)),
@@ -3295,6 +3669,7 @@ function boot() {
   syncBack = backSteps({
     webApp,
     layers: [
+      { open: sourcesLayer.isOpen, close: () => sourcesLayer.close() },
       {
         open: plusMenu.isOpen,
         close: () => {
@@ -3308,11 +3683,8 @@ function boot() {
       { open: () => chat.state.picker !== null, close: closeReactions },
       {
         quiet: true,
-        open: () => selPop !== null,
-        close: () => {
-          clearSelPop();
-          document.getSelection()?.removeAllRanges();
-        },
+        open: selPop.isOpen,
+        close: selPop.take,
       },
       ...(menu === null ? [] : [menu.layers.toast, menu.layers.drawer]),
       // A recording is not left: its own buttons send or discard it.
@@ -3353,9 +3725,18 @@ function boot() {
   });
 
   const submit = () => {
-    if (!submitFrom(chat, text)) return;
-    autosize();
-    syncSend();
+    // The field, the tray and the list change as one, so what is seen moves once.
+    motion.begin();
+    trayslot.style.transition = 'none';
+    try {
+      if (!submitFrom(chat, text)) return;
+      autosize({ instant: true });
+      syncSend();
+      if (stuck) msgs.scrollTop = motion.height();
+    } finally {
+      motion.end();
+      trayslot.style.transition = '';
+    }
     text.focus({ preventScroll: true });
   };
   composer.addEventListener('submit', (event) => {
@@ -3373,23 +3754,32 @@ function boot() {
       submit();
     }
   });
+  // An entry plays once: a node that is moved or styled anew later must not play it again.
+  msgs.addEventListener('animationend', (event) => event.target.classList.remove('enter'));
+  // WebKit shows a pressed control only on a page that listens for touches.
+  document.addEventListener('touchstart', () => {}, { passive: true });
   msgs.addEventListener('scroll', () => {
     const top = msgs.scrollTop;
     // The reader going up ends the reveal. A clamp after a resize also lowers the position, but lands on the end.
-    if (top < lastScrollTop - 2 && msgs.scrollHeight - top - msgs.clientHeight > 2) finishReveal();
+    if (top < lastScrollTop - 2 && motion.height() - top - msgs.clientHeight > 2) finishReveal();
     lastScrollTop = top;
     fadeStamps();
     threads.head();
     if (chat.state.picker !== null && Math.abs(msgs.scrollTop - pickerTop) > 4) chat.closePicker();
     if (follow !== null) return;
     syncEnd();
-    if (selPop !== null && selPop.node.isConnected) placeSelPop(selPop.node, selPop.range, selPop.bubble);
+    selPop.place();
     if (msgs.scrollTop < 160) void chat.loadOlder();
   });
   // Reader input that scrolls counts on the event itself, before another frame can move the list.
   msgs.addEventListener('wheel', yieldToReader, { passive: true });
   msgs.addEventListener('pointerdown', yieldToReader);
+  msgs.addEventListener('pointerout', (event) => {
+    const bubble = spent === null ? null : event.target.closest?.(`.ai[data-id="${spent}"]`);
+    if (bubble && !bubble.contains(event.relatedTarget)) unspend();
+  });
   document.addEventListener('keydown', (event) => {
+    unspend();
     // With nothing focused the keys still scroll the list; in the composer or the sheet they belong to that field.
     if (SCROLL_KEYS.has(event.key) && (event.target === document.body || msgs.contains(event.target))) yieldToReader();
   });
@@ -3397,12 +3787,13 @@ function boot() {
     let box = { thread: false, size: '' };
     new globalThis.ResizeObserver(() => {
       msgs.firstElementChild?.style.removeProperty('margin-top');
-      // Into a thread and back only the room under the header changes, and the reader's place stays. A toast that
-      // comes with the way back takes room at the end, so a list at its end is kept there.
-      const now = { thread: msgs.classList.contains('inthread'), size: `${msgs.clientWidth}x${msgs.clientHeight} ${root.classList.contains('toasted')}` };
+      // Into a thread and back only the room under the header changes, and the reader's place stays.
+      const now = { thread: msgs.classList.contains('inthread'), size: `${msgs.clientWidth}x${msgs.clientHeight}` };
       const switched = now.thread !== box.thread && now.size === box.size;
       box = now;
-      if (stuck && !switched) msgs.scrollTop = msgs.scrollHeight;
+      // A turned phone breaks the text into other lines.
+      if (sized.width > 0 && text.clientWidth > 0 && text.clientWidth !== sized.width) autosize({ instant: true });
+      if (stuck && !switched) msgs.scrollTop = motion.height();
       syncLatest();
     }).observe(msgs);
   }
@@ -3531,12 +3922,12 @@ function boot() {
       if (chat.state.menu !== null) menuItems()[0]?.focus({ preventScroll: true });
     }
     else if (action === 'react') {
-      clearSelPop();
-      document.getSelection()?.removeAllRanges();
+      selPop.take();
       chat.togglePicker(id);
       const options = pickerOptions();
       (options.find((node) => node.getAttribute('aria-pressed') === 'true') ?? options[0])?.focus({ preventScroll: true });
     } else if (action === 'react-pick') {
+      if (!keyboard) spend(id);
       const inPicker = document.activeElement?.closest?.('.rxp') != null;
       void chat.react(id, target.textContent);
       if (inPicker) focusReact(id);
@@ -3557,14 +3948,13 @@ function boot() {
       // A second jump to the same message changes nothing by itself, so the highlight starts over.
       chat.clearHighlight();
       chat.jumpTo(id);
-    }
+    } else if (action === 'answer-jump') jumpToAnswer();
     else if (action === 'quote-sel' || action === 'reply-sel') {
-      const pop = selPop;
-      if (pop === null) return;
-      clearSelPop();
-      document.getSelection()?.removeAllRanges();
-      if (action === 'quote-sel') chat.startQuote(pop.id, pop.text);
-      else chat.startReply(pop.id, pop.text);
+      const picked = selPop.take();
+      if (picked === null) return;
+      if (picked.at !== undefined) chat.quoteAnswer({ ...(action === 'quote-sel' ? quoting : replying)(''), at: picked.at });
+      else if (action === 'quote-sel') chat.startQuote(picked.id, picked.words);
+      else chat.startReply(picked.id, picked.words);
       text.focus();
     } else if (action === 'jump') scrollToEnd();
     else if (action === 'latest') {
@@ -3578,7 +3968,11 @@ function boot() {
     else if (action === 'post') void chat.post();
     else if (action === 'retry' || action === 'ask-again') {
       const own = chat;
-      leaveError(target, () => void (action === 'retry' ? own.retry() : own.askAnswerAgain(id)));
+      leaveError(target, () => {
+        void (action === 'retry' ? own.retry(id) : own.askAnswerAgain(id));
+        // The button is gone with the send.
+        if (keyboard && document.activeElement === document.body) focusField();
+      });
     }
     else if (action === 'retry-targets') void chat.retryTargets();
     else if (action === 'reload') {
@@ -3597,12 +3991,7 @@ function boot() {
     const anchor = origin.closest('a[href], a[data-url]');
     if (anchor instanceof globalThis.HTMLAnchorElement) {
       event.preventDefault();
-      const href = anchor.getAttribute('href') ?? '';
-      if (href.startsWith('/a/')) {
-        const id = anchor.closest('.ai')?.dataset.id;
-        const row = chat.state.rows.find((item) => String(item.id) === id);
-        if (row !== undefined) void followIn(threads.openAnswer(row), event.detail === 0);
-      } else void openLink(webApp, linkOf(event));
+      void openLink(webApp, linkOf(event));
       return;
     }
     if (origin.closest('.pick, .acts, .moremenu, .popmenu') !== null && origin.closest('button') === null) return;
@@ -3622,6 +4011,7 @@ function boot() {
       // A tap on a bubble only closes the menu; a tap on a control also runs it.
       if (target?.dataset.action === 'select') return;
     }
+    if (sourcesLayer.press(event)) return;
     if (target instanceof globalThis.HTMLElement && root.contains(target)) {
       if (target.dataset.action === 'select') {
         const selection = document.getSelection();
@@ -3638,6 +4028,7 @@ function boot() {
       void openLink(webApp, address);
       return;
     }
+    if (sourcesLayer.press(event)) return;
     if (plusMenu.key(event)) return;
     if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && ['voice-play', 'voice-seek'].includes(event.target?.dataset?.action)) {
       event.preventDefault();

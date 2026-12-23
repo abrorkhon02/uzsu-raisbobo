@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import type { AccessRegister } from '../../src/accessRegister';
 import { elevenLabsTranscriber, MAX_VIDEO_BYTES, MAX_VOICE_SECONDS, MEMBER_VOICE_PER_DAY, STT_MODEL, SttIndeterminate, sttCostMicroUsd, type Audio, type Transcriber } from '../../src/model/transcribe';
+import { turnContent } from '../helpers/context';
 import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { animationMessage, documentMessage, groupChat, groupText, privateChat, videoMessage, voiceMessage, BOT_MENTION } from '../helpers/telegram';
@@ -51,7 +52,7 @@ async function harness(transcribe?: Transcriber): Promise<Harness> {
 
 /** Every text block of the nth model request. */
 function questionBlocks(h: Harness, index = 0): string[] {
-  const content: string | Anthropic.ContentBlockParam[] = h.model.requests[index]!.messages[0]!.content;
+  const content: string | Anthropic.ContentBlockParam[] = turnContent(h.model.requests[index]!);
   if (typeof content === 'string') return [content];
   return content.filter((b): b is Anthropic.TextBlockParam => b.type === 'text').map((b) => b.text);
 }

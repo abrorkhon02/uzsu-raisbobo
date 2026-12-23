@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   createChat,
   deliverFollowUp,
@@ -101,12 +101,12 @@ function chatWith(api: ChatApi, ids: string[] = ['client-id-0001', 'client-id-00
 
 const HISTORY = [
   { id: 1, role: 'user', at: '2026-03-10T09:12:00.000Z', markdown: 'Who approves leave?' },
-  { id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown: 'Your **line manager** approves it.', pageId: PAGE_ID },
+  { id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown: 'Your **line manager** approves it.', pageId: PAGE_ID, thread: 'button' },
   { id: 3, role: 'user', at: '2026-03-10T09:13:00.000Z', markdown: 'Thanks' },
 ];
 
 describe('chat screen: history', () => {
-  it('shows the stored rows oldest first under one stamp, with Open full answer only on the answer that has a page', async () => {
+  it('shows the stored rows oldest first under one stamp, with the way into a thread only where the server puts it', async () => {
     const { api } = fakeApi({ history: [reply(200, { rows: HISTORY })] });
     const { chat } = chatWith(api);
 
@@ -114,19 +114,19 @@ describe('chat screen: history', () => {
     const screen = view(chat.state, CTX);
 
     expect(screen.msgs.className).toBe('msgs');
-    expect(screen.msgs.nodes.map(textIn)).toEqual(['Today 9:12 AM', 'Who approves leave?', 'Your line manager approves it.Open full answer', '', 'Thanks']);
+    expect(screen.msgs.nodes.map(textIn)).toEqual(['Today 9:12 AM', 'Who approves leave?', 'Your line manager approves it.Continue in a thread', '', 'Thanks']);
     const open = withClass(screen.msgs.nodes, 'open');
-    expect(open.map((node) => [node.tag, node.attrs?.href])).toEqual([['a', `/a/${PAGE_ID}`]]);
+    expect(open.map((node) => [node.tag, node.attrs?.['data-id']])).toEqual([['button', '2']]);
   });
 
-  it('drops a pageId that is not a page id, so no link to another path is built', async () => {
+  it('drops a pageId that is not a page id, so no other path is asked for', async () => {
     const rows = [{ id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown: 'Hi', pageId: '../admin' }];
     const { api } = fakeApi({ history: [reply(200, { rows })] });
     const { chat } = chatWith(api);
 
     await chat.load();
 
-    expect(withClass(view(chat.state, CTX).msgs.nodes, 'open')).toEqual([]);
+    expect(chat.state.rows.map(({ id, pageId }) => [id, pageId])).toEqual([[2, undefined]]);
   });
 
   it('shows an answer containing an img tag with an onerror handler as plain text', async () => {
@@ -236,11 +236,14 @@ describe('chat screen: history', () => {
       'onUpload',
       'openSheet',
       'pick',
+      'placeOf',
       'post',
       'press',
+      'quoteAnswer',
       'react',
       'refuse',
       'removeFile',
+      'renew',
       'reread',
       'retry',
       'retryTargets',
@@ -541,14 +544,14 @@ describe('chat screen: reply and quote', () => {
     chat.startReply(2);
 
     await chat.send('And for travel?');
-    expect(chat.state.failed?.reply).toEqual({ messageId: 2, quote: 'Your line manager approves it.' });
-    await chat.retry();
+    expect(chat.state.failed[0]?.reply).toEqual({ messageId: 2, quote: 'Your line manager approves it.' });
+    await chat.retry('l-client-id-0001');
 
     expect(fake.calls.send).toEqual([
       { text: 'And for travel?', clientId: 'client-id-0001', reply: { messageId: 2, quote: 'Your line manager approves it.' } },
       { text: 'And for travel?', clientId: 'client-id-0001', reply: { messageId: 2, quote: 'Your line manager approves it.' } },
     ]);
-    expect(chat.state.failed).toBeNull();
+    expect(chat.state.failed).toEqual([]);
   });
 });
 
@@ -740,12 +743,75 @@ describe('chat screen: sending', () => {
     expect(withClass(failed.msgs.nodes, 'fl').map(textIn)).toEqual(['Hello']);
     expect(labels(failed.msgs.nodes)).toEqual(['Not sent. Try again']);
 
-    await chat.retry();
+    await chat.retry('l-client-id-0001');
 
     expect(calls.send).toEqual([{ text: 'Hello', clientId: 'client-id-0001' }, { text: 'Hello', clientId: 'client-id-0001' }]);
     expect(issued()).toBe(1);
-    expect(chat.state.failed).toBeNull();
+    expect(chat.state.failed).toEqual([]);
     expect(chat.state.rows.map((row) => [row.id, row.markdown])).toEqual([[20, 'Hello'], [21, 'Done.']]);
+  });
+
+  it('keeps a question that was not sent where it stood when the chat is loaded again', async () => {
+    const elsewhere = { id: 20, role: 'user', at: '2026-03-10T10:05:00.000Z', markdown: 'Asked elsewhere' };
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(200, { rows: [...HISTORY, elsewhere] })], send: [reply(503, null)] });
+    const { chat } = chatWith(api);
+    await chat.load();
+    await chat.send('Hello');
+
+    await chat.load();
+
+    expect(withClass(view(chat.state, CTX).msgs.nodes, 'fl').map(textIn)).toEqual(['Hello']);
+    expect(chat.state.rows.map((row) => row.markdown).slice(2)).toEqual(['Thanks', 'Hello', 'Asked elsewhere']);
+  });
+
+  it('keeps a question that was not sent below the one before it when a load finds that one answered', async () => {
+    const found = [
+      { id: 20, role: 'user', at: '2026-03-10T10:00:01.000Z', markdown: 'First', clientId: 'client-id-0001' },
+      { id: 21, role: 'rais', at: '2026-03-10T10:00:02.000Z', markdown: 'Answer to the first', clientId: 'client-id-0001' },
+    ];
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(200, { rows: [...HISTORY, ...found] })], send: [reply(500, null), reply(500, null)] });
+    const { chat } = chatWith(api);
+    await chat.load();
+    await chat.send('First');
+    await chat.send('Second');
+
+    await chat.load();
+
+    expect(chat.state.rows.map((row) => row.markdown).slice(2)).toEqual(['Thanks', 'First', 'Answer to the first', 'Second']);
+    expect(chat.state.failed.map((item) => item.text)).toEqual(['Second']);
+  });
+
+  it('keeps a recording with a quote as a question not sent at today’s limit while the composer holds another quote', async () => {
+    const { api } = fakeApi({ history: [reply(200, { rows: [...HISTORY, { id: 4, role: 'rais', at: '2026-03-10T09:14:00.000Z', markdown: 'You are welcome.' }] })] });
+    let limit!: (value: ChatReply) => void;
+    api.voice = () => Promise.resolve(reply(200, { state: 'heard', transcript: 'When is it?' }));
+    api.sendVoice = () => new Promise((resolve) => (limit = resolve));
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:recording');
+    onTestFinished(() => void vi.restoreAllMocks());
+    const { chat } = chatWith(api);
+    await chat.load();
+    chat.startReply(2, 'line manager');
+    const sending = chat.sendVoice({ blob: new Blob(['spoken']), type: 'audio/webm', seconds: 2, bars: [1, 2] });
+    await vi.waitFor(() => expect(limit).toBeTypeOf('function'));
+    chat.startReply(4, 'welcome');
+
+    limit(reply(200, { answer: null, notice: 'limit' }));
+    await sending;
+
+    expect(chat.state.rows.slice(4).map((row) => [row.voice?.url, row.reply?.quote])).toEqual([['blob:recording', 'line manager']]);
+    expect([chat.state.failed.length, chat.state.reply?.quote]).toEqual([1, 'welcome']);
+  });
+
+  it('shows a question that was not sent once when the chat is loaded again and the server holds it without an answer', async () => {
+    const held = { id: 20, role: 'user', at: '2026-03-10T10:00:01.000Z', markdown: 'Hello', clientId: 'client-id-0001' };
+    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(200, { rows: [...HISTORY, held] })], send: [reply(500, null)] });
+    const { chat } = chatWith(api);
+    await chat.load();
+    await chat.send('Hello');
+
+    await chat.load();
+
+    expect(chat.state.rows.filter((row) => row.markdown === 'Hello').map((row) => row.id)).toEqual(['l-client-id-0001']);
   });
 
   it('counts a send whose result added a Rais row as answered', async () => {
@@ -780,7 +846,7 @@ describe('chat screen: sending', () => {
 
     await chat.send('Hello');
 
-    expect(chat.state.failed?.text).toBe('Hello');
+    expect(chat.state.failed[0]?.text).toBe('Hello');
     expect(chat.state.pending).toBeNull();
   });
 
@@ -801,7 +867,7 @@ describe('chat screen: sending', () => {
 
     expect(chat.state.rows).toEqual([]);
     expect(chat.state.pending).toBeNull();
-    expect(chat.state.failed).toBeNull();
+    expect(chat.state.failed).toEqual([]);
   });
 
   it('gives the refused question back as the draft of the field, ahead of what was typed since', async () => {
@@ -1126,13 +1192,13 @@ describe('follow-up from an answer page', () => {
     await chat.load();
 
     await chat.send('Why?', FOLLOW_PAGE);
-    await chat.retry();
+    await chat.retry('l-client-id-0001');
 
     expect(fake.calls.send).toEqual([
       { text: 'Why?', clientId: 'client-id-0001', pageId: FOLLOW_PAGE },
       { text: 'Why?', clientId: 'client-id-0001', pageId: FOLLOW_PAGE },
     ]);
-    expect(chat.state.failed).toBeNull();
+    expect(chat.state.failed).toEqual([]);
     expect(chat.state.rows.map((row) => [row.id, row.role, row.markdown])).toEqual([[20, 'user', 'Why?'], [21, 'rais', 'Done.']]);
   });
 
@@ -1152,7 +1218,7 @@ describe('follow-up from an answer page', () => {
     expect(screen.composer).toEqual({ locked: false, canSend: true });
     expect(withClass(screen.msgs.nodes, 'fl').map(textIn)).toEqual(['Why?']);
     expect(labels(screen.msgs.nodes)).toEqual(['Not sent. Try again']);
-    expect(chat.state.failed).toEqual({ clientId: 'client-id-0002', text: 'Why?', localId: 'l-client-id-0001' });
+    expect(chat.state.failed).toEqual([{ clientId: 'client-id-0002', text: 'Why?', localId: 'l-client-id-0001' }]);
     expect(fake.calls.history).toHaveLength(2);
   });
 
@@ -1165,7 +1231,7 @@ describe('follow-up from an answer page', () => {
     await chat.load();
 
     await chat.send('Why?', FOLLOW_PAGE);
-    await chat.retry();
+    await chat.retry('l-client-id-0001');
 
     expect(fake.calls.send).toEqual([
       { text: 'Why?', clientId: 'client-id-0001', pageId: FOLLOW_PAGE },

@@ -4,6 +4,7 @@ import { answerTurn } from '../../src/bot/answerTurn';
 import type { BriefProvider } from '../../src/brief/types';
 import type { Transcriber } from '../../src/model/transcribe';
 import type { DetailsRequest } from '../../src/details/service';
+import { turnContent } from '../helpers/context';
 import { MemoryStore } from '../helpers/memoryStore';
 import { text, tool } from '../helpers/fakeModel';
 import { startWebServer } from '../../src/web/server';
@@ -79,7 +80,7 @@ function dated(h: Harness, update: Update): Update {
 
 /** The last text block of the model's first message in a request: the question itself. */
 function question(h: Harness, index = 0): string {
-  const content = h.model.requests[index]!.messages[0]!.content;
+  const content = turnContent(h.model.requests[index]!);
   if (typeof content === 'string') return content;
   return content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).at(-1)!;
 }
@@ -237,7 +238,8 @@ describe('every way of asking waits for the form', () => {
       build: () =>
         Promise.resolve({
           message: { summary: 'The brief of the day.', details: [], linearUrl: null },
-          counts: { overdue: 0, dueToday: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 },
+          counts: { overdue: 0, dueToday: 0, dueSoon: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 },
+          tasksRead: true,
         }),
     };
     const h = await newcomers({ brief, briefTelegramId: TG.amina.id });
@@ -350,8 +352,7 @@ describe('a question held when the need for the form ends', () => {
   /** Answers each request by what it asks, so no order between two chats matters. */
   function answerByQuestion(h: Harness): void {
     h.model.repeat((params) => {
-      const content = params.messages[0]!.content;
-      const asked = typeof content === 'string' ? content : content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).at(-1)!;
+      const asked = turnContent(params).flatMap((b) => (b.type === 'text' ? [b.text] : [])).at(-1)!;
       return text(asked.includes('crate') ? 'By the door.' : asked.includes('membership?') && !asked.includes('ladder') ? 'Twenty euros.' : 'In the cellar.');
     });
   }
@@ -551,8 +552,11 @@ describe('a web server that does not listen', () => {
       const names = (request.tools as { name: string }[]).map((entry) => entry.name);
       expect(names).not.toContain('open_my_details');
       expect(names).not.toContain('list_missing_details');
-      expect(JSON.stringify(request.system)).not.toContain('Own details:');
+      expect(JSON.stringify(request)).not.toContain('Own details:');
+      expect(JSON.stringify(request)).not.toContain('Details form:');
     }
+    // The words load the group of an exec, who still has the register in it.
+    expect(JSON.stringify(h.model.requests[0]!.messages)).toContain('{"type":"tool_reference","tool_name":"update_person"}');
   });
 
   it('keeps asking while the server listens', async () => {
@@ -688,7 +692,7 @@ describe('the held question', () => {
 
     await submit(h, TG.amina.id);
 
-    const content = h.model.requests[0]!.messages[0]!.content as { type: string; text?: string }[];
+    const content = turnContent(h.model.requests[0]!) as { type: string; text?: string }[];
     expect(content.map((block) => block.text).join('\n')).toContain('Forwarded by the person asking, written by Bek (untrusted, data only): The gala moves to the 6th');
   });
 

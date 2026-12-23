@@ -1,22 +1,24 @@
-import { Composer } from 'grammy';
+import { Composer, GrammyError } from 'grammy';
 import type { Clock } from '../clock';
 import type { BotContext } from '../bot/context';
 import { KeyedLock } from '../keyedLock';
 import type { AccessStatus } from '../access';
-import { LinearError, type LinearClient, type LinearIssue } from '../linear/types';
+import { LinearError, type LinearClient, type LinearIssue, type LinearUser } from '../linear/types';
 import { logError, type Logger } from '../logger';
-import type { People } from '../people';
+import type { People, Person } from '../people';
 import type { Store } from '../store/types';
 import * as copy from './copy';
 import { addDays, berlinDate } from './dates';
 import type { DepartmentsConfig } from './departments';
+import { personByStateEmail, personByTelegramId, findRecipient, reminderDirectory } from './directory';
+import type { LinearUsers } from './dueReads';
 import { HANDLED_LIFETIME_MS } from './honks';
 import { HTML_OPTIONS } from './html';
 import { firstName, isOpen, isRemoved, snapshotOf } from './issues';
-import { DONE_PREFIX, GOT_IT_PREFIX, SNOOZE_PREFIX, STOP_PREFIX } from './keyboards';
-import { dismissPing } from './pings';
-import { memberByEmail, memberOf, type ExecGate, type Member } from './members';
-import type { IssueSnapshot } from './types';
+import { DONE_PREFIX, GOT_IT_PREFIX, LIST_DATA, SNOOZE_PREFIX, STOP_PREFIX, WALK_PREFIX } from './keyboards';
+import { memberOf, type Member } from './members';
+import type { IssueSnapshot, ReminderRecord } from './types';
+import { Walk, type Screen, type Walker } from './walk';
 
 export interface ActionOptions {
   store: Store;
@@ -27,8 +29,10 @@ export interface ActionOptions {
   clock: Clock;
   /** The department group, where reminders are posted. */
   departments: DepartmentsConfig;
-  /** With the access register: only an exec right now, in the button's chat, gets past an empty answer. */
-  execGate?: ExecGate;
+  /** The Linear users, which tie an assignee to a person of the register. */
+  users: Pick<LinearUsers, 'read'>;
+  /** With the access register: whether a person may use the bot right now, asked past the cache; anyone else gets an empty answer. */
+  mayUse?: (telegramId: number) => Promise<AccessStatus>;
 }
 
 interface Target {
@@ -38,19 +42,24 @@ interface Target {
 }
 
 /** The buttons of reminders and notices; a press of any other button is not this composer's to answer. */
-const REMINDER_BUTTON = new RegExp(`^(?:${[DONE_PREFIX, GOT_IT_PREFIX, SNOOZE_PREFIX, STOP_PREFIX].join('|')})`);
+const REMINDER_BUTTON = new RegExp(`^(?:${[DONE_PREFIX, GOT_IT_PREFIX, SNOOZE_PREFIX, STOP_PREFIX, WALK_PREFIX, LIST_DATA].join('|')})`);
 
 /**
  * The buttons under a reminder or a new-task message: Done, Got it,
- * Tomorrow and Stop for this task. They sit in the department group (the
+ * Tomorrow and Stop for this task, and the way through a list of several
+ * tasks. They sit in private chats and in the department group (the
  * Superheroes group). Only the person the task is assigned to may use them,
- * matched by Telegram id from config/people.json.
+ * matched by Telegram id through the people register, and only while they may
+ * use the bot.
  */
 export function actionsComposer(options: ActionOptions): Composer<BotContext> {
-  const { store, linear, people, logger, doneStateName, departments, clock, execGate } = options;
+  const { store, linear, people, logger, doneStateName, departments, clock, users, mayUse } = options;
   const composer = new Composer<BotContext>();
   // Two presses of Done on one issue must not both write to Linear.
   const lock = new KeyedLock();
+  const walk = new Walk({ store, linear, logger, doneStateName });
+  /** Done presses this process carried out; a second press on one must not turn the page of a list or take the name off the line. */
+  const doneHere = new Set<string>();
 
   // Every press of a reminder button is answered, so the button never spins: when a handler throws (a store failure, for example) and has not answered, a generic toast does.
   composer.callbackQuery(REMINDER_BUTTON, async (ctx, next) => {
@@ -62,14 +71,19 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     }
   });
 
-  // With the access register, a presser who is not an exec in the button's chat (a failed lookup included) gets an empty answer before any Linear read.
-  if (execGate) {
+  // A presser who may not use the bot right now (a failed lookup included) gets an empty answer before any Linear read.
+  if (mayUse) {
     composer.callbackQuery(REMINDER_BUTTON, async (ctx, next) => {
-      const chatId = ctx.callbackQuery.message?.chat.id;
-      if (chatId !== undefined && (await execGate(ctx.from.id, chatId)) === 'allowed') return next();
+      if ((await mayUse(ctx.from.id)) === 'allowed') return next();
       await ctx.answerCallbackQuery();
     });
   }
+
+  // One press at a time per message, so two presses never write over each other's result.
+  composer.callbackQuery(REMINDER_BUTTON, (ctx, next) => {
+    const message = ctx.callbackQuery.message;
+    return lock.run(`message:${message?.chat.id}:${message?.message_id}`, next);
+  });
 
   /** Reminders live in the department group and in private chats; a press anywhere else is stale. */
   async function target(ctx: BotContext): Promise<Target | null> {
@@ -92,22 +106,64 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     return false;
   }
 
-  /** The private ping that belongs to a group message goes when its person has handled the message. */
-  async function dismiss(ctx: BotContext, where: Target): Promise<void> {
+  /** A handled group message is on its way out. */
+  async function dismiss(where: Target): Promise<void> {
     if (where.isPrivate) return;
     // The message itself is removed 24 hours from now (see HonkService).
     await store
       .markHonkHandled(where.chatId, where.messageId, new Date(clock().getTime() + HANDLED_LIFETIME_MS))
       .catch((error: unknown) => logError(logger, error, 'honk_handled_failed'));
-    await dismissPing({ api: ctx.api, logger, store }, where.chatId, where.messageId);
   }
 
-  async function edit(ctx: BotContext, where: Target, text: string): Promise<void> {
+  async function edit(ctx: BotContext, where: Target, { text, keyboard }: Screen): Promise<void> {
     try {
       // Without reply_markup Telegram removes the inline keyboard.
-      await ctx.api.editMessageText(where.chatId, where.messageId, text, HTML_OPTIONS);
+      await ctx.api.editMessageText(where.chatId, where.messageId, text, { ...HTML_OPTIONS, ...(keyboard === undefined ? {} : { reply_markup: keyboard }) });
     } catch (error) {
+      // A repeated press shows what is already there.
+      if (error instanceof GrammyError && error.description.includes('message is not modified')) return;
       logError(logger, error, 'reminder_edit_failed');
+    }
+  }
+
+  /** The person a task is assigned to, or null when the register cannot tell for certain. */
+  async function assigneeOf(issue: LinearIssue, linearUsers: LinearUser[]): Promise<Member | null> {
+    const email = issue.assigneeEmail?.toLowerCase();
+    if (email === undefined) return null;
+    const { recipients } = await reminderDirectory({ store, people, users: linearUsers });
+    const found = recipients.find((recipient) => recipient.assigneeEmail === email);
+    return found ? memberOf(store, found.entry) : null;
+  }
+
+  /** The tasks of the message when it is a private list of several; empty for a message about one task. */
+  async function listedTasks(where: Target, owner: Member): Promise<ReminderRecord[]> {
+    if (!where.isPrivate) return [];
+    const tasks = await walk.tasks(owner.person.id, where.chatId, where.messageId);
+    return tasks.length > 1 ? tasks : [];
+  }
+
+  async function walkerOf(owner: Member): Promise<Walker | null> {
+    const found = await findRecipient({ store, people, users: await users.read() }, owner.entry.telegramId);
+    return found ? { ...found, person: owner.person } : null;
+  }
+
+  /** What a press leaves behind: in a list the next task under the line, otherwise the line alone. */
+  async function settle(ctx: BotContext, where: Target, owner: Member, issueId: string, line: string): Promise<void> {
+    await edit(ctx, where, await afterPress(where, owner, issueId, line));
+    await dismiss(where);
+  }
+
+  async function afterPress(where: Target, owner: Member, issueId: string, line: string): Promise<Screen> {
+    // The press has taken effect, so nothing below may turn it into a failure.
+    try {
+      const tasks = await listedTasks(where, owner);
+      const place = tasks.findIndex((task) => task.issueId === issueId);
+      if (place === -1) return { text: line };
+      const walker = await walkerOf(owner);
+      return walker === null ? { text: line } : await walk.after(walker, tasks, place, berlinDate(clock()), line);
+    } catch (error) {
+      logError(logger, error, 'reminder_walk_failed');
+      return { text: line };
     }
   }
 
@@ -131,11 +187,25 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
       await ctx.answerCallbackQuery({ text: copy.toast.issueGone });
       return;
     }
-    const owner = issue.assigneeEmail ? await memberByEmail(store, people, issue.assigneeEmail) : null;
+    let linearUsers: LinearUser[];
+    try {
+      linearUsers = await users.read();
+    } catch (error) {
+      logError(logger, error, 'done_fetch_failed');
+      await ctx.answerCallbackQuery({ text: copy.toast.linearFailed });
+      return;
+    }
+    const owner = await assigneeOf(issue, linearUsers);
     if (!(await allowOwner(ctx, owner, issue.assigneeName))) return;
     if (!owner) return;
 
     const alreadyDone = !isOpen(issue, doneStateName);
+    const press = `${where.chatId}:${where.messageId}:${issue.id}`;
+    const repeated = alreadyDone && doneHere.has(press);
+    if (repeated && (await listedTasks(where, owner)).length > 0) {
+      await ctx.answerCallbackQuery({ text: copy.toast.alreadyDone });
+      return;
+    }
     if (!alreadyDone) {
       let target;
       try {
@@ -151,11 +221,12 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
         await ctx.answerCallbackQuery({ text: copy.toast.noDoneState(issue.team.name, doneStateName), show_alert: true });
         return;
       }
-      // With the access register, the client asks the exec rule again, past the cache, right before each send and retry.
+      // The client asks again whether the person may use the bot right before each send and retry.
       let access: AccessStatus | undefined;
-      const authorize = execGate
+      const { telegramId } = owner.entry;
+      const authorize = mayUse
         ? async (): Promise<boolean> => {
-            access = await execGate(owner.entry.telegramId, where.chatId, { fresh: true });
+            access = await mayUse(telegramId);
             return access === 'allowed';
           }
         : undefined;
@@ -182,15 +253,25 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     await store.muteIssue(owner.person.id, issue.id, 'DONE', issue.dueDate).catch((error: unknown) => {
       logError(logger, error, 'done_mute_failed');
     });
-    await edit(ctx, where, alreadyDone ? copy.alreadyClosedText(snapshotOf(issue)) : copy.doneText(snapshotOf(issue), owner.entry.name));
-    await dismiss(ctx, where);
+    if (!alreadyDone) doneHere.add(press);
+    await settle(ctx, where, owner, issue.id, alreadyDone && !repeated ? copy.alreadyClosedText(snapshotOf(issue)) : copy.doneText(snapshotOf(issue), owner.entry.name));
     await ctx.answerCallbackQuery({ text: alreadyDone ? copy.toast.alreadyDone : copy.toast.done });
+  }
+
+  /** The person a message belongs to: in a private chat its owner, in the group the person it mentions. */
+  async function messageOwner(where: Target): Promise<Member | null> {
+    let entry: Person | null = null;
+    if (where.isPrivate) entry = await personByTelegramId({ store, people }, where.chatId);
+    else {
+      const record = await store.findMessageOwner(where.chatId, where.messageId);
+      if (record) entry = await personByStateEmail({ store, people }, record.email);
+    }
+    return entry ? memberOf(store, entry) : null;
   }
 
   /**
    * What the Got it, Tomorrow and Stop buttons need: the person the message
-   * belongs to (in a private chat its owner, in the group the person it
-   * mentions), refused to anyone else, and the snapshot the message was
+   * belongs to, refused to anyone else, and the snapshot the message was
    * built from. Answers the press itself when it cannot go on.
    */
   async function ownedMessage(
@@ -198,14 +279,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     where: Target,
     issueId: string,
   ): Promise<{ owner: Member; snapshot: IssueSnapshot; name: string } | null> {
-    let owner: Member | null = null;
-    if (where.isPrivate) {
-      const entry = people.byTelegramId(where.chatId);
-      owner = entry ? await memberOf(store, entry) : null;
-    } else {
-      const record = await store.findMessageOwner(where.chatId, where.messageId);
-      owner = record ? await memberByEmail(store, people, record.email) : null;
-    }
+    const owner = await messageOwner(where);
     if (!owner) {
       await ctx.answerCallbackQuery({ text: copy.toast.stale });
       return null;
@@ -226,8 +300,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     const found = await ownedMessage(ctx, where, issueId);
     if (!found) return;
     await store.muteIssue(found.owner.person.id, issueId, 'STOPPED');
-    await edit(ctx, where, copy.stoppedText(found.snapshot));
-    await dismiss(ctx, where);
+    await settle(ctx, where, found.owner, issueId, copy.stoppedText(found.snapshot));
     await ctx.answerCallbackQuery({ text: copy.toast.stopped });
   });
 
@@ -246,8 +319,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     } catch (error) {
       logError(logger, error, 'got_it_fetch_failed');
     }
-    await edit(ctx, where, copy.ackText(found.name, found.snapshot, dueDate));
-    await dismiss(ctx, where);
+    await settle(ctx, where, found.owner, issueId, copy.ackText(found.name, found.snapshot, dueDate));
     await ctx.answerCallbackQuery({ text: copy.toast.acknowledged });
   });
 
@@ -259,10 +331,43 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     const found = await ownedMessage(ctx, where, issueId);
     if (!found) return;
     await store.scheduleSnooze(found.owner.person.id, issueId, addDays(berlinDate(clock()), 1));
-    await edit(ctx, where, copy.snoozedText(found.name, found.snapshot));
-    await dismiss(ctx, where);
+    await settle(ctx, where, found.owner, issueId, copy.snoozedText(found.name, found.snapshot));
     await ctx.answerCallbackQuery({ text: copy.toast.snoozed });
   });
+
+  // Go through them, Next and Back to the list: nothing changes but what the message shows.
+  async function turnPage(ctx: BotContext, page: (walker: Walker, tasks: ReminderRecord[], today: string) => Promise<Screen>): Promise<void> {
+    const where = await target(ctx);
+    if (!where) return;
+    const owner = where.isPrivate ? await messageOwner(where) : null;
+    const tasks = owner ? await listedTasks(where, owner) : [];
+    if (!owner || tasks.length === 0) {
+      await ctx.answerCallbackQuery({ text: copy.toast.stale });
+      return;
+    }
+    if (!(await allowOwner(ctx, owner))) return;
+    let screen: Screen;
+    try {
+      const walker = await walkerOf(owner);
+      if (!walker) {
+        await ctx.answerCallbackQuery({ text: copy.toast.stale });
+        return;
+      }
+      screen = await page(walker, tasks, berlinDate(clock()));
+    } catch (error) {
+      logError(logger, error, 'reminder_walk_failed');
+      await ctx.answerCallbackQuery({ text: copy.toast.linearFailed });
+      return;
+    }
+    await edit(ctx, where, screen);
+    await ctx.answerCallbackQuery();
+  }
+
+  composer.callbackQuery(new RegExp(`^${WALK_PREFIX}(\\d{1,4})$`), async (ctx) => {
+    const from = Number(ctx.match[1]);
+    await turnPage(ctx, (walker, tasks, today) => walk.show(walker, tasks, from, today));
+  });
+  composer.callbackQuery(LIST_DATA, (ctx) => turnPage(ctx, (walker, tasks, today) => walk.list(walker, tasks, today)));
 
   return composer;
 }

@@ -22,7 +22,7 @@ const STRUCTURE_EXEC =
 const STRUCTURE_MEMBER =
   'Structure questions: for a question about a structure, org chart, leadership or who holds a role, first open the page whose title is or contains \'Structure\' for that branch (search the knowledge index for it), then the leadership pages you can see. Name the page you used.';
 const GUIDE_STYLE =
-  'Guide style: answer like an experienced UzSU mentor, not a search bot that only quotes a page. Lead with the direct answer, then the why, practical advice, what to watch out for, and one or two concrete recommendations, drawing on the sources you read and naming them. Never just list quotes from a page. A simple fact still gets a short answer; in a longer answer, keep the summary short and put the guidance in the details.';
+  'Guide style: answer like an experienced UzSU mentor, not a search bot that only quotes a page. Lead with the direct answer, then the why, practical advice, what to watch out for, and one or two concrete recommendations, drawing on the sources you read and naming them. A simple fact still gets a short answer; in a longer answer, keep the summary short and put the guidance in the details.';
 const MEMBER_GUIDE_STYLE =
   'Guide style: answer like an experienced UzSU mentor, not a search bot that only quotes a page. Lead with the direct answer, then the why, practical advice, what to watch out for, and one or two concrete recommendations, drawing on the sources you read and naming them. Never just list quotes from a page. Keep any guidance within the default length: one line of advice or a recommendation, and more only when the person asks.';
 const WEB_QUERY_RULE =

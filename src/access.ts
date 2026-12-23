@@ -55,6 +55,11 @@ export type Tier = { kind: 'exec'; person: Person } | { kind: 'officer' } | { ki
 /** How much a tier may see: an answer, a page or a post of one rank is open only to a tier at least as high. */
 export const TIER_RANK: Readonly<Record<Tier['kind'], number>> = { none: 0, member: 1, officer: 2, exec: 3 };
 
+/** Whether someone of the rank `held` may read what needs `needed`. */
+export const rankReaches = (held: Tier['kind'], needed: AnswerRank): boolean => TIER_RANK[held] >= TIER_RANK[needed];
+
+export const higherRank = (one: AnswerRank, other: AnswerRank): AnswerRank => (rankReaches(one, other) ? one : other);
+
 /**
  * The membership lookups of ONE access decision, by "<chatId>:<userId>": each is asked of Telegram once, past the cache,
  * however often the decision needs it. A new decision starts a new one; answers never carry over between decisions.
@@ -171,6 +176,16 @@ export class Access {
   async status(userId: number, options: { fresh?: boolean; log?: LookupLog } = {}): Promise<AccessStatus> {
     if (!this.execPerson(userId)) return 'denied';
     return this.membershipStatus(this.execGroups, userId, options.fresh === true, undefined, options.log);
+  }
+
+  /**
+   * Whether the user may use RaisBobo at all right now, in any tier: an exec
+   * in an exec group, or, while the member tier is on, anyone in a configured
+   * group. `unknown` is a failed lookup that no other group made up for.
+   */
+  async useStatus(userId: number, options: { fresh?: boolean } = {}): Promise<AccessStatus> {
+    if (this.options.register.members === null) return this.status(userId, options);
+    return this.membershipStatus(this.options.register.groups, userId, options.fresh === true);
   }
 
   /**

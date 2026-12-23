@@ -301,41 +301,31 @@ describe('the short-term window', () => {
     ]);
   });
 
-  it('leaves out an exchange 31 days old and keeps one 29 days old', async () => {
+  it('starts the first history of a chat 30 days back', async () => {
     const h = await harness();
     h.model.repeat(text('ok'));
-    await h.send(privateText(TG.amina, 'thirty-one days ago'));
-    h.now.value = new Date(h.now.value.getTime() + 2 * 24 * 60 * 60 * 1000);
-    await h.send(privateText(TG.amina, 'twenty-nine days ago'));
-    h.now.value = new Date(h.now.value.getTime() + 29 * 24 * 60 * 60 * 1000);
+    const start = h.now.value.getTime();
+    for (const [messageId, days] of [[901, 31], [902, 29]] as const) {
+      await h.rawStore.recordChatMessage({ chatId: TG.amina.id, conversationId: null, threadId: null, messageId, senderId: TG.amina.id, senderName: 'Amina', chatTitle: null, date: new Date(start - days * 24 * 60 * 60 * 1000), text: `${days} days ago` });
+    }
     await h.send(privateText(TG.amina, 'today'));
 
-    expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([
-      chatLine('Amina', 'twenty-nine days ago', '2026-11-10 13:00'),
-      chatLine('RaisBobo (bot)', 'ok', '2026-11-10 13:00'),
-    ]);
+    expect(contextOf(h.model.requests.at(-1)!).recent).toEqual([chatLine('Amina', '29 days ago', '2026-10-10 14:00')]);
   });
 
-  it('hands the newest 100 messages word for word and the 100 before them to the brief model', async () => {
+  it('keeps every short message word for word past the hundredth, with no brief', async () => {
     const h = await harness();
     h.model.repeat((params) => text(isAnswering(params) ? 'ok' : 'the brief'));
-    for (let i = 0; i < 105; i += 1) {
+    for (let i = 0; i < 60; i += 1) {
       await h.send(privateText(TG.amina, `message ${i}`));
-      // Five minutes apart, so answers and briefs stay under the hourly limit of 30 model calls.
       h.now.value = new Date(h.now.value.getTime() + 5 * 60_000);
     }
 
-    const answering = h.model.requests.filter(isAnswering);
-    const view = contextOf(answering.at(-1)!);
-    expect(view.recent).toHaveLength(100);
-    expect(view.recent[0]).toBe(chatLine('Amina', 'message 54', '2026-11-08 17:30'));
-    expect(view.recent.at(-1)).toBe(chatLine('RaisBobo (bot)', 'ok', '2026-11-08 21:35'));
-    expect(view.brief).toBe('the brief');
-    const sentToBrief = h.model.requests.filter((request) => !isAnswering(request)).at(-1)!.messages[0]!.content as string;
-    expect(sentToBrief).toContain(chatLine('Amina', 'message 4', '2026-11-08 13:20'));
-    expect(sentToBrief).not.toContain('] message 3\n');
-    expect(sentToBrief).toContain(chatLine('Amina', 'message 53', '2026-11-08 17:25'));
-    expect(sentToBrief).not.toContain('] message 54\n');
+    const view = contextOf(h.model.requests.at(-1)!);
+    expect(view.recent).toHaveLength(118);
+    expect(view.recent[0]).toBe(chatLine('Amina', 'message 0'));
+    expect(view.recent.at(-1)).toBe(chatLine('RaisBobo (bot)', 'ok', '2026-11-08 17:50'));
+    expect(h.model.requests.filter((request) => !isAnswering(request))).toEqual([]);
   });
 
   it('drops an exchange from the window when its question is forgotten', async () => {

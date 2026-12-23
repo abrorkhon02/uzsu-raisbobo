@@ -4,7 +4,7 @@ import { collectLinear } from '../../src/brief/collect';
 import { formatBrief } from '../../src/brief/format';
 import { LinearError, type LinearIssue, type LinearState, type LinearTeam, type LinearUser } from '../../src/linear/types';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
-import { People } from '../../src/people';
+import type { Recipient } from '../../src/reminders/directory';
 import type { Pick } from '../../src/text';
 import { FakeGitHub } from '../helpers/fakeGitHub';
 import { FakeHealth } from '../helpers/fakeHealth';
@@ -21,8 +21,9 @@ const UK: LinearTeam = { id: 'team-uk', key: 'UKOP', name: 'UK Operations' };
 const opsState = (id: string): LinearState => STATES[OPS.id]!.find((state) => state.id === id)!;
 const itState = (id: string): LinearState => STATES[IT.id]!.find((state) => state.id === id)!;
 
-/** The brief recipient 7001; 7002 is in no people file. */
-const PEOPLE = new People([{ name: 'Amina K.', telegramId: 7001, linearEmail: 'amina@uzsu.example' }]);
+/** The brief recipient 7001; 7002 has no entry in the reminder directory. */
+const READER = (telegramId: number): Promise<Recipient | null> =>
+  Promise.resolve(telegramId === 7001 ? { entry: { name: 'Amina K.', telegramId: 7001, linearEmail: 'amina@uzsu.example' }, assigneeEmail: 'amina@uzsu.example' } : null);
 
 function anIssue(
   number: number,
@@ -140,7 +141,7 @@ describe('the brief text', () => {
       linear,
       github,
       repos: ['owner/repo', 'owner/broken'],
-      people: PEOPLE,
+      reader: READER,
       health,
       clock: () => NOW,
       pick,
@@ -177,7 +178,7 @@ describe('the brief text', () => {
     ]);
     expect(result.message.linearUrl).toBe('https://linear.app/example');
     expect(result.message.linearLinks).toBeUndefined();
-    expect(result.counts).toEqual({ overdue: 2, dueToday: 1, stuck: 1, pulls: 3, failingCi: 1, healthDown: 0 });
+    expect(result.counts).toEqual({ overdue: 2, dueToday: 1, dueSoon: 0, stuck: 1, pulls: 3, failingCi: 1, healthDown: 0 });
   });
 
   it('renders a quiet day exactly: only mail has a number, the rest is one closing line', () => {
@@ -434,7 +435,7 @@ describe('the brief text', () => {
     github.failing.add('owner/broken');
     const health = new FakeHealth();
     health.fail = true;
-    const brief = createBriefBuilder({ linear, people: PEOPLE, github, repos: ['owner/broken'], health, clock: () => NOW, pick });
+    const brief = createBriefBuilder({ linear, reader: READER, github, repos: ['owner/broken'], health, clock: () => NOW, pick });
 
     const result = await brief.build(7001);
 
@@ -497,7 +498,7 @@ const ukBlock = [
 
 async function briefFor(recipientId: number, workspaces: ReturnType<typeof workspace>[]) {
   const linear = new WorkspaceLinearClient(workspaces);
-  const brief = createBriefBuilder({ linear, people: PEOPLE, github: null, repos: [], health: new FakeHealth([]), clock: () => NOW, pick });
+  const brief = createBriefBuilder({ linear, reader: READER, github: null, repos: [], health: new FakeHealth([]), clock: () => NOW, pick });
   return brief.build(recipientId);
 }
 

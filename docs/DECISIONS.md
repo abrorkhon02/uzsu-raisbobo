@@ -647,3 +647,59 @@ Decision: while an answer is being made, the Mini App shows its asker what Rais 
 Why: owner, 2026-12-22, "allow confirm all and confirm one by one". Cards that reach other people or delete something must not leave on a press meant for several.
 Status: server built, not released. The page is not built yet.
 Overrules: none.
+
+### D-088 2026-12-22 Rais sends the deadline reminders, in private
+
+Decision: Rais takes the deadline reminders over from the Deadline Goose, for the German and UK workspaces, as one private message per person per morning. Someone Rais cannot write to gets the tasks of the group's own workspace in the department topic, and counts as not reached for the others. People come from the people register, matched to Linear by Linear id, then by email; a Linear user two people match equally is left out. An open overdue task is asked about the day after its due date and then every third day. Off by a setting, first on for the owner, then for everybody.
+Why: the owner's word, 2026-12-22. The Goose serves six people in one group and stops asking after one day.
+Status: released 2026-12-23 with #147, running for the owner alone (`REMINDERS_MODE=owner`). Built: the private run and its setting (`REMINDERS_MODE`), the overdue rhythm, people from the register for the run, the buttons and `/pause` and `/resume`, going through several tasks, the shared morning with the brief (the brief stands for the reminder, which goes out when the brief does not) and the owner's line of those not reached. Officers may press Done on tasks assigned to themselves. Open: the owner's trial morning and the switch; new-task notices, `/tasks` and `/help` in private still know `config/people.json` only; the command menus do not list `/pause` and `/resume` in private chats.
+Overrules: none.
+
+### D-089 2026-12-23 A private chat remembers by tokens, not by 100 messages
+
+Decision: the main chat and every separate chat send their history as a growing conversation of up to 50,000 estimated tokens instead of the newest 100 messages. It is cut to the newest 15,000 when it passes that, or when the person comes back after more than an hour. What was sent before is read from the prompt cache. Groups and follow-ups on a page keep the 100 messages, and so does a question whose stored start cannot be read. A turn that cannot read the cache (`/deep`, a long text, a picture or a PDF) sends the newest 15,000 tokens without 1 hour marks on them; the stored start moves only as it would for any question. A question and its answer stay together even when they are larger than that. Only cards that wait, run or ended in the last 24 hours are told with their text; an older one is `[card]`. A request with history that the API refuses with a 400 is sent once more without it, never after the turn changed something or posted a card.
+Why: owner, 2026-12-23, "A concrete tokens number would be a more sensible number here". Measured before the change, on production from 15 to 22 December: the first model call of a question wrote the whole chat context anew, up to 12,515 tokens, and never read it from the cache.
+Status: released with #148 (2026-12-23).
+Overrules: the 100 messages and 60,000 characters of the recent messages, for private conversations only.
+
+### D-090 2026-12-23 The leadership pool may go up to USD 150 a month
+
+Decision: `MONTHLY_BUDGET_USD` may be set up to 150, the member pool stays at 50, so both together end at USD 200 a month. The default stays 70 and the server sets 150.
+Why: owner, 2026-12-23, "We can raise that up to 200$ if needed, no worries". The exec pool cost USD 17 in eight days and 4.29 on the busiest one, at which pace 70 would end after about 16 days.
+Status: released 2026-12-23 with #146; the server value follows with the next restart.
+Overrules: the exec ceiling of USD 70.
+
+### D-091 2026-12-23 Numbers in an answer show which source a sentence rests on
+
+Decision: under an answer stands one quiet line with its sources, and small numbers in the text show which sentence rests on which source. Code gives each source its id, so a number is never invented. A source with a valid mark counts even when the model's sources line leaves it out. The app shows up to eight sources, Telegram the first three in the order of the numbers and no numbers in the text. A source the reader may not see goes with its numbers, and the rest is numbered again. With one source there are no numbers.
+Why: owner, 2026-12-23, "B for sure but add citation numbers too why not". B is the drawn quiet line with its sheet and popover.
+Status: released 2026-12-23 with #152. Twenty questions on the real model were checked by hand, 114 marks: one mark stands at the wrong sentence, and three sentences misread the page their mark names (all by Haiku, for members). The bar was at most 1 mark in 20, so the numbers ship. A mark shows where a sentence comes from, not that it is right.
+Overrules: the limit of D-082 to three sources, for the Mini App.
+
+### D-092 2026-12-23 Tools load in groups when a question needs them
+
+Decision: a request carries a few tools and `load_tools`; the other tools wait in named groups and come with their rules when a question needs them. Words of a question that plainly name a group, and a card that waits, load the group before the first model call.
+Why: owner, 2026-12-23, on the 30,551 tokens of instructions sent with every call: "gotta do smth here even my opus claude code agents dont use that much for instructions".
+Status: released 2026-12-23 with #150. Forty questions on the real model called the expected tool in 40 of 40 cases, with 42% fewer tokens sent. The idea offer stays in every request: inside a group the model never loaded it.
+Overrules: none.
+
+### D-093 2026-12-23 A private chat keeps a running summary of what left its history
+
+Decision: when the start of a private chat's history moves, one Haiku call adds the leaving messages, up to 160,000 characters a step, to a stored summary, asked for at most 350 words and cut at 1,500 tokens, which then stands unchanged ahead of the history until the next move. It takes the place of the brief written for every question. A brief starts beside a step that takes longer than 4.5 seconds, and a brief that is ready before the step ends the wait; the step is then stored for the next question. After a step whose call was sent and gave nothing the conversation is left alone for 10 minutes and the brief stands in. It carries the highest rank of its sources, holds nothing of an answer bound to a group, and goes in the same transaction as any message it covers. A database trigger does that, so that no way to delete a message can miss it, an older server after a rollback included.
+Why: owner, 2026-12-23, layer 1 of the personal memory: a question two days later about something settled earlier gets the decision with its date, without a search.
+Status: released 2026-12-23 with #153. Measured on the real model on 2026-12-23: six steps, with 17,000 and 66,000 tokens in, took 3.3 to 4.0 seconds, so a brief after 3 seconds would have started beside nearly every step for nothing; hence 4.5. Not measured on the real model: the quality of the summaries.
+Overrules: the brief of D-089 for private conversations, wherever the summary reaches.
+
+### D-095 2026-12-23 Whole answers in the main chat, threads for the long ones
+
+Decision: in the Mini App the main chat shows an answer of up to 1,200 characters whole. A longer one shows its summary and the button "Continue in a thread", which replaces "Open full answer". An answer of 600 to 1,200 characters that covers several points (a list of four or more items, a table, or two or more headings, judged by code) is whole and offers a thread with the same button in a quiet colour, but not right after an offer that was ignored. Separate chats and threads show every answer whole. Chat summaries follow the same rule and stay stored only on their page. Telegram keeps its limits. What the reader sees in the main chat or a separate chat, Rais remembers there: the row holds it, not only a page. So an answer in a separate chat gets no page, and one in the main chat gets a page only when it is shown in part and longer than 1,500 characters with its details. A row without a page holds the whole answer for as long as the conversation keeps its messages; from 1,201 characters on the chat shows its first part and the thread the whole. The first part is cut at a line within 600 characters, or at a word when the line is long, and never ends with a heading. An answer drawn from other chats or from the page of a group is the exception: with details and longer than 1,200 characters, or with a table or a long list, it stands on a page that closes with them, and its row holds the summary only. On a post into a group an answer without a page gets one when it is long, except a text with a code block and an answer that came through Telegram, which may be code and go out without a page.
+Why: owner, 2026-12-23, "He's now showing short answer instead of full one and forcing users to use threads".
+Status: built, not released. No migration.
+Overrules: the first part with "Open full answer" for answers with a table or a long list in the Mini App, and for every long answer in a separate chat.
+
+### D-096 2026-12-23 Everything in the Mini App moves, and one place moves the list
+
+Decision: every change on the chat page has a transition. The message list keeps the node of each row, and `site/chat/assets/motion.js` alone moves it: a change is applied at once with its final scroll place, and the rows in view travel there in one move. A bottom sheet follows the finger from its handle and closes past a third or on a flick; a finger from the left edge pulls the menu in. An answer no taller than half the view comes up with its words in one move, a longer one is walked down. The bar above the field and the height of the composer change at once, since their travel would lay the list out on every frame.
+Why: owner, 2026-12-22: "everything needs an animation and transition", "we need to make the mini app as smooth as possible".
+Status: released 2026-12-23 with #154. Not tried in Telegram on a phone.
+Overrules: nothing.

@@ -75,11 +75,11 @@ export const open = ({ h, port }: Started, pageId: string, userId = AMINA): Prom
   send(port, 'POST', `/api/answers/${pageId}`, JSON.stringify({ initData: signed(h, userId) }), { 'content-type': 'application/json' });
 
 /** A model answer long enough for a page of its own. */
-export const long = (words: string): ReturnType<typeof text> => text(`${words}\n---details---\n${Array.from({ length: 24 }, (_, i) => `- Note ${i}: padding that keeps the details long`).join('\n')}`);
+export const long = (words: string): ReturnType<typeof text> => text(`${words}\n---details---\n${Array.from({ length: 40 }, (_, i) => `- Note ${i}: padding that keeps the details long`).join('\n')}`);
 
 export interface Answered {
   question: { id: number };
-  answer: { id: number; markdown: string; pageId?: string } | null;
+  answer: { id: number; markdown: string; whole?: string; pageId?: string } | null;
   notice?: string;
   conversation?: { id: string; kind: string; title: string };
 }

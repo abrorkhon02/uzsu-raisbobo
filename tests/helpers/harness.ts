@@ -76,7 +76,7 @@ export function testPrisma(): PrismaClient {
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
     'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "member_daily_usage", "web_search_daily_usage", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
-      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "member_details", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters", "conversations"',
+      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "member_details", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters", "conversation_memory", "conversations"',
   );
 }
 
@@ -303,17 +303,6 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.pages ? { pages: options.pages } : {}),
     ...(options.detailsForm === undefined ? {} : { detailsForm: options.detailsForm }),
   });
-  // bot.handleUpdate rethrows middleware errors; the polling loop of
-  // bot.start() hands them to the installed error handler instead. The
-  // harness does the same, so tests exercise the production handler.
-  const deliver = async (update: Update): Promise<void> => {
-    try {
-      await app.bot.handleUpdate(update);
-    } catch (error) {
-      if (error instanceof BotError) await app.bot.errorHandler(error as BotError<BotContext>);
-      else throw error;
-    }
-  };
   // Updates built without a date carry the test clock's time, as a real message carries the time it was sent.
   const dated = (update: Update): Update => {
     const seconds = Math.floor(now.value.getTime() / 1000);
@@ -321,8 +310,19 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     if (update.edited_message?.date === 0) return { ...update, edited_message: { ...update.edited_message, date: seconds } };
     return update;
   };
+  // bot.handleUpdate rethrows middleware errors; the polling loop of
+  // bot.start() hands them to the installed error handler instead. The
+  // harness does the same, so tests exercise the production handler.
+  const deliver = async (update: Update): Promise<void> => {
+    try {
+      await app.bot.handleUpdate(dated(update));
+    } catch (error) {
+      if (error instanceof BotError) await app.bot.errorHandler(error as BotError<BotContext>);
+      else throw error;
+    }
+  };
   const send = async (update: Update): Promise<void> => {
-    await deliver(dated(update));
+    await deliver(update);
     // A message waits for its burst to go quiet; a test that sends one message at a time lets the window pass at once.
     app.flushBursts();
     await app.idle();

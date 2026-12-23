@@ -85,6 +85,20 @@ describe('capDetails without a line break', () => {
     expect(capDetails(`Intro\n\`\`\`\n${'x'.repeat(200)}`, 100)).toBe('Intro…');
   });
 
+  it('keeps a code block closed when the cut falls right after it', () => {
+    const cut = capDetails(`\`\`\`\nnpm run fair\n\`\`\`\n${'x'.repeat(200)}`, 100);
+    expect(cut).toBe('```\nnpm run fair\n```\n…');
+    expect(toTelegramHtml(cut)).toBe('<pre>npm run fair</pre>\n…');
+  });
+
+  it('closes a code block whose last kept line ends with two bars', () => {
+    expect(capDetails(`\`\`\`\nseat ||\n${'x'.repeat(200)}`, 100)).toBe('```\nseat ||\n```\n…');
+  });
+
+  it('keeps a spoiler hidden when the opening fence after it is dropped', () => {
+    expect(capDetails(`||joke||\n\`\`\`\n${'x'.repeat(200)}`, 100)).toBe('||joke||\n…');
+  });
+
   it('does not cut an emoji in two', () => {
     const cut = capDetails(`${'a'.repeat(5)}😀${'b'.repeat(10)}`, 7);
     expect(cut).toBe('aaaaa…');

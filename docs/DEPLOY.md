@@ -47,7 +47,7 @@ The role owns its database and nothing else. The database holds chat message tex
 
 ### Anthropic workspace
 
-Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend limit of USD 120 or lower. USD 120 is the sum of the two pool maxima the bot accepts (`MONTHLY_BUDGET_USD` at most 70 plus `MEMBER_MONTHLY_BUDGET_USD` at most 50), so the provider limit is the backstop behind the pools, never above them. The bot makes a call for a pool only when the call's maximum possible cost, together with the cost reserved for calls in flight, the usage not yet stored and the stored cost of the Berlin calendar month, fits under that pool's budget. Create the API key in that workspace.
+Use a dedicated Anthropic Console workspace for RaisBobo with a monthly spend limit of USD 200 or lower. USD 200 is the sum of the two pool maxima the bot accepts (`MONTHLY_BUDGET_USD` at most 150 plus `MEMBER_MONTHLY_BUDGET_USD` at most 50), so the provider limit is the backstop behind the pools, never above them. The bot makes a call for a pool only when the call's maximum possible cost, together with the cost reserved for calls in flight, the usage not yet stored and the stored cost of the Berlin calendar month, fits under that pool's budget. Create the API key in that workspace.
 
 ### Linear user
 
@@ -92,7 +92,7 @@ Set in `.env`:
 - `LINEAR_API_KEY`: the key of the RaisBobo Linear user in a single workspace (label `MAIN`), or `LINEAR_API_KEY_<LABEL>` per workspace, with LABEL 1 to 20 characters of `A-Z`, `0-9` and `_`. At least one key is required; `LINEAR_API_KEY` and `LINEAR_API_KEY_MAIN` together stop the start.
 - `DATABASE_URL`: `postgresql://raisbobo:<generated password>@127.0.0.1:5432/raisbobo?schema=public`
 - `GROUP_CHAT_ID`: the chat id of the Superheroes group (section 5).
-- `MONTHLY_BUDGET_USD`: the exec pool in USD a month (exec answers, the morning brief, mail summaries and every other model call), optional, default `70`. A host that sets `32` or `50` from an earlier release keeps that value until it is changed: set `MONTHLY_BUDGET_USD=70` on such hosts when upgrading.
+- `MONTHLY_BUDGET_USD`: the exec pool in USD a month (exec answers, the morning brief, mail summaries and every other model call), optional, default `70`. A host that sets `32` or `50` from an earlier release keeps that value until it is changed: set the wanted value on such hosts when upgrading. The most is `150` (`70` before the release with D-090): raise the Anthropic workspace limit first, set a value above 70 only once that release runs, and set `70` or less before a rollback past it, or the older build refuses to start.
 - `MEMBER_MONTHLY_BUDGET_USD`: the member pool in USD a month (member answers only), optional, default `50`.
 - `WEB_SEARCH_DAILY_PER_USER`: web searches one Telegram user may make per Berlin day, optional, default `50`, at most `1000`; `0` turns web search off. Each search costs USD 0.01 and counts against the pool of the asker. Migration `20261218110000_web_search_daily_usage` adds the counter table.
 - `ELEVENLABS_API_KEY`: optional, the ElevenLabs key for voice messages (Scribe speech to text, about USD 0.20 per hour of audio plus USD 0.05 per hour for the name keyterms, counted against the pool of the sender). Unset: RaisBobo replies that he cannot listen to voice messages yet and downloads nothing.
@@ -157,7 +157,7 @@ Telegram setup for the register: the bot must be an administrator in every confi
 
 - `memory`: `{ "exclude": [chatIds] }`, optional, default nothing excluded. A chat listed here is never stored and never recalled, and has no conversation window: the bot answers there without earlier context. Every id is a whole number, no duplicates; a private chat is excluded by the person's Telegram id. Existing rows of a chat added later stay until the 180-day purge or until forgotten; delete them by hand in `chat_messages` if they must go at once. Restart the bot after changing it.
 
-Chat summaries (`summarize_chat`) read the last 30 stored messages and the saved facts of another group chat; a group needs both `branch` and `team` to be summarised by anyone other than the Global Chairperson, who may summarise every chat, tagged or not. The access rule reads the Structure roles stored for the asker's register entry and the register's `globalRoles` at request time, plus a live Telegram membership check of the target chat; changing a role or membership takes effect on the next request. Askers may name the chat by its key, by its branch and team (for example `DE InfoCom`), or by its stored title; chats they may not summarise are never named or listed. Emails are removed from the material and the summary. A summary asked in a third group is sent to the asker privately, never posted in that group, and exec-only rows and facts are included only in a private delivery to an exec.
+Chat summaries (`summarize_chat`) read the newest 200 stored messages (at most 60,000 characters), or those of the asked days, and the saved facts of another group chat; a group needs both `branch` and `team` to be summarised by anyone other than the Global Chairperson, who may summarise every chat, tagged or not. The access rule reads the Structure roles stored for the asker's register entry and the register's `globalRoles` at request time, plus a live Telegram membership check of the target chat; changing a role or membership takes effect on the next request. Askers may name the chat by its key, by its branch and team (for example `DE InfoCom`), or by its stored title; chats they may not summarise are never named or listed. Emails are removed from the material and the summary. A summary asked in a third group is sent to the asker privately, never posted in that group, and exec-only rows and facts are included only in a private delivery to an exec.
 
 Upgrade from `people.json` plus `BRIEF_TELEGRAM_ID` plus mailbox readers:
 
@@ -166,8 +166,8 @@ Upgrade from `people.json` plus `BRIEF_TELEGRAM_ID` plus mailbox readers:
 3. Move the readers: for each mailbox in `config/mailboxes.json`, copy its `readers` into `mail` under the same label and delete `readers` from the mailbox entry (`config/mailboxes.example.json` shows the register format, without `readers`; `config/mailboxes.fallback.example.json` shows the format without the register, with `readers`). A mailbox that keeps `readers`, a mailbox missing from `mail` and a label in `mail` that names no mailbox each stop the start.
 4. Application alert team leads in `config/application-routes.json` must all be execs in the register.
 5. Optional: write `config/knowledge.members.md`, the fact sheet of the member tier (at most 20,000 characters; the exec sheet `config/knowledge.md` is never shown to members). Without it members are answered from the Notion pages published to the web only.
-6. Set the Anthropic workspace spend limit to USD 120 or lower, the backstop behind the two pools.
-7. Check the limits before the start: `MONTHLY_BUDGET_USD` at most 70, `MEMBER_MONTHLY_BUDGET_USD` at most 50, and in the register `dailyRequests` 1 to 200 and `maxAnswerTokens` 100 to 600. A value above its maximum stops the start.
+6. Set the Anthropic workspace spend limit to USD 200 or lower, the backstop behind the two pools.
+7. Check the limits before the start: `MONTHLY_BUDGET_USD` at most 150, `MEMBER_MONTHLY_BUDGET_USD` at most 50, and in the register `dailyRequests` 1 to 200 and `maxAnswerTokens` 100 to 600. A value above its maximum stops the start.
 8. Deploy the release (section 2). Run `npx prisma migrate deploy` before the start: migration `20261215140000_knowledge_page_public` adds `public_url`, a nullable link, to `knowledge_pages`. Members see nothing until the next sync reads it; the next sync (every two Berlin hours) does.
 9. Restart, check the log for `access_register_on`, run `/access` as the owner in private chat and run the smoke check.
 
@@ -175,44 +175,46 @@ To go back, delete `config/access.json`, restore `BRIEF_TELEGRAM_ID` and the mai
 
 ### Reminders, notices and boards (the Deadline Goose takeover)
 
-RaisBobo takes over the Deadline Goose: the daily deadline reminders, the new-task notices and the department boards. They are off until `config/departments.json` exists. The file is server-only: gitignored, excluded from the release `rsync`, and edited in place. The committed `config/departments.example.json` shows the format.
+RaisBobo takes over the Deadline Goose: the daily deadline reminders, the new-task notices and the department boards. Each person gets one private message a day; the department topic is the way back for people who have not started the bot. `REMINDERS_MODE` in `.env` switches them:
+
+- `off`, or unset: nothing is read and nothing is sent.
+- `owner`: only the `owner` of `config/access.json`, only in private. The start is refused without an `owner`.
+- `all`: everyone in the people register with a Telegram id and a Linear account.
+
+The boards, the group commands and the posts in the topics exist only in `all` mode with `config/departments.json`. That file is server-only: gitignored, excluded from the release `rsync`, and edited in place. The committed `config/departments.example.json` shows the format.
 
 ```sh
 sudo -u raisbobo -i
 cd ~/app
 cp config/departments.example.json config/departments.json
 chmod 600 config/departments.json
-# edit: chatId, then one entry per department
+# edit: chatId, workspace, then one entry per department
 ```
 
 - `chatId` must equal `GROUP_CHAT_ID`. RaisBobo stays in the Superheroes group only, and the department topics are in it. A different id stops the start.
-- Each department has `key` (2 to 32 lower-case characters, unique), `name`, `emoji`, `topicId` (the forum topic, unique) and `members`, the Linear emails of its people. A member may be in one department only, and should also be in `config/people.json`: reminders go only to people listed there, and a press is matched by the Telegram id in that file.
-- Optional variables in `.env`: `DONE_STATE_NAME` (default `In Review`: the Linear state that the Done button moves a task to, matched by name ignoring case, and the board's "In review" section) and `REMINDER_HOUR` (Berlin hour of the daily run, default 9).
+- `workspace` is the label of the one Linear workspace the group belongs to, as configured for Linear. Only its tasks are shown in the group. When the field is missing or names no configured workspace, nothing is posted in the group and the start logs `group_posts_off`.
+- Each department has `key` (2 to 32 lower-case characters, unique), `name`, `emoji`, `topicId` (the forum topic, unique) and `members`, the Linear emails of its people. A member may be in one department only. New-task notices go only to people listed in `config/people.json`; reminders, the buttons, `/pause` and `/resume` use the people register, with that file as the addition for people the register does not hold.
+- Optional variables in `.env`: `DONE_STATE_NAME` (default `In Review`: the Linear state that the Done button moves a task to, matched by name ignoring case, and the board's "In review" section) and `REMINDER_HOUR` (Berlin hour of the daily run, 0 to 19, default 9).
 - Linear is read as the union of every configured workspace, by each person's Linear email. Each Linear key must belong to a user with edit-issue and comment rights in every team that gets reminders. Done uses the state of the issue's own team, so every team needs a state named like `DONE_STATE_NAME`, otherwise the press answers with an alert and changes nothing.
 - Rights of the bot in the Superheroes group: administrator with **pin messages** and **delete messages** (the pin of the boards, the deletion of handled, replaced and closed messages, the removal of commands and of short answers). Without the pin right every board poll retries the pin and logs it; without the delete right Telegram refuses and the messages are cut to one line instead.
-- With the access register, reminders and new-task notices run only for people who are execs in the reminders group; anyone else is skipped.
-- People who want the private ping with sound press Start in a private chat with the bot once. Without it Telegram refuses the ping (403); the group post is unaffected.
+- With the access register, the private message goes to anyone who may use RaisBobo right now. The posts in the topics and the new-task notices go only to execs in the reminders group.
+- A person presses Start in a private chat with the bot once. Until then Telegram refuses private messages (403) and the tasks are posted in the topic of their department with an `Open Rais` button; without a department they get nothing and the run counts them as `unreached`.
 
-**Cutover, in this order, never both at once.**
+**The owner's trial morning.** Set `REMINDERS_MODE=owner` in `.env` and restart RaisBobo before the reminder hour. The Goose keeps running for everybody else; the owner hears from both, and in this mode gets the reminder besides the morning brief. Nothing is posted in the group. When the start falls after the reminder hour, the first message comes the next morning. Check after the hour: the private message, its buttons (`Go through them` on a message with several tasks) and the `reminder_run` log line (`sent` 1, `failures` 0).
 
-1. `pm2 stop uzsu-task-reminder-bot` as `taskreminderbot` (the Goose), and confirm with `pm2 list` that it is stopped. Two bots on two tokens would both post, so the Goose must be off before the reminders of RaisBobo are on.
-2. Copy `config/departments.json` to RaisBobo, with `chatId` set to `GROUP_CHAT_ID`, and make RaisBobo an administrator of the group with the two rights above.
-3. Release RaisBobo (section 2). `npx prisma migrate deploy` creates the tables of this takeover in the RaisBobo database.
-4. Start or restart RaisBobo (section 3). Its first poll records every person's current tasks silently (seeding), so nobody gets a flood of "new task" notices, and posts and pins the boards. Today's reminder run starts at once if the reminder hour has passed.
-   The Goose's state is not imported: its sent reminders, mutes and snoozes stay in its own database. A task that someone had stopped or marked done in the Goose is reminded again under RaisBobo, and tell the people concerned. RaisBobo's startup catch-up sends the day's reminders when the reminder hour has passed and no finished run exists for that Berlin date, so a cutover after the Goose's daily run would send that day's reminders a second time. Avoid this in one of two ways:
-   - Stop the Goose, then cut over before the reminder hour (`REMINDER_HOUR`, default 9, Berlin time), so RaisBobo sends the day's reminders and the Goose never does.
-   - If cutting over after the reminder hour, insert a finished run row for today's Berlin date before the first start of RaisBobo (replace the date, format `YYYY-MM-DD`; the key is `reminders:` plus that date):
+**The switch to everybody, in this order, never both at once.** Stop the Goose the same morning as RaisBobo starts in `all` mode, before 09:00 Berlin time (or before `REMINDER_HOUR` when it is set otherwise), so that the Goose has not sent that day's reminders and RaisBobo does.
 
-     ```sql
-     INSERT INTO job_runs (key, status, claimed_at, finished_at)
-     VALUES ('reminders:2026-12-08', 'finished', now(), now());
-     ```
+1. Release RaisBobo (section 2) with its migrations first. Then copy `config/departments.json` to RaisBobo, with `chatId` set to `GROUP_CHAT_ID` and `workspace` set, and make RaisBobo an administrator of the group with the two rights above. The release comes before the file because an older build posts in the group whenever the file exists.
+2. Stop the Goose: `pm2 stop uzsu-task-reminder-bot` as `taskreminderbot`, then `pm2 save` so a server restart does not bring it back. Confirm with `pm2 list` that it is stopped.
+3. Set `REMINDERS_MODE=all` in `.env` and restart RaisBobo (section 3). Its first poll records every person's current tasks silently (seeding), so nobody gets a flood of "new task" notices, and posts and pins the boards.
+4. After the reminder hour read the `reminder_run` log line: `sent` and `posted` are the messages, `unreached` got nothing, `briefed` had their tasks in the morning brief, `failures` is 0 or falls to 0 in a run ten minutes later. From the next morning the owner's brief names those not reached in the last run (`Could not reach: ...`). Brief recipients get one message in the morning, not two: the brief, or the reminder when the brief failed or is off.
+5. Check one board and one button press with the people concerned. The Goose's old boards and messages stay in the topics; delete them by hand once.
 
-     RaisBobo then waits for the next day's run.
-5. Check one board, one reminder and one button press with the people concerned. The Goose's old boards and messages stay in the topics; delete them by hand once.
-6. Keep the Goose's data (`uzsu_task_reminder`); it is never read by RaisBobo. Do not restart the Goose.
+When the first start in `all` mode falls after the reminder hour, RaisBobo marks the day as done and begins the next morning, so nobody hears twice. This protection works once per mode: on a later switch back to `all` after the hour, the day's reminders go out at once unless that day's run has already finished.
 
-Rollback: `pm2 stop uzsu-raisbobo`, then start the Goose again. RaisBobo's reminder tables can stay.
+The Goose's state is not imported: its sent reminders, mutes and snoozes stay in its own database (`uzsu_task_reminder`), which RaisBobo never reads. A task that someone had stopped or marked done in the Goose is reminded again under RaisBobo; tell the people concerned.
+
+**The way back.** Before any rollback of the code to an older build, remove `config/departments.json` (move it out of `config/`), because an older build posts in the group whenever the file exists. After a new release, the file is put back second. To stop the reminders, set `REMINDERS_MODE=off`, restart RaisBobo and confirm the log line `reminders_off`; the morning brief keeps running. Then start the Goose: `pm2 start uzsu-task-reminder-bot` and `pm2 save` as `taskreminderbot`. If RaisBobo has already sent that day's reminders, start the Goose the next morning before the reminder hour, because its start may send the day's reminders again. RaisBobo's reminder tables can stay, and the rest of RaisBobo keeps running. Going back from `all` to `owner` works the same way, with the Goose started again for everybody else.
 
 ### Mailboxes
 
@@ -472,7 +474,7 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 
 - `20261108120000_init`: `pending_actions`, `action_log` and `usage_records`.
 - `20261108130000_interrupted_actions`: the `interrupted` state and outcome and the `claimed_at` column of `pending_actions`.
-- `20261206120000_job_runs`: `job_runs`, the one claim table every scheduled job uses (`brief:<date>:<telegram id>`, `knowledge:<workspace>:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>`).
+- `20261206120000_job_runs`: `job_runs`, the one claim table every scheduled job uses (`brief:<date>:<telegram id>`, `knowledge:<workspace>:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>`, `reminders:<date>:<person id>`, `reminders-started:<mode>`, `reminder-intro:<person id>`, `brief:<date>:<telegram id>:tasks-open`, `reminder-unreached:<date>:<person id>`).
 - `20261206130000_knowledge_pages`: `knowledge_pages`, the synced Notion pages behind the search index.
 - `20261215180000_knowledge_page_workspace`: adds `workspace` (`VARCHAR(2)`, not null, default `DE`) to `knowledge_pages`; existing rows become `DE`. Run `npx prisma migrate deploy` before the start. Today's `knowledge:<date>` claim of the old release is not reused: after the deploy each workspace claims `knowledge:<workspace>:<date>`, so the Germany sync runs once more that day.
 - `20261206140000_mail`: `mail_cursors`, the last read position per mailbox.
@@ -503,8 +505,10 @@ Every schema change is its own folder under `prisma/migrations`, and a migration
 - `20261222180000_answer_sources`: `sources` on `chat_messages` (nullable JSON), the sources an answer lists; empty for existing rows, which show none. Additive. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs fine on the new schema; answers it writes have no stored sources.
 - `20261222190000_origin_group`: `origin_chat_id` on `answer_pages` and `chat_messages` (nullable; the group whose page an answer was drawn from; empty for every existing row, so an answer drawn from a group page before this migration stays as it was). Additive. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs on the new schema, but it opens and posts such an answer for a person who has left the group. "Rollback past separate conversations" below takes the pages of such answers away too; a short one in the main chat stays, as a message of the person's own chat, and an answer drawn from a group page while the older build runs stays without the group.
 - `20261222200000_posted_page_sources`: `sources` on `answer_pages` (nullable JSON), the sources of a page posted to a group; empty for existing rows, which show none. Additive. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs fine on the new schema; it lists no sources on a posted page, and pages it posts have none stored. The column stays.
+- `20261223100000_conversation_memory`: `conversation_memory` (one row a private conversation and one a main chat: the time and id of the message its history starts with, and an empty summary with its rank, which is written from `20261223200000_conversation_summary` on). Additive; the table is empty after the deploy and fills with the next question of each chat. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs fine on the new schema and does not read the table.
+- `20261223200000_conversation_summary`: `summary_to_sent_at`, `summary_to_message_id`, `summary_view`, `summary_epoch` and `summary_claimed_at` on `conversation_memory` (how far the running summary reaches, the rank of the reader it was written for, and the claim of the call that writes it), and two triggers on `chat_messages` that clear the summary in the same transaction when a message it covers is deleted or its text changes. Additive; no summary exists after the deploy, each is written when the history of its chat next leaves something out. Run `npx prisma migrate deploy` before the start. Rollback: an older build runs on the new schema and neither reads nor writes a summary. The triggers stay and go on clearing the stored ones, so leave them in place. To remove the stored summaries at once: `update conversation_memory set summary = null, summary_rank = null, summary_view = null, summary_to_sent_at = null, summary_to_message_id = null, summary_claimed_at = null, summary_epoch = summary_epoch + 1;`, which also ends a step still being written.
 
-Only `chat_messages` (the discussion memory, 180 days) and `dev_messages` (the owner's `/dev` messages) hold message text; no other table holds a message as it was sent. `answer_pages` holds answers and, as pages of kind `summary`, what a summary says of a chat's messages, both for 30 days. The title in `conversations` holds the first words of its first question or what the person typed. `polls` and `poll_answers` hold poll texts and the votes of named polls for the same 180 days. `chat_reminders` holds the text of each reminder a person asked for.
+Only `chat_messages` (the discussion memory, 180 days) and `dev_messages` (the owner's `/dev` messages) hold message text; no other table holds a message as it was sent. `answer_pages` holds answers and, as pages of kind `summary`, what a summary says of a chat's messages, both for 30 days. `conversation_memory` holds the running summary of a private conversation, some 350 words on what its earlier messages say; it is cleared when a message it covers is deleted or changed, and goes with its conversation, that of the main chat after 180 days at the latest. The title in `conversations` holds the first words of its first question or what the person typed. `polls` and `poll_answers` hold poll texts and the votes of named polls for the same 180 days. `chat_reminders` holds the text of each reminder a person asked for.
 
 ### Rollback past separate conversations
 
@@ -713,7 +717,7 @@ pause - Pause reminders for a few days
 resume - Switch reminders back on
 ```
 
-With `config/departments.json` in place the bot writes the group menu itself at every start, where they differ, and the private menus (every exec: `start, deep, brief` for brief recipients, `tasks, whatsnew, help`; other private chats and all groups: `whatsnew`) whether or not that file exists; this step is then only needed for the profile.
+With `REMINDERS_MODE=all` and `config/departments.json` in place the bot writes the group menu itself at every start, where they differ, and the private menus (every exec: `start, deep, brief` for brief recipients, `tasks, whatsnew, help`; other private chats and all groups: `whatsnew`) whether or not that file exists; this step is then only needed for the profile.
 
 ### Group
 

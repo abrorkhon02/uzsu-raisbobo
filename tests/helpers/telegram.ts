@@ -147,7 +147,7 @@ export class TelegramStub {
   private readonly statuses = new Map<string, MemberStatus>();
   /** Answers for the next getChatMember calls by "<chatId>:<userId>", one per call, before `statuses` applies. */
   private readonly scripted = new Map<string, MemberStatus[]>();
-  private readonly failures: { method: string; code: number; description: string; chatId?: number; retryAfter?: number }[] = [];
+  private readonly failures: { method: string; code: number; description: string; chatId?: number; retryAfter?: number; after?: number }[] = [];
   private readonly throws: string[] = [];
   /** Command menus by scope (the type, or chat:<id> for a chat), as setMyCommands wrote them. */
   readonly commands: Record<string, { command: string; description: string }[]> = {};
@@ -192,9 +192,12 @@ export class TelegramStub {
     return file ? Promise.resolve(file.bytes) : Promise.reject(new Error('no such file'));
   };
 
-  /** The next call of `method` (to `chatId`, when given) fails with a Bot API error. */
-  failNext(method: string, code: number, description: string, chatId?: number): void {
-    this.failures.push({ method, code, description, ...(chatId === undefined ? {} : { chatId }) });
+  /** People who never pressed Start or blocked the bot: every private message to them is refused with 403. */
+  readonly notStarted = new Set<number>();
+
+  /** The next call of `method` (to `chatId`, when given) fails with a Bot API error, once `after` of them went through. */
+  failNext(method: string, code: number, description: string, chatId?: number, after = 0): void {
+    this.failures.push({ method, code, description, after, ...(chatId === undefined ? {} : { chatId }) });
   }
 
   /** The next `times` calls of `method` are refused by flood control: 429 with `retry_after` seconds. */
@@ -291,6 +294,9 @@ export class TelegramStub {
     for (const button of inlineButtons(plain.reply_markup)) {
       if (button.data !== undefined && Buffer.byteLength(button.data) > 64) this.payloadErrors.push(`callback data too long: ${button.data}`);
     }
+    if (method === 'sendMessage' && this.notStarted.has(plain.chat_id as number)) {
+      return this.fail(call, 403, "Forbidden: bot can't initiate conversation with a user");
+    }
     if ((method === 'sendMessage' || method === 'editMessageText') && typeof plain.text === 'string') {
       const text = plain.text;
       const problem = plain.parse_mode === 'HTML' ? htmlProblem(text) : null;
@@ -327,7 +333,9 @@ export class TelegramStub {
       }
     }
     const failureIndex = this.failures.findIndex((f) => f.method === method && (f.chatId === undefined || f.chatId === plain.chat_id));
-    if (failureIndex >= 0) {
+    const waiting = this.failures[failureIndex];
+    if (waiting?.after) waiting.after -= 1;
+    else if (failureIndex >= 0) {
       call.failed = true;
       const [failure] = this.failures.splice(failureIndex, 1);
       return Promise.resolve({

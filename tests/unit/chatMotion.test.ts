@@ -179,11 +179,11 @@ const answerOf = (env: Mounted, id: number): FakeElement => {
 };
 const delayOf = (node: FakeElement): number => Number.parseFloat(node.style.getPropertyValue('--rd'));
 
-/** A chat whose live answer is three screens long: 2000 px before it lands and 3000 px after, on an 800 px list. */
-async function mountLongAnswer(): Promise<Mounted> {
+/** Answers a question from a list that ends at 1200 px, in a view of 800; the answer makes the list `height` high. */
+async function mountLongAnswer(height = 3000): Promise<Mounted> {
   const pending = held();
   const env = await mountWith(QUESTION, { send: [pending.reply] });
-  env.msgs.measure = () => (env.msgs.querySelector('.ai[data-id="21"]') === null ? 2000 : 3000);
+  env.msgs.measure = () => (env.msgs.querySelector('.ai[data-id="21"]') === null ? 2000 : height);
   submitComposer(env, 'Tell me more');
   await env.flush();
   pending.answer(answerBody(SENTENCE));
@@ -396,6 +396,18 @@ describe('chat motion: following a long answer', () => {
     await vi.advanceTimersByTimeAsync(2000);
 
     expect(env.msgs.scrollTop).toBe(2200);
+  });
+
+  it.each([
+    ['is at the end at once for an answer that needs half the view', 2400, 1600],
+    ['walks down to an answer that needs one pixel more', 2401, 1200],
+  ])('%s', async (_name, height, top) => {
+    const env = await mountLongAnswer(height);
+
+    expect(answerOf(env, 21).querySelectorAll('.w')).not.toEqual([]);
+    expect(env.msgs.scrollTop).toBe(top);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(env.msgs.scrollTop).toBe(height - 800);
   });
 
   it('leaves the list where a finger put it down and shows the answer in full', async () => {
@@ -612,6 +624,66 @@ describe('chat motion: composer, separators and copy', () => {
     expect(env.text.style.height).toBe('144px');
   });
 
+  /** The field in a page that can be resized, with letters 10 px wide on lines 24 px high. */
+  async function measuredField(value: string, width: number) {
+    let resized = (): void => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly run: () => void) {}
+        observe(element: FakeElement) {
+          if (element.id === 'msgs') resized = this.run;
+        }
+      },
+    );
+    const { text } = await mountWith(QUESTION);
+    const box = Object.assign(text, { clientWidth: width });
+    // As in a browser: never less than the field stands high, and nothing while it is hidden.
+    text.measure = () => (box.clientWidth === 0 ? 0 : Math.max(Math.ceil((text.value.length * 10) / box.clientWidth) * 24, text.style.height === '0px' ? 0 : text.clientHeight));
+    const type = (next: string) => {
+      text.value = next;
+      fire(text, 'input');
+    };
+    type(value);
+    return { text, type, resize: (to: number) => {
+      box.clientWidth = to;
+      resized();
+    } };
+  }
+
+  it.each([
+    ['narrower', 200, '72px'],
+    ['wider', 600, '24px'],
+  ])('fits the field to its text when the page gets %s', async (_way, width, height) => {
+    const { text, resize } = await measuredField('x'.repeat(60), 300);
+    text.clientHeight = 48;
+    expect(text.style.height).toBe('48px');
+
+    resize(width);
+
+    expect(text.style.height).toBe(height);
+  });
+
+  it('keeps the height of a field that a recording hides', async () => {
+    const { text, resize } = await measuredField('x'.repeat(60), 300);
+    text.clientHeight = 0;
+
+    resize(0);
+
+    expect(text.style.height).toBe('48px');
+  });
+
+  it('measures the text and not the field while that is still on its way down', async () => {
+    const { text, type } = await measuredField('x'.repeat(120), 300);
+    text.clientHeight = 96;
+    type('x'.repeat(10));
+    text.clientHeight = 60;
+
+    type('x'.repeat(11));
+
+    expect(text.style.height).toBe('24px');
+  });
+
   it('cross-fades the copy icon to a check', async () => {
     const env = await mountWith(HISTORY);
     const pair = (): FakeElement => env.msgs.querySelector('[data-action="copy"][data-id="2"]')?.querySelector('.icw') as FakeElement;
@@ -756,6 +828,23 @@ describe('chat clicks while the More menu is open', () => {
     await env.flush();
 
     expect([menuOpen(env), env.requests.filter((request) => request.path === '/api/chat/send').map((request) => request.body.text)]).toEqual([false, ['Tell me more', 'Tell me more']]);
+  });
+
+  it.each([
+    ['the keyboard', 0, 'text'],
+    ['a tap', 1, ''],
+  ])('leaves the focus where it belongs after Try again by %s', async (_name, detail, focus) => {
+    const env = await mountWith(HISTORY, { send: [{ status: 500, body: null }, held().reply] });
+    submitComposer(env, 'Tell me more');
+    await env.flush();
+    const button = find(env, '[data-action="retry"]');
+    button.focus();
+
+    fire(button, 'click', { detail });
+    await env.flush();
+
+    expect(env.msgs.querySelector('[data-action="retry"]')).toBeNull();
+    expect(env.doc.activeElement.id).toBe(focus);
   });
 
   it('goes to the newest message and closes the menu on the arrow beside the question', async () => {

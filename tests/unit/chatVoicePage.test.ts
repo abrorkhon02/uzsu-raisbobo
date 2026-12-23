@@ -175,8 +175,14 @@ const micShown = (page: Page) => !page.byId('mic').hidden;
 const recording = (page: Page) => !page.byId('rec').hidden;
 const field = (page: Page) => page.byId('text').value;
 
-async function record(page: Page, ms = 2000): Promise<void> {
+/** A tap on the microphone, and the frame that puts the pill on screen before the microphone is asked for. */
+async function tapMic(page: Page): Promise<void> {
   await page.click(page.byId('mic'));
+  await vi.advanceTimersByTimeAsync(17);
+}
+
+async function record(page: Page, ms = 2000): Promise<void> {
+  await tapMic(page);
   await vi.advanceTimersByTimeAsync(ms);
 }
 
@@ -299,6 +305,41 @@ describe('voice messages: the upload and the send', () => {
 });
 
 describe('voice messages: the end of a recording', () => {
+  it('keeps the menu away from a finger at the left edge until the recording is dropped', async () => {
+    const page = await open();
+    const pull = async () => {
+      for (const [type, x, at] of [['pointerdown', 10, 0], ['pointermove', 210, 300], ['pointerup', 210, 900]] as const) fire(list(page), type, { pointerType: 'touch', clientX: x, clientY: 400, timeStamp: at });
+      await flush();
+    };
+    await record(page);
+    await pull();
+    expect([recording(page), page.byId('drawer').hidden]).toEqual([true, true]);
+
+    await page.click(page.find('[data-action="voice-cancel"]'));
+    await pull();
+    expect(page.byId('drawer').hidden).toBe(false);
+  });
+
+  it('shows words that came back to the field meanwhile at their full height once the recording is dropped', async () => {
+    const page = await open();
+    const text = page.byId('text');
+    const hidden = () => page.byId('pill').hidden;
+    Object.defineProperty(text, 'clientWidth', { get: () => (hidden() ? 0 : 300) });
+    text.measure = () => (hidden() ? 0 : 24 * text.value.split('\n').length);
+    fire(page.byId('composer'), 'paste', { clipboardData: { files: [new File(['notes'], 'notes.pdf', { type: 'application/pdf' })], getData: () => '' } } as never);
+    await flush();
+    await page.type(text, 'a\nb\nc\nd');
+    await page.click(page.byId('go'));
+    expect(text.style.height).toBe('24px');
+    await record(page);
+    await answer(0, 500, null);
+    expect([recording(page), field(page), text.style.height]).toEqual([true, 'a\nb\nc\nd', '24px']);
+
+    await page.click(page.find('[data-action="voice-cancel"]'));
+
+    expect(text.style.height).toBe('96px');
+  });
+
   it('drops a cancelled recording and releases the microphone', async () => {
     const page = await open();
     await record(page);
@@ -473,7 +514,7 @@ describe('voice messages: a person who owes the details form', () => {
   it('goes to the form on a tap, without the microphone being asked', async () => {
     const page = await open({ history: { details: true } });
 
-    await page.click(page.byId('mic'));
+    await tapMic(page);
 
     expect([page.navigations, asked, recording(page)]).toEqual([['/app/details#tgWebAppData=TEST'], 0, false]);
   });
@@ -498,14 +539,29 @@ describe('voice messages: Telegram Back during a recording', () => {
 });
 
 describe('voice messages: after a typed question that was not sent', () => {
-  it('puts the typed text back into the field as the recording takes its place', async () => {
+  it('keeps the typed question above the recording', async () => {
     const page = await open({ send: [{ status: 500, body: null }, answered()] });
     await submit(page, 'Who books the hall?');
 
     await speak(page);
     await heard();
 
-    expect([field(page), bubbles(page).length, retries(page), sends(page).map((body) => body.voice)]).toEqual(['Who books the hall?', 1, 0, [undefined, true]]);
+    expect([field(page), bubbles(page).length, retries(page), sends(page).map((body) => body.voice)]).toEqual(['', 1, 1, [undefined, true]]);
+  });
+
+  it('sends a recording that was not sent once by Try again, after a typed question was not sent either', async () => {
+    const page = await open({ send: [{ status: 500, body: null }, { status: 500, body: null }, answered()] });
+    await speak(page);
+    await heard();
+    await submit(page, 'Who books the hall?');
+    const waiting = [bubbles(page).length, retries(page)];
+
+    await page.click(list(page).querySelector('[data-action="retry"]')!);
+
+    expect(waiting).toEqual([1, 2]);
+    expect(sends(page).map((body) => [body.voice ?? false, body.text ?? null])).toEqual([[true, null], [false, 'Who books the hall?'], [true, null]]);
+    expect(sends(page)[2]!.clientId).toBe(sends(page)[0]!.clientId);
+    expect([bubbles(page).length, retries(page), FakeXhr.sent.length]).toEqual([1, 1, 1]);
   });
 });
 
@@ -536,6 +592,22 @@ describe('voice messages: between the send and the finished recording', () => {
     await flush();
 
     expect([between, FakeXhr.sent.length, bubbles(page).length]).toEqual([1, 1, 1]);
+  });
+
+  it('takes no Try again while a recording is being finished, and takes it again after', async () => {
+    const page = await open({ send: [{ status: 500, body: null }] });
+    await submit(page, 'first');
+    FakeRecorder.slow = true;
+    FakeRecorder.silent = true;
+    const locked = () => page.find('[data-action="retry"]', list(page)).hasAttribute('disabled');
+    const before = locked();
+    await speak(page);
+
+    const during = locked();
+    FakeRecorder.made[0]!.deliver();
+    await flush();
+
+    expect([before, during, locked()]).toEqual([false, true, false]);
   });
 
   it('says so when nothing was recorded, and takes the next question', async () => {
@@ -622,9 +694,9 @@ describe('voice messages: a microphone that cannot be used', () => {
     const refuse = () => ((taps += 1), Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })));
     const page = await open({ navigator: { mediaDevices: { getUserMedia: refuse } } });
 
-    await page.click(page.byId('mic'));
+    await tapMic(page);
     const line = chips(page);
-    await page.click(page.byId('mic'));
+    await tapMic(page);
 
     expect([line, taps, recording(page)]).toEqual([[['Microphone', 'Not allowed']], 2, false]);
   });
@@ -635,7 +707,7 @@ describe('voice messages: a microphone that cannot be used', () => {
     });
     const page = await open();
 
-    await page.click(page.byId('mic'));
+    await tapMic(page);
 
     expect([chips(page), tracks[0]!.stopped, recording(page)]).toEqual([[['Microphone', 'Couldn’t start']], true, false]);
   });
@@ -646,8 +718,8 @@ describe('voice messages: the permission question', () => {
     const asking = permission();
     const page = await open({ navigator: asking.navigator });
 
-    await page.click(page.byId('mic'));
-    await page.click(page.byId('mic'));
+    await tapMic(page);
+    await tapMic(page);
     asking.allow();
     await flush();
 
@@ -664,7 +736,7 @@ describe('voice messages: the permission question', () => {
     });
     await speak(page);
     await heard();
-    await page.click(page.byId('mic'));
+    await tapMic(page);
     await page.click(playButton(page));
     const during = FakeAudio.made[0]!.paused;
 
@@ -679,7 +751,7 @@ describe('voice messages: the permission question', () => {
     let release!: (reply: Reply) => void;
     const page = await open({ navigator: asking.navigator, send: [new Promise<Reply>((resolve) => (release = resolve))] });
     await submit(page, 'first');
-    await page.click(page.byId('mic'));
+    await tapMic(page);
 
     release(ok({ question: null, answer: null, notice: 'limit' }));
     await flush();
@@ -743,12 +815,12 @@ describe('voice messages: what else ends a recording', () => {
       },
     );
     const page = await open();
-    await page.click(page.byId('mic'));
+    await tapMic(page);
 
     await vi.advanceTimersByTimeAsync(300);
 
-    const heights = page.byId('rwave').children.map((bar) => bar.style.height);
-    expect([heights.length, heights.slice(-4)]).toEqual([34, ['4px', '4px', '13px', '28px']]);
+    const heights = page.byId('rwave').children.map((bar) => bar.style.transform);
+    expect([heights.length, heights.slice(-4)]).toEqual([34, ['scaleY(0.143)', 'scaleY(0.143)', 'scaleY(0.464)', 'scaleY(1)']]);
     expect(woken).toBe(4);
   });
 
@@ -813,7 +885,7 @@ describe('voice messages: the details form flag', () => {
     const page = await open({ history: { details: true }, send: [answered()] });
     await submit(page, 'typed');
 
-    await page.click(page.byId('mic'));
+    await tapMic(page);
 
     expect([recording(page), page.navigations]).toEqual([true, []]);
   });
@@ -823,7 +895,7 @@ describe('voice messages: the details form flag', () => {
     const page = await open({ replies: { '/api/chat/history': [ok({ rows: ROWS, mark: 'a' }), ok({ rows: ROWS, mark: 'a', details: true })], '/api/chat/changes': [ok({ mark: 'a' })], '/api/chat/unload': [ok()] } });
 
     await back('pageshow', { persisted: true });
-    await page.click(page.byId('mic'));
+    await tapMic(page);
 
     expect([asked, page.navigations]).toEqual([0, ['/app/details#tgWebAppData=TEST']]);
   });
@@ -913,7 +985,7 @@ describe('voice messages: an upload that fails', () => {
     chat.keep({ reply: null, pageId: 'page-1' });
     await chat.sendVoice({ blob: new Blob(['spoken']), type: 'audio/mp4', seconds: 2, bars: [1] });
 
-    await chat.retry();
+    await chat.retry('l-client-1');
 
     expect([uploads, chat.state.rows[0]!.markdown]).toEqual([2, 'heard 2']);
   });
@@ -931,7 +1003,7 @@ describe('voice in a new chat that has no id yet', () => {
     await newChat(page);
     await submit(page, 'Where is the ladder?');
 
-    await page.click(page.byId('mic'));
+    await tapMic(page);
 
     expect([page.byId('mic').disabled, asked, recording(page)]).toEqual([true, 0, false]);
   });
@@ -947,5 +1019,125 @@ describe('voice in a new chat that has no id yet', () => {
     await dropped(page);
 
     expect([during, chips(page).length]).toEqual([0, 1]);
+  });
+});
+
+describe('voice messages: the pill before the microphone runs', () => {
+  it('stands on screen before the microphone is asked for', async () => {
+    const page = await open();
+
+    await page.click(page.byId('mic'));
+    const before = [recording(page), asked];
+    await vi.advanceTimersByTimeAsync(17);
+
+    expect([before, asked]).toEqual([[true, 0], 1]);
+  });
+
+  it('never asks for the microphone when cancelled before that', async () => {
+    const page = await open();
+
+    await page.click(page.byId('mic'));
+    await page.click(cancelButton(page));
+    await vi.advanceTimersByTimeAsync(17);
+
+    expect([asked, recording(page)]).toEqual([0, false]);
+  });
+
+  it('releases the microphone allowed after a cancel', async () => {
+    const asking = permission();
+    const page = await open({ navigator: asking.navigator });
+    await tapMic(page);
+
+    await page.click(cancelButton(page));
+    asking.allow();
+    await flush();
+
+    expect([asking.track.stopped, recording(page)]).toEqual([true, false]);
+  });
+
+  it('drops the first microphone when a new tap follows a cancel during its question', async () => {
+    const first = permission();
+    const second = permission();
+    let taps = 0;
+    const page = await open({ navigator: { mediaDevices: { getUserMedia: () => ((taps += 1) === 1 ? first : second).navigator.mediaDevices.getUserMedia() } } });
+    await tapMic(page);
+    await page.click(cancelButton(page));
+    await tapMic(page);
+
+    first.allow();
+    await flush();
+    second.allow();
+    await flush();
+
+    expect([first.track.stopped, second.track.stopped, recording(page)]).toEqual([true, false, true]);
+  });
+
+  it('gives the composer and the microphone button back when the start fails', async () => {
+    const page = await open({ navigator: { mediaDevices: { getUserMedia: () => Promise.reject(new Error('busy')) } } });
+
+    await tapMic(page);
+
+    expect([page.byId('pill').hidden, page.byId('mic').hidden, recording(page)]).toEqual([false, false, false]);
+  });
+
+  it('has send disabled until the microphone runs', async () => {
+    const asking = permission();
+    const page = await open({ navigator: asking.navigator });
+    await tapMic(page);
+    const during = page.byId('rsend').disabled;
+
+    asking.allow();
+    await flush();
+
+    expect([during, page.byId('rsend').disabled]).toEqual([true, false]);
+  });
+
+  it('moves the focus on to send once the microphone runs', async () => {
+    const asking = permission();
+    const page = await open({ navigator: asking.navigator });
+    await tapMic(page);
+
+    asking.allow();
+    await flush();
+
+    expect(page.doc.activeElement === page.byId('rsend')).toBe(true);
+  });
+});
+
+describe('voice messages: what playing shows', () => {
+  it('marks only the button of the recording that plays', async () => {
+    const page = await open({ send: [answered(), answered({ question: { id: 30, at: '2026-03-10T10:01:00.000Z' }, answer: { id: 31, at: '2026-03-10T10:01:01.000Z', markdown: 'Yes.' } })] });
+    await speak(page);
+    await heard(0);
+    await speak(page);
+    await heard(1);
+    const buttons = () => list(page).querySelectorAll('[data-action="voice-play"]');
+    const marked = () => buttons().map((button) => button.classList.contains('on'));
+
+    await page.click(buttons()[0]!);
+    const first = marked();
+    await page.click(buttons()[1]!);
+    const second = marked();
+    await page.click(buttons()[1]!);
+    FakeAudio.made[0]!.emit('pause');
+
+    expect([first, second, marked()]).toEqual([
+      [true, false],
+      [false, true],
+      [false, false],
+    ]);
+  });
+
+  it('moves the progress between the player’s own ticks', async () => {
+    const page = await open({ send: [answered()] });
+    await speak(page, 10_000);
+    await heard();
+    await page.click(playButton(page));
+
+    FakeAudio.made[0]!.currentTime = 5.1;
+    await vi.advanceTimersByTimeAsync(17);
+
+    const bars = wave(page).children;
+    expect([bars.length, bars.filter((bar) => bar.classList.contains('p')).length, bars[14]!.style.opacity]).toEqual([28, 14, '0.6']);
   });
 });

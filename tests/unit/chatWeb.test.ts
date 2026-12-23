@@ -810,7 +810,7 @@ const share = (h: Harness, port: number, userId: number, answerId: number, targe
 
 const SUMMARY = '**4 people, 2 things open**: catering and the poster.';
 const SUMMARY_HTML = '<b>4 people, 2 things open</b>: catering and the poster.';
-const NOTES = Array.from({ length: 24 }, (_, i) => `- Note ${String(i).padStart(2, '0')}: padding that keeps the details long`).join('\n');
+const NOTES = Array.from({ length: 40 }, (_, i) => `- Note ${String(i).padStart(2, '0')}: padding that keeps the details long`).join('\n');
 const DETAILS = `**Team**\n- Odil: lead\n- Jasurbek: logistics\n\n**Notes**\n${NOTES}`;
 const LONG = `${SUMMARY}\n---details---\n${DETAILS}`;
 const GROUP_URL = /^https:\/\/t\.me\/raisbobo_test_bot\/rais_app\?startapp=([A-Za-z0-9_-]{22})$/;

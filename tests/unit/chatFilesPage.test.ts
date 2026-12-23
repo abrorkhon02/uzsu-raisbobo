@@ -668,6 +668,36 @@ describe('chat files: a question that waits for its files', () => {
     expect([sends(page).map((body) => [body.text, body.files]), page.byId('text').value.length, chips(page).map((chip) => chip[0])]).toEqual([[['Summ', ['id-0']]], 4000, ['b.png']]);
   });
 
+  /** "Summ" stands unsent with a.png in the tray, below a field that had no room for its text. */
+  const besideText = async (send: Reply[]) => {
+    const page = await waits('Summ', [png('a.png'), png('b.png')], { send });
+    await page.type(page.byId('text'), 'x'.repeat(4000));
+    await took(0);
+    await answer(1, 422, { state: 'file_refused', reason: 'type' });
+    return page;
+  };
+
+  it('keeps its files from the next question, and sends them by Try again', async () => {
+    const page = await besideText([answered(), answered()]);
+
+    await submit(page, 'Something else');
+    const between = chips(page).map((chip) => chip[0]);
+    await page.click(page.find('[data-action="retry"]'));
+
+    expect(sends(page).map((body) => [body.text, body.files])).toEqual([['Something else', undefined], ['Summ', ['id-0']]]);
+    expect([between, chips(page)]).toEqual([['a.png'], []]);
+  });
+
+  it('leaves Send off beside an empty field when all files of the tray are its own', async () => {
+    const page = await besideText([answered()]);
+    const on = () => page.byId('go').classList.contains('on');
+    const typed = on();
+
+    await page.type(page.byId('text'), '');
+
+    expect([typed, on()]).toEqual([true, false]);
+  });
+
   it('stays as a failed message at today’s limit when the field has no room for it', async () => {
     let limit: (reply: Reply) => void = () => undefined;
     const page = await waits('Summ', [png()], { send: [new Promise<Reply>((done) => (limit = done))] });
@@ -962,18 +992,34 @@ describe('chat files: after the send', () => {
     expect([second!.clientId === first!.clientId, second!.files]).toEqual([true, ['id-0']]);
   });
 
-  it('puts the files of a failed message back in the tray when a new message takes its place', async () => {
+  it('keeps a failed message with its files when a new message goes out, and sends both by Try again', async () => {
     const page = await ready([{ status: 503, body: { state: 'busy' } }, answered()]);
 
     await submit(page, 'Something else');
+    const kept = chips(page);
+    await page.click(page.byId('msgs').querySelector('[data-action="retry"]')!);
 
-    expect([sends(page).map((body) => [body.text, body.files]), chips(page).map((chip) => chip[0])]).toEqual([
+    expect([sends(page).map((body) => [body.text, body.files]), kept]).toEqual([
       [
         ['Read it', ['id-0']],
         ['Something else', undefined],
+        ['Read it', ['id-0']],
       ],
-      ['report.pdf'],
+      [],
     ]);
+  });
+
+  it('sends a question that was not sent once with its file by Try again, after a second one was not sent either', async () => {
+    const page = await ready([{ status: 503, body: { state: 'busy' } }, { status: 500, body: null }, answered()]);
+    await submit(page, 'Something else');
+    const waiting = mine(page).slice(1).map((node) => [words(node), tiles(node).map((tile) => tile[0])]);
+
+    await page.click(list(page).querySelector('[data-action="retry"]')!);
+
+    expect(waiting).toEqual([['Read it', ['report.pdf']], ['Something else', []]]);
+    expect(sends(page).map((body) => [body.text, body.files])).toEqual([['Read it', ['id-0']], ['Something else', undefined], ['Read it', ['id-0']]]);
+    expect(mine(page).slice(1).map((node) => [words(node), tiles(node).map((tile) => tile[0])])).toEqual([['Read it', ['report.pdf']], ['Something else', []]]);
+    expect(list(page).querySelectorAll('[data-action="retry"]')).toHaveLength(1);
   });
 
   it('puts the files back after a fixed line and asks again with a new client id', async () => {
@@ -1014,6 +1060,45 @@ describe('chat files: after the send', () => {
     await answer(0, status, body);
 
     expect([page.navigations, page.byId('composer').hidden]).toEqual([navigations, status === 403]);
+  });
+});
+
+describe('questions not sent at today’s limit', () => {
+  const REFUSED: Reply = { status: 503, body: { state: 'busy' } };
+  const LIMIT = ok({ notice: 'limit' });
+  const reply = (page: Page, id: number) => page.click(page.find(`[data-action="reply"][data-id="${id}"]`));
+  const quote = (page: Page) => page.byId('reply').querySelector('.rb-t')?.textContent ?? null;
+
+  it('leaves the second one waiting, with no Try again, once the first one came back to the field', async () => {
+    const page = await open({ send: [REFUSED, REFUSED, LIMIT, LIMIT] });
+    await submit(page, 'First');
+    await submit(page, 'Second');
+    await page.click(page.find('[data-action="retry"]'));
+
+    const left = page.find('[data-action="retry"]');
+    await page.click(left);
+
+    expect([page.byId('text').value, left.hasAttribute('disabled'), sends(page).length]).toEqual(['First', true, 3]);
+    expect(mine(page).slice(1).map(words)).toEqual(['Second']);
+  });
+
+  it('keeps one with a quote in the chat while the composer holds another quote', async () => {
+    const more = [
+      { id: 3, role: 'user', at: '2026-03-10T09:20:00.000Z', markdown: 'What about sick days?' },
+      { id: 4, role: 'rais', at: '2026-03-10T09:20:30.000Z', markdown: 'Tell your line manager.' },
+    ];
+    let limit!: (value: Reply) => void;
+    const page = await open({ rows: [...ROWS, ...more], send: [new Promise<Reply>((done) => (limit = done))] });
+    await reply(page, 2);
+    await submit(page, 'Always?');
+    await reply(page, 4);
+
+    limit(LIMIT);
+    await flush();
+
+    expect([page.byId('text').value, quote(page)]).toEqual(['', 'Tell your line manager.']);
+    expect([lastMine(page).querySelector('.q-t')?.textContent, lastMine(page).querySelectorAll('p').at(-1)!.textContent]).toEqual(['Your line manager approves it.', 'Always?']);
+    expect(list(page).querySelectorAll('[data-action="retry"]')).toHaveLength(1);
   });
 });
 

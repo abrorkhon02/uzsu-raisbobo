@@ -308,6 +308,8 @@ export interface ActionServiceOptions {
   linkTargets?: TelegramTargets;
   /** The Linear teams of officers; absent, no officer card is proposed or run. */
   officers?: OfficerScopes;
+  /** The Telegram ids of config/people.json: their reminder state stays under that file's e-mail. */
+  stateKeptFor?: readonly number[];
   /** Google Calendar meetings; absent while the calendar is off, and then no meeting card is proposed or run. */
   meetings?: Meetings;
   /** Whether the idea inbox is on; with it off, an idea card press stores nothing and answers the stale toast. */
@@ -503,6 +505,17 @@ export class ActionService {
     if (last === undefined || last.postedAt.getTime() <= this.options.clock().getTime() - PENDING_TTL_MS) return null;
     const row = await this.options.store.getPending(last.id);
     return row === null ? null : { kind: row.kind, card: this.cardWords(last.payload), state: row.state };
+  }
+
+  /** What the newest card of this conversation that still waits for the asker's press is about; null when none waits. */
+  async openCardKind(telegramUserId: number, placement: Placement, conversationId: ConversationId): Promise<PendingKind | null> {
+    const oldest = this.options.clock().getTime() - PENDING_TTL_MS;
+    const cards = this.waiting.get(conversationKey(telegramUserId, placement, conversationId)) ?? [];
+    for (const card of cards.filter(({ postedAt }) => postedAt.getTime() > oldest).reverse()) {
+      const row = await this.options.store.getPending(card.id);
+      if (row?.state === 'pending') return row.kind;
+    }
+    return null;
   }
 
   /** A card's title and fields as the asker was shown them, with no address a group or the memory may not hold. */
@@ -1308,7 +1321,7 @@ export class ActionService {
         await this.quietly('pending_finish_failed', () => store.finishPending(row.id, 'failed', clock()));
       } else {
         try {
-          const applied = await store.applyRegisterChange({ actionId: row.id, personId: payload.personId, before, after, updatedBy: row.telegramUserId, now: clock() });
+          const applied = await store.applyRegisterChange({ actionId: row.id, personId: payload.personId, before, after, stateKeptFor: this.options.stateKeptFor ?? [], updatedBy: row.telegramUserId, now: clock() });
           if (applied === 'not_running') {
             logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
             return cardEnd({ state: 'interrupted' });

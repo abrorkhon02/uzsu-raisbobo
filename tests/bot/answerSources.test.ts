@@ -84,7 +84,7 @@ interface Row {
   role: string;
   markdown: string;
   pageId?: string;
-  sources?: { title: string; url: string }[];
+  sources?: { title: string; url: string; ours?: boolean }[];
 }
 
 /** The last answer of the person's chat as the Mini App reads it when it is opened again. */
@@ -136,8 +136,8 @@ describe('sources kept with an answer', () => {
     const { h, port } = await start();
     h.model.script(readGuide, text('Sign in at the portal.\n---sources: page-open---'));
 
-    expect(live((await ask(port, signed(h, TG.member.id), 'how do I sign in?')).body).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
-    expect((await reloaded(h, port, TG.member.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+    expect(live((await ask(port, signed(h, TG.member.id), 'how do I sign in?')).body).sources).toEqual([{ title: 'Member guide', url: GUIDE, ours: true }]);
+    expect((await reloaded(h, port, TG.member.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE, ours: true }]);
   });
 
   it('show the title of the page under an answer first given in Telegram', async () => {
@@ -146,25 +146,25 @@ describe('sources kept with an answer', () => {
     await h.send(privateText(TG.member, 'how do I sign in?'));
 
     expect(shownButtons(h, TG.member.id)).toEqual([{ text: 'Member guide', url: GUIDE }]);
-    expect(await reloaded(h, port, TG.member.id)).toMatchObject({ markdown: 'Sign in at the portal.', sources: [{ title: 'Member guide', url: GUIDE }] });
+    expect(await reloaded(h, port, TG.member.id)).toMatchObject({ markdown: 'Sign in at the portal.', sources: [{ title: 'Member guide', url: GUIDE, ours: true }] });
   });
 
   it('are those of the first answer when it goes out because the second one is empty', async () => {
     const { h, port } = await start();
     h.model.script(readBoth, text('Confirm the card at the portal.\n---sources: page-fees---'), text('---sources: page-open---'));
 
-    expect(live((await ask(port, signed(h, TG.member.id), 'what does it cost?')).body)).toMatchObject({ markdown: 'Confirm the card at the portal.', sources: [{ title: 'Fees', url: FEES }] });
+    expect(live((await ask(port, signed(h, TG.member.id), 'what does it cost?')).body)).toMatchObject({ markdown: 'Confirm the card at the portal.', sources: [{ title: 'Fees', url: FEES, ours: true }] });
   });
 
   it('disappear for a member once the page is closed to members, and only that page', async () => {
     const { h, port } = await start();
     h.model.script(readBoth, text('It is free.\n---sources: page-open, page-fees---'));
     await ask(port, signed(h, TG.member.id), 'what does it cost?');
-    expect((await reloaded(h, port, TG.member.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE }, { title: 'Fees', url: FEES }]);
+    expect((await reloaded(h, port, TG.member.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE, ours: true }, { title: 'Fees', url: FEES, ours: true }]);
 
     publish('page-open');
 
-    expect((await reloaded(h, port, TG.member.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+    expect((await reloaded(h, port, TG.member.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE, ours: true }]);
     publish();
     expect(await reloaded(h, port, TG.member.id)).not.toHaveProperty('sources');
   });
@@ -176,7 +176,7 @@ describe('sources kept with an answer', () => {
 
     publish();
 
-    expect((await reloaded(h, port, TG.amina.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE_EXEC }]);
+    expect((await reloaded(h, port, TG.amina.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE_EXEC, ours: true }]);
   });
 
   it('are not shown live to a member when the page closed while the answer was written', async () => {
@@ -225,7 +225,7 @@ describe('sources on the page of a long answer', () => {
     const { h, port } = await start();
     const opened = await openedPage(h, port, TG.member.id, await longAnswer(h, port, TG.member.id));
 
-    expect(opened.sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+    expect(opened.sources).toEqual([{ title: 'Member guide', url: GUIDE, ours: true }]);
     expect(opened.markdown).toMatch(/keeps the details long$/);
   });
 
@@ -244,7 +244,7 @@ describe('sources on the page of a long answer', () => {
     const id = await longAnswer(h, port, TG.amina.id);
     publish();
 
-    expect((await openedPage(h, port, TG.amina.id, id)).sources).toEqual([{ title: 'Member guide', url: GUIDE_EXEC }]);
+    expect((await openedPage(h, port, TG.amina.id, id)).sources).toEqual([{ title: 'Member guide', url: GUIDE_EXEC, ours: true }]);
   });
 
   it('cost only themselves when they cannot be read', async () => {
@@ -320,15 +320,15 @@ describe('sources in separate chats and threads', () => {
       h.model.script(text('Ask in the portal.'), findGuide, text(GUIDE_ANSWER));
       const { answer } = await asks(h, port, userId, {});
       const sent = await asks(h, port, userId, { new: 'thread', messageId: answer.id });
-      expect(sent.answer.sources).toEqual([{ title: 'Member guide', url: userId === TG.amina.id ? GUIDE_EXEC : GUIDE }]);
+      expect(sent.answer.sources).toEqual([{ title: 'Member guide', url: userId === TG.amina.id ? GUIDE_EXEC : GUIDE, ours: true }]);
       threads.push(sent.conversation!.id);
     }
     const [execs, members] = threads as [string, string];
-    expect(answersOf(await history(h, port, TG.amina.id, execs)).map((row) => row.sources)).toEqual([[{ title: 'Member guide', url: GUIDE_EXEC }]]);
-    expect(answersOf(await history(h, port, TG.member.id, members)).map((row) => row.sources)).toEqual([[{ title: 'Member guide', url: GUIDE }]]);
+    expect(answersOf(await history(h, port, TG.amina.id, execs)).map((row) => row.sources)).toEqual([[{ title: 'Member guide', url: GUIDE_EXEC, ours: true }]]);
+    expect(answersOf(await history(h, port, TG.member.id, members)).map((row) => row.sources)).toEqual([[{ title: 'Member guide', url: GUIDE, ours: true }]]);
 
     publish();
-    expect(answersOf(await history(h, port, TG.amina.id, execs)).map((row) => row.sources)).toEqual([[{ title: 'Member guide', url: GUIDE_EXEC }]]);
+    expect(answersOf(await history(h, port, TG.amina.id, execs)).map((row) => row.sources)).toEqual([[{ title: 'Member guide', url: GUIDE_EXEC, ours: true }]]);
     const closed = answersOf(await history(h, port, TG.member.id, members));
     expect(closed.map((row) => row.markdown)).toEqual(['Sign in at the portal.']);
     expect(closed[0]).not.toHaveProperty('sources');
@@ -341,12 +341,12 @@ describe('sources in separate chats and threads', () => {
     const { h, port } = await start();
     h.model.script(readBoth, text('It is free.\n---sources: page-open, page-fees---'));
     const repeat = async () => (await asks(h, port, TG.member.id, { clientId: 'client-repeat', ...body })).answer;
-    const both = [{ title: 'Member guide', url: GUIDE }, { title: 'Fees', url: FEES }];
+    const both = [{ title: 'Member guide', url: GUIDE, ours: true }, { title: 'Fees', url: FEES, ours: true }];
     expect((await repeat()).sources).toEqual(both);
     expect((await repeat()).sources).toEqual(both);
 
     publish('page-open');
-    expect((await repeat()).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+    expect((await repeat()).sources).toEqual([{ title: 'Member guide', url: GUIDE, ours: true }]);
     publish();
     const closed = await repeat();
     expect(closed.markdown).toBe('It is free.');
@@ -359,19 +359,20 @@ describe('sources in separate chats and threads', () => {
     const { answer } = await asks(h, port, TG.member.id, { new: 'chat' }).then((sent) => ({ ...sent, answer: { ...sent.answer, conversation: sent.conversation!.id } }));
     const { conversation } = await asks(h, port, TG.member.id, { new: 'thread', conversation: answer.conversation, messageId: answer.id });
 
-    expect((await history(h, port, TG.member.id, conversation!.id)).conversation).toMatchObject({ origin: 'Sign in at the portal.', sources: [{ title: 'Member guide', url: GUIDE }] });
+    expect((await history(h, port, TG.member.id, conversation!.id)).conversation).toMatchObject({ origin: 'Sign in at the portal.', sources: [{ title: 'Member guide', url: GUIDE, ours: true }] });
     publish();
     const closed = (await history(h, port, TG.member.id, conversation!.id)).conversation;
     expect(closed?.origin).toBe('Sign in at the portal.');
     expect(closed).not.toHaveProperty('sources');
   });
 
-  it('are listed on the page of a full answer made in a separate chat', async () => {
+  it('are listed on the page of a full answer made in a thread', async () => {
     const { h, port } = await start();
-    h.model.script(readGuide, text(`${LONG}\n---sources: page-open---`));
-    const { answer } = await asks(h, port, TG.member.id, { new: 'chat' });
+    h.model.script(text('At the portal.'), findGuide, text(`${LONG}\n---sources: page-open---`));
+    const first = await asks(h, port, TG.member.id, {});
+    const { answer } = await asks(h, port, TG.member.id, { new: 'thread', messageId: first.answer.id });
 
-    expect((await openedPage(h, port, TG.member.id, answer.pageId!)).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+    expect((await openedPage(h, port, TG.member.id, answer.pageId!)).sources).toEqual([{ title: 'Member guide', url: GUIDE, ours: true }]);
     publish();
     const closed = await openedPage(h, port, TG.member.id, answer.pageId!);
     expect(closed.status).toBe(200);
@@ -404,7 +405,7 @@ describe('sources in separate chats and threads', () => {
     h.model.script(findGuide, text(GUIDE_ANSWER));
     await asks(h, port, TG.amina.id, { pageId: id });
 
-    expect((await reloaded(h, port, TG.amina.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE_EXEC }]);
+    expect((await reloaded(h, port, TG.amina.id)).sources).toEqual([{ title: 'Member guide', url: GUIDE_EXEC, ours: true }]);
     h.tg.setStatus(MEMBERS, TG.amina.id, 'left');
     expect(await reloaded(h, port, TG.amina.id)).not.toHaveProperty('sources');
   });
@@ -443,7 +444,7 @@ describe('sources of an answer posted to a group', () => {
 
     const { buttons } = await posted(h, port, TG.amina.id, GROUP_ID);
     expect(buttons.map((button) => button.text)).toEqual(['Open full answer', 'Member guide']);
-    expect((await openedPage(h, port, TG.bek.id, pageOf(buttons))).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+    expect((await openedPage(h, port, TG.bek.id, pageOf(buttons))).sources).toEqual([{ title: 'Member guide', url: GUIDE, ours: true }]);
   });
 
   it('carry the published address under the short text when an exec posts', async () => {
@@ -462,7 +463,7 @@ describe('sources of an answer posted to a group', () => {
 
     publish('page-open');
 
-    expect((await openedPage(h, port, TG.bek.id, pageOf(buttons))).sources).toEqual([{ title: 'Member guide', url: GUIDE }]);
+    expect((await openedPage(h, port, TG.bek.id, pageOf(buttons))).sources).toEqual([{ title: 'Member guide', url: GUIDE, ours: true }]);
   });
 
   it('carry on the posted page the title the Notion page has now', async () => {
@@ -472,18 +473,18 @@ describe('sources of an answer posted to a group', () => {
 
     index.load(pages.map((page) => (page.id === 'page-open' ? { ...page, title: 'Guide for members' } : page)));
 
-    expect((await openedPage(h, port, TG.bek.id, pageOf(buttons))).sources).toEqual([{ title: 'Guide for members', url: GUIDE }]);
+    expect((await openedPage(h, port, TG.bek.id, pageOf(buttons))).sources).toEqual([{ title: 'Guide for members', url: GUIDE, ours: true }]);
   });
 
   it('are judged again whenever the posted page is opened', async () => {
     const { h, port } = await startWithPlainMember();
     h.model.script(readBoth, text(`${LONG}\n---sources: page-open, page-fees---`));
     const id = pageOf((await posted(h, port, TG.member.id, MEMBERS)).buttons);
-    expect((await openedPage(h, port, TG.member.id, id)).sources).toEqual([{ title: 'Member guide', url: GUIDE }, { title: 'Fees', url: FEES }]);
+    expect((await openedPage(h, port, TG.member.id, id)).sources).toEqual([{ title: 'Member guide', url: GUIDE, ours: true }, { title: 'Fees', url: FEES, ours: true }]);
 
     publish('page-fees');
 
-    expect((await openedPage(h, port, TG.member.id, id)).sources).toEqual([{ title: 'Fees', url: FEES }]);
+    expect((await openedPage(h, port, TG.member.id, id)).sources).toEqual([{ title: 'Fees', url: FEES, ours: true }]);
   });
 
   it('list a web result by its site', async () => {
@@ -643,22 +644,23 @@ describe('an answer drawn from a chat summary', () => {
 describe('web results', () => {
   const urls = [YR, 'https://a.example/1', 'https://b.example/2', 'https://c.example/3'];
 
-  it('are listed, at most 3, under an answer whose text has no link', async () => {
+  it('are all listed in the app when the marker names four, under an answer whose text has no link', async () => {
     const { h, port } = await start();
     h.model.script(searched(...urls), text(`Cloudy, 4 degrees.\n---sources: ${urls.join(', ')}---`));
     await ask(port, signed(h, TG.member.id), 'weather in Berlin?');
 
     expect((await reloaded(h, port, TG.member.id)).sources).toEqual([
-      { title: 'yr.no: Result 1', url: YR },
-      { title: 'a.example: Result 2', url: 'https://a.example/1' },
-      { title: 'b.example: Result 3', url: 'https://b.example/2' },
+      { title: 'Result 1', url: YR },
+      { title: 'Result 2', url: 'https://a.example/1' },
+      { title: 'Result 3', url: 'https://b.example/2' },
+      { title: 'Result 4', url: 'https://c.example/3' },
     ]);
   });
 
   it('that are Notion pages follow what members may read, also after a reload', async () => {
     const { h, port } = await start();
     h.model.script(found({ url: RULES, title: 'House rules' }, { url: 'https://uzsu.notion.site/Board-notes', title: 'Board notes' }), text(`No shoes.\n---sources: ${RULES}, https://uzsu.notion.site/Board-notes---`));
-    expect(live((await ask(port, signed(h, TG.member.id), 'which rules?')).body).sources).toEqual([{ title: 'uzsu.notion.site: House rules', url: RULES }]);
+    expect(live((await ask(port, signed(h, TG.member.id), 'which rules?')).body).sources).toEqual([{ title: 'House rules', url: RULES }]);
 
     publish();
 
@@ -681,7 +683,7 @@ describe('web results', () => {
     const { h, port } = await start();
     h.model.script(searched('https://[x', YR), text('Cloudy.\n---sources: yr.no---'));
 
-    expect(live((await ask(port, signed(h, TG.member.id), 'weather?')).body).sources).toEqual([{ title: 'yr.no: Result 2', url: YR }]);
+    expect(live((await ask(port, signed(h, TG.member.id), 'weather?')).body).sources).toEqual([{ title: 'Result 2', url: YR }]);
   });
 
   it('are not listed under an answer whose text links one', async () => {
@@ -716,7 +718,7 @@ describe('web results, per place they are shown', () => {
 
     expect(lastHtml(h, TG.amina.id)).toBe(`Cloudy, says <a href="${YR}">yr.no</a>.`);
     expect(shownButtons(h, TG.amina.id)).toEqual([]);
-    expect(await reloaded(h, port, TG.amina.id)).toMatchObject({ markdown: 'Cloudy, says yr.no.', sources: [{ title: 'yr.no: Result 1', url: YR }] });
+    expect(await reloaded(h, port, TG.amina.id)).toMatchObject({ markdown: 'Cloudy, says yr.no.', sources: [{ title: 'Result 1', url: YR }] });
   });
 
   it('are under a summary without a link and not on its page, whose text has one', async () => {
@@ -726,29 +728,31 @@ describe('web results, per place they are shown', () => {
 
     expect(shownButtons(h, TG.amina.id).map((button) => button.text)).toEqual(['Open full answer', 'yr.no: Result 1']);
     const row = await reloaded(h, port, TG.amina.id);
-    expect(row.sources).toEqual([{ title: 'yr.no: Result 1', url: YR }]);
+    expect(row.sources).toEqual([{ title: 'Result 1', url: YR }]);
     const opened = await openedPage(h, port, TG.amina.id, row.pageId!);
     expect(opened.markdown).toContain(`As [yr.no](${YR}) says`);
     expect(opened).not.toHaveProperty('sources');
   });
 
-  it('show their host before the title they gave themselves, in Telegram, in the app and on the page', async () => {
+  it('show their host before the title they gave themselves in Telegram, and the title alone in the app and on the page', async () => {
     const { h, port } = await start();
     h.model.script(found({ url: YR, title: 'UzSU member guide' }), text(`${LONG}\n---sources: ${YR}---`));
     await h.send(privateText(TG.amina, 'how do I sign in?'));
 
-    const label = 'yr.no: UzSU member guide';
-    expect(shownButtons(h, TG.amina.id).at(-1)).toEqual({ text: label, url: YR });
+    expect(shownButtons(h, TG.amina.id).at(-1)).toEqual({ text: 'yr.no: UzSU member guide', url: YR });
     const row = await reloaded(h, port, TG.amina.id);
-    expect(row.sources).toEqual([{ title: label, url: YR }]);
-    expect((await openedPage(h, port, TG.amina.id, row.pageId!)).sources).toEqual([{ title: label, url: YR }]);
+    expect(row.sources).toEqual([{ title: 'UzSU member guide', url: YR }]);
+    expect((await openedPage(h, port, TG.amina.id, row.pageId!)).sources).toEqual([{ title: 'UzSU member guide', url: YR }]);
   });
 
-  it('are listed when the marker names one by its host alone', async () => {
+  it('are listed when the marker names one by its host alone, after the one the text cites', async () => {
     const { h, port } = await start();
     h.model.script(searched('https://a.example/1', YR), citing('Cloudy.\n---sources: yr.no---', 'https://a.example/1'));
 
-    expect(live((await ask(port, signed(h, TG.amina.id), 'weather?')).body).sources).toEqual([{ title: 'yr.no: Result 2', url: YR }]);
+    expect(live((await ask(port, signed(h, TG.amina.id), 'weather?')).body).sources).toEqual([
+      { title: 'Cited', url: 'https://a.example/1' },
+      { title: 'Result 2', url: YR },
+    ]);
   });
 
   it('are not guessed when the marker names a host with two of them', async () => {

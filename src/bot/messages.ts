@@ -11,10 +11,12 @@ import { FILE_QUESTION, MAX_TURN_BYTES, type AttachedFile } from '../model/files
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { sendHtmlPart } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
+import { placedMarks } from '../format/citations';
 import { chosenSources, type MemberPage } from '../format/sources';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import { indentLaterLines, type ChatMemory } from '../memory/chatMemory';
+import { FORWARD_MARKER } from '../memory/constants';
 import type { DetailsService } from '../details/service';
 import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
@@ -957,7 +959,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
       ...(register ? { register } : {}),
     };
     if (turn.followed !== undefined) return sendSummaryAnswer(turn, turn.followed, reply.text, links);
-    const sources = chosenSources(reply.sources, links);
+    const sources = placedMarks(chosenSources(reply.sources, links), reply.text, links, tier);
     const { pages } = options;
     // A long answer becomes a page, except a code answer, which is screened and never stored.
     const kept = await keepAnswer(keepDeps(turn), {
@@ -1295,7 +1297,7 @@ async function readVoices(
       const kept =
         item.from === undefined
           ? `${caption === undefined ? '' : `${caption}\n`}${VOICE_MARKER} ${heard.transcript}`
-          : `[forwarded from ${item.from}] ${VOICE_MARKER} ${heard.transcript}${caption === undefined ? '' : `\n${caption}`}`;
+          : `${FORWARD_MARKER}${item.from}] ${VOICE_MARKER} ${heard.transcript}${caption === undefined ? '' : `\n${caption}`}`;
       turn.stored.push(
         messageRecorded(item.ctx)
           .then(() => options.memory.recordEdit(turn.placement.chatId, null, item.message.message_id, kept))

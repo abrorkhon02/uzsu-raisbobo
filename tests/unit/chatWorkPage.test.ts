@@ -209,8 +209,45 @@ describe('the card of an answer being made', () => {
     await pass(1500);
 
     expect(msgs.textContent).toContain('or the deputy');
-    expect(drawn).toBeGreaterThan(before);
+    // The list keeps its rows, so nothing is taken apart.
+    expect(drawn - before).toBe(0);
     // Compared as booleans: a failed comparison of two nodes of the fake DOM cannot be printed.
     expect([head(page) === button, page.doc.activeElement === button]).toEqual([true, true]);
+  });
+
+  it('stays the same card as it folds over the answer, also when the list is drawn again', async () => {
+    const server = world();
+    const page = await open(server);
+    server.work.main = workOf('Reading the notes', 'Read the calendar', 'Look up the team', 'Read the tasks');
+    await ask(page, 'What is left?');
+    await pass(1500);
+    const made = card(page);
+
+    delete server.work.main;
+    server.mark = 'm2';
+    const step = (id: string, text: string) => ({ id, text, state: 'done' });
+    await server.sends.main!.finish(ok({ question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: { id: 21, at: '2026-03-10T10:00:02.000Z', markdown: 'Two tasks.' }, steps: [step('1', 'Read the calendar'), step('2', 'Look up the team'), step('3', 'Read the tasks')] }));
+    server.rows.main = [row(1, 'user', 'Who approves leave?'), row(2, 'rais', 'Your line manager, or the deputy.'), row(20, 'user', 'What is left?'), row(21, 'rais', 'Two tasks.')];
+    server.mark = 'm3';
+    await pass(5000);
+
+    const msgs = page.byId('msgs');
+    expect(msgs.textContent).toContain('or the deputy');
+    expect(msgs.querySelectorAll('.turn').map((node) => [node === made, node.querySelector('.sum')?.textContent, node.nextElementSibling?.getAttribute('data-id')])).toEqual([[true, '3 steps', '21']]);
+  });
+
+  it('puts the cards of an answer shown in part under its button', async () => {
+    const server = world();
+    server.rows.main = [row(1, 'user', 'Plan the week'), Object.assign(row(2, 'rais', 'Create a task'), { card: true }), Object.assign(row(3, 'rais', 'The short of it.'), { pageId: 'p'.repeat(22), thread: 'button' })];
+    const base = server.serve['/api/chat/history'];
+    server.serve['/api/chat/history'] = (body) => {
+      const read = base(body);
+      return { ...read, body: { ...(read.body as object), cards: [{ id: 'c1', messageId: 2, kind: 'create_issue', title: 'Create a task', lines: ['Book the hall'], state: 'waiting', doAll: true }] } };
+    };
+
+    const page = await open(server);
+
+    const order = page.byId('msgs').querySelectorAll('.ai, .open, .kard').map((node) => node.className.split(' ')[0]);
+    expect(order).toEqual(['ai', 'open', 'kard']);
   });
 });

@@ -1,7 +1,7 @@
 // The requests that wait for the person's own yes: what the page keeps of the cards a check or a read brings, what it
 // pressed itself, and the card that shows them, one at a time or, from four on, as one list. The first part is pure;
 // `cardsView` builds and patches the nodes, every word of them set as text.
-import { kit } from './work.js?v=1872d09f4919';
+import { kit, rehome } from './work.js?v=49357e5eb2b0';
 
 /** From this many requests of one turn on, they can also be done together from a list. */
 const LIST_FROM = 4;
@@ -734,7 +734,7 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
   };
 
   return {
-    /** Puts each deck into the place the list `msgs` holds for it. `focused` had the focus before the list was drawn again. */
+    /** Fills the row the list `msgs` holds for each deck. `focused` had the focus before the list was drawn again. */
     paint(msgs, decks, focused = null) {
       msgsNode = msgs;
       const keys = new Set(decks.map((deck) => deck.key));
@@ -748,10 +748,7 @@ export function cardsView({ doc, reduced, say, grown, toggled, act }) {
         const spot = msgs.querySelector(`[data-deck="${deck.key}"]`);
         const known = records.has(deck.key);
         const record = recordFor(deck.key);
-        if (spot !== null && spot !== record.node) {
-          msgs.insertBefore(record.node, spot);
-          spot.remove();
-        }
+        if (spot !== null) rehome(record, spot, observer);
         record.node.setAttribute('data-deck', deck.key);
         record.deck = deck;
         news(record, deck);

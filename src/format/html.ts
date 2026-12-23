@@ -157,6 +157,9 @@ export function isOpeningFence(line: string): boolean {
   return trimmed !== null && FENCE_OPEN.test(trimmed);
 }
 
+/** Whether a Markdown text holds a fenced code block. */
+export const hasCodeBlock = (markdown: string): boolean => markdown.split(/\r\n?|\n/).some(isOpeningFence);
+
 export function isClosingFence(line: string): boolean {
   return fenceLine(line) === FENCE_CLOSE;
 }

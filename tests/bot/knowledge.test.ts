@@ -50,6 +50,7 @@ describe('search_knowledge', () => {
       content: {
         results: [
           {
+            cite: 's1',
             id: 'page-hall',
             workspace: 'DE',
             title: 'Hall booking',
@@ -89,6 +90,7 @@ describe('get_knowledge_page', () => {
     await h.send(privateText(TG.amina, 'the hall page please'));
 
     expect(result(1).content).toEqual({
+      cite: 's1',
       workspace: 'DE',
       title: 'Hall booking',
       url: 'https://www.notion.so/page-hall',
@@ -124,7 +126,7 @@ describe('the tool list', () => {
 
     const request = h.model.requests[0]!;
     const offered = ((request.tools ?? []) as Anthropic.Tool[]).map((entry) => entry.name);
-    expect(offered).toEqual([...TOOLS.map((entry) => entry.name), 'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'save_to_knowledge', 'find_people', 'mention_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
+    expect([...offered].sort()).toEqual([...TOOLS.map((entry) => entry.name), 'load_tools', 'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'save_to_knowledge', 'find_people', 'mention_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file'].sort());
     expect(((request.system ?? []) as { text?: string }[]).map((block) => block.text ?? '').join('\n\n')).toContain(NOTION_PROMPT);
   });
 

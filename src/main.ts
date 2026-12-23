@@ -37,14 +37,18 @@ import { announcePatchNotes } from './patchNotesAnnounce';
 import { loadRuntimeConfig } from './runtimeConfig';
 import { purgeAnswerPages } from './pages/answerPages';
 import { scheduleEvery } from './scheduler';
+import { reminderOptions } from './reminders/app';
 import { loadDepartments } from './reminders/departments';
+import { findRecipient } from './reminders/directory';
+import { LinearUsers } from './reminders/dueReads';
+import { snoozedForToday, unreachedNames } from './reminders/morningBrief';
 import { PrismaStore } from './store/prismaStore';
 import { sendHtmlText, type LinkButton } from './htmlSend';
 import { randomPick } from './text';
 
 /** How often the daily reminder run checks whether it is due. */
 const REMINDER_TICK_MS = 60 * 1000;
-/** How often the boards, new-task notices, honk sweep and ping cleanup run. */
+/** How often the boards, new-task notices and honk sweep run. */
 const REMINDER_POLL_MS = 5 * 60 * 1000;
 /** How often unanswered cards are expired and old actions deleted. */
 const SWEEP_MS = 60 * 1000;
@@ -59,7 +63,7 @@ async function main(): Promise<void> {
   const logger = createLogger(env.LOG_LEVEL);
   // A missing routes file turns application alerts off; a malformed one stops the start
   // (checked in loadRuntimeConfig, where every team lead must be an exec with the register).
-  // A missing departments file turns the reminders, notices and boards off; a malformed one, or one for another group, stops the start.
+  // A missing departments file turns the boards and the posts in the group off; a malformed one, or one for another group, stops the start.
   const departments = loadDepartments(env.GROUP_CHAT_ID);
   // The calendar needs all three settings; a missing one turns it off, a malformed one stops the start.
   const calendarConfig = loadCalendarConfig(env);
@@ -68,12 +72,14 @@ async function main(): Promise<void> {
   // logged by class and code.
   const prisma = new PrismaClient({ log: [], errorFormat: 'minimal' });
   const store = new PrismaStore(prisma);
-  const linear = new WorkspaceLinearClient(
-    env.linearWorkspaces.map((workspace) => ({
-      label: workspace.label,
-      client: new HttpLinearClient({ apiKey: workspace.apiKey, logger }),
-    })),
-  );
+  const workspaces = env.linearWorkspaces.map((workspace) => ({
+    label: workspace.label,
+    client: new HttpLinearClient({ apiKey: workspace.apiKey, logger }),
+  }));
+  const linear = new WorkspaceLinearClient(workspaces);
+  const workspaceClients = workspaces.map((workspace) => new WorkspaceLinearClient([workspace]));
+  const linearUsers = new LinearUsers(workspaceClients, systemClock);
+  const reminders = reminderOptions(env, register.owner, departments, workspaceClients);
   const github = env.GITHUB_TOKEN !== undefined && env.GITHUB_REPOS !== undefined
     ? new HttpGitHubClient({ token: env.GITHUB_TOKEN })
     : null;
@@ -100,11 +106,13 @@ async function main(): Promise<void> {
   };
   const brief = createBriefBuilder({
     linear,
-    people,
+    reader: async (telegramId) => findRecipient({ store, people, users: await linearUsers.read() }, telegramId),
     github,
     repos: env.GITHUB_REPOS ?? [],
     health: createHealthChecker({ urls: env.HEALTH_URLS, files: env.HEALTH_FILES }),
     pick: randomPick,
+    snoozed: (reader, now) => snoozedForToday({ store, linear }, reader, now),
+    ...(register.owner === undefined ? {} : { unreached: { owner: register.owner, names: (now: Date) => unreachedNames(store, people, now) } }),
     ...(mailboxes !== null ? { mail: { access: mailAccessRef, clientFor: mailClientFor } } : {}),
   });
   const ownerChat = alertRecipient(process.env, register.owner);
@@ -133,9 +141,7 @@ async function main(): Promise<void> {
     register,
     ...(env.ELEVENLABS_API_KEY === undefined ? {} : { transcribe: elevenLabsTranscriber(env.ELEVENLABS_API_KEY, { keyterms: buildKeyterms(people.all.map((person) => person.name)), logger }) }),
     ...(mailboxes !== null ? { mailboxes, mailClientFor } : {}),
-    ...(departments !== null
-      ? { reminders: { departments, doneStateName: env.DONE_STATE_NAME, reminderHour: env.REMINDER_HOUR } }
-      : {}),
+    ...(reminders === null ? {} : { reminders }),
     ...(calendarConfig.on ? { calendar: { settings: calendarConfig.settings } } : {}),
     ...(env.RAIS_PAGES_ORIGIN === undefined
       ? {}
@@ -275,7 +281,7 @@ async function main(): Promise<void> {
   await app.bot.init();
   // The command menus run in the background: a hung Telegram request must not hold back polling or the timers.
   app.reminders?.syncProfile().catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
-  syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders !== null, ...(ideasOwner === null ? {} : { ideasOwner }), ...(calendarConfig.on ? { calendarAdmin: calendarConfig.settings.adminTelegramId } : {}) }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
+  syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders?.mode === 'all', ...(ideasOwner === null ? {} : { ideasOwner }), ...(calendarConfig.on ? { calendarAdmin: calendarConfig.settings.adminTelegramId } : {}) }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
   // Patch notes go out in the background too; a failed send is logged, retried at the next start, and never holds back polling.
   if (ownerChat === null && (process.env.ALERT_TELEGRAM_ID?.trim() ?? '') !== '') {
     logger.warn({ event: 'alert_recipient_invalid' }, 'ALERT_TELEGRAM_ID is not a positive Telegram user id: patch notes are not sent');
@@ -320,7 +326,7 @@ async function main(): Promise<void> {
       ? (): void => {}
       : scheduleEvery(logger, 'application_alerts', APPLICATION_ALERT_INTERVAL_MS, applicationTick, { runNow: true });
   // The daily reminder run ticks every minute (its first tick is the catch-up after a restart); the day's
-  // job-run row guards it. Boards, new-task notices, the honk sweep and the ping cleanup run every five minutes.
+  // job-run row guards it. Boards, new-task notices and the honk sweep run every five minutes.
   const stopReminders =
     app.reminders === null
       ? (): void => {}
@@ -350,7 +356,7 @@ async function main(): Promise<void> {
   } else {
     logger.info({ event: 'access_register_off' }, 'access register off: people.json and Superheroes only');
   }
-  if (app.reminders === null) logger.info({ event: 'reminders_off' }, 'reminders off: no config/departments.json');
+  if (app.reminders === null) logger.info({ event: 'reminders_off' }, 'reminders off: REMINDERS_MODE');
   // The web server serves the home page (built in memory from site/), the privacy notice and the Google sign-in; it runs only with the calendar on.
   const pagesOn = env.RAIS_PAGES_ORIGIN !== undefined;
   const served = (calendarConfig.on && app.calendar !== null) || (pagesOn && env.RAIS_HTTP_PORT !== 0);

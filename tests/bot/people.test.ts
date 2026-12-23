@@ -266,6 +266,22 @@ describe('update_person card', () => {
     expect((await register_(h)).map((r) => [r.name, r.country, r.team])).toEqual([['Malika Yusupova', 'UK', 'InfoCom']]);
   });
 
+  it('leaves the reminder state of a person of people.json under that file\'s email when a card changes theirs', async () => {
+    const h = await createHarness();
+    await seedRegisterFromPeople(h.rawStore, PEOPLE, NOW);
+    await h.rawStore.insertRegisterPerson({ name: 'Malika', telegramId: 88001, email: 'malika@example.com', source: 'card', now: NOW });
+    await h.rawStore.ensurePerson('bek@uzsu.example');
+    await h.rawStore.ensurePerson('malika@example.com');
+
+    for (const [person, email] of [['Bek', 'bek.new@example.com'], ['Malika', 'malika.new@example.com']]) {
+      await ask(h, 'update_person', { person, email });
+      await h.press(TG.amina, h.tg.cardsIn(TG.amina.id).at(-1)!, '✅ Do it');
+    }
+
+    expect((await register_(h)).map((r) => r.email).sort()).toEqual(['amina@uzsu.example', 'bek.new@example.com', 'dilnoza@uzsu.example', 'malika.new@example.com']);
+    expect((await h.rawStore.listPeople()).map((p) => p.email).sort()).toEqual(['bek@uzsu.example', 'malika.new@example.com']);
+  });
+
   it('changes nothing when the card is cancelled', async () => {
     const h = await createHarness();
     await ask(h, 'update_person', { name: 'Malika', team: 'InfoCom' });

@@ -52,7 +52,7 @@ export const showsRun = (run, now) => run !== null && run.blank < GONE_AFTER && 
  */
 export function planOf(run, state, finals) {
   const steps = stepsOf(finals).map((step) => (step.state === 'waiting' || step.state === 'running' ? { ...step, state: 'failed' } : step));
-  if (steps.length === 0 || state.phase !== 'ready' || state.failed?.localId === run.question) return null;
+  if (steps.length === 0 || state.phase !== 'ready' || (state.failed ?? []).some((item) => item.localId === run.question)) return null;
   const at = state.rows.findIndex((row) => row.id === run.question || row.localId === run.question);
   const answer = at < 0 ? undefined : state.rows.slice(at + 1).find((row) => row.role === 'rais');
   return answer === undefined ? null : { key: run.key, before: answer.id, steps };
@@ -94,6 +94,16 @@ const ICONS = {
   date: [['rect', { x: '4', y: '5', width: '16', height: '15', rx: '3' }], ['path', { d: 'M4 10h16M9 3v4M15 3v4' }]],
   note: [['path', { d: 'M7 3h7l4 4v14H7z' }], ['path', { d: 'M14 3v4h4M10 12h5M10 16h5' }]],
 };
+
+/** Moves what `record` shows into `row`, the node the list keeps for it. A row that holds it already is not touched. */
+export function rehome(record, row, observer) {
+  if (record.node === row) return;
+  observer?.unobserve(record.node);
+  row.replaceChildren(...record.node.childNodes);
+  record.node.remove();
+  record.node = row;
+  observer?.observe(row);
+}
 
 /** The nodes and movements that the run's card and the action cards share. */
 export function kit(doc, reduced) {
@@ -322,8 +332,7 @@ export function workView({ doc, reduced, say, grown, toggled }) {
 
   return {
     /**
-     * Puts the run and the folded plans into the list `msgs`: the run where the list holds its place, else at the end,
-     * each plan above its answer. `focused` is what had the focus before the list was drawn again.
+     * Fills the rows the list `msgs` holds for the run and the folded plans; a run without one stands at the end. `focused` is what had the focus before the list was drawn again.
      */
     paint(msgs, { run, plans }, now, focused = null) {
       const kept = new Set([...plans.map((plan) => plan.key), ...(run === null ? [] : [run.key])]);
@@ -334,23 +343,18 @@ export function workView({ doc, reduced, say, grown, toggled }) {
         records.delete(key);
       }
       for (const plan of plans) {
-        const answer = msgs.querySelector(`.ai[data-id="${plan.before}"]`);
-        if (answer === null) continue;
+        const row = msgs.querySelector(`[data-run="${plan.key}"]`);
+        if (row === null) continue;
         const record = recordFor(plan.key);
         // In place before it folds, so that its height can be measured.
-        if (answer.previousElementSibling !== record.node) msgs.insertBefore(record.node, answer);
+        rehome(record, row, observer);
         fold(record, plan);
       }
       const spot = msgs.querySelector('.think');
       if (showsRun(run, now)) {
         const record = recordFor(run.key);
-        if (spot !== record.node) {
-          if (spot === null) msgs.appendChild(record.node);
-          else {
-            msgs.insertBefore(record.node, spot);
-            spot.remove();
-          }
-        }
+        if (spot === null) msgs.appendChild(record.node);
+        else rehome(record, spot, observer);
         running(record, run);
       } else spot?.remove();
       if (focused !== null && msgs.contains(focused) && doc.activeElement !== focused) focused.focus({ preventScroll: true });

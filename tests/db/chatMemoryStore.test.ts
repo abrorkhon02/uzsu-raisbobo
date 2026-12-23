@@ -450,6 +450,25 @@ describe('reply columns', () => {
     ]);
   });
 
+  it('keeps a quote that names no message, and returns nothing of the reply to a reader below its rank', async () => {
+    const asker = 5_123_456_789;
+    const conversationId = '11111111-1111-4111-8111-111111111111';
+    await store.createConversation({ id: conversationId, userId: asker, kind: 'chat', title: 'Ladder', originPageId: null, originMessageId: null, parentConversationId: null, createdAt: at(0) });
+    await store.recordChatMessage(msg(1, 'exec question', { chatId: asker, conversationId, reply: { quote: 'words of the answer' }, quoteRank: 'exec' }));
+    const replies = async (includeExecRows: boolean) =>
+      (await store.chatContext({ chatId: asker, conversationId, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 50, includeExecRows })).map(({ text, reply }) => ({ text, reply }));
+
+    expect(await prisma.$queryRaw`SELECT "quoted_message_id", "quote_text", "quote_rank" FROM "chat_messages"`).toEqual([{ quoted_message_id: null, quote_text: 'words of the answer', quote_rank: 'exec' }]);
+    expect(await replies(true)).toEqual([{ text: 'exec question', reply: { quote: 'words of the answer' } }]);
+    expect(await replies(false)).toEqual([{ text: 'exec question', reply: undefined }]);
+  });
+
+  it('stores no quote that names no message outside a conversation, where nothing would ever clear it', async () => {
+    expect(await store.recordChatMessage(msg(1, 'plain question', { reply: { quote: 'words of the answer' }, quoteRank: 'exec' }))).toBe(true);
+
+    expect(await prisma.$queryRaw`SELECT "text", "quote_text", "quote_rank" FROM "chat_messages"`).toEqual([{ text: 'plain question', quote_text: null, quote_rank: null }]);
+  });
+
   it('returns a stored quote only to a reader who may see answers of its rank, and keeps the reply id for everyone', async () => {
     for (const id of [71, 72, 73, 74]) await store.recordChatMessage(msg(id, 'a quoted answer', { date: at(-20_000) }));
     await store.recordChatMessage(msg(1, 'exec reply', { reply: { messageId: 71, quote: 'exec quote' }, quoteRank: 'exec' }));
@@ -501,6 +520,10 @@ describe('chatContext', () => {
     expect(await cards()).toEqual(['pending']);
     await store.claimPending(id, at(3));
     expect(await cards()).toEqual(['running']);
+    const ended = async () => (await context()).filter((row) => row.card).map((row) => row.cardEndedAt);
+    expect(await ended()).toEqual([undefined]);
+    await store.finishPending(id, 'done', at(4));
+    expect(await ended()).toEqual([at(4)]);
     await prisma.pendingAction.deleteMany();
     expect(await cards()).toEqual([undefined]);
   });

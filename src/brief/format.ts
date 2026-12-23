@@ -3,6 +3,7 @@ import { briefText, line } from '../copy';
 import type { HealthLine } from '../health/checks';
 import { expandableQuote } from '../format/html';
 import { safeUrl } from '../reminders/html';
+import { DAYS_BEFORE } from '../reminders/dates';
 import { escapeHtml, type Pick } from '../text';
 import type { BriefCountry, BriefData, BriefGitHubSection, BriefIssueLine, BriefLink, BriefLinearSection, BriefMailSection, BriefMessage } from './types';
 
@@ -13,6 +14,8 @@ const dateParts = new Intl.DateTimeFormat('en-GB', {
   month: 'short',
 });
 
+const DUE_SOON = `Due in ${DAYS_BEFORE} days`;
+const SNOOZED = 'Back from yesterday';
 const UNMATCHED = 'could not match you in Linear';
 
 const bold = (html: string): string => `<b>${html}</b>`;
@@ -35,13 +38,17 @@ export function formatBrief(data: BriefData, now: Date, pick: Pick): BriefMessag
   const health = healthBlock(data.health);
   const rows = [linear.lines, mail?.lines ?? null, github?.lines ?? null, health.lines].flatMap((block) => block ?? []);
   const quietNames = [...linear.quiet, ...(mail?.quiet ? [briefText.headings.mail] : []), ...(github?.quiet ? [briefText.headings.github] : []), ...(health.quiet ? [briefText.headings.health] : [])];
-  const sections = [head, rows.join('\n'), quietNames.length === 0 ? '' : `${quietNames.join(', ')}: ${briefText.quiet}`].filter((part) => part !== '');
+  const sections = [head, rows.join('\n'), quietNames.length === 0 ? '' : `${quietNames.join(', ')}: ${briefText.quiet}`, unreachedLine(data.unreached ?? [])].filter((part) => part !== '');
   return {
     summary: sections.join('\n\n'),
     details: teamDetails(data),
     linearUrl: data.linear?.url ?? null,
     ...(data.linear !== null && data.linear.countries.length > 1 ? { linearLinks: countryLinks(data.linear) } : {}),
   };
+}
+
+function unreachedLine(names: readonly string[]): string {
+  return names.length === 0 ? '' : `Could not reach: ${names.map(escapeHtml).join(', ')}`;
 }
 
 function countryLinks(section: BriefLinearSection): BriefLink[] {
@@ -76,11 +83,16 @@ function itemText(item: BriefIssueLine): string {
   return `${link(item)} ${escapeHtml(item.title)}${ageLabel(item)}`;
 }
 
+type LinearCounts = globalThis.Pick<BriefLinearSection, 'overdueCount' | 'dueTodayCount' | 'dueSoonCount' | 'snoozedCount' | 'stuckCount'>;
+
 /** "⚠️ 3 overdue · 4 stuck"; the warning only when something is overdue. Null when every count is zero. */
-function linearCounts(overdue: number, dueToday: number, stuck: number): string | null {
+function linearCounts(counts: LinearCounts): string | null {
+  const { overdueCount: overdue, dueTodayCount: dueToday, dueSoonCount: dueSoon, snoozedCount: snoozed, stuckCount: stuck } = counts;
   const parts = [
     overdue > 0 ? `${overdue} overdue` : null,
     dueToday > 0 ? `${dueToday} due today` : null,
+    dueSoon > 0 ? `${dueSoon} due in ${DAYS_BEFORE} days` : null,
+    snoozed > 0 ? `${snoozed} back from yesterday` : null,
     stuck > 0 ? `${stuck} stuck` : null,
   ].filter((part): part is string => part !== null);
   if (parts.length === 0) return null;
@@ -92,12 +104,12 @@ function linearBlock(section: BriefLinearSection | null): { lines: Block; quiet:
   if (section === null) return { lines: [unreadable(name)], quiet: [] };
   if (section.workspaces.some((workspace) => !workspace.matched)) return unmatchedLinearBlock(section);
   if (section.countries.length < 2) {
-    const counts = linearCounts(section.overdueCount, section.dueTodayCount, section.stuckCount);
+    const counts = linearCounts(section);
     return counts === null ? { lines: null, quiet: [name] } : { lines: [serviceLine(name, counts)], quiet: [] };
   }
   const entries = section.countries.map((summary) => ({
     label: countryLabel(summary.country),
-    counts: linearCounts(summary.overdueCount, summary.dueTodayCount, summary.stuckCount),
+    counts: linearCounts(summary),
   }));
   const lines = entries.flatMap((entry) => (entry.counts === null ? [] : [serviceLine(entry.label, entry.counts)]));
   const quietEntries = entries.filter((entry) => entry.counts === null);
@@ -114,7 +126,7 @@ function unmatchedLinearBlock(section: BriefLinearSection): { lines: Block; quie
   const name = briefText.headings.linear;
   const text = (counts: string | null): string => [counts, UNMATCHED].filter((part) => part !== null).join(' · ');
   if (section.workspaces.some((workspace) => workspace.country === null)) {
-    const counts = linearCounts(section.overdueCount, section.dueTodayCount, section.stuckCount);
+    const counts = linearCounts(section);
     return { lines: [serviceLine(name, text(counts))], quiet: [] };
   }
   const lines: string[] = [];
@@ -123,7 +135,7 @@ function unmatchedLinearBlock(section: BriefLinearSection): { lines: Block; quie
     const workspaces = section.workspaces.filter((workspace) => workspace.country === country);
     if (workspaces.length === 0) continue;
     const summary = section.countries.find((entry) => entry.country === country);
-    const counts = summary ? linearCounts(summary.overdueCount, summary.dueTodayCount, summary.stuckCount) : null;
+    const counts = summary ? linearCounts(summary) : null;
     if (workspaces.some((workspace) => !workspace.matched)) lines.push(serviceLine(countryLabel(country), text(counts)));
     else if (counts !== null) lines.push(serviceLine(countryLabel(country), counts));
     else quiet.push(countryLabel(country));
@@ -183,6 +195,10 @@ interface TeamDetails {
   overdueMore: number;
   dueToday: BriefIssueLine[];
   dueTodayMore: number;
+  dueSoon: BriefIssueLine[];
+  dueSoonMore: number;
+  snoozed: BriefIssueLine[];
+  snoozedMore: number;
   stuck: BriefIssueLine[];
   stuckMore: number;
 }
@@ -195,7 +211,7 @@ function compareId(a: BriefIssueLine, b: BriefIssueLine): number {
   return a.identifier < b.identifier ? -1 : a.identifier > b.identifier ? 1 : 0;
 }
 
-/** One team as a folded block: heading with the country, then overdue, due today and stuck lines. */
+/** One team as a folded block: heading with the country, then overdue, due today, due in three days, put off and stuck lines. */
 function teamBlock(team: TeamDetails): string {
   const heading = team.country === null ? escapeHtml(team.name) : `${escapeHtml(team.name)} · ${escapeHtml(briefText.countries[team.country])}`;
   const rows: string[] = [bold(heading)];
@@ -208,24 +224,26 @@ function teamBlock(team: TeamDetails): string {
   const stuck = [...team.stuck].sort((a, b) => (b.daysStuck ?? 0) - (a.daysStuck ?? 0) || compareId(a, b));
   section(briefText.headings.overdue, overdue, team.overdueMore);
   section(briefText.headings.dueToday, dueToday, team.dueTodayMore);
+  section(DUE_SOON, [...team.dueSoon].sort(compareId), team.dueSoonMore);
+  section(SNOOZED, [...team.snoozed].sort(compareId), team.snoozedMore);
   section(briefText.headings.stuck, stuck, team.stuckMore);
   return expandableQuote(rows.join('\n'));
 }
 
 /**
  * The folded detail blocks: one per Linear team (most urgent first: overdue
- * count, due today, stuck, then name). Empty when there are no team blocks.
+ * count, due today, due in three days, stuck, then name). Empty when there are no team blocks.
  */
 function teamDetails(data: BriefData): string[] {
   const blocks: string[] = [];
   const section = data.linear;
   if (section !== null) {
     const teams = new Map<string, TeamDetails>();
-    const add = (groups: readonly { teamId: string; team: string; country: BriefCountry | null; lines: BriefIssueLine[]; more: number }[], key: 'overdue' | 'dueToday' | 'stuck'): void => {
+    const add = (groups: readonly { teamId: string; team: string; country: BriefCountry | null; lines: BriefIssueLine[]; more: number }[], key: 'overdue' | 'dueToday' | 'dueSoon' | 'snoozed' | 'stuck'): void => {
       for (const group of groups) {
         let team = teams.get(group.teamId);
         if (!team) {
-          team = { id: group.teamId, name: group.team, country: group.country, overdue: [], overdueMore: 0, dueToday: [], dueTodayMore: 0, stuck: [], stuckMore: 0 };
+          team = { id: group.teamId, name: group.team, country: group.country, overdue: [], overdueMore: 0, dueToday: [], dueTodayMore: 0, dueSoon: [], dueSoonMore: 0, snoozed: [], snoozedMore: 0, stuck: [], stuckMore: 0 };
           teams.set(group.teamId, team);
         }
         team[key].push(...group.lines);
@@ -234,11 +252,14 @@ function teamDetails(data: BriefData): string[] {
     };
     add(section.overdue, 'overdue');
     add(section.dueToday, 'dueToday');
+    add(section.dueSoon, 'dueSoon');
+    add(section.snoozed, 'snoozed');
     add(section.stuck, 'stuck');
     const ordered = [...teams.values()].sort(
       (a, b) =>
         teamTotal(b.overdue, b.overdueMore) - teamTotal(a.overdue, a.overdueMore) ||
         teamTotal(b.dueToday, b.dueTodayMore) - teamTotal(a.dueToday, a.dueTodayMore) ||
+        teamTotal(b.dueSoon, b.dueSoonMore) - teamTotal(a.dueSoon, a.dueSoonMore) ||
         teamTotal(b.stuck, b.stuckMore) - teamTotal(a.stuck, a.stuckMore) ||
         (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) ||
         (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),

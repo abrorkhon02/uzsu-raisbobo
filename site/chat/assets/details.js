@@ -3,8 +3,8 @@
 // Typed values go into the bodies of the calls only: never into a URL, storage or the console.
 
 import { applyTheme, caller, centered, el, icon } from './common.js?v=4c3843422647';
-import { DRAFT_KEY, sessionStore } from './handoff.js?v=3732c1d73aec';
-import { mount } from './markdown.js?v=0b5d3016ae1f';
+import { DRAFT_KEY, sessionStore } from './handoff.js?v=3566f8853dde';
+import { mount } from './markdown.js?v=e53c3ecfbda0';
 
 const FIELDS = ['name', 'email', 'position'];
 const LABELS = { name: 'Full name', email: 'Email', position: 'Position' };
