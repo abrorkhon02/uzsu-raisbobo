@@ -12,7 +12,7 @@ import { escapeHtml, singleLine, truncate } from '../text';
 import { type ActionPayload, type CardNote, type CardState, type ExecutionResult, type FoundNote, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, isLeftOut, stepPayload, stepsToRun } from '../tools/actions';
 import type { LookupLog } from '../access';
 import type { BatchPage, BatchResult, ShownResult } from './batchPages';
-import { cardEnd, finishKeeping, type CardEnd, type CardResult } from './cardEnd';
+import { builtResults, cardEnd, finishKeeping, type CardEnd, type CardResult } from './cardEnd';
 import { failedIds, foundNote, LinearRejection, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 
 /** An existing issue's title only identifies it on a card, so it may be shortened. */
@@ -248,7 +248,7 @@ export interface UpdateIssuesDeps extends WriteGateDeps, CancelDeps {
   /** The result pages of a card of several pages, rendered before its row is finished; null for a card of one page. */
   resultPages: (row: PendingAction, payload: BatchPayload, state: 'done' | 'failed' | 'interrupted', results: readonly IssuesItemResult[]) => BatchResult | null;
   /** What the Mini App tells of each step once the card has ended. */
-  told: (payload: BatchPayload, results: readonly IssuesItemResult[]) => CardResult[];
+  told: (payload: BatchPayload, results: readonly IssuesItemResult[]) => CardResult[] | null;
   /** Shows the card's outcome: the first of its result pages when it has several (`shown`), otherwise the usual result card. */
   editCard: (
     row: PendingAction,
@@ -347,8 +347,9 @@ async function finishRow(
   results: readonly IssuesItemResult[],
   end: CardEnd,
 ): Promise<{ kept: boolean; shown: ShownResult | null }> {
-  const result = deps.resultPages(row, payload, outcome, results);
-  const kept = await finishKeeping(deps, row.id, outcome, { ...result, end, steps: payload.steps.length, results: deps.told(payload, results) });
+  const result = builtResults(deps.logger, () => deps.resultPages(row, payload, outcome, results));
+  const told = builtResults(deps.logger, () => deps.told(payload, results));
+  const kept = await finishKeeping(deps, row.id, outcome, { ...result, end, steps: payload.steps.length, ...(told === null ? {} : { results: told }) });
   return { kept, shown: result === null ? null : { result, kept } };
 }
 

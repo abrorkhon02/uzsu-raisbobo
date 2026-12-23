@@ -236,6 +236,27 @@ describe('PrismaStore pending actions', () => {
     expect(await store.getPending(open.id)).not.toBeNull();
   });
 
+  it('lists each open card with the chats its own row is bound to', async () => {
+    const [CREW, HARBOUR, BOARD] = [-1001000000801, -1001000000802, -1001000000803];
+    const cards = [
+      { messageId: 11, from: { sourceChatIds: [CREW, HARBOUR] }, origins: { rank: 'member', sourceChatIds: [CREW, HARBOUR] } },
+      { messageId: 13, from: { originChatId: BOARD }, origins: { rank: 'member', originChatId: BOARD } },
+      { messageId: 15, from: {}, origins: { rank: 'member' } },
+    ];
+    const row = { chatId: BIG_USER, conversationId: null, threadId: null, chatTitle: null, date: T0 };
+    for (const { messageId, from } of cards) {
+      await store.recordChatMessage({ ...row, messageId: messageId - 1, senderName: 'Amina', senderId: BIG_USER, text: 'Move it' });
+      await store.recordChatMessage({ ...row, messageId, senderName: 'RaisBobo', senderId: null, text: 'Card', answer: { replyTo: messageId - 1, askerId: BIG_USER, tier: 'member', rank: 'member', card: true, ...from } });
+      const waiting = action({ chatId: BIG_USER });
+      await store.createPending(waiting);
+      await store.setCardMessage(waiting.id, messageId);
+    }
+
+    const listed = await store.openCards(BIG_USER, null, new Date(T0.getTime() - MINUTE), { includeExecRows: false, includeOfficerRows: false });
+
+    expect(listed.map(({ cardMessageId, origins }) => ({ messageId: cardMessageId, origins }))).toEqual(cards.map(({ messageId, origins }) => ({ messageId, origins })));
+  });
+
   it('deletes an action whose card could not be posted', async () => {
     const a = action();
     await store.createPending(a);

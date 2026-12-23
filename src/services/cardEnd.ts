@@ -89,6 +89,16 @@ export function keptResults({ state, payload }: Pick<PendingAction, 'state' | 'p
   return kept.success && kept.data.results !== undefined ? { ...kept.data, results: kept.data.results } : null;
 }
 
+/** What a run tells of its results. An error in building it is logged by class and costs the results, never the end of the card. */
+export function builtResults<T>(logger: Logger, build: () => T | null): T | null {
+  try {
+    return build();
+  } catch (error) {
+    logError(logger, error, 'card_results_failed');
+    return null;
+  }
+}
+
 /**
  * Ends a running row as `outcome`, with `kept` in place of its payload in the same write. True when the row holds it.
  * When that write fails the row is ended without it, and the payload of a done or failed one is still to be cleared.

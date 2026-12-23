@@ -559,11 +559,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * conversation, for the main chat from Telegram or the web, is under way, with the work it shows and the cards that wait
    * or run, or ended a short time ago. The turn is read first, so one that ends in between already has its rows in the mark. The cards are part of the
    * mark: a card is a row of the main chat, whichever conversation asked for it. `cardsUnknown` stands in for the cards when
-   * Telegram could not be asked who may see them.
+   * Telegram could not be asked who may see them. `decide` gives the decision a card drawn from other chats is judged on.
    */
-  const chatState = async (userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>, lookup: CardLookup): Promise<{ answering?: true; work?: ShownWork; cards?: NonNullable<OpenCards['cards']>; cardsUnknown?: true; mark: string }> => {
+  const chatState = async (userId: number, conversationId: ConversationId, tier: Exclude<Tier['kind'], 'none'>, lookup: CardLookup, decide: () => Decision): Promise<{ answering?: true; work?: ShownWork; cards?: NonNullable<OpenCards['cards']>; cardsUnknown?: true; mark: string }> => {
     const turn = { ...(answer.lock.busy(privateTurnKey(userId, conversationId)) ? { answering: true as const } : {}), ...workShown(userId, conversationId) };
-    const { cards, mark: shown } = await answer.openCards(userId, conversationId, tier, lookup);
+    const { cards, mark: shown } = await answer.openCards(userId, conversationId, tier, lookup, originsJudge(decide, userId));
     const mark = await answer.memory.dmMark(userId, conversationId, tier);
     return {
       ...turn,
@@ -629,7 +629,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const target = await conversations.open(userId, body.conversation, decision);
     if ('kind' in target) return target;
     // The state is read before the rows: a change in between leaves it old, and the next check reads again.
-    const state = before === undefined ? await chatState(userId, target.id, tier.kind, 'fresh') : {};
+    const state = before === undefined ? await chatState(userId, target.id, tier.kind, 'fresh', () => decision) : {};
     if ('cardsUnknown' in state) return { kind: 'busy' };
     const { rows, more } = from === undefined ? { rows: await answer.memory.dmHistory(userId, target.id, tier.kind, before), more: false } : await answer.memory.dmHistoryFrom(userId, target.id, tier.kind, from);
     // A member or officer who has used today's cap opens the chat locked, as a send over it would leave it; an exec has no cap.
@@ -707,7 +707,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const target = clientId === undefined ? await conversations.find(userId, body.conversation) : { id: runningIn(userId, clientId) };
     if (target === null) return { kind: 'refused' };
     if (target.id === undefined) return { kind: 'ok', body: {} };
-    return { kind: 'ok', body: await chatState(userId, target.id, tier.kind, 'check') };
+    return { kind: 'ok', body: await chatState(userId, target.id, tier.kind, 'check', () => newDecision(answer, { retry: false })) };
   };
 
   const targets = async (userId: number): Promise<ChatOutcome> => {

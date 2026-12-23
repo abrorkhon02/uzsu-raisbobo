@@ -72,6 +72,11 @@ export interface PendingAction {
   resolvedAt: Date | null;
 }
 
+/** A card of the person's private chat with what its row there is bound to, as the row of an answer is: its content is told by `judgeOrigins`. */
+export interface ListedCard extends PendingAction {
+  origins: { rank: AnswerRank | null; sourceChatIds?: readonly number[]; originChatId?: number };
+}
+
 export type NewPendingAction = Omit<PendingAction, 'cardMessageId' | 'state' | 'claimedAt' | 'resolvedAt'>;
 
 export interface ActionLogEntry {
@@ -949,9 +954,9 @@ export interface Store extends ReminderStore {
    * The cards in the person's private chat that run or wait, or that ended or ran out of time after `endedSince`, and
    * were asked for in this conversation, oldest first. The question a card answers tells the conversation: one asked in Telegram is of the main chat, and a card
    * whose web question is not stored, yet or any more, is left out. Cards of a higher rank than the reader's are left out
-   * as `chatContext` leaves out their rows.
+   * as `chatContext` leaves out their rows. Each comes with the chats its row is bound to, not yet judged for the reader.
    */
-  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<PendingAction[]>;
+  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<ListedCard[]>;
   /**
    * pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. A `payload`
    * takes the place of the stored one in the same write, so only the press that won decides what runs.

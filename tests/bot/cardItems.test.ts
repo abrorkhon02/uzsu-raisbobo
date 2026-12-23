@@ -3,13 +3,15 @@ import type { PendingKind } from '../../src/store/types';
 import type { Started } from '../helpers/chatWeb';
 import { text, tool, type Call } from '../helpers/fakeModel';
 import { MINUTE } from '../helpers/harness';
-import { AMINA, answered, ask, call, exchange, MAIN_ROW, outcome, start } from '../helpers/webConversations';
+import { AMINA, answered, ask, call, exchange, MAIN_ROW, MEMBERS, outcome, start } from '../helpers/webConversations';
 
 // What the Mini App is told of a waiting card as data: one item per action.
 
 interface Listed {
   id: string;
   messageId: number;
+  title: string;
+  lines: string[];
   items: unknown[];
 }
 
@@ -24,8 +26,8 @@ async function proposed(s: Started, wanted: Call): Promise<Listed> {
   return cards[0]!;
 }
 
-/** The items of a waiting card with this payload, as it is stored. */
-async function itemsOf(payload: { kind: PendingKind } & Record<string, unknown>): Promise<unknown[]> {
+/** A waiting card with this payload, as it is stored. */
+async function listed(payload: { kind: PendingKind } & Record<string, unknown>): Promise<Listed> {
   const s = await start();
   await exchange(s.h, null, MAIN_ROW, 'card', AMINA, { card: true });
   const id = '99999999-9999-4999-8999-000000000001';
@@ -33,12 +35,15 @@ async function itemsOf(payload: { kind: PendingKind } & Record<string, unknown>)
   await s.h.rawStore.setCardMessage(id, MAIN_ROW + 1);
   const cards = await cardsOf(s);
   expect(cards).toHaveLength(1);
-  return cards[0]!.items;
+  return cards[0]!;
 }
+
+const itemsOf = async (payload: Parameters<typeof listed>[0]): Promise<unknown[]> => (await listed(payload)).items;
 
 const ASKER = { askerName: 'Amina' };
 const ISSUE = { issueId: 'issue-OPS-12', identifier: 'OPS-12', title: 'Book the hall' };
 const TARGET = { workspace: 'DE', targetId: 'page-de', targetTitle: 'Spring event', targetUrl: 'https://www.notion.so/page-de' };
+const INVITE = { kind: 'linear_invite' as const, ...ASKER, email: 'newcomer@example.test', userId: null, personLabel: 'newcomer@example.test', workspace: 'DE', teamId: 'team-ops', teamName: 'Operations', projectId: null, projectName: null, role: 'member' };
 const MEETING = { title: 'Planning', startAt: '2026-11-09T09:00:00.000Z', durationMin: 60 };
 
 describe('the items of a waiting card', () => {
@@ -96,10 +101,20 @@ describe('the items of a waiting card', () => {
         facts: [{ label: 'Task', value: 'OPS-12' }, { label: 'Title', value: 'Book the big hall', before: 'Book the hall' }, { label: 'Add labels', value: 'Venue' }, { label: 'Remove labels', value: 'Idea' }, { label: 'Priority', value: 'High', before: 'Medium' }],
       },
     ],
+    [
+      'a change of a task with an address in its title, without the address',
+      { kind: 'update_issue', ...ASKER, ...ISSUE, title: 'Ask bek@example.test', newTitle: 'Ask Bek' },
+      { what: 'Change a task in Linear', title: 'Ask [redacted email]', facts: [{ label: 'Task', value: 'OPS-12' }, { label: 'Title', value: 'Ask Bek', before: 'Ask [redacted email]' }] },
+    ],
+    [
+      'a comment on a task with an address in its title, without the address',
+      { kind: 'add_comment', ...ASKER, ...ISSUE, title: 'Ask bek@example.test', body: 'Done.' },
+      { what: 'Comment in Linear', title: 'Ask [redacted email]', text: 'Done.', facts: [{ label: 'Task', value: 'OPS-12' }] },
+    ],
     ['a new task with nothing but its title', { kind: 'create_issue', ...ASKER, teamId: 'team-ops', teamName: 'Operations', title: 'Buy kites', description: null, assigneeId: null, assigneeName: null, dueDate: null }, { what: 'New task in Linear', title: 'Buy kites', facts: [{ label: 'Team', value: 'Operations' }] }],
     [
       'an invite, without the address',
-      { kind: 'linear_invite', ...ASKER, email: 'newcomer@example.test', userId: null, personLabel: 'newcomer@example.test', workspace: 'DE', teamId: 'team-ops', teamName: 'Operations', projectId: null, projectName: null, role: 'member' },
+      INVITE,
       { what: 'Invite to Linear', title: 'n***[@]example[.]test', facts: [{ label: 'Workspace', value: 'DE' }, { label: 'Team', value: 'Operations' }, { label: 'Role', value: 'member' }] },
     ],
     [
@@ -148,6 +163,61 @@ describe('the items of a waiting card', () => {
 
     expect(seen[0]!.items).toMatchObject([{ leftOut: true }, { what: 'Change a task in Linear' }]);
     expect(seen[0]!.items[1]).not.toHaveProperty('leftOut');
+  });
+});
+
+describe('the lines of a waiting card', () => {
+  it('mask the address of an invite', async () => {
+    const { title, lines } = await listed(INVITE);
+
+    expect([title, ...lines]).toEqual(['Invite to Linear', 'n***[@]example[.]test', 'Workspace: DE', 'Team: Operations', 'Role: member']);
+  });
+
+  it('leave out an address in the title of a task, which the card in Telegram keeps', async () => {
+    const s = await start();
+    s.h.linear.issues.find(({ identifier }) => identifier === 'OPS-12')!.title = 'Ask bek@example.test for the keys';
+
+    const { messageId, title, lines } = await proposed(s, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } });
+
+    expect([title, ...lines]).toEqual(['Move due date to 30 Nov (was 20 Nov)', 'Ask [redacted email] for the keys OPS-12']);
+    expect(s.h.tg.message(AMINA, messageId).text).toContain('Ask bek[@]example[.]test for the keys OPS-12');
+  });
+});
+
+describe('an address in what an action is about', () => {
+  const [WITH, WITHOUT] = ['Ask bek@example.test', 'Ask [redacted email]'];
+  const SOURCE = { sourceChatId: MEMBERS, sourceMessageId: 5, sourceRevision: 0, sourceDate: '2026-11-07T09:00:00.000Z' };
+  const step = { action: 'create', title: WITH, description: null, teamId: 'team-ops', teamName: 'Operations', assigneeId: null, assigneeName: null, dueDate: null };
+
+  it.each<[string, { kind: PendingKind } & Record<string, unknown>, string, string]>([
+    ['the title of a new task', { kind: 'create_issue', ...ASKER, teamId: 'team-ops', teamName: 'Operations', title: WITH, description: null, assigneeId: null, assigneeName: null, dueDate: null }, WITHOUT, WITHOUT],
+    ['the title of a changed task', { kind: 'set_due_date', ...ASKER, ...ISSUE, title: WITH, dueDate: '2026-11-30' }, WITHOUT, `${WITHOUT} OPS-12`],
+    ['the title of a new task in a list', { kind: 'linear_batch', ...ASKER, steps: [step] }, WITHOUT, `1. Create in Operations: ${WITHOUT}`],
+    ['the chat of a fact', { kind: 'save_fact', ...ASKER, ...SOURCE, sourceChatTitle: WITH, text: 'Kites fly.' }, `From ${WITHOUT}, 7 Nov 2026, 10:00 Berlin`, `From ${WITHOUT}, 7 Nov 2026, 10:00 Berlin`],
+    ['the chat of a message to forget', { kind: 'forget_message', ...ASKER, chatId: MEMBERS, messageId: 5, chatTitle: WITH, senderName: 'Bek', sentAt: '2026-11-07T09:00:00.000Z' }, `From ${WITHOUT}, 7 Nov 2026, 10:00 Berlin`, `From ${WITHOUT}, 7 Nov 2026, 10:00 Berlin`],
+    ['the name of a register change', { kind: 'update_person', ...ASKER, personId: 'p1', personName: WITH, changes: [{ field: 'team', before: null, after: 'IT' }] }, WITHOUT, WITHOUT],
+    ['the title of a new Notion page', { kind: 'notion_create_page', ...ASKER, ...TARGET, targetKind: 'page', title: WITH, text: '' }, WITHOUT, WITHOUT],
+    ['the Notion page of a text', { kind: 'notion_append', ...ASKER, ...TARGET, targetTitle: WITH, text: 'Bring kites.' }, WITHOUT, WITHOUT],
+    ['the Notion page of a property', { kind: 'notion_update_property', ...ASKER, ...TARGET, targetTitle: WITH, property: 'Status', propertyType: 'status', value: 'Done', before: 'Open', after: 'Done' }, WITHOUT, WITHOUT],
+    ['the question of a poll', { kind: 'create_poll', ...ASKER, question: WITH, options: ['Kites', 'Boats'], anonymous: false, multiple: false }, WITHOUT, WITHOUT],
+    ['the question of a poll to close', { kind: 'close_poll', ...ASKER, pollId: 'poll-1', question: WITH }, WITHOUT, WITHOUT],
+    ['the question of a poll to pin', { kind: 'pin_message', ...ASKER, chatId: AMINA, messageId: 5, pollQuestion: WITH }, `Poll: ${WITHOUT}`, `Poll: ${WITHOUT}`],
+    ['the text of a reminder', { kind: 'chat_reminder', ...ASKER, text: WITH, dueAt: '2026-11-30T09:00:00.000Z', repeat: 'none' }, WITHOUT, WITHOUT],
+    ['the title of an idea', { kind: 'send_idea', title: WITH, summary: 'Kites.', tier: 'exec' }, WITHOUT, WITHOUT],
+    ['the title of a meeting', { kind: 'meeting_create', ...ASKER, ...MEETING, title: WITH, description: null, invitees: [], inviteeLabels: [] }, WITHOUT, WITHOUT],
+  ])('is left out of %s, in the lines as in the item', async (_what, payload, title, line) => {
+    const card = await listed(payload);
+
+    expect((card.items as { title: string }[]).map((item) => item.title)).toEqual([title]);
+    expect(card.lines).toContain(line);
+    expect(JSON.stringify(card)).not.toMatch(/bek(@|\[@\])example/);
+  });
+
+  it('is left out of the old title of a meeting, in the lines as in the item', async () => {
+    const card = await listed({ kind: 'meeting_update', ...ASKER, ...MEETING, title: WITH, newTitle: 'Ask Bek', meetingId: 'meeting-1', revision: 0, addInvitees: [], addLabels: [], removeInvitees: [], removeLabels: [] });
+
+    expect(card.items).toEqual([{ what: 'Change a meeting', title: WITHOUT, facts: [{ label: 'Title', value: 'Ask Bek', before: WITHOUT }] }]);
+    expect(card.lines).toEqual([WITHOUT, `Title: ${WITHOUT} → Ask Bek`]);
   });
 });
 

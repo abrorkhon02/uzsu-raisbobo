@@ -347,15 +347,15 @@ export class Access {
 
   /**
    * This rule for one decision made of several checks: every fresh lookup is asked of Telegram once and its answer
-   * serves all of them. A later decision takes a new one.
+   * serves all of them. A later decision takes a new one. With `retry` false none of them waits out a rate limit.
    */
-  forDecision(): Access {
+  forDecision({ retry }: Pick<LookupOptions, 'retry'> = {}): Access {
     const asked: DecisionLookups = new Map();
     const view = Object.create(this) as Access;
     view.lookUp = (chatId, userId, options) => {
       if (options.fresh !== true) return this.lookUp(chatId, userId, options);
       const key = `${chatId}:${userId}`;
-      const answer = asked.get(key) ?? this.lookUp(chatId, userId, options);
+      const answer = asked.get(key) ?? this.lookUp(chatId, userId, retry === false ? { ...options, retry } : options);
       asked.set(key, answer);
       return answer;
     };

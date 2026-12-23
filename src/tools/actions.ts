@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
+import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
 import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { cardDateTime } from '../clock';
@@ -898,9 +898,12 @@ export function asksWhichYes(payload: ActionPayload): boolean {
   return payload.kind === 'save_fact';
 }
 
-/** A waiting card as lines of text, whole and without the addresses behind its links: its header first, a quote with its `> ` prefix. */
+/**
+ * A waiting card as lines of text for the Mini App, whole and without the addresses behind its links: its header first, a
+ * quote with its `> ` prefix. What each action is about holds no e-mail address, as in `cardItems`; the card in Telegram keeps it.
+ */
 export function cardLines(payload: ActionPayload, today: string): string[] {
-  const { header, body } = cardSections(payload, 'pending', undefined, today);
+  const { header, body } = cardSections(withoutAddresses(payload), 'pending', undefined, today);
   return htmlToPlain(`${header}\n${body}`.replace(/<\/?a\b[^>]*>/g, ''))
     .split('\n')
     .filter((line) => line.trim() !== '');
@@ -960,10 +963,43 @@ const textOf = (text: string | null | undefined): { text?: string } => (text == 
 /** The person of an invite card; the label of someone without a register name is the address itself. */
 const maskedLabel = ({ personLabel }: Extract<ActionPayload, { kind: 'linear_invite' }>): string => shown(personLabel, MAX_TITLE_ON_CARD).replace(/[^\s()<>]+@[^\s()<>]+/g, maskEmail);
 
-/** One card's action as data. A list of Linear changes has one item per step, in the order of the step numbers. */
+/** The payload as the Mini App may show it: no e-mail address in what an action is about, whichever field of its kind names that. */
+function withoutAddresses(payload: BatchPayload): BatchPayload;
+function withoutAddresses(payload: Exclude<ActionPayload, BatchPayload>): Exclude<ActionPayload, BatchPayload>;
+function withoutAddresses(payload: ActionPayload): ActionPayload;
+function withoutAddresses(payload: ActionPayload): ActionPayload {
+  const ruled = (title: string): string => redactEmails(singleLine(title));
+  switch (payload.kind) {
+    case 'linear_batch':
+      return { ...payload, steps: payload.steps.map((step) => ({ ...step, title: ruled(step.title) })) };
+    case 'linear_invite':
+      return { ...payload, personLabel: maskedLabel(payload) };
+    case 'save_fact':
+      return { ...payload, sourceChatTitle: payload.sourceChatTitle && ruled(payload.sourceChatTitle) };
+    case 'forget_message':
+      return { ...payload, chatTitle: payload.chatTitle && ruled(payload.chatTitle) };
+    case 'update_person':
+      return { ...payload, personName: ruled(payload.personName) };
+    case 'notion_append':
+    case 'notion_update_property':
+      return { ...payload, targetTitle: ruled(payload.targetTitle) };
+    case 'create_poll':
+    case 'close_poll':
+      return { ...payload, question: ruled(payload.question) };
+    case 'pin_message':
+    case 'unpin_message':
+      return { ...payload, pollQuestion: payload.pollQuestion && ruled(payload.pollQuestion) };
+    case 'chat_reminder':
+      return { ...payload, text: ruled(payload.text) };
+    default:
+      return { ...payload, title: ruled(payload.title) };
+  }
+}
+
+/** One card's action as data, with no e-mail address in a title. A list of Linear changes has one item per step, in the order of the step numbers. */
 export function cardItems(payload: ActionPayload, today: string): CardItem[] {
-  if (payload.kind !== 'linear_batch') return [cardItem(payload, today)];
-  return payload.steps.map((step, index) => ({ ...cardItem(stepPayload(payload.askerName, step), today), ...(isLeftOut(payload, index) ? { leftOut: true as const } : {}) }));
+  if (payload.kind !== 'linear_batch') return [cardItem(withoutAddresses(payload), today)];
+  return withoutAddresses(payload).steps.map((step, index) => ({ ...cardItem(stepPayload(payload.askerName, step), today), ...(isLeftOut(payload, index) ? { leftOut: true as const } : {}) }));
 }
 
 function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string): CardItem {
@@ -995,7 +1031,7 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string):
     case 'linear_invite':
       return {
         what: payload.userId === null ? 'Invite to Linear' : 'Add in Linear',
-        title: maskedLabel(payload),
+        title: singleLine(payload.personLabel),
         facts: [
           ...fact('Workspace', payload.workspace === null ? null : shown(payload.workspace, 32)),
           ...fact('Team', payload.teamName === null ? null : shown(payload.teamName)),
@@ -1387,7 +1423,7 @@ export function cardResults(payload: ActionPayload, run: CardRun, today: string)
         if (result === undefined || result.state === 'left_out') return [];
         const done = result.state === 'done';
         const identifier = step.action === 'create' ? result.identifier : step.identifier;
-        return [toldResult(redacted(items[index]!), result.state === 'unknown' ? 'unconfirmed' : result.state, identifier, done ? stepUrl(step, result) : null, done ? null : stepSentence(result))];
+        return [toldResult(items[index]!, result.state === 'unknown' ? 'unconfirmed' : result.state, identifier, done ? stepUrl(step, result) : null, done ? null : stepSentence(result))];
       })
       .slice(0, MAX_BATCH_CARD_STEPS);
   }
@@ -1396,11 +1432,8 @@ export function cardResults(payload: ActionPayload, run: CardRun, today: string)
   // A change that was made in part is not done, and its sentence says what is missing.
   const state = end === 'done' || end === 'unconfirmed' ? end : 'failed';
   const identifier = payload.kind === 'create_issue' ? created?.identifier : 'identifier' in payload ? payload.identifier : undefined;
-  return [toldResult(payload.kind === 'linear_invite' ? items[0]! : redacted(items[0]!), state, identifier, cardResultLink(payload, outcome, created)?.url ?? null, state === 'done' ? null : actionSentence(payload, outcome, note, targets))];
+  return [toldResult(items[0]!, state, identifier, cardResultLink(payload, outcome, created)?.url ?? null, state === 'done' ? null : actionSentence(payload, state, outcome, note, targets))];
 }
-
-/** An item whose title holds no address; that of an invite is masked already. */
-const redacted = (item: CardItem): CardItem => ({ ...item, title: redactEmails(item.title) });
 
 function toldResult({ what, title }: CardItem, state: CardResult['state'], identifier: string | undefined, url: string | null, sentence: string | null): CardResult {
   return {
@@ -1414,7 +1447,7 @@ function toldResult({ what, title }: CardItem, state: CardResult['state'], ident
 }
 
 /** Why a single action is not done, in the words of its result in the chat and without what it is about. */
-function actionSentence(payload: ActionPayload, outcome: 'done' | 'failed' | 'unconfirmed', note: CardNote | undefined, targets: readonly InviteTargetResult[] | undefined): string {
+function actionSentence(payload: ActionPayload, state: 'failed' | 'unconfirmed', outcome: 'done' | 'failed' | 'unconfirmed', note: CardNote | undefined, targets: readonly InviteTargetResult[] | undefined): string {
   if (note === 'partial') return notionStatus.partial;
   if (payload.kind === 'linear_invite') {
     const person = escapeHtml(maskedLabel(payload));
@@ -1422,6 +1455,8 @@ function actionSentence(payload: ActionPayload, outcome: 'done' | 'failed' | 'un
     const missed = (targets ?? []).filter((target) => target.outcome === 'failed' || target.outcome === 'unconfirmed');
     if (missed.length > 0 && note !== 'no_admin') return missed.map((target) => inviteTargetLines(person, target)[0]!).join(' ');
   }
+  // The line of a failure may say to ask again, which would repeat a change that was made.
+  if (state === 'unconfirmed' && outcome !== 'unconfirmed') return MAY_BE_DONE;
   return statusLine(payload, outcome, note) ?? cardStatus[outcome];
 }
 

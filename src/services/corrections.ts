@@ -1,4 +1,4 @@
-import type { PendingKind } from '../store/types';
+import type { ListedCard, PendingKind } from '../store/types';
 import { stepPayload, type ActionPayload } from '../tools/actions';
 
 // Which waiting card a new card corrects. Decided here from the two payloads and the asker's own words, never by the
@@ -20,6 +20,8 @@ export interface PostedCard {
   /** The message the card answers: cards of one turn never replace each other. */
   questionId: number;
   postedAt: Date;
+  /** What its row is bound to, as `ListedCard.origins`. */
+  origins: ListedCard['origins'];
 }
 
 /** Two names or titles that differ only in case, spacing or punctuation are the same. */

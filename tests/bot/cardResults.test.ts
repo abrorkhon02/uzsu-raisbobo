@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 import { encryptForUser } from '../../src/calendar/crypto';
 import { LinearError } from '../../src/linear/types';
@@ -149,6 +150,17 @@ describe('the result of a single action', () => {
     const { results } = await pressed(s, id);
 
     expect(results).toEqual([{ ...task('OPS-12', 'Book the hall'), state: 'failed', sentence: NOT_CONFIRMED }]);
+  });
+
+  it('that was possibly made says to check first, never to ask again', async () => {
+    const s = await start();
+    const id = await stored(s, { kind: 'chat_reminder', ...ASKER, text: 'Light the lamps', dueAt: '2026-11-20T10:00:00.000Z', repeat: 'none' });
+    s.h.onStore('createChatReminder', () => Promise.reject(new Prisma.PrismaClientKnownRequestError('gone', { code: 'P1017', clientVersion: 'x' })));
+
+    const { state, results } = await pressed(s, id);
+
+    expect(state).toBe('unconfirmed');
+    expect(results).toEqual([{ what: 'Set a reminder', title: 'Light the lamps', state: 'unconfirmed', sentence: 'Not confirmed, it may be done already. Check before asking again.' }]);
   });
 
   it('has the reason of a register change that came too late', async () => {
@@ -312,6 +324,50 @@ describe('who is told the results', () => {
 
     expect(card).toMatchObject({ id, state: 'done' });
     expect(card!.results?.length).toBe(told);
+  });
+});
+
+describe('results that cannot be built', () => {
+  const created = { kind: 'create_issue' as const, ...ASKER, teamId: 'team-ops', teamName: 'Operations', title: 'Buy kites', description: null, assigneeId: null, assigneeName: null, dueDate: null };
+  const { kind: _kind, askerName: _asker, ...step } = created;
+
+  it.each([
+    ['a single action', created],
+    ['a list of changes', { kind: 'linear_batch' as const, ...ASKER, steps: [{ action: 'create', ...step }, { action: 'create', ...step, title: 'Buy string' }] }],
+    ['a list of several pages', { kind: 'linear_batch' as const, ...ASKER, steps: Array.from({ length: 40 }, (_, i) => ({ action: 'create', ...step, title: `Kite ${i} ${'x'.repeat(80)}` })) }],
+  ])('cost the card its results and not its end: %s', async (_, payload) => {
+    const s = await start();
+    const id = await stored(s, payload);
+    // Linear answers with a key that is no text, which no result can name.
+    const createIssue = s.h.linear.createIssue.bind(s.h.linear);
+    s.h.linear.createIssue = async (...args) => ({ ...(await createIssue(...args)), identifier: 4711 as unknown as string });
+
+    expect(outcome(await call(s, 'confirm', { own: id }))).toEqual([200, { cards: [{ id, state: 'done' }] }]);
+
+    expect(await cardsOf(s)).toEqual([{ id, messageId: MAIN_ROW + 1, kind: payload.kind, state: 'done' }]);
+    expect(s.h.logs.join('')).toContain('"msg":"card_results_failed"');
+  });
+
+  it('cost the card its results and not its end: a register change', async () => {
+    const s = await start();
+    const person = (await s.h.rawStore.insertRegisterPerson({ name: 'Bek', team: 'IT', source: 'card', now: s.h.now.value }))!;
+    const id = await stored(s, { kind: 'update_person', ...ASKER, personId: person.id, personName: 'Bek', changes: [{ field: 'team', before: 'IT', after: 'Media' }] });
+    // From the lookup of the asker after the claim until the change is written, no day can be told from the clock.
+    let undated = false;
+    class Unsteady extends Date {
+      override valueOf(): number {
+        if (undated) throw new RangeError('no day');
+        return super.valueOf();
+      }
+    }
+    s.h.now.value = new Unsteady(s.h.now.value);
+    s.h.onStore('claimPending', () => ((s.h.tg.onCall = () => void (undated = true)), Promise.resolve()));
+    s.h.onStore('applyRegisterChange', () => ((s.h.tg.onCall = null), (undated = false), Promise.resolve()));
+
+    expect(outcome(await call(s, 'confirm', { own: id }))).toEqual([200, { cards: [{ id, state: 'done' }] }]);
+
+    expect(await cardsOf(s)).toEqual([{ id, messageId: MAIN_ROW + 1, kind: 'update_person', state: 'done' }]);
+    expect(s.h.logs.join('')).toContain('"msg":"card_results_failed"');
   });
 });
 

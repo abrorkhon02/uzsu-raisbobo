@@ -73,6 +73,7 @@ import type {
   NewApplicationDelivery,
   NewConversation,
   NewMemberJoin,
+  ListedCard,
   NewPendingAction,
   NewRegisterPerson,
   NewPoll,
@@ -266,9 +267,9 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return row ? toPending(row) : null;
   }
 
-  async openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<PendingAction[]> {
-    const open = await this.prisma.$queryRaw<{ id: string }[]>`
-      SELECT a."id"::text AS "id"
+  async openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<ListedCard[]> {
+    const open = await this.prisma.$queryRaw<{ id: string; answer_rank: AnswerRank | null; origin_chat_id: bigint | null; source_chat_ids: bigint[] }[]>`
+      SELECT a."id"::text AS "id", card."answer_rank", card."origin_chat_id", card."source_chat_ids"
       FROM "pending_actions" a
       JOIN "chat_messages" card ON card."chat_id" = a."chat_id" AND card."message_id" = a."card_message_id"
       LEFT JOIN "chat_messages" question ON question."chat_id" = card."chat_id" AND question."message_id" = card."reply_to"
@@ -277,8 +278,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         AND (question."message_id" IS NOT NULL OR card."reply_to" > 0)
         AND question."conversation_id" IS NOT DISTINCT FROM ${conversationId}::uuid ${rankCondition(reader, Prisma.sql`card.`)}`;
     if (open.length === 0) return [];
-    const rows = await this.prisma.pendingAction.findMany({ where: { id: { in: open.map(({ id }) => id) } }, orderBy: [{ createdAt: 'asc' }, { cardMessageId: 'asc' }] });
-    return rows.map(toPending);
+    const bound = new Map(open.map((card) => [card.id, card]));
+    const rows = await this.prisma.pendingAction.findMany({ where: { id: { in: [...bound.keys()] } }, orderBy: [{ createdAt: 'asc' }, { cardMessageId: 'asc' }] });
+    return rows.map((row) => {
+      const { answer_rank: rank, origin_chat_id: origin, source_chat_ids: sources } = bound.get(row.id)!;
+      return { ...toPending(row), origins: { rank, ...(origin === null ? {} : { originChatId: Number(origin) }), ...(sources.length === 0 ? {} : { sourceChatIds: sources.map(Number) }) } };
+    });
   }
 
   async claimPending(id: string, now: Date, payload?: unknown): Promise<boolean> {
