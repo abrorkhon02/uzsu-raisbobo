@@ -16,7 +16,7 @@ const circle = (place: GroupPlace | null, ...members: number[]): Circle => ({ pl
 // Amina helps in the German confidential group and is in no leadership group. The UK readers are a list of people.
 const circles: Circles = {
   global: [OWNER],
-  aboutGlobal: [SHIRIN, OTABEK],
+  aboutGlobal: { DE: [BEK, DILNOZA], UK: [SHIRIN, OTABEK], Global: [SHIRIN, OTABEK] },
   globalOnlyAbout: [OTABEK],
   starChamber: circle(STAR, OWNER, SHIRIN, OTABEK),
   countries: {
@@ -32,9 +32,10 @@ const byGlobal = { route: 'global', readers: [OWNER], groups: [], people: [OWNER
 
 describe('the readers of a case', () => {
   it.each<[string, Partial<CaseFacts>, Partial<Circles>, object]>([
-    ['about UzSU Global: the people named for it', { subjects: [about(OWNER, 'Global')] }, {}, { route: 'about_global', readers: [SHIRIN, OTABEK], groups: [], people: [SHIRIN, OTABEK] }],
-    ['about UzSU Global and one of those people: the others', { subjects: [about(OWNER), about(OTABEK)] }, {}, { route: 'about_global', readers: [SHIRIN], groups: [], people: [SHIRIN] }],
-    ['about UzSU Global with nobody named for it: none', { subjects: [about(OWNER)] }, { aboutGlobal: [] }, { state: 'no_reader' }],
+    ['a German case about UzSU Global: the people named for Germany', { subjects: [about(OWNER, 'Global')] }, {}, { route: 'about_global', readers: [BEK, DILNOZA], groups: [], people: [BEK, DILNOZA] }],
+    ['the same case from the UK: the people named for the UK', { country: 'UK', subjects: [about(OWNER, 'Global')] }, {}, { route: 'about_global', readers: [SHIRIN, OTABEK], groups: [], people: [SHIRIN, OTABEK] }],
+    ['about UzSU Global and one of those people: the others', { country: 'UK', subjects: [about(OWNER), about(OTABEK)] }, {}, { route: 'about_global', readers: [SHIRIN], groups: [], people: [SHIRIN] }],
+    ['about UzSU Global with nobody named for it: none', { subjects: [about(OWNER)] }, { aboutGlobal: { ...circles.aboutGlobal, DE: [] } }, { state: 'no_reader' }],
     ['about UzSU Global and a person who was not resolved: none', { subjects: [about(OWNER), about(null)] }, {}, { state: 'no_reader' }],
     ['"UzSU Global only" chosen', { kind: 'IDEA', globalOnly: true }, {}, byGlobal],
     ['about a person of globalOnlyAbout', { subjects: [about(OTABEK, 'Global')] }, {}, byGlobal],
@@ -59,7 +60,7 @@ describe('the readers of a case', () => {
     ['sent to UzSU Global, now by the rules for the Star Chamber', 'global', { subjects: [about(OTABEK)] }, { globalOnlyAbout: [] }, byGlobal],
     ['sent to the confidential readers about nobody, who are no longer set', 'confidential', { kind: 'COMPLIANCE' }, { countries: { DE: { ...DE, confidential: null }, UK } }, byGlobal],
     ['sent to UzSU Global about a person who now is UzSU Global', 'global', { subjects: [about(UMAR)] }, { global: [UMAR] }, { state: 'no_reader' }],
-    ['sent to the Star Chamber about such a person: those of aboutGlobal who are in it', 'star', { subjects: [about(BEK)] }, { global: [BEK], starChamber: circle(STAR, OWNER, SHIRIN) }, { route: 'about_global', readers: [SHIRIN], groups: [], people: [SHIRIN] }],
+    ['sent to the Star Chamber about such a person: those of aboutGlobal who are in it', 'star', { country: 'UK', subjects: [about(BEK)] }, { global: [BEK], starChamber: circle(STAR, OWNER, SHIRIN) }, { route: 'about_global', readers: [SHIRIN], groups: [], people: [SHIRIN] }],
   ])('stay within the route it was sent on: %s', (_title, stored, over, change, expected) => {
     expect(routingNow(stored, facts(over), { ...circles, ...change })).toMatchObject(expected);
   });

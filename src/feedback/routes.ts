@@ -49,7 +49,8 @@ export interface Circle {
 
 export interface Circles {
   global: readonly number[];
-  aboutGlobal: readonly number[];
+  /** By the country of the case. */
+  aboutGlobal: Record<CaseCountry, readonly number[]>;
   globalOnlyAbout: readonly number[];
   starChamber: Circle;
   countries: Record<TeamCountry, { team: Circle; confidential: Circle | null }>;
@@ -87,7 +88,9 @@ export function routingNow(stored: Route, facts: CaseFacts, circles: Circles): R
   const now = routeFor(facts, circles);
   if (now === 'about_global') {
     const before = readersOn(stored, facts, circles);
-    return before.state === 'no_reader' ? before : readersOn(now, facts, { ...circles, aboutGlobal: circles.aboutGlobal.filter((person) => before.readers.includes(person)) });
+    if (before.state === 'no_reader') return before;
+    const still = circles.aboutGlobal[facts.country].filter((person) => before.readers.includes(person));
+    return readersOn(now, facts, { ...circles, aboutGlobal: { ...circles.aboutGlobal, [facts.country]: still } });
   }
   if (stored !== 'global' && now === 'unread') return privately('global', circles.global, subjects, true);
   // The Star Chamber reads a confidential case only when it is about somebody.
@@ -113,7 +116,7 @@ function routeFor({ kind, country, subjects, globalOnly }: CaseFacts, circles: C
 function readersOn(route: Route, facts: CaseFacts, circles: Circles): Routing {
   const { country, subjects } = facts;
   // An unresolved person may be one of the people of aboutGlobal.
-  if (route === 'about_global') return subjects.some(isUnresolved) ? { state: 'no_reader' } : privately(route, circles.aboutGlobal, subjects);
+  if (route === 'about_global') return subjects.some(isUnresolved) ? { state: 'no_reader' } : privately(route, circles.aboutGlobal[country], subjects);
   if (route === 'global') return privately(route, circles.global, subjects);
   const used = circlesOf(route, subjects.length > 0 ? commonCountry(subjects) : country, subjects.length > 0, circles);
   if (used.some((circle) => circle.members === null)) return privately('global', circles.global, subjects, true);

@@ -29,17 +29,19 @@ const feedbackSchema = z
   .strictObject({
     /** UzSU Global. */
     global: people.min(1, 'must list at least one Telegram id'),
-    /** Who reads feedback about UzSU Global itself; with nobody such a case cannot be sent. */
-    aboutGlobal: people.default([]),
+    /** Who reads feedback about UzSU Global itself, by the country of the case; with nobody such a case cannot be sent. */
+    aboutGlobal: z.strictObject({ DE: people.default([]), UK: people.default([]), Global: people.default([]) }).default({ DE: [], UK: [], Global: [] }),
     /** People feedback about whom goes to UzSU Global only. */
     globalOnlyAbout: people.default([]),
     starChamber: z.strictObject({ chatId, topicId: topicId.optional() }),
     countries: z.strictObject({ DE: country, UK: country }),
   })
   .superRefine(({ global, aboutGlobal, starChamber, countries }, ctx) => {
-    aboutGlobal.forEach((person, index) => {
-      if (global.includes(person)) ctx.addIssue({ code: 'custom', path: ['aboutGlobal', index], message: 'must not be a person listed in global' });
-    });
+    for (const key of ['DE', 'UK', 'Global'] as const) {
+      aboutGlobal[key].forEach((person, index) => {
+        if (global.includes(person)) ctx.addIssue({ code: 'custom', path: ['aboutGlobal', key, index], message: 'must not be a person listed in global' });
+      });
+    }
     // One chat has one audience: a confidential topic inside a leadership group would be open to all of it.
     const seen = new Set([starChamber.chatId]);
     for (const key of ['DE', 'UK'] as const) {

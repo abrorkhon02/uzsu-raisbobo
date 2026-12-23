@@ -821,7 +821,7 @@ Feedback goes through Rais (D-111). So far the tables, the routing rules, the se
 
 | Case | Readers | Route |
 |---|---|---|
-| About UzSU Global itself (`global`) | The people of `aboutGlobal`; with nobody there, or with a person without a known Telegram id beside UzSU Global, the case cannot be sent | `about_global` |
+| About UzSU Global itself (`global`) | The people `aboutGlobal` names for the country of the case (DE, UK or Global), by private message; with nobody there, or with a person without a known Telegram id beside UzSU Global, the case cannot be sent | `about_global` |
 | "UzSU Global only" chosen, about a person of `globalOnlyAbout`, or about a person without a known Telegram id | UzSU Global | `global` |
 | About a member of the Star Chamber or of a leadership group (`team` of a country) | Star Chamber | `star` |
 | About anybody else | The confidential readers of that person's country and the Star Chamber; for several countries, an unknown one or one without confidential readers, the Star Chamber alone | `confidential`, `star` |
@@ -833,7 +833,7 @@ Then, always:
 - With no reader left, or when the members of a group cannot be read, only UzSU Global reads the case. Usual readers who were missed that way get their cards once the group can be read again, unless the case was already sent under that rule.
 - The sender is shown the readers and the case goes to nobody else. If somebody not shown would read it at the sending, nothing is stored and the sender is shown the new readers (`readers_changed`). Fewer readers than shown are fine.
 - The readers are worked out anew for every card, update and action, from members at most 60 seconds old. The table applies to a case when it is sent, and its route is kept for life. Later changes of the settings or of the groups can narrow the audience, never bring in a reader whom the route would not give. The current members of its groups read it, and UzSU Global stays the fallback of every route but `about_global`.
-- Two changes would widen a stored case by the table and do not. When a person concerned becomes UzSU Global, only those of `aboutGlobal` stay who are readers under the stored route. When the confidential readers of a country are taken out of the settings, a case about nobody in particular goes to UzSU Global only, not to the Star Chamber.
+- Two changes would widen a stored case by the table and do not. When a person concerned becomes UzSU Global, only those of `aboutGlobal` for its country stay who are readers under the stored route. When the confidential readers of a country are taken out of the settings, a case about nobody in particular goes to UzSU Global only, not to the Star Chamber.
 - A stored case can lose its last reader that way. The store then answers `no_reader` when asked what the case is owed, which is not the same as nothing owed: whatever is owed waits, and stage 2 logs it and tells the operator.
 - A person who may not read a case gets the same answer as for one that does not exist.
 

@@ -1,6 +1,6 @@
 {
   "global": [100000001],
-  "aboutGlobal": [100000002, 100000003],
+  "aboutGlobal": { "DE": [100000006, 100000007], "UK": [100000002, 100000003], "Global": [100000002, 100000003] },
   "globalOnlyAbout": [100000002],
   "starChamber": { "chatId": -1001234567801, "topicId": 5 },
   "countries": {

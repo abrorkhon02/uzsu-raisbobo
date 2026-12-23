@@ -26,7 +26,7 @@ const circleOf = (kind: 'TEAM' | 'CONFIDENTIAL' | 'STAR', chatId: number, of: nu
 const circles = (): Promise<Circles> =>
   Promise.resolve({
     global,
-    aboutGlobal: [],
+    aboutGlobal: { DE: [], UK: [], Global: [] },
     globalOnlyAbout: [],
     starChamber: circleOf('STAR', STAR, members.star),
     countries: {
