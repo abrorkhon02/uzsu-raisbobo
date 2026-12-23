@@ -37,6 +37,11 @@ export function isAssignedTo(issue: Pick<LinearIssue, 'assigneeEmail'>, email: s
   return issue.assigneeEmail !== null && issue.assigneeEmail.toLowerCase() === email.toLowerCase();
 }
 
+/** Whether a later read of an issue still has the assignee of the earlier one. */
+export function hasSameAssignee(later: Pick<LinearIssue, 'assigneeEmail'>, earlier: Pick<LinearIssue, 'assigneeEmail'>): boolean {
+  return earlier.assigneeEmail !== null && isAssignedTo(later, earlier.assigneeEmail);
+}
+
 /**
  * The issues assigned to a person whose state is not completed or canceled:
  * the union over every Linear workspace, matched by the person's email. A

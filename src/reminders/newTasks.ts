@@ -9,7 +9,7 @@ import { isQuietHour } from './dates';
 import { workspaceOf, type DepartmentsConfig } from './departments';
 import { reminderDirectory, type Recipient } from './directory';
 import type { LinearUsers } from './dueReads';
-import { isOpen, listAssigned, snapshotOf } from './issues';
+import { hasSameAssignee, isOpen, listAssigned, snapshotOf } from './issues';
 import { reminderKeyboard } from './keyboards';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
 import type { TaskPosts } from './posts';
@@ -17,7 +17,6 @@ import { sendPrivately } from './privateSend';
 import type { ExecGate, Member } from './members';
 import { liftDoneMutes } from './reminders';
 import { loadRoster } from './roster';
-import type { IssueSnapshot } from './types';
 
 export interface NewTaskServiceOptions {
   store: Store;
@@ -91,14 +90,14 @@ export class NewTaskService {
     for (const member of roster.members) {
       summary.people += 1;
       try {
-        await endExpiredPause({ store, api: this.options.api, departments, logger }, member.person, member.entry, now);
+        const recipient = recipients?.get(member.entry.telegramId);
+        await endExpiredPause({ store, api: this.options.api, departments, logger }, member.person, member.entry, now, recipient?.assigneeEmail);
         if (recipients === null) {
           summary.failures += 1;
           continue;
         }
         // Someone Linear does not know has no tasks to record yet. Seeding them now would announce
         // every task they already have as new on the day their account appears, so wait for it.
-        const recipient = recipients.get(member.entry.telegramId);
         if (recipient === undefined) {
           summary.unresolved += 1;
           continue;
@@ -193,7 +192,7 @@ export class NewTaskService {
     }
     // Possibly delivered: never announced a second time.
     if (result.outcome === 'uncertain') return;
-    await this.postInGroup(member, issue, snapshot, summary);
+    await this.postInGroup(member, issue, summary);
   }
 
   /** The buttons under the message find their person through this record. */
@@ -203,16 +202,27 @@ export class NewTaskService {
     });
   }
 
-  private async postInGroup(member: Member, issue: LinearIssue, snapshot: IssueSnapshot, summary: NewTaskSummary): Promise<void> {
-    const { store, posts } = this.options;
+  /** The list the task came from may be minutes old, so the task is read again: only what Linear says now decides the place and the text. */
+  private async postInGroup(member: Member, listed: LinearIssue, summary: NewTaskSummary): Promise<void> {
+    const { store, posts, linear, logger, doneStateName } = this.options;
     const { person, entry } = member;
-    const place = posts.placeOf(issue, member);
+    let issue: LinearIssue | null;
+    try {
+      issue = await linear.getIssue(listed.id);
+    } catch (error) {
+      logError(logger, error, 'new_task_read_failed');
+      await store.releaseSeen(person.id, listed.id);
+      summary.failures += 1;
+      return;
+    }
+    if (issue === null || !isOpen(issue, doneStateName) || !hasSameAssignee(issue, listed)) return;
+    const place = posts.placeOf(issue);
     const status = place === null ? 'denied' : await posts.admits(member, place);
     if (place === null || status === 'denied') {
       summary.unreached += 1;
       return;
     }
-    const { outcome } = status === 'unknown' ? ({ outcome: 'refused' } as const) : await posts.send(member, issue, place, 'NEW_TASK', newTaskText(snapshot, issue.dueDate, mentionOf(entry)));
+    const { outcome } = status === 'unknown' ? ({ outcome: 'refused' } as const) : await posts.send(member, issue, place, 'NEW_TASK', newTaskText(snapshotOf(issue), issue.dueDate, mentionOf(entry)));
     if (outcome === 'sent') summary.posted += 1;
     if (outcome === 'refused') {
       await store.releaseSeen(person.id, issue.id);

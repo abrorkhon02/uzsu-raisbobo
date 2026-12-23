@@ -152,11 +152,11 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
   }
 
   /** Whether a group may still show the task. Without an answer from Linear the line stays as it was: the chat has read the title already. */
-  async function mayShow(where: Target, owner: Member, issueId: string): Promise<boolean> {
+  async function mayShow(where: Target, issueId: string): Promise<boolean> {
     if (where.isPrivate) return true;
     try {
       const issue = await linear.getIssue(issueId);
-      return issue === null || placeOf(departments, issue, owner.person.email)?.chatId === where.chatId;
+      return issue === null || placeOf(departments, issue)?.chatId === where.chatId;
     } catch (error) {
       logError(logger, error, 'reminder_place_failed');
       return true;
@@ -165,7 +165,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
 
   /** What a press leaves behind: in a list the next task under the line, otherwise the line alone. */
   async function settle(ctx: BotContext, where: Target, owner: Member, issueId: string, line: string): Promise<void> {
-    await edit(ctx, where, (await mayShow(where, owner, issueId)) ? await afterPress(where, owner, issueId, line) : { text: copy.movedHonkText });
+    await edit(ctx, where, (await mayShow(where, issueId)) ? await afterPress(where, owner, issueId, line) : { text: copy.movedHonkText });
     await dismiss(where);
   }
 

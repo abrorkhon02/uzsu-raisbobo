@@ -223,9 +223,9 @@ The form for several groups, with invented ids:
 - Each department has `key` (2 to 32 lower-case characters, unique in the file), `name`, `emoji`, `topicId` (the forum topic, unique in its group) and `members`, the Linear emails of its people. Within a group a person is in one place only, a department or `leadershipFor`.
 - `leadershipFor` lists the people whose tasks from these boards go to the leadership group of the country. A task with the label `leadership` goes there too.
 - `leadership` has one entry per country, `topicId` only for a group with topics. A leadership chat must not be one of the `groups`.
-- Every `chatId` must be a group of `config/access.json`. The leadership groups need an entry there with kind `exec`; a group of another kind gets no posts.
+- Every `chatId`, those of the leadership groups included, must be a group of kind `exec` in `config/access.json`. The start refuses the file otherwise.
 - A group with one `topic` in place of `departments` stops the start: department groups are not supported yet.
-- The form for one group (`chatId`, `workspace`, `departments`) keeps working. Its `chatId` must equal `GROUP_CHAT_ID`, and the label `leadership` changes nothing there.
+- The form for one group (`chatId`, `workspace`, `departments`) keeps working. Its `chatId` must equal `GROUP_CHAT_ID`. It has no leadership group, so a task with the label `leadership` is shown in no group.
 - New-task notices go only to people listed in `config/people.json`; reminders, the buttons, `/pause` and `/resume` use the people register, with that file as the addition for people the register does not hold.
 - Optional variables in `.env`: `DONE_STATE_NAME` (default `In Review`: the Linear state that the Done button moves a task to, matched by name ignoring case, and the board's "In review" section) and `REMINDER_HOUR` (Berlin hour of the daily run, 0 to 19, default 9).
 - Linear is read as the union of every configured workspace, by each person's Linear email. Each Linear key must belong to a user with edit-issue and comment rights in every team that gets reminders. Done uses the state of the issue's own team, so every team needs a state named like `DONE_STATE_NAME`, otherwise the press answers with an alert and changes nothing.
@@ -242,7 +242,7 @@ const { loadRuntimeConfig } = require("./dist/runtimeConfig");
 const { loadDepartments, taskChats } = require("./dist/reminders/departments");
 const env = parseEnv(process.env);
 const { register } = loadRuntimeConfig(env, process.env);
-const file = loadDepartments(env.GROUP_CHAT_ID, register.groups.map((group) => group.chatId));
+const file = loadDepartments(env.GROUP_CHAT_ID, register.groups.filter((group) => group.kind === "exec").map((group) => group.chatId));
 console.log(file ? "valid, chats: " + taskChats(file).join(" ") : "no config/departments.json");
 '
 ```
@@ -261,9 +261,15 @@ When the first start in `all` mode falls after the reminder hour, RaisBobo marks
 
 The Goose's state is not imported: its sent reminders, mutes and snoozes stay in its own database (`uzsu_task_reminder`), which RaisBobo never reads. A task that someone had stopped or marked done in the Goose is reminded again under RaisBobo; tell the people concerned.
 
+**A release that brings the form for several groups, over a running build with the form for one group.** In this order:
+
+1. Stop the old build. It refuses to start with the new file.
+2. Put the new `config/departments.json` in place and check it with the command above. Keep the existing `key` of every department of the Superheroes group: a board is stored under its key, so with a new key the old pinned board stays in the topic with its titles. When a key has to change, delete the old pinned board by hand.
+3. Start the new build. Started with the old file, it would post the due tasks of every board of the workspace in the Superheroes group.
+
 **The way back from several groups.** Put the form for one group back into `config/departments.json`, or remove the file, and restart RaisBobo. The posts and pinned boards in groups that left the file stay there; delete them by hand. A build that does not know the form for several groups refuses to start with such a file.
 
-**The way back.** Before any rollback of the code to an older build, remove `config/departments.json` (move it out of `config/`), because an older build posts in the group whenever the file exists. After a new release, the file is put back second. To stop the reminders, set `REMINDERS_MODE=off`, restart RaisBobo and confirm the log line `reminders_off`; the morning brief keeps running. Then start the Goose: `pm2 start uzsu-task-reminder-bot` and `pm2 save` as `taskreminderbot`. If RaisBobo has already sent that day's reminders, start the Goose the next morning before the reminder hour, because its start may send the day's reminders again. RaisBobo's reminder tables can stay, and the rest of RaisBobo keeps running. Going back from `all` to `owner` works the same way, with the Goose started again for everybody else.
+**The way back.** Before any rollback of the code to an older build, remove `config/departments.json` (move it out of `config/`), because an older build posts in the group whenever the file exists. After a new release, the file is put back second. The older build answers a press on a button under a post of the newer build that the button is out of date. To stop the reminders, set `REMINDERS_MODE=off`, restart RaisBobo and confirm the log line `reminders_off`; the morning brief keeps running. Then start the Goose: `pm2 start uzsu-task-reminder-bot` and `pm2 save` as `taskreminderbot`. If RaisBobo has already sent that day's reminders, start the Goose the next morning before the reminder hour, because its start may send the day's reminders again. RaisBobo's reminder tables can stay, and the rest of RaisBobo keeps running. Going back from `all` to `owner` works the same way, with the Goose started again for everybody else.
 
 ### Mailboxes
 

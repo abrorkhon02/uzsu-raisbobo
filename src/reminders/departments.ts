@@ -127,8 +127,6 @@ export interface TaskGroup {
   topic?: { key: string; name: string; topicId: number } | undefined;
   /** The people whose tasks from these boards go to the leadership group of the country. */
   leadershipFor: string[];
-  /** Whether the label "leadership" moves a task of these boards to the leadership group. */
-  byLabel: boolean;
 }
 
 export interface DepartmentsConfig {
@@ -150,7 +148,7 @@ export interface Place {
   topicId?: number | undefined;
 }
 
-type PlacedTask = Pick<LinearIssue, 'id' | 'labels' | 'team'>;
+type PlacedTask = Pick<LinearIssue, 'id' | 'labels' | 'team' | 'assigneeEmail'>;
 
 const LEADERSHIP_LABEL = 'leadership';
 
@@ -178,43 +176,45 @@ function homeIn(config: DepartmentsConfig, group: TaskGroup, workspace: string, 
 }
 
 /** The group whose boards hold the task. */
-export function groupOf(config: DepartmentsConfig, { id, team }: PlacedTask): TaskGroup | undefined {
+export function groupOf(config: DepartmentsConfig, { id, team }: Pick<PlacedTask, 'id' | 'team'>): TaskGroup | undefined {
   const workspace = workspaceOf(id);
   return config.groups.find(({ boards }) =>
     boards.some((board) => board.workspace === workspace && (board.team === undefined || board.team === team.key.toUpperCase())),
   );
 }
 
-const isForLeadership = (group: TaskGroup, { labels }: PlacedTask): boolean =>
-  group.byLabel && labels?.some((label) => label.trim().toLowerCase() === LEADERSHIP_LABEL) === true;
+const isForLeadership = (labels: readonly string[]): boolean => labels.some((label) => label.trim().toLowerCase() === LEADERSHIP_LABEL);
 
 /**
- * The one rule for where a task of the person with this Linear email may be
- * shown; null means in no group. The task's Linear board names the group. A
- * department's own group has one topic for everything. In an exec group the
- * label "leadership" goes first: such a task is shown in the leadership group
- * of its country or nowhere. Any other task goes by the person: to the
- * leadership group, or to the topic of their department.
+ * The one rule for where a task may be shown; null means in no group. A task
+ * whose labels are not known in full is shown nowhere, because one of them may
+ * be "leadership". The task's Linear board names the group. A department's own
+ * group has one topic for everything. In an exec group the label "leadership"
+ * goes first: such a task is shown in the leadership group of its country or
+ * nowhere. Any other task goes by its assignee in Linear: to the leadership
+ * group, or to the topic of their department.
  */
-export function placeOf(config: DepartmentsConfig, task: PlacedTask, email: string | null): Place | null {
+export function placeOf(config: DepartmentsConfig, task: PlacedTask): Place | null {
+  const { id, labels, assigneeEmail } = task;
   const group = groupOf(config, task);
-  if (group === undefined) return null;
+  if (group === undefined || labels === undefined) return null;
   if (group.topic !== undefined) return topicPlace(group);
-  const workspace = workspaceOf(task.id);
-  if (isForLeadership(group, task)) return leadershipPlace(config, workspaceCountry(workspace));
-  return email === null ? null : homeIn(config, group, workspace, email);
+  const workspace = workspaceOf(id);
+  if (isForLeadership(labels)) return leadershipPlace(config, workspaceCountry(workspace));
+  return assigneeEmail === null ? null : homeIn(config, group, workspace, assigneeEmail);
 }
 
-/** Whether a task of a configured board has no place because its group knows no department for the person. */
-export function lacksDepartment(config: DepartmentsConfig, task: PlacedTask, email: string): boolean {
+/** Whether a task of a configured board has no place because its group knows no department for the assignee. */
+export function lacksDepartment(config: DepartmentsConfig, task: PlacedTask): boolean {
+  const { id, labels, assigneeEmail } = task;
   const group = groupOf(config, task);
-  if (group === undefined || group.topic !== undefined || isForLeadership(group, task)) return false;
-  return !group.leadershipFor.some(sameEmail(email)) && homeIn(config, group, workspaceOf(task.id), email) === null;
+  if (group === undefined || group.topic !== undefined || assigneeEmail === null || labels === undefined || isForLeadership(labels)) return false;
+  return !group.leadershipFor.some(sameEmail(assigneeEmail)) && homeIn(config, group, workspaceOf(id), assigneeEmail) === null;
 }
 
 const uniquePlaces = (places: readonly (Place | null)[]): Place[] => [...new Map(places.flatMap((place) => (place === null ? [] : [[place.key, place] as const]))).values()];
 
-/** The person's own places in the exec groups, for lines about the person and not about a task. */
+/** The places of the person with this Linear email in the exec groups, for lines about the person and not about a task. */
 export function homesOf(config: DepartmentsConfig, email: string): Place[] {
   return uniquePlaces(config.groups.flatMap((group) => group.boards.map(({ workspace }) => homeIn(config, group, workspace, email))));
 }
@@ -235,12 +235,13 @@ export function taskChats(config: DepartmentsConfig): number[] {
 /**
  * Parses the file, in the form for one group, which must be the Superheroes
  * group (GROUP_CHAT_ID), or in the form for several. Every chat must be one of
- * `registerChats`, the groups of the access register.
+ * `execChats`, the groups of kind `exec` in the access register: titles of
+ * tasks and names of assignees are for execs only.
  */
-export function parseDepartments(raw: unknown, groupChatId?: number, registerChats?: readonly number[]): DepartmentsConfig {
+export function parseDepartments(raw: unknown, groupChatId?: number, execChats?: readonly number[]): DepartmentsConfig {
   const config = typeof raw === 'object' && raw !== null && ('groups' in raw || 'leadership' in raw) ? parseGroups(raw) : parseOneGroup(raw, groupChatId);
-  if (registerChats !== undefined && taskChats(config).some((chatId) => !registerChats.includes(chatId))) {
-    throw new ConfigError(`${DEPARTMENTS_PATH}: every chatId must be a group of the access register`);
+  if (execChats !== undefined && taskChats(config).some((chatId) => !execChats.includes(chatId))) {
+    throw new ConfigError(`${DEPARTMENTS_PATH}: every chatId must be a group of kind exec in the access register`);
   }
   return config;
 }
@@ -248,7 +249,7 @@ export function parseDepartments(raw: unknown, groupChatId?: number, registerCha
 function parseGroups(raw: unknown): DepartmentsConfig {
   const { groups, leadership } = checked(severalGroupsSchema, raw);
   return {
-    groups: groups.map(({ departments = [], leadershipFor = [], ...group }) => ({ ...group, departments, leadershipFor, byLabel: group.topic === undefined })),
+    groups: groups.map(({ departments = [], leadershipFor = [], ...group }) => ({ ...group, departments, leadershipFor })),
     leadership,
   };
 }
@@ -256,7 +257,7 @@ function parseGroups(raw: unknown): DepartmentsConfig {
 function parseOneGroup(raw: unknown, groupChatId: number | undefined): DepartmentsConfig {
   const { chatId, workspace, departments } = checked(oneGroupSchema, raw);
   if (groupChatId !== undefined && chatId !== groupChatId) throw new ConfigError(`${DEPARTMENTS_PATH}: chatId must equal GROUP_CHAT_ID`);
-  return { groups: [{ chatId, boards: workspace === undefined ? [] : [{ workspace }], departments, leadershipFor: [], byLabel: false }], leadership: {} };
+  return { groups: [{ chatId, boards: workspace === undefined ? [] : [{ workspace }], departments, leadershipFor: [] }], leadership: {} };
 }
 
 function checked<S extends z.ZodType>(schema: S, raw: unknown): z.output<S> {
@@ -270,7 +271,7 @@ function checked<S extends z.ZodType>(schema: S, raw: unknown): z.output<S> {
  * posts, boards and commands in groups off. A file that is present but invalid
  * stops the start.
  */
-export function loadDepartments(groupChatId: number, registerChats: readonly number[], path = DEPARTMENTS_PATH): DepartmentsConfig | null {
+export function loadDepartments(groupChatId: number, execChats: readonly number[], path = DEPARTMENTS_PATH): DepartmentsConfig | null {
   if (!existsSync(path)) return null;
   let raw: unknown;
   try {
@@ -278,7 +279,7 @@ export function loadDepartments(groupChatId: number, registerChats: readonly num
   } catch {
     throw new ConfigError(`${DEPARTMENTS_PATH}: is not valid JSON`);
   }
-  const config = parseDepartments(raw, groupChatId, registerChats);
+  const config = parseDepartments(raw, groupChatId, execChats);
   // The people of a department's own group need not be execs, and the posts, commands and notices still ask for one.
   if (config.groups.some(({ topic }) => topic !== undefined)) {
     throw new ConfigError(`${DEPARTMENTS_PATH}: a group with one topic for all its tasks is not supported yet`);

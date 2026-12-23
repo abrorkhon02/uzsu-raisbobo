@@ -87,7 +87,7 @@ export function createMemberCommands(options: MemberCommandOptions) {
       logError(logger, error, 'tasks_fetch_failed');
       return { text: copy.tasksLinearDown };
     }
-    const open = orderTasks(issues.filter((issue) => isOpen(issue, doneStateName) && (shownIn === undefined || placeOf(departments, issue, member.person.email)?.chatId === shownIn)));
+    const open = orderTasks(issues.filter((issue) => isOpen(issue, doneStateName) && (shownIn === undefined || placeOf(departments, issue)?.chatId === shownIn)));
     if (open.length === 0) return { text: copy.tasksNone };
     const listed = open.slice(0, copy.MAX_TASKS_LISTED);
     const keyboard = tasksKeyboard(listed);

@@ -821,7 +821,7 @@ Decision: the Linear board of a task names the group that shows it.
 | Either board, person listed in `leadershipFor` | the leadership group of that country |
 | Any other board | private message only, never one of these groups |
 
-Each task gets a silent post in its place, and the person gets one private message with sound that links to the posts of the groups they are in. Tasks are sorted by person. The exec and leadership groups come first; department groups with a "Task Mgmt" topic come after the test. The Global team is not part of the leadership rule.
+Each task gets a silent post in its place, and the person gets one private message with sound that links to the posts of the groups they are in. Tasks are sorted by person. The exec and leadership groups come first; department groups with a "Task Mgmt" topic come after the test. The Global team is not part of the leadership rule. A task with the label "leadership" is never shown in a department topic, also with the settings form for one group: without a leadership group it is shown in no group. Only groups of kind `exec` in the access register may show tasks.
 Why: owner, 2026-12-24. A task belongs where its team talks, and the private message alone was not seen by the team.
 Status: built, not released.
 Overrules: private reminders only (2026-12-22) and the private-first part of D-088.

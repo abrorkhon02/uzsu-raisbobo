@@ -30,8 +30,8 @@ export interface TaskPostsOptions {
 export class TaskPosts {
   constructor(private readonly options: TaskPostsOptions) {}
 
-  placeOf(issue: LinearIssue, { entry }: Pick<Member, 'entry'>): Place | null {
-    return placeOf(this.options.config, issue, entry.linearEmail);
+  placeOf(issue: LinearIssue): Place | null {
+    return placeOf(this.options.config, issue);
   }
 
   /** Whether the person may be posted about in the place. */
@@ -60,7 +60,7 @@ export class TaskPosts {
     const asked = new Map<number, Promise<AccessStatus>>();
     try {
       for (const issue of issues) {
-        const place = this.placeOf(issue, member);
+        const place = this.placeOf(issue);
         if (place === null) continue;
         const post = (await store.listLiveHonks(person.id, issue.id)).findLast(({ chatId }) => chatId === place.chatId);
         const url = post === undefined ? null : groupMessageUrl(place.chatId, place.topicId ?? null, post.messageId);

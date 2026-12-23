@@ -36,13 +36,14 @@ export interface PostedLine {
 /**
  * Posts a line about the person in their own topic of each group, silently,
  * and removes it after NOTICE_LIFETIME_MS by an in-memory timer (a restart in
- * between leaves it there). For a person with no such topic nothing is
+ * between leaves it there). `login` is the person's email in Linear where the
+ * caller knows it. For a person with no such topic nothing is
  * posted. A failure is logged, never thrown: the pause itself stands. Returns
  * where the line went.
  */
-export async function postInHomes({ departments, api, logger }: PauseDeps, entry: Person, text: string): Promise<PostedLine[]> {
+export async function postInHomes({ departments, api, logger }: PauseDeps, entry: Person, text: string, login = entry.linearEmail): Promise<PostedLine[]> {
   const lines: PostedLine[] = [];
-  for (const { chatId, topicId } of homesOf(departments, entry.linearEmail)) {
+  for (const { chatId, topicId } of homesOf(departments, login)) {
     try {
       const sent = await api.sendMessage(chatId, text, { ...HTML_OPTIONS, ...(topicId === undefined ? {} : { message_thread_id: topicId }), disable_notification: true });
       const timer = setTimeout(() => {
@@ -62,12 +63,12 @@ export async function postInHomes({ departments, api, logger }: PauseDeps, entry
  * back. The daily run and the new-task poll both call this; the conditional
  * clear lets only one of them announce. The record is updated in place.
  */
-export async function endExpiredPause(deps: PauseDeps, person: PersonRecord, entry: Person, now: Date): Promise<void> {
+export async function endExpiredPause(deps: PauseDeps, person: PersonRecord, entry: Person, now: Date, login?: string): Promise<void> {
   const until = person.pausedUntil;
   if (until === null || now < until) return;
   const ended = await deps.store.clearPause(person.id, until);
   person.pausedUntil = null;
   if (ended) {
-    await postInHomes(deps, entry, resumedPost(mentionOf(entry)));
+    await postInHomes(deps, entry, resumedPost(mentionOf(entry)), login);
   }
 }

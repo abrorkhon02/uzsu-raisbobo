@@ -54,8 +54,8 @@ describe('parseDepartments', () => {
   const ops = { key: 'ops', name: 'Operations', emoji: '🛠', topicId: 11, members: ['amina@example.org'] };
   const finance = { key: 'finance', name: 'Finance', emoji: '💶', topicId: 12, members: ['dilnoza@example.org'] };
   const valid = { chatId: -1001000000300, departments: [ops, finance] };
-  /** What the form for one group stands for: no label rule and no leadership group; without a workspace it shows no task. */
-  const oneGroup = { groups: [{ chatId: -1001000000300, boards: [], departments: [ops, finance], leadershipFor: [], byLabel: false }], leadership: {} };
+  /** What the form for one group stands for: no leadership group; without a workspace it shows no task. */
+  const oneGroup = { groups: [{ chatId: -1001000000300, boards: [], departments: [ops, finance], leadershipFor: [] }], leadership: {} };
 
   it('accepts a valid file', () => {
     expect(parseDepartments(valid)).toEqual(oneGroup);
@@ -141,7 +141,7 @@ describe('loadDepartments', () => {
       new ConfigError('config/departments.json: leadership.DE.chatId: must not be one of the groups'),
     );
     expect(load({ groups: [exec], leadership: { DE: { chatId: -1003 } } }, [-1001])).toThrow(
-      new ConfigError('config/departments.json: every chatId must be a group of the access register'),
+      new ConfigError('config/departments.json: every chatId must be a group of kind exec in the access register'),
     );
   });
 });

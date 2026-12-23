@@ -176,7 +176,7 @@ export class HonkService {
    * but the newest about one task for one person, and the live ones whose
    * task is completed, canceled, in the done state, deleted, no longer
    * assigned to the person or no longer to be shown in the chat. Handled ones
-   * go early when their open task may not be shown there any more. Run at startup and with every poll.
+   * go early for the last two reasons only. Run at startup and with every poll.
    */
   async sweep(): Promise<HonkSweepSummary> {
     const { store, linear, logger, clock, doneStateName, config } = this.options;
@@ -211,7 +211,7 @@ export class HonkService {
         }
         if (assignees === null) continue;
         const assignee = assignees.get(person.email) ?? person.email;
-        const shownIn = (issue: LinearIssue, { chatId }: HonkRecord): boolean => placeOf(config, issue, person.email)?.chatId === chatId;
+        const shownIn = (issue: LinearIssue, { chatId }: HonkRecord): boolean => placeOf(config, issue)?.chatId === chatId;
         let assigned: Map<string, LinearIssue>;
         try {
           assigned = new Map((await listAssigned(linear, assignee)).map((issue) => [issue.id, issue]));
@@ -221,10 +221,6 @@ export class HonkService {
         }
         for (const honk of honks) {
           let issue = assigned.get(honk.issueId) ?? null;
-          if (honk.state === 'handled') {
-            if (issue !== null && !shownIn(issue, honk)) tally(await this.remove(honk, 'moved'));
-            continue;
-          }
           if (issue === null || !isOpen(issue, doneStateName)) {
             // Not in the person's open work: make sure with the issue itself before a message is removed.
             try {
@@ -234,8 +230,8 @@ export class HonkService {
               continue;
             }
           }
-          if (issue !== null && !shownIn(issue, honk)) tally(await this.remove(honk, 'moved'));
-          else if (issue === null || !isAssignedTo(issue, assignee) || !isOpen(issue, doneStateName)) tally(await this.remove(honk, 'closed'));
+          if (issue !== null && !(isAssignedTo(issue, assignee) && shownIn(issue, honk))) tally(await this.remove(honk, 'moved'));
+          else if (honk.state !== 'handled' && (issue === null || !isOpen(issue, doneStateName))) tally(await this.remove(honk, 'closed'));
         }
       }
     }

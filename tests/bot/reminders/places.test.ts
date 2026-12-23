@@ -93,8 +93,8 @@ function postsIn(h: Harness, chatId: number) {
 describe('the place of a task', () => {
   it('follows the board, the leadership label, the leadership list and the department of the person', () => {
     const config = parseDepartments(SETTINGS);
-    const ask = (workspace: string, team: string, email: string, labels: string[] = []) => {
-      const place = placeOf(config, { id: `${workspace}:x`, team: { id: team, key: team, name: team }, labels }, email);
+    const ask = (workspace: string, team: string, assigneeEmail: string, labels: string[] | null = []) => {
+      const place = placeOf(config, { id: `${workspace}:x`, team: { id: team, key: team, name: team }, assigneeEmail, ...(labels === null ? {} : { labels }) });
       return place === null ? 'private only' : `${place.chatId}/${place.topicId ?? '-'}`;
     };
     const AMINA = 'amina.karimova@example.org';
@@ -108,6 +108,7 @@ describe('the place of a task', () => {
       circle: ask('UK_EXEC', 'UZC', AMINA),
       deLabel: ask('DE_IT', 'UZSP', AMINA, ['leadership']),
       ukLabelInCapitals: ask('UK_EXEC', 'UZC', AMINA, ['LeaderShip']),
+      unknownLabels: ask('DE_IT', 'UZSP', AMINA, null),
       deListed: ask('DE_IT', 'UZSP', 'Lead.DE@example.org'),
       ukListed: ask('UK_EXEC', 'UZC', 'lead.uk@example.org'),
       noDepartment: ask('DE_IT', 'UZSP', 'olga@example.org'),
@@ -124,6 +125,7 @@ describe('the place of a task', () => {
       circle,
       deLabel: supreme,
       ukLabelInCapitals: star,
+      unknownLabels: 'private only',
       deListed: supreme,
       ukListed: star,
       noDepartment: 'private only',
@@ -184,6 +186,8 @@ describe('the morning run with several groups', () => {
     h.store.finishJobRun = finish;
     expect(await jobStatus(h, key)).toBe('running');
 
+    // What every start does before anything else.
+    await h.store.releaseInterruptedJobRuns();
     const restarted = await createHarness({ register: REGISTER, departments: SETTINGS, store: h.store, workspaces: { DE_IT: de, UK_EXEC: uk }, started: [TG.amina] });
     join(restarted);
     await restarted.app.reminders.run();
@@ -206,6 +210,30 @@ describe('the morning run with several groups', () => {
     expect(h.tg.isDeleted(DE_EXEC, first.messageId)).toBe(true);
   });
 
+  it('keeps a task labelled during the run out of the exec group, and the next poll removes the post that was already there', async () => {
+    const { h, de } = await world();
+    de.setIssue(deTask('i1', LINEAR_IDS.amina));
+    de.setIssue(deTask('i2', LINEAR_IDS.bek, 'Pay the deposit'));
+    // Both tasks get the label while the first post is on its way.
+    h.tg.onCall = (method) => {
+      if (method !== 'sendMessage') return;
+      h.tg.onCall = null;
+      de.setIssue({ ...deTask('i1', LINEAR_IDS.amina), labels: ['leadership'] });
+      de.setIssue({ ...deTask('i2', LINEAR_IDS.bek, 'Pay the deposit'), labels: ['leadership'] });
+    };
+
+    await h.app.reminders.run();
+
+    const identifiers = (chatId: number) => postsIn(h, chatId).map((call) => /UZSP-\d/.exec(String(call.payload.text))?.[0]);
+    expect({ exec: identifiers(DE_EXEC), leadership: identifiers(SUPREME_COUNCIL) }).toEqual({ exec: ['UZSP-1'], leadership: ['UZSP-2'] });
+    const [first] = postsIn(h, DE_EXEC);
+    expect(h.tg.isDeleted(DE_EXEC, first!.messageId!)).toBe(false);
+
+    await h.app.poll();
+
+    expect(h.tg.isDeleted(DE_EXEC, first!.messageId!)).toBe(true);
+  });
+
   it('counts a person without a department in the log line of the run', async () => {
     const { h, uk } = await world();
     uk.setIssue(ukTask('i2', LINEAR_IDS.dilnoza));
@@ -214,6 +242,23 @@ describe('the morning run with several groups', () => {
 
     const line = JSON.parse(h.logs.find((entry) => entry.includes('"reminder_run"'))!) as Record<string, unknown>;
     expect(line.unplaced).toBe(1);
+  });
+});
+
+describe('the pinned boards', () => {
+  it('shows a task labelled leadership on the board of the leadership group and not on the board of the exec group', async () => {
+    const { h, de } = await world();
+    de.setIssue(deTask('i1', LINEAR_IDS.amina));
+    de.setIssue({ ...deTask('i2', LINEAR_IDS.amina, 'Pay the deposit'), labels: ['leadership'] });
+
+    await h.app.poll();
+
+    const board = (chatId: number, name: string) => {
+      const shown = h.tg.visible(chatId).map(({ text }) => text).filter((text) => text.startsWith('📋') && text.includes(name));
+      return { boards: shown.length, hall: shown.join().includes('Book the hall'), deposit: shown.join().includes('Pay the deposit') };
+    };
+    expect(board(DE_EXEC, 'OPERATIONS')).toEqual({ boards: 1, hall: true, deposit: false });
+    expect(board(SUPREME_COUNCIL, 'LEADERSHIP')).toEqual({ boards: 1, hall: false, deposit: true });
   });
 });
 
@@ -245,13 +290,14 @@ describe('the buttons under a post in a group', () => {
 });
 
 describe('the settings form for one group', () => {
-  it('posts a task labelled leadership in its one group', async () => {
+  it('shows a task labelled leadership in private only', async () => {
     const h = await createHarness({ started: [TG.amina] });
     h.linear.setIssue({ ...makeIssue({ id: 'i1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY, assigneeId: LINEAR_IDS.amina }), labels: ['leadership'] });
 
     const summary = await h.app.reminders.run();
 
-    expect(summary).toMatchObject({ posted: 1 });
-    expect(h.tg.textsIn(DE_EXEC, OPS_TOPIC).map((text) => text.includes('OPS-1'))).toEqual([true]);
+    expect(summary).toMatchObject({ posted: 0, sent: 1 });
+    expect(h.tg.messagesTo(DE_EXEC)).toEqual([]);
+    expect(h.tg.lastTextTo(TG.amina.id)).toContain('Book the hall');
   });
 });

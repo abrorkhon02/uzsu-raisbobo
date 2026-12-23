@@ -8,10 +8,10 @@ import type { People } from '../people';
 import { REMINDER_POST_PREFIX, type Store } from '../store/types';
 import { inMessageOrder, privateReminderText, reminderText, type DueTask } from './copy';
 import { addDays, berlinDate, berlinMinutesOfDay, reminderKindFor } from './dates';
-import { lacksDepartment, workspaceOf, type DepartmentsConfig } from './departments';
+import { lacksDepartment, workspaceOf, type DepartmentsConfig, type Place } from './departments';
 import { personByTelegramId, reminderDirectory, type Directory, type Recipient } from './directory';
 import { DueReader, groupByAssignee, type DueRead } from './dueReads';
-import { BOARD_ISSUE_LIMIT, isAssignedTo, isOpen, snapshotOf } from './issues';
+import { BOARD_ISSUE_LIMIT, hasSameAssignee, isAssignedTo, isOpen, snapshotOf } from './issues';
 import { listKeyboard, reminderKeyboard } from './keyboards';
 import type { Member } from './members';
 import { forgetUnreached, morningOf, noteUnreached, runKey, takeOver } from './morningBrief';
@@ -423,7 +423,7 @@ export class ReminderService {
       return;
     }
     const person = known ?? (await store.ensurePerson(entry.linearEmail));
-    await endExpiredPause({ store, api, departments, logger }, person, entry, now);
+    await endExpiredPause({ store, api, departments, logger }, person, entry, now, assigneeEmail);
     if (isPaused(person, now)) {
       // A snooze that falls into a pause is dropped, not postponed.
       for (const snooze of snoozed) await store.deleteSnooze(person.id, snooze.issueId);
@@ -449,7 +449,7 @@ export class ReminderService {
       else await store.deleteSnooze(person.id, issueId);
     }
     if (tasks.length === 0) return;
-    if (tasks.some(({ issue }) => lacksDepartment(departments, issue, entry.linearEmail))) summary.unplaced += 1;
+    if (tasks.some(({ issue }) => lacksDepartment(departments, issue))) summary.unplaced += 1;
     const ordered = inMessageOrder(tasks);
     const posted = await this.postTasks({ person, entry }, ordered, today, summary);
     if (morning !== 'message') {
@@ -601,25 +601,32 @@ export class ReminderService {
    * private message. The post of a task is claimed once per person and day,
    * under the Telegram id, which stays when an e-mail changes; only a post that
    * certainly did not go out frees its claim. A claim left running by a stop
-   * counts as told.
+   * counts as told. The run reads its tasks once and may take minutes, so each
+   * task is read again right before its post, and that answer decides whether,
+   * where and what is posted.
    */
   private async postTasks(member: Member, tasks: readonly DueTask[], today: string, summary: RunSummary): Promise<Posted> {
     const { store, posts, logger, clock } = this.options;
     const { entry } = member;
     const posted: Posted = { told: new Set(), withheld: false, open: false };
     const admitted = new Map<number, AccessStatus>();
-    for (const { issue, kind } of tasks) {
-      const place = posts.placeOf(issue, member);
+    const admit = async (place: Place): Promise<boolean> => {
+      const known = admitted.get(place.chatId);
+      const status = known ?? (await posts.admits(member, place));
+      if (status === 'unknown' && known === undefined) summary.failures += 1;
+      admitted.set(place.chatId, status);
+      if (status === 'denied') posted.withheld = true;
+      if (status === 'unknown') posted.open = true;
+      return status === 'allowed';
+    };
+    for (const task of tasks) {
+      const { issue } = task;
+      const place = posts.placeOf(issue);
       if (place === null) continue;
       const key = postKey(today, entry.telegramId, issue.id);
       if (this.givenUp.has(key)) continue;
       try {
-        const status = admitted.get(place.chatId) ?? (await posts.admits(member, place));
-        if (status === 'unknown' && !admitted.has(place.chatId)) summary.failures += 1;
-        admitted.set(place.chatId, status);
-        if (status === 'denied') posted.withheld = true;
-        if (status === 'unknown') posted.open = true;
-        if (status !== 'allowed') continue;
+        if (!(await admit(place))) continue;
         if (this.isOver(today)) {
           summary.failures += 1;
           return { ...posted, open: true };
@@ -629,7 +636,26 @@ export class ReminderService {
           posted.told.add(issue.id);
           continue;
         }
-        const { outcome } = await posts.send(member, issue, place, kind, reminderText(kind, snapshotOf(issue), issue.dueDate, mentionOf(entry), today));
+        let current: DueTask | null;
+        let target: Place | null;
+        let admits: boolean;
+        try {
+          current = await this.readAgain(task, today);
+          target = current === null ? null : posts.placeOf(current.issue);
+          admits = target !== null && (target.chatId === place.chatId || (await admit(target)));
+        } catch (error) {
+          await store.failJobRun(key);
+          throw error;
+        }
+        if (current === null || target === null) {
+          await store.finishJobRun(key, clock());
+          continue;
+        }
+        if (!admits) {
+          await store.failJobRun(key);
+          continue;
+        }
+        const { outcome } = await posts.send(member, current.issue, target, current.kind, reminderText(current.kind, snapshotOf(current.issue), current.issue.dueDate, mentionOf(entry), today));
         if (outcome === 'sent' || outcome === 'uncertain') {
           await store.finishJobRun(key, clock());
           posted.told.add(issue.id);
@@ -651,5 +677,15 @@ export class ReminderService {
       }
     }
     return posted;
+  }
+
+  /** The task as Linear has it now, with the reminder it calls for; null when it is closed, somebody else's or not due any more. */
+  private async readAgain({ issue: listed, kind }: DueTask, today: string): Promise<DueTask | null> {
+    const issue = await this.options.linear.getIssue(listed.id);
+    if (issue === null || !isOpen(issue, this.options.doneStateName) || !hasSameAssignee(issue, listed)) return null;
+    // A snoozed task needs no due date, and an unchanged one keeps its kind, which may be yesterday's.
+    if (kind === 'SNOOZE' || issue.dueDate === listed.dueDate) return { issue, kind };
+    const due = issue.dueDate === null ? null : reminderKindFor(today, issue.dueDate);
+    return due === null ? null : { issue, kind: due };
   }
 }

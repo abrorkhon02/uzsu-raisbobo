@@ -3795,24 +3795,26 @@ converter (see "Answer format").
   | Any other board (`UZS`, `DEOP`, `DEINF`, `UKOPER`, `UKIT`, `UKINF` and every other) | private message only, never one of these groups |
 
   The label decides before the person. The country is the prefix of the workspace
-  label. A task whose country has no leadership group, or whose person has no
-  department in the group, is shown in no group. The boards and chats come from
-  `config/departments.json`, not from the code.
+  label. The person is the assignee in Linear, by the email of that account. A task
+  whose country has no leadership group, or whose person has no department in the
+  group, is shown in no group. So is a task whose labels are not known in full:
+  up to 50 are read, and one with more, or without labels in the answer, has no
+  place. The boards and chats come from `config/departments.json`, not from the code.
 - `config/departments.json`, form for several groups: `groups`, each with
   `chatId`, `boards` (`{ workspace, team }`), `departments`
   (`{ key, name, emoji, topicId, members }`) and optionally `leadershipFor`; and
   `leadership`, per country `DE` or `UK` a `chatId` and optionally a `topicId`.
   `members` and `leadershipFor` are Linear emails. Within a group a person is in
   one place only. Keys are unique in the file. No chat and no board is listed
-  twice, a leadership chat is none of the groups, and every chat is a group of the
-  access register.
+  twice, a leadership chat is none of the groups, and every chat is a group of
+  kind `exec` in the access register, otherwise the start is refused.
 - A group with one `topic` for all its tasks in place of departments (a
   department's own group) is part of the schema. The start refuses it until its
   access check exists.
 - The form for one group has `chatId` (it must equal `GROUP_CHAT_ID`),
   `departments` and `workspace`, the label of the one Linear workspace the group
-  shows. Every board of that workspace goes there by department, and the label
-  `leadership` changes nothing. When `workspace` is missing or unknown, nothing is
+  shows. Every board of that workspace goes there by department. The form has no
+  leadership group, so a task with the label `leadership` is shown in no group. When `workspace` is missing or unknown, nothing is
   posted in the group.
 - Stored per person, keyed by lower-case Linear email: the pause, the seeding
   marker, reminder claims, mutes, snoozes, seen issues. No Telegram id and no
@@ -3861,6 +3863,11 @@ converter (see "Answer format").
   due date, the four buttons, `Open in Linear` and `Open Rais`, which opens the
   private chat. A paused person and `owner` mode get no posts. With the access
   register a post goes out only for an exec and only in a group of kind `exec`.
+- A task is read again from Linear right before its post, and that answer decides
+  the place, the text and whether there is a post: none when the task is closed,
+  no longer the person's, not due any more or without a place now. The private
+  message does not change with it. When Linear does not answer, the post counts as
+  a failure and is tried again with the run 10 minutes later.
 - One private message per person and day, with sound, for all their tasks of
   every board. One task: its line, link, team and date, with the four buttons and
   `Open in Linear`. Several tasks: the sections `Today`, `In 3 days`, `Late` and
@@ -3993,7 +4000,7 @@ so a returning task is new again. Tasks already in the done state or closed are
 marked seen silently. Between 22:00 and 08:00 Berlin the notices are held and
 go out at the first poll after 08:00. With the access register, a person who fails the exec rule in the reminders chat is skipped and counted as `withheld`. Sending is claim-then-send. The notice goes
 to the person in private, or, when they cannot be reached there, to the place of
-the task with `Open Rais` added; without a place it counts as `unreached`. A 403 of the group is not retried and a send that may have arrived is
+the task with `Open Rais` added; without a place it counts as `unreached`. The task is read again before that post, as in the daily run; without an answer the claim is released and the next poll tries again. A 403 of the group is not retried and a send that may have arrived is
 not repeated; any other failure releases the claim. The message has the same four
 buttons.
 
@@ -4020,13 +4027,15 @@ no assignee, or with no place, are counted and ignored.
 - Every reminder, snooze and notice posted in a topic is a row; private messages are not. A press marks it
   handled and removes it 24 hours later. A newer message about the same person
   and task deletes the older live one at once, in the same group or another one.
-  At each poll a message whose group may no longer show its task is removed. A
-  live message whose task left the person's open work (closed, in the done state, trashed,
-  archived, reassigned) is removed after a check of the issue itself, and
+  At each poll a message, handled or not, whose group may no longer show its task
+  or whose task has another assignee is removed. A live message whose task left
+  the person's open work (closed, in the done state, trashed, archived) is removed
+  too. An issue that is not in the person's open work is read by itself first, and
   nothing is removed while Linear cannot be read.
 - A delete that Telegram refuses (4xx) cuts the message instead: a handled one
   loses its buttons, a closed one becomes `✅ {link} · closed in Linear`, a
-  replaced one `↪️ {link} · see the newer reminder`. A transient error keeps the
+  replaced one `↪️ {link} · see the newer reminder`, and one that moved to another
+  group or assignee `↪️ This task has moved.`, without the title. A transient error keeps the
   row and retries at the next poll. Gone rows are purged after 7 days.
 - The separate private ping after a group post is gone. The `pings` table stays and is
   no longer written.

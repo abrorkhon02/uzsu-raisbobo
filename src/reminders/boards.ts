@@ -120,7 +120,7 @@ export class BoardService {
         summary.unassigned += 1;
         continue;
       }
-      const place = placeOf(config, issue, issue.assigneeEmail);
+      const place = placeOf(config, issue);
       if (place === null) {
         summary.outsiders += 1;
         continue;
