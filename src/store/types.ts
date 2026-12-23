@@ -1,5 +1,6 @@
 import type { MailWatchState } from '../mail/types';
 import type { BatchResult } from '../services/batchPages';
+import type { EndedRow } from '../services/cardEnd';
 import type { TokenCounts } from '../model/cost';
 import type { ReminderStore } from '../reminders/storeTypes';
 
@@ -749,6 +750,8 @@ export interface RegisterChange {
   stateKeptFor?: readonly number[];
   updatedBy: number;
   now: Date;
+  /** What the action's row holds in place of its payload once the change is made, written with it. */
+  kept?: EndedRow;
 }
 
 /** The values a fill may set on an entry; `expectEmail` guards an identity attach against a concurrent email edit. */
@@ -959,12 +962,13 @@ export interface Store extends ReminderStore {
   clearPayload(id: string, end?: string): Promise<void>;
   /**
    * running -> done | failed | interrupted in one write that also replaces the
-   * payload with what the card's page buttons show: the finished pages of a long
-   * Linear card (result lines and titles, never the comment or issue text the
-   * payload held). A crash cannot leave a finished row without its pages. The
-   * row's own purge deletes them with it. True when this call changed the row.
+   * payload with how the card ended, what became of each action, and for a long
+   * Linear card the finished pages its page buttons show (result lines and
+   * titles, never the comment or issue text the payload held). A crash cannot
+   * leave a finished row without them. The row's own purge deletes them with it.
+   * True when this call changed the row.
    */
-  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean>;
+  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult | EndedRow): Promise<boolean>;
   /** pending -> cancelled when not expired at `now`, clearing the payload, with `end` kept in its place as `clearPayload` does; true when this call changed it. */
   cancelPending(id: string, now: Date, end?: string): Promise<boolean>;
   /** pending -> expired when expired at `now`, clearing the payload; true when this call changed it. */

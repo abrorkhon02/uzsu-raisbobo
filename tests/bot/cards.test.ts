@@ -140,6 +140,7 @@ describe('a press', () => {
 
   it('shows the outcome on the card even when the store fails to record it', async () => {
     const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
+    h.failStore('finishWithResult');
     h.failStore('finishPending');
 
     await h.press(TG.amina, card, '✅ Do it');
@@ -154,8 +155,9 @@ describe('a press', () => {
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'done' }]);
   });
 
-  it('clears the payload in its own step, and a failure there is logged without touching the card', async () => {
+  it('logs a payload that could be cleared neither with the end nor after it, without touching the card', async () => {
     const card = await propose('add_comment', { identifier: 'OPS-12', text: 'private words' });
+    h.failStore('finishWithResult');
     h.failStore('clearPayload');
 
     await h.press(TG.amina, card, '✅ Do it');

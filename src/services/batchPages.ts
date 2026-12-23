@@ -7,9 +7,10 @@ import { htmlToPlain } from '../format/html';
 import { filterLinks, filterPlainLinks, type LinkPolicy } from '../format/links';
 import { logError, type Logger } from '../logger';
 import type { ChatMemory } from '../memory/chatMemory';
-import type { PendingAction, Store } from '../store/types';
+import type { PendingAction, PendingKind, Store } from '../store/types';
 import { TELEGRAM_MAX_TEXT, visibleLength } from '../text';
 import { MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
+import { endedFields, type EndedRow } from './cardEnd';
 import { batchProblemLines } from './updateIssues';
 import {
   parsePayload,
@@ -72,10 +73,7 @@ export const batchResultSchema = z.object({
   pages: z
     .array(z.object({ html: z.string(), plain: z.string(), links: z.array(z.object({ label: z.string(), url: z.string() })) }))
     .min(2),
-  /** How many steps the card had; a row written before this was kept has none, and stays pageable by anyone who could press it. */
-  steps: z.number().int().positive().optional(),
-  /** How the card ended, as `Store.clearPayload` keeps it on other cards. */
-  end: z.string().optional(),
+  ...endedFields,
 });
 
 export type BatchResult = z.infer<typeof batchResultSchema>;
@@ -123,6 +121,11 @@ export function notModified(error: unknown): boolean {
 /** What one person's tier lets them see and run of a card: only an exec's card may hold more steps than a member's. */
 export function withinTier(payload: ActionPayload, exec: boolean): boolean {
   return exec || payload.kind !== 'linear_batch' || payload.steps.length <= MAX_MEMBER_BATCH_CARD_STEPS;
+}
+
+/** `withinTier` for the results a finished card keeps; a list without its step count is an exec's only. */
+export function resultsWithinTier(kind: PendingKind, { steps }: EndedRow, exec: boolean): boolean {
+  return exec || kind !== 'linear_batch' || (steps !== undefined && steps <= MAX_MEMBER_BATCH_CARD_STEPS);
 }
 
 /** Whether someone of this tier may page the kept results: only an exec pages those of a card above a member's step limit; a row that does not hold its step count stays pageable. */

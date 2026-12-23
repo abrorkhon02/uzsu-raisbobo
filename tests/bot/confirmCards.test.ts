@@ -164,7 +164,7 @@ describe('the cards of a conversation', () => {
     await confirm(s, { cards: [id] });
 
     const ended = await shown(s, { conversation: TRIP });
-    expect(ended.cards).toEqual([{ id, messageId: expect.any(Number) as number, kind: 'set_due_date', state: 'done' }]);
+    expect(ended.cards).toMatchObject([{ id, state: 'done' }]);
     expect(ended.mark).not.toBe(waiting);
     await card(s, STATE, { conversation: TRIP });
     expect((await shown(s, { conversation: TRIP })).mark).not.toBe(ended.mark);
@@ -207,16 +207,16 @@ describe('the cards of a conversation', () => {
     expect(await listedIn(s)).toEqual([[due.id, 'failed'], [state.id, 'done'], [assign.id, 'skipped']]);
   });
 
-  it('are told as ended without asking Telegram who may see them', async () => {
+  it('are told as ended without asking Telegram who may see them when none has results', async () => {
     const s = await start();
     const { id } = await card(s, DUE);
-    await confirm(s, { cards: [id] });
+    await confirm(s, { skip: [id] });
     await shown(s);
     const before = s.h.tg.calls.filter(({ method }) => method === 'getChatMember').length;
     // Past the 30 seconds a card that waits may be shown on an earlier answer.
     s.h.now.value = new Date(s.h.now.value.getTime() + 31_000);
 
-    expect(await listedIn(s)).toEqual([[id, 'done']]);
+    expect(await listedIn(s)).toEqual([[id, 'skipped']]);
     expect(s.h.tg.calls.filter(({ method }) => method === 'getChatMember')).toHaveLength(before);
   });
 
@@ -632,6 +632,7 @@ describe('Do all beside another press', () => {
   it('answers done for a change that happened when the store and Telegram fail after it', async () => {
     const s = await start();
     const { id } = await card(s, DUE);
+    s.h.failStore('finishWithResult');
     s.h.failStore('finishPending');
     s.h.failStore('logAction');
     s.h.failStore('clearPayload');

@@ -1,9 +1,13 @@
 import { Prisma } from '@prisma/client';
 import { GrammyError, HttpError } from 'grammy';
+import { z } from 'zod';
 import { MeetingError } from '../calendar/meetings';
 import { LinearError } from '../linear/types';
 import { NotionError } from '../notion/types';
-import type { PendingAction } from '../store/types';
+import type { Clock } from '../clock';
+import { logError, type Logger } from '../logger';
+import type { PendingAction, Store } from '../store/types';
+import { MAX_BATCH_CARD_STEPS } from '../tools/definitions';
 import type { CardNote, InviteTargetResult, IssuesItemResult } from '../tools/actions';
 
 // The one owner of what a pressed card answers in the Mini App: the press, a second call and a card found already ended
@@ -46,6 +50,68 @@ export function cardEnd({ state, note, parts: all = [], access }: EndedCard): Ca
   // A run that stopped with every part accounted for made nothing; without parts, what it did is not known.
   if (state === 'unconfirmed' || (state === 'interrupted' && parts.length === 0)) return 'unconfirmed';
   return note !== undefined && CHANGED_NOTES.includes(note) ? 'changed' : 'failed';
+}
+
+const cardResultSchema = z.object({
+  /** What was to happen and where, as `CardItem.what`. */
+  what: z.string(),
+  /** What it is about, as `CardItem.title`, cut as the result in the chat cuts it. */
+  title: z.string(),
+  /** The key of the Linear issue it changed or made. */
+  identifier: z.string().optional(),
+  /** The page the Open button of the result in the chat leads to. */
+  url: z.string().optional(),
+  /** `not_run`: the run stopped before it. */
+  state: z.enum(['done', 'failed', 'unconfirmed', 'not_run']),
+  /** Why it is not done, in the words of the result in the chat. */
+  sentence: z.string().optional(),
+});
+
+/** What became of one action of a card that ended. Plain text without an e-mail address. */
+export type CardResult = z.infer<typeof cardResultSchema>;
+
+/** What the row of a finished card keeps in place of its payload. */
+export const endedFields = {
+  /** How the card ended, as `Store.clearPayload` keeps it on other cards. */
+  end: z.string().optional(),
+  /** How many steps a linear_batch card had, those left out included: only an exec is told the results of one above a member's limit. */
+  steps: z.number().int().positive().optional(),
+  /** One per action that was not left out; absent for a card whose results are not told. */
+  results: z.array(cardResultSchema).max(MAX_BATCH_CARD_STEPS).optional(),
+};
+const endedSchema = z.object(endedFields);
+export type EndedRow = z.infer<typeof endedSchema>;
+
+/** The results a finished card's row keeps; null for a row that keeps none. */
+export function keptResults({ state, payload }: Pick<PendingAction, 'state' | 'payload'>): (EndedRow & { results: CardResult[] }) | null {
+  if (state === 'pending' || state === 'running') return null;
+  const kept = endedSchema.safeParse(payload);
+  return kept.success && kept.data.results !== undefined ? { ...kept.data, results: kept.data.results } : null;
+}
+
+/**
+ * Ends a running row as `outcome`, with `kept` in place of its payload in the same write. True when the row holds it.
+ * When that write fails the row is ended without it, and the payload of a done or failed one is still to be cleared.
+ * Never rejects.
+ */
+export async function finishKeeping(
+  { store, clock, logger }: { store: Store; clock: Clock; logger: Logger },
+  id: string,
+  outcome: 'done' | 'failed' | 'interrupted',
+  kept: EndedRow,
+): Promise<boolean> {
+  try {
+    if (await store.finishWithResult(id, outcome, clock(), kept)) return true;
+  } catch (error) {
+    logError(logger, error, 'result_keep_failed');
+  }
+  try {
+    if (outcome === 'interrupted') await store.interruptPending(id, clock());
+    else await store.finishPending(id, outcome, clock());
+  } catch (error) {
+    logError(logger, error, 'pending_finish_failed');
+  }
+  return false;
 }
 
 /** Kept as the end of a card that a corrected one took the place of; as an end it is `changed`. */

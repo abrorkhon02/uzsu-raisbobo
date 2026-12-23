@@ -4,6 +4,7 @@ import { parseStoredSources } from '../format/sources';
 import type { MailWatchState } from '../mail/types';
 import { FILE_MARKER_PATTERN } from '../memory/constants';
 import type { BatchResult } from '../services/batchPages';
+import type { EndedRow } from '../services/cardEnd';
 import { profileName, profileUsername } from '../membership/profile';
 import { normalizeName } from '../people';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
@@ -326,7 +327,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     await this.prisma.pendingAction.updateMany({ where: { id }, data: { payload: end === undefined ? CLEARED : { end } } });
   }
 
-  async finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean> {
+  async finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult | EndedRow): Promise<boolean> {
     const updated = await this.prisma.pendingAction.updateMany({
       where: { id, state: 'running' },
       data: { state: outcome, resolvedAt: now, payload: result },
@@ -1440,7 +1441,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
             return gone ? 'missing' : 'not_running';
           }
         }
-        const finished = await tx.pendingAction.updateMany({ where: { id: change.actionId, state: 'running' }, data: { state: 'done', resolvedAt: change.now } });
+        const finished = await tx.pendingAction.updateMany({ where: { id: change.actionId, state: 'running' }, data: { state: 'done', resolvedAt: change.now, ...(change.kept === undefined ? {} : { payload: change.kept }) } });
         if (finished.count !== 1) return 'not_running';
         if (change.personId === null) {
           const name = change.after.name;

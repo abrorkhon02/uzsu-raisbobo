@@ -8,6 +8,7 @@ import { tokenize } from '../../src/knowledge/index';
 import { FILE_MARKER_PATTERN } from '../../src/memory/constants';
 import type { MailWatchState } from '../../src/mail/types';
 import type { BatchResult } from '../../src/services/batchPages';
+import type { EndedRow } from '../../src/services/cardEnd';
 import { titleOfStored, UNTITLED } from '../../src/conversationTitle';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
 import { isBefore } from '../../src/memory/history';
@@ -234,7 +235,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     await this.transition(id, () => true, { payload: end === undefined ? {} : { end } });
   }
 
-  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean> {
+  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult | EndedRow): Promise<boolean> {
     return this.transition(id, (r) => r.state === 'running', { state: outcome, resolvedAt: now, payload: structuredClone(result) });
   }
 
@@ -1372,7 +1373,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const action = this.pending.get(change.actionId);
     if (!action || action.state !== 'running') return Promise.resolve('not_running');
     const done = (): RegisterChangeOutcome => {
-      Object.assign(action, { state: 'done', resolvedAt: change.now });
+      Object.assign(action, { state: 'done', resolvedAt: change.now, ...(change.kept === undefined ? {} : { payload: structuredClone(change.kept) }) });
       return 'done';
     };
     if (!fieldsAllowed(change.after)) return Promise.resolve('conflict');

@@ -745,6 +745,7 @@ describe('linear_batch for an officer', () => {
     const card = target.tg.cardsIn(GROUP_ID)[0]!;
     const id = cardId(card);
     target.failStore('logAction', 2);
+    target.failStore('finishWithResult', 1);
     target.failStore('interruptPending', 1);
     target.failStore('clearPayload', 1);
     await target.press(OFFICER, card, '✅ Do it');

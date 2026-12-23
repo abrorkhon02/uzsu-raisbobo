@@ -1083,9 +1083,23 @@ send that is unknown, has ended or belongs to somebody else answers `{}`.
 `changes`, and `history` without `before`, also carry `cards`: the confirmation cards of this conversation that wait or
 run, oldest first, to their asker only, and absent when there are none. Each is
 `{ id, messageId, kind, title, lines, items, state, doAll }`. For 30 minutes after a card ended (`ENDED_CARDS_MS`) the list
-keeps `{ id, messageId, kind, state }` of it, where `state` is how it ended in the words of the table below, and
-`replaced: true` when a corrected card took its place. A card past its ten minutes is `expired` there at once, before
-the sweep has ended it. `messageId` is the `id` of the card's row in the history of the
+keeps `{ id, messageId, kind, state, replaced?, results? }` of it, where `state` is how it ended in the words of the table
+below, and `replaced: true` when a corrected card took its place. A card past its ten minutes is `expired` there at once,
+before the sweep has ended it. `results` says what became of each action (`cardResults` in `src/tools/actions.ts`): one
+`{ what, title, identifier?, url?, state, sentence? }` for a single action, and one per step for a list of Linear changes,
+in the order of the steps and at most 100. `what` and `title` are those of the card's item, the title cut at 120 characters;
+`identifier` is the key of the Linear issue; `url` is the page the Open button of the result in the chat leads to, so only
+an action that was made has one. `state` is `done`, `failed`, `unconfirmed` (it may have been made) or `not_run` (the run
+stopped before it); an action made only in part is `failed`. `sentence` says why an action is not `done`, in the words of the
+result in the chat and never those of an error. A step that was left out is not in the list.
+
+The results are written to the row of the card in place of its payload, in the write that finishes it, and go with the row
+a day later. They hold no description, comment, guest or e-mail address (that of an invite is masked). They are told by
+the rule of an open card: on a fresh answer of Telegram, to an asker whose rank may press a card of this kind and size now
+and may read the card's row. Anyone else gets the card without them, and so does everyone while Telegram cannot be asked. No results
+are kept of a card that expired, was cancelled or replaced, or whose run a restart broke off, nor of the two kinds that act
+on a stored message, `forget_message` and `save_fact`: a result would go on naming a message that is gone or may be
+forgotten at any time. `messageId` is the `id` of the card's row in the history of the
 main chat, where every card is stored, so the page shows a card once. `title` and `lines` are the text of the chat
 message without markup, a long list of changes whole instead of in pages. `items` is the card as data (`cardItems` in
 `src/tools/actions.ts`): one item per action, and for a list of Linear changes one per step, so that the step number is
