@@ -502,6 +502,26 @@ describe('chat files: a question that waits for its files', () => {
 
     expect([list(page).querySelectorAll('.mw').map((node) => words(node)), chips(page).map((chip) => chip[0]), page.byId('text').value.length]).toEqual([['Summ'], ['a.png'], 4000]);
   });
+
+  /** "Summ" stands unsent with a.png in the tray, below a field that had no room for its text. */
+  const besideText = async (send: Reply[]) => {
+    const page = await waits('Summ', [png('a.png'), png('b.png')], { send });
+    await page.type(page.byId('text'), 'x'.repeat(4000));
+    await took(0);
+    await answer(1, 422, { state: 'file_refused', reason: 'type' });
+    return page;
+  };
+
+  it('keeps its files from the next question, and sends them by Try again', async () => {
+    const page = await besideText([answered(), answered()]);
+
+    await submit(page, 'Something else');
+    const between = chips(page).map((chip) => chip[0]);
+    await page.click(page.find('[data-action="retry"]'));
+
+    expect(sends(page).map((body) => [body.text, body.files])).toEqual([['Something else', undefined], ['Summ', ['id-0']]]);
+    expect([between, chips(page)]).toEqual([['a.png'], []]);
+  });
 });
 
 describe('chat files: focus on a question that waits for its files', () => {

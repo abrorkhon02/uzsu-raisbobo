@@ -778,5 +778,5 @@ Overrules: D-087 in part.
 
 Decision: a fix extends the test that covers its rule; it brings a new test only when none exists. Tests stay for access, private words, limits and money, nothing running twice, and data that must survive. Looks, fades and timings get one test per kind of surface. A test file is trimmed when it is next worked on.
 Why: owner, 2026-12-23, on the number of tests. The suite had grown past the product code, partly with one test per review finding.
-Status: in force. The first six files of the page and the web chat are trimmed.
+Status: in force. The first seven files of the page and the web chat are trimmed.
 Overrules: nothing.
