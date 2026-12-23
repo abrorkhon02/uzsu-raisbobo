@@ -55,6 +55,11 @@ export type Tier = { kind: 'exec'; person: Person } | { kind: 'officer' } | { ki
 /** How much a tier may see: an answer, a page or a post of one rank is open only to a tier at least as high. */
 export const TIER_RANK: Readonly<Record<Tier['kind'], number>> = { none: 0, member: 1, officer: 2, exec: 3 };
 
+/** Whether someone of the rank `held` may read what needs `needed`. */
+export const rankReaches = (held: Tier['kind'], needed: AnswerRank): boolean => TIER_RANK[held] >= TIER_RANK[needed];
+
+export const higherRank = (one: AnswerRank, other: AnswerRank): AnswerRank => (rankReaches(one, other) ? one : other);
+
 /**
  * The membership lookups of ONE access decision, by "<chatId>:<userId>": each is asked of Telegram once, past the cache,
  * however often the decision needs it. A new decision starts a new one; answers never carry over between decisions.

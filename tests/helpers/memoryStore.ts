@@ -10,6 +10,7 @@ import type { MailWatchState } from '../../src/mail/types';
 import type { BatchResult } from '../../src/services/batchPages';
 import { titleOfStored, UNTITLED } from '../../src/conversationTitle';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
+import { isBefore } from '../../src/memory/history';
 import type {
   CalendarAccount,
   CalendarLinkRequest,
@@ -35,6 +36,8 @@ import type {
   ChatContextQuery,
   ChatContextRow,
   ChatRowCursor,
+  ConversationSummary,
+  SummaryClaim,
   Conversation,
   ConversationPurge,
   PurgedConversations,
@@ -860,6 +863,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   private dropRow(key: string): boolean {
+    this.forgetSummary(key);
     this.chatReactions.delete(key);
     this.chatAnswers.delete(key);
     return this.chatMessages.delete(key);
@@ -961,6 +965,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<boolean> {
     const row = this.chatRow(chatId, conversationId, messageId);
     if (!row) return Promise.resolve(false);
+    if (row.text !== text) this.forgetSummary(`${chatId}:${messageId}`);
     row.text = text;
     row.revision = (row.revision ?? 0) + 1;
     return Promise.resolve(true);
@@ -1019,6 +1024,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(this.retitled(rowConversation(chatId, conversationId), () => this.dropRow(`${chatId}:${messageId}`)));
   }
 
+  private groupBound({ originChatId, pageId }: Pick<ChatAnswerOf, 'originChatId' | 'pageId'>): boolean {
+    if (originChatId !== undefined || pageId === undefined) return originChatId !== undefined;
+    const page = this.answerPages.get(pageId);
+    return page === undefined || page.kind === 'summary' || page.chatId < 0 || page.originChatId !== undefined || (page.sourceChatIds ?? []).length > 0;
+  }
+
   chatContext(query: ChatContextQuery): Promise<ChatContextRow[]> {
     const rows: ChatContextRow[] = [];
     for (const [key, message] of this.chatMessages) {
@@ -1049,13 +1060,14 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         ...(answer?.pageId === undefined ? {} : { pageId: answer.pageId }),
         ...(answer === undefined ? {} : { rank: answer.rank }),
         ...(answer?.originChatId === undefined ? {} : { originChatId: answer.originChatId }),
+        ...(query.forSummary === true && answer !== undefined && this.groupBound(answer) ? { groupBound: true as const } : {}),
         ...(answer?.sources === undefined || answer.sources.length === 0 ? {} : { sources: answer.sources.map((source) => ({ ...source })) }),
         ...(message.reply?.messageId !== undefined ? { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } } : quote === undefined ? {} : { reply: { quote } }),
         ...(reaction === undefined ? {} : { reaction }),
       });
     }
     return Promise.resolve(
-      rows.sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId).slice(0, Math.max(0, query.limit)),
+      rows.sort((a, b) => (query.forSummary === true ? -1 : 1) * (b.date.getTime() - a.date.getTime() || b.messageId - a.messageId)).slice(0, Math.max(0, query.limit)),
     );
   }
 
@@ -1097,14 +1109,42 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   /** The start marks by chat and conversation, like conversation_memory. */
-  readonly historyStarts = new Map<string, { chatId: number; conversationId: ConversationId; start: ChatRowCursor }>();
+  readonly historyStarts = new Map<string, { chatId: number; conversationId: ConversationId; start: ChatRowCursor; summary?: ConversationSummary | null; epoch?: number; claimedAt?: Date | null }>();
+
+  /** As the trigger on chat_messages. */
+  private forgetSummary(messageKey: string): void {
+    const message = this.chatMessages.get(messageKey);
+    const row = message === undefined ? undefined : this.historyStarts.get(`${message.chatId}:${message.conversationId}`);
+    if (message === undefined || row === undefined || (!row.summary && !row.claimedAt)) return;
+    if (isBefore(message, row.start) || (row.summary && isBefore(message, row.summary.to))) Object.assign(row, { summary: null, claimedAt: null, epoch: (row.epoch ?? 0) + 1 });
+  }
+
+  conversationSummary(chatId: number, conversationId: ConversationId): Promise<ConversationSummary | null> {
+    return Promise.resolve(this.historyStarts.get(`${chatId}:${conversationId}`)?.summary ?? null);
+  }
+
+  claimSummary(chatId: number, conversationId: ConversationId, { at, staleBefore, discard }: { at: Date; staleBefore: Date; discard: boolean }): Promise<SummaryClaim | null> {
+    const row = this.historyStarts.get(`${chatId}:${conversationId}`);
+    if (row === undefined || (row.claimedAt && row.claimedAt > staleBefore) || this.conversations.get(conversationId ?? '')?.kind === 'thread') return Promise.resolve(null);
+    Object.assign(row, { claimedAt: at, epoch: (row.epoch ?? 0) + 1, ...(discard ? { summary: null } : {}) });
+    return Promise.resolve({ epoch: row.epoch!, start: row.start, summary: row.summary ?? null });
+  }
+
+  settleSummary(chatId: number, conversationId: ConversationId, epoch: number, summary: ConversationSummary | null): Promise<boolean> {
+    const row = this.historyStarts.get(`${chatId}:${conversationId}`);
+    if (row?.epoch !== epoch) return Promise.resolve(false);
+    Object.assign(row, { claimedAt: null, ...(summary === null ? {} : { summary }) });
+    return Promise.resolve(true);
+  }
 
   historyStart(chatId: number, conversationId: ConversationId): Promise<ChatRowCursor | null> {
     return Promise.resolve(this.historyStarts.get(`${chatId}:${conversationId}`)?.start ?? null);
   }
 
   setHistoryStart(chatId: number, conversationId: ConversationId, start: ChatRowCursor): Promise<void> {
-    this.historyStarts.set(`${chatId}:${conversationId}`, { chatId, conversationId, start });
+    const key = `${chatId}:${conversationId}`;
+    const row = this.historyStarts.get(key);
+    if (row === undefined || isBefore(row.start, start)) this.historyStarts.set(key, { ...row, chatId, conversationId, start });
     return Promise.resolve();
   }
 
@@ -1119,8 +1159,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     let purged = 0;
     for (const [key, message] of this.chatMessages) {
       if (message.conversationId === null && message.date < before) {
-        this.chatMessages.delete(key);
-        this.chatAnswers.delete(key);
+        this.dropRow(key);
         purged += 1;
       }
     }

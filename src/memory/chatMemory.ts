@@ -6,10 +6,11 @@ import { isReaction } from '../format/reactions';
 import { tokenize } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
-import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, NewConversation, PurgedConversations, SavedFact, Store, StoredSource } from '../store/types';
+import type { AnswerRank, ChatContextRow, ChatMessageRecord, ChatRowCursor, ConversationId, ConversationSummary, NewConversation, PurgedConversations, SavedFact, Store, StoredSource } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { truncate } from '../text';
 import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, HISTORY_MAX_ROWS, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
+import { ConversationSummaries, type RowReader } from './conversationSummary';
 import { cutHistory, uncachedCut } from './history';
 import { cardMark, contextLine, senderLabel, transcript, type ContextLine } from './lines';
 import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
@@ -134,11 +135,17 @@ export interface ConversationHistory {
   older: ContextLine[];
   /** The start mark moved in this turn. */
   moved: boolean;
+  /** Where the history starts; null while there is no row. */
+  start: ChatRowCursor | null;
+  /** The running summary as this reader may have it, null without one. */
+  summary: ConversationSummary | null;
+  /** The highest rank of the bot's rows this turn may read, by the lookup the rows were read under. */
+  rank: AnswerRank;
 }
 
 /**
- * What is still told of the rows that left the history, oldest first: the newest OLDER_MESSAGES within WINDOW_MAX_CHARS, which
- * the context brief condenses for each question. The place where a stored summary of them is to be made.
+ * What is still told of the rows that left the history, oldest first: the newest OLDER_MESSAGES within WINDOW_MAX_CHARS. The
+ * context brief condenses those the running summary does not reach.
  */
 function leaving(rows: readonly ContextLine[]): ContextLine[] {
   return newestWithin(rows.slice(-OLDER_MESSAGES).reverse(), WINDOW_MAX_CHARS);
@@ -203,9 +210,20 @@ export interface ChatMemoryOptions {
 export class ChatMemory {
   /** The one access policy every read, store and forget goes through. */
   private readonly policy: MemoryAccess;
+  /** The running summaries of the private conversations. */
+  readonly summaries: ConversationSummaries;
 
   constructor(private readonly options: ChatMemoryOptions) {
+    const { store, clock, logger } = options;
     this.policy = this.policyOn(options.access);
+    this.summaries = new ConversationSummaries({
+      store,
+      clock,
+      logger,
+      // The question itself is no exception here: its own row can stand before the start.
+      reader: (key) => this.reader({ ...key, messageId: 0, siblingIds: [] }, true),
+      toLine: (row) => this.toLine(row),
+    });
   }
 
   private policyOn(access: Access): MemoryAccess {
@@ -370,9 +388,9 @@ export class ChatMemory {
    * window, so an answer never waits on it.
    */
   async context(key: WindowKey): Promise<ChatContext> {
-    const rows = await this.rows(key, this.ago(WINDOW_MS), CONTEXT_ROWS);
-    if (rows === null) return { recent: [], older: [] };
-    const lines = rows.map((row) => this.toLine(row));
+    const read = await this.rows(key, this.ago(WINDOW_MS), CONTEXT_ROWS);
+    if (read === null) return { recent: [], older: [] };
+    const lines = read.rows.map((row) => this.toLine(row));
     return {
       recent: newestWithin(lines.slice(0, RECENT_MESSAGES), RECENT_MAX_CHARS),
       older: newestWithin(lines.slice(RECENT_MESSAGES, RECENT_MESSAGES + OLDER_MESSAGES), WINDOW_MAX_CHARS),
@@ -389,7 +407,7 @@ export class ChatMemory {
    */
   async conversation(key: WindowKey, short = false): Promise<ConversationHistory | null> {
     const { store, clock, logger } = this.options;
-    const none: ConversationHistory = { history: [], older: [], moved: false };
+    const none: ConversationHistory = { history: [], older: [], moved: false, start: null, summary: null, rank: 'member' };
     const now = clock();
     let mark: ChatRowCursor | null;
     try {
@@ -401,8 +419,9 @@ export class ChatMemory {
     const since = new Date(now.getTime() - WINDOW_MS);
     // One row past the cap tells a history over it; the rest is for what left.
     // From the mark itself, not a length of time: the clock has moved on by the time of the read, and the first row would be lost.
-    const rows = await this.rows(key, mark !== null && mark.date < since ? mark.date : since, HISTORY_MAX_ROWS + 1 + OLDER_MESSAGES);
-    if (rows === null) return none;
+    const read = await this.rows(key, mark !== null && mark.date < since ? mark.date : since, HISTORY_MAX_ROWS + 1 + OLDER_MESSAGES);
+    if (read === null) return none;
+    const { rows, rank } = read;
     const { history, left, start, moved } = cutHistory(rows.map((row) => this.toLine(row)).reverse(), mark, now, since);
     if (start !== null && start !== mark) {
       try {
@@ -412,7 +431,8 @@ export class ChatMemory {
       }
     }
     const cut = short ? uncachedCut(history, now) : 0;
-    return { history: history.slice(cut), older: leaving([...left, ...history.slice(0, cut)].filter((line) => line.date >= since)), moved };
+    const summary = await this.summaries.stored(key, rank);
+    return { history: history.slice(cut), older: leaving([...left, ...history.slice(0, cut)].filter((line) => line.date >= since)), moved, start, summary, rank };
   }
 
   /**
@@ -422,9 +442,9 @@ export class ChatMemory {
    * in this chat and thread go in first, then the newest messages up to the cap. A failed read gives nothing.
    */
   async history(key: WindowKey, range: HistoryRange, question: string): Promise<ContextLine[]> {
-    const rows = await this.rows(key, this.ago(range === 'deep' ? MEMORY_MS : WINDOW_MS), range === 'deep' ? DEEP_ROWS : WINDOW_ROWS);
-    if (rows === null || rows.length === 0) return [];
-    const lines = rows.map((row) => this.toLine(row));
+    const read = await this.rows(key, this.ago(range === 'deep' ? MEMORY_MS : WINDOW_MS), range === 'deep' ? DEEP_ROWS : WINDOW_ROWS);
+    if (read === null || read.rows.length === 0) return [];
+    const lines = read.rows.map((row) => this.toLine(row));
     if (transcript(lines).length <= DEEP_MAX_CHARS) return lines.reverse();
     let found: RecalledMessage[] = [];
     try {
@@ -528,31 +548,42 @@ export class ChatMemory {
     return new Date(this.options.clock().getTime() - ms);
   }
 
-  /** The rows of the key's chat, conversation and thread dated `since` or later, newest first, or null when the asker may not read them or the read failed. */
-  private async rows(key: WindowKey, since: Date, limit: number): Promise<ChatContextRow[] | null> {
-    const { store, logger } = this.options;
+  /** The rows of the key's chat, conversation and thread dated `since` or later, newest first, with the rank they were read at, or null when the asker may not read them or the read failed. */
+  private async rows(key: WindowKey, since: Date, limit: number): Promise<{ rows: ChatContextRow[]; rank: AnswerRank } | null> {
     try {
-      const { chats, execRows, officerRows } = await this.policy.scope(askerOf(key), key.chatId, {
-        fresh: false,
-        ...(key.inChat === true ? { inChat: true } : {}),
-      });
-      if (!chats.includes(key.chatId)) return null;
-      const siblings = new Set(key.siblingIds ?? []);
-      const found = await store.chatContext({
-        chatId: key.chatId,
-        conversationId: key.conversationId,
-        threadId: key.threadId,
-        since,
-        excludeMessageId: key.messageId,
-        limit: limit + siblings.size,
-        includeExecRows: execRows,
-        includeOfficerRows: officerRows,
-      });
-      return siblings.size === 0 ? found : found.filter((row) => !siblings.has(row.messageId)).slice(0, limit);
+      const reader = await this.reader(key);
+      return reader === null ? null : { rows: await reader.rows(since, limit), rank: reader.rank };
     } catch (error) {
-      logError(logger, error, 'memory_window_failed');
+      logError(this.options.logger, error, 'memory_window_failed');
       return null;
     }
+  }
+
+  /** What the asker may read of the key's chat, decided by one lookup of their access; null when that is nothing. */
+  private async reader(key: WindowKey, forSummary = false): Promise<RowReader | null> {
+    const { chats, execRows, officerRows } = await this.policy.scope(askerOf(key), key.chatId, {
+      fresh: false,
+      ...(key.inChat === true ? { inChat: true } : {}),
+    });
+    if (!chats.includes(key.chatId)) return null;
+    const siblings = new Set(key.siblingIds ?? []);
+    return {
+      rank: execRows ? 'exec' : officerRows ? 'officer' : 'member',
+      rows: async (since, limit) => {
+        const found = await this.options.store.chatContext({
+          chatId: key.chatId,
+          conversationId: key.conversationId,
+          threadId: key.threadId,
+          since,
+          excludeMessageId: key.messageId,
+          limit: limit + siblings.size,
+          includeExecRows: execRows,
+          includeOfficerRows: officerRows,
+          ...(forSummary ? { forSummary: true as const } : {}),
+        });
+        return siblings.size === 0 ? found : found.filter((row) => !siblings.has(row.messageId)).slice(0, limit);
+      },
+    };
   }
 
   /** Whether the chat is excluded from memory: nothing of it is stored or read. */

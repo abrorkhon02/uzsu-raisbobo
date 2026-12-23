@@ -7,8 +7,9 @@ import { DEFAULT_MODEL, EXEC_MAX_TOKENS } from './config';
 import { afterChange, line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
 import { indentLaterLines, transcript, type ChatMemory, type ContextLine, type ConversationHistory, type RecalledMessage, type WindowKey, OWN_MARK } from './memory/chatMemory';
-import { ContextBrief } from './memory/contextBrief';
-import { historyMessages, historyTokens, requestMessages, stateLines, withoutCopiedMark, type HistoryMessage } from './memory/history';
+import { reachesStart } from './memory/conversationSummary';
+import { BRIEF_BESIDE_MS, BRIEF_TIMEOUT_MS, ContextBrief } from './memory/contextBrief';
+import { historyMessages, historyTokens, isBefore, requestMessages, stateLines, withoutCopiedMark, type HistoryMessage } from './memory/history';
 import type { MailAccess, MailChat } from './mail/access';
 import type { ModelClient } from './model/client';
 import { tokenCounts, usageCost, webSearchRequests } from './model/cost';
@@ -19,7 +20,7 @@ import { normalizeTurnUrl } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { Citations, markedSources, movedMarks, type MarkedText } from './format/citations';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, HISTORY_INTRO, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, countryNote, newestCardBlock } from './model/prompt';
+import { BRIEF_BLOCK, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, HISTORY_INTRO, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock } from './model/prompt';
 import { languageOf } from './language';
 import type { People } from './people';
 import { namesOwnCard, NO_CARD_POSTED } from './model/cardClaims';
@@ -27,7 +28,7 @@ import { takesBack } from './services/corrections';
 import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
-import type { AnswerRank, MemberRequestOutcome, SpendPool, Store } from './store/types';
+import type { AnswerRank, ConversationSummary, MemberRequestOutcome, SpendPool, Store } from './store/types';
 import { canSummariseGroup, collectSummaryMaterial, fitSummary, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_OWN_CHAT, SUMMARY_WRONG_DAYS, SUMMARY_UNREACHABLE, summaryNoMessages, summaryRange, summaryRefusal, type SummaryMaterial, type SummaryRange, type TargetResolution } from './summaries/chatSummaries';
 import { summaryDays, summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
@@ -278,6 +279,17 @@ interface TurnContext {
   /** A confirmation card of the chat waits for its press. */
   cardWaits: boolean;
   history?: TurnHistory;
+}
+
+/** What a turn is told of the messages before those it reads word for word. */
+interface EarlierPart {
+  /** The running summary of a private conversation. */
+  summary: string | null;
+  brief: string | null;
+  /** What left the history in the last days, covered or not. */
+  older: readonly ContextLine[];
+  /** Earlier messages stay that neither the summary nor the brief covers. */
+  gap: boolean;
 }
 
 /** One run of the model loop, as answer() and answerMember() set it up. */
@@ -1062,22 +1074,23 @@ export class Assistant {
   /** The window as blocks: what `surroundings` gives, then the newest RECENT_MESSAGES messages word for word. */
   private async windowContext(turn: Turn, key: WindowKey): Promise<TurnContext> {
     const { recent, older } = await this.options.memory.context(key);
-    const blocks = await this.surroundings(turn, key, recent, older);
+    const [blocks] = await this.surroundings(turn, key, recent, async () => ({ summary: null, brief: older.length === 0 ? null : await this.briefOf(turn, key, older), older, gap: false }));
     if (recent.length > 0) blocks.push(`${RECENT_BLOCK}\n${transcript(recent, markedAsker(key))}`);
     return { blocks, cardWaits: hasWaitingCard(older, recent) };
   }
 
   /** A private conversation: its history as earlier messages of the request, and as blocks what `surroundings` gives and the state of its cards and reactions. */
-  private async conversationContext(turn: Turn, key: WindowKey, { history, older, moved }: ConversationHistory, short: boolean): Promise<TurnContext> {
+  private async conversationContext(turn: Turn, key: WindowKey, conversation: ConversationHistory, short: boolean): Promise<TurnContext> {
+    const { history, older, moved } = conversation;
     const now = this.options.clock();
-    const blocks = await this.surroundings(turn, key, history, older);
+    const [blocks, { summary }] = await this.surroundings(turn, key, history, () => this.earlierPart(turn, key, conversation));
     const states = stateLines(history, now);
     if (states.length > 0) blocks.push(`${STATES_BLOCK}\n${states.join('\n')}`);
     return {
       blocks,
       cardWaits: hasWaitingCard(older, history),
       history: {
-        messages: historyMessages(history, HISTORY_INTRO, markedAsker(key)),
+        messages: historyMessages(history, HISTORY_INTRO, markedAsker(key), summary === null ? null : `${SUMMARY_BLOCK}\n  ${indentLaterLines(summary)}`),
         rows: history.length,
         tokens: historyTokens(history, now),
         moved,
@@ -1088,34 +1101,84 @@ export class Assistant {
   }
 
   /**
+   * What is told of a private conversation before its history: the running summary, brought up to the start when it does not
+   * reach it, and a brief of the older messages the summary does not cover. The brief is started once the step has taken
+   * BRIEF_BESIDE_MS, or at once when it gave nothing or ended short of the start. The turn waits BRIEF_TIMEOUT_MS for both
+   * together; a step that takes longer is stored for the next question, a brief nobody waits for any more is stopped. The
+   * summary is always the stored one as this reader may have it, read again after every wait, since a message it covers may
+   * have been forgotten meanwhile. Earlier messages in neither are told as a gap.
+   */
+  private async earlierPart(turn: Turn, key: WindowKey, { older, start, summary: stored, rank }: ConversationHistory): Promise<EarlierPart> {
+    const { memory, clock, briefTimeoutMs = BRIEF_TIMEOUT_MS } = this.options;
+    const startedAt = clock().getTime();
+    const beyond = (summary: ConversationSummary | null): readonly ContextLine[] => (summary === null ? older : older.filter((line) => !isBefore(line, summary.to)));
+    const stop = new AbortController();
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const after = (ms: number): Promise<null> => new Promise((resolve) => timers.push(setTimeout(() => resolve(null), ms)));
+    const end = after(briefTimeoutMs);
+    // One brief a turn, of the lines it is first asked for.
+    let started: Promise<{ text: string; rows: number } | null> | undefined;
+    const briefOn = (lines: readonly ContextLine[]): NonNullable<typeof started> => {
+      const write = async (): Promise<{ text: string; rows: number } | null> => {
+        const timeoutMs = briefTimeoutMs - (clock().getTime() - startedAt);
+        const text = lines.length === 0 || timeoutMs <= 0 ? null : await this.briefOf(turn, key, lines, { timeoutMs, stop: stop.signal });
+        return text === null ? null : { text, rows: lines.length };
+      };
+      return (started ??= write());
+    };
+    try {
+      let summary = stored;
+      let brief: Awaited<ReturnType<typeof briefOn>> = null;
+      if (!reachesStart(stored, start) && this.limiter.hasRoom(turn.userId, startedAt)) {
+        const step = memory.summaries.fill(key, (earlier, messages) => this.brief.condense(earlier, transcript(messages, markedAsker(key)), { pool: turn.pool, userId: turn.userId }));
+        // Only a wait: a brief that is there first ends it, one that failed does not.
+        await Promise.race([step, end, after(BRIEF_BESIDE_MS).then(async () => (await briefOn(beyond(stored))) ?? end)]);
+        summary = await memory.summaries.stored(key, rank);
+      }
+      if (beyond(summary).length > 0) {
+        brief = await Promise.race([briefOn(beyond(summary)), end]);
+        summary = await memory.summaries.stored(key, rank);
+      }
+      // A summary forgotten after the brief began leaves messages that neither tells of.
+      const uncovered = beyond(summary).length;
+      return { summary: summary?.text ?? null, brief: brief?.text ?? null, older, gap: uncovered === 0 ? !reachesStart(summary, start) : uncovered > (brief?.rows ?? 0) };
+    } finally {
+      stop.abort();
+      timers.forEach(clearTimeout);
+    }
+  }
+
+  /** The brief of these messages for the question. It is not a question and takes no slot of the hourly limit, but a person already at the limit gets none: the turn ends without a model call. */
+  private briefOf(turn: Turn, key: WindowKey, older: readonly ContextLine[], limits?: { timeoutMs: number; stop: AbortSignal }): Promise<string | null> {
+    if (!this.limiter.hasRoom(turn.userId, this.options.clock().getTime())) return Promise.resolve(null);
+    return this.brief.brief(transcript(older, markedAsker(key)), turn.text, { pool: turn.pool, userId: turn.userId }, limits);
+  }
+
+  /**
    * The blocks around the messages sent word for word, in order: recalled messages, and the brief of the older part
    * (always condensed, never word for word). Every block is labelled as quoted chat data. The older part is left out when
    * the brief is skipped by the spend guard or fails; the answer never waits on it.
    */
-  private async surroundings(turn: Turn, key: WindowKey, recent: readonly ContextLine[], older: readonly ContextLine[]): Promise<string[]> {
+  private async surroundings(turn: Turn, key: WindowKey, recent: readonly ContextLine[], before: () => Promise<EarlierPart>): Promise<[string[], EarlierPart]> {
     const askerId = markedAsker(key);
-    const olderText = transcript(older, askerId);
     const facts = turn.context.turn;
     const people = (lines: readonly ContextLine[]): string[] => lines.filter((line) => !line.bot).map((line) => line.text);
     noteMeetLinks(facts, people(recent));
-    // The brief is not a question and takes no slot of the hourly limit, but a person already at the limit gets no brief: the turn ends without a model call.
-    const briefed = older.length > 0 && this.limiter.hasRoom(turn.userId, this.options.clock().getTime());
-    const [brief, recalled] = await Promise.all([
-      briefed ? this.brief.brief(olderText, turn.text, { pool: turn.pool, userId: turn.userId }) : Promise.resolve(null),
-      this.autoRecall(key, turn.text, recent),
-    ]);
+    const [earlier, recalled] = await Promise.all([before(), this.autoRecall(key, turn.text, recent)]);
+    const { summary, brief, older, gap } = earlier;
     const blocks: string[] = [];
     if (recalled.length > 0) blocks.push(`${RECALL_BLOCK}\n${recalled.map((hit) => recallLine(hit, askerId !== undefined)).join('\n')}`);
     noteRecalledMeetLinks(facts, key.chatId, recalled);
     if (brief !== null) {
       blocks.push(`${BRIEF_BLOCK}\n${brief}`);
-      noteMeetLinks(facts, people(older));
     }
+    if (brief !== null || summary !== null) noteMeetLinks(facts, people(older));
+    if (gap) blocks.push(EARLIER_GAP);
     this.options.logger.info(
-      { event: 'context_built', recent: recent.length, older_chars: olderText.length, brief_used: brief !== null, recall_hits: recalled.length },
+      { event: 'context_built', recent: recent.length, older_chars: transcript(older, askerId).length, summary_used: summary !== null, brief_used: brief !== null, recall_hits: recalled.length },
       'context built',
     );
-    return blocks;
+    return [blocks, earlier];
   }
 
   /** The knowledge pages that cover the question; null when none does or this turn may not search them. */

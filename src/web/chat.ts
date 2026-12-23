@@ -1,4 +1,4 @@
-import { TIER_RANK, type LookupLog, type Tier } from '../access';
+import { rankReaches, TIER_RANK, type LookupLog, type Tier } from '../access';
 import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, sameReply, withoutQuote, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
@@ -17,7 +17,7 @@ import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversat
 import { summaryRowParts, threadRowParts, type SummaryRowPart } from '../summaries/summaryRows';
 import { conversationTitle } from '../conversationTitle';
 import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
-import { Conversations, holds, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
+import { Conversations, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
 
@@ -457,7 +457,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         answer.access.tier(userId, { fresh: true }),
         result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
       ]);
-      if (!holds(tier.kind, result.rank) || !scoped || !pageOpen || followUp?.expired() === true) return refusal();
+      if (!rankReaches(tier.kind, result.rank) || !scoped || !pageOpen || followUp?.expired() === true) return refusal();
       // Judged for its first reading by the turn; a page may have closed to its reader since.
       if (replayed !== undefined && result.kind === 'answered' && result.answer !== null && tier.kind !== 'none') sources = await sourcesNow(userId, conversationId, tier.kind, result.answer.id);
     }
@@ -708,7 +708,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const log: LookupLog = { failed: false };
     if (!(await inOriginGroup(access, userId, originChatId, { log }))) return { kind: log.failed ? 'busy' : 'refused' };
     /** Whether a poster holding `kind` may post this answer into the target group. */
-    const fits = (kind: Tier['kind']): boolean => kind !== 'none' && holds(kind, rank) && target.kind === (rank !== 'member' || kind !== 'member' ? 'exec' : 'members');
+    const fits = (kind: Tier['kind']): boolean => kind !== 'none' && rankReaches(kind, rank) && target.kind === (rank !== 'member' || kind !== 'member' ? 'exec' : 'members');
     if (!fits(tier.kind) || !(await access.inGroup(userId, target.chatId, { fresh: true }))) return { kind: 'refused' };
 
     // The page holds the summary, a blank line and the details; a page that does not start with the row's summary is split again.

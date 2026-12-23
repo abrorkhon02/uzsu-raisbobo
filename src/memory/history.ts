@@ -54,7 +54,8 @@ const rowTokens = (line: ContextLine, now: Date): number => estimateTokens(histo
 export const historyTokens = (lines: readonly ContextLine[], now: Date): number => lines.reduce((sum, line) => sum + rowTokens(line, now), 0);
 
 const cursorOf = (line: ContextLine): ChatRowCursor => ({ date: line.date, messageId: line.messageId });
-const isBefore = (line: ContextLine, mark: ChatRowCursor): boolean =>
+/** Whether a message stands before a place in the order of the chat. */
+export const isBefore = (line: ChatRowCursor, mark: ChatRowCursor): boolean =>
   line.date.getTime() < mark.date.getTime() || (line.date.getTime() === mark.date.getTime() && line.messageId < mark.messageId);
 
 export interface HistoryCut {
@@ -122,11 +123,13 @@ export interface HistoryMessage {
 /**
  * The history as messages of the request, oldest first: the person's rows as the user, the bot's as the assistant, one
  * text block a row and neighbours of one role in one message, so a later row only ever adds blocks. `intro` opens it,
- * which also makes the first message the user's when the first row is the bot's. Every block of the user ends with a line break. Nothing for no rows.
+ * which also makes the first message the user's when the first row is the bot's. Every block of the user ends with a line break.
+ * `earlier`, the summary of what stood before the rows, comes ahead of `intro`. Nothing for no rows and no summary.
  */
-export function historyMessages(lines: readonly ContextLine[], intro: string, askerId?: number): HistoryMessage[] {
-  if (lines.length === 0) return [];
-  const messages: HistoryMessage[] = [{ role: 'user', content: [{ type: 'text', text: `${intro}\n` }] }];
+export function historyMessages(lines: readonly ContextLine[], intro: string, askerId?: number, earlier: string | null = null): HistoryMessage[] {
+  const opening = [...(earlier === null ? [] : [earlier]), ...(lines.length === 0 ? [] : [intro])];
+  if (opening.length === 0) return [];
+  const messages: HistoryMessage[] = [{ role: 'user', content: opening.map((text) => ({ type: 'text', text: `${text}\n` })) }];
   for (const line of lines) {
     const role = line.bot ? 'assistant' : 'user';
     const block: Anthropic.TextBlockParam = { type: 'text', text: historyText(line, askerId) };
