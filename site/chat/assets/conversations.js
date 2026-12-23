@@ -219,6 +219,7 @@ export function chatCalls(initData, told = () => {}) {
       post: (answerId, targetChatId) => call('/api/chat/post', { ...own(), answerId, targetChatId }),
       react: (messageId, emoji) => call('/api/chat/react', { ...own(), messageId, emoji }),
       removeMessage: (message, keepalive) => call('/api/chat/remove', { ...own(), message }, undefined, keepalive),
+      noteUndo: (body) => within(CHECK_LIMIT_MS, '/api/chat/noteundo', body),
     };
   };
 

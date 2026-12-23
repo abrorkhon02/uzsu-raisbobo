@@ -16,12 +16,13 @@ import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from '.
 import { longTexts } from './fold.js?v=33e3d15dc6ad';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=9f6db6a16321';
-import { chatCalls, conversationStore } from './conversations.js?v=8904f232b9a1';
-import { threadViews } from './thread.js?v=aa980f1371d6';
+import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1cec92883e2f';
+import { chatCalls, conversationStore } from './conversations.js?v=a0a6a4ffec06';
+import { threadViews } from './thread.js?v=69f7fc893db1';
 import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=4810dede2677';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
-import { DELETE_FAILED, navigation } from './menu.js?v=49b0a8aa5c44';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c33c6c6dbb8f';
+import { DELETE_FAILED, navigation } from './menu.js?v=c25152608312';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=963756307cc3';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=2f619771bebd';
 import { cardsView } from './cards.js?v=eb134e6e646b';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
@@ -115,6 +116,8 @@ function rowFrom(value) {
     if (sources.length > 0 && sources.length === value.sources.length && Array.isArray(value.marks)) row.marks = value.marks;
   }
   if (REACTIONS.has(value.reaction)) row.reaction = value.reaction;
+  const memory = value.role === 'rais' ? memoryOf(value.memory) : [];
+  if (memory.length > 0) row.memory = memory;
   if (value.role === 'rais' && value.card === true) row.card = true;
   // An answer the server holds no row of: only its text can be used.
   if (value.role === 'rais' && value.unsaved === true) row.unsaved = true;
@@ -958,8 +961,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const drawn = state.rows.filter((row) => !stored.has(row.id)).flatMap((row) => (row.id === localId ? [answeredPicks({ id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction }, mentions, body.question.mentions, body.dropped), ...replies.map(rowFrom)] : [row]));
     // A reload of the chat meanwhile may have taken the bubble; its answer shows all the same.
     if (rowOf(localId) === undefined) drawn.push(...replies.map(rowFrom));
+    // With no answer, what was noted is shown at the question.
+    const noted = body.answer === null ? memoryOf(body.memory) : [];
+    const held = noted.length === 0 ? drawn : drawn.map((row) => (row.id === body.question.id ? { ...row, noted } : row));
     // A question from elsewhere may have come in between: the rows stand in the history's order.
-    const rows = placeUnsent(drawn.filter((row) => row.local !== true).sort(byAge), drawn, state.failed);
+    const rows = placeUnsent(held.filter((row) => row.local !== true).sort(byAge), held, state.failed);
     // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.
     // An answered send says that no details form is owed.
     const patch = { rows, pending: null, details: false, answering: false, answered: state.answered + (answered && !known ? 1 : 0) };
@@ -1335,6 +1341,30 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     reacting.delete(id);
   };
 
+  const undoing = new Set();
+  /** Changes the line named `key` wherever a message holds it. */
+  const changeLine = (key, change) => {
+    const over = (lines) => lines.map((line) => (lineKey(line) === key ? change(line) : line));
+    set({ rows: state.rows.map((row) => (row.memory === undefined && row.noted === undefined ? row : { ...row, ...(row.memory === undefined ? {} : { memory: over(row.memory) }), ...(row.noted === undefined ? {} : { noted: over(row.noted) }) })) });
+  };
+  /** Takes back what one line says was noted; resolves to what to tell the reader when that did not happen. */
+  const undoNote = async (key) => {
+    const line = state.rows.flatMap((row) => row.memory ?? row.noted ?? []).find((item) => lineKey(item) === key);
+    if (line === undefined || line.undone === true || line.gone === true || undoing.has(key)) return undefined;
+    undoing.add(key);
+    const { status, body } = await api.noteUndo(line.changes === undefined ? { change: line.change } : { changes: line.changes });
+    undoing.delete(key);
+    if (status === 200 && body?.state === 'full') return NOTE_FULL;
+    if (status === 200 && body?.state === 'undone') {
+      // The reply holds what is kept or gone, which for a changed note is its earlier text.
+      changeLine(key, (item) => ({ ...item, undone: true, ...(typeof body.text === 'string' ? { text: body.text } : {}), ...(Number.isSafeInteger(body.count) ? { count: body.count } : {}) }));
+      return undefined;
+    }
+    if (status !== 403) return NOTE_UNDO_FAILED;
+    changeLine(key, (item) => ({ ...item, gone: true }));
+    return NOTE_CHANGED;
+  };
+
   /** Puts an emoji on an answer and shows it at once; the emoji already there takes it off. */
   const react = async (id, emoji) => {
     const row = rowOf(id);
@@ -1464,6 +1494,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     askAnswerAgain,
     /** A line above the composer that passes by itself. */
     notify: (text) => set({ note: { kind: 'info', text, passing: true } }),
+    undoNote,
     /** The answer this thread follows is gone, or with 403 no longer open to the reader: the conversation closes. */
     refuse: (status) => set({ phase: 'removed', pending: null, access: status === 403 }),
     takes,
@@ -1969,6 +2000,7 @@ function messageNodes(state, ctx, options) {
       tail = [];
     }
     if (spots.hidden.has(row.id)) {
+      nodes.push(...memoryLines(row));
       place(spots.after.get(row.id));
       continue;
     }
@@ -1986,12 +2018,12 @@ function messageNodes(state, ctx, options) {
     const chip = reaction === undefined ? [] : [chipRow(row, reaction)];
     if (row.role === 'user') {
       const bubble = userBubble(row, state);
-      nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip, ...wordsUnder(row));
+      nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip, ...wordsUnder(row), ...memoryLines(row));
       place(spots.after.get(row.id));
       // Questions that were not sent may stand below the one Rais is answering.
       if (state.pending?.localId === row.id) nodes.push(...thinking.splice(0));
     } else if (row === newest && row.markdown === FAILED_ANSWER) {
-      nodes.push(errorCard({ 'data-action': 'ask-again', 'data-id': String(row.id) }));
+      nodes.push(errorCard({ 'data-action': 'ask-again', 'data-id': String(row.id) }), ...memoryLines(row));
       place(spots.after.get(row.id));
     } else {
       const withRow = acted !== undefined && acted.id === row.id;
@@ -1999,7 +2031,7 @@ function messageNodes(state, ctx, options) {
       const under = actions ?? (row.thread === undefined ? null : el('div', { class: 'foot' }, threadWay(row)));
       // The button stands right under the answer, where the line of its thread comes; actions without one follow the cards.
       const close = row.thread === undefined ? [] : [under];
-      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, withRow, options), ...chip, ...close);
+      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, withRow, options), ...chip, ...memoryLines(row), ...close);
       place(spots.after.get(row.id));
       if (actions !== null && row.thread === undefined) nodes.push(actions);
     }
@@ -3766,6 +3798,8 @@ function boot() {
     const inCard = document.activeElement?.closest?.('.deckrow') != null ? document.activeElement : null;
     list.sync(screen.msgs.nodes, listId);
     closed?.();
+    const noted = was?.phase === 'ready' ? state.rows.filter((row) => row.noted !== undefined && was.rows.some((old) => old.noted === undefined && (old.id === row.id || old.id === row.localId))) : [];
+    for (const id of [...liveAnswers, ...noted.map((row) => String(row.id))]) linesCome(msgs.querySelector(`.memo[data-id="${id}"]`), reduced());
     if (spent !== null) toolbarOf(spent)?.classList.add('spent');
     threads.paint(state);
     paintWork(state);
@@ -4566,6 +4600,23 @@ function boot() {
     if (stayed && entry.kind === 'thread' && entry.id === null && entry.pageId === undefined) text.focus({ preventScroll: true });
   };
 
+  /** The arrow of a line under an answer. */
+  const undoLine = async (key, keyboard) => {
+    const told = await chat.undoNote(key);
+    if (told !== undefined) {
+      if (menu?.tell(told) !== true) notify(told);
+      return;
+    }
+    const done = msgs.querySelector(`.ml.done[data-id="${key}"]`);
+    if (done === null) return;
+    lineUndone(done, reduced());
+    say(done.textContent);
+    // The arrow is gone; the keyboard stays at its line.
+    if (!keyboard) return;
+    done.setAttribute('tabindex', '-1');
+    done.focus({ preventScroll: true });
+  };
+
   const act = async (target, keyboard = false) => {
     const { action, id } = target.dataset;
     if (action === 'select') chat.select(id);
@@ -4577,6 +4628,7 @@ function boot() {
       const row = chat.state.rows.find((item) => String(item.id) === id);
       if (row !== undefined) await followIn(threads.openAnswer(row), keyboard);
     } else if (action === 'delete') deleteMessage(id, keyboard);
+    else if (action === 'memory-undo') await undoLine(id, keyboard);
     else if (action === 'thread-retry') {
       delete entry.source;
       redraw();

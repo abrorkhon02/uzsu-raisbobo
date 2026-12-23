@@ -1,6 +1,8 @@
 // How an open chat stays in step with the server: when the page checks for news, and how a new read of the history is
 // merged into the rows on screen. No page state and no DOM here; chat.js holds both.
 
+import { refreshedMemory } from './memory.js?v=1cec92883e2f';
+
 /** How often an open chat checks for news, how much slower once the reader has been away, and how far failures stretch it. */
 const CHECK_MS = 4000;
 const QUICK_CHECK_MS = 1500;
@@ -20,6 +22,10 @@ export const byAge = (one, two) => (one.at === two.at ? one.id - two.id : one.at
  */
 function refreshed(row, next, last) {
   const result = { ...row };
+  // What was noted stands apart from the answer and its page. A question's own lines (`noted`) are not in the history.
+  const memory = refreshedMemory(row.memory, next.memory);
+  if (memory.length === 0) delete result.memory;
+  else result.memory = memory;
   if (next.unproven === true) {
     if (next.reaction === undefined) delete result.reaction;
     else result.reaction = next.reaction;
