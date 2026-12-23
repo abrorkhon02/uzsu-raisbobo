@@ -357,17 +357,17 @@ describe('the page Post to chat makes of an answer without one', () => {
 
 describe('Post to chat', () => {
   /** What the group got of a stored answer: its texts, and whether a page came with it. */
-  async function posted(s: Started, answerId: number, body: object): Promise<{ texts: unknown[]; paged: boolean }> {
-    s.h.tg.setStatus(GROUP_ID, AMINA, 'member');
-    expect((await call(s, 'post', { ...body, answerId, targetChatId: GROUP_ID })).status).toBe(200);
-    const sent = s.h.tg.messagesTo(GROUP_ID).map(({ payload }) => payload);
+  async function posted(s: Started, answerId: number, body: object, userId = AMINA, targetChatId = GROUP_ID): Promise<{ texts: unknown[]; paged: boolean }> {
+    s.h.tg.setStatus(targetChatId, userId, 'member');
+    expect((await call(s, 'post', { ...body, answerId, targetChatId }, userId)).status).toBe(200);
+    const sent = s.h.tg.messagesTo(targetChatId).map(({ payload }) => payload);
     return { texts: sent.map((payload) => payload.text), paged: JSON.stringify(sent).includes('startapp=') };
   }
-  /** Amina's stored exchange with this answer, which has no page. */
-  async function stored(s: Started, conversationId: string | null, answer: string): Promise<number> {
-    const row = { chatId: AMINA, conversationId, threadId: null, chatTitle: null, date: s.h.now.value };
-    await s.h.rawStore.recordChatMessage({ ...row, messageId: MAIN_ROW, senderId: AMINA, senderName: 'Amina', text: 'which hall?' });
-    await s.h.rawStore.recordChatMessage({ ...row, messageId: MAIN_ROW + 1, senderId: null, senderName: 'RaisBobo', text: answer, answer: { replyTo: MAIN_ROW, askerId: AMINA, tier: 'exec', rank: 'exec', card: false } });
+  /** A stored exchange with this answer, which has no page; Amina's unless another asker is given. */
+  async function stored(s: Started, conversationId: string | null, answer: string, askerId = AMINA, tier: 'exec' | 'member' = 'exec'): Promise<number> {
+    const row = { chatId: askerId, conversationId, threadId: null, chatTitle: null, date: s.h.now.value };
+    await s.h.rawStore.recordChatMessage({ ...row, messageId: MAIN_ROW, senderId: askerId, senderName: 'Amina', text: 'which hall?' });
+    await s.h.rawStore.recordChatMessage({ ...row, messageId: MAIN_ROW + 1, senderId: null, senderName: 'RaisBobo', text: answer, answer: { replyTo: MAIN_ROW, askerId, tier, rank: tier, card: false } });
     return MAIN_ROW + 1;
   }
 
@@ -400,6 +400,42 @@ describe('Post to chat', () => {
 
     expect(paged).toBe(false);
     expect(texts.join('\n')).toContain('the end');
+  });
+
+  it('gives an exec group the last words of an answer without a page that is longer than 3,000 characters', async () => {
+    const s = await start({ pages: true });
+    await chat(s.h, TRIP, AMINA, 'Harbour trip');
+    const answerId = await stored(s, TRIP, `Run this.\n\n\`\`\`\nnpm run fair\n\`\`\`\n\n${'open the hall\n'.repeat(220)}and lock the doors at nine.`);
+
+    const { texts, paged } = await posted(s, answerId, { conversation: TRIP });
+
+    expect(paged).toBe(false);
+    expect(String(texts.at(-1))).toMatch(/open the hall\nand lock the doors at nine\.<\/blockquote>$/);
+  });
+
+  it('gives a member group the last words of an answer from Telegram that is longer than 1,200 characters', async () => {
+    const s = await start({ pages: true });
+    const answerId = await stored(s, null, `Run this.\n\n${'open the hall\n'.repeat(90)}and lock the doors at nine.`, MEMBER, 'member');
+
+    const { texts, paged } = await posted(s, answerId, {}, MEMBER, MEMBERS);
+
+    expect(paged).toBe(false);
+    expect(String(texts.at(-1))).toMatch(/open the hall\nand lock the doors at nine\.<\/blockquote>$/);
+  });
+
+  it('keeps a code block a code block in both messages when it is split between them', async () => {
+    const s = await start({ pages: true });
+    await chat(s.h, TRIP, AMINA, 'Harbour trip');
+    const lines = Array.from({ length: 300 }, (_, i) => `  seat(${1000 + i}, "b");`);
+    const answerId = await stored(s, TRIP, `Run this.\n\n\`\`\`\n${lines.join('\n')}\n\`\`\``);
+
+    const { texts } = await posted(s, answerId, { conversation: TRIP });
+
+    expect(texts).toHaveLength(2);
+    const [first, second] = texts.map(String);
+    expect(first).toMatch(/<pre> {2}seat\(1000, "b"\);\n[^<]*<\/pre><\/blockquote>$/);
+    expect(second).toMatch(/^<blockquote expandable><pre> {2}seat\([^<]* {2}seat\(1299, "b"\);<\/pre><\/blockquote>$/);
+    expect(texts.join('').match(/seat\(/g)).toHaveLength(300);
   });
 });
 

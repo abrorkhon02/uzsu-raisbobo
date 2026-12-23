@@ -1142,7 +1142,8 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   The row then carries `firstPart` beside `markdown`, cut as the first part of a summary page
   (`firstPart` in `src/summaries/summaryPage.ts`): at a line within 600 characters, never
   ending with a heading, or at a word when that would leave 200 characters or less of a text
-  that goes on in the same line. The page shows that part above the button, with the numbers that stand in
+  that goes on in the same line. The ellipsis stands on a line of its own after a spoiler or a
+  code block, and a block the cut falls in is closed before it. The page shows that part above the button, with the numbers that stand in
   it, and the thread opened from it shows the whole with all of them. An answer that could not be stored shows whole without a
   button.
 - Post to chat sends an answer without a page as Telegram shows a long answer: when it
@@ -1150,7 +1151,9 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   the question. Of a question with files or a recording the heading has its words only, and
   "What is this?" when it has none or was forwarded. A code answer is never stored as a page,
   and no row says that it is one: a text with a code block, and an answer that came through
-  Telegram, whose row is plain text, go out without a page.
+  Telegram, whose row is plain text, go out without a page. An answer posted without a page
+  goes out whole, past the tier limits on details: a long one takes several messages, and a
+  code block split between two is a code block in both.
 - A bot row that is shown whole and has a page carries
   `whole`, the Markdown of that page, beside `markdown`, both in the answer of `send`
   and in `history`; summary pages are included. `whole` is read from the page on every

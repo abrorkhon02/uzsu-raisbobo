@@ -1,5 +1,5 @@
 import type { Message } from 'grammy/types';
-import { capDetails } from '../format/answer';
+import { capDetails, markCut } from '../format/answer';
 import { isTitleLine } from '../format/quotedWords';
 import type { Language } from '../language';
 import { truncate } from '../text';
@@ -138,7 +138,7 @@ export function firstPart(markdown: string): string {
   do {
     kept = kept.slice(0, Math.max(0, kept.search(/\s+\S*$/)));
   } while (kept !== '' && !closed(kept));
-  return kept.length > atLine.length ? `${kept}…` : atLine || cut;
+  return kept.length > atLine.length ? markCut(kept) : atLine || cut;
 }
 
 const LEAD_IN = /^\s*TL;?DR\s*:?\s*$/i;
@@ -149,7 +149,7 @@ function withoutLastTitle(cut: string): string {
   const isTitle = (line: string): boolean => isTitleLine(line) || LEAD_IN.test(line);
   if (!isTitle(lines.at(-1)!)) return cut;
   while (lines.length > 0 && (isTitle(lines.at(-1)!) || lines.at(-1)!.trim() === '')) lines.pop();
-  return lines.length === 0 ? '' : `${lines.join('\n')}…`;
+  return lines.length === 0 ? '' : markCut(lines.join('\n'));
 }
 
 /** Whether a cut text leaves no bold, code, spoiler or link open, which would show its marks. */
