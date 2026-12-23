@@ -217,6 +217,15 @@ describe('PrismaStore pending actions', () => {
     expect(await store.getPending(a.id)).toMatchObject({ state: 'cancelled', payload: {} });
   });
 
+  it('keeps how a cancelled action ended and the one that took its place', async () => {
+    const a = action();
+    await store.createPending(a);
+
+    await store.cancelPending(a.id, T0, { end: 'replaced', by: '99999999-9999-4999-8999-000000000001' });
+
+    expect((await store.getPending(a.id))?.payload).toEqual({ end: 'replaced', by: '99999999-9999-4999-8999-000000000001' });
+  });
+
   it('purges resolved actions after the retention and any action past the maximum age', async () => {
     const resolvedOld = action();
     const resolvedNew = action();

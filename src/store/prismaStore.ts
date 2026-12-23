@@ -340,10 +340,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return updated.count === 1;
   }
 
-  async cancelPending(id: string, now: Date, end?: string): Promise<boolean> {
+  async cancelPending(id: string, now: Date, kept?: Pick<EndedRow, 'end' | 'by'>): Promise<boolean> {
     const result = await this.prisma.pendingAction.updateMany({
       where: { id, state: 'pending', expiresAt: { gt: now } },
-      data: { state: 'cancelled', resolvedAt: now, payload: end === undefined ? CLEARED : { end } },
+      data: { state: 'cancelled', resolvedAt: now, payload: kept ?? CLEARED },
     });
     return result.count === 1;
   }

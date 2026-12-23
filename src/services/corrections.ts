@@ -119,11 +119,12 @@ const ASKS_ANEW = new RegExp(
   word("create|new|forgot|forgotten|erstell\\p{L}*|neue?[rsn]?|vergessen|созда\\p{L}*|нов\\p{L}*|забыл\\p{L}*|yarat\\p{L}*|yangi|unut\\p{L}*"),
   'iu',
 );
-/** Wording that joins one more thing to what is there: "add the drinks", "and drinks please". */
-const JOINS = new RegExp(
-  word("add|adding|and|plus|und|hinzu\\p{L}*|füg\\p{L}*|ergänz\\p{L}*|и|добав\\p{L}*|va|hamda|qo[ʻʼ'‘’`]?sh\\p{L}*|ва|ҳамда|қўш\\p{L}*"),
-  'iu',
-);
+/** Wording that asks for one more thing beside what is there: "add the drinks". */
+const ASKS_TO_ADD = new RegExp(word("add|adding|hinzu\\p{L}*|füg\\p{L}*|ergänz\\p{L}*|добав\\p{L}*|qo[ʻʼ'‘’`]?sh\\p{L}*|қўш\\p{L}*"), 'iu');
+/** Words that only join: "and drinks please" asks for one more thing, "make it Friday and give it to Bek" does not. */
+const JOINING = word('and|plus|und|и|va|ва|hamda|ҳамда');
+const JOINS = new RegExp(JOINING, 'iu');
+const OPENS_JOINING = new RegExp(`^[^\\p{L}\\p{N}]*${JOINING}`, 'iu');
 /** Shortest title word that tells what a message is about. */
 const SUBJECT_LETTERS = 3;
 /** Two words that start with this many equal letters are one word in another form ("flyer", "flyers"). */
@@ -197,6 +198,13 @@ function sharesPart(next: ActionPayload, old: ActionPayload): boolean {
 export interface CardChange {
   cardId: string;
   /** What each of its actions is about, in order, as the asker was shown it. */
+  titles: readonly string[];
+}
+
+/** A card not posted yet. */
+export interface NextCard {
+  payload: ActionPayload;
+  /** What each of its actions is about, as `CardChange.titles`. */
   titles: readonly string[];
 }
 
@@ -293,24 +301,37 @@ function onOtherThings(next: readonly Step[], steps: readonly Step[]): boolean {
   return !things.includes(null) && !next.some((step) => things.includes(thingOf(step)));
 }
 
+/** Whether every title of `old` is among those of `next`, each as often. */
+function holdsTitles(next: readonly string[], old: readonly string[]): boolean {
+  const free = next.map(plain);
+  return old.map(plain).every((title) => {
+    const at = free.indexOf(title);
+    if (at >= 0) free.splice(at, 1);
+    return at >= 0;
+  });
+}
+
 /**
  * Whether `next` is the new version of the card the asker changes. It is when it writes everything that card would,
  * whatever the words are, but for words that ask for one more and a task of the same title in another team. Else it is
  * when the words ask for nothing more or new, both hold a kind of action in common, `next` holds no fewer of them, a
  * card that only changes existing things shares one of them with `next`, and an invite is still for that person or that
- * place. The steps the message leaves out do not count.
+ * place. A word that only joins asks for more when it opens the message, or when `next` lost a title of that card. The
+ * steps the message leaves out do not count.
  */
-function newVersion(next: ActionPayload, old: ActionPayload, titles: readonly string[], words: string): boolean {
+function newVersion(next: ActionPayload, nextTitles: readonly string[], old: ActionPayload, titles: readonly string[], words: string): boolean {
   const { own, out } = readChange(words, titles);
   const named = (title: string): number => titles.filter((other) => other.trim() === title.trim()).length;
   // Of two steps with one title the message does not tell which is left out: then both are looked for, and only their number counts less.
-  const kept = stepsOf(old).filter((_, index) => (out.get(titles[index]?.trim() ?? '') ?? 0) < named(titles[index] ?? ''));
+  const stays = (_: unknown, index: number): boolean => (out.get(titles[index]?.trim() ?? '') ?? 0) < named(titles[index] ?? '');
+  const kept = stepsOf(old).filter(stays);
   const leftOut = [...out].reduce((sum, [title, times]) => sum + Math.min(times, named(title)), 0);
   const steps = stepsOf(next);
   if (kept.length === 0) return false;
   const adds = ADDS.test(own);
   if (writesAll(steps, kept, adds)) return true;
-  if (own === '' || adds || JOINS.test(own) || ASKS_ANEW.test(own) || onOtherThings(steps, kept) || !sameInvite(steps, kept)) return false;
+  const joins = OPENS_JOINING.test(own) || (JOINS.test(own) && !holdsTitles(nextTitles, titles.filter(stays)));
+  if (own === '' || adds || joins || ASKS_TO_ADD.test(own) || ASKS_ANEW.test(own) || onOtherThings(steps, kept) || !sameInvite(steps, kept)) return false;
   const families = new Set(kept.map((step) => familyOf(step.kind)));
   return steps.some((step) => families.has(familyOf(step.kind))) && steps.length >= stepsOf(old).length - leftOut;
 }
@@ -319,14 +340,14 @@ function newVersion(next: ActionPayload, old: ActionPayload, titles: readonly st
  * The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. In a turn that `changes` a
  * card the words are about that one, so they correct no other: beside it only a card the new one writes all of goes.
  */
-export function correctedCards(waiting: readonly PostedCard[], next: ActionPayload, questionId: number, words: string, changes?: CardChange): PostedCard[] {
+export function correctedCards(waiting: readonly PostedCard[], { payload: next, titles }: NextCard, questionId: number, words: string, changes?: CardChange): PostedCard[] {
   const earlier = waiting.filter((card) => card.questionId !== questionId);
   const same = earlier.flatMap((card) => {
     const covered = covers(next, card.payload);
     return covered === null ? [] : [{ card, named: covered.named }];
   });
   const covered = same.filter(({ named }) => !named).map(({ card }) => card);
-  if (changes !== undefined) return earlier.filter((card) => (card.id === changes.cardId ? newVersion(next, card.payload, changes.titles, words) : covered.includes(card)));
+  if (changes !== undefined) return earlier.filter((card) => (card.id === changes.cardId ? newVersion(next, titles, card.payload, changes.titles, words) : covered.includes(card)));
   if (covered.length > 0) return covered;
   const wording = correction(words, next);
   if (wording === null) return [];

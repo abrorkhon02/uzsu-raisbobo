@@ -276,6 +276,36 @@ function demote({ h }: Started): void {
   h.now.value = new Date(h.now.value.getTime() + 30_001);
 }
 
+describe('a meeting card made for an exec who is only a member now', () => {
+  const meeting = (start: string) => tool('create_meeting', { title: 'Planning', start, invitees: [] });
+  const say = (s: Started, words: string, clientId: string, body: object = {}) => ask(s, words, { clientId, ...body });
+
+  it('never reaches the model as the card a message changes', async () => {
+    const s = await withCalendar(new FakeGoogle());
+    const id = await stored(s, MEETING);
+    demote(s);
+    s.h.model.script(text('Which one?'));
+
+    expect(answered(await say(s, 'at 11', 'client-0001', { change: id })).answer!.markdown).toBe('Which one?');
+
+    expect(JSON.stringify(s.h.model.requests)).not.toContain('Planning');
+  });
+
+  it('hands its rank on to the new card that takes its place', async () => {
+    const s = await withCalendar(new FakeGoogle());
+    s.h.model.script(meeting('2026-11-20T10:00:00+01:00'), text('Card is up.'));
+    answered(await say(s, 'schedule Planning', 'client-0001'));
+    demote(s);
+    s.h.model.script(meeting('2026-11-20T11:00:00+01:00'), text('Card is up.'));
+
+    answered(await say(s, 'no, at 11', 'client-0002'));
+
+    const rows = (includeExecRows: boolean) => s.h.rawStore.openCards(AMINA, null, new Date(0), { includeExecRows, includeOfficerRows: true });
+    expect((await rows(true)).map(({ state, origins }) => [state, origins.rank])).toEqual([['cancelled', 'exec'], ['pending', 'exec']]);
+    expect(await rows(false)).toEqual([]);
+  });
+});
+
 describe('who is told the results', () => {
   it('not a person who may not press such a card any more, although its message is open to them: only how it ended', async () => {
     const s = await start();

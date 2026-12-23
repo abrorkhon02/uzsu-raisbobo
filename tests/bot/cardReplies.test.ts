@@ -1,11 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { correctedCards } from '../../src/services/corrections';
 import type { ActionPayload } from '../../src/tools/actions';
-import type { Started } from '../helpers/chatWeb';
+import { startWebServer } from '../../src/web/server';
+import { TOKEN, type Started } from '../helpers/chatWeb';
 import { text, tool, tools, type Call } from '../helpers/fakeModel';
 import { createHarness, TG } from '../helpers/harness';
 import { BOT_INFO, privateChat, privateText } from '../helpers/telegram';
-import { AMINA, answered, ask, call, heard, outcome, seed, speak, start, TRIP, uploaded } from '../helpers/webConversations';
+import { AMINA, answered, ask, call, heard, outcome, register, seed, speak, start, TRIP, uploaded } from '../helpers/webConversations';
 
 // Which waiting card a new one replaces when the asker changes that card, which the Mini App names, and that a plain reply
 // to a card is no change of it.
@@ -45,7 +46,23 @@ async function asked(s: Started, words: string, cards: Call[], body: object = {}
 const replyTo = ({ messageId }: Listed): object => ({ reply: { messageId } });
 /** What the page sends with words from the field of a card. */
 const changeOf = (card: Listed): object => ({ change: card.id, ...replyTo(card) });
+/** The first line of each card message in the private chat. */
+const headsIn = (s: Started): string[] => s.h.tg.cardsIn(AMINA).map(({ text: shown }) => shown.split('\n')[0]!);
 const created = (s: Started): string[] => s.h.linear.mutations.filter(({ method }) => method === 'createIssue').map(({ args }) => (args[0] as { title: string }).title);
+
+const stops: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const stop of stops.splice(0)) await stop();
+});
+
+/** The bot started anew over the same store, clock and chat. */
+async function restarted({ h: before }: Started): Promise<Started> {
+  const h = await createHarness({ register, store: before.rawStore, clock: before.now, world: before.tg.world });
+  const now = (): Date => h.now.value;
+  const server = await startWebServer({ port: 0, logger: h.logger, calendar: null, chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery: h.app.delivery, botToken: TOKEN, now } });
+  stops.push(() => server.close());
+  return { h, port: server.port, clockReads: { count: 0 }, close: () => server.close() };
+}
 
 describe('a card made on a change of a waiting card', () => {
   it('takes its place when it holds every step that was not left out, and each task is made once', async () => {
@@ -232,6 +249,43 @@ describe('a card made on a change of a waiting card', () => {
     expect(await waiting(s)).toEqual([['Print menus'], ['Order drinks']]);
   });
 
+  const nicer = (words: string): Call => ({ name: 'add_comment', input: { identifier: 'OPS-12', text: words } });
+  it.each([
+    'make it shorter and nicer',
+    'kürzer und netter',
+    'короче и вежливее',
+    'qisqaroq va muloyimroq',
+  ])('takes its place when a word only joins two changes of it: %s', async (words) => {
+    const s = await start();
+    const old = await asked(s, 'comment on OPS-12', [nicer('Please could everybody bring the lamps')]);
+
+    const now = await asked(s, words, [nicer('Please bring lamps')], changeOf(old));
+
+    expect((await cardsOf(s)).map(({ id, state }) => [id, state])).toEqual([[old.id, 'changed'], [now.id, 'waiting']]);
+  });
+
+  it.each([
+    ['opens the message', 'and a nicer one', [nicer('Please bring lamps')]],
+    ['joins while the new card lost its title', 'make it 40 cards and glossy', [one('Order 40 glossy cards')]],
+    ['asks to add, wherever it stands', 'make it nicer, add a thank you', [nicer('Please bring lamps, thank you')]],
+  ])('stands beside it when a word %s', async (_what, words, cards) => {
+    const s = await start();
+    const old = await asked(s, 'please', [cards[0]!.name === 'add_comment' ? nicer('Please could everybody bring the lamps') : one('Print menus')]);
+
+    const now = await asked(s, words, cards, changeOf(old));
+
+    expect((await cardsOf(s)).map(({ id, state }) => [id, state])).toEqual([[old.id, 'waiting'], [now.id, 'waiting']]);
+  });
+
+  it('does not count a title that was left out as lost', async () => {
+    const s = await start();
+    const old = await asked(s, 'a comment and menus please', [{ name: 'linear_batch', input: { steps: [{ action: 'comment', identifier: 'OPS-12', text: 'Please could everybody bring the lamps' }, { action: 'create', team: 'OPS', title: 'Print menus' }] } }]);
+
+    const now = await asked(s, 'make it shorter and nicer\nLeave out: Print menus', [nicer('Please bring lamps')], changeOf(old));
+
+    expect((await cardsOf(s)).map(({ id, state }) => [id, state])).toEqual([[old.id, 'changed'], [now.id, 'waiting']]);
+  });
+
   // An invite is proposed from a message typed in Telegram only, so no message of the web chat makes the second card: the rule is asked itself.
   const invite = (email: string, teamId: string): ActionPayload =>
     ({ kind: 'linear_invite', askerName: 'Amina', workspace: 'ops', email, teamId, teamName: teamId, projectId: null }) as unknown as ActionPayload;
@@ -242,7 +296,7 @@ describe('a card made on a change of a waiting card', () => {
   ])('is told from another request by who is invited and where: %s', (_what, next, taken) => {
     const old = { id: 'old', messageId: 5, payload: invite('new@example.org', 'team-ops'), questionId: 4, postedAt: new Date(0), origins: { rank: 'exec' as const } };
 
-    expect(correctedCards([old], next, 6, 'wrong one, fix it', { cardId: 'old', titles: ['new@example.org'] }).map(({ id }) => id)).toEqual(taken);
+    expect(correctedCards([old], { payload: next, titles: ['new@example.org'] }, 6, 'wrong one, fix it', { cardId: 'old', titles: ['new@example.org'] }).map(({ id }) => id)).toEqual(taken);
   });
 
   it('is the only one of its turn to take the place, and a second one just comes', async () => {
@@ -272,6 +326,38 @@ describe('a card made on a change of a waiting card', () => {
     ]);
     await call(s, 'confirm', { cards: [first.id, second.id, third.id] });
     expect(created(s)).toEqual(['Print banners', 'Book the DJ', 'Print menus']);
+  });
+
+  it('takes the place of the newest version after a restart too, and the list names it', async () => {
+    const before = await start();
+    const first = await asked(before, 'menus please', [one('Print menus')]);
+    const second = await asked(before, 'make it 40 cards', [one('Order 40 cards')], changeOf(first));
+    const s = await restarted(before);
+    expect((await cardsOf(s)).map(({ id, state, replaced, replacedBy }) => [id, state, replaced, replacedBy])).toEqual([
+      [first.id, 'changed', true, second.id],
+      [second.id, 'waiting', undefined, undefined],
+    ]);
+
+    const third = await asked(s, 'make it 60 cards', [one('Order 60 cards')], changeOf(first));
+
+    expect((await cardsOf(s)).map(({ id, state, replacedBy }) => [id, state, replacedBy])).toEqual([
+      [first.id, 'changed', second.id],
+      [second.id, 'changed', third.id],
+      [third.id, 'waiting', undefined],
+    ]);
+  });
+
+  it('stands beside every card when the changed one was replaced and its row does not name the new one', async () => {
+    const s = await start();
+    const old = await asked(s, 'menus please', [one('Print menus')]);
+    await s.h.rawStore.cancelPending(old.id, s.h.now.value, { end: 'replaced' });
+    await asked(s, 'a hall please', [one('Rent the hall')]);
+
+    await asked(s, 'make it 40 cards', [one('Order 40 cards')], changeOf(old));
+
+    const [ended] = await cardsOf(s);
+    expect(ended).toEqual({ id: old.id, messageId: old.messageId, kind: 'create_issue', state: 'changed', replaced: true });
+    expect(await waiting(s)).toEqual([['Rent the hall'], ['Order 40 cards']]);
   });
 
   it('changes the version that a change sent just before it, and still on its way, makes', async () => {
@@ -319,6 +405,115 @@ describe('a card made on a change of a waiting card', () => {
       ['Create issue in Operations', 2],
       ['Create issue in Operations', 2],
     ]);
+  });
+});
+
+describe('a card pressed while the message that changes it is answered', () => {
+  const TOLD = 'No new card was made. Tell the person that the card was pressed and how it ended. Make no new card unless the person asks for one in a later message.';
+  const V2 = list(task('Print banners'), task('Book the DJ'), task('Print menus', { due_date: '2027-01-20' }));
+  const press = async (s: Started, id: string): Promise<void> => void (await call(s, 'confirm', { cards: [id] }));
+  /** Amina changes `card`, and `meanwhile` happens before the model answers with the new version. */
+  async function changed(s: Started, card: Listed, meanwhile: () => Promise<unknown>, body: object = {}): Promise<{ told: string; error: boolean }> {
+    s.h.model.script(async () => {
+      await meanwhile();
+      return tools(V2);
+    }, text('It was pressed.'));
+    answered(await ask(s, 'Print menus: make it due 20 January', { clientId: 'client-z0001', ...changeOf(card), ...body }));
+    const [result] = s.h.model.toolResults(s.h.model.requests.length - 1);
+    return { told: (JSON.parse(result!.content as string) as { error?: string }).error ?? '', error: result!.is_error === true };
+  }
+
+  it('gets no new version, and each task is made once', async () => {
+    const s = await start();
+    const old = await asked(s, 'banners, a DJ and menus please', [PARTY]);
+
+    const { told, error } = await changed(s, old, () => press(s, old.id));
+
+    expect([told, error]).toEqual([`The person pressed the card this message changes while you worked, and it is done. ${TOLD}`, true]);
+    expect((await cardsOf(s)).map(({ id, state }) => [id, state])).toEqual([[old.id, 'done']]);
+    expect(headsIn(s)).toHaveLength(1);
+    expect(created(s)).toEqual(['Print banners', 'Book the DJ', 'Print menus']);
+  });
+
+  it.each([
+    ['runs', 'it is running now', (_s: Started, _id: string) => Promise.resolve()],
+    ['failed', 'nothing was changed', (s: Started, id: string) => s.h.rawStore.finishWithResult(id, 'failed', s.h.now.value, { end: 'failed' })],
+    ['ended without a word from Linear', 'whether its change was made is not known, so making it again could make it twice', (s: Started, id: string) => s.h.rawStore.finishWithResult(id, 'interrupted', s.h.now.value, { end: 'unconfirmed' })],
+  ])('gets no new version when its run %s', async (_what, how, end) => {
+    const s = await start();
+    const old = await asked(s, 'banners, a DJ and menus please', [PARTY]);
+
+    const { told } = await changed(s, old, async () => {
+      await s.h.rawStore.claimPending(old.id, s.h.now.value);
+      await end(s, old.id);
+    });
+
+    expect(told).toBe(`The person pressed the card this message changes while you worked, and ${how}. ${TOLD}`);
+    expect(await waiting(s)).toEqual([]);
+    expect(headsIn(s)).toHaveLength(1);
+  });
+
+  it('has the new version taken back when the press lands while it is posted, and each task is made once', async () => {
+    const s = await start();
+    const old = await asked(s, 'banners, a DJ and menus please', [PARTY]);
+    const { told } = await changed(s, old, () => {
+      s.h.onStore('cancelPending', async () => {
+        s.h.onStore('cancelPending', null);
+        await press(s, old.id);
+      });
+      return Promise.resolve();
+    });
+
+    expect(told).toBe(`The person pressed the card this message changes while you worked, and it is done. ${TOLD}`);
+    const cards = await cardsOf(s);
+    expect(cards.map(({ id, state, replaced }) => [id === old.id, state, replaced])).toEqual([[true, 'done', undefined], [false, 'changed', undefined]]);
+    const last = s.h.tg.cardsIn(AMINA).at(-1)!;
+    expect([last.text.split('\n')[0], last.buttons]).toEqual(["Cancelled.", []]);
+    await press(s, cards[1]!.id);
+    expect(created(s)).toEqual(['Print banners', 'Book the DJ', 'Print menus']);
+  });
+
+  it('gets no new version when what was pressed is the card that took its place in another conversation', async () => {
+    const s = await start();
+    await seed(s.h);
+    const old = await asked(s, 'banners, a DJ and menus please', [PARTY]);
+
+    const { told } = await changed(s, old, async () => {
+      // Another process replaced the card, and its new one was pressed.
+      const id = '99999999-9999-4999-8999-000000000077';
+      await s.h.rawStore.createPending({ id, telegramUserId: AMINA, chatId: AMINA, kind: 'create_issue', payload: {}, createdAt: s.h.now.value, expiresAt: new Date(s.h.now.value.getTime() + 60_000) });
+      await s.h.rawStore.cancelPending(old.id, s.h.now.value, { end: 'replaced', by: id });
+      await s.h.rawStore.claimPending(id, s.h.now.value);
+      await s.h.rawStore.finishWithResult(id, 'done', s.h.now.value, { end: 'done' });
+    });
+
+    expect(told).toBe(`The person pressed the card this message changes while you worked, and it is done. ${TOLD}`);
+    expect(await waiting(s)).toEqual([]);
+  });
+
+  it('gets a second card of the turn all the same when the first one of it was pressed', async () => {
+    const s = await start();
+    const person = (name: string): Call => ({ name: 'update_person', input: { name, country: 'DE', team: 'Events', role: 'Lampkeeper' } });
+    const old = await asked(s, 'put Timur Aliev in the register', [person('Timur Aliev')]);
+    s.h.model.script(tools(person('Temur Aliev')), async () => {
+      await press(s, (await cardsOf(s)).at(-1)!.id);
+      return tools(person('Tamara Alieva'));
+    }, text('Ready.'));
+
+    answered(await ask(s, 'his name is Temur', { clientId: 'client-z0002', ...changeOf(old) }));
+
+    expect((await cardsOf(s)).map(({ state }) => state)).toEqual(['changed', 'done', 'waiting']);
+    expect(await waiting(s)).toEqual([['Tamara Alieva']]);
+  });
+
+  it('gets its new card as an ordinary one when it was cancelled meanwhile', async () => {
+    const s = await start();
+    const old = await asked(s, 'banners, a DJ and menus please', [PARTY]);
+
+    const { error } = await changed(s, old, () => call(s, 'confirm', { skip: [old.id] }));
+
+    expect(error).toBe(false);
+    expect((await cardsOf(s)).map(({ state }) => state)).toEqual(['skipped', 'waiting']);
   });
 });
 

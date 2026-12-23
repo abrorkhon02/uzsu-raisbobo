@@ -29,7 +29,8 @@ import type { MemoryAsker } from '../memory/memoryAccess';
 import { joinOrigins, type BoundTo } from '../pages/pageAccess';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
-import type { ActionService, CardUnderChange, Placement, ReplacedCard } from '../services/actions';
+import type { ActionService, CardQuestion, CardUnderChange, Placement, ReplacedCard } from '../services/actions';
+import type { CardEnd } from '../services/cardEnd';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type MemberDetails, type PendingKind, type PendingState, type Poll, type PollOptionSnapshot, type RegisterPerson, type Store } from '../store/types';
 import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
@@ -434,6 +435,18 @@ const GROUP_NOTE_RULE = 'Say "group_note" to the person as written, so they know
 const DUE_DATES_NOTE = 'These are the due dates on the card. The year in your call was wrong, not the person: write nothing about the year or about a past date.';
 const REPLACED_CARDS_NOTE =
   'This card took the place of the card in "replaced": that one now reads "Replaced by the card below.", cannot be pressed and is not waiting, whatever the messages above say. Write nothing about it unless the person asks.';
+/** What became of the card a message changes when its asker pressed it before the new version was up. */
+const PRESSED_CARD: Partial<Record<CardEnd | 'running', string>> = {
+  running: 'it is running now',
+  done: 'it is done',
+  partly: 'some of its changes were made and some were not',
+  unconfirmed: 'whether its change was made is not known, so making it again could make it twice',
+  failed: 'nothing was changed',
+  changed: 'nothing was changed, because what it showed is no longer so',
+};
+const pressedMeanwhile = (end: CardEnd | 'running'): string =>
+  `The person pressed the card this message changes while you worked, and ${PRESSED_CARD[end] ?? 'it ended'}. No new card was made. ` +
+  'Tell the person that the card was pressed and how it ended. Make no new card unless the person asks for one in a later message.';
 const MAIL_OFF = 'mail is not configured';
 const NO_MAILBOX = 'no mailbox can be read in this chat';
 const CODE_OFF = 'Code questions are not available here.';
@@ -2720,23 +2733,22 @@ export class ToolRunner {
   /** Posts the confirmation card of a payload; nothing changes until the asker presses. */
   private async post(payload: ActionPayload, context: ToolContext): Promise<ToolOutcome> {
     const replaced: ReplacedCard[] = [];
+    const question: CardQuestion | undefined = context.turn && {
+      messageId: context.turn.messageId,
+      conversationId: context.conversationId,
+      chatTitle: context.turn.chatTitle,
+      rank: context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member',
+      ...joinOrigins({ sourceChatIds: context.turn.chatFiles?.sourceChats() }, context.turn.quoted),
+      ...(context.turn.stored ? { stored: context.turn.stored } : {}),
+      ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
+      ...(context.turn.changes === undefined ? {} : { changes: context.turn.changes }),
+      replaced,
+    };
     const posted = await this.options.actions.propose(
       payload,
       context.tier === 'exec' ? context.asker.telegramId : context.askerId,
       context.placement,
-      context.turn
-        ? {
-            messageId: context.turn.messageId,
-            conversationId: context.conversationId,
-            chatTitle: context.turn.chatTitle,
-            rank: context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member',
-            ...joinOrigins({ sourceChatIds: context.turn.chatFiles?.sourceChats() }, context.turn.quoted),
-            ...(context.turn.stored ? { stored: context.turn.stored } : {}),
-            ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
-            ...(context.turn.changes === undefined ? {} : { changes: context.turn.changes }),
-            replaced,
-          }
-        : undefined,
+      question,
     );
     // The model is told what these cards said, so its answer and every later card of the turn may repeat it.
     if (context.turn && replaced.length > 0) context.turn.quoted = joinOrigins(context.turn.quoted, ...replaced.map(({ origins }) => origins));
@@ -2744,6 +2756,7 @@ export class ToolRunner {
       context.turn.cards.posted += 1;
       if (LINEAR_WRITE_TOOLS.has(payload.kind)) context.turn.cards.linearPosted = true;
     }
+    if (question?.pressed !== undefined) return fail(pressedMeanwhile(question.pressed));
     if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
     return ok({ status: 'awaiting_confirmation', ...(replaced.length === 0 ? {} : { replaced: replaced.map(({ card }) => card), replaced_note: REPLACED_CARDS_NOTE }) });
   }

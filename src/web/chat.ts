@@ -491,7 +491,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
     if (!decided) {
       // What a replayed answer follows or quotes is judged first, so the rank read below is the last read and no lower one follows it.
-      const pageOpen = replayed === undefined || (((await followUp?.verdictNow()) ?? 'open') === 'open' && ((await current?.quoted?.verdictNow()) ?? 'open') === 'open' && ((result.kind === 'answered' ? await result.cardsNow?.() : undefined) ?? 'open') === 'open');
+      const pageOpen = replayed === undefined || ((await followUp?.verdictNow()) ?? 'open') === 'open';
+      const read = replayed === undefined || !pageOpen ? [] : [await current?.quoted?.verdictNow(), result.kind === 'answered' ? await result.cardsNow?.() : undefined];
+      if (read.includes('closed')) return refusal();
+      // As on the first send: the answer may still be open, so the same send may be repeated.
+      if (read.includes('unknown')) return (await answer.access.provenTier(userId, { fresh: true }))?.kind === 'none' ? refusal() : { kind: 'busy' };
       const [tier, scoped] = await Promise.all([
         answer.access.tier(userId, { fresh: true }),
         result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),

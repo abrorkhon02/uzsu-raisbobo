@@ -74,6 +74,8 @@ export type CardResult = z.infer<typeof cardResultSchema>;
 export const endedFields = {
   /** How the card ended, as `Store.clearPayload` keeps it on other cards. */
   end: z.string().optional(),
+  /** The id of the card that took its place, with the end REPLACED. */
+  by: z.string().optional(),
   /** How many steps a linear_batch card had, those left out included: only an exec is told the results of one above a member's limit. */
   steps: z.number().int().positive().optional(),
   /** One per action that was not left out; absent for a card whose results are not told. */
@@ -131,6 +133,18 @@ const keptEnd = (payload: unknown): unknown => (payload as { end?: unknown } | n
 
 /** Whether a corrected card took the place of this one. */
 export const wasReplaced = ({ state, payload }: Pick<PendingAction, 'state' | 'payload'>): boolean => state === 'cancelled' && keptEnd(payload) === REPLACED;
+
+/** The card that took the place of a replaced one; undefined for any other card, and for a row that does not name it. */
+export function replacedBy(row: Pick<PendingAction, 'state' | 'payload'>): string | undefined {
+  const by = wasReplaced(row) ? (row.payload as { by?: unknown }).by : undefined;
+  return typeof by === 'string' ? by : undefined;
+}
+
+/** How a card that was pressed to run stands: that it runs, or how its run ended. Null for one that waits, or ended without a run. */
+export function pressedEnd(row: PendingAction): CardEnd | 'running' | null {
+  if (row.state === 'pending' || row.state === 'cancelled' || row.state === 'expired') return null;
+  return storedEnd(row) ?? 'running';
+}
 
 /**
  * The end of a card whose row has left `pending`; null while it runs. The run leaves its end in place of the payload it
