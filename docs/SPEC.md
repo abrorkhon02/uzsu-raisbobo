@@ -1516,6 +1516,18 @@ tokens.
 - The words are kept in `sessionStorage` under `rais.waiting`, each with the ids of its conversation; a quote of an answer that a thread follows is kept by its place only.
 - The daily limit counts the message when it is sent. A second try of its send uses the same client id.
 
+**Cards on the page.** The page shows the open cards of the main chat below the answer they came with (`site/chat/assets/cards.js`;
+the rules for the steps of a list are `steps.js`, how one action is drawn is `items.js`).
+
+- One action is one card: a quiet line saying what will happen and where, the title, the text up to four lines with "Show more", the facts with the old value of a change, the field "Change something", then Do it and Skip. An act that cannot be taken back has a red button that names it ("Cancel meeting").
+- Two or more actions, also the steps of one list of Linear changes, are a plain list, with a count above only when they are of different kinds. The x of a row leaves it out and gives it back, a tap opens it in place. "Do all 3" becomes "Do 2" when one is left out, and "Skip all" when none is left. The buttons stay at the end of the view above the composer while a long list scrolls.
+- The field always stands above Do it and Skip. While words stand in it Do it, Do all and One by one take no press. Escape empties it. Sent, the words are a reply to the card, under the title of the step they are for, with a line "Leave out: <title>" for every other step the person left out. Such a step stays left out in the new version where exactly one of its steps has the same `what` and title.
+- Cards with their own yes are rows of the list too. Do all leaves them, and they are asked one at a time after it. A list that holds one card only runs as a whole, with `own` when that card needs its own yes.
+- One by one shows one action at a time. On a list of Linear changes Do it and Skip only mark a step, and the last mark sends the card once, with `without`, or as `skip` when every step was skipped. While words stand in the field of a step, or a change of the card is on its way, nothing is sent: the page goes to the step with the words, and once the hold ends a button "Do 2" sends the marks. The shown action is kept by its id and step, not by its place. When it goes, the next one is shown and takes no press for a moment.
+- A card that ends closes to one line that reads what was done ("2 of 3 tasks created in Linear", "Not confirmed in Linear"). With `results` it opens to a list of them, with links; without, it is no button.
+- A card that comes without a title says its state only. It changes a card the page holds and is never shown as a new one. A list with an item that cannot be read gives no choice of steps and runs as a whole.
+- The button that jumps to the end of the chat is hidden while it would lie over a control of a card.
+
 **Reactions.** A message of the Mini App chat holds at most one emoji from one
 server list (`src/format/reactions.ts`): 👍 ❤️ 😂 🎉 🤔 🙏 🔥 👏 😍 😮 😢 👎 👀 💯 ✅ 🤝.
 The first six are the quick row. It is one column, `chat_messages.reaction`: the
