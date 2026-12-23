@@ -132,7 +132,8 @@ describe('a stranger writing in private', () => {
     await h.send(update);
 
     expect(await h.rawStore.getChatMessage(stranger.id, null, update.message!.message_id)).toBeNull();
-    const logs = h.logs.join('');
+    // The time of a line may hold any four digits.
+    const logs = h.logs.map((line) => JSON.stringify({ ...(JSON.parse(line) as Record<string, unknown>), time: undefined })).join('');
     expect(logs).toContain('"event":"stranger_answered"');
     for (const word of [String(stranger.id), 'Stranger', 'some_stranger', 'secret']) expect(logs).not.toContain(word);
   });

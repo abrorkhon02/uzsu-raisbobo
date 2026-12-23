@@ -210,23 +210,24 @@ describe('the history of a private conversation', () => {
     expect(JSON.stringify(h.model.requests[1]!.messages)).not.toContain('900');
   });
 
-  it('starts anew from what the brief covers after a quiet hour, and then grows from there', async () => {
+  it('starts anew from what the summary covers after a quiet hour, and then grows from there', async () => {
     const h = await createHarness({ register });
     for (let index = 0; index < 20; index += 1) {
       await h.rawStore.recordChatMessage({ chatId: TG.amina.id, conversationId: null, threadId: null, messageId: 901 + index, senderId: TG.amina.id, senderName: 'Amina', chatTitle: null, date: h.now.value, text: `row ${index} ${'a'.repeat(2967)}` });
     }
     await h.rawStore.setHistoryStart(TG.amina.id, null, { date: h.now.value, messageId: 901 }, h.now.value);
     minutes(h, 61);
-    h.model.script(text('the brief'), text('Yes.'), text('the brief'), text('No.'));
+    h.model.script(text('the summary'), text('Yes.'), text('No.'));
     await say(h, 'still there?');
     await say(h, 'sure?');
 
-    const [brief, first, , second] = h.model.requests as [Request, Request, Request, Request];
-    expect(brief.messages[0]!.content).toContain('row 4 ');
-    expect(brief.messages[0]!.content).not.toContain('row 6 ');
+    const [summary, first, second] = h.model.requests as [Request, Request, Request];
+    expect(summary.messages[0]!.content).toContain('row 4 ');
+    expect(summary.messages[0]!.content).not.toContain('row 5 ');
     // Each row is 999 or 1,000 tokens, so 15 of them fit.
     expect(contextOf(first).recent.map((line) => line.slice(25, 32))).toEqual(['row 5 a', 'row 6 a', 'row 7 a', 'row 8 a', 'row 9 a', 'row 10 ', 'row 11 ', 'row 12 ', 'row 13 ', 'row 14 ', 'row 15 ', 'row 16 ', 'row 17 ', 'row 18 ', 'row 19 ']);
-    expect(contextOf(first).brief).toBe('the brief');
+    expect(JSON.stringify(first.messages)).toContain('the summary');
+    expect(contextOf(first).brief).toBeNull();
     expect(reads(second, first)).toBe(true);
   });
 

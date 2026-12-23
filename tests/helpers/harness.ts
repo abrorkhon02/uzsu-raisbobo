@@ -303,17 +303,6 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.pages ? { pages: options.pages } : {}),
     ...(options.detailsForm === undefined ? {} : { detailsForm: options.detailsForm }),
   });
-  // bot.handleUpdate rethrows middleware errors; the polling loop of
-  // bot.start() hands them to the installed error handler instead. The
-  // harness does the same, so tests exercise the production handler.
-  const deliver = async (update: Update): Promise<void> => {
-    try {
-      await app.bot.handleUpdate(update);
-    } catch (error) {
-      if (error instanceof BotError) await app.bot.errorHandler(error as BotError<BotContext>);
-      else throw error;
-    }
-  };
   // Updates built without a date carry the test clock's time, as a real message carries the time it was sent.
   const dated = (update: Update): Update => {
     const seconds = Math.floor(now.value.getTime() / 1000);
@@ -321,8 +310,19 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     if (update.edited_message?.date === 0) return { ...update, edited_message: { ...update.edited_message, date: seconds } };
     return update;
   };
+  // bot.handleUpdate rethrows middleware errors; the polling loop of
+  // bot.start() hands them to the installed error handler instead. The
+  // harness does the same, so tests exercise the production handler.
+  const deliver = async (update: Update): Promise<void> => {
+    try {
+      await app.bot.handleUpdate(dated(update));
+    } catch (error) {
+      if (error instanceof BotError) await app.bot.errorHandler(error as BotError<BotContext>);
+      else throw error;
+    }
+  };
   const send = async (update: Update): Promise<void> => {
-    await deliver(dated(update));
+    await deliver(update);
     // A message waits for its burst to go quiet; a test that sends one message at a time lets the window pass at once.
     app.flushBursts();
     await app.idle();

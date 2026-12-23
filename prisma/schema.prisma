@@ -530,9 +530,17 @@ model ConversationMemory {
   // The message it starts with. No foreign key: the place holds when the message is forgotten.
   fromSentAt     DateTime      @map("from_sent_at") @db.Timestamptz(3)
   fromMessageId  Int           @map("from_message_id")
-  // A summary of what left the history and the rank its sources need (member, officer or exec); not written yet.
+  // The running summary of what left the history and the highest rank of its sources (member, officer or exec).
   summary        String?
   summaryRank    String?       @map("summary_rank") @db.VarChar(8)
+  // It covers the messages before this place. A trigger on chat_messages clears it when one of them is deleted or changed.
+  summaryToSentAt    DateTime? @map("summary_to_sent_at") @db.Timestamptz(3)
+  summaryToMessageId Int?      @map("summary_to_message_id")
+  // The rank of the reader it was written for: rows above that rank are not in it.
+  summaryView        String?   @map("summary_view") @db.VarChar(8)
+  // One higher with every claim and every forgetting: a summary is stored only under the epoch of its own claim.
+  summaryEpoch       Int       @default(0) @map("summary_epoch")
+  summaryClaimedAt   DateTime? @map("summary_claimed_at") @db.Timestamptz(3)
   updatedAt      DateTime      @map("updated_at") @db.Timestamptz(3)
 
   @@map("conversation_memory")

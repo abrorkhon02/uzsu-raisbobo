@@ -325,6 +325,11 @@ export interface ChatContextRow {
   sources?: readonly StoredSource[];
   /** On one of the bot's answers the group it is bound to, as `PageOrigin.originChatId`; absent without one. */
   originChatId?: number;
+  /**
+   * Only in a read `forSummary`: the answer is bound to a group, by itself or by its page (a page of a group, of a file of
+   * a chat, or a chat summary), or its page is gone and can no longer tell.
+   */
+  groupBound?: true;
   /** On a person's question row sent as a reply in the web chat; the quote is left out for a reader below its rank. */
   reply?: ChatReplyRef;
   /** On one of the bot's rows the person's reaction, on a person's row Rais's; absent without one. */
@@ -339,6 +344,26 @@ export interface ChatRowCursor {
 
 /** The first id the chat id counter gives out; each later one is one higher, and every id stays below zero. */
 export const FIRST_ALLOCATED_CHAT_MESSAGE_ID = -2147483647;
+
+/** The running summary of a private conversation. */
+export interface ConversationSummary {
+  /** Null when nothing before `to` was worth one. */
+  text: string | null;
+  /** The highest rank among the rows it was made from; `member` without a text. */
+  rank: AnswerRank;
+  /** The rank of the reader it was written for: rows above it are left out. */
+  view: AnswerRank;
+  /** It covers the messages before this place. */
+  to: ChatRowCursor;
+}
+
+/** The right to write the summary of one conversation, held by one call at a time. */
+export interface SummaryClaim {
+  epoch: number;
+  /** The stored start of the history: the summary may cover what stands before it. */
+  start: ChatRowCursor;
+  summary: ConversationSummary | null;
+}
 
 /** The messages of one chat and thread since a date, from every sender, newest first, up to `limit` rows. */
 export interface ChatContextQuery {
@@ -355,6 +380,8 @@ export interface ChatContextQuery {
   includeOfficerRows?: boolean;
   /** Only the rows after this place in the newest-first order: an earlier time, or the same time and a lower message id. */
   before?: ChatRowCursor;
+  /** For the running summary: oldest first, each answer told whether it is `groupBound`. */
+  forSummary?: true;
 }
 
 /** How several search terms combine: every term, or any of them. */
@@ -1204,8 +1231,21 @@ export interface Store extends ReminderStore {
   chatContext(query: ChatContextQuery): Promise<ChatContextRow[]>;
   /** Where the word for word history of a private conversation starts; null before its first turn. A place in the order, which may hold no message any more. */
   historyStart(chatId: number, conversationId: ConversationId): Promise<ChatRowCursor | null>;
-  /** Sets that place. It goes with its conversation, and in the main chat with `purgeChatMessages`, once it is older than what is kept or no message of the chat is left. */
+  /** Moves that place forward, never back. It goes with its conversation, and in the main chat with `purgeChatMessages`, once it is older than what is kept or no message of the chat is left. */
   setHistoryStart(chatId: number, conversationId: ConversationId, start: ChatRowCursor, at: Date): Promise<void>;
+  /**
+   * The running summary of the conversation, null without one. It is gone, in the same transaction, once a message before the
+   * start of the history or before the end of the summary is deleted or changed, whatever deletes it.
+   */
+  conversationSummary(chatId: number, conversationId: ConversationId): Promise<ConversationSummary | null>;
+  /**
+   * Claims the writing of the summary; null while another claim younger than `staleBefore` holds, for a thread, and
+   * without a stored start. `discard` throws the stored summary away. Rows read after it are safe to use: a message deleted
+   * or changed later ends the claim.
+   */
+  claimSummary(chatId: number, conversationId: ConversationId, claim: { at: Date; staleBefore: Date; discard: boolean }): Promise<SummaryClaim | null>;
+  /** Stores the summary, or with null only gives the claim back; false, with nothing changed, when the claim ended. */
+  settleSummary(chatId: number, conversationId: ConversationId, epoch: number, summary: ConversationSummary | null): Promise<boolean>;
   /**
    * An opaque mark of the rows of one conversation of the chat outside topics dated at or after `since`: it changes when a row is added, removed
    * or edited, or its reaction changes.
