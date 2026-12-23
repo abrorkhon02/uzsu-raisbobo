@@ -808,3 +808,16 @@ Decision: a concrete question about working with or in UzSU gets a friendly, pla
 Why: owner, 2026-12-23.
 Status: built, not released.
 Overrules: the rule that every answer carries a little humour, and D-007 for concrete work questions.
+
+### D-113 2026-12-23 Email addresses are written normally
+
+Decision: Rais writes an email address the way it is typed, in every chat, the app and plain text. Web addresses keep the link rule.
+Why: owner, 2026-12-23. Addresses came out as `name[@]site[.]com`, which nobody can copy.
+Status: built, not released.
+Overrules: the part of the link rule that made email addresses inert.
+
+### D-114 2026-12-23 A German phrase now and then
+
+Decision: where joking is allowed, Rais mixes a short, funny German phrase into about one reply in four, at random, whatever the language of the chat, without a translation. The phrase is decoration and never carries information, because many readers, in the UK above all, know no German. Never in an answer to a serious question (D-109).
+Why: owner, 2026-12-23, to show that Rais is made in Germany.
+Status: built, not released.

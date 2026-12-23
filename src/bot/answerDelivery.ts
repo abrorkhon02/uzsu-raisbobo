@@ -4,7 +4,6 @@ import type { Clock } from '../clock';
 import type { AnswerSource } from '../format/answer';
 import { plainPieces, rejectedHtml, renderAnswer, type AnswerRender } from '../format/deliver';
 import { htmlToPlain } from '../format/html';
-import { inertAddresses } from '../format/links';
 import { logError, type Logger } from '../logger';
 import type { AnswerRank, Store } from '../store/types';
 import { judgeOrigins, type PageReads } from '../pages/pageAccess';
@@ -208,7 +207,7 @@ export class AnswerDelivery {
     return { state: 'complete' };
   }
 
-  /** An edit in HTML; when Telegram refuses the markup, the plain text (addresses made inert, cut at the limit) as a second, separately gated edit. */
+  /** An edit in HTML; when Telegram refuses the markup, the plain text (cut at the limit) as a second, separately gated edit. */
   private async edit(
     audience: Audience,
     chatId: number,
@@ -219,7 +218,7 @@ export class AnswerDelivery {
     const plain = payload.plain ?? htmlToPlain(payload.html);
     const attempts: { text: string; html: boolean }[] = [
       { text: payload.html, html: true },
-      { text: truncate(inertAddresses(plain), TELEGRAM_MAX_TEXT), html: false },
+      { text: truncate(plain, TELEGRAM_MAX_TEXT), html: false },
     ];
     for (const attempt of attempts) {
       const outcome = await this.gated(audience, () => {

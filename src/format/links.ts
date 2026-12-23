@@ -630,20 +630,25 @@ const EMAIL = /^(?:[a-z0-9_-]{0,26}[.+]){0,10}[a-z0-9_-]{0,34}[a-z0-9_]@(?:(?:[a
 // address starts right after one of them, or at the start of the text.
 const EMAIL_BEFORE = /^[ \n()[\]{}<>"'`«»]$/;
 
+// Emphasis marks around an address and the punctuation that ends a sentence, with nothing of the address after them.
+const EMAIL_LEAD = /^[*_~]+/;
+const EMAIL_TAIL = /[.?!\u2026*_~]+$/;
+
 /**
- * The end of the address when a piece is one plain email address, optionally
- * followed by a sentence's closing dots, that Telegram reads as that address
- * and nothing wider; null otherwise. The piece ends at a delimiter, none of
+ * The range of the address when a piece is one plain email address, optionally
+ * in emphasis marks or followed by a sentence's closing punctuation, that Telegram
+ * reads as that address and nothing wider; null otherwise. The piece ends at a delimiter, none of
  * which Telegram reads as part of a host, port or path, so a `:`, `/`, `?`, `#`
  * or any other character after the address keeps the piece out.
  */
-function plainEmail(text: string, piece: Piece): number | null {
+function plainEmail(text: string, piece: Piece): [from: number, to: number] | null {
   if (piece.at > 0 && !EMAIL_BEFORE.test(text[piece.at - 1]!)) return null;
   // Telegram may read on past any character that is no delimiter.
   const after = text[piece.at + piece.text.length];
   if (after !== undefined && !DELIMITER.test(after)) return null;
-  const address = piece.text.replace(/\.+$/, '');
-  return EMAIL.test(address) ? piece.at + address.length : null;
+  const lead = EMAIL_LEAD.exec(piece.text)?.[0].length ?? 0;
+  const address = piece.text.slice(lead).replace(EMAIL_TAIL, '');
+  return EMAIL.test(address) ? [piece.at + lead, piece.at + lead + address.length] : null;
 }
 
 /** A character of a refused link as shown: dots and colons inert inside the address, every @ inert. */
@@ -655,9 +660,8 @@ function inertChar(char: string, inside: boolean): string {
 
 /**
  * The visible text with every link and @handle the rule refuses made inert.
- * `keepAddress` is asked about each plain email address by its range; an
- * address it keeps stays as written, any other is made inert like a link.
- * `linkHost` is asked the same way about each bare host of a vouched address,
+ * `keepAddress` is told the range of each plain email address, which stays as written.
+ * `linkHost` is asked about each bare host of a vouched address,
  * and in an answer about every address. `open` is there for an answer: the
  * text of a link already written (`settled`) is left alone and ends every
  * address beside it, an address in code stands as written, no link, and `untagged`
@@ -667,7 +671,7 @@ function defangVisible(
   text: string,
   policy: LinkPolicy,
   handles: Set<string>,
-  keepAddress?: (from: number, to: number) => boolean,
+  keepAddress: (from: number, to: number) => void,
   linkHost?: (from: number, to: number, url: string) => boolean,
   open?: { settled: (at: number) => boolean; inCode: (from: number, to: number) => boolean; untagged: (at: number) => boolean },
 ): string[] {
@@ -705,8 +709,11 @@ function defangVisible(
       defangMentions(piece.at, end, open === undefined ? end : text.length);
       continue;
     }
-    const address = keepAddress === undefined ? null : plainEmail(text, piece);
-    if (address !== null && keepAddress!(piece.at, address)) continue;
+    const address = plainEmail(text, piece);
+    if (address !== null) {
+      keepAddress(...address);
+      continue;
+    }
     if (open !== undefined) {
       const named = schemeAddress(judged, piece, policy) ?? vouchedHost(judged, piece, policy) ?? bareAddress(judged, piece, policy);
       const found = named === null || open.inCode(named.from, named.to) ? null : named;
@@ -956,12 +963,11 @@ function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean, hos
     return entry;
   });
   const visible = texts.map((entry) => entry.text).join('');
-  // An address is kept only whole inside one text token: one split by a tag is made inert.
-  const keepAddress = (from: number, to: number): boolean => {
+  // An email address always stays as written; a code span goes around it where one can: not across a tag, and not in plain text.
+  const keepAddress = (from: number, to: number): void => {
     const entry = texts.find((candidate) => candidate.start <= from && to <= candidate.end);
-    const context = entry === undefined || openText.untagged(from) ? null : addressContext(opened.get(entry.index)!);
-    if (context === 'wrap') entry!.wraps.push({ from, to, open: '<code>', close: '</code>', splits: true });
-    return context !== null;
+    if (!codeSpans || entry === undefined || openText.untagged(from)) return;
+    if (addressContext(opened.get(entry.index)!) === 'wrap') entry.wraps.push({ from, to, open: '<code>', close: '</code>', splits: true });
   };
   const linkHost = (from: number, to: number, url: string): boolean => {
     const entry = texts.find((candidate) => candidate.start <= from && from < candidate.end)!;
@@ -989,7 +995,7 @@ function applyLinkRule(html: string, policy: LinkPolicy, codeSpans: boolean, hos
     // Plain text loses its code tags, so what stands in them is judged there like the text around it.
     inCode: (from: number, to: number): boolean => hosts !== 'inert' && [...new Set(units.slice(from, to))].some((index) => opened.get(index)!.some((tag) => CODE.has(tag.name))),
   };
-  const shown = defangVisible(visible, policy, handles, codeSpans ? keepAddress : undefined, hosts === 'inert' ? undefined : linkHost, policy.open === true ? openText : undefined);
+  const shown = defangVisible(visible, policy, handles, keepAddress, hosts === 'inert' ? undefined : linkHost, policy.open === true ? openText : undefined);
   const rebuilt = new Map<number, Token[]>();
   for (const entry of texts) {
     const around = opened.get(entry.index)!.filter((tag) => AROUND_CODE.has(tag.name));
@@ -1081,7 +1087,7 @@ export function withinEntityLimit(html: string, policy: LinkPolicy): string {
   return kept === linked ? html : kept;
 }
 
-/** The link rule for plain text, as sent when Telegram refuses the HTML: an email address is made inert too. */
+/** The link rule for plain text, as sent when Telegram refuses the HTML. */
 export function filterPlainLinks(text: string, policy: LinkPolicy): string {
   return decodeEntities(applyLinkRule(escapeText(text), policy, false, 'inert'));
 }
@@ -1208,7 +1214,8 @@ export function filterMarkdownLinks(markdown: string, policy: LinkPolicy): strin
   const open = policy.open === true;
   const closed: LinkPolicy = { ...policy, open: undefined };
   const token = open ? OPEN_MARKDOWN_TOKEN : MARKDOWN_TOKEN;
-  let text = normalized([markdown])[0]!;
+  const clean = normalized([markdown])[0]!;
+  let text = open ? readableEmails(clean) : clean;
   for (let round = 0; round < MARKDOWN_UNWRAP_ROUNDS; round += 1) {
     let next = '';
     let done = 0;
@@ -1260,23 +1267,15 @@ export function filterMarkdownLinks(markdown: string, policy: LinkPolicy): strin
   return out + plain(last, text.length);
 }
 
-/**
- * Plain text made from HTML the link rule already filtered, with every email
- * address made inert as the plain rule makes it, whatever the policy: the HTML
- * keeps an address only in a code span, which plain text loses. Everything
- * else the rule already judged and is left as it is.
- */
-export function inertAddresses(text: string): string {
-  // Pieces are found in the text Telegram reads (invisible characters removed) and the
-  // replacements land on the original, so a joiner after a refused @handle stays.
-  const { text: visible, offsets } = normalizeText(text, { previous: '', onLetter: false });
-  const result = text.split('');
-  for (const piece of pieces(visible)) {
-    if (!EMAIL.test(piece.text.replace(/\.+$/, ''))) continue;
-    const [start, stop] = candidateRange(piece.text);
-    for (let i = 0; i < piece.text.length; i += 1) result[offsets[piece.at + i]!] = inertChar(piece.text[i]!, i >= start && i < stop);
-  }
-  return result.join('');
+/** An address as this rule used to write it (`anna[@]example[.]com`), alone between spaces, brackets or marks. */
+const INERT_EMAIL = /(?<![^\s()<>{}"'`*_«»])[\w+-]+(?:(?:\[\.\]|\.)[\w+-]+)*\[@\][\w-]+(?:(?:\[\.\]|\.)[\w-]+)+(?![\w/:?#[@-])/g;
+
+/** An answer with the email addresses the model copied from older messages in that form written normally again. */
+export function readableEmails(text: string): string {
+  return text.replace(INERT_EMAIL, (shown) => {
+    const address = shown.replaceAll('[@]', '@').replaceAll('[.]', '.');
+    return EMAIL.test(address) ? address : shown;
+  });
 }
 
 /**

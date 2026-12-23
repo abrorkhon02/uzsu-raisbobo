@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GrammyError } from 'grammy';
 import { sendAnswer } from '../helpers/sendAnswer';
 import { toTelegramHtml } from '../../src/format/html';
-import { filterLinks, filterMarkdownLinks, filterPlainLinks, inertAddresses, telegramTargets, type LinkPolicy } from '../../src/format/links';
+import { filterLinks, filterMarkdownLinks, filterPlainLinks, readableEmails, telegramTargets, type LinkPolicy } from '../../src/format/links';
 
 const TELEGRAM = telegramTargets([-1001234567890], ['https://t.me/+InviteHash', 'https://t.me/uzsu_de', 'https://forms.gle/abc'], 'RaisBoboBot');
 const ZWJ = '‍';
@@ -138,7 +138,7 @@ describe('email addresses', () => {
   });
 
   it('are judged on the visible text, across formatting tags, entities and invisible characters', () => {
-    expect(filtered('**abror**@gmail.com')).toBe('<b>abror</b>[@]gmail[.]com');
+    expect(filtered('**abror**@gmail.com')).toBe('<b>abror</b>@gmail.com');
     expect(filterLinks('mail abror&#64;gmail&#46;com today', policy())).toBe('mail <code>abror@gmail.com</code> today');
     expect(filtered('abror@gmail\u200b.com')).toBe('<code>abror@gmail.com</code>');
     expect(filtered('abror\u200b@evil.com/login and a@evil.com\u2060/x')).toBe('abror[@]evil[.]com/login and a[@]evil[.]com/x');
@@ -164,35 +164,35 @@ describe('email addresses', () => {
     );
   });
 
-  it('keep the anchor rule: a refused anchor loses its tags, a web href is made inert, a kept link holds no code span', () => {
+  it('keep the anchor rule: a refused anchor loses its tags, a web href is made inert, a kept link holds the address without a code span', () => {
     expect(filterLinks('<a href="mailto:a@evil.com">write</a> <a href="mailto:a@evil.com">a@evil.com</a>', policy())).toBe('write <code>a@evil.com</code>');
     expect(filterLinks('<a href="http://user@evil.com">a@evil.com</a>', policy())).toBe('<code>a@evil.com</code> (http[:]//user[@]evil[.]com)');
-    expect(filterLinks('<a href="https://linear.app/x">a@b.com</a>', policy())).toBe('<a href="https://linear.app/x">a[@]b[.]com</a>');
+    expect(filterLinks('<a href="https://linear.app/x">a@b.com</a>', policy())).toBe('<a href="https://linear.app/x">a@b.com</a>');
   });
 
-  it('are made inert inside a spoiler, which stays whole around the text', () => {
-    expect(filtered('||Contact person@example.com||')).toBe('<tg-spoiler>Contact person[@]example[.]com</tg-spoiler>');
-    expect(filterLinks('<tg-spoiler>a@b.com</tg-spoiler> and a@b.com', policy())).toBe('<tg-spoiler>a[@]b[.]com</tg-spoiler> and <code>a@b.com</code>');
-    expect(filterLinks('<blockquote><tg-spoiler>x a@b.com y</tg-spoiler></blockquote>', policy())).toBe('<blockquote><tg-spoiler>x a[@]b[.]com y</tg-spoiler></blockquote>');
+  it('stay as written inside a spoiler, without a code span', () => {
+    expect(filtered('||Contact person@example.com||')).toBe('<tg-spoiler>Contact person@example.com</tg-spoiler>');
+    expect(filterLinks('<tg-spoiler>a@b.com</tg-spoiler> and a@b.com', policy())).toBe('<tg-spoiler>a@b.com</tg-spoiler> and <code>a@b.com</code>');
+    expect(filterLinks('<blockquote><tg-spoiler>x a@b.com y</tg-spoiler></blockquote>', policy())).toBe('<blockquote><tg-spoiler>x a@b.com y</tg-spoiler></blockquote>');
   });
 
-  it('are made inert, not rewritten, when the tags do not nest', () => {
-    expect(filterLinks('<b>a@example.com', policy())).toBe('<b>a[@]example[.]com');
-    expect(filterLinks('<b><i>a@example.com</b></i>', policy())).toBe('<b><i>a[@]example[.]com</b></i>');
-    expect(filterLinks('a@example.com</b>', policy())).toBe('a[@]example[.]com</b>');
+  it('stay as written, without a code span, when the tags do not nest', () => {
+    expect(filterLinks('<b>a@example.com', policy())).toBe('<b>a@example.com');
+    expect(filterLinks('<b><i>a@example.com</b></i>', policy())).toBe('<b><i>a@example.com</b></i>');
+    expect(filterLinks('a@example.com</b>', policy())).toBe('a@example.com</b>');
   });
 
   it('leave the @handle rule for real handles', () => {
     expect(filtered('Mail a@b.com or ask @mallory', 'ask @alice')).toBe(`Mail <code>a@b.com</code> or ask @${ZWJ}mallory`);
   });
 
-  it('are made inert in plain text', () => {
-    expect(filterPlainLinks('Mail a@b.com or evil.com@gmail.com.', policy())).toBe('Mail a[@]b[.]com or evil[.]com[@]gmail[.]com.');
+  it('stay as written in plain text, also in bold marks and before a question mark', () => {
+    expect(filterPlainLinks('Mail a@b.com or evil.com@gmail.com. Is it **c@d.org** or e@f.net?', policy())).toBe('Mail a@b.com or evil.com@gmail.com. Is it **c@d.org** or e@f.net?');
   });
 
   it('give the same output when filtered twice', () => {
     const once = filtered('**Mail a@b.com now**, `c@d.org`, **e@f.net** and **abror**@gmail.com');
-    expect(once).toBe('<b>Mail </b><code>a@b.com</code><b> now</b>, <code>c@d.org</code>, <code>e@f.net</code> and <b>abror</b>[@]gmail[.]com');
+    expect(once).toBe('<b>Mail </b><code>a@b.com</code><b> now</b>, <code>c@d.org</code>, <code>e@f.net</code> and <b>abror</b>@gmail.com');
     expect(filterLinks(once, policy())).toBe(once);
   });
 });
@@ -305,19 +305,18 @@ describe('an answer cut into several messages', () => {
   });
 });
 
-describe('inertAddresses', () => {
-  it('makes plain addresses inert', () => {
-    expect(inertAddresses('Mail a@b.com or evil.com@gmail.com.')).toBe('Mail a[@]b[.]com or evil[.]com[@]gmail[.]com.');
+describe('readableEmails', () => {
+  it('writes an address copied from an older message normally again', () => {
+    expect(readableEmails('Yes: anna.maria[@]example[.]com. Or **bob[@]mail[.]example[.]org**?')).toBe('Yes: anna.maria@example.com. Or **bob@mail.example.org**?');
   });
 
-  it('finds an address split by invisible characters and keeps those characters', () => {
-    expect(inertAddresses('a@exam\u200Bple.com')).toBe('a[@]exam\u200Bple[.]com');
-    expect(inertAddresses('a\u2060@b.com')).toBe('a\u2060[@]b[.]com');
+  it('does so in an answer the pages show', () => {
+    expect(filterMarkdownLinks('Yes: anna[@]example[.]com.', { ...policy(), open: true })).toBe('Yes: anna@example.com.');
   });
 
-  it('keeps the joiner after a refused @handle', () => {
-    expect(inertAddresses(`ping @${ZWJ}mallory and a@b.com`)).toBe(`ping @${ZWJ}mallory and a[@]b[.]com`);
-    expect(inertAddresses(`a@${ZWJ}b.com`)).toBe(`a[@]${ZWJ}b[.]com`);
+  it('leaves a refused web address as it is', () => {
+    const inert = 'https[:]//linear[.]app[@]evil[.]com/x user[@]evil[.]com/path user[@]evil[.]com[:]8080';
+    expect(readableEmails(inert)).toBe(inert);
   });
 });
 
