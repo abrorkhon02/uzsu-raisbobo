@@ -118,7 +118,7 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .ai ul li::marker{color:var(--muted)}
 .ai ol li::marker{font-weight:600}
 .ai a[data-url],.ans a[data-url]{cursor:pointer}
-.ai a{color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.ai a{position:relative;z-index:1;color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 .ai code{font:400 15px/22px ui-monospace,SFMono-Regular,Menlo,monospace}
 .ai pre{margin:var(--s3) 0 0;padding:10px 14px;overflow-x:auto;border-radius:14px;background:color-mix(in srgb,var(--text) 6%,var(--surface));overscroll-behavior-x:contain}
 .tbl{margin-top:var(--s3);overflow-x:auto;border:1px solid var(--tline);border-radius:14px;overscroll-behavior-x:contain}
@@ -128,8 +128,14 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .tbl tbody th{font-weight:500}
 .ai a.open{position:relative;display:inline-flex;align-items:center;gap:2px;margin-top:var(--s3);color:var(--ink);font:600 15px/22px var(--sans);text-decoration:none}
 .ai a.open::after{content:"";position:absolute;inset:-11px -8px}
-.src{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);margin-top:var(--s3);font:400 13px/18px var(--sans)}
-.ai .src a,.ans .src a{color:var(--muted);text-decoration-color:color-mix(in srgb,var(--muted) 50%,transparent)}
+
+/* A number behind a sentence: its digit is drawn, never text. Links stand above the area around it. */
+.cite{position:relative;margin-left:4px;padding:2.5px 7px;border-radius:9px;background:color-mix(in srgb,var(--text) 9%,transparent);color:var(--muted);font:600 11px/1 var(--sans);font-variant-numeric:tabular-nums;vertical-align:1px;white-space:nowrap;cursor:pointer}
+/* The word joiner keeps the number on the line of its sentence. */
+.cite::before{content:"\2060" attr(data-n)}
+.cite::after{content:"";position:absolute;left:50%;top:50%;width:max(44px,100% + 16px);height:44px;transform:translate(-50%,-50%)}
+/* A table scrolls, so the pressable area stays inside its cell. */
+.tbl .cite::after{height:36px}
 
 /* Message enter: a sent bubble rises from the composer; an answer comes up 8px while its words fade in */
 .me.enter{animation:sentIn .2s cubic-bezier(.2,.8,.2,1) both}
@@ -706,7 +712,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 .ans ol{counter-reset:n}
 .ans ol>li{counter-increment:n;padding-left:28px}
 .ans ol>li::before{content:counter(n) ".";left:0;top:0;width:auto;height:auto;border-radius:0;background:none;color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}
-.ans a{color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.ans a{position:relative;z-index:1;color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 .ans :not(pre)>code{padding:1px 5px;border-radius:6px;background:var(--box);font:400 .85em ui-monospace,SFMono-Regular,Menlo,monospace}
 .ans .by{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2);font:400 15px/22px var(--sans);color:var(--muted);font-variant-numeric:tabular-nums}
 .ans .rais{margin-top:var(--s5)}

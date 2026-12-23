@@ -17,6 +17,7 @@ import { parseAnswer, SourceCollector, type AnswerSource } from './format/answer
 import { DETAILS_MARKER } from './format/html';
 import { normalizeTurnUrl } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
+import { Citations, markedSources, movedMarks, type MarkedText } from './format/citations';
 import { takeSources } from './format/sources';
 import { BRIEF_BLOCK, currentMessageLabel, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, HISTORY_INTRO, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, countryNote, newestCardBlock } from './model/prompt';
 import { languageOf } from './language';
@@ -597,6 +598,7 @@ export class Assistant {
     let history = built;
     const historyCalls = { count: 0 };
     const pages = await this.pagesFor(turn);
+    const citations = new Citations();
     const groups = new TurnGroups(turn.tools, turn.groupRules, (name) => this.options.tools.whyNotOffered(name, turn.context));
     const groupNote = groups.personalNote();
     const question: Anthropic.ContentBlockParam[] = [
@@ -608,7 +610,7 @@ export class Assistant {
       ...(turn.context.turn?.followUpContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.followUpContext }]),
       ...(rosters.length === 0 ? [] : [{ type: 'text' as const, text: `${ROSTER_BLOCK}\n${rosters.join('\n')}` }]),
       ...(recentFiles === null ? [] : [{ type: 'text' as const, text: recentFiles }]),
-      ...(pages === null ? [] : [{ type: 'text' as const, text: `${PAGES_BLOCK}\n${pages.content}` }]),
+      ...(pages === null ? [] : [{ type: 'text' as const, text: `${PAGES_BLOCK}\n${citations.withIds('search_knowledge', pages.content)}` }]),
       ...(turn.mailNote === undefined ? [] : [{ type: 'text' as const, text: turn.mailNote }]),
       ...(groupNote === null ? [] : [{ type: 'text' as const, text: groupNote }]),
       ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
@@ -644,10 +646,12 @@ export class Assistant {
     let reaction: Reaction | undefined;
     // The sources the answer's marker names; undefined without a readable marker.
     let used: readonly string[] | undefined;
+    // The answer as written, without its marks, and their places in it.
+    let cited: MarkedText = { text: '', marks: [] };
     const finish = (reply: string): Ending => ({
       kind: 'model',
       text: reply,
-      sources: sources.sources(used),
+      sources: markedSources(sources.sources(used, cited.marks.map(({ url }) => url)), cited, reply),
       turnUrls,
       pointedUrls: sources.pointed(used),
       ...(reaction === undefined ? {} : { reaction }),
@@ -667,7 +671,7 @@ export class Assistant {
     let sentBack = false;
     // The answer that went back for naming a card: it goes out when the turn brings no other one. `changed` counts the
     // changes it knew of.
-    let firstAnswer: { text: string; used: readonly string[] | undefined; reaction: Reaction | undefined; changed: number } | undefined;
+    let firstAnswer: { text: string; cited: MarkedText; used: readonly string[] | undefined; reaction: Reaction | undefined; changed: number } | undefined;
     const noOther = (name: Parameters<typeof line>[0]): Ending => {
       // An answer held back was written before a later change, so it may deny what is now real.
       if (firstAnswer === undefined || changed.length > firstAnswer.changed) {
@@ -675,7 +679,7 @@ export class Assistant {
         return this.fixedEnding(name);
       }
       logger.info({ event: 'first_answer_kept' }, 'no other answer after one was sent back');
-      ({ used, reaction } = firstAnswer);
+      ({ used, cited, reaction } = firstAnswer);
       return finish(firstAnswer.text);
     };
     for (;;) {
@@ -773,7 +777,8 @@ export class Assistant {
           said.push({ role: 'assistant', content: response.content });
           continue;
         case 'tool_use': {
-          const asks = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === 'tool_use');
+          // No tool gets a mark, so none reaches a card, a reminder or a stored text.
+          const asks = response.content.filter((block): block is Anthropic.ToolUseBlock => block.type === 'tool_use').map((call) => ({ ...call, input: citations.withoutMarks(call.input) }));
           if (asks.length > 0) {
             if (lastCall) return noOther(this.tooManySteps(turn.maxRounds));
             const loads = asks.filter((call) => call.name === LOAD_TOOLS);
@@ -801,7 +806,7 @@ export class Assistant {
             } else rounds += 1;
             const guardRefusalCounts = turn.context.turn?.cards?.linearPosted === true;
             const held = turn.files.length;
-            const results = await this.runTools(calls, turn, sources, historyCalls, searchedInTurn, refusedLinear, turnUrls, changed);
+            const results = await this.runTools(calls, turn, sources, citations, historyCalls, searchedInTurn, refusedLinear, turnUrls, changed);
             if (calls.length > 0) lookedUp = true;
             if (results === null) return lost();
             if (!Array.isArray(results)) {
@@ -824,10 +829,11 @@ export class Assistant {
       }
 
       // The marker goes on every turn, before anything reads the answer; only a web chat turn keeps the reaction.
-      const marked = takeReaction(history === undefined ? answerText(response.content) : withoutCopiedMark(answerText(response.content), new Set([...history.times, berlinDateTime(turn.at)])));
+      const marked = takeReaction(history === undefined ? answerText(response.content, citations) : withoutCopiedMark(answerText(response.content, citations), new Set([...history.times, berlinDateTime(turn.at)])));
       const sourced = takeSources(marked.text);
-      const text = sourced.text;
-      used = sourced.used;
+      cited = citations.read(sourced.text);
+      const text = cited.text;
+      used = citations.resolved(sourced.used);
       reaction = turn.reactions === true ? marked.reaction : undefined;
       // A posted confirmation card is the whole answer: its own text says what will happen and its done line follows the press.
       // A short one-paragraph note beside it only restates the card and is withheld; text is sent when a tool failed,
@@ -851,7 +857,7 @@ export class Assistant {
         cardsPosted === 0 && !cardWaits && namesOwnCard(text) && (turn.context.conversationId === null || (await this.options.tools.newestCard(turn.context))?.state !== 'pending');
       if (!sentBack && !lastCall && (unchecked || noCard)) {
         sentBack = true;
-        if (noCard) firstAnswer = { text, used, reaction, changed: changed.length };
+        if (noCard) firstAnswer = { text, cited, used, reaction, changed: changed.length };
         logger.info({ event: 'answer_sent_back', unchecked, no_card: noCard }, 'answer sent back to the model once');
         said.push({ role: 'assistant', content: response.content }, { role: 'user', content: [...(unchecked ? [CHECK_FIRST] : []), ...(noCard ? [NO_CARD_POSTED] : [])].join('\n\n') });
         continue;
@@ -968,6 +974,7 @@ export class Assistant {
     calls: Anthropic.ToolUseBlock[],
     turn: Turn,
     sources: SourceCollector,
+    citations: Citations,
     historyCalls: { count: number },
     searched: boolean,
     refusedLinear: ReadonlySet<number>,
@@ -1036,7 +1043,7 @@ export class Assistant {
       results.push({
         type: 'tool_result',
         tool_use_id: call.id,
-        content: outcome.content,
+        content: outcome.isError ? outcome.content : citations.withIds(call.name, outcome.content),
         ...(outcome.isError ? { is_error: true } : {}),
       });
     }
@@ -1366,7 +1373,7 @@ export function endTurn(ending: Ending | null, left: TurnLeft): Reply | null {
   const changed = leftBehind(left) ? { changed: true as const } : {};
   if (reply.kind === 'model' && reply.code !== true) {
     const text = leadWithNotes(notes, left.cards?.stepsLeft ?? [], withheld === true ? joined([reply.text, ...done]) : reply.text);
-    return text === '' ? null : { ...reply, text, ...changed, ...(done.length === 0 ? {} : { tells: joined(done) }) };
+    return text === '' ? null : { ...reply, text, sources: movedMarks(reply.sources, reply.text, text), ...changed, ...(done.length === 0 ? {} : { tells: joined(done) }) };
   }
   if (!leftBehind(left)) return reply;
   const told = joined([...notes, ...done]);
@@ -1441,12 +1448,13 @@ function splitNotDone(text: string): { notDone: string; rest: string } {
 /**
  * The answer of a response. After a web search, citations split a sentence
  * into adjacent text blocks and the text before the search is narration, so
- * only the text after the last search block counts, joined as written.
+ * only the text after the last search block counts, joined as written, with a
+ * mark where a web citation ends.
  */
-function answerText(content: Anthropic.ContentBlock[]): string {
+function answerText(content: Anthropic.ContentBlock[], citations: Citations): string {
   const lastSearch = content.findLastIndex(isSearchBlock);
   const texts = content.slice(lastSearch + 1).filter((block): block is Anthropic.TextBlock => block.type === 'text');
-  return texts.map((block) => block.text).join(lastSearch >= 0 ? '' : '\n').trim();
+  return texts.map((block) => citations.blockText(block)).join(lastSearch >= 0 ? '' : '\n').trim();
 }
 
 function addTurnUrl(urls: Set<string>, raw: string): void {

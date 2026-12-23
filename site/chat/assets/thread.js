@@ -3,10 +3,11 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=19554c4812e6';
-import { byAge } from './sync.js?v=2279a2694695';
-import { cards, sourceRow } from './markdown.js?v=8bae4ea4b20c';
-import { answerText } from './quote.js?v=844811d11d52';
+import { cutTitle } from './conversations.js?v=e0fbbce25467';
+import { byAge } from './sync.js?v=937fe877e192';
+import { cards } from './markdown.js?v=515c66728472';
+import { sourceRow } from './sources.js?v=2f499fba388a';
+import { answerText } from './quote.js?v=93ca6b9245e5';
 
 const CURVE = 'cubic-bezier(.2,.8,.2,1)';
 const IN_MS = 320;
@@ -147,7 +148,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
   /** An answer without a page, as a thread not stored yet shows it: from its row, under the question it answered. */
   const fromRow = (row, rows) => {
     const asked = rows.slice(0, rows.indexOf(row)).reverse().find((item) => item.role === 'user');
-    return { origin: row.markdown, sources: row.sources, heading: asked === undefined ? '' : cutTitle(asked.markdown) };
+    return { origin: row.markdown, sources: row.sources, marks: row.marks, heading: asked === undefined ? '' : cutTitle(asked.markdown) };
   };
 
   /** The thread of a row, or the entry of one that does not exist before its first message. */
@@ -203,7 +204,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     entry.source = { state: 'loading' };
     const { status, body } = await answer(entry.pageId);
     if (status === 200 && typeof body?.markdown === 'string' && typeof body.question === 'string') {
-      entry.source = { state: 'ready', question: body.question, createdAt: body.createdAt, markdown: body.markdown, sources: body.sources };
+      entry.source = { state: 'ready', question: body.question, createdAt: body.createdAt, markdown: body.markdown, sources: body.sources, marks: body.marks };
       entry.heading = body.question;
     } else if (status === 410 || status === 403) {
       entry.source = { state: 'gone' };
@@ -241,7 +242,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     if (row === undefined) return hasMore && (held === undefined || rows.length === 0 || byAge(held, rows[0]) < 0) ? 200 : 410;
     if (row.closed === true) return 410;
     const now = fromRow(row, rows);
-    if (JSON.stringify([now.origin, now.sources]) !== JSON.stringify([entry.origin, entry.sources])) {
+    if (JSON.stringify([now.origin, now.sources, now.marks]) !== JSON.stringify([entry.origin, entry.sources, entry.marks])) {
       Object.assign(entry, now);
       if (current() === entry) redraw();
     }
@@ -293,12 +294,15 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     // The history names the answer a stored thread follows; the page adds its heading and date.
     const markdown = entry.origin ?? page.markdown;
     if (markdown === undefined) return entry.pageId === undefined && entry.id !== null && entry.chat.state.phase === 'loading' ? null : undefined;
-    const sources = sourceRow(page.sources ?? entry.sources);
-    const print = JSON.stringify([page.state, markdown, sources]);
+    const listed = page.sources === undefined ? { ...entry, markdown: entry.origin } : page;
+    const sources = sourceRow(listed.sources);
+    // The marks count in the text their sources came with.
+    const cited = listed.markdown === markdown ? { sources: listed.sources, marks: listed.marks } : {};
+    const print = JSON.stringify([page.state, markdown, sources, cited]);
     if (entry.block?.print !== print) {
       const paged = entry.pageId !== undefined;
       const head = page.state === 'ready' ? [el('h1', null, page.question), el('p', { class: 'by' }, el('time', { datetime: page.createdAt }, day(page.createdAt, ctx())))] : [];
-      const [node] = build([el('div', { class: paged ? 'ans' : 'ans short' }, ...head, ...cards(markdown, avatar), ...(sources === null ? [] : [sources]))]);
+      const [node] = build([el('div', { class: paged ? 'ans' : 'ans short' }, ...head, ...cards(markdown, avatar, cited), ...(sources === null ? [] : [sources]))]);
       entry.block = { print, node, text: answerText(markdown) };
     }
     return entry.block.node;

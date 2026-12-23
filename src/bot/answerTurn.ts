@@ -2,9 +2,10 @@ import { TIER_RANK } from '../access';
 import { endTurn, leftBehind, type Question, type MemberQuestion, type Reply } from '../assistant';
 import { afterChange } from '../copy';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
-import { parseAnswer, type AnswerTier } from '../format/answer';
+import { parseAnswer, wholeText, type AnswerTier } from '../format/answer';
 import type { Reaction } from '../format/reactions';
-import { chosenSources, shownSources, storedSources } from '../format/sources';
+import { placedMarks } from '../format/citations';
+import { chosenSources, shownSources, storedSources, type ShownSources } from '../format/sources';
 import { filterMarkdownLinks, unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
 import { errorSummary, logError } from '../logger';
 import { indentLaterLines } from '../memory/chatMemory';
@@ -149,6 +150,8 @@ export interface AnswerTurnAnswer {
   /** No row holds it: nothing that needs the stored message can be done with it. */
   unsaved?: true;
   sources: { title: string; url: string }[];
+  /** The numbers in `markdown`, which count `sources` from 1; absent without any. */
+  marks?: ShownSources['marks'];
 }
 
 export type AnswerTurnResult =
@@ -599,14 +602,16 @@ async function modelAnswer(
     return { shown: { markdown, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) };
   }
   // An answer drawn from a chat summary lists no sources, like the summary.
-  const chosen = keep.summary === undefined ? chosenSources(reply.sources, policy) : [];
-  const under = (markdown: string): Pick<AnswerTurnAnswer, 'markdown' | 'sources'> => ({
+  const chosen = keep.summary === undefined ? placedMarks(chosenSources(reply.sources, policy), reply.text, policy, tier) : [];
+  const under = (markdown: string): Pick<AnswerTurnAnswer, 'markdown' | 'sources' | 'marks'> => ({
     markdown,
-    sources: shownSources(storedSources(chosen), { tier, memberPage: deps.memberPage }, markdown),
+    sources: [],
+    ...shownSources(storedSources(chosen, { row: markdown }), { tier, memberPage: deps.memberPage }, markdown, 'marks'),
   });
   const kept = await keepAnswer(deps, {
     ...keep,
     sources: chosen,
+    markdownRows: true,
     page:
       deps.pages === undefined
         ? null
@@ -614,7 +619,7 @@ async function modelAnswer(
   });
   if (kept.page !== null) return { shown: { ...under(kept.page.summary), pageId: kept.page.id }, kept };
   const full = parseAnswer(filtered, tier, Infinity);
-  return { shown: under(full.details === null ? full.summary : `${full.summary}\n\n${full.details}`), kept };
+  return { shown: under(wholeText(full)), kept };
 }
 
 /** A chat summary as the web chat shows it: the first part of its page, or the whole text when it could get no page. */

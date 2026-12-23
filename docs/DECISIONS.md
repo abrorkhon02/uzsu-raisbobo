@@ -662,6 +662,13 @@ Why: owner, 2026-12-23, "We can raise that up to 200$ if needed, no worries". Th
 Status: released 2026-12-23 with #146; the server value follows with the next restart.
 Overrules: the exec ceiling of USD 70.
 
+### D-091 2026-12-23 Numbers in an answer show which source a sentence rests on
+
+Decision: under an answer stands one quiet line with its sources, and small numbers in the text show which sentence rests on which source. Code gives each source its id, so a number is never invented. A source with a valid mark counts even when the model's sources line leaves it out. The app shows up to eight sources, Telegram the first three in the order of the numbers and no numbers in the text. A source the reader may not see goes with its numbers, and the rest is numbered again. With one source there are no numbers.
+Why: owner, 2026-12-23, "B for sure but add citation numbers too why not". B is the drawn quiet line with its sheet and popover.
+Status: built, not released. Twenty questions on the real model were checked by hand, 114 marks: one mark stands at the wrong sentence, and three sentences misread the page their mark names (all by Haiku, for members). The bar was at most 1 mark in 20, so the numbers ship. A mark shows where a sentence comes from, not that it is right.
+Overrules: the limit of D-082 to three sources, for the Mini App.
+
 ### D-092 2026-12-23 Tools load in groups when a question needs them
 
 Decision: a request carries a few tools and `load_tools`; the other tools wait in named groups and come with their rules when a question needs them. Words of a question that plainly name a group, and a card that waits, load the group before the first model call.

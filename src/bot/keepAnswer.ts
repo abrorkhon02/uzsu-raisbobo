@@ -1,4 +1,4 @@
-import { parseAnswer, type AnswerSource, type AnswerTier } from '../format/answer';
+import { parseAnswer, wholeText, type AnswerSource, type AnswerTier } from '../format/answer';
 import { filterMarkdownLinks, type LinkPolicy } from '../format/links';
 import { storedSources } from '../format/sources';
 import { errorSummary, type Logger } from '../logger';
@@ -68,8 +68,10 @@ export interface KeepInput {
   page: KeepPage | null;
   /** Always a page of its own, however short, and never a row with its text: without a page there is no row. */
   summary?: KeepSummary;
-  /** The sources the answer may list (`chosenSources`), web results too when the sent text links them; kept with its last row, never with a summary's. */
+  /** The sources the answer may list (`chosenSources`), web results too when the sent text links them; kept with its last row, never with a summary's. Their marks are placed in the Markdown the answer is shown as (`placedMarks`). */
   sources?: readonly AnswerSource[];
+  /** The rows hold that Markdown, so their text has marks too; a Telegram row holds plain text and has none. */
+  markdownRows?: true;
   /** Null records no rows. */
   row: KeepRow | null;
 }
@@ -127,18 +129,16 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
         rank: input.rank,
         ...(carries.page && page !== null ? { pageId: page.id } : {}),
         ...(originChatId === undefined ? {} : { originChatId }),
-        ...(carries.sources && summary === undefined && input.sources !== undefined && input.sources.length > 0 ? { sources: storedSources(input.sources) } : {}),
+        ...(carries.sources && summary === undefined && input.sources !== undefined && input.sources.length > 0 ? { sources: storedSources(input.sources, { row: input.markdownRows === true ? text : undefined, page: carries.page && page !== null }) } : {}),
       });
     },
   };
 }
 
-const whole = ({ summary, details }: { summary: string; details: string | null }): string => (details === null ? summary : `${summary}\n\n${details}`);
-
 async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, originChatId }: KeepInput): Promise<KeptPage | null> {
   const full = parseAnswer(filterMarkdownLinks(page.markdown, page.links), tier, Infinity);
   if (summary === undefined ? !needsPage(full.summary, full.details) : summary.sourceChatIds.length === 0) return null;
-  const markdown = whole(full);
+  const markdown = wholeText(full);
   const origin: PageOrigin =
     summary !== undefined ? { kind: 'summary', sourceChatIds: summary.sourceChatIds } : page.sourceChatIds === undefined || page.sourceChatIds.length === 0 ? {} : { sourceChatIds: page.sourceChatIds };
   const id = newPageId();
@@ -169,6 +169,6 @@ async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, 
   }
   deps.logger.info({ event: 'answer_page_created', pageId: id }, 'answer page created');
   // A summary is shown by the first part of its whole text; Telegram gets its links by its own rule when it is sent.
-  const shown = (answer: { summary: string; details: string | null }): string => (summary === undefined ? answer.summary : firstPart(whole(answer)));
+  const shown = (answer: { summary: string; details: string | null }): string => (summary === undefined ? answer.summary : firstPart(wholeText(answer)));
   return { id, summary: shown(full), telegramSummary: shown(parseAnswer(page.markdown, tier, Infinity)), ...(button === undefined ? {} : { button }) };
 }
