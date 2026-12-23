@@ -94,6 +94,15 @@ describe('a chat summary beside other lookups', () => {
     expect(lastSent(h)).toBe(line);
   });
 
+  it('is offered beside a card when the model left the call out', async () => {
+    const h = await leader();
+    const line = 'Not done: the summary of DE Infocom, ask for it on its own.';
+
+    await ask(h, tools(TASKS), tools({ name: 'create_issue', input: { team: 'OPS', title: 'Order badges' } }), text(`The card is ready.\n\n${line}`));
+
+    expect(lastSent(h)).toBe(line);
+  });
+
   it('is not made after an earlier round found something', async () => {
     const h = await leader();
 

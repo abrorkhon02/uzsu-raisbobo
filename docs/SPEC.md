@@ -1774,8 +1774,8 @@ into the loop. Tool results are JSON with only the fields listed here. Their dat
 write them, "25 Dec 2026", "25 Dec 2026, 18:00" or, for a full timestamp, the card form; tool inputs keep ISO.
 
 A failed tool is an error result the model reads, and the turn goes on. When Linear rejects a request (HTTP 4xx other than
-401, 403, 408 and 429) the result says to change or leave out the filters, or to answer from the other results; in every
-other case it says to try again later. The log line `tool_failed` holds the error's class and code, the tool's name and, as
+401, 403, 408 and 429) the result says to change or leave out the filters, or to answer from the other results; when Linear is
+out of reach, refuses the key or limits the rate, it says to try again later. The log line `tool_failed` holds the error's class and code, the tool's name and, as
 `reason`, the GraphQL `extensions.code` of a refused answer when that is one word of at most 40 letters, digits and `_`;
 never the message or the arguments.
 
