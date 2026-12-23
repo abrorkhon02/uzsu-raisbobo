@@ -307,12 +307,15 @@ export class LinearError extends Error {
   override readonly name = 'LinearError';
   readonly mayHaveWritten: boolean;
   readonly notLanded: boolean;
+  /** The GraphQL `extensions.code` of an answer that was not OK, when it is a short word; never the message. */
+  readonly reason: string | undefined;
   constructor(
     message: string,
     readonly code: string,
-    options: { mayHaveWritten?: boolean; notLanded?: boolean } = {},
+    options: { mayHaveWritten?: boolean; notLanded?: boolean; reason?: string } = {},
   ) {
     super(message);
+    this.reason = options.reason;
     this.mayHaveWritten = options.mayHaveWritten === true;
     this.notLanded = options.notLanded === true;
   }

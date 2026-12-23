@@ -823,7 +823,8 @@ export class HttpLinearClient implements LinearClient {
     if (codes.includes('RATELIMITED')) return { kind: 'rate_limited', waitSeconds: retryAfterSeconds(response) };
     if (!response.ok) {
       const code = response.status === 401 || response.status === 403 ? 'UNAUTHORIZED' : `HTTP_${response.status}`;
-      return { kind: 'failed', error: new LinearError(`Linear answered HTTP ${response.status}`, code) };
+      const reason = codes.find((entry) => SHORT_CODE.test(entry));
+      return { kind: 'failed', error: new LinearError(`Linear answered HTTP ${response.status}`, code, reason === undefined ? {} : { reason }) };
     }
     if (body?.errors && body.errors.length > 0) {
       // A missing id is answered with HTTP 200, data null and this error.
@@ -841,6 +842,9 @@ export class HttpLinearClient implements LinearClient {
     return { kind: 'ok', data: body.data };
   }
 }
+
+/** A GraphQL error code that may be logged: one short word. */
+const SHORT_CODE = /^[A-Za-z0-9_]{1,40}$/;
 
 /** Settles an issue mutation answer: explicit true passes, explicit false is a refusal, anything else may have written. */
 function settle(mutation: string, success: unknown): void {
