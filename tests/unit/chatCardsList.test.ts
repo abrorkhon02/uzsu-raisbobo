@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FakeElement } from '../helpers/fakeDom';
-import { card, fakeClock, ok, open, settled, pass, world, type CardPage } from '../helpers/cardWorld';
+import { card, checked, fakeClock, ok, open, settled, pass, world, type CardPage } from '../helpers/cardWorld';
 
 fakeClock();
 
@@ -100,6 +100,40 @@ describe('four or more cards of a turn', () => {
     await page.press('Skip 1');
 
     expect(page.calls()).toEqual([{ cards: ['OPS-1', 'OPS-3', 'OPS-4'] }, { skip: ['OPS-2'] }]);
+  });
+
+  it.each([
+    ['refused', () => ({ status: 503, body: { state: 'busy' } })],
+    ['lost', () => Promise.reject(new Error('offline'))],
+  ])('stay left out when Skip all was %s, and Skip all skips once more', async (_name, confirm) => {
+    const { server, page } = await listOf();
+    const names = ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'];
+    for (const name of names) await page.press(`Leave out: Create ${name}`);
+    server.confirm = confirm;
+
+    await page.press('Skip all');
+    const first = [rows(page), foot(page)];
+    await checked();
+    const later = [rows(page), foot(page)];
+    const line = page.kard().querySelector('.rows .rs')!.textContent;
+    await page.press('Skip all');
+
+    const left = [names.map((name) => [`Create ${name}`, 'left']), ['Skip all', 'One by one']];
+    expect([first, later, line]).toEqual([left, left, 'Not skipped · Operations']);
+    expect(page.calls()).toEqual([{ skip: names }, { skip: names }]);
+  });
+
+  it('bring a row back as waiting, not as one to try again, after its skip was lost', async () => {
+    const { server, page } = await listOf();
+    for (const name of ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4']) await page.press(`Leave out: Create ${name}`);
+    server.confirm = () => Promise.reject(new Error('offline'));
+    await page.press('Skip all');
+
+    await page.press('Bring back: Create OPS-2');
+    await checked();
+
+    expect([rows(page)[1], foot(page)]).toEqual([['Create OPS-2', 'waiting'], ['Do 1', 'One by one']]);
+    expect(page.calls()).toEqual([{ skip: ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'] }]);
   });
 
   it('take the own-yes cards one by one after Do all, and then close by themselves', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { card, cardRow, cardsNamed, checked, fakeClock, ok, open, row, SEND, world, type CardPage } from '../helpers/cardWorld';
+import { card, cardRow, cardsNamed, CHANGES, checked, fakeClock, ok, open, pass, row, SEND, turn, world, type CardPage, type World } from '../helpers/cardWorld';
 
 fakeClock();
 
@@ -132,5 +132,132 @@ describe('changing a card in own words', () => {
     await page.tap('Ask Rais again');
 
     expect(sent(page).map(({ text, reply }) => [text, reply])).toEqual([['Try that again.', { messageId: 3 }]]);
+  });
+});
+
+const FAILED = '⚠️ That did not work, and it is my fault. Try again in a bit.';
+const composer = (page: CardPage) => page.byId('text');
+const inThread = (page: CardPage): string[] => page.msgs.querySelectorAll('.mw .me').map((node) => node.textContent);
+const ask = async (page: CardPage, words: string): Promise<void> => {
+  await page.type(composer(page), words);
+  await page.click(page.byId('go'));
+};
+
+describe('a change that is asked again after its answer failed', () => {
+  const failedChange = (messageId: number) => ({ ...row(11, 'user', 'Make it Friday'), reply: { messageId } });
+  const askAgain = (page: CardPage) => page.click(page.find('[data-action="ask-again"]', page.msgs));
+
+  it('takes no Do it from its card while it is under way', async () => {
+    const cards = cardsNamed('OPS-1');
+    const page = await open(world(cards, [...turn(cards), failedChange(3), row(12, 'rais', FAILED)]));
+    expect(page.button('Do it').disabled).toBe(false);
+
+    await askAgain(page);
+
+    expect(sent(page).map(({ text, reply }) => [text, reply])).toEqual([['Make it Friday', { messageId: 3 }]]);
+    expect(page.button('Do it').disabled).toBe(true);
+  });
+
+  it('leaves the other cards free', async () => {
+    const cards = cardsNamed('OPS-1', 'OPS-2');
+    const page = await open(world(cards, [...turn(cards), failedChange(4), row(12, 'rais', FAILED)]));
+
+    await askAgain(page);
+
+    expect([page.title(), page.button('Do it').disabled]).toEqual(['Create OPS-1', false]);
+  });
+});
+
+describe('an answered change', () => {
+  it('keeps Do it away while a check still says an answer is under way', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    const page = await open(server);
+    await page.type(field(page), 'Make it Friday');
+    await send(page);
+    let answering = true;
+    const told = () => ok({ rows: server.rows.main, mark: 'm1', cards: server.cards.main, answering });
+    Object.assign(server.serve, { '/api/chat/history': told, [CHANGES]: told });
+    await server.sends[0]!.finish(ok({ question: { id: 11, at: '2026-03-10T10:00:11.000Z' }, answer: { id: 12, at: '2026-03-10T10:00:12.000Z', markdown: 'Which Friday?' } }));
+    await pass(30_000);
+    const beside = page.button('Do it').disabled;
+
+    answering = false;
+    await pass(30_000);
+
+    expect([beside, page.button('Do it').disabled]).toEqual([true, false]);
+  });
+});
+
+describe('words typed on a card that is over', () => {
+  it.each([
+    ['ended elsewhere', (server: World) => server.end('OPS-1', 'expired')],
+    ['was replaced', (server: World) => server.end('OPS-1', 'skipped', { replaced: true })],
+    ['left with its whole deck', (server: World) => { server.end('OPS-1', 'skipped', { replaced: true }); server.end('OPS-2', 'skipped', { replaced: true }); }],
+  ])('go to the message field once when it %s', async (_name, change) => {
+    const server = world(cardsNamed('OPS-1', 'OPS-2'));
+    const page = await open(server);
+    await page.type(field(page), 'Give it to Olim');
+
+    change(server);
+    await checked();
+    const first = composer(page).value;
+    await page.type(composer(page), '');
+    server.changed();
+    await checked();
+
+    expect([first, composer(page).value]).toEqual(['Give it to Olim', '']);
+  });
+
+  it('stay out of the message field when they were sent', async () => {
+    const server = world(cardsNamed('OPS-1', 'OPS-2'));
+    const page = await open(server);
+    await page.type(field(page), 'Give it to Olim');
+    await send(page);
+
+    server.end('OPS-1', 'expired');
+    await checked();
+    await checked();
+
+    expect([composer(page).value, sent(page).map(({ text }) => text)]).toEqual(['', ['Give it to Olim']]);
+  });
+
+  it('stay in the field of a card that runs, until it has ended', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    const page = await open(server);
+    await page.type(field(page), 'Give it to Olim');
+
+    server.cards.main = [card('OPS-1', 3, { state: 'running' })];
+    server.changed();
+    await checked();
+
+    expect([field(page).value, composer(page).value]).toEqual(['Give it to Olim', '']);
+  });
+
+  it('stand in the chat as not sent while a change of another card is in the message field', async () => {
+    const page = await open(world(cardsNamed('OPS-1', 'OPS-2')));
+    await ask(page, 'What is left?');
+    await page.type(field(page), 'Make it Friday');
+    await send(page);
+    await page.click(page.find('[data-action="waiting-edit"]', page.byId('waiting')));
+    await page.press('Next request');
+    await pass(1000);
+    await page.type(field(page), 'Give it to Olim');
+
+    await page.tap('Skip');
+
+    expect(composer(page).value).toBe('Make it Friday');
+    expect(inThread(page)).toContain('Give it to Olim');
+  });
+
+  it('stand in the chat as not sent when the message field has no room for them', async () => {
+    const page = await open(world(cardsNamed('OPS-1')));
+    const long = 'y'.repeat(3990);
+    await page.type(composer(page), long);
+    await page.type(field(page), 'Give it to Olim');
+
+    await page.tap('Skip');
+
+    expect(composer(page).value).toBe(long);
+    expect(inThread(page)).toContain('Give it to Olim');
   });
 });

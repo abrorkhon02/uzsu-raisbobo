@@ -20,7 +20,7 @@ import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=9544c0d209c5';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=05c13ad01a39';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=e9b96cde351c';
-import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards, underChange } from './cards.js?v=d96ac4fc3645';
+import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards, underChange } from './cards.js?v=92b07c995b4a';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=b078ccb91aab';
 import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=d443ebb606a5';
 
@@ -532,7 +532,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       return item !== undefined && (how === 'skip' ? item.pending === undefined && (item.state === 'waiting' || item.state === 'left') : pressable(item));
     });
     if (going.length === 0) return;
-    set({ decks: changeCards(state.decks, going, ({ again: _, ...item }) => ({ ...item, state: item.state === 'failed' ? 'waiting' : item.state, pending: how === 'cards' ? 'do' : how })) });
+    set({ decks: changeCards(state.decks, going, ({ again: _, lost: __, notSkipped: ___, ...item }) => ({ ...item, state: item.state === 'failed' ? 'waiting' : item.state, pending: how === 'cards' ? 'do' : how })) });
     await confirm(going, how);
   };
   /** A card another press was still at work on is asked about again with the next check. */
@@ -546,7 +546,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       else if (ids.length > 0) void confirm(ids, how === 'do' ? 'cards' : 'skip');
     }
   };
-  const leaveCard = (id) => changeCard(id, (item) => (item.pending === undefined && (item.state === 'waiting' || item.state === 'left') ? { ...item, state: item.state === 'left' ? 'waiting' : 'left' } : item));
+  const leaveCard = (id) => changeCard(id, (item) => {
+    if (item.pending !== undefined || (item.state !== 'waiting' && item.state !== 'left')) return item;
+    const { lost: _, notSkipped: __, ...rest } = item;
+    return { ...rest, state: item.state === 'left' ? 'waiting' : 'left' };
+  });
   const seeCard = (id) => changeCard(id, (item) => ({ ...item, seen: true }));
   /** The bar of a message about a card. `said` are its words, which mean nothing in another chat. */
   const cardBar = (item, said) => ({ ...replying(''), messageId: item.messageId, card: item.id, said });
@@ -576,8 +580,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     else typing.delete(id);
     set({});
   };
-  /** Words typed on a card that was skipped return to the composer. */
-  const keepTyped = (text) => (fits(text) ? set({ draft: { text } }) : addUnsent({ text, pageId: null }));
+  /** Words typed on a card that is over return to the composer, but never into a change of another card that stands there. */
+  const keepTyped = (text) => (revised(state.reply) === undefined && fits(text) ? set({ draft: { text } }) : addUnsent({ text, pageId: null }));
   /** The cards once a message under `bar` goes out: the one it changes gives its place to the new one. */
   const decksFor = (bar) => (bar?.revises === true ? changeCards(state.decks, [bar.card], (card) => ({ ...card, revising: true })) : state.decks);
   const askAboutCard = (id) => {
@@ -592,7 +596,10 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const question = state.rows.slice(0, Math.max(0, at)).findLast((row) => row.role === 'user');
     if (question === undefined || question.markdown === '' || !canSend(state)) return;
     const { reply } = question;
-    const quoted = reply === undefined ? null : { ...replying(reply.quote ?? ''), ...(reply.messageId === undefined ? {} : { messageId: reply.messageId }) };
+    // A reply to a card that is still open is a change of it, which keeps that card from Do it once more.
+    const card = state.decks.flatMap((deck) => deck.items).find((item) => item.messageId === reply?.messageId && (item.state === 'waiting' || item.state === 'left'));
+    const plain = reply === undefined ? null : { ...replying(reply.quote ?? ''), ...(reply.messageId === undefined ? {} : { messageId: reply.messageId }) };
+    const quoted = card === undefined ? plain : { ...cardBar(card, question.markdown), revises: true };
     // Its files came back to the tray with the failed answer.
     await ask(question.markdown, { files: reply === undefined ? freeFiles() : [], pageId: null, quoted, waiting: releasedBy(question.id, question.localId) });
   };
@@ -1827,6 +1834,8 @@ const CROWDED = 'Rais is still answering three other questions. Try again when o
 const errorCard = (attrs) =>
   el('div', { class: 'turn' }, el('div', { class: 'kard err' }, el('div', { class: 'errl' }, el('span', { class: 'slot' }, icon('alert')), el('p', null, FAILED_SENTENCE)), el('button', { class: 'yes', type: 'button', ...attrs }, 'Try again')));
 
+const removeButton = (row) => el('button', { class: 'ib', type: 'button', 'aria-label': 'Remove unsent message', 'data-action': 'unsent-remove', 'data-id': String(row.id) }, icon('close'));
+
 function failedBlock(row, state) {
   const failure = failureOf(state, row);
   const quote = row.reply?.quote;
@@ -1835,7 +1844,7 @@ function failedBlock(row, state) {
   const classes = ['me', ...voiceClasses(row), ...(quoted.length > 0 ? ['reply'] : []), ...(files.length > 0 ? ['media'] : [])];
   const bubble = el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...quoted, ...files, ...ownWords(row));
   // The server broke on the way: the question arrived, and the card says so.
-  if (failure.broke === true) return el('div', { class: 'broke mw' }, bubble, ...wordsUnder(row), errorCard({ 'data-action': 'retry', 'data-id': String(row.id), ...(canRetry(state, failure) ? {} : { disabled: '' }) }));
+  if (failure.broke === true) return el('div', { class: 'broke mw' }, bubble, ...wordsUnder(row), el('div', { class: 'again' }, removeButton(row)), errorCard({ 'data-action': 'retry', 'data-id': String(row.id), ...(canRetry(state, failure) ? {} : { disabled: '' }) }));
   return el(
     'div',
     { class: 'mw' },
@@ -1845,7 +1854,7 @@ function failedBlock(row, state) {
       'div',
       { class: 'again' },
       el('button', { class: 'ib retry', type: 'button', 'aria-label': 'Not sent. Try again', 'data-action': 'retry', 'data-id': String(row.id), ...(canRetry(state, failure) ? {} : { disabled: '' }) }, icon('retry')),
-      el('button', { class: 'ib', type: 'button', 'aria-label': 'Remove unsent message', 'data-action': 'unsent-remove', 'data-id': String(row.id) }, icon('close')),
+      removeButton(row),
     ),
     ...(failure.crowded === true ? [el('p', { class: 'why' }, CROWDED)] : []),
   );

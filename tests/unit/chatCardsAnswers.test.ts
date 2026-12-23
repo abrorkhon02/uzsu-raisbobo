@@ -113,3 +113,68 @@ describe('what a press of a card can answer', () => {
     expect([page.msgs.textContent, page.decks().length]).toEqual(['This chat isn’t available to you.', 0]);
   });
 });
+
+const LOST = () => Promise.reject(new Error('offline'));
+const NOT_THROUGH: [string, () => Reply | Promise<Reply>][] = [
+  ['refused by a busy server', () => ({ status: 503, body: { state: 'busy' } })],
+  ['answered as still waiting', () => ok({ cards: [{ id: 'OPS-1', state: 'failed', again: true }] })],
+  ['answered as not allowed', () => ok({ cards: [{ id: 'OPS-1', state: 'refused' }] })],
+  ['lost on the way', LOST],
+];
+
+describe('a skip that did not get through', () => {
+  it.each(NOT_THROUGH)('leaves the card waiting when it was %s, also after the next check, and Skip skips once more', async (_name, confirm) => {
+    const server = world(cardsNamed('OPS-1'));
+    server.confirm = confirm;
+    const page = await open(server);
+    const seen = () => [page.shown().querySelector('.unskipped')?.textContent, controls(page), page.button('Do it').disabled];
+
+    await page.tap('Skip');
+    const first = seen();
+    await checked();
+    const later = seen();
+    await page.tap('Skip');
+
+    const waiting = ['Not skipped. It did not get through.', ['', 'Do it', 'Skip'], false];
+    expect([first, later]).toEqual([waiting, waiting]);
+    expect(page.calls()).toEqual([{ skip: ['OPS-1'] }, { skip: ['OPS-1'] }]);
+  });
+
+  it('is read out', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    server.confirm = LOST;
+    const page = await open(server);
+
+    await page.tap('Skip');
+
+    expect(page.said.at(-1)).toBe('Create OPS-1, not skipped');
+  });
+
+  it.each([
+    ['skipped', (server: World) => server.end('OPS-1', 'skipped'), 'Skipped'],
+    ['no longer told of', (server: World) => server.forget('OPS-1'), 'No longer waiting'],
+  ] as const)('gives way to what the next check says: %s', async (_name, change, word) => {
+    const server = world(cardsNamed('OPS-1', 'OPS-2'));
+    server.confirm = LOST;
+    const page = await open(server);
+    await page.tap('Skip');
+
+    change(server);
+    await pass(1600);
+
+    expect(outcome(page)[0]).toBe(word);
+  });
+
+  it('says nothing of the skip any more once Do it is pressed', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    server.confirm = LOST;
+    const page = await open(server);
+    await page.tap('Skip');
+
+    server.confirm = () => new Promise<Reply>(() => undefined);
+    await page.tap('Do it');
+
+    expect(page.text()).not.toContain('Not skipped');
+    expect(page.calls()).toEqual([{ skip: ['OPS-1'] }, { own: 'OPS-1' }]);
+  });
+});

@@ -410,6 +410,8 @@ div.qblock{cursor:inherit}
 .ui .turn .slide .meta{margin:calc(-1 * var(--s1)) 0 var(--s3);color:var(--muted);font:400 14px/20px var(--sans)}
 .turn .slide .meta span{display:block}
 .turn .answer{margin-top:auto;height:96px}
+.turn .answer.told{height:124px}
+.ui .turn .unskipped{height:20px;margin:0 0 var(--s2);color:var(--text);font:400 14px/20px var(--sans)}
 .turn .field{display:flex;align-items:center;height:44px;margin-bottom:var(--s2);border-radius:22px;background:var(--ground);box-shadow:inset 0 0 0 1px var(--edge)}
 .turn .field:focus-within{box-shadow:inset 0 0 0 2px var(--accent)}
 .ui .turn .field input{flex:1;min-width:0;width:100%;height:44px;padding:0 var(--s4);border:0;border-radius:22px;background:none;color:var(--text);font:400 16px/20px var(--sans);outline:0;caret-color:var(--accent)}

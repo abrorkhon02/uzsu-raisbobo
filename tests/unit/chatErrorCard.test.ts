@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checked, fakeClock, open, row, SEND, world, type CardPage } from '../helpers/cardWorld';
+import { cardsNamed, checked, fakeClock, ok, open, row, SEND, settled, world, type CardPage } from '../helpers/cardWorld';
 
 fakeClock();
 
@@ -26,6 +26,33 @@ describe('a turn that did not work', () => {
     const [first, second] = sent(page);
     expect([second!.text, second!.clientId === first!.clientId]).toEqual(['What is left?', true]);
     expect(errors(page)).toEqual([]);
+  });
+
+  it('has an x beside its error card that removes the question, and Undo brings both back', async () => {
+    const { page } = await failedWith(500);
+    const shown = () => [page.msgs.textContent.includes('What is left?'), errors(page)];
+
+    await page.click(page.find('[aria-label="Remove unsent message"]', page.msgs));
+    const removed = shown();
+    await page.click(page.byId('toastw').querySelector('.undo')!);
+
+    expect([removed, shown()]).toEqual([[false, []], [true, ['That did not work, and it is my fault.']]]);
+  });
+
+  it('marks a card that ended as read once the question is sent again', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    const page = await open(server);
+    await page.type(page.byId('text'), 'What is left?');
+    await page.click(page.byId('go'));
+    await server.sends[0]!.finish({ status: 500, body: null });
+    server.confirm = () => ok({ cards: [{ id: 'OPS-1', state: 'partly' }] });
+    await page.tap('Do it');
+    await settled();
+    const before = page.kard().querySelector('.phead') !== null;
+
+    await tryAgain(page);
+
+    expect([before, page.kard().querySelector('.phead') !== null]).toEqual([false, true]);
   });
 
   it('only reads as not sent after a busy server', async () => {
