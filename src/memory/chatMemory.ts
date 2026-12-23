@@ -14,7 +14,7 @@ import { ConversationSummaries, type RowReader } from './conversationSummary';
 import { cutHistory, estimateTokens, uncachedCut } from './history';
 import { cardMark, contextLine, senderLabel, transcript, type ContextLine } from './lines';
 import { MemoryAccess, type AccessCheck, type MemoryAsker, type ReadScope } from './memoryAccess';
-import { CLOSED_ANSWER_LINE, newDecision, originsJudge, type AnswerOrigins, type OriginsJudge, type PageReads } from '../pages/pageAccess';
+import { CLOSED_ANSWER_LINE, drawnFromChats, newDecision, originsJudge, type AnswerOrigins, type OriginsJudge, type PageReads } from '../pages/pageAccess';
 import { summaryEvidence } from '../summaries/summaryAccess';
 import { isSummaryLine } from '../summaries/summaryPage';
 
@@ -59,6 +59,9 @@ function conversationLabel(conversation: ChatMessageRecord['conversation']): str
   if (conversation === undefined) return 'your main chat';
   return `your ${conversation.kind} ${quotedTitle(conversation.title)}`;
 }
+
+/** Whether a `conversationLabel` names a thread. */
+export const isThreadLabel = (label: string): boolean => label.startsWith('your thread ');
 
 /** One recalled message, newest first in a recall. */
 export interface RecalledMessage {
@@ -684,8 +687,9 @@ export class ChatMemory {
    * the same chats and range follow the text matches, whatever their words. An
    * answer drawn from other chats is found only while the asker may read them
    * (`judgeOrigins`), and takes no place of the limit otherwise. Asked in the main chat or a separate chat, every
-   * conversation of the asker's private chat is searched, each row under the same rank and origin rules; asked in a
-   * thread, of the private chat that thread alone.
+   * conversation of the asker's private chat is searched, each row under the same rank and origin rules, but for answers
+   * drawn from other chats, which only their own conversation finds; asked in a thread, of the private chat that thread
+   * alone.
    */
   async recall(asker: MemoryAsker, askedIn: number, conversationId: ConversationId, query: RecallQuery): Promise<RecalledMessage[]> {
     return (await this.search(asker, askedIn, conversationId, query, this.judgeFor(asker.id))).map(({ row, elsewhere }) => ({
@@ -733,13 +737,15 @@ export class ChatMemory {
       ...(query.filesOnly === true ? { filesOnly: true } : {}),
       ...(query.to === undefined ? {} : { until: query.to }),
     };
+    const isElsewhere = (row: ChatMessageRecord): boolean => row.chatId > 0 && row.conversationId !== conversationId;
     // Answers closed to the asker take slots of the limit too, and how many is known only once they are judged: then more is read.
     const search = async (wanted: Pick<ChatMessageQuery, 'match' | 'senderIds'> & { terms?: string[] }): Promise<ChatMessageRecord[]> => {
       for (let limit = base.limit; ; limit *= 4) {
         const found = await this.options.store.searchChatMessages({ ...base, ...wanted, limit });
         const kept = found.filter((row) => query.exclude?.has(`${row.chatId}:${row.messageId}`) !== true);
         const verdicts = await Promise.all(kept.map((row) => judge(messageOrigins(row))));
-        const open = kept.filter((_row, index) => verdicts[index] === 'open');
+        // The answer that uses a recalled one is not bound to its chats, so one of another conversation stays where its bound holds.
+        const open = kept.filter((row, index) => verdicts[index] === 'open' && !(isElsewhere(row) && drawnFromChats(messageOrigins(row))));
         if (open.length >= RECALL_LIMIT || found.length < limit) return open;
       }
     };
@@ -760,7 +766,7 @@ export class ChatMemory {
     return rows
       .filter((row) => allowed.has(row.chatId) && row.date >= floor && row.text.trim() !== '')
       .slice(0, RECALL_LIMIT)
-      .map((row) => (row.chatId > 0 && row.conversationId !== conversationId ? { row, elsewhere: conversationLabel(row.conversation) } : { row }));
+      .map((row) => (isElsewhere(row) ? { row, elsewhere: conversationLabel(row.conversation) } : { row }));
   }
 
   /**

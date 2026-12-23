@@ -24,7 +24,7 @@ import type { Mailbox } from '../mail/config';
 import type { MailClient } from '../mail/types';
 import { findablePeople, formsOf, type KnownPerson } from '../details/people';
 import { chatRoster, groupsNamedIn, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
-import { BOT_LABEL, MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
+import { BOT_LABEL, isThreadLabel, MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
 import { OTHER_CHAT_RULE } from '../model/prompt';
 import { joinOrigins, type BoundTo } from '../pages/pageAccess';
@@ -382,8 +382,14 @@ export const NOT_IN_READABLE_PAGES = 'Nothing found in the pages this person may
 export const FORGET_NOT_FOUND = 'No stored message that this person may make the bot forget. Nothing was deleted.';
 
 /** A ref a search of this turn returned from another conversation of the person: acting on a message stays inside its own conversation. */
-const inOtherChat = (label: string, done: 'forgotten' | 'saved'): string =>
-  `That message is in another conversation of this person: ${label}. It can be ${done} only from there, so nothing was done here. Tell the person to open that chat and ask for it there.`;
+const inOtherChat = (label: string, done: 'forgotten' | 'saved'): string => {
+  const where = `That message is in another conversation of this person: ${label}.`;
+  if (!isThreadLabel(label)) return `${where} It can be ${done} only from there, so nothing was done here. Tell the person to open that chat and ask for it there.`;
+  // A thread is offered neither tool.
+  return done === 'forgotten'
+    ? `${where} A single message of a thread cannot be forgotten, so nothing was done. Tell the person that deleting the thread removes it.`
+    : `${where} A message of a thread cannot be saved, so nothing was done. Tell the person to write here what to save.`;
+};
 
 /** What a member hears for a forget by ref: members make the bot forget a message only by replying to it. */
 export const FORGET_BY_REPLY = 'Members make the bot forget a message only by replying to it. Tell the person to reply to the message they want forgotten and ask again. Nothing was deleted.';
@@ -1460,9 +1466,9 @@ export class ToolRunner {
       if ((await memory.forget(asker, askedIn, context.conversationId, target.chatId, target.messageId, askAccess)) !== 'forgotten') throw new ToolInputError(FORGET_NOT_FOUND);
       return { ...ok({ status: 'forgotten' }), changed: 'the message was deleted from my memory' };
     }
+    if (context.tier === 'member') throw new ToolInputError(FORGET_BY_REPLY);
     const elsewhere = input.ref === undefined ? undefined : context.turn?.otherChatRefs?.get(input.ref);
     if (elsewhere !== undefined) throw new ToolInputError(inOtherChat(elsewhere, 'forgotten'));
-    if (context.tier === 'member') throw new ToolInputError(FORGET_BY_REPLY);
     const message = await memory.forgettable(asker, askedIn, context.conversationId, target.chatId, target.messageId);
     if (!message) throw new ToolInputError(FORGET_NOT_FOUND);
     return this.post(

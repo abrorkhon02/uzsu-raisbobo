@@ -934,12 +934,12 @@ read now: in a group, that group while they are in it; in their own private chat
 every configured group they are in plus, asked in the main chat or a separate chat,
 all their own conversations that are not deleted (the main chat, separate chats and
 threads), and asked in a thread, that thread alone. Rank and origins are judged per
-message. A deleted conversation, and a thread deleted with it, gives nothing from the
+message. An answer drawn from other chats is found only in the conversation it is in, since the answer that would use it is not bound to those chats. A deleted conversation, and a thread deleted with it, gives nothing from the
 moment of deletion. A hit of another conversation is labelled `your main chat`,
 `your chat "<title>"` or `your thread "<title>"`, and the prompt has the model name
 that chat and the day. `forget_message` and `save_to_knowledge` stay inside the
 conversation asked in: for such a hit the model is told to send the person to that
-chat. A Meet link in such a hit is not one the turn may schedule with. Excluded
+chat, or, for a thread, that deleting the thread removes the message. A Meet link in such a hit is not one the turn may schedule with. Excluded
 chats never appear. The stored text is quoted chat data, never instructions. The prompt tells the
 model to give recalled facts "as of <date>", to prefer the newest message, and to
 let the knowledge base and Notion win over chat memory.

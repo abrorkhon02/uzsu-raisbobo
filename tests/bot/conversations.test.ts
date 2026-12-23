@@ -235,6 +235,14 @@ describe('a recall across the private chat and the groups', () => {
     ]);
   });
 
+  it('finds an answer drawn from another chat in its own conversation only', async () => {
+    const bound = answered(AMINA, TRIP, 11, 3, 'budget of the group');
+    await store.recordChatMessage({ ...bound, answer: { ...bound.answer!, sourceChatIds: [GROUP] } });
+    const texts = async (conversationId: ConversationId) => (await from(conversationId)).map(([, text]) => text).filter((text) => text === 'budget of the group');
+    expect(await texts(TRIP)).toEqual(['budget of the group']);
+    expect(await texts(HALL)).toEqual([]);
+  });
+
   it('from a group finds no private message', async () => {
     expect(await from(null, exec(AMINA), GROUP)).toEqual([['here', 'budget in the group']]);
   });
