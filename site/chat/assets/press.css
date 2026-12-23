@@ -14,14 +14,14 @@
 
 @media (prefers-reduced-motion:no-preference){
   /* round */
-  :root :is(.ib,.ab,.emo-b,.pb,.go,.composer .go,.play,.sh-x,.src-x,.rm,.rowx,.search .sx,.toast .tx2,.rb-x,.latest,.jump,.tile.up,.cite,.turn .pager button,.turn .rdrop,.turn .snd)[data-press="down"]{scale:.9}
+  :root :is(.ib,.ab,.emo-b,.pb,.go,.composer .go,.play,.sh-x,.src-x,.rm,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.latest,.jump,.tile.up,.cite,.turn .pager button,.turn .rdrop,.turn .snd)[data-press="down"]{scale:.9}
   /* pills, words, cards */
-  :root :is(.hdr .who.chattl,.way,.tline,.toast .undo,.qp,button.rx,.qblock,.sug,.act,.primary,.btn,.gr:not(.sk),.src .src-line,.me[data-action],.fold,.foot>button.open,.turn .kard .yes,.turn .kard .no:not(.link),.turn .swap button)[data-press="down"]{scale:.97}
+  :root :is(.hdr .who.chattl,.way,.tline,.ml-t,.qp,button.rx,.qblock,.sug,.act,.primary,.btn,.gr:not(.sk),.src .src-line,.me[data-action],.fold,.foot>button.open,.turn .kard .yes,.turn .kard .no:not(.link),.turn .swap button)[data-press="down"]{scale:.97}
 }
 
 /* bare icons: a round fill; the radius stays while it fades */
-:root :is(.ib,.ab,.emo-b,.pb,.rowx,.search .sx,.toast .tx2,.rb-x,.turn .pager button,.turn .rdrop)[data-press]{border-radius:999px}
-:root :is(.ib,.ab,.emo-b,.pb,.rowx,.search .sx,.toast .tx2,.rb-x,.hdr .who.chattl,.way,.tline,.toast .undo,.moremenu button,.popmenu button,.turn .pager button,.turn .rdrop,.turn .swap button,.turn .rtx:not([aria-disabled]),.turn .phead,.turn .steps button.row,.turn a.dres)[data-press="down"]{background-color:var(--box,color-mix(in srgb,var(--text) 9%,var(--bg)))}
+:root :is(.ib,.ab,.emo-b,.pb,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.turn .pager button,.turn .rdrop)[data-press]{border-radius:999px}
+:root :is(.ib,.ab,.emo-b,.pb,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.hdr .who.chattl,.way,.tline,.ml-t,.moremenu button,.popmenu button,.turn .pager button,.turn .rdrop,.turn .swap button,.turn .rtx:not([aria-disabled]),.turn .phead,.turn .steps button.row,.turn a.dres)[data-press="down"]{background-color:var(--box,color-mix(in srgb,var(--text) 9%,var(--bg)))}
 :root :is(.src .src-line,.src-layer a.src-row)[data-press="down"]{background-color:var(--src-box)}
 /* the selection popover is filled with the accent: its buttons darken what is under them */
 :root .qp[data-press="down"]{background-color:rgba(0,0,0,.16)}

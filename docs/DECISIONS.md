@@ -809,6 +809,13 @@ Why: owner, 2026-12-23.
 Status: built, not released.
 Overrules: the rule that every answer carries a little humour, and D-007 for concrete work questions.
 
+### D-110 2026-12-23 Rais keeps notes about a person, private to them
+
+Decision: Rais notes lasting things a person says about themselves on his own, says so under the answer, and one press takes it back. The notes are private to that person, the same in Telegram and in the app, and never used in a group. Memory is a page of its own in the app. Taking something back is shown as a curved arrow, never as a word.
+Why: owner, 2026-12-23. People should not have to tell Rais the same thing twice, and must stay in control of what he keeps.
+Status: built, not released.
+Overrules: the word "Undo" wherever the app showed it.
+
 ### D-113 2026-12-23 Email addresses are written normally
 
 Decision: Rais writes an email address the way it is typed, in every chat, the app and plain text. Web addresses keep the link rule.

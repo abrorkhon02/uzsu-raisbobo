@@ -6,7 +6,7 @@ import { fallbackRegister, type AccessRegister } from './accessRegister';
 import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
 import { GroupAnswers } from './bot/answers';
-import { callbackComposer, earlyCallbacksComposer } from './bot/callbacks';
+import { callbackComposer, earlyCallbacksComposer, noteUndoComposer } from './bot/callbacks';
 import { DEV_MESSAGE_READ_DAYS, devMessagesComposer } from './devMessages';
 import { ideasComposer } from './ideas';
 import { calendarComposer } from './calendar/commands';
@@ -527,6 +527,8 @@ export function createApp(options: AppOptions): App {
   bot.use(introComposer({ access, logger, guide: { notion }, answers, memberQuestions, ...(doorOptions ? { memberChatId: doorOptions.memberChatId } : {}) }));
   // /whatsnew paging works for anyone in the chat, and buttons of answers sent before details became a quote are stale for everyone, ahead of the door and the exec gate.
   bot.use(earlyCallbacksComposer(logger));
+  // Ahead of the card presses, which would answer the arrow of a note as stale.
+  bot.use(noteUndoComposer({ notes: options.store.notes, access, clock, logger }));
   const { knowledgeIndex } = options;
   const memberPage: MemberPage | undefined = knowledgeIndex && ((pageId) => knowledgeIndex.memberPage(pageId));
   if (doorOptions && doorService) {

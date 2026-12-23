@@ -7,6 +7,7 @@ import { FILE_MARKER_PATTERN } from '../memory/constants';
 import type { BatchResult } from '../services/batchPages';
 import type { EndedRow } from '../services/cardEnd';
 import { profileName, profileUsername } from '../membership/profile';
+import { PrismaNoteStore, purgeNotesOf } from '../notes/prismaNoteStore';
 import { normalizeName } from '../people';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
@@ -237,8 +238,11 @@ function actionLogData(entry: ActionLogEntry): Prisma.ActionLogCreateManyInput {
 const PENDING_MEMBER: Prisma.MemberWhereInput = { doneAt: null, leftAt: null };
 
 export class PrismaStore extends PrismaReminderStore implements Store {
+  readonly notes: PrismaNoteStore;
+
   constructor(prisma: PrismaClient) {
     super(prisma);
+    this.notes = new PrismaNoteStore(prisma);
   }
 
   async createPending(action: NewPendingAction): Promise<void> {
@@ -987,6 +991,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       if (ids.length === 0) return { conversations: 0, messages: 0, pages: 0 };
       // Rows of the main chat and of groups carry no conversation, so none of them can match these ids.
       await keepCards(tx, Prisma.sql`q."conversation_id" = ANY(${ids}::uuid[])`);
+      await purgeNotesOf(tx, ids, ids.filter((id) => deleted.includes(id)));
       const messages = await tx.$executeRaw`DELETE FROM "chat_messages" WHERE "conversation_id" = ANY(${ids}::uuid[])`;
       const conversations = await tx.$executeRaw`DELETE FROM "conversations" WHERE "id" = ANY(${ids}::uuid[])`;
       // Whatever still names such a page: with its conversation gone nothing would hide it any more.
