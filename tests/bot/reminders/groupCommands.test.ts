@@ -9,6 +9,7 @@ import {
   STATES,
   testPrisma,
   TG,
+  WORKSPACE,
   usingPrisma,
   type Harness,
   groupText,
@@ -89,7 +90,7 @@ describe('/pause in the group', () => {
 
   it('for a sender in no department: no line, so the confirmation stays for 20 seconds', async () => {
     const financeOnly = await createHarness({
-      departments: { chatId: GROUP.chatId, departments: [{ key: 'finance', name: 'Finance', emoji: 'x', topicId: GROUP.financeTopic, members: ['dilnoza@example.org'] }] },
+      departments: { chatId: GROUP.chatId, workspace: WORKSPACE, departments: [{ key: 'finance', name: 'Finance', emoji: 'x', topicId: GROUP.financeTopic, members: ['dilnoza@example.org'] }] },
     });
     await financeOnly.send(groupText(TG.amina, GROUP.chatId, '/pause', GROUP.financeTopic));
     const posts = financeOnly.tg.callsOf('sendMessage').filter((c) => c.payload.chat_id === GROUP.chatId);

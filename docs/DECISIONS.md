@@ -641,6 +641,13 @@ Why: user test 3, 2026-12-22, posted answers carried no sources, so the group co
 Status: built, not released. Needs the additive migration `20261222200000_posted_page_sources`.
 Overrules: the part of D-082 by which a page posted to a group lists no sources. A summary and an answer drawn from one still list none.
 
+### D-088 2026-12-22 Rais sends the deadline reminders, in private
+
+Decision: Rais takes the deadline reminders over from the Deadline Goose, for the German and UK workspaces, as one private message per person per morning. Someone Rais cannot write to gets the tasks of the group's own workspace in the department topic, and counts as not reached for the others. People come from the people register, matched to Linear by Linear id, then by email; a Linear user two people match equally is left out. An open overdue task is asked about the day after its due date and then every third day. Off by a setting, first on for the owner, then for everybody.
+Why: the owner's word, 2026-12-22. The Goose serves six people in one group and stops asking after one day.
+Status: built, not released. Built: the private run and its setting (`REMINDERS_MODE`), the overdue rhythm, people from the register for the run, the buttons and `/pause` and `/resume`, going through several tasks, the shared morning with the brief (the brief stands for the reminder, which goes out when the brief does not) and the owner's line of those not reached. Officers may press Done on tasks assigned to themselves. Open: the owner's trial morning and the switch; new-task notices, `/tasks` and `/help` in private still know `config/people.json` only; the command menus do not list `/pause` and `/resume` in private chats.
+Overrules: none.
+
 ### D-089 2026-12-23 A private chat remembers by tokens, not by 100 messages
 
 Decision: the main chat and every separate chat send their history as a growing conversation of up to 50,000 estimated tokens instead of the newest 100 messages. It is cut to the newest 15,000 when it passes that, or when the person comes back after more than an hour. What was sent before is read from the prompt cache. Groups and follow-ups on a page keep the 100 messages.
@@ -652,5 +659,5 @@ Overrules: the 100 messages and 60,000 characters of the recent messages, for pr
 
 Decision: `MONTHLY_BUDGET_USD` may be set up to 150, the member pool stays at 50, so both together end at USD 200 a month. The default stays 70 and the server sets 150.
 Why: owner, 2026-12-23, "We can raise that up to 200$ if needed, no worries". The exec pool cost USD 17 in eight days and 4.29 on the busiest one, at which pace 70 would end after about 16 days.
-Status: built, not released.
+Status: released 2026-12-23 with #146; the server value follows with the next restart.
 Overrules: the exec ceiling of USD 70.

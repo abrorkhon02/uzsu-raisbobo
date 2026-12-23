@@ -192,6 +192,9 @@ export class TelegramStub {
     return file ? Promise.resolve(file.bytes) : Promise.reject(new Error('no such file'));
   };
 
+  /** People who never pressed Start or blocked the bot: every private message to them is refused with 403. */
+  readonly notStarted = new Set<number>();
+
   /** The next call of `method` (to `chatId`, when given) fails with a Bot API error. */
   failNext(method: string, code: number, description: string, chatId?: number): void {
     this.failures.push({ method, code, description, ...(chatId === undefined ? {} : { chatId }) });
@@ -290,6 +293,9 @@ export class TelegramStub {
     if (rows?.some((row) => row.length === 0)) this.payloadErrors.push(`${method}: empty keyboard row`);
     for (const button of inlineButtons(plain.reply_markup)) {
       if (button.data !== undefined && Buffer.byteLength(button.data) > 64) this.payloadErrors.push(`callback data too long: ${button.data}`);
+    }
+    if (method === 'sendMessage' && this.notStarted.has(plain.chat_id as number)) {
+      return this.fail(call, 403, "Forbidden: bot can't initiate conversation with a user");
     }
     if ((method === 'sendMessage' || method === 'editMessageText') && typeof plain.text === 'string') {
       const text = plain.text;

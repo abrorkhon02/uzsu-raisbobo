@@ -323,6 +323,7 @@ describe('when Telegram refuses to delete', () => {
     h.tg.markGone(message.chatId, message.messageId);
     expect(await h.app.honks.sweep()).toEqual({ deleted: 0, shrunk: 0, gone: 1, failed: 0 });
 
+    h.now.value = new Date(h.now.value.getTime() + 24 * 60 * 60 * 1000);
     issue({ id: 'i2', identifier: 'OPS-2', title: 'Second' });
     const second = await remind();
     issue({ id: 'i2', identifier: 'OPS-2', title: 'Second', state: STATES.done });

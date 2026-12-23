@@ -49,16 +49,6 @@ export interface HonkRecord {
   removeAfter: Date | null;
 }
 
-/** The private ping that belongs to a group message. */
-export interface PingRecord {
-  groupChatId: number;
-  groupMessageId: number;
-  /** The private chat and message of the ping. */
-  chatId: number;
-  messageId: number;
-  sentAt: Date;
-}
-
 /** A one-off reminder scheduled by the Tomorrow button. */
 export interface SnoozeRecord {
   personId: string;

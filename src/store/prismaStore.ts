@@ -1411,6 +1411,9 @@ export class PrismaStore extends PrismaReminderStore implements Store {
           if (current[key] !== change.before[key]) throw new RegisterRollback('stale');
         }
         await tx.registerPerson.update({ where: { id: change.personId }, data: { ...registerData(change.after), updatedBy: BigInt(change.updatedBy), updatedAt: change.now } });
+        const email = change.after.email == null ? null : normalizeEmail(change.after.email);
+        const keyStays = current.telegramId !== null && (change.stateKeptFor ?? []).includes(current.telegramId);
+        if (current.email !== null && email !== null && email !== current.email && !keyStays) await this.moveReminderState(tx, current.email, email);
         return 'done';
       });
     } catch (error) {

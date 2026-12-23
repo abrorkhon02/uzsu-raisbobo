@@ -37,3 +37,27 @@ describe('an exec whose exec-group lookup fails', () => {
     expect(await accessWithExecLookupDown().tier(7001, { fresh: true, conclusive: true })).toEqual({ kind: 'none' });
   });
 });
+
+describe('whether a user may use Rais', () => {
+  /** Telegram says who is where; a lookup that is not listed fails. */
+  const accessWith = (answers: Record<number, 'member' | 'left'>, membersOn = true): Access => {
+    const api = {
+      getChatMember: (chatId: number) => (answers[chatId] === undefined ? Promise.reject(new Error('network down')) : Promise.resolve({ status: answers[chatId] })),
+    } as unknown as Api;
+    return new Access({ api, people, register: { ...register, members: membersOn ? register.members : null }, clock: () => new Date(Date.UTC(2026, 11, 15, 12)), logger: createLogger('silent') });
+  };
+
+  it('allows someone in an exec group who is not on the exec list, and refuses them while the member tier is off', async () => {
+    const answers = { [EXEC_CHAT]: 'member', [MEMBERS_CHAT]: 'left' } as const;
+    expect(await accessWith(answers).useStatus(7002)).toBe('allowed');
+    expect(await accessWith(answers, false).useStatus(7002)).toBe('denied');
+  });
+
+  it('refuses someone who is in no group', async () => {
+    expect(await accessWith({ [EXEC_CHAT]: 'left', [MEMBERS_CHAT]: 'left' }).useStatus(7002)).toBe('denied');
+  });
+
+  it('does not know when a lookup failed and no other group has the user', async () => {
+    expect(await accessWith({ [MEMBERS_CHAT]: 'left' }).useStatus(7002)).toBe('unknown');
+  });
+});
