@@ -9,7 +9,7 @@
 //   behind    the bubble of the question it was held behind, when that question ended without an answer
 
 import { el, icon } from './common.js?v=4c3843422647';
-import { joinPicks, MAX_PICKS } from './mention.js?v=d4ea45bcd296';
+import { joinPicks, MAX_PICKS } from './mention.js?v=4de5cc057f13';
 import { MAX_TEXT_CHARS } from './handoff.js?v=3566f8853dde';
 import { clock } from './voice.js?v=e9b96cde351c';
 

@@ -60,9 +60,18 @@ export function trayDrawing({ tray, trayslot, add, build, reduced, focusField, s
   };
 }
 
-/** The menu of the plus button; `opening` closes what else is open before it shows. */
-export function attachMenu({ add, attach, reduced, opening, changed }) {
+/**
+ * The menu of the plus button; `opening` closes what else is open before it shows. On a touch screen a tap on the plus
+ * or in the menu leaves the focus in the field: losing it would hide the phone keyboard and move the menu as it opens.
+ */
+export function attachMenu({ add, attach, field, reduced, opening, changed }) {
   let attachTimer = 0;
+  const typing = () => document.activeElement === field && globalThis.matchMedia?.('(pointer:coarse)').matches === true;
+  for (const node of [add, attach]) {
+    node.addEventListener('mousedown', (event) => {
+      if (typing()) event.preventDefault();
+    });
+  }
   const isOpen = () => add.getAttribute('aria-expanded') === 'true';
   const items = () => [...attach.querySelectorAll('button')].filter((node) => !node.hidden && !node.disabled);
   const close = () => {
@@ -86,7 +95,12 @@ export function attachMenu({ add, attach, reduced, opening, changed }) {
     add.setAttribute('aria-expanded', 'true');
     add.classList.add('on');
     changed();
-    items()[0]?.focus({ preventScroll: true });
+    if (!typing()) items()[0]?.focus({ preventScroll: true });
+  };
+  /** One step back: closes the menu and returns to the plus, or to the field that never lost the focus. */
+  const back = () => {
+    close();
+    if (!typing()) add.focus({ preventScroll: true });
   };
   /** Takes a key pressed while the menu is open; true once nothing else is to act on it. */
   const key = (event) => {
@@ -110,5 +124,5 @@ export function attachMenu({ add, attach, reduced, opening, changed }) {
   // Camera asks the device for a new picture, which only one held in the hand can give.
   attach.querySelector('[data-action="attach-camera"]').hidden = globalThis.matchMedia?.('(pointer:coarse)').matches !== true;
 
-  return { isOpen, open, close, key };
+  return { isOpen, open, close, back, key };
 }

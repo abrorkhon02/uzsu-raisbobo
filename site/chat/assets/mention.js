@@ -800,9 +800,11 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     const pick = question(chip.dataset.id)?.mentions?.[Number(chip.id.slice(chip.id.lastIndexOf('-') + 1))];
     if (pick !== undefined) openCard(chip, pick, event.detail === 0);
   });
-  // A tap on a chip leaves the focus where it is.
+  // A tap on a chip in a sent message only opens its card: a field that kept the focus would bring the phone keyboard up.
   msgs.addEventListener('mousedown', (event) => {
-    if (event.target.closest('[data-action="pick-card"]') !== null) event.preventDefault();
+    if (event.target.closest('[data-action="pick-card"]') === null) return;
+    event.preventDefault();
+    if (document.activeElement === text) text.blur();
   });
   document.addEventListener('pointerdown', (event) => {
     if (card !== null && !card.node.contains(event.target) && !card.anchor.contains(event.target)) closeCard();

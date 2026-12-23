@@ -14,10 +14,10 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=ac9ad2234f83';
 import { longTexts } from './fold.js?v=c347965eea4a';
-import { attachMenu, trayDrawing } from './attach.js?v=972b5798a99a';
+import { attachMenu, trayDrawing } from './attach.js?v=9f6db6a16321';
 import { chatCalls, conversationStore } from './conversations.js?v=194013ca0049';
 import { threadViews } from './thread.js?v=94b0935046d5';
-import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=d4ea45bcd296';
+import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=4de5cc057f13';
 import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=c1d7516d9b57';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=c33c6c6dbb8f';
@@ -26,7 +26,7 @@ import { cardsView } from './cards.js?v=2e0d7fe43946';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=d27ccd69eb75';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=6f0a3c5488bb';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=6fd0efa65bea';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -1857,7 +1857,7 @@ function answerBubble(row, state, withRow, options) {
   const wide = !deck && blocks.some(isTable);
   const children = deck ? blocks.map((node) => (node.attrs.class === 'rais' ? { ...node, children: node.children.map(namedTable) } : node)) : blocks.map(namedTable);
   if (row.thread !== undefined) {
-    children.push(el('button', { class: row.thread === 'offer' ? 'open quiet' : 'open', type: 'button', 'data-action': 'thread-start', 'data-id': String(row.id) }, 'Continue in a thread', icon('chevron', 16, '2.25')));
+    children.push(el('button', { class: 'open into', type: 'button', 'data-action': 'thread-start', 'data-id': String(row.id) }, icon('thread', 18), 'Continue in a thread', icon('chevron', 16, '2.25')));
   }
   const line = sourceRow(lineSources(row, taken));
   if (line !== null) children.push(line);
@@ -2627,6 +2627,7 @@ function boot() {
   const plusMenu = attachMenu({
     add,
     attach,
+    field: text,
     reduced,
     opening: () => {
       chat.closeMenu();
@@ -4275,13 +4276,7 @@ function boot() {
     layers: [
       { open: sourcesLayer.isOpen, close: () => sourcesLayer.close() },
       { open: mention.isOpen, close: mention.close },
-      {
-        open: plusMenu.isOpen,
-        close: () => {
-          plusMenu.close();
-          add.focus({ preventScroll: true });
-        },
-      },
+      { open: plusMenu.isOpen, close: () => plusMenu.back() },
       ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename]),
       { open: () => chat.state.sheet !== null, close: () => chat.closeSheet() },
       { open: () => chat.state.menu !== null, close: closeMore },
