@@ -43,7 +43,7 @@ export function feedbackService({ config, openStore, api, selfId, store, clock, 
     return { global: global!, aboutGlobal: aboutGlobal! };
   };
   const delivery = new FeedbackDelivery({ api, cases, names, clock, logger, operatorId });
-  const readers = new FeedbackReaders({ api, cases, circles, register: store, delivery, logger, background });
+  const readers = new FeedbackReaders({ api, selfId, cases, register: store, delivery, logger, background });
   const chat = new FeedbackChat({ api, cases, circles, register: store, names, leaders, served, limit: new DailyLimit(clock), delivery, readers, clock, logger, background });
   return { chat, delivery };
 }

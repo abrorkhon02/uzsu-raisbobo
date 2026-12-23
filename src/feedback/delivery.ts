@@ -4,7 +4,7 @@ import { KeyedLock } from '../keyedLock';
 import type { Logger } from '../logger';
 import { escapeHtml, HTML_OPTIONS } from '../text';
 import { caseLines, feedbackCopy } from './copy';
-import { codeOf } from './errorCode';
+import { codeOf, isRefused } from './errorCode';
 import { readerCard } from './readerCard';
 import type { Route, Subject } from './routes';
 import type { CaseStore, Copy, Delivery, ReaderCase, ReaderEvent } from './types';
@@ -135,7 +135,13 @@ export class FeedbackDelivery {
       // Too many messages at once pass by themselves; every other refusal needs somebody to look.
       return error.error_code === 429 ? 'failed' : 'unreachable';
     }
-    await this.options.cases.delivered(id, messageId, seq);
+    try {
+      await this.options.cases.delivered(id, messageId, seq);
+    } catch (failure) {
+      // Still claimed without its message, so it is never brought up to date.
+      this.options.logger.error({ event: 'feedback_card_unrecorded', code: codeOf(failure) }, 'a feedback card arrived but was not written down');
+      return 'uncertain';
+    }
     return 'sent';
   }
 
@@ -212,9 +218,6 @@ export class FeedbackDelivery {
 type Card = ReturnType<typeof readerCard>;
 
 const keyboardOf = ({ keyboard }: Card): { reply_markup?: NonNullable<Card['keyboard']> } => (keyboard === undefined ? {} : { reply_markup: keyboard });
-
-/** Telegram will not do this later either: the message or the chat is gone or closed to Rais. */
-const isRefused = (error: unknown): error is GrammyError => error instanceof GrammyError && (error.error_code === 400 || error.error_code === 403);
 
 const noticeOf = (reference: string, { kind, text }: ReaderEvent): string => (kind === 'WITHDRAWN' ? caseLines.withdrew(reference) : `${caseLines.added(reference)}\n\n${escapeHtml(text ?? '')}`);
 

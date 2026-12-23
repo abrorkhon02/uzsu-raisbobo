@@ -9,3 +9,6 @@ export function codeOf(error: unknown): string {
   const postgres = error instanceof Prisma.PrismaClientUnknownRequestError ? /code: "([0-9A-Z]{5})"/.exec(error.message)?.[1] : undefined;
   return postgres ?? String(code ?? name);
 }
+
+/** Telegram will not do this later either: the message or the chat is gone or closed to Rais. */
+export const isRefused = (error: unknown): error is GrammyError => error instanceof GrammyError && (error.error_code === 400 || error.error_code === 403);

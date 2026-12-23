@@ -50,7 +50,8 @@ async function world(settings = config, { register, before }: { register?: Acces
     [UK_TEAM, [TG.bek.id]],
   ];
   for (const [chat, members] of groups) {
-    for (const id of [...members, BOT_INFO.id]) h.tg.setStatus(chat, id, 'member');
+    for (const id of members) h.tg.setStatus(chat, id, 'member');
+    h.tg.setStatus(chat, BOT_INFO.id, 'administrator');
     h.tg.memberCounts.set(chat, members.length + 1);
   }
   return h;
@@ -170,9 +171,13 @@ describe('a name written for the case', () => {
     expect(labels(h, TG.stranger.id)).not.toContain('Send');
   });
 
-  it('that the register holds without an account is compared with the names of UzSU Global', async () => {
+  it.each([
+    ['without an account', null],
+    ['with an account that only a username gave', 7102],
+  ])('that the register holds %s is compared with the names of UzSU Global', async (_what, telegramId) => {
     const h = await world();
-    await h.rawStore.insertRegisterPerson({ name: 'Amina Linear', telegramId: null, country: 'DE', source: 'people', now: START_TIME });
+    await h.rawStore.insertRegisterPerson({ name: 'Amina Linear', telegramId, country: 'DE', source: 'people', now: START_TIME });
+    await prisma.registerPerson.updateMany({ where: { name: 'Amina Linear' }, data: { telegramIdByUsername: telegramId !== null } });
     await h.rawStore.insertRegisterPerson({ name: 'Farrukh Linear', telegramId: 7101, country: 'DE', source: 'people', now: START_TIME });
     await about(h, TG.dilnoza, 'Farrukh Linear');
     await h.press(TG.dilnoza, card(h, TG.dilnoza.id), 'Person');
@@ -251,7 +256,9 @@ describe('what the turn of a complaint noted about the person', () => {
     const h = await world();
     h.tg.addFile('photo-1', Buffer.from('fake-jpeg-bytes'));
     h.model.script(tool('propose_feedback', { kind: 'FEEDBACK', country: 'DE', persons: [] }));
-    await Promise.all([h.send(privateText(TG.bek, 'The sails were torn')), h.send(photo(TG.bek, WORDS))]);
+    // The bot takes one update after the other.
+    await h.deliver(privateText(TG.bek, 'The sails were torn'));
+    await h.send(photo(TG.bek, WORDS));
 
     expect(h.model.requests).toHaveLength(1);
     expect(sentTo(h, TG.bek.id)).toEqual(['Write it as text after /feedback.']);
@@ -352,6 +359,30 @@ describe('what belongs to feedback', () => {
     expect(shows(h, TG.bek.id)).toContain('Seen by: Bek Testova, Dilnoza Testova\nThe boats were late');
     expect(await chatRows()).toEqual([]);
     expect(h.model.requests).toHaveLength(0);
+  });
+
+  it('the key of a case written with spaces is neither kept nor shown to the model; times are, unless the store cannot tell', async () => {
+    const h = await world();
+    await h.send(privateText(TG.dilnoza, `/feedback ${WORDS}`));
+    await h.press(TG.dilnoza, card(h, TG.dilnoza.id), '⬜️ Anonymous');
+    await h.press(TG.dilnoza, card(h, TG.dilnoza.id), 'Send');
+    const key = shows(h, TG.dilnoza.id).split('\n').at(-1)!;
+    await h.send(privateText(TG.dilnoza, `My key is ${key.replaceAll('-', ' ')}`));
+    await prisma.$executeRawUnsafe('ALTER TABLE "feedback_cases" RENAME COLUMN "access_key_hash" TO "renamed_by_test"');
+    try {
+      await h.send(privateText(TG.dilnoza, 'The boat is open from 10am till 12pm'));
+    } finally {
+      await prisma.$executeRawUnsafe('ALTER TABLE "feedback_cases" RENAME COLUMN "renamed_by_test" TO "access_key_hash"');
+    }
+    expect(sentTo(h, TG.dilnoza.id).slice(-2)).toEqual(Array<string>(2).fill('Replies to feedback do not reach anybody yet.'));
+    expect(h.logs.map(fields)).toContainEqual({ event: 'feedback_lookup_failed', code: 'P2022' });
+    expect(await chatRows()).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+
+    h.model.script(text('Which day?'));
+    await h.send(privateText(TG.dilnoza, 'The boat is open from 10am till 12pm'));
+    expect(h.model.requests).toHaveLength(1);
+    expect(await chatRows()).toContain('The boat is open from 10am till 12pm');
   });
 
   it('answers a reply to any of its messages with one line, and neither keeps it nor shows it to the model', async () => {
@@ -463,12 +494,15 @@ describe('a card that did not arrive', () => {
     expect(sentTo(h, TG.amina.id)).toEqual([`Feedback case ${await reference()} for the Star Chamber: 1 card cannot be delivered. Check that the reader has started the chat with Rais, or that the group and its topic are open to Rais.`]);
   });
 
-  it('that Telegram refused and that could not be given back counts as one that may not have arrived', async () => {
+  it.each([
+    ['Telegram refused and that could not be given back', 'OLD."claimed" AND NOT NEW."claimed"', true, 0],
+    ['arrived and could not be written down', 'NEW."message_id" IS NOT NULL', false, 1],
+  ])('that %s counts as one that may not have arrived', async (_what, refused, lost, arrived) => {
     const h = await world();
-    h.tg.failNext('sendMessage', 400, 'Bad Request: message thread not found', STAR);
+    if (lost) h.tg.failNext('sendMessage', 400, 'Bad Request: message thread not found', STAR);
     await h.send(privateText(TG.stranger, `/feedback ${WORDS}`));
     await prisma.$executeRawUnsafe(`CREATE FUNCTION "refused_by_test"() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$ LANGUAGE plpgsql`);
-    await prisma.$executeRawUnsafe(`CREATE TRIGGER "refused_by_test" BEFORE UPDATE ON "feedback_copies" FOR EACH ROW WHEN (OLD."claimed" AND NOT NEW."claimed") EXECUTE FUNCTION "refused_by_test"()`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER "refused_by_test" BEFORE UPDATE ON "feedback_copies" FOR EACH ROW WHEN (${refused}) EXECUTE FUNCTION "refused_by_test"()`);
     try {
       await h.press(TG.stranger, card(h, TG.stranger.id), 'Send');
       await h.app.feedback!.tick();
@@ -476,7 +510,7 @@ describe('a card that did not arrive', () => {
       await prisma.$executeRawUnsafe('DROP FUNCTION "refused_by_test"() CASCADE');
     }
 
-    expect(sentTo(h, STAR)).toEqual([]);
+    expect(sentTo(h, STAR)).toHaveLength(arrived);
     expect(sentTo(h, TG.amina.id)).toEqual([`Feedback case ${await reference()} for the Star Chamber: 1 card may not have arrived. Rais does not send it again.`]);
   });
 
@@ -597,15 +631,50 @@ describe('what the readers do with a case', () => {
     expect(await chatRows()).toEqual([]);
   });
 
-  it('is not talked about in a group that a person concerned has joined', async () => {
+  it('is asked about and closed in private once a person concerned has joined the group', async () => {
     const h = await inGroups();
-    await sendCase(h, TG.bek, WORDS, 'Dilnoza Testova');
+    const ref = await sendCase(h, TG.bek, WORDS, 'Dilnoza Testova');
     const shown = card(h, STAR);
+    await press(h, TG.admin, shown, 'Declined');
+    const old = card(h, STAR);
     h.tg.setStatus(STAR, TG.dilnoza.id, 'member');
     h.tg.memberCounts.set(STAR, 5);
     h.now.value = new Date(h.now.value.getTime() + MINUTE);
-    await press(h, TG.bek, shown, 'Reply');
+    const before = sentTo(h, STAR);
+
+    await press(h, TG.dilnoza, shown, 'Done');
     expect(h.tg.answers.at(-1)!.text).toBe('Not available');
+    await press(h, TG.bek, shown, 'Done');
+    const question = card(h, TG.bek.id);
+    expect(question.text).toBe(`Bek\nWhat was the result of case ${ref}?`);
+    expect(h.tg.messagesTo(TG.bek.id).at(-1)!.payload).not.toHaveProperty('reply_parameters');
+    await h.send(answers(TG.bek, question, 'Meetings end on time now'));
+    expect(await events()).toEqual([{ kind: 'STATUS_CHANGE', toStatus: 'IMPLEMENTED', actorName: 'Bek Testova', text: 'Meetings end on time now' }]);
+
+    // The question that still stands in the group.
+    await h.send(answers(TG.admin, old, 'Not our task'));
+    expect(sentTo(h, TG.admin.id).at(-1)).toBe(`Case ${ref} is already closed.`);
+    expect(sentTo(h, STAR)).toEqual(before);
+  });
+
+  it('is asked about in private where Rais may not delete the answer, or cannot tell, and a reader without that chat is told so', async () => {
+    const h = await inGroups();
+    const ref = await sendCase(h, TG.stranger);
+    const shown = card(h, STAR);
+    h.tg.cannotDelete.add(STAR);
+    await press(h, TG.bek, shown, 'Note');
+    expect(card(h, TG.bek.id).text).toBe(`Bek\nInternal note on case ${ref}`);
+    await h.send(answers(TG.bek, card(h, TG.bek.id), 'he hit the table'));
+    expect((await events()).map(({ text: written }) => written)).toEqual(['he hit the table']);
+
+    h.tg.notStarted.add(TG.admin.id);
+    await press(h, TG.admin, shown, 'Note');
+    expect(h.tg.answers.at(-1)!.text).toBe('Start a private chat with Rais first.');
+
+    h.tg.cannotDelete.clear();
+    h.tg.failNext('getChatMember', 500, 'Internal Server Error', STAR);
+    await press(h, TG.bek, shown, 'Reply');
+    expect(card(h, TG.bek.id).text).toBe(`Bek\nWhat should the sender of case ${ref} read?`);
     expect(sentTo(h, STAR)).toHaveLength(1);
   });
 
@@ -635,6 +704,15 @@ describe('what the readers do with a case', () => {
     expect(sentTo(h, STAR).at(-1)).toBe('Turn off anonymous posting to answer.');
     await h.send(answers(TG.bek, shown, 'he hit the table', anonymous));
     await h.send(answers(TG.stranger, question, 'he hit the table'));
+    const told = sentTo(h, STAR).length;
+    await h.send(answers(TG.stranger, question, 'Their key is 4K2P-7XQ1-AAAA-Z09B'));
+    expect(sentTo(h, STAR)).toHaveLength(told);
+    await h.send(answers(TG.bek, question, 'Their key is 4K2P-7XQ1-AAAA-Z09B'));
+    expect(sentTo(h, STAR).at(-1)).toBe('Remove the access key and answer again.');
+    // Words from the middle of the card, taken to another chat.
+    const quoted = { external_reply: { origin: { type: 'user', sender_user: BOT_INFO, date: 0 }, chat: groupChat(STAR), message_id: shown.messageId }, quote: { text: 'regatta meeting', position: 90 } };
+    await h.send(privateText(TG.bek, 'he hit the table, what now?', quoted));
+    expect(sentTo(h, TG.bek.id).at(-1)).toBe('Use the buttons under the case.');
     const long = answers(TG.bek, question, `he hit the table ${'x'.repeat(800)}`);
     await h.send(long);
     // An answer that stays in the group is no more for the model than the case is.

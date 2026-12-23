@@ -66,6 +66,7 @@ export const readerLines = {
   textOnly: 'Answer the question with text.',
   tooLong: (length: number | string): string => `At most ${READER_TEXT_MAX} characters, please. This has ${length}. Answer the question again.`,
   notSaved: 'Your answer was not saved. Answer the question again.',
+  removeKey: 'Remove the access key and answer again.',
   anonymousAdmin: 'Turn off anonymous posting to answer.',
 };
 
@@ -111,6 +112,7 @@ export const feedbackCopy = {
   noteBy: (reader: string): string => `Internal note by ${reader}`,
   leftOut: (count: number): string => (count === 1 ? '1 older entry is left out.' : `${count} older entries are left out.`),
   movedOn: 'The case has moved on.',
+  startChat: 'Start a private chat with Rais first.',
   buttons: {
     kind: 'Kind',
     country: 'Country',

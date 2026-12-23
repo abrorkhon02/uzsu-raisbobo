@@ -3,7 +3,8 @@ import { Prisma, type FeedbackEvent, type PrismaClient } from '@prisma/client';
 import { berlinDate, type Clock } from '../clock';
 import { codeOf } from './errorCode';
 import { hashKey, newKey, newReference } from './keys';
-import { commonCountry, routeOf, routingNow, type CaseCountry, type CaseFacts, type CaseKind, type Circles, type Route, type Routing, type Subject } from './routes';
+import { commonCountry, routeOf, routingNow, type CaseCountry, type CaseFacts, type CaseKind, type Circles, type Readers, type Route, type Routing, type Subject } from './routes';
+import { actionsOf, FORWARD, isClosed } from './steps';
 import {
   DETAILS_PER_DAY,
   NAME_MAX,
@@ -21,6 +22,7 @@ import {
   type NewCase,
   type Push,
   type Reader,
+  type ReaderAction,
   type ReaderCase,
   type ReaderEvent,
   type ReaderResult,
@@ -39,10 +41,7 @@ const FULL = { sender: true, events: { orderBy: { seq: 'asc' } } } satisfies Pri
 type CaseRow = Prisma.FeedbackCaseGetPayload<{ include: typeof FULL }>;
 type SummaryRow = Omit<CaseRow, 'sender' | 'events'>;
 
-/** How far along a status is. */
-const STEP: Record<CaseStatus, number> = { RECEIVED: 0, SEEN: 1, IN_PROGRESS: 2, IMPLEMENTED: 3, DECLINED: 3, WITHDRAWN: 3 };
-const CLOSED = 3;
-const OPEN_STATUSES = ['RECEIVED', 'SEEN', 'IN_PROGRESS'];
+const OPEN_STATUSES = (Object.keys(FORWARD) as CaseStatus[]).filter((status) => !isClosed(status));
 const SENDER_EVENTS: readonly string[] = ['SENDER_ADDITION', 'WITHDRAWN'] satisfies SenderEventKind[];
 const REFERENCE_TRIES = 20;
 
@@ -119,7 +118,7 @@ export class PrismaCaseStore implements CaseStore {
     const details = readText(text, SENDER_TEXT_MAX);
     if (typeof details !== 'string') return details;
     return this.asSender<TextProblem | 'closed' | 'limit'>(proof, async (tx, row) => {
-      if (isClosed(row)) return { state: 'closed' };
+      if (isClosed(statusOf(row))) return { state: 'closed' };
       const day = today(this.clock()).getTime();
       if (row.events.filter((event) => event.kind === 'SENDER_ADDITION' && event.occurredOn.getTime() === day).length >= DETAILS_PER_DAY) return { state: 'limit' };
       return { state: 'done', case: toSenderCase(await this.append(tx, row, { kind: 'SENDER_ADDITION', text: details })) };
@@ -128,30 +127,30 @@ export class PrismaCaseStore implements CaseStore {
 
   withdraw(proof: SenderProof): Promise<SenderResult<'closed'>> {
     return this.asSender<'closed'>(proof, async (tx, row) =>
-      isClosed(row) ? { state: 'closed' } : { state: 'done', case: toSenderCase(await this.append(tx, row, { kind: 'WITHDRAWN', text: null, to: 'WITHDRAWN' })) },
+      isClosed(statusOf(row)) ? { state: 'closed' } : { state: 'done', case: toSenderCase(await this.append(tx, row, { kind: 'WITHDRAWN', text: null, to: 'WITHDRAWN' })) },
     );
   }
 
-  open(readerId: number, reference: string): Promise<ReaderResult> {
-    return this.asReader<never>(readerId, reference, (_tx, row) => ({ state: 'done', case: toReaderCase(row) }));
+  open(readerId: number, reference: string): ReturnType<CaseStore['open']> {
+    return this.asReader(readerId, reference, (_tx, row, { groups }) => ({ state: 'done', case: toReaderCase(row), groups: groups.map(({ chatId }) => chatId) }));
   }
 
   move(reader: Reader, reference: string, to: ReaderStatus, text: string | null): Promise<ReaderResult<TextProblem | 'closed' | 'not_forward'>> {
-    return this.asReader<TextProblem | 'closed' | 'not_forward'>(reader.telegramId, reference, async (tx, row) => {
-      if (isClosed(row)) return { state: 'closed' };
-      if (STEP[to] <= STEP[row.status as CaseStatus]) return { state: 'not_forward' };
-      const reason = STEP[to] === CLOSED ? readText(text ?? '', READER_TEXT_MAX) : null;
+    return this.asReader<ReaderResult<TextProblem | 'closed' | 'not_forward'>>(reader.telegramId, reference, async (tx, row) => {
+      if (isClosed(statusOf(row))) return { state: 'closed' };
+      if (!FORWARD[statusOf(row)].includes(to)) return { state: 'not_forward' };
+      const reason = isClosed(to) ? readText(text ?? '', READER_TEXT_MAX) : null;
       if (reason !== null && typeof reason !== 'string') return reason;
       return { state: 'done', case: toReaderCase(await this.append(tx, row, { kind: 'STATUS_CHANGE', text: reason, to, reader })) };
     });
   }
 
-  reply(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem>> {
-    return this.write(reader, reference, 'PUBLIC_REPLY', text);
+  reply(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem | 'closed'>> {
+    return this.write(reader, reference, 'REPLY', text);
   }
 
-  note(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem>> {
-    return this.write(reader, reference, 'INTERNAL_NOTE', text);
+  note(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem | 'closed'>> {
+    return this.write(reader, reference, 'NOTE', text);
   }
 
   async openCases(route: Route, viewer: { readerId: number } | { chatId: number }): Promise<ReaderCase[]> {
@@ -165,6 +164,15 @@ export class PrismaCaseStore implements CaseStore {
         return 'readerId' in viewer ? mayRead(viewer.readerId, routing) : routing.state === 'ok' && routing.groups.some((group) => group.chatId === viewer.chatId);
       })
       .map(toReaderCase);
+  }
+
+  async storedKeys(hashes: readonly string[]): Promise<string[]> {
+    const rows = await this.transaction((tx) => tx.feedbackCase.findMany({ where: { accessKeyHash: { in: [...hashes] } }, select: { accessKeyHash: true } }));
+    return rows.flatMap((row) => row.accessKeyHash ?? []);
+  }
+
+  async isCard(chatId: number, messageId: number): Promise<boolean> {
+    return (await this.transaction((tx) => tx.feedbackCopy.count({ where: { chatId: BigInt(chatId), messageId } }))) > 0;
   }
 
   async casesToDeliver(): Promise<string[]> {
@@ -266,20 +274,24 @@ export class PrismaCaseStore implements CaseStore {
     });
   }
 
-  private async write(reader: Reader, reference: string, kind: 'PUBLIC_REPLY' | 'INTERNAL_NOTE', text: string): Promise<ReaderResult<TextProblem>> {
-    return this.asReader<TextProblem>(reader.telegramId, reference, async (tx, row) => {
+  private async write(reader: Reader, reference: string, action: Extract<ReaderAction, 'REPLY' | 'NOTE'>, text: string): Promise<ReaderResult<TextProblem | 'closed'>> {
+    const kind = action === 'REPLY' ? 'PUBLIC_REPLY' : 'INTERNAL_NOTE';
+    return this.asReader<ReaderResult<TextProblem | 'closed'>>(reader.telegramId, reference, async (tx, row) => {
+      if (!actionsOf(statusOf(row)).includes(action)) return { state: 'closed' };
       const words = readText(text, READER_TEXT_MAX);
       return typeof words !== 'string' ? words : { state: 'done', case: toReaderCase(await this.append(tx, row, { kind, text: words, reader })) };
     });
   }
 
   /** Runs `work` on the case if this person is one of its readers now. */
-  private async asReader<Refusal extends string>(readerId: number, reference: string, work: (tx: Tx, row: CaseRow) => ReaderResult<Refusal> | Promise<ReaderResult<Refusal>>): Promise<ReaderResult<Refusal>> {
+  private async asReader<Result>(readerId: number, reference: string, work: (tx: Tx, row: CaseRow, routing: Readers) => Result | Promise<Result>): Promise<Result | { state: 'not_found' }> {
     // Asked before the transaction, so that no lock waits for Telegram; judged inside it, on the case as it is there.
     const circles = await this.circles();
-    return this.transaction(async (tx): Promise<ReaderResult<Refusal>> => {
+    return this.transaction(async (tx) => {
       const row = await locked(tx, Prisma.sql`"reference" = ${written(reference)}`);
-      return row === null || !mayRead(readerId, routingOf(row, circles)) ? { state: 'not_found' } : work(tx, row);
+      if (row === null) return { state: 'not_found' };
+      const routing = routingOf(row, circles);
+      return mayRead(readerId, routing) ? work(tx, row, routing) : { state: 'not_found' };
     });
   }
 
@@ -303,7 +315,7 @@ export class PrismaCaseStore implements CaseStore {
     const seq = row.eventSeq + 1;
     await tx.feedbackCase.update({
       where: { id: row.id },
-      data: { eventSeq: seq, ...(to === undefined ? {} : { status: to, closedOn: STEP[to] === CLOSED ? today(now) : null }) },
+      data: { eventSeq: seq, ...(to === undefined ? {} : { status: to, closedOn: isClosed(to) ? today(now) : null }) },
     });
     const { id } = await tx.feedbackEvent.create({
       data: {
@@ -344,9 +356,9 @@ async function locked(tx: Tx, condition: Prisma.Sql): Promise<CaseRow | null> {
 
 const routingOf = (row: CaseRow, circles: Circles): Routing => routingNow(row.route as Route, factsOf(row), circles);
 
-const mayRead = (person: number, routing: Routing): boolean => routing.state === 'ok' && routing.readers.includes(person);
+const mayRead = (person: number, routing: Routing): routing is Readers => routing.state === 'ok' && routing.readers.includes(person);
 
-const isClosed = (row: CaseRow): boolean => STEP[row.status as CaseStatus] === CLOSED;
+const statusOf = (row: SummaryRow): CaseStatus => row.status as CaseStatus;
 
 /** The text as it is stored. Postgres holds no NUL. */
 function readText(text: string, max: number): string | { state: TextProblem } {
@@ -381,7 +393,7 @@ function toSummary(row: SummaryRow): CaseSummary {
     anonymous,
     kind: row.kind as CaseKind,
     country: row.country as CaseCountry,
-    status: row.status as CaseStatus,
+    status: statusOf(row),
     body,
     submittedOn: isoDate(submittedOn),
     submittedAt,

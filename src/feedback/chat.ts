@@ -10,7 +10,7 @@ import type { DailyLimit } from './dailyLimit';
 import type { FeedbackDelivery } from './delivery';
 import { choose, drawCard, factsOf, isFull, menuOf, newChoices, noReaderLine, withPerson, type Choices } from './draftCard';
 import { codeOf } from './errorCode';
-import { belongingOf } from './ownership';
+import { askedOf, belongingOf, NOTHING_STORED, type Stored } from './ownership';
 import type { FeedbackReaders } from './readers';
 import { asWritten, concerned, NAME_MIN, peopleNamed, type Concerned, type Leaders } from './people';
 import { routeOf, type CaseCountry, type CaseKind, type Circles, type Readers } from './routes';
@@ -59,7 +59,7 @@ export interface ProposingTurn {
 
 export interface FeedbackChatOptions {
   api: Pick<Api, 'sendMessage' | 'editMessageText' | 'deleteMessage'>;
-  cases: Pick<CaseStore, 'create'>;
+  cases: Pick<CaseStore, 'create' | 'storedKeys' | 'isCard'>;
   circles: () => Promise<Circles>;
   register: Pick<Store, 'findRegisterPeople' | 'matchRegisterPeople' | 'findRegisterPersonByContact'>;
   names: (ids: readonly number[]) => Promise<string[]>;
@@ -69,7 +69,7 @@ export interface FeedbackChatOptions {
   limit: DailyLimit;
   delivery: Pick<FeedbackDelivery, 'deliver'>;
   /** What a reader does with a sent case. */
-  readers: Pick<FeedbackReaders, 'press' | 'answer'>;
+  readers: Pick<FeedbackReaders, 'press' | 'answer' | 'refuseKey'>;
   clock: Clock;
   logger: Logger;
   background: (work: () => Promise<void>) => void;
@@ -95,15 +95,17 @@ export class FeedbackChat {
       if (data?.startsWith('fb:') === true) return this.press(ctx, data);
       if (data?.startsWith('fc:') === true) return this.options.readers.press(ctx, data);
       // An edit changes no case, and Rais keeps no words of one that turn up in it.
-      if (ctx.editedMessage !== undefined) return belongingOf(ctx.editedMessage, ctx.me).as === 'none' ? next() : undefined;
+      if (ctx.editedMessage !== undefined) return belongingOf(ctx.editedMessage, ctx.me, await this.storedOf(ctx.editedMessage, ctx.me)).as === 'none' ? next() : undefined;
       const { message } = ctx;
       if (message === undefined) return next();
       if (message.chat.type === 'private') return message.from === undefined || message.from.is_bot ? next() : this.inPrivate(ctx, message, message.from, next);
       // Asked before who wrote it: an administrator who writes anonymously comes as a bot.
-      const belonging = belongingOf(message, ctx.me, { text: false, name: false, taken: this.taken.get(message.chat.id) ?? [] });
+      const stored = await this.storedOf(message, ctx.me);
+      const belonging = belongingOf(message, ctx.me, stored, { text: false, name: false, taken: this.taken.get(message.chat.id) ?? [] });
       if (belonging.as === 'none') return next();
       this.take(message.chat.id, [message.message_id]);
       if (belonging.as === 'answer') await this.options.readers.answer(message, belonging);
+      else if (belonging.as === 'answer_with_key') await this.options.readers.refuseKey(message, belonging.reference);
       else if (belonging.as === 'command' && (message.from?.is_bot !== true || message.sender_chat !== undefined)) await this.sendToPrivate(message);
     };
   }
@@ -145,6 +147,20 @@ export class FeedbackChat {
     return { state: 'posted' };
   }
 
+  /** A look that fails counts as a hit, so that nothing of the message is kept. */
+  private async storedOf(message: Message, me: BotContext['me']): Promise<Stored> {
+    const { hashes, card } = askedOf(message, me);
+    if (hashes.length === 0 && card === null) return NOTHING_STORED;
+    const { cases } = this.options;
+    try {
+      const [keys, isCard] = await Promise.all([hashes.length === 0 ? [] : cases.storedKeys(hashes), card !== null && cases.isCard(card.chatId, card.messageId)]);
+      return { keys: new Set(keys), card: isCard };
+    } catch (error) {
+      this.failed('feedback_lookup_failed', error);
+      return { keys: new Set(hashes), card: card !== null };
+    }
+  }
+
   private async sendToPrivate(message: Message): Promise<void> {
     const thread = message.is_topic_message === true && message.message_thread_id !== undefined ? { message_thread_id: message.message_thread_id } : {};
     await this.options.api
@@ -154,14 +170,18 @@ export class FeedbackChat {
 
   private async inPrivate(ctx: BotContext, message: Message, from: User, next: () => Promise<void>): Promise<void> {
     const { id } = from;
+    const stored = await this.storedOf(message, ctx.me);
     const now = this.options.clock().getTime();
     const draft = this.drafts.get(id);
     const expected = { text: now - (this.asked.get(id) ?? -Infinity) < ASKED_MS, name: now - (draft?.askedName ?? -Infinity) < ASKED_MS, taken: this.taken.get(id) ?? [] };
-    const belonging = belongingOf(message, ctx.me, expected);
+    const belonging = belongingOf(message, ctx.me, stored, expected);
     switch (belonging.as) {
       case 'answer':
         this.take(id, [message.message_id]);
         return this.options.readers.answer(message, belonging);
+      case 'answer_with_key':
+        this.take(id, [message.message_id]);
+        return this.options.readers.refuseKey(message, belonging.reference);
       case 'to_card':
         this.take(id, [message.message_id]);
         return this.say(id, readerLines.useButtons);

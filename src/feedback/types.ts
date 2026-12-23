@@ -157,15 +157,21 @@ export interface CaseStore {
   addDetails(proof: SenderProof, text: string): Promise<SenderResult<TextProblem | 'closed' | 'limit'>>;
   withdraw(proof: SenderProof): Promise<SenderResult<'closed'>>;
 
-  open(readerId: number, reference: string): Promise<ReaderResult>;
+  /** `groups` are the chats the case goes to now; nowhere else but in private may it be talked about. */
+  open(readerId: number, reference: string): Promise<{ state: 'done'; case: ReaderCase; groups: readonly number[] } | { state: 'not_found' }>;
   /** Forward only, steps may be skipped; `text` is the result or the reason of a closing. */
   move(reader: Reader, reference: string, to: ReaderStatus, text: string | null): Promise<ReaderResult<TextProblem | 'closed' | 'not_forward'>>;
-  /** The sender sees it, without the name of the reader. */
-  reply(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem>>;
-  /** The sender never sees it. */
-  note(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem>>;
+  /** The sender sees it, without the name of the reader. `closed`: only a withdrawn case takes none. */
+  reply(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem | 'closed'>>;
+  /** The sender never sees it. Refused as a reply is. */
+  note(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem | 'closed'>>;
   /** The open cases of a route, oldest first, that this person may read or that may be named in this group. */
   openCases(route: Route, viewer: { readerId: number } | { chatId: number }): Promise<ReaderCase[]>;
+
+  /** Those of these digests that are the access key of a case. */
+  storedKeys(hashes: readonly string[]): Promise<string[]>;
+  /** Whether this message is the card of a case. */
+  isCard(chatId: number, messageId: number): Promise<boolean>;
 
   /** The cases that owe a card, a refresh or a notice. */
   casesToDeliver(): Promise<string[]>;

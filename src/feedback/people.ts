@@ -30,12 +30,17 @@ const EVERYBODY = 10_000;
 const MATCHES_SHOWN = 6;
 export const NAME_MIN = 3;
 
-/** A Telegram id that came from a username does not prove who the person is, so such a person also counts as not resolved, and as whom of the leaders the name may mean: the narrower audience reads. */
+/**
+ * A Telegram id that came from a username does not prove who the person is, so such a person also counts as whom of the
+ * leaders the name may mean, or else as not resolved: the narrower audience reads.
+ */
 export function concerned({ name, telegramId, telegramIdByUsername, country }: RegisterPerson, leaders: Leaders): Concerned {
   const unresolved: Subject = { telegramId: null, country };
+  const account: Subject = { telegramId, country };
+  if (telegramId !== null && !telegramIdByUsername) return { name, subjects: [account], nameTravels: false };
   const meant = leadersMeant(name, leaders);
-  if (telegramId === null) return { name, subjects: meant ?? [unresolved], nameTravels: true };
-  return { name, subjects: telegramIdByUsername ? [{ telegramId, country }, unresolved, ...(meant ?? [])] : [{ telegramId, country }], nameTravels: false };
+  // The card must not list the leaders the name only may mean.
+  return { name, subjects: [...(telegramId === null ? [] : [account]), ...(meant ?? [unresolved])], nameTravels: telegramId === null || meant !== null };
 }
 
 /** A name nobody looked up in the register. */
@@ -45,14 +50,14 @@ export function asWritten(written: string, leaders: Leaders): Concerned {
 }
 
 /**
- * Whom of the leaders a name without an account may mean; null when it is nobody of UzSU Global. Without this a case about
- * one of them would go to them. The case then goes to the readers of feedback about UzSU Global, so each of those the name
- * fits as well counts as concerned, and so does each whose own name is not known now.
+ * Whom of the leaders a name without a proven account may mean; null when it is nobody of UzSU Global. Without this a case
+ * about one of them would go to them. A leader whose own name is not known now may always be meant. The case then goes to
+ * the readers of feedback about UzSU Global, so the same holds for each of them.
  */
 function leadersMeant(name: string, { global, aboutGlobal }: Leaders): Subject[] | null {
-  const fits = (person: NamedPerson): boolean => person.name !== null && mayMean(name, person.name);
+  const fits = (person: NamedPerson): boolean => person.name === null || mayMean(name, person.name);
   if (!global.some(fits)) return null;
-  return [...global, ...aboutGlobal].filter((person) => person.name === null || fits(person)).map(({ telegramId }) => ({ telegramId, country: null }));
+  return [...global, ...aboutGlobal].filter(fits).map(({ telegramId }) => ({ telegramId, country: null }));
 }
 
 /** One word is enough, since people write "Amina opa". */

@@ -141,6 +141,10 @@ it('a withdrawn case reaches nobody new; the card that was sent says that it was
   const { id, reference } = await sent();
   const star = (await owedTo(id)).find(({ copy }) => copy.kind === 'STAR')!;
   await store.withdraw({ telegramId: SENDER.telegramId, reference });
+  // The reader still sees the buttons of an open case.
+  expect(await store.reply(BEK, reference, 'Which meeting?')).toEqual({ state: 'closed' });
+  expect(await store.note(BEK, reference, 'Ask the team')).toEqual({ state: 'closed' });
+  expect(await prisma.feedbackEvent.count({ where: { caseId: id } })).toBe(1);
   await store.delivered(star.copy.id, 1, star.seq);
 
   expect(await owedTo(id)).toMatchObject([{ copy: { kind: 'STAR', messageId: 1 }, case: { status: 'WITHDRAWN' }, refresh: true, notices: [{ event: { kind: 'WITHDRAWN' } }] }]);

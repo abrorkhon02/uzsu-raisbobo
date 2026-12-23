@@ -2,22 +2,11 @@ import { InlineKeyboard } from 'grammy';
 import { readableDate } from '../clock';
 import { escapeHtml, TELEGRAM_MAX_TEXT, truncate, visibleLength } from '../text';
 import { ACTION_LABELS, COUNTRY_LABELS, feedbackCopy as copy, KIND_LABELS, STATE_LINES } from './copy';
-import type { CaseStatus, ReaderAction, ReaderCase, ReaderEvent } from './types';
+import { actionsOf } from './steps';
+import type { ReaderAction, ReaderCase, ReaderEvent } from './types';
 
 /** The most characters of one line of names, so that the text, the state and the result always fit. */
 const NAMES_MAX = 700;
-
-const MOVES: Record<CaseStatus, readonly ReaderAction[]> = {
-  RECEIVED: ['SEEN', 'IN_PROGRESS', 'IMPLEMENTED', 'DECLINED'],
-  SEEN: ['IN_PROGRESS', 'IMPLEMENTED', 'DECLINED'],
-  IN_PROGRESS: ['IMPLEMENTED', 'DECLINED'],
-  IMPLEMENTED: [],
-  DECLINED: [],
-  WITHDRAWN: [],
-};
-
-/** What a reader can still do with a case. */
-export const actionsOf = (status: CaseStatus): readonly ReaderAction[] => (status === 'WITHDRAWN' ? [] : [...MOVES[status], 'REPLY', 'NOTE']);
 
 export interface CardNames {
   /** The persons the case is about. */
