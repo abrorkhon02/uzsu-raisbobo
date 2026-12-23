@@ -1160,6 +1160,44 @@ describe('a tap beside a popover', () => {
   });
 });
 
+/** Stands in for the ResizeObserver: `resize` tells every observer of `element` that its size changed. */
+function resizing() {
+  const observed: Array<{ element: unknown; run: () => void }> = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly run: () => void) {}
+      observe(element: unknown) {
+        observed.push({ element, run: this.run });
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  return (element: FakeElement) => observed.filter((item) => item.element === element).forEach((item) => item.run());
+}
+
+describe('renaming in a short window', () => {
+  it('scrolls the name field of a row back into view', async () => {
+    const resize = resizing();
+    const page = await open(budget());
+    await openMenu(page);
+    await rowAction(page, 'Budget', 'rename');
+    const list = page.find('.dlist', drawer(page));
+    const box = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top });
+    Object.assign(list, { scrollHeight: 800, clientHeight: 218 });
+    list.getBoundingClientRect = () => box(112, 330);
+    // The field starts under the list's lower edge and moves as the list scrolls.
+    const field = page.find('.ren', list);
+    field.getBoundingClientRect = () => box(418 - list.scrollTop, 454 - list.scrollTop);
+
+    resize(drawer(page));
+
+    expect(field.getBoundingClientRect().top).toBeGreaterThanOrEqual(112);
+    expect(field.getBoundingClientRect().bottom).toBeLessThanOrEqual(330);
+  });
+});
+
 describe('a server too busy to answer', () => {
   it('keeps what a chat shows and reads it again', async () => {
     const server = budget();

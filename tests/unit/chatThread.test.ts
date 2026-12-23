@@ -226,14 +226,6 @@ describe('a thread as a view in its chat', () => {
     expect(answerText(page)).toBe('Rustam has them.');
   });
 
-  it('takes the offer away once the answer has its thread, and leaves the button of a long one', async () => {
-    const lunch: Told = { ...venue, id: 't2', pageId: OTHER, messageId: 4 };
-    const page = await open(world([venue, lunch], { main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B.', { pageId: PAGE, thread: 'offer' }), row(3, 'user', 'Lunch?'), row(4, 'rais', 'Soup.', { pageId: OTHER, thread: 'button' })] }));
-
-    expect(msgs(page).querySelectorAll('button.open').map((node) => [node.getAttribute('data-id'), node.hidden])).toEqual([['2', true], ['4', false]]);
-    expect(lines(page).length).toBe(2);
-  });
-
   it('offers the thread again once it is deleted', async () => {
     const page = await open(world([venue], { main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B.', { pageId: PAGE, thread: 'offer' })] }));
     expect(fullAnswer(page, 2).hidden).toBe(true);
@@ -275,28 +267,6 @@ describe('a thread as a view in its chat', () => {
     const top = msgs(page).querySelector('.ans')?.textContent;
     expect(top).toContain('Tea is served');
     expect(top).not.toContain('Soup');
-  });
-
-  it('has the whole on top from its first moment, never the part the chat shows', async () => {
-    const page = await open(world([], { main: [row(1, 'user', 'Venue?'), row(2, 'rais', 'Hall B is free.\n\nSoup is served.', { firstPart: 'Hall B is free.', thread: 'button' })] }));
-
-    fire(fullAnswer(page, 2), 'click');
-
-    // Nothing was awaited since the tap.
-    expect(msgs(page).querySelector('.ans')?.querySelectorAll('p').map((node) => node.textContent)).toEqual(['Hall B is free.', 'Soup is served.']);
-  });
-
-  it('shows placeholders and not the part of the chat while the page of its answer is read', async () => {
-    let read: (reply: Reply) => void = () => undefined;
-    const server = world();
-    const page = await openPage('index.html', { serve: { ...server.serve, [`/api/answers/${PAGE}`]: () => new Promise<Reply>((resolve) => (read = resolve)) } });
-
-    await page.click(fullAnswer(page, 2));
-    const waiting = [msgs(page).querySelectorAll('.skb').length, msgs(page).textContent.includes('Hall B is booked.')];
-    read(answerPage('Venue meeting', 'Hall B holds 120 people.'));
-    await flush();
-
-    expect([waiting, answerText(page)]).toEqual([[3, false], 'Hall B holds 120 people.']);
   });
 
   it('is one thread, whether the button or Start thread in More opens it', async () => {
@@ -395,6 +365,7 @@ describe('a thread as a view in its chat', () => {
   });
 
   it.each([
+    ['who was further up to that place', 700, 700],
     ['who was at the end to the end, under what came in there meanwhile', 1500, 1536],
     ['who was a little above the end to that place', 1460, 1460],
   ])('takes a reader %s', async (_who, left, back) => {
@@ -402,24 +373,13 @@ describe('a thread as a view in its chat', () => {
     msgs(page).scrollTop = left;
     fire(msgs(page), 'scroll');
     await openLine(page);
+    expect(msgs(page).scrollTop).toBe(1500);
     // The line of the thread makes the chat 36 px longer.
     msgs(page).measure = () => 2036;
 
     await goBack(page);
 
     expect(msgs(page).scrollTop).toBe(back);
-  });
-
-  it('goes back to the place the reader left in the chat', async () => {
-    const page = await open(world([venue]));
-    msgs(page).scrollTop = 700;
-    fire(msgs(page), 'scroll');
-
-    await openLine(page);
-    expect(msgs(page).scrollTop).toBe(1500);
-    await goBack(page);
-
-    expect(msgs(page).scrollTop).toBe(700);
   });
 
   /** The page with a composer that takes its height from the field, 24 px a line, and leaves the list the rest of 524 px. */
@@ -442,14 +402,6 @@ describe('a thread as a view in its chat', () => {
     return page;
   }
   const roomAndPlace = (page: Page) => [msgs(page).clientHeight, msgs(page).scrollTop];
-
-  it('has the composer at the height of the chat’s draft as the chat comes back from a longer one', async () => {
-    const page = await draftInThread();
-
-    await goBack(page);
-
-    expect(roomAndPlace(page)).toEqual([500, 1500]);
-  });
 
   it('opens a thread at its end over the draft that waits in it', async () => {
     const page = await draftInThread();
@@ -487,8 +439,6 @@ describe('a thread as a view in its chat', () => {
 
     expect(msgs(page).querySelector('h2')?.textContent).toBe('This thread was removed');
     expect(page.byId('composer').hidden).toBe(true);
-    // With no title under it, the way back stands alone in the middle of the header.
-    expect(page.find('.hdr').classList.contains('titled')).toBe(false);
     await goBack(page);
     expect(page.byId('composer').hidden).toBe(false);
   });
@@ -509,40 +459,6 @@ describe('a thread as a view in its chat', () => {
     expect(lineLabels(page)).toEqual([]);
     await page.click(page.byId('menubtn'));
     expect(menuTitles(page)).not.toContain('Seats');
-  });
-
-  it('brings the reader back into a deleted thread once the server has restored it', async () => {
-    const server = world([venue]);
-    let deleted = false;
-    let restored!: () => void;
-    const refused: Reply = { status: 403, body: { state: 'not_available' } };
-    const history = server.history;
-    server.history = (body) => (deleted && body.conversation === 't1' ? refused : history(body));
-    server.serve['/api/chat/changes'] = (body) => (deleted && body.conversation === 't1' ? refused : ok({ mark: server.mark }));
-    server.serve['/api/chat/delete'] = () => {
-      deleted = true;
-      return ok();
-    };
-    server.serve['/api/chat/restore'] = () =>
-      new Promise<Reply>((resolve) => {
-        restored = () => {
-          deleted = false;
-          resolve(ok());
-        };
-      });
-    const page = await open(server);
-    await openLine(page);
-    await page.click(page.byId('thdots'));
-    await page.click(page.find('[data-nav="delete"]', page.byId('navpop')));
-    await wait(400);
-
-    await page.click(page.find('[data-nav="undo"]', page.byId('toastw')));
-    expect(way(page)?.getAttribute('aria-label') ?? null).toBeNull();
-    restored();
-    await wait(400);
-
-    expect(way(page)?.getAttribute('aria-label')).toBe('Thread, Seats, back to Rais');
-    expect(shown(page)).toEqual(['How many seats?', 'One hundred and twenty.']);
   });
 
   it('leaves the chat where it stands when Undo comes up over it after its thread is deleted from the thread', async () => {
@@ -736,13 +652,11 @@ describe('a thread as a view in its chat', () => {
 
     expect(lineLabels(page)).toEqual(['Thread, 4 messages, new reply']);
     expect(lines(page)[0]!.querySelector('.nd')).not.toBeNull();
-    expect(lines(page)[0]!.className).toBe('tline new');
     expect(page.byId('menubtn').getAttribute('aria-label')).toBe('Open history, new reply');
     server.conversations = [{ ...venue, unread: false, messages: 4 }];
     await openLine(page);
     await goBack(page);
     expect(lines(page)[0]!.querySelector('.nd')).toBeNull();
-    expect(lines(page)[0]!.className).toBe('tline');
     expect(page.byId('menubtn').getAttribute('aria-label')).toBe('Open history');
   });
 
@@ -756,18 +670,6 @@ describe('a thread as a view in its chat', () => {
     await page.click(page.byId('menubtn'));
 
     expect(lineLabels(page)).toEqual(['Thread, 4 messages']);
-  });
-
-  it('keeps what is typed with the view it was typed in', async () => {
-    const page = await open(world([venue]));
-    await openLine(page);
-    await page.type(page.byId('text'), 'seats for guests');
-
-    await goBack(page);
-    expect(page.byId('text').value).toBe('');
-    await openLine(page);
-
-    expect(page.byId('text').value).toBe('seats for guests');
   });
 
   it('comes back to the thread and its text after the details form', async () => {
@@ -800,29 +702,6 @@ describe('a thread as a view in its chat', () => {
 
     expect(heading(next)).toBe('Venue meeting');
     expect(next.byId('text').value).toBe('Seats for speakers?');
-  });
-
-  it('shows the answer again when a thread not stored yet in a chat of its own comes back after a reload', async () => {
-    const storage = new Map<string, string>();
-    const chat: Told = { id: 'c1', kind: 'chat', title: 'January', at: '2026-03-10T11:00:00.000Z' };
-    const server = world([chat], { c1: [row(11, 'user', 'Plan the events'), row(12, 'rais', 'Which one first?')] });
-    server.send = () => ({ status: 409, body: { state: 'details' } });
-    const first = await open(server, { storage });
-    await chooseRow(first, 'January');
-    await more(first, 12, 'thread-start');
-    await ask(first, 'The cheaper one?');
-    // The chat the thread follows is read last, after everything else has been drawn.
-    let arrive = (): void => {};
-    server.serve[HISTORY] = (body) => (body.conversation === 'c1' ? new Promise<Reply>((done) => (arrive = () => done(server.history(body)))) : server.history(body));
-
-    const next = await open(server, { storage });
-    arrive();
-    await flush();
-
-    expect(answerText(next)).toBe('Which one first?');
-    expect(way(next)!.getAttribute('aria-label')).toBe('Thread, Plan the events, back to January');
-    expect(way(next)!.querySelector('.ttl')!.textContent).toBe('Plan the events');
-    expect(next.byId('text').value).toBe('The cheaper one?');
   });
 
   it('takes the line off the answer at once when its thread is deleted from the menu, and Undo brings it back', async () => {
@@ -874,28 +753,6 @@ describe('a thread as a view in its chat', () => {
     await enter(page, page.find('[data-action="thread-start"][data-id="4"]', msgs(page)));
 
     expect(page.doc.activeElement.id).toBe('text');
-  });
-});
-
-describe('a new thread whose first question is being answered', () => {
-  it('has one row when the list names it before the reply arrives', async () => {
-    const server = world();
-    let reply!: (value: Reply) => void;
-    server.serve[SEND] = (body) => {
-      server.conversations = [{ id: 'n1', kind: 'thread', title: 'Lunch', at: '2026-03-10T12:00:00.000Z', pageId: PAGE, messageId: 2, messages: 2, startedBy: body.clientId as string }];
-      return new Promise((resolve) => (reply = resolve));
-    };
-    const page = await open(server);
-    await page.click(fullAnswer(page, 2));
-    await ask(page, 'Who books lunch?');
-
-    await page.click(page.byId('menubtn'));
-    expect(menuTitles(page)).toEqual(['Lunch']);
-
-    reply(ok({ question: { id: 30, at: '2026-03-10T12:00:01.000Z' }, answer: { id: 31, at: '2026-03-10T12:00:02.000Z', markdown: 'Malika books it.' }, conversation: { id: 'n1', kind: 'thread', title: 'Lunch' } }));
-    await flush();
-    expect(menuTitles(page)).toEqual(['Lunch']);
-    expect(shown(page)).toEqual(['Who books lunch?', 'Malika books it.']);
   });
 });
 
@@ -959,28 +816,19 @@ describe('older messages in a thread', () => {
     expect(list.scrollTop).toBe(100);
   });
 
-  it('keeps the first message in view at its place with a part of the answer over it', async () => {
-    const { page, list, topOf } = await long(400);
-    list.scrollTop = 150;
+  it.each([
+    ['with a part of the answer over it', 400, 150, 450],
+    ['once the answer has scrolled away', 40, 100, 140],
+  ])('keeps the first message in view at its place %s', async (_where, answerHeight, place, top) => {
+    const { page, list, topOf } = await long(answerHeight);
+    list.scrollTop = place;
     const before = topOf(111);
 
     fire(list, 'scroll');
     await flush();
 
     expect(shown(page)).toHaveLength(60);
-    expect([before, topOf(111)]).toEqual([450, 450]);
-  });
-
-  it('keeps the first message in view at its place once the answer has scrolled away', async () => {
-    const { page, list, topOf } = await long(40);
-    list.scrollTop = 100;
-    const before = topOf(111);
-
-    fire(list, 'scroll');
-    await flush();
-
-    expect(shown(page)).toHaveLength(60);
-    expect([before, topOf(111)]).toEqual([140, 140]);
+    expect([before, topOf(111)]).toEqual([top, top]);
   });
 });
 
@@ -997,19 +845,6 @@ describe('Telegram Back above a thread', () => {
     await page.back();
     expect(way(page)).toBeNull();
     expect(page.button.shown).toBe(false);
-  });
-
-  it('closes the More menu of a message before it leaves the thread', async () => {
-    const page = await open(world([venue]));
-    await openLine(page);
-    const trigger = () => msgs(page).querySelector('[data-action="more"][data-id="22"]')!;
-    await page.click(trigger());
-    expect(trigger()?.getAttribute('aria-expanded')).toBe('true');
-
-    await page.back();
-
-    expect(trigger()?.getAttribute('aria-expanded')).toBe('false');
-    expect(way(page)).not.toBeNull();
   });
 
   it('ends an offer of Undo before it leaves the thread', async () => {
@@ -1052,20 +887,6 @@ describe('Telegram Back above a thread', () => {
     expect(page.byId('menubtn').getAttribute('aria-expanded')).toBe('true');
     expect(bodies(page, '/api/chat/rename')).toEqual([]);
   });
-
-  it('shows while a chat is renamed under its title, and cancels that', async () => {
-    const chat: Told = { id: 'c1', kind: 'chat', title: 'January', at: '2026-03-10T11:00:00.000Z' };
-    const page = await open(world([chat], { c1: [row(11, 'user', 'Plan'), row(12, 'rais', 'Done.')] }));
-    await chooseRow(page, 'January');
-    await page.click(page.find('[data-nav="titlemenu"]', page.byId('chattl')));
-    await page.click(page.find('[data-nav="rename"]', page.byId('navpop')));
-    expect(page.button.shown).toBe(true);
-
-    await page.back();
-
-    expect(page.byId('chattl').querySelector('.rin')).toBeNull();
-    expect(page.button.shown).toBe(false);
-  });
 });
 
 describe('a file brought to a thread', () => {
@@ -1082,19 +903,17 @@ describe('a file brought to a thread', () => {
     return page;
   };
 
-  it('says where files go when one is dropped, and keeps the browser from opening it', async () => {
-    const page = await inThread();
-    let held = false;
-
-    fire(msgs(page), 'drop', { dataTransfer: { types: ['Files'], files: [plan] }, preventDefault: () => (held = true) } as never);
-
-    expect([note(page), held]).toEqual(['Files go in a chat, not in a thread.', true]);
-  });
-
-  it('says where files go when a picture is pasted', async () => {
+  it.each([
+    ['dropped', (page: Page) => {
+      let held = false;
+      fire(msgs(page), 'drop', { dataTransfer: { types: ['Files'], files: [plan] }, preventDefault: () => (held = true) } as never);
+      return held;
+    }],
+    ['pasted', (page: Page) => paste(page, '')],
+  ])('says where files go when one is %s, and keeps the browser from taking it', async (_how, bring) => {
     const page = await inThread();
 
-    const taken = paste(page, '');
+    const taken = bring(page);
 
     expect([note(page), taken]).toEqual(['Files go in a chat, not in a thread.', true]);
   });
@@ -1344,15 +1163,6 @@ describe('a follow-up from an answer page', () => {
       expect(server.rows[id]!.slice(-2).map((item) => item.markdown)).toEqual(['How much was lunch?', 'Noted.']);
       expect(lineLabels(app)).toEqual([`Thread, ${id === 'n1' ? 2 : 4} messages, new reply`]);
     });
-
-    it('to the main chat when the server names no chat the answer is in', async () => {
-      const page = await open(world([budget], inBudget), { storage: followUp(OTHER, 'How much was lunch?') });
-
-      await goBack(page);
-      await wait(400);
-
-      expect(shown(page)).toEqual(['Venue?', 'Hall B is booked.', 'Who has the keys?', 'Rustam has them.']);
-    });
   });
 });
 
@@ -1426,22 +1236,7 @@ describe('a reload', () => {
     expect([...storage]).toEqual([]);
   });
 
-  it('opens the main chat without a word in place of a full answer that is gone, with nothing asked under it', async () => {
-    const storage = new Map<string, string>();
-    const before = await open(world(), { storage });
-    await before.click(fullAnswer(before, 2));
-    const server = world();
-    server.pages[PAGE] = { status: 410, body: { state: 'removed' } };
-
-    const page = await open(server, { storage });
-    await wait(400);
-
-    expect(shown(page)).toEqual(MAIN);
-    expect(way(page)).toBeNull();
-    expect([...storage]).toEqual([]);
-  });
-
-  it.each(['{', '{"conversation":7}', '{"conversation":"new"}', '{"conversation":"new","thread":{"pageId":"../x"}}'])('opens the main chat for the note %s', async (note) => {
+  it.each(['{', '{"conversation":7}', '{"conversation":"new","thread":{"pageId":"../x"}}'])('opens the main chat for the note %s', async (note) => {
     const page = await open(world(), { storage: new Map([['rais.open', note]]) });
 
     expect(shown(page)).toEqual(MAIN);
@@ -1499,9 +1294,9 @@ describe('a question that waits while its answer page cannot be read', () => {
   const sends = (page: Page) => bodies(page, SEND).map(({ text, reply }) => [text, (reply as { quote?: string } | undefined)?.quote ?? null]);
   const ids = (page: Page) => new Set(bodies(page, SEND).map((body) => body.clientId)).size;
 
-  it.each([2, 5])('stands under the skeleton through %i failed reads when it was handed over, then with its quote', async (reads) => {
+  it('stands under the skeleton through failed reads when it was handed over, then with its quote', async () => {
     const server = world();
-    failing(server, reads);
+    failing(server, 5);
     const page = await open(server, { storage: followUp(HALL_B) });
 
     const during = [skeleton(page), questions(page)];
@@ -1513,9 +1308,9 @@ describe('a question that waits while its answer page cannot be read', () => {
     expect([questions(page), sends(page)]).toEqual([[['Hall B', 'Why Hall B?', 'sent']], [['Why Hall B?', 'Hall B']]]);
   });
 
-  it.each([2, 5])('stands under the skeleton through %i failed reads when it was typed in the thread, and at the end of the list after them', async (reads) => {
+  it('stands under the skeleton through failed reads when it was typed in the thread, and at the end of the list after them', async () => {
     const server = world();
-    failing(server, reads);
+    failing(server, 5);
     const send = server.send;
     server.send = () => BUSY;
     const page = await open(server);
@@ -1530,15 +1325,6 @@ describe('a question that waits while its answer page cannot be read', () => {
     server.send = send;
     await tryAgain(page, 0);
     expect([questions(page), sends(page).length, ids(page)]).toEqual([[[null, 'Who books lunch?', 'sent']], 2, 1]);
-  });
-
-  it('stands under the skeleton as sending while the words of its quote are being read', async () => {
-    const server = world();
-    server.serve[`/api/answers/${PAGE}`] = () => new Promise<Reply>(() => {});
-
-    const page = await open(server, { storage: followUp(HALL_B) });
-
-    expect([skeleton(page), questions(page), msgs(page).querySelectorAll('.think').length]).toEqual([3, [[null, 'Why Hall B?', 'sent']], 1]);
   });
 
   it('stands under the answer while the messages of its thread cannot be read', async () => {

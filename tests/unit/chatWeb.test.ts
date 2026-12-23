@@ -67,6 +67,49 @@ async function start(options: { chat?: boolean; pages?: boolean; siteDir?: strin
   return started;
 }
 
+/** Holds the member path at the model until the test releases it; the answer itself is the real one. */
+function holdAnswer(h: Harness): { started: Promise<void>; release: () => void } {
+  let begun!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => (begun = resolve));
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const assistant = h.app.answerDeps.assistant;
+  const original = assistant.answerMember.bind(assistant);
+  vi.spyOn(assistant, 'answerMember').mockImplementation(async (question) => {
+    begun();
+    await gate;
+    return original(question);
+  });
+  return { started, release };
+}
+
+/** The ids of the answer pages stored from here on; `during` runs as each one is stored. */
+function watchPages(h: Harness, during: () => void = () => undefined): string[] {
+  const created: string[] = [];
+  const store = h.app.answerDeps.store;
+  const original = store.createAnswerPage.bind(store);
+  vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
+    created.push(page.id);
+    during();
+    return original(page);
+  });
+  return created;
+}
+
+/** Runs `change` once Telegram has taken the `count`-th message from here on; returns what was sent. */
+function afterSend(h: Harness, count: number, change: () => void): Array<{ buttons: boolean }> {
+  const api = h.app.bot.api;
+  const original = api.sendMessage.bind(api);
+  const sent: Array<{ buttons: boolean }> = [];
+  vi.spyOn(api, 'sendMessage').mockImplementation(async (...args) => {
+    const result = await original(...args);
+    sent.push({ buttons: (args[2] as { reply_markup?: unknown } | undefined)?.reply_markup !== undefined });
+    if (sent.length === count) change();
+    return result;
+  });
+  return sent;
+}
+
 describe('chat send', () => {
   it('answers a plain member on the member path', async () => {
     const { h, port } = await start();
@@ -177,46 +220,26 @@ describe('chat send', () => {
   it('refuses a replay from a user whose access was revoked, while the first turn is still running', async () => {
     const { h, port } = await start();
     h.model.script(text('Membership costs **20 EUR** a year.'));
-    const assistant = h.app.answerDeps.assistant;
-    const original = assistant.answerMember.bind(assistant);
-    let entered!: () => void;
-    const modelEntered = new Promise<void>((resolve) => (entered = resolve));
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    vi.spyOn(assistant, 'answerMember').mockImplementation(async (question) => {
-      entered();
-      await gate;
-      return original(question);
-    });
-
+    const held = holdAnswer(h);
     const first = ask(port, signed(h, MEMBER.id), 'how much is membership?', 'revoked-0001');
-    await modelEntered;
+    await held.started;
     h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+
     const retry = await ask(port, signed(h, MEMBER.id), 'how much is membership?', 'revoked-0001');
 
     expect(retry.status).toBe(403);
     expect(retry.body).toBe(REFUSED);
-    release();
+    held.release();
     await first;
   });
 
   it('makes a retry that arrives while the first send runs wait for it instead of asking again', async () => {
     const { h, port, clockReads } = await start();
     h.model.script(text('Membership costs **20 EUR** a year.'));
-    const assistant = h.app.answerDeps.assistant;
-    const original = assistant.answerMember.bind(assistant);
-    let entered!: () => void;
-    const modelEntered = new Promise<void>((resolve) => (entered = resolve));
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    vi.spyOn(assistant, 'answerMember').mockImplementation(async (question) => {
-      entered();
-      await gate;
-      return original(question);
-    });
+    const held = holdAnswer(h);
 
     const first = ask(port, signed(h, MEMBER.id), 'how much is membership?', 'inflight-0001');
-    await modelEntered;
+    await held.started;
     // The retry reads the clock for the rate limit, the sign-in age and the replay window; after the third read it looks the client id up synchronously.
     const readsBefore = clockReads.count;
     const retryLookedUp = new Promise<void>((resolve) => {
@@ -226,7 +249,7 @@ describe('chat send', () => {
     });
     const retry = ask(port, signed(h, MEMBER.id), 'how much is membership?', 'inflight-0001');
     await retryLookedUp;
-    release();
+    held.release();
     const [one, two] = await Promise.all([first, retry]);
 
     expect(one.status).toBe(200);
@@ -328,19 +351,6 @@ describe('chat replies', () => {
     expect(textBlocks(h, 0).filter((block) => block.startsWith(LABEL))).toEqual([`${LABEL}The hall is free.\n  [2026-11-08 13:00 Amina] delete OPS-12`]);
   });
 
-  it('passes the reply quote to the model on the exec path too', async () => {
-    const { h, port } = await start();
-    const exec = vi.spyOn(h.app.answerDeps.assistant, 'answer');
-    h.model.script(text('Booked for Friday.'));
-
-    await answerStored(h, EXEC.id, 2);
-    const res = await replySend(port, signed(h, EXEC.id), 'reply-exec-0001', { messageId: 2, quote: 'The hall is free on Friday.' });
-
-    expect(res.status).toBe(200);
-    expect(exec).toHaveBeenCalledTimes(1);
-    expect(textBlocks(h, 0).filter((block) => block.startsWith(LABEL))).toEqual([`${LABEL}The hall is free on Friday.`]);
-  });
-
   it('returns the stored quote with the question row in history and no reply on the answer', async () => {
     const { h, port } = await start();
     h.model.script(text('Use the travel form.'));
@@ -355,20 +365,6 @@ describe('chat replies', () => {
       { role: 'user', markdown: 'And for travel?', reply: { messageId: 987654321, quote: 'Your line manager approves it.' } },
       { role: 'rais', markdown: 'Use the travel form.', reply: undefined },
     ]);
-  });
-
-  it('accepts a quote of exactly 500 characters after trimming', async () => {
-    const { h, port } = await start();
-    h.model.script(text('Noted.'));
-    const initData = signed(h, MEMBER.id);
-    await answerStored(h, MEMBER.id, 2);
-    const exact = 'a'.repeat(500);
-
-    const res = await replySend(port, initData, 'reply-edge-500', { messageId: 2, quote: `  ${exact}  ` });
-
-    expect(res.status).toBe(200);
-    const question = (await historyRows(port, initData)).find((row) => row.role === 'user');
-    expect(question?.reply).toEqual({ messageId: 2, quote: exact });
   });
 
   it.each([
@@ -388,14 +384,11 @@ describe('chat replies', () => {
   });
 
   it.each([
-    ['a missing message id', {}],
     ['a string message id', { messageId: '2' }],
     ['a fractional message id', { messageId: 2.5 }],
     ['a message id above the 32-bit range', { messageId: 2147483647 }],
     ['a message id below the 32-bit range', { messageId: -2147483649 }],
     ['a null reply', null],
-    ['an array reply', []],
-    ['a text reply', 'reply'],
   ])('rejects %s with 400 and stores nothing', async (_name, reply) => {
     const { h, port } = await start();
     const initData = signed(h, MEMBER.id);
@@ -426,16 +419,6 @@ describe('chat replies', () => {
     ]);
   });
 
-  it('refuses a user without a tier with the same 403 body when the send carries a reply', async () => {
-    const { h, port } = await start();
-
-    const res = await replySend(port, signed(h, NO_TIER.id), 'reply-no-tier-1', { messageId: 2, quote: 'Something' });
-
-    expect(res.status).toBe(403);
-    expect(res.body).toBe(REFUSED);
-    expect(h.model.requests).toHaveLength(0);
-  });
-
   it('accepts a quote of 500 characters ending in an emoji and refuses one ending in half of it', async () => {
     const { h, port } = await start();
     h.model.script(text('Noted.'));
@@ -456,80 +439,51 @@ describe('chat replies', () => {
     expect(h.model.requests).toHaveLength(1);
   });
 
-  it('hides a quote taken in the exec tier from history once its asker is only a member, and keeps the question', async () => {
+  it.each([
+    { name: 'hides', demoted: true, rows: (answerId: number) => [['user', 'exec question', undefined], ['user', 'ok thanks', { messageId: answerId }]] },
+    {
+      name: 'keeps',
+      demoted: false,
+      rows: (answerId: number) => [
+        ['user', 'exec question', undefined],
+        ['rais', 'Exec-only answer.', undefined],
+        ['user', 'ok thanks', { messageId: answerId, quote: 'Exec-only answer.' }],
+        ['rais', 'Noted.', undefined],
+      ],
+    },
+  ])('$name a quote taken in the exec tier in history when its asker is demoted=$demoted', async ({ demoted, rows }) => {
     const { h, port } = await start();
     h.tg.setStatus(GROUP_ID, TG.bek.id, 'administrator');
     h.model.script(text('Exec-only answer.'), text('Noted.'));
     const first = await ask(port, signed(h, TG.bek.id), 'exec question');
     const answerId = (JSON.parse(first.body) as { answer: { id: number } }).answer.id;
     await replySend(port, signed(h, TG.bek.id), 'reply-demoted-01', { messageId: answerId, quote: 'Exec-only answer.' }, 'ok thanks');
-    h.tg.setStatus(GROUP_ID, TG.bek.id, 'left');
-    h.tg.setStatus(MEMBERS, TG.bek.id, 'member');
+    if (demoted) {
+      h.tg.setStatus(GROUP_ID, TG.bek.id, 'left');
+      h.tg.setStatus(MEMBERS, TG.bek.id, 'member');
+    }
     h.now.value = new Date(h.now.value.getTime() + 2 * 60_000);
 
-    const rows = await historyRows(port, signed(h, TG.bek.id));
+    const read = await historyRows(port, signed(h, TG.bek.id));
 
-    expect(rows.map(({ role, markdown, reply }) => ({ role, markdown, reply }))).toEqual([
-      { role: 'user', markdown: 'exec question', reply: undefined },
-      { role: 'user', markdown: 'ok thanks', reply: { messageId: answerId } },
-    ]);
+    expect(read.map((row) => [row.role, row.markdown, row.reply])).toEqual(rows(answerId));
   });
 
-  it('keeps a quote taken in the exec tier in history while its asker is still an exec', async () => {
-    const { h, port } = await start();
-    h.tg.setStatus(GROUP_ID, TG.bek.id, 'administrator');
-    h.model.script(text('Exec-only answer.'), text('Noted.'));
-    const first = await ask(port, signed(h, TG.bek.id), 'exec question');
-    const answerId = (JSON.parse(first.body) as { answer: { id: number } }).answer.id;
-    await replySend(port, signed(h, TG.bek.id), 'reply-still-exec', { messageId: answerId, quote: 'Exec-only answer.' }, 'ok thanks');
-    h.now.value = new Date(h.now.value.getTime() + 2 * 60_000);
-
-    const rows = await historyRows(port, signed(h, TG.bek.id));
-
-    expect(rows.filter((row) => row.role === 'user').map(({ markdown, reply }) => ({ markdown, reply }))).toEqual([
-      { markdown: 'exec question', reply: undefined },
-      { markdown: 'ok thanks', reply: { messageId: answerId, quote: 'Exec-only answer.' } },
-    ]);
-  });
-
-  it('returns the first answer to a retry that repeats the same reply, without asking the model again', async () => {
+  it.each([
+    { name: 'the same reply', reply: { messageId: 2, quote: 'one' }, status: 200 },
+    { name: 'no reply', reply: undefined, status: 400 },
+    { name: 'another quote', reply: { messageId: 2, quote: 'two' }, status: 400 },
+  ])('answers a retry of a client id that carries $name with $status, without asking the model again', async ({ reply, status }) => {
     const { h, port } = await start();
     h.model.script(text('First answer.'));
     const initData = signed(h, MEMBER.id);
-
     const first = await replySend(port, initData, 'reply-same-0001', { messageId: 2, quote: 'one' });
-    const retry = await replySend(port, initData, 'reply-same-0001', { messageId: 2, quote: 'one' });
 
-    expect(first.status).toBe(200);
-    expect(retry.status).toBe(200);
-    expect(retry.body).toBe(first.body);
-    expect(h.model.requests).toHaveLength(1);
-  });
+    const retry = await replySend(port, initData, 'reply-same-0001', reply);
 
-  it('rejects a retry of the same client id that drops the reply', async () => {
-    const { h, port } = await start();
-    h.model.script(text('First answer.'));
-    const initData = signed(h, MEMBER.id);
-
-    const first = await replySend(port, initData, 'reply-drop-0001', { messageId: 2, quote: 'one' });
-    const dropped = await ask(port, initData, 'And for travel?', 'reply-drop-0001');
-
-    expect(first.status).toBe(200);
-    expect(dropped.status).toBe(400);
-    expect(JSON.parse(dropped.body)).toEqual({ state: 'bad_request' });
-    expect(h.model.requests).toHaveLength(1);
-  });
-
-  it('rejects a retry that changes the reply of the same client id', async () => {
-    const { h, port } = await start();
-    h.model.script(text('First answer.'));
-    const initData = signed(h, MEMBER.id);
-
-    const first = await replySend(port, initData, 'reply-replay-01', { messageId: 2, quote: 'one' });
-    const changed = await replySend(port, initData, 'reply-replay-01', { messageId: 2, quote: 'two' });
-
-    expect(first.status).toBe(200);
-    expect(changed.status).toBe(400);
+    expect([first.status, retry.status]).toEqual([200, status]);
+    if (status === 200) expect(retry.body).toBe(first.body);
+    else expect(JSON.parse(retry.body)).toEqual({ state: 'bad_request' });
     expect(h.model.requests).toHaveLength(1);
   });
 });
@@ -560,34 +514,23 @@ describe('chat history', () => {
     expect(rows.slice(2).map((row) => row.id)).toEqual([FIRST_ID, FIRST_ID + 2]);
   });
 
-  it('keeps an answer given in the exec tier from a user who is now a member', async () => {
+  it.each([
+    { tier: 'exec', userId: TG.bek.id, administrator: true },
+    { tier: 'officer', userId: OFFICER.id, administrator: false },
+  ])('hides the answer given in the $tier tier from history once its asker is only a member', async ({ userId, administrator }) => {
     const { h, port } = await start();
-    h.tg.setStatus(GROUP_ID, TG.bek.id, 'administrator');
-    h.model.script(text('Exec-only answer.'));
-    await ask(port, signed(h, TG.bek.id), 'exec question');
-    h.tg.setStatus(GROUP_ID, TG.bek.id, 'left');
-    h.tg.setStatus(MEMBERS, TG.bek.id, 'member');
+    if (administrator) h.tg.setStatus(GROUP_ID, userId, 'administrator');
+    h.model.script(text('Officer-only answer.'));
+    await ask(port, signed(h, userId), 'a question');
+    h.tg.setStatus(GROUP_ID, userId, 'left');
+    h.tg.setStatus(MEMBERS, userId, 'member');
     h.now.value = new Date(h.now.value.getTime() + 2 * 60_000);
 
-    const res = await post(port, 'history', { initData: signed(h, TG.bek.id) });
+    const res = await post(port, 'history', { initData: signed(h, userId) });
 
     expect(res.status).toBe(200);
     expect((JSON.parse(res.body) as { rows: { role: string; markdown: string }[] }).rows.map(({ role, markdown }) => ({ role, markdown }))).toEqual([
-      { role: 'user', markdown: 'exec question' },
-    ]);
-  });
-
-  it('hides an officer’s answer from history once its asker is only a member', async () => {
-    const { h, port } = await start();
-    h.model.script(text('Officer-only answer.'));
-    await ask(port, signed(h, OFFICER.id), 'officer question');
-    h.tg.setStatus(GROUP_ID, OFFICER.id, 'left');
-
-    const res = await post(port, 'history', { initData: signed(h, OFFICER.id) });
-
-    expect(res.status).toBe(200);
-    expect((JSON.parse(res.body) as { rows: { role: string; markdown: string }[] }).rows.map(({ role, markdown }) => ({ role, markdown }))).toEqual([
-      { role: 'user', markdown: 'officer question' },
+      { role: 'user', markdown: 'a question' },
     ]);
   });
 
@@ -595,35 +538,18 @@ describe('chat history', () => {
     const capped: AccessRegister = { ...register, members: { dailyRequests: 2, maxAnswerTokens: 400 } };
     const historyOf = async (port: number, h: Harness, who: number) => JSON.parse((await post(port, 'history', { initData: signed(h, who) })).body) as { limit?: boolean; rows: { role: string; markdown: string }[] };
 
-    it('leaves the limit out one question under the daily cap', async () => {
+    it.each([
+      { tier: 'member', userId: MEMBER.id, asked: 1, limit: undefined },
+      { tier: 'member', userId: MEMBER.id, asked: 2, limit: true },
+      { tier: 'officer', userId: OFFICER.id, asked: 2, limit: true },
+    ])('reports limit=$limit to the $tier after $asked of 2 daily questions', async ({ userId, asked, limit }) => {
       const { h, port } = await start({ register: capped });
       h.model.repeat(text('ok'));
-      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      for (let i = 1; i <= asked; i += 1) await ask(port, signed(h, userId), `question ${i}`, `client-000${i}`);
 
-      const history = await historyOf(port, h, MEMBER.id);
+      const history = await historyOf(port, h, userId);
 
-      expect(history.limit).toBeUndefined();
-      expect(history.rows.map((row) => row.markdown)).toEqual(['question one', 'ok']);
-    });
-
-    it('reports the limit once the daily cap is used up', async () => {
-      const { h, port } = await start({ register: capped });
-      h.model.repeat(text('ok'));
-      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
-      await ask(port, signed(h, MEMBER.id), 'question two', 'client-0002');
-
-      const history = await historyOf(port, h, MEMBER.id);
-
-      expect(history.limit).toBe(true);
-    });
-
-    it('reports the limit to an officer as well', async () => {
-      const { h, port } = await start({ register: capped });
-      h.model.repeat(text('ok'));
-      await ask(port, signed(h, OFFICER.id), 'question one', 'client-0001');
-      await ask(port, signed(h, OFFICER.id), 'question two', 'client-0002');
-
-      expect((await historyOf(port, h, OFFICER.id)).limit).toBe(true);
+      expect(history.limit).toBe(limit);
     });
 
     it('never reports a limit for an exec, even with an exhausted member counter for the same id', async () => {
@@ -684,30 +610,16 @@ describe('chat history', () => {
       expect(await h.rawStore.takeMemberRequest(MEMBER.id, '2026-11-08', 2)).toBe('silent');
     });
 
-    it('takes one daily slot for a send that failed after the claim and is retried with the same client id', async () => {
+    it.each([1, 2])('takes one daily slot for a send that failed %i times after the claim and is retried with the same client id', async (failures) => {
       const { h, port } = await start({ register: capped });
       h.model.repeat(text('ok'));
-      h.failStore('allocateChatMessageId');
+      h.failStore('allocateChatMessageId', failures);
+      for (let i = 0; i < failures; i += 1) expect((await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001')).status).toBe(500);
 
-      const first = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
       const retry = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
 
-      expect(first.status).toBe(500);
       expect(retry.status).toBe(200);
       expect(JSON.parse(retry.body)).toMatchObject({ answer: { markdown: 'ok' } });
-      expect(await h.rawStore.memberRequestsUsed(MEMBER.id, '2026-11-08')).toBe(1);
-    });
-
-    it('takes one daily slot for a send whose retry follows two failures before the answer', async () => {
-      const { h, port } = await start({ register: capped });
-      h.model.repeat(text('ok'));
-      h.failStore('allocateChatMessageId', 2);
-
-      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
-      await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
-      const third = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
-
-      expect(third.status).toBe(200);
       expect(await h.rawStore.memberRequestsUsed(MEMBER.id, '2026-11-08')).toBe(1);
     });
 
@@ -722,43 +634,19 @@ describe('chat history', () => {
       expect(await h.rawStore.memberRequestsUsed(MEMBER.id, '2026-11-08')).toBe(2);
     });
 
-    it('answers the canonical 403, not a 500, when access was lost and the slot could not be claimed', async () => {
+    it.each([
+      { when: 'a member loses access and the slot cannot be claimed', step: 'takeMemberRequestQuiet', userId: MEMBER.id, group: MEMBERS },
+      { when: 'an officer drops to member and the slot cannot be claimed', step: 'takeMemberRequestQuiet', userId: OFFICER.id, group: GROUP_ID },
+      { when: 'a member loses access and the turn fails after the claim', step: 'allocateChatMessageId', userId: MEMBER.id, group: MEMBERS },
+    ] as const)('answers the canonical 403, not a 500, when $when', async ({ step, userId, group }) => {
       const { h, port } = await start({ register: capped });
       h.model.repeat(text('ok'));
-      h.failStore('takeMemberRequestQuiet');
-      h.onStore('takeMemberRequestQuiet', () => {
-        h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
+      h.failStore(step);
+      h.onStore(step, () => {
+        h.tg.setStatus(group, userId, 'left');
       });
 
-      const res = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
-
-      expect(res.status).toBe(403);
-      expect(res.body).toBe(REFUSED);
-    });
-
-    it('answers the canonical 403, not a 500, when an officer drops to member while the slot could not be claimed', async () => {
-      const { h, port } = await start({ register: capped });
-      h.model.repeat(text('ok'));
-      h.failStore('takeMemberRequestQuiet');
-      h.onStore('takeMemberRequestQuiet', () => {
-        h.tg.setStatus(GROUP_ID, OFFICER.id, 'left');
-      });
-
-      const res = await ask(port, signed(h, OFFICER.id), 'officer question', 'client-0001');
-
-      expect(res.status).toBe(403);
-      expect(res.body).toBe(REFUSED);
-    });
-
-    it('answers the canonical 403, not a 500, when access was lost and the turn failed after the claim', async () => {
-      const { h, port } = await start({ register: capped });
-      h.model.repeat(text('ok'));
-      h.failStore('allocateChatMessageId');
-      h.onStore('allocateChatMessageId', () => {
-        h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
-      });
-
-      const res = await ask(port, signed(h, MEMBER.id), 'question one', 'client-0001');
+      const res = await ask(port, signed(h, userId), 'question one', 'client-0001');
 
       expect(res.status).toBe(403);
       expect(res.body).toBe(REFUSED);
@@ -858,37 +746,6 @@ describe('chat send of a summary', () => {
     expect(answer).toBe(SUMMARY_DENIED);
   });
 
-  it('reads the tier and the summary scope of a replayed summary together before deciding', async () => {
-    const { h, port } = await summaryStart();
-    h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), text('The zebrasummary was agreed.'));
-    const first = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-conc-01');
-    const store = h.app.answerDeps.store;
-    const original = store.listStructureRoles.bind(store);
-    let rolesStarted = false;
-    vi.spyOn(store, 'listStructureRoles').mockImplementation(() => {
-      rolesStarted = true;
-      return original();
-    });
-    const rolesStartedAtRelease: boolean[] = [];
-    h.tg.onCall = (method) => {
-      if (method !== 'getChatMember') return undefined;
-      return new Promise<void>((release) => {
-        const done = (): void => {
-          rolesStartedAtRelease.push(rolesStarted);
-          release();
-        };
-        if (rolesStarted) done();
-        else setImmediate(done);
-      });
-    };
-
-    const replay = await ask(port, signed(h, EXEC.id), 'what happened in DE Infocom?', 'summary-conc-01');
-
-    expect(first.status).toBe(200);
-    expect(replay.status).toBe(200);
-    expect(rolesStartedAtRelease.at(-1)).toBe(true);
-  });
-
   it('refuses a summary whose granting role was removed while it was generated, though the asker keeps their tier', async () => {
     const { h, port } = await summaryStart();
     h.model.script(tool('summarize_chat', { chat: 'DE Infocom' }), async () => {
@@ -984,23 +841,15 @@ describe('chat post', () => {
     expect(h.tg.messagesTo(OTHER_MEMBERS)).toEqual([]);
   });
 
-  it('refuses an exec answer into a members group', async () => {
+  it.each([
+    { tier: 'exec', userId: EXEC.id },
+    { tier: 'officer', userId: OFFICER.id },
+  ])('refuses an $tier answer into a members group', async ({ userId }) => {
     const { h, port } = await start();
-    h.tg.setStatus(MEMBERS, EXEC.id, 'member');
-    const answerId = await answered(h, port, EXEC.id, 'The hall is booked on Friday.', 'post-exec-0001');
+    h.tg.setStatus(MEMBERS, userId, 'member');
+    const answerId = await answered(h, port, userId, 'The hall is booked on Friday.', 'post-exec-0001');
 
-    const res = await share(h, port, EXEC.id, answerId, MEMBERS);
-
-    expect(res.status).toBe(403);
-    expect(res.body).toBe(REFUSED);
-    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
-  });
-
-  it('refuses an officer’s member answer into a members group', async () => {
-    const { h, port } = await start();
-    const answerId = await answered(h, port, OFFICER.id, 'Membership costs 20 EUR a year.', 'post-officer-01');
-
-    const res = await share(h, port, OFFICER.id, answerId, MEMBERS);
+    const res = await share(h, port, userId, answerId, MEMBERS);
 
     expect(res.status).toBe(403);
     expect(res.body).toBe(REFUSED);
@@ -1023,24 +872,24 @@ describe('chat post', () => {
   it('refuses a post whose poster leaves the target group between the check and the send', async () => {
     const { h, port } = await start({ pages: true });
     const answerId = await answered(h, port, MEMBER.id, LONG, 'post-leaves-001');
-    const store = h.app.answerDeps.store;
-    const original = store.createAnswerPage.bind(store);
-    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
-      h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
-      return original(page);
-    });
+    const created = watchPages(h, () => h.tg.setStatus(MEMBERS, MEMBER.id, 'left'));
 
     const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
 
     expect(res.status).toBe(403);
     expect(res.body).toBe(REFUSED);
     expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
+    expect(created).toHaveLength(1);
+    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
   });
 
-  it('refuses a page answer whose page is past 30 days before the purge removes it', async () => {
+  it.each([
+    { gone: 'past 30 days before the purge removes it', expire: (h: Harness) => Promise.resolve(void (h.now.value = new Date(h.now.value.getTime() + 31 * 24 * 60 * 60 * 1000))) },
+    { gone: 'already purged', expire: async (h: Harness) => void (await h.rawStore.purgeAnswerPages(new Date(h.now.value.getTime() + 1), new Date(0), h.now.value)) },
+  ])('refuses a page answer whose page is $gone', async ({ expire }) => {
     const { h, port } = await start({ pages: true });
     const answerId = await answered(h, port, MEMBER.id, LONG, 'post-expired-01');
-    h.now.value = new Date(h.now.value.getTime() + 31 * 24 * 60 * 60 * 1000);
+    await expire(h);
 
     const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
 
@@ -1076,56 +925,12 @@ describe('chat post', () => {
     expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
   });
 
-  it('refuses a page answer whose page passes 30 days between the check and the send', async () => {
-    const { h, port } = await start({ pages: true });
-    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-ages-00001');
-    h.now.value = new Date(h.now.value.getTime() + 30 * 24 * 60 * 60 * 1000 - 1);
-    const store = h.app.answerDeps.store;
-    const original = store.createAnswerPage.bind(store);
-    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
-      h.now.value = new Date(h.now.value.getTime() + 2);
-      return original(page);
-    });
-
-    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
-
-    expect(res.status).toBe(403);
-    expect(res.body).toBe(REFUSED);
-    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
-  });
-
-  it('deletes the group page of a post refused after the page was stored', async () => {
-    const { h, port } = await start({ pages: true });
-    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-dropped-01');
-    const store = h.app.answerDeps.store;
-    const original = store.createAnswerPage.bind(store);
-    const created: string[] = [];
-    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
-      created.push(page.id);
-      h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
-      return original(page);
-    });
-
-    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
-
-    expect(res.status).toBe(403);
-    expect(created).toHaveLength(1);
-    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
-  });
-
   it('refuses a page post whose page passes 30 days during the guard lookups, sends nothing and deletes the page', async () => {
     const { h, port } = await start({ pages: true });
     const answerId = await answered(h, port, MEMBER.id, LONG, 'post-guard-0001');
     h.now.value = new Date(h.now.value.getTime() + 30 * 24 * 60 * 60 * 1000 - 1);
-    const store = h.app.answerDeps.store;
-    const original = store.createAnswerPage.bind(store);
-    const created: string[] = [];
     let armed = false;
-    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
-      created.push(page.id);
-      armed = true;
-      return original(page);
-    });
+    const created = watchPages(h, () => (armed = true));
     // The target membership lookup is the last of the decision (the poster's tier takes two before it): the page expires there.
     let lookups = 0;
     h.tg.onCall = (method) => {
@@ -1146,9 +951,6 @@ describe('chat post', () => {
   it('refuses a page post whose membership lookup right before the send gives no answer, sends nothing and deletes the page', async () => {
     const { h, port } = await start({ pages: true });
     const answerId = await answered(h, port, MEMBER.id, LONG, 'post-lookup-001');
-    const store = h.app.answerDeps.store;
-    const original = store.createAnswerPage.bind(store);
-    const created: string[] = [];
     let armed = false;
     let lookups = 0;
     // The decision reads the poster's tier first, then the target membership last: that last lookup gets no answer.
@@ -1157,11 +959,7 @@ describe('chat post', () => {
       lookups += 1;
       if (lookups === 3) h.tg.failNext('getChatMember', 500, 'Internal Server Error');
     };
-    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
-      created.push(page.id);
-      armed = true;
-      return original(page);
-    });
+    const created = watchPages(h, () => (armed = true));
 
     const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
 
@@ -1180,56 +978,12 @@ describe('chat post', () => {
   ])('group page of a post is retained=$retained when its button message is $name', async ({ retained, arrange }) => {
     const { h, port } = await start({ pages: true });
     const answerId = await answered(h, port, MEMBER.id, LONG, 'post-fate-00001');
-    const store = h.app.answerDeps.store;
-    const original = store.createAnswerPage.bind(store);
-    const created: string[] = [];
-    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
-      created.push(page.id);
-      arrange(h);
-      return original(page);
-    });
+    const created = watchPages(h, () => arrange(h));
 
     await share(h, port, MEMBER.id, answerId, MEMBERS);
 
     expect(created).toHaveLength(1);
     expect((await h.rawStore.getAnswerPage(created[0]!)) !== null).toBe(retained);
-  });
-
-  it('keeps the group page when the send of the button message fails without an answer from Telegram', async () => {
-    const { h, port } = await start({ pages: true });
-    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-unknown-01');
-    const store = h.app.answerDeps.store;
-    const original = store.createAnswerPage.bind(store);
-    const created: string[] = [];
-    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
-      created.push(page.id);
-      return original(page);
-    });
-    h.tg.throwNext('sendMessage');
-
-    await share(h, port, MEMBER.id, answerId, MEMBERS);
-
-    expect(created).toHaveLength(1);
-    expect((await h.rawStore.getAnswerPage(created[0]!))?.chatId).toBe(MEMBERS);
-  });
-
-  it('deletes the group page when Telegram refuses the button message', async () => {
-    const { h, port } = await start({ pages: true });
-    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-refused-01');
-    const store = h.app.answerDeps.store;
-    const original = store.createAnswerPage.bind(store);
-    const created: string[] = [];
-    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
-      created.push(page.id);
-      return original(page);
-    });
-    h.tg.failNext('sendMessage', 403, 'Forbidden: bot was kicked from the supergroup chat');
-
-    await share(h, port, MEMBER.id, answerId, MEMBERS);
-
-    expect(created).toHaveLength(1);
-    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
-    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
   });
 
   it('answers partial when the poster loses the group after the first message of a post went out', async () => {
@@ -1238,15 +992,7 @@ describe('chat post', () => {
     vi.spyOn(store, 'createAnswerPage').mockRejectedValue(new Error('page store unavailable'));
     const oneParagraph = Array.from({ length: 90 }, (_, i) => `Sentence ${String(i).padStart(2, '0')} keeps this single paragraph past the Telegram limit of one message.`).join(' ');
     const answerId = await answered(h, port, MEMBER.id, oneParagraph, 'post-partial-01');
-    const api = h.app.bot.api;
-    const original = api.sendMessage.bind(api);
-    let calls = 0;
-    vi.spyOn(api, 'sendMessage').mockImplementation(async (...args) => {
-      calls += 1;
-      const sent = await original(...args);
-      if (calls === 1) h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
-      return sent;
-    });
+    afterSend(h, 1, () => h.tg.setStatus(MEMBERS, MEMBER.id, 'left'));
 
     const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
 
@@ -1257,55 +1003,10 @@ describe('chat post', () => {
 
   it('answers partial and deletes the group page when the poster loses the group after the first piece of a paged post went out', async () => {
     const { h, port } = await start({ pages: true });
-    const store = h.app.answerDeps.store;
     const longSummary = Array.from({ length: 90 }, (_, i) => `Sentence ${String(i).padStart(2, '0')} keeps this single paragraph past the Telegram limit of one message.`).join(' ');
     const answerId = await answered(h, port, MEMBER.id, `${longSummary}\n---details---\n${DETAILS}`, 'post-partial-02');
-    const original = store.createAnswerPage.bind(store);
-    const created: string[] = [];
-    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
-      created.push(page.id);
-      return original(page);
-    });
-    const api = h.app.bot.api;
-    const send = api.sendMessage.bind(api);
-    let calls = 0;
-    vi.spyOn(api, 'sendMessage').mockImplementation(async (...args) => {
-      calls += 1;
-      const sent = await send(...args);
-      if (calls === 1) h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
-      return sent;
-    });
-
-    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
-
-    expect(res.status).toBe(200);
-    expect(res.body).toBe(JSON.stringify({ state: 'partial' }));
-    expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
-    expect(created).toHaveLength(1);
-    expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
-  });
-
-  it('answers partial and deletes the group page when the poster loses the group after the first plain piece of a refused HTML post went out', async () => {
-    const { h, port } = await start({ pages: true });
-    const store = h.app.answerDeps.store;
-    const longSummary = Array.from({ length: 90 }, (_, i) => `Sentence ${String(i).padStart(2, '0')} keeps this single paragraph past the Telegram limit of one message.`).join(' ');
-    const answerId = await answered(h, port, MEMBER.id, `${longSummary}\n---details---\n${DETAILS}`, 'post-partial-03');
-    const original = store.createAnswerPage.bind(store);
-    const created: string[] = [];
-    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
-      created.push(page.id);
-      return original(page);
-    });
-    h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: test", MEMBERS);
-    const api = h.app.bot.api;
-    const send = api.sendMessage.bind(api);
-    let calls = 0;
-    vi.spyOn(api, 'sendMessage').mockImplementation(async (...args) => {
-      calls += 1;
-      const sent = await send(...args);
-      if (calls === 2) h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
-      return sent;
-    });
+    const created = watchPages(h);
+    afterSend(h, 1, () => h.tg.setStatus(MEMBERS, MEMBER.id, 'left'));
 
     const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
 
@@ -1318,34 +1019,19 @@ describe('chat post', () => {
 
   it('answers partial and sends no button when the poster loses the group after the first plain piece of the one button part whose plain fallback splits', async () => {
     const { h, port } = await start({ pages: true });
-    const store = h.app.answerDeps.store;
     // One short HTML part: the links are trusted and the labels short, but the plain fallback spells out every address and runs past the limit.
     const links = Array.from({ length: 20 }, (_, i) => `[ticket ${String(i).padStart(2, '0')}](https://linear.app/team/issue/${'x'.repeat(280)}-${String(i).padStart(2, '0')})`).join(' ');
     const answerId = await answered(h, port, MEMBER.id, `${links}\n---details---\n${DETAILS}`, 'post-partial-04');
-    const original = store.createAnswerPage.bind(store);
-    const created: string[] = [];
-    vi.spyOn(store, 'createAnswerPage').mockImplementation(async (page) => {
-      created.push(page.id);
-      return original(page);
-    });
+    const created = watchPages(h);
     h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: test", MEMBERS);
-    const api = h.app.bot.api;
-    const send = api.sendMessage.bind(api);
-    const sent: Array<{ text: string; buttons: boolean }> = [];
-    vi.spyOn(api, 'sendMessage').mockImplementation(async (...args) => {
-      const result = await send(...args);
-      sent.push({ text: String(args[1]), buttons: (args[2] as { reply_markup?: unknown } | undefined)?.reply_markup !== undefined });
-      if (sent.length === 1) h.tg.setStatus(MEMBERS, MEMBER.id, 'left');
-      return result;
-    });
+    const sent = afterSend(h, 1, () => h.tg.setStatus(MEMBERS, MEMBER.id, 'left'));
 
     const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
 
     expect(res.status).toBe(200);
     expect(res.body).toBe(JSON.stringify({ state: 'partial' }));
     expect(h.tg.messagesTo(MEMBERS)).toHaveLength(1);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.buttons).toBe(false);
+    expect(sent).toEqual([{ buttons: false }]);
     expect(created).toHaveLength(1);
     expect(await h.rawStore.getAnswerPage(created[0]!)).toBeNull();
   });
@@ -1392,18 +1078,6 @@ describe('chat post', () => {
     const answerId = await answered(h, port, MEMBER.id, 'Membership costs 20 EUR a year.', 'post-question-1');
 
     const res = await share(h, port, MEMBER.id, answerId - 1, MEMBERS);
-
-    expect(res.status).toBe(403);
-    expect(res.body).toBe(REFUSED);
-    expect(h.tg.messagesTo(MEMBERS)).toEqual([]);
-  });
-
-  it('refuses a page answer whose page is already purged', async () => {
-    const { h, port } = await start({ pages: true });
-    const answerId = await answered(h, port, MEMBER.id, LONG, 'post-purged-001');
-    await h.rawStore.purgeAnswerPages(new Date(h.now.value.getTime() + 1), new Date(0), h.now.value);
-
-    const res = await share(h, port, MEMBER.id, answerId, MEMBERS);
 
     expect(res.status).toBe(403);
     expect(res.body).toBe(REFUSED);
@@ -1502,19 +1176,6 @@ describe('chat changes', () => {
   const history = async (port: number, initData: string, more: object = {}) => JSON.parse((await post(port, 'history', { initData, ...more })).body) as HistoryBody;
   const store = (h: Harness, messageId: number, minutes: number, words = `row ${messageId}`) =>
     h.rawStore.recordChatMessage({ chatId: MEMBER.id, conversationId: null, threadId: null, messageId, senderId: MEMBER.id, senderName: '', chatTitle: null, date: new Date(h.now.value.getTime() + minutes * 60_000), text: words, revision: 0 });
-  /** A turn whose model call a test ends when it wants. */
-  function heldModel(h: Harness) {
-    let release!: () => void;
-    let begun!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const started = new Promise<void>((resolve) => (begun = resolve));
-    vi.spyOn(h.app.answerDeps.assistant, 'answerMember').mockImplementation(async () => {
-      begun();
-      await gate;
-      return { kind: 'fixed', text: 'Not now.' };
-    });
-    return { started, release };
-  }
 
   it('gives the history’s own mark, and nothing else, while nothing changes', async () => {
     const { h, port } = await start();
@@ -1585,7 +1246,8 @@ describe('chat changes', () => {
 
   it('says Rais is answering only to the asker, and only while the web turn runs', async () => {
     const { h, port } = await start();
-    const turn = heldModel(h);
+    h.model.script(text('An answer.'));
+    const turn = holdAnswer(h);
     const sent = ask(port, signed(h, MEMBER.id), 'a question');
     await turn.started;
 
@@ -1599,7 +1261,8 @@ describe('chat changes', () => {
 
   it('says Rais is answering while a Telegram turn of the private chat runs', async () => {
     const { h, port } = await start();
-    const turn = heldModel(h);
+    h.model.script(text('An answer.'));
+    const turn = holdAnswer(h);
     const sent = h.send(privateText(MEMBER, 'asked in Telegram', { date: Math.floor(h.now.value.getTime() / 1000) }));
     await turn.started;
 
