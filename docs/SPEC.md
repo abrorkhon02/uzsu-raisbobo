@@ -1123,6 +1123,21 @@ third of its height or on a flick, else it goes back; its list keeps its own scr
 the left edge pulls the menu in, but not in a thread, over a sheet, while a recording runs, with text selected or while
 the page is zoomed in. Only the first finger counts. Reduced motion shows the end at once, with a fade of 120 ms.
 
+**The menu beside the chat.** From 872 px of width and 600 px of height the menu stands open beside the chat as a
+column of 312 px, part of the page: no scrim, nothing inert, no swipe, no Escape or Telegram Back, and choosing a
+conversation leaves it open. The menu button hides and shows it and the device remembers a hidden one (`localStorage`
+key `rais.menu`, value `closed`). New chat stands at the menu's right corner, or beside the menu button while the menu
+is hidden. The chat keeps its own column in the room that is left, and sheets, popovers, notices and dropped files stay
+there. A thread the list does not hold yet marks its chat's row. Below the limit the menu is the drawer: a window that
+narrows closes it, an open drawer in a window that widens stays as the menu, and a tablet's keyboard takes nothing away
+while a text field has the focus (`menu.js`, which alone holds the limit and sets `data-side` on the page).
+
+When the menu is shown or hidden, or the window gets another width, the reader keeps their place: the
+end stays the end, otherwise the first message below the header stays where it was. A finger on the
+list or a jump under way is left alone. Beside the chat, Tab goes through Hide menu, New chat, the
+menu, the chat and the composer. An open sheet dims the whole window, and a press on the menu closes
+it. The Quote and Reply pop-up stays inside the chat's part of the window.
+
 **The press.** Every control that reacts to a tap, in the Mini App and on the answer page, shows that it is pressed,
 in its own shape. A round or icon control shrinks to 90 percent, with a round fill behind a bare icon or a slightly
 darker fill. A pill, a button with words or a card that is one button, a message bubble included, shrinks to 97 percent

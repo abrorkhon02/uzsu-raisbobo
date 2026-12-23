@@ -56,6 +56,8 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .ib.lg::after{inset:0}
 .hdr .ib .nd{position:absolute;right:8px;top:9px;box-shadow:0 0 0 2px var(--ground)}
 .nd{display:inline-block;flex:none;width:8px;height:8px;border-radius:50%;background:var(--accent)}
+/* The chat's own box. Only on a wide window, where menu.js puts data-side on the page, is it a box on the screen. */
+.pane{display:contents}
 /* The lock screen of a reader without access keeps the plain header. */
 .ui.blocked .hdr .ib{display:none}
 
@@ -810,6 +812,23 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 
 /* Undo after a delete: one place above the composer, stays until dismissed */
 .toastw{position:absolute;left:0;right:0;z-index:6;display:flex;justify-content:center;padding:0 var(--s3);pointer-events:none}
+/* A wide window: the menu stands beside the chat, and all that lines up with the chat stays in the chat's part. */
+.ui[data-side]>.pane{position:absolute;inset:0;display:flex;flex-direction:column;overflow:hidden;container:vp/inline-size}
+.ui[data-side]>.tghost{container:vp/inline-size}
+.ui[data-side="open"]>:is(.pane,.tghost,.toastw,.src-layer){left:312px}
+/* A sheet dims the menu and its two buttons with its own scrim, so both fade as one and a press there closes the sheet: the
+   chat's box stands over them while it holds a sheet, and the scrim alone reaches past its left edge. */
+.ui[data-side]>.pane:has(>#layer>*){z-index:6;overflow:visible}
+.ui[data-side="open"]>.pane>#layer>.scrim{left:-312px}
+.ui[data-side]>.drawer{width:312px;padding-top:calc(60px + var(--s3));border-right:1px solid var(--line);box-shadow:none}
+.ui[data-side]>.ib{position:absolute;top:6px;left:8px;z-index:6}
+.ui[data-side]>#newchat{left:56px}
+.ui[data-side="open"]>#newchat{left:260px}
+.ui[data-side]>.ib[hidden]{display:none}
+.ui[data-side]>.ib .nd{position:absolute;right:8px;top:9px;box-shadow:0 0 0 2px var(--ground)}
+/* The menu's own row names Rais, so the header does not say it a second time. */
+.ui[data-side="open"] .hdr>.who{visibility:hidden;opacity:0}
+.ui[data-side] .hdr :is(.who.chattl,.way){max-width:calc(100cqw - 208px)}
 .toast{position:relative;display:flex;align-items:center;justify-content:center;gap:4px;max-width:100%;min-height:48px;padding:2px 2px 2px 16px;border-radius:24px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 6px 16px -8px rgba(0,0,0,.45);color:var(--text);font:500 15px/20px var(--sans);pointer-events:auto}
 .toast svg{flex:none;color:var(--accent)}
 .toast span{margin-right:8px;white-space:nowrap}
