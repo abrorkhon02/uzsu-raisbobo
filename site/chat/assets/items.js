@@ -1,25 +1,32 @@
 // One action of a card as the page draws it: what will happen, its words, its facts with the old and the new value, and
 // the field for a change. The first part is pure; `itemNodes` builds the nodes, every word of them set as text.
+import { numbered } from './steps.js?v=bcee429bde7a';
 
 /** The asker's own words that go out as they stand: never cut. */
 const SENT = new Set(['add_comment', 'chat_reminder', 'send_idea']);
 /** What takes something away names its act on the button, which is red. */
 const TAKES = { meeting_cancel: 'Cancel meeting', forget_message: 'Delete', unpin_message: 'Remove', close_poll: 'Close poll' };
 
-/** The actions of a card as the server tells them; a card without any is one action under its headline. */
+const readPart = (part) => (typeof part?.title !== 'string' ? null : {
+  what: typeof part.what === 'string' ? part.what : '',
+  title: part.title,
+  ...(typeof part.text === 'string' && part.text !== '' ? { text: part.text } : {}),
+  facts: (Array.isArray(part.facts) ? part.facts : [])
+    .filter((fact) => typeof fact?.label === 'string' && typeof fact.value === 'string')
+    .map(({ label, value, before }) => ({ label, value, ...(typeof before === 'string' ? { before } : {}) })),
+  ...(part.leftOut === true ? { leftOut: true } : {}),
+});
+
+/**
+ * The actions of a card as the server tells them. A card without any is one action under its headline, and so is one with
+ * an action that cannot be read: it runs as a whole, with the actions that can be read named in its text.
+ */
 export function readParts(card) {
-  const parts = (Array.isArray(card.items) ? card.items : [])
-    .filter((part) => typeof part?.title === 'string')
-    .map((part) => ({
-      what: typeof part.what === 'string' ? part.what : '',
-      title: part.title,
-      ...(typeof part.text === 'string' && part.text !== '' ? { text: part.text } : {}),
-      facts: (Array.isArray(part.facts) ? part.facts : [])
-        .filter((fact) => typeof fact?.label === 'string' && typeof fact.value === 'string')
-        .map(({ label, value, before }) => ({ label, value, ...(typeof before === 'string' ? { before } : {}) })),
-      ...(part.leftOut === true ? { leftOut: true } : {}),
-    }));
-  return parts.length > 0 ? parts : [{ what: '', title: card.title, facts: [] }];
+  const items = Array.isArray(card.items) ? card.items : [];
+  const parts = numbered(items, readPart);
+  if (parts !== null && parts.length > 0) return parts;
+  const named = items.map(readPart).filter((part) => part !== null).map((part) => part.title);
+  return [{ step: 1, what: '', title: card.title, ...(named.length > 0 ? { text: named.join('\n') } : {}), facts: [] }];
 }
 
 export const shortOf = (part) => part.what.replace(/ in (Linear|Google Calendar)$/, '');

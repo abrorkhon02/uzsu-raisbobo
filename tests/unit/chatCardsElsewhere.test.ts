@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardsNamed, checked, fakeClock, oneByOne, settled, world, type CardPage } from '../helpers/cardWorld';
+import { cardsNamed, checked, fakeClock, oneByOne, open, settled, world, type CardPage } from '../helpers/cardWorld';
 
 fakeClock();
 
@@ -89,5 +89,48 @@ describe('a card decided in Telegram meanwhile', () => {
     await checked();
 
     expect([page.slides().length, page.title(), page.counter()]).toEqual([1, 'Create OPS-2', undefined]);
+  });
+});
+
+describe('a card the server tells only by its state', () => {
+  const bare = (state: string) => ({ id: 'OPS-1', messageId: 3, kind: 'create_issue', state });
+
+  it('is still at work while it runs, and its end is told when it comes', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    const page = await open(server);
+
+    server.cards.main = [bare('running')];
+    server.changed();
+    await checked();
+    const running = [page.title(), page.button('Do it').getAttribute('aria-busy'), [...page.said]];
+    server.end('OPS-1', 'done');
+    await checked();
+    await settled();
+
+    expect(running).toEqual(['Create OPS-1', 'true', []]);
+    expect(page.text()).toBe('1 task created in Linear');
+  });
+
+  it('can still be pressed while it waits', async () => {
+    const server = world(cardsNamed('OPS-1'));
+    const page = await open(server);
+    server.cards.main = [bare('waiting')];
+    server.changed();
+    await checked();
+
+    await page.tap('Do it');
+
+    expect(page.calls()).toEqual([{ own: 'OPS-1' }]);
+  });
+
+  it('is not shown as a new card', async () => {
+    const server = world(cardsNamed('OPS-2'));
+    const page = await open(server);
+
+    server.cards.main = [...server.cards.main!, { ...bare('running'), id: 'OPS-9', messageId: 4 }];
+    server.changed();
+    await checked();
+
+    expect([page.decks().length, page.slides().length, page.title()]).toEqual([1, 1, 'Create OPS-2']);
   });
 });

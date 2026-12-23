@@ -2,8 +2,9 @@
 // pressed itself, and the card that shows them: one action as one card, more as one list, and both one by one. The first
 // part is pure; `cardsView` builds and patches the nodes, every word of them set as text.
 import { kit, rehome } from './draw.js?v=cca0ce295f0b';
-import { iconOf, itemNodes, measure, metaOf, readParts, shortOf, yesOf } from './items.js?v=d29e6c311926';
+import { iconOf, itemNodes, measure, metaOf, readParts, shortOf, yesOf } from './items.js?v=6bda3550fe56';
 import { linkAttributes, webAddress } from './links.js?v=52288b8c5115';
+import { allOut, cardOf, changeText, entriesOf, goes, going, isOut, keepOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=bcee429bde7a';
 
 /** Taps are ignored while a card is on its way, so a double tap never answers the next one. */
 const MOVING_MS = 360;
@@ -52,21 +53,28 @@ function readResults(card) {
   return results.length > 0 ? { results } : {};
 }
 
-/** The cards a check or a read brought; null when it says nothing about them, so that the shown ones stay. */
+/**
+ * The cards a check or a read brought; null when it says nothing about them, so that the shown ones stay. An open card
+ * whose words the server may not tell here comes without a title and is `bare`: it says its state and nothing else.
+ */
 export function readCards(body) {
   if (body === null || typeof body !== 'object' || body.cardsUnknown === true || body.unborn === true || typeof body.mark !== 'string') return null;
   return (Array.isArray(body.cards) ? body.cards : [])
-    .filter((card) => typeof card?.id === 'string' && Number.isSafeInteger(card.messageId) && (ENDS.has(card.state) || typeof card.title === 'string'))
-    .map((card) => (ENDS.has(card.state) ? { id: card.id, messageId: card.messageId, state: card.state, ended: true, replaced: card.replaced === true, ...readResults(card) } : {
-      id: card.id,
-      messageId: card.messageId,
-      kind: typeof card.kind === 'string' ? card.kind : '',
-      title: card.title,
-      lines: (Array.isArray(card.lines) ? card.lines : []).filter((line) => typeof line === 'string'),
-      parts: readParts(card),
-      state: card.state === 'running' ? 'running' : 'waiting',
-      doAll: card.doAll === true,
-    }));
+    .filter((card) => typeof card?.id === 'string' && Number.isSafeInteger(card.messageId))
+    .map((card) => {
+      const base = { id: card.id, messageId: card.messageId };
+      if (ENDS.has(card.state)) return { ...base, state: card.state, ended: true, replaced: card.replaced === true, ...readResults(card) };
+      const state = card.state === 'running' ? 'running' : 'waiting';
+      return typeof card.title !== 'string' ? { ...base, state, bare: true } : {
+        ...base,
+        kind: typeof card.kind === 'string' ? card.kind : '',
+        title: card.title,
+        lines: (Array.isArray(card.lines) ? card.lines : []).filter((line) => typeof line === 'string'),
+        parts: readParts(card),
+        state,
+        doAll: card.doAll === true,
+      };
+    });
 }
 
 /** The reader's question a card was asked under, null where the page does not hold its row. */
@@ -90,14 +98,14 @@ export const pressable = (item) => item.changing !== true && item.pending === un
 /**
  * The decks after a read of the cards. A deck holds the cards of one turn and keeps the answered ones for this visit.
  * The list says how a card ended for some time after; one it no longer has, and that this page is not pressing, ended
- * before that. An ended card that no deck holds stands in the chat as its message.
+ * before that. An ended card that no deck holds stands in the chat as its message, and a bare one is not shown.
  * `listed` null changes nothing. Returns `decks` itself when nothing changed.
  */
 export function nextDecks(decks, listed, rows) {
   if (listed === null) return decks;
   const byId = new Map(listed.map((card) => [card.id, card]));
   const known = new Set(decks.flatMap((deck) => deck.items.map((item) => item.id)));
-  const fresh = listed.filter((card) => !known.has(card.id) && card.ended !== true);
+  const fresh = listed.filter((card) => !known.has(card.id) && card.ended !== true && card.bare !== true);
   let next = decks.map((deck) => ({
     ...deck,
     items: deck.items.flatMap((item) => {
@@ -106,13 +114,13 @@ export function nextDecks(decks, listed, rows) {
         if (!unsettled(item)) return [item];
         // A press that brought no answer and left the card waiting did not get through. A skip stays what it was.
         const held = item.notSkipped === true && card.state === 'waiting' ? item.state : item.state === 'left' && card.state === 'waiting' ? 'left' : (item.state === 'failed' || item.lost === true) && card.state === 'waiting' ? 'failed' : card.state;
-        return [{ ...without(item, 'again', 'lost', ...(card.state === 'running' ? ['notSkipped'] : [])), ...card, state: held, ...(held === 'failed' ? { again: true } : {}) }];
+        return [{ ...without(item, 'again', 'lost', ...(card.state === 'running' ? ['notSkipped'] : [])), ...without(card, 'bare'), state: held, ...(held === 'failed' ? { again: true } : {}) }];
       }
       if (card === undefined && !unsettled(item)) return [item];
-      // A change in the person's own words replaces the card: the new one takes this place.
+      // A change in the person's own words replaces the card: the new one takes this place and keeps what was left out.
       if (item.revising === true) {
         const at = fresh.findIndex((entry) => entry.kind === item.kind);
-        if (at >= 0) return fresh.splice(at, 1);
+        if (at >= 0) return [keepOut(item, fresh.splice(at, 1)[0])];
       }
       if (card !== undefined) return card.replaced ? [] : [{ ...without(item, 'again', 'ask', 'lost', 'notSkipped'), state: card.state, ...(card.results === undefined ? {} : { results: card.results }) }];
       // A press under way answers for itself.
@@ -237,7 +245,7 @@ const placeOf = (entries) => {
 const outcomesOf = (item) => {
   const state = item.state === 'done' ? 'done' : item.state === 'skipped' || item.state === 'left' ? 'skipped' : item.state === 'unconfirmed' ? 'unconfirmed' : UNTOUCHED.has(item.state) ? item.state : 'failed';
   if (item.results !== undefined && state !== 'skipped') return item.results.map((result) => ({ ...result, kind: item.kind }));
-  return item.parts.filter((part, at) => part.leftOut !== true && item.out?.includes(at + 1) !== true).map((part) => ({ what: part.what, title: part.title, state, kind: item.kind }));
+  return item.parts.filter((part) => part.leftOut !== true && item.out?.includes(part.step) !== true).map((part) => ({ what: part.what, title: part.title, state, kind: item.kind }));
 };
 
 /** The one line of a turn's ended cards: its mark, its words, and the results it opens, where the server told them. */
@@ -281,8 +289,10 @@ const markOf = (state) => {
 /**
  * The nodes of one conversation's decks. A deck keeps one element for the visit, so that the card shown, a typed change
  * and what was opened stay through every redraw of the list. The presses go out through `act`: press(ids, how),
- * leave(id), seen(id), change(id, text), typing(id, has), giveBack(text) and askAgain(id). What the cards change by themselves goes through `moved`, by
- * which the list makes room, or `inPlace`, by which it also stays under the finger.
+ * leave(id, step), choose(id, step, choice), seen(id), change(id, text), typing(id, has), giveBack(text) and
+ * askAgain(id). `leave` takes or gives back one step of a list card, or without `step` the whole card; `choose` marks a
+ * step 'go' or 'out'. What the cards change by themselves goes through `moved`, by which the list makes room, or
+ * `inPlace`, by which it also stays under the finger.
  */
 export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
   const records = new Map();
@@ -302,7 +312,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     let record = records.get(key);
     if (record !== undefined) return record;
     const card = make('div', { class: 'kard ask', tabindex: '-1' });
-    record = { key, node: make('div', { class: 'turn deckrow' }, card), card, deck: null, view: null, shown: null, at: 0, listOpen: false, why: new Set(), full: new Set(), opened: null, rows: new Map(), drafts: new Map(), sig: '', frame: null, slides: [], moving: 0, settling: null, states: new Map(), unskipped: new Set(), run: null };
+    record = { key, node: make('div', { class: 'turn deckrow' }, card), card, deck: null, view: null, shown: null, at: 0, entry: null, order: [], listOpen: false, why: new Set(), full: new Set(), opened: null, rows: new Map(), drafts: new Map(), sig: '', frame: null, slides: [], moving: 0, settling: null, states: new Map(), unskipped: new Set(), run: null };
     card.addEventListener('click', (event) => click(record, event));
     card.addEventListener('submit', (event) => submit(record, event));
     card.addEventListener('input', (event) => typed(record, event));
@@ -312,19 +322,6 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     return record;
   };
 
-  /**
-   * The actions of a deck, one per step of a list card. A key names one: the card's id, and after '#' the step's
-   * number where the card has more than one.
-   */
-  const entriesOf = (items) =>
-    items.flatMap((card) => card.parts.map((part, at) => ({ card, part, step: at + 1, key: card.parts.length > 1 ? `${card.id}#${at + 1}` : card.id })));
-  const stepped = (card) => card.parts.length > 1;
-  const cardOf = (key) => key.split('#')[0];
-  const isOut = ({ card, part, step }) => stepped(card) && (part.leftOut === true || card.out?.includes(step) === true);
-  const goes = ({ card, step }) => stepped(card) && card.go?.includes(step) === true;
-  const leftOut = (entry) => entry.card.state === 'left' || isOut(entry);
-  /** Still to be decided: the card waits, and no step of it was marked or left out. */
-  const toDecide = (entry) => entry.card.state === 'waiting' && entry.card.pending === undefined && !isOut(entry) && !goes(entry);
   const nameOf = (card) => (stepped(card) ? card.title : card.parts[0].title);
   const hasWords = (value) => value !== undefined && value.trim() !== '';
   const typedOn = (record, id) => [...record.drafts].some(([key, value]) => cardOf(key) === id && hasWords(value));
@@ -344,6 +341,27 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     let at = entries.findIndex(toDecide);
     if (at < 0) at = entries.findIndex(({ card }) => OPEN.has(card.state) || card.again === true);
     return at >= 0 ? at : Math.max(0, entries.findIndex(({ card }) => holds(card)));
+  };
+  const inTurn = (shown) => shown === 'cards' || shown === 'own';
+  /**
+   * Finds the shown card again by its key, as the cards before it may be gone. When it is gone itself, the next one still
+   * to be decided from its place on is shown, and taps are ignored for a moment: one meant for the old card never answers
+   * the new one.
+   */
+  const find = (record) => {
+    const entries = slideItems(record);
+    const keys = entries.map(({ key }) => key);
+    if (record.entry === null) record.at = firstAt(entries);
+    else if (keys.includes(record.entry)) record.at = keys.indexOf(record.entry);
+    else {
+      const before = record.order.slice(0, record.order.indexOf(record.entry));
+      const from = Math.max(-1, ...before.map((key) => keys.indexOf(key))) + 1;
+      const next = entries.findIndex((entry, at) => at >= from && toDecide(entry));
+      record.at = next >= 0 ? next : firstAt(entries);
+      record.moving = Math.max(record.moving, Date.now() + MOVING_MS);
+    }
+    record.entry = keys[record.at] ?? null;
+    record.order = keys;
   };
   const viewOf = (record) => {
     const { deck } = record;
@@ -366,7 +384,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
       const yes = off(button(`yes${danger === undefined ? '' : ' danger'}`, `yes-${key}`, { ...chosen('yes'), ...(item.pending !== 'skip' && busy ? { 'aria-busy': 'true' } : {}) }, ...tick('yes'), doc.createTextNode(danger ?? 'Do it')), busy);
       const no = off(button('no', `no-${key}`, { ...chosen('no'), ...(item.pending === 'skip' ? { 'aria-busy': 'true' } : {}) }, ...tick('no'), doc.createTextNode('Skip')), busy);
       const told = item.notSkipped === true ? [words('p', { class: 'unskipped' }, `${NOT_SKIPPED}. ${SENTENCES.again[1]}.`)] : [];
-      return [...told, field(key, busy), make('div', { class: 'btns' }, yes, no)];
+      return [...told, field(key, busy), make('div', { class: 'btns' }, yes, no), ...(stepped(item) ? [button('yes sendmarks', `marks-${key}`, {})] : [])];
     }
     if (isOut(entry)) return [outcome('skipped', 'dropped', 'Left out', '')];
     if (item.state === 'done' || item.state === 'skipped') return [outcome(item.state, markOf(item.state), item.state === 'done' ? 'Done' : 'Skipped', '')];
@@ -402,7 +420,6 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
       record.swap = make('div', { class: 'swap' }, button('tolist', 'tolist', {}, doc.createTextNode('Show list')));
       record.card.replaceChildren(...(many ? [make('div', { class: 'pager' }, record.prev, record.pos, record.next)] : []), record.vps, ...(entriesOf(record.deck.items).length > 1 ? [record.swap] : []));
     }
-    record.at = Math.max(0, Math.min(record.at, entries.length - 1));
     entries.forEach((entry, at) => {
       const slide = record.slides[at];
       const { state } = entry.card;
@@ -446,7 +463,13 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const yes = root.querySelector('.yes');
     // Words in one step's field hold back the list as a whole, not the mark of another step: that one has its own field.
     const held = stepped(item) && typedOn(record, item.id);
-    if (yes !== null) yes.disabled = typed || !pressable(held ? { ...item, changing: false } : item);
+    const free = held ? { ...item, changing: false } : item;
+    // A list card left out whole is taken back by Do it on one of its steps.
+    if (yes !== null) yes.disabled = typed || !(pressable(free) || (stepped(item) && item.state === 'left' && item.pending === undefined && free.changing !== true));
+    const marks = root.querySelector('.sendmarks');
+    if (marks === null) return;
+    marks.hidden = !unsent(item) || held || !pressable(item);
+    marks.textContent = `Do ${going(item)}`;
   };
 
   const go = (record, to, focus) => {
@@ -454,6 +477,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     if (to < 0 || to >= entries.length) return place(record);
     const changed = to !== record.at;
     record.at = to;
+    record.entry = entries[to].key;
     if (!changed) return place(record);
     record.moving = Date.now() + MOVING_MS;
     moved(() => carousel(record, false));
@@ -543,7 +567,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const skipping = deck.items.some((item) => item.pending === 'skip');
     const press = (cls, key, name, text, disabled) => off(button(cls, key, record.run?.by === name || (name === 'do' && skipping) ? { 'aria-busy': 'true' } : {}, doc.createTextNode(text)), disabled || running || skipping);
     const gone = listed(deck).filter((item) => item.state === 'left');
-    const skipAll = !running && open === 0 && gone.length > 0 && undecided(listed(deck)).every((item) => entriesOf([item]).every(isOut));
+    const skipAll = !running && open === 0 && gone.length > 0 && undecided(listed(deck)).every(allOut);
     const all = entriesOf(listed(deck)).length;
     const doIt = () => {
       if (skipAll) return press('no do', 'do', 'do', gone.length === deck.items.length ? 'Skip all' : `Skip ${entriesOf(gone).length}`, false);
@@ -631,17 +655,18 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const held = record.card.contains(doc.activeElement) ? (doc.activeElement.dataset?.key ?? '') : null;
     record.node.setAttribute('class', `turn deckrow${shown === 'closed' ? ' quietline' : ''}`);
     if (record.shown !== shown) {
+      if (!inTurn(record.shown)) record.entry = null;
       record.shown = shown;
       record.sig = '';
       record.frame = null;
       if (shown === 'closed') record.listOpen = false;
-      else if (shown === 'cards' || shown === 'own') record.at = firstAt(slideItems(record));
     }
+    if (inTurn(shown)) find(record);
     const sig = signature(record);
     if (sig === record.sig) return;
     record.sig = sig;
     const fill = () => {
-      if (shown === 'cards' || shown === 'own') carousel(record, false);
+      if (inTurn(shown)) carousel(record, false);
       else if (shown === 'list') list(record);
       else closed(record);
     };
@@ -653,7 +678,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     }
     if (held === null || record.card.contains(doc.activeElement)) return;
     const control = held === '' ? null : record.card.querySelector(`[data-key="${held}"]:not(:disabled)`);
-    (control ?? (shown === 'closed' ? record.card.querySelector('.phead') : null) ?? (shown === 'cards' || shown === 'own' ? record.slides[record.at]?.node : null) ?? record.card).focus({ preventScroll: true });
+    (control ?? (shown === 'closed' ? record.card.querySelector('.phead') : null) ?? (inTurn(shown) ? record.slides[record.at]?.node : null) ?? record.card).focus({ preventScroll: true });
   };
 
   const sayEnd = (record, line) => {
@@ -671,17 +696,19 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     record.told = null;
   };
 
-  /** Once the card has shown its result, the next one comes; a card that did not go through stays in view. */
+  /**
+   * Once the card has shown its result, the next one comes; a card that did not go through stays in view, and so does one
+   * still to be decided, which the person went to meanwhile.
+   */
   const advance = (record, focus) => {
     record.settling = null;
-    if (record.shown === 'cards' || record.shown === 'own') {
+    if (inTurn(record.shown)) {
       const entries = slideItems(record);
-      const item = entries[record.at]?.card;
-      if (item !== undefined && !TOLD.has(item.state)) {
-        const after = entries.findIndex((entry, at) => at > record.at && toDecide(entry));
-        const next = after >= 0 ? after : entries.findIndex(toDecide);
+      const entry = entries[record.at];
+      if (entry !== undefined && !TOLD.has(entry.card.state) && !toDecide(entry)) {
+        const next = nextAt(entries, record.at, ({ key }) => hasWords(record.drafts.get(key)));
         if (next >= 0) go(record, next, focus);
-        else if (record.shown === 'own') {
+        else if (record.shown === 'own' && !unsent(entry.card)) {
           if (listed(record.deck).some((row) => row.state !== 'changed' && holds(row))) show(record, 'list');
           // The last own yes is given: a changed row counts as read, so the closing line comes by itself and counts it.
           else if (!apart(record.deck).some(holds)) for (const row of listed(record.deck).filter(holds)) act.seen(row.id);
@@ -734,7 +761,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     if (record.shown === 'list') {
       record.card.focus({ preventScroll: true });
       say(`${runnable(record).length} actions to do, in one list`);
-    } else if (record.shown === 'cards' || record.shown === 'own') {
+    } else if (inTurn(record.shown)) {
       const entries = slideItems(record);
       record.slides[record.at].node.focus({ preventScroll: true });
       say(`${record.at + 1} of ${entries.length}, ${entries[record.at].part.title}`);
@@ -779,7 +806,9 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
 
   /**
    * Do it or Skip on one step of a list card only marks it. The card is sent once its last step is marked: the skipped
-   * ones are left out, and with every one skipped it is a skip.
+   * ones are left out, and with every one skipped it is a skip. Nothing is sent past a change: while words stand in a
+   * step's field or a change is on its way the marks wait, and are sent by their own button once it is over. That button
+   * also sends a card that was left out whole and is taken back, as its other steps may be wanted back as well.
    */
   const mark = (record, entry, choice) => {
     const focus = record.card.contains(doc.activeElement);
@@ -787,15 +816,17 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     if (choice === 'out') takeTyped(record, [entry.key])();
     act.choose(entry.card.id, entry.step, choice);
     const card = record.deck.items.find((item) => item.id === entry.card.id);
-    const steps = entriesOf([card]);
-    // The last mark waits while words stand in a step's field: nothing is sent past a change that was not sent.
-    if (!steps.every((step) => isOut(step) || goes(step)) || (typedOn(record, card.id) && !steps.every(isOut))) {
+    if (allOut(card)) return skip(record, [card.id]);
+    const taken = entry.card.state === 'left';
+    if (!unsent(card) || taken || typedOn(record, card.id) || !pressable(card)) {
       say(`${entry.part.title}, ${choice === 'go' ? 'will be done' : 'skipped'}`);
+      // The step taken back stays in view, as its card is sent from there.
+      if (taken) return undefined;
       return settle(record, SETTLE_MS, focus);
     }
-    if (steps.every(isOut)) return skip(record, [card.id]);
-    return act.press([card.id], card.doAll ? 'cards' : 'own');
+    return sendMarks(card);
   };
+  const sendMarks = (card) => act.press([card.id], card.doAll ? 'cards' : 'own');
 
   const click = (record, event) => {
     if (record.swiped) {
@@ -807,7 +838,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     if (target === null || target.disabled || target.getAttribute('type') === 'submit') return;
     if (Date.now() < record.moving) return;
     const has = (name) => target.classList.contains(name);
-    const entry = record.shown === 'cards' || record.shown === 'own' ? slideItems(record)[record.at] : undefined;
+    const entry = inTurn(record.shown) ? slideItems(record)[record.at] : undefined;
     const item = entry?.card;
     const { id, part: key } = target.dataset;
     const row = key === undefined ? undefined : entriesOf(record.deck.items).find((one) => one.key === key);
@@ -815,11 +846,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
       record.listOpen = inPlace(() => unfold(target, target.nextElementSibling));
       record.sig = signature(record);
     } else if (has('ask-again')) act.askAgain(id ?? item.id);
-    else if (has('why')) {
-      if (inPlace(() => unfold(target, target.nextElementSibling))) record.why.add(id);
-      else record.why.delete(id);
-      record.sig = signature(record);
-    } else if (has('one')) {
+    else if (has('one')) {
       // With nothing left that runs at once, the cards that ask first are the ones to go through.
       show(record, undecided(listed(record.deck)).length === 0 && undecided(apart(record.deck)).length > 0 ? 'own' : 'cards');
     }
@@ -844,6 +871,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
       if (had && target.disabled) (has('next') ? record.prev : record.next).focus();
     } else if (has('bring')) act.leave(item.id);
     else if (has('again1')) act.press([item.id], item.doAll && stepped(item) ? 'cards' : 'own');
+    else if (has('sendmarks')) sendMarks(item);
     else if (has('yes')) {
       if (stepped(item)) mark(record, entry, 'go');
       else act.press([item.id], 'own');
@@ -890,11 +918,12 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     const input = event.target.querySelector('input');
     const entry = entriesOf(record.deck.items).find((one) => one.key === input.dataset.part);
     const value = input.value.trim();
-    if (value === '' || !act.change(entry.card.id, entry.card.kind === 'linear_batch' ? `${entry.part.title}: ${value}` : value)) return;
+    if (value === '' || !act.change(entry.card.id, changeText(entry, value))) return;
     record.drafts.delete(entry.key);
     input.value = '';
     act.typing(entry.card.id, typedOn(record, entry.card.id));
     sync(record, input.closest('.open') ?? input.closest('.slide'), record.deck.items.find((one) => one.id === entry.card.id));
+    draw(record);
   };
   const keyed = (record, event) => {
     const input = fieldOf(event);
@@ -906,12 +935,12 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
     } else arrow(record, event);
   };
   const arrow = (record, event) => {
-    if ((record.shown !== 'cards' && record.shown !== 'own') || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') || event.target.tagName === 'INPUT' || slideItems(record).length < 2) return;
+    if (!inTurn(record.shown) || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') || event.target.tagName === 'INPUT' || slideItems(record).length < 2) return;
     event.preventDefault();
     go(record, record.at + (event.key === 'ArrowRight' ? 1 : -1), true);
   };
   const drag = (record, event) => {
-    if (record.shown !== 'cards' && record.shown !== 'own') return;
+    if (!inTurn(record.shown)) return;
     if (event.type === 'pointerdown') {
       record.swiped = false;
       if (event.button !== 0 || event.target.closest('.vps') === null || event.target.closest('input') !== null || slideItems(record).length < 2) return;
@@ -946,6 +975,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, act }) {
       const keys = new Set(decks.map((deck) => deck.key));
       for (const [key, record] of records) {
         if (keys.has(key)) continue;
+        globalThis.clearTimeout(record.settling?.timer);
         freeTyped(record, []);
         record.node.remove();
         records.delete(key);

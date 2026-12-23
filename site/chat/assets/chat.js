@@ -21,7 +21,8 @@ import { announcer, backSteps, pageHold } from './layers.js?v=042c171b2880';
 import { DELETE_FAILED, navigation } from './menu.js?v=9544c0d209c5';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=05c13ad01a39';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=e9b96cde351c';
-import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards, underChange } from './cards.js?v=32eaf02ff2eb';
+import { answeredCards, cardsBusy, cardsView, changeCards, deckSpots, nextDecks, pressable, readCards, seenCards, underChange } from './cards.js?v=0bd4df0db3f0';
+import { chooseStep, leaveCard } from './steps.js?v=bcee429bde7a';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=d27ccd69eb75';
 import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=d443ebb606a5';
 
@@ -550,25 +551,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       else if (ids.length > 0) void confirm(ids, how === 'do' ? 'cards' : 'skip');
     }
   };
-  /**
-   * What the person chose for one step of a list card: it goes, it is left out, or with 'back' it is open again. A card
-   * with every step left out is left out as a whole.
-   */
-  const chooseStep = (id, step, choice) => changeCard(id, (item) => {
-    if (item.pending !== undefined || (item.state !== 'waiting' && item.state !== 'left')) return item;
-    const { lost: _, notSkipped: __, ...rest } = item;
-    const steps = (list, wanted) => [...(list ?? []).filter((one) => one !== step), ...(wanted ? [step] : [])].sort((a, b) => a - b);
-    const out = steps(item.out, choice === 'out');
-    return { ...rest, out, go: steps(item.go, choice === 'go'), state: out.length === item.parts.length ? 'left' : 'waiting' };
-  });
-  const leaveCard = (id, step) => {
-    if (step !== undefined) return chooseStep(id, step, cardById(id)?.out?.includes(step) ? 'back' : 'out');
-    return changeCard(id, (item) => {
-      if (item.pending !== undefined || (item.state !== 'waiting' && item.state !== 'left')) return item;
-      const { lost: _, notSkipped: __, out: ___, go: ____, ...rest } = item;
-      return { ...rest, state: item.state === 'left' ? 'waiting' : 'left' };
-    });
-  };
+  const pickStep = (id, step, choice) => changeCard(id, (item) => chooseStep(item, step, choice));
+  const leave = (id, step) => changeCard(id, (item) => leaveCard(item, step));
   const seeCard = (id) => changeCard(id, (item) => ({ ...item, seen: true }));
   /** The bar of a message about a card. `said` are its words, which mean nothing in another chat. */
   const cardBar = (item, said) => ({ ...replying(''), messageId: item.messageId, card: item.id, said });
@@ -1429,8 +1413,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     loadOlder,
     send,
     press,
-    leaveCard,
-    chooseStep,
+    leaveCard: leave,
+    chooseStep: pickStep,
     seeCard,
     changeRequest,
     typeOnCard,

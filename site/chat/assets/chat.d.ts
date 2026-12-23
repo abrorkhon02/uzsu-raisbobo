@@ -132,6 +132,8 @@ export interface ChatPlan {
 }
 
 export interface ChatCardPart {
+  /** Its place on the card, from 1: the number the server knows it by. */
+  step: number;
   what: string;
   title: string;
   text?: string;
@@ -150,6 +152,11 @@ export interface ChatCard {
   parts: ChatCardPart[];
   state: 'waiting' | 'running';
   doAll: boolean;
+}
+
+/** An open card told without its words: it changes the state of a card the page holds and is never shown by itself. */
+export interface ChatBareCard extends Pick<ChatCard, 'id' | 'messageId' | 'state'> {
+  bare: true;
 }
 
 /** A card that ended a short time ago, as the page reads it. */

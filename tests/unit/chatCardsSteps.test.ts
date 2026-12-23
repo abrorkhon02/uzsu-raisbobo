@@ -150,13 +150,11 @@ describe('the steps of a list card', () => {
 
     await step(page, 'Do it');
     const held = [page.calls(), page.said.at(-1)];
-    await back();
-    await back();
     const own = off(page.button('Do it'));
     await page.type(page.shown().querySelector('input')!, '');
     await step(page, 'Do it');
 
-    expect([held, own, page.calls()]).toEqual([[[], 'Send the call, will be done'], true, [{ cards: ['b'] }]]);
+    expect([held, own, page.calls()]).toEqual([[[], '1 of 3, Pay the deposit'], true, [{ cards: ['b'] }]]);
   });
 
   it('send the words typed on a step under its title', async () => {
@@ -218,5 +216,18 @@ describe('one action as a card', () => {
     const page = await open(world([single({ kind, items: [item('Events team', { text: 'The fair is on Friday.' })] })]));
 
     expect(textClass(page)).toEqual(['desc', null]);
+  });
+});
+
+describe('a list card with a step the page cannot read', () => {
+  it('is one request that runs as a whole, with no step to leave out', async () => {
+    const page = await open(world([batch({ items: [item('Pay the deposit'), { what: 'New task in Linear', facts: [] } as never, item('Send the call')] })]));
+    const buttons = page.kard().querySelectorAll('button').filter((node) => !node.hidden).map((node) => node.textContent);
+    const shown = [page.title(), page.shown().querySelector('.desc')!.textContent, buttons];
+
+    await page.tap('Do it');
+
+    expect(shown).toEqual(['3 tasks in Linear', 'Pay the deposit\nSend the call', ['Do it', 'Skip']]);
+    expect(page.calls()).toEqual([{ own: 'b' }]);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardsNamed, fakeClock, key, pass, settled, swipe, world, type CardPage, oneByOne } from '../helpers/cardWorld';
+import { cardsNamed, checked, fakeClock, key, pass, settled, swipe, world, type CardPage, oneByOne } from '../helpers/cardWorld';
 
 fakeClock();
 
@@ -8,6 +8,11 @@ const three = () => world(cardsNamed('OPS-1', 'OPS-2', 'OPS-3'));
 const focus = (page: CardPage): string => {
   const node = page.doc.activeElement;
   return node.classList.contains('slide') ? node.querySelector('h3')!.textContent : node.textContent || (node.getAttribute('aria-label') ?? node.tagName);
+};
+/** Lets time pass in small parts until the card on screen is another one. */
+const nextCheck = async (page: CardPage): Promise<void> => {
+  const before = page.title();
+  for (let waited = 0; waited < 6000 && page.title() === before; waited += 50) await pass(50);
 };
 const arrowButton = (page: CardPage, name: 'Previous request' | 'Next request') => page.button(name, page.kard());
 
@@ -102,5 +107,51 @@ describe('one to three cards of a turn', () => {
     await settled();
 
     expect([page.title(), focus(page)]).toEqual(['Create OPS-2', 'Create OPS-2']);
+  });
+});
+
+describe('the shown card while the others change', () => {
+  it('stays when one before it goes, and takes its own press', async () => {
+    const server = three();
+    const page = await oneByOne(server);
+    await page.click(arrowButton(page, 'Next request'));
+    await settled();
+
+    server.end('OPS-1', 'changed', { replaced: true });
+    await checked();
+    const shown = [page.title(), page.counter()];
+    await page.tap('Do it');
+
+    expect(shown).toEqual(['Create OPS-2', '1 of 2']);
+    expect(page.calls()).toEqual([{ own: 'OPS-2' }]);
+  });
+
+  it('gives way to the next one when it goes itself, which takes no tap for a moment', async () => {
+    const server = three();
+    const page = await oneByOne(server);
+    await page.click(arrowButton(page, 'Next request'));
+    await settled();
+
+    server.end('OPS-2', 'changed', { replaced: true });
+    await nextCheck(page);
+    const shown = [page.title(), page.counter()];
+    await page.tap('Do it');
+    const early = page.calls();
+    await settled();
+    await page.tap('Do it');
+
+    expect(shown).toEqual(['Create OPS-3', '2 of 2']);
+    expect([early, page.calls()]).toEqual([[], [{ own: 'OPS-3' }]]);
+  });
+
+  it('is not skipped when the person swiped to it right after an answer', async () => {
+    const page = await oneByOne(three());
+    await page.tap('Do it');
+    await swipe(page, 300, 100);
+    const swiped = page.title();
+
+    await settled();
+
+    expect([swiped, page.title()]).toEqual(['Create OPS-2', 'Create OPS-2']);
   });
 });

@@ -1,10 +1,10 @@
-import type { ChatCard, ChatCardItem, ChatDeck, ChatEndedCard, ChatRow } from './chat.js';
+import type { ChatBareCard, ChatCard, ChatCardItem, ChatDeck, ChatEndedCard, ChatRow } from './chat.js';
 
 export function sentenceOf(item: ChatCardItem): [string, string];
 /** Null when the body says nothing about the cards, so that the shown ones stay. */
-export function readCards(body: unknown): (ChatCard | ChatEndedCard)[] | null;
+export function readCards(body: unknown): (ChatCard | ChatBareCard | ChatEndedCard)[] | null;
 /** Returns `decks` itself when nothing changed. */
-export function nextDecks(decks: ChatDeck[], listed: (ChatCard | ChatEndedCard)[] | null, rows: ChatRow[]): ChatDeck[];
+export function nextDecks(decks: ChatDeck[], listed: (ChatCard | ChatBareCard | ChatEndedCard)[] | null, rows: ChatRow[]): ChatDeck[];
 export function changeCards(decks: ChatDeck[], ids: string[], change: (item: ChatCardItem) => ChatCardItem): ChatDeck[];
 export function answeredCards(decks: ChatDeck[], ids: string[], results: unknown, lost?: boolean): ChatDeck[];
 export function seenCards(decks: ChatDeck[]): ChatDeck[];

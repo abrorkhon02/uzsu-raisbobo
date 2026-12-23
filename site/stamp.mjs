@@ -67,6 +67,7 @@ const SHELL = 'chat/index.html';
 const DETAILS_SHELL = 'chat/details.html';
 const WORK_JS = 'chat/assets/work.js';
 const DRAW_JS = 'chat/assets/draw.js';
+const STEPS_JS = 'chat/assets/steps.js';
 const ITEMS_JS = 'chat/assets/items.js';
 const CARDS_JS = 'chat/assets/cards.js';
 const PAGE_SHELL = 'answer-page/page.html';
@@ -90,6 +91,7 @@ const leaves = {
   'draw.js': draw,
   'work.js': hash(workJs),
   'press.js': hash(read(PRESS_JS)),
+  'steps.js': hash(read(STEPS_JS)),
 };
 const quoteJs = stamped(read(QUOTE_JS), leaves);
 const sheetJs = stamped(read(SHEET_JS), leaves);
@@ -102,7 +104,8 @@ const attachJs = stamped(read(ATTACH_JS), { 'files.js': hash(filesJs) });
 const voiceJs = stamped(read(VOICE_JS), leaves);
 const waitingJs = stamped(read(WAITING_JS), { ...leaves, 'voice.js': hash(voiceJs) });
 const foldJs = stamped(read(FOLD_JS), leaves);
-const cardsJs = stamped(read(CARDS_JS), { ...leaves, 'items.js': hash(read(ITEMS_JS)) });
+const itemsJs = stamped(read(ITEMS_JS), leaves);
+const cardsJs = stamped(read(CARDS_JS), { ...leaves, 'items.js': hash(itemsJs) });
 const conversationsJs = stamped(read(CONVERSATIONS_JS), { ...leaves, 'files.js': hash(filesJs), 'voice.js': hash(voiceJs) });
 const menuJs = stamped(read(MENU_JS), { ...leaves, 'conversations.js': hash(conversationsJs) });
 const threadJs = stamped(read(THREAD_JS), { ...answering, 'conversations.js': hash(conversationsJs) });
@@ -121,7 +124,7 @@ const detailsShell = stamped(read(DETAILS_SHELL), {
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[MARKDOWN, markdownJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[MARKDOWN, markdownJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {
