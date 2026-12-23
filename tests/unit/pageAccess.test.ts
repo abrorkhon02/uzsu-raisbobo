@@ -2,8 +2,8 @@ import type { Api } from 'grammy';
 import { describe, expect, it } from 'vitest';
 import { Access } from '../../src/access';
 import { parseAccessRegister } from '../../src/accessRegister';
-import { createLogger } from '../../src/logger';
-import { mayOpenPage } from '../../src/pages/pageAccess';
+import { createLogger, type Logger } from '../../src/logger';
+import { mayOpenPage, newDecision, originsJudge } from '../../src/pages/pageAccess';
 import { People } from '../../src/people';
 
 const EXEC_GROUP = -1001000000001;
@@ -35,14 +35,14 @@ const register = parseAccessRegister(
 );
 
 /** Telegram answers getChatMember from a table keyed "chat:user"; a missing key is "left". */
-function accessWith(statuses: Record<string, string | Error>): Access {
+function accessWith(statuses: Record<string, string | Error>, logger: Logger = createLogger('silent')): Access {
   const api = {
     getChatMember: (chatId: number, userId: number) => {
       const answer = statuses[`${chatId}:${userId}`] ?? 'left';
       return answer instanceof Error ? Promise.reject(answer) : Promise.resolve({ status: answer });
     },
   } as unknown as Api;
-  return new Access({ api, people, register, clock: () => new Date(Date.UTC(2026, 11, 21)), logger: createLogger('silent') });
+  return new Access({ api, people, register, clock: () => new Date(Date.UTC(2026, 11, 21)), logger });
 }
 
 describe('who may open an answer page', () => {
@@ -123,5 +123,32 @@ describe('who may open an answer page', () => {
   it('refuses when Telegram cannot answer', async () => {
     const access = accessWith({ [`${EXEC_GROUP}:${EXEC}`]: new Error('network down') });
     expect(await mayOpenPage(access, EXEC, { chatId: EXEC_GROUP, askerId: EXEC, requiredTier: 'exec', posted: false })).toBe(false);
+  });
+});
+
+describe('an answer whose check of its chats throws', () => {
+  it('is not proven open, and is logged once per decision, by count and without an id', async () => {
+    const lines: string[] = [];
+    const access = accessWith({}, createLogger('info', { write: (line: string) => void lines.push(line) }));
+    const throws = () => Promise.reject(new TypeError('chat -1001000000003 of 7001'));
+    const memory = { readsOn: () => ({ readsAll: throws, summarisesAll: throws }) };
+    const judgeOnce = async () => {
+      const judge = originsJudge(() => newDecision({ access, memory }), EXEC);
+      return [await judge({ rank: 'exec', sourceChatIds: [MEMBERS_GROUP] }), await judge({ rank: 'exec', sourceChatIds: [MEMBERS_GROUP, SECOND_EXEC_GROUP] })];
+    };
+
+    expect(await judgeOnce()).toEqual(['unknown', 'unknown']);
+
+    const logged = () =>
+      lines.map((line) => {
+        const { time: _time, ...rest } = JSON.parse(line) as Record<string, unknown>;
+        return rest;
+      });
+    const line = { level: 50, msg: 'answer_authorize_failed', err: { name: 'TypeError' }, chats: 1 };
+    expect(logged()).toEqual([line]);
+
+    await judgeOnce();
+
+    expect(logged()).toEqual([line, line]);
   });
 });

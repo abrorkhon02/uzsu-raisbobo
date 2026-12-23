@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { rankReaches, TIER_RANK, type LookupLog, type Tier } from '../access';
-import { answerTurn, drawnFrom, openFollowUp, privateTurnKey, sameReply, withoutQuote, type AnswerTurnAnswer, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type SlotClaim } from '../bot/answerTurn';
+import { rankReaches, TIER_RANK, type Tier } from '../access';
+import { answerTurn, bindsWith, drawnFrom, openFollowUp, openQuoted, privateTurnKey, sameReply, withoutQuote, type AnswerTurnAnswer, type AnswerTurnDeps, type AnswerTurnResult, type ConversationStart, type FollowUpContext, type QuotedAnswer, type SlotClaim } from '../bot/answerTurn';
 import { keepAnswer } from '../bot/keepAnswer';
 import type { AnswerDelivery } from '../bot/answerDelivery';
 import type { ShownWork, WorkStep } from '../bot/liveWork';
@@ -16,7 +16,8 @@ import { movedMarks, placedMarks } from '../format/citations';
 import { shownSources, type ShownSources } from '../format/sources';
 import { logError } from '../logger';
 import { isPageId, pageEnd, pageExpired, pageLink } from '../pages/answerPages';
-import { inOriginGroup, newDecision, type Decision } from '../pages/pageAccess';
+import { CLOSED_ANSWER_LINE, drawnFromChats, judgeOrigins, newDecision, originsJudge, type Decision } from '../pages/pageAccess';
+import { messageOrigins, rowOrigins } from '../memory/chatMemory';
 import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, PageOrigin, StoredSource } from '../store/types';
 import { isLong } from '../pages/wholeAnswers';
 import { pagedRowParts, type SummaryRowPart } from '../summaries/summaryRows';
@@ -93,6 +94,8 @@ interface ReplayEntry {
   pageId: string | undefined;
   /** The answer page the turn followed, named by the send or by the summary it replies to; it is checked again before the result goes back. */
   followed: string | undefined;
+  /** What the answer the turn quoted is bound to; it is checked again before the result goes back. */
+  quoted: QuotedAnswer | undefined;
   /** The reply as the send carried it; a retry must carry the same one. */
   reply: ChatReplyRef | undefined;
   /** Whether the send asks with the transcript of its recording; a retry must too. */
@@ -120,6 +123,7 @@ interface Turn {
   pageId: string | undefined;
   followed: string | undefined;
   followUp: FollowUpContext | undefined;
+  quoted: QuotedAnswer | undefined;
   reply: ChatReplyRef | undefined;
   /** The reply as the turn takes it: without its quote when the quote may not be kept. */
   carried: ChatReplyRef | undefined;
@@ -150,7 +154,7 @@ function parseReply(value: unknown): ChatReplyRef | undefined | null {
 }
 
 /** What a send replies to: a message by its id, or with a quote alone the answer its thread follows. */
-type Named = { reply?: ChatReplyRef; summary?: { id: string } & PageOrigin };
+type Named = { reply?: ChatReplyRef; quoted?: QuotedAnswer; summary?: { id: string } & PageOrigin };
 
 /** A place in the history a request names, undefined when it names none; null when it is malformed. */
 function parseCursor(value: unknown): ChatRowCursor | undefined | null {
@@ -292,6 +296,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * client's word. A summary shown without a row, or whose page is gone, leaves nothing to tell it by, so a quote is then
    * dropped unless the row itself holds it. Of an answer shown whole the page must hold the quote; in a separate chat or a
    * thread the row must when the page does not open for this person now. While that cannot be told the quote stays as sent.
+   * An answer drawn from other chats, page or not, is quoted only while those are proven open to this person: `quoted` is
+   * what the new answer takes on from it.
    * `summary` is the summary page the row shows.
    */
   const repliedTo = async (userId: number, conversationId: ConversationId, reply: ChatReplyRef, origin: FollowUpContext | undefined, decision: Decision): Promise<Named> => {
@@ -299,35 +305,40 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (reply.messageId === undefined) return origin !== undefined && reply.quote !== undefined && holdsQuote(origin.markdown, reply.quote) ? { reply } : {};
     const row = await answer.store.getChatMessage(userId, conversationId, reply.messageId);
     if (row === null) return { reply: withoutQuote(reply) };
-    if (row.answerPageId === undefined) return { reply };
-    const page = await answer.store.getAnswerPage(row.answerPageId);
+    const page = row.answerPageId === undefined ? null : await answer.store.getAnswerPage(row.answerPageId);
+    // The page of a summary decides for its row, below and as the question follows it.
+    const judged = page?.kind === 'summary' ? undefined : await openQuoted(answer, userId, { row, page }, decision);
+    // A row that names no chat is open to its reader whatever became of its page, whose text `pagedRowParts` judges.
+    if (typeof judged === 'string' && drawnFromChats(messageOrigins(row))) return { reply: withoutQuote(reply) };
+    const quoted = typeof judged === 'object' ? { quoted: judged } : {};
+    if (row.answerPageId === undefined) return { reply, ...quoted };
     const parts = page === null ? undefined : await pagedRowParts(answer, userId, [{ messageId: reply.messageId, bot: true, pageId: page.id, text: row.text }], now, decision);
     const text = parts?.whole.get(reply.messageId);
     const inPart = page !== null && conversationId === null && (text === undefined || isLong(text));
     const kept = inPart || parts?.unproven.has(reply.messageId) === true || (reply.quote !== undefined && holdsQuote(text ?? row.text, reply.quote)) ? reply : withoutQuote(reply);
-    return page?.kind === 'summary' ? { reply: kept, summary: page } : { reply: kept };
+    return page?.kind === 'summary' ? { reply: kept, summary: page } : { reply: kept, ...quoted };
   };
 
-  const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, reply, carried, voice }: Turn): Promise<SentTurn> => {
+  const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, quoted, reply, carried, voice }: Turn): Promise<SentTurn> => {
     // The work of the turn leaves the board when it ends, so the steps are taken from its own status for the response.
     const live = answer.work.open(userId, conversationId);
-    const sent = answerTurn(answer, { live, userId, conversationId, ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }) }).then((result): SentTurn => {
+    const sent = answerTurn(answer, { live, userId, conversationId, ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }), ...(quoted === undefined ? {} : { quoted }) }).then((result): SentTurn => {
       const steps = live.steps();
       return steps === undefined ? result : { ...result, steps };
     });
     countRunning(userId, conversationId, sent);
-    const entry: ReplayEntry = { at: now().getTime(), claim, sent, conversationId, start, pageId, followed, reply, voice };
+    const entry: ReplayEntry = { at: now().getTime(), claim, sent, conversationId, start, pageId, followed, quoted, reply, voice };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
     replays.set(key, entry);
-    // A turn that failed, was refused or waits for the details form is not replayed, but the slot it took stays with the key.
+    // A turn that failed, was refused, could not be decided or waits for the details form is not replayed, but the slot it took stays with the key.
     const release = (): void => {
       if (replays.get(key) === entry) entry.sent = undefined;
     };
     sent.then(
       (outcome) => {
         entry.ended = true;
-        if (outcome.kind === 'refused' || outcome.kind === 'details' || outcome.kind === 'failed' || outcome.kind === 'file_refused') release();
+        if (outcome.kind === 'refused' || outcome.kind === 'busy' || outcome.kind === 'details' || outcome.kind === 'failed' || outcome.kind === 'file_refused') release();
         entry.answered = outcome.kind === 'answered' && outcome.unanswered !== true;
         // The conversation now stands: what is left of the send belongs to it.
         if (start !== undefined && outcome.kind === 'answered') held.moveTo(conversationId);
@@ -414,8 +425,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // Only a page the send names itself refuses it; a reply to a summary that no longer opens is an ordinary question without the quote.
     if (opened === undefined && followedPage !== undefined) return { kind: 'refused' };
     // The quote of a summary goes along only with a question that follows it, or a thread under a summary of the same chats.
-    const quotable = summary === undefined || (followsSummary && opened !== undefined) || (origin?.kind === 'summary' && drawnFrom(summary, origin));
+    // That of an answer drawn from other chats goes along only when the new answer can be bound to all it is drawn from.
+    const quotable = summary === undefined ? named?.quoted === undefined || bindsWith(named.quoted, origin ?? opened) : (followsSummary && opened !== undefined) || (origin?.kind === 'summary' && drawnFrom(summary, origin));
     const carried = named?.reply === undefined || quotable ? named?.reply : withoutQuote(named.reply);
+    const quoted = carried?.quote === undefined ? undefined : named?.quoted;
     const followed = opened === undefined ? undefined : wanted;
     let followUp = origin ?? opened;
     /** The refusal of this send: a thread whose answer closed on the way says so to its person. */
@@ -447,13 +460,15 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const start = asked.replayed !== undefined ? asked.start : 'start' in target ? { ...target.start, title: target.title ?? conversationTitle(asked.text) } : undefined;
     let result: SentTurn;
     try {
-      result = await (asked.replayed ?? runSend({ key, userId, clientId, text: asked.text, claim: asked.claim, held: asked.held, conversationId, start, thread: origin !== undefined, pageId: followedPage, followed, followUp, reply, carried, voice }));
+      result = await (asked.replayed ?? runSend({ key, userId, clientId, text: asked.text, claim: asked.claim, held: asked.held, conversationId, start, thread: origin !== undefined, pageId: followedPage, followed, followUp, quoted, reply, carried, voice }));
     } catch (error) {
       // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
       if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
       throw error;
     }
     if (result.kind === 'refused') return refusal();
+    // Nothing of a turn that could not be decided is shown; the same send may be repeated, by anyone not proven without access.
+    if (result.kind === 'busy') return (await answer.access.provenTier(userId, { fresh: true }))?.kind === 'none' ? refusal() : { kind: 'busy' };
     // Deleted since its turn decided, or since the send this one repeats: the answer went with the conversation.
     const standsIn = result.kind === 'answered' ? await conversations.find(userId, conversationId ?? undefined) : undefined;
     if (standsIn === null || replays.get(key)?.removed === true) return { kind: 'refused' };
@@ -469,8 +484,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       sources = { sources: listed, ...(marks === undefined ? {} : { marks }) };
     }
     if (!decided) {
-      // A replayed follow-up's page is judged first, so the rank read below is the last read and no lower one follows it.
-      const pageOpen = followUp === undefined || replayed === undefined ? true : await followUp.stillOpen();
+      // What a replayed answer follows or quotes is judged first, so the rank read below is the last read and no lower one follows it.
+      const pageOpen = replayed === undefined || (((await followUp?.verdictNow()) ?? 'open') === 'open' && ((await current?.quoted?.verdictNow()) ?? 'open') === 'open');
       const [tier, scoped] = await Promise.all([
         answer.access.tier(userId, { fresh: true }),
         result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),
@@ -561,13 +576,14 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const sourcesFor = (stored: readonly StoredSource[], reader: Exclude<Tier['kind'], 'none'>, text: string, places: 'marks' | 'pageMarks' = 'marks'): ShownSources =>
     shownSources(stored, { tier: reader === 'exec' ? 'exec' : 'member', memberPage: answer.memberPage }, text, places);
 
-  /** The sources of the rows of one read, by message id; an answer bound to a group lists them only for someone in that group now. `shown` has the page's text of rows shown whole. */
-  const rowSources = async (userId: number, rows: readonly ChatContextRow[], reader: Exclude<Tier['kind'], 'none'>, { access }: Decision, shown: ReadonlyMap<number, ShownAnswer> = new Map()): Promise<Map<number, ShownSources>> => {
+  /** The sources of the rows of one read, by message id; an answer drawn from other chats lists them only while it is open to the reader. `shown` has the page's text of rows shown whole. */
+  const rowSources = async (userId: number, rows: readonly ChatContextRow[], reader: Exclude<Tier['kind'], 'none'>, decision: Decision, shown: ReadonlyMap<number, ShownAnswer> = new Map()): Promise<Map<number, ShownSources>> => {
+    const judge = originsJudge(() => decision, userId);
     const listed = await Promise.all(
       rows.map(async (row) => {
         const page = shown.get(row.messageId)?.whole;
         const sources = page === undefined ? sourcesFor(row.sources ?? [], reader, row.text) : sourcesFor(row.sources ?? [], reader, page, 'pageMarks');
-        const open = sources.sources !== undefined && (await inOriginGroup(access, userId, row.originChatId).catch(() => false));
+        const open = sources.sources !== undefined && (await judge(rowOrigins(row))) === 'open';
         return open ? [[row.messageId, sources] as const] : [];
       }),
     );
@@ -629,7 +645,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // message that arrives during the read stays new.
     const row = before === undefined ? target.row : undefined;
     const read = shownAnswers(answer, { userId, conversationId: target.id, tier: () => tier.kind }, rows, decision, now);
-    const [limit, details, { summaries, shown, unproven }, sources] = await Promise.all([
+    const [limit, details, { summaries, shown, unproven, shut, shutQuotes }, sources] = await Promise.all([
       tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
       before === undefined && owes(),
       read,
@@ -647,21 +663,26 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         ...(unproven.size === 0 ? {} : { mark: undefined }),
         ...(row === undefined ? {} : { conversation: { ...conversationName(row), ...(target.origin === undefined ? {} : { origin: target.origin.markdown }), ...originSources, ...(target.origin?.kind === 'summary' ? { summary: true } : {}) } }),
         ...(more ? { more: true } : {}),
-        rows: rows.map((row) => ({
-          id: row.messageId,
-          role: row.bot ? 'rais' : 'user',
-          at: row.date.toISOString(),
-          markdown: row.text,
-          ...(row.pageId === undefined ? {} : { pageId: row.pageId }),
-          ...(row.reply === undefined ? {} : { reply: row.reply }),
-          ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
-          ...sources.get(row.messageId),
-          ...(row.card ? { card: true } : {}),
-          ...summaryFields(summaries.get(row.messageId)),
-          ...(unproven.has(row.messageId) ? { unproven: true } : {}),
-          ...shown.get(row.messageId),
-          clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,
-        })),
+        rows: rows.map((row) => {
+          const state = shut.get(row.messageId);
+          const reply = row.reply !== undefined && shutQuotes.has(row.messageId) ? withoutQuote(row.reply) : row.reply;
+          return {
+            id: row.messageId,
+            role: row.bot ? 'rais' : 'user',
+            at: row.date.toISOString(),
+            markdown: state === undefined ? row.text : CLOSED_ANSWER_LINE,
+            ...(row.pageId === undefined || state !== undefined ? {} : { pageId: row.pageId }),
+            ...(reply === undefined ? {} : { reply }),
+            ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
+            ...sources.get(row.messageId),
+            ...(row.card ? { card: true } : {}),
+            // A shut answer is sent as a summary that does not open, which the page already shows without its text and its buttons.
+            ...summaryFields(state === undefined ? summaries.get(row.messageId) : { state }),
+            ...(unproven.has(row.messageId) ? { unproven: true } : {}),
+            ...shown.get(row.messageId),
+            clientId: origins.get(`${userId}:${row.messageId}`)?.clientId,
+          };
+        }),
       },
     };
   };
@@ -793,14 +814,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (page?.kind === 'summary') return { kind: 'refused' };
       if (page === null || page.chatId !== userId || page.askerId !== userId || pageExpired(page, now())) return { kind: 'refused' };
       if (TIER_RANK[page.requiredTier] > TIER_RANK[rank]) rank = page.requiredTier;
-      if (!(await reads.readsAll(userId, rank, page.sourceChatIds ?? []))) return { kind: 'refused' };
     }
     // An answer of a thread was drawn from the thread's own answer, and so from the chats of that one, page or not.
-    const sourceChats = [...new Set([...(page?.sourceChatIds ?? []), ...(conversation.origin?.sourceChatIds ?? [])])];
-    // One drawn from the page of a group goes out only while its poster is in that group, as the page itself would open.
+    const sourceChats = [...new Set([...(row.sourceChatIds ?? []), ...(page?.sourceChatIds ?? []), ...(conversation.origin?.sourceChatIds ?? [])])];
+    // It goes out only while its poster may read all of those chats and is in the group whose page it was drawn from.
     const originChatId = record.answerOriginChatId ?? page?.originChatId ?? conversation.origin?.originChatId;
-    const log: LookupLog = { failed: false };
-    if (!(await inOriginGroup(access, userId, originChatId, { log }))) return { kind: log.failed ? 'busy' : 'refused' };
+    const verdict = await judgeOrigins(access, userId, { rank, sourceChatIds: sourceChats, originChatId }, reads);
+    if (verdict !== 'open') return { kind: verdict === 'unknown' ? 'busy' : 'refused' };
     /** Whether a poster holding `kind` may post this answer into the target group. */
     const fits = (kind: Tier['kind']): boolean => kind !== 'none' && rankReaches(kind, rank) && target.kind === (rank !== 'member' || kind !== 'member' ? 'exec' : 'members');
     if (!fits(tier.kind) || !(await access.inGroup(userId, target.chatId, { fresh: true }))) return { kind: 'refused' };
@@ -842,10 +862,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
                 question,
                 // The marks of the asker's text go along into the text of the group's.
                 sources: placedMarks(placed, text, links, answerTier).map(({ marks, ...source }) => ({ ...source, ...(marks === undefined ? {} : { pageMarks: marks }) })),
-                ...(sourceChats.length === 0 ? {} : { sourceChatIds: sourceChats }),
                 link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername, id, isPrivate: false }),
               }
             : null,
+        sourceChatIds: sourceChats,
         row: null,
       },
     );

@@ -12,7 +12,7 @@ import { escapeHtml, singleLine, truncate } from '../text';
 import { type ActionPayload, type CardNote, type CardState, type ExecutionResult, type FoundNote, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, isLeftOut, stepPayload, stepsToRun } from '../tools/actions';
 import type { LookupLog } from '../access';
 import type { BatchPage, BatchResult, ShownResult } from './batchPages';
-import { cardEnd, type CardEnd } from './cardEnd';
+import { cardEnd, finishKeeping, type CardEnd, type CardResult } from './cardEnd';
 import { failedIds, foundNote, LinearRejection, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 
 /** An existing issue's title only identifies it on a card, so it may be shortened. */
@@ -87,7 +87,7 @@ function stepTarget(step: BatchStep, result?: IssuesItemResult): string {
 }
 
 /** The page a step's issue has: the existing issue's, or the one a create step made. */
-function stepUrl(step: BatchStep, result?: IssuesItemResult): string | null {
+export function stepUrl(step: BatchStep, result?: IssuesItemResult): string | null {
   const url = step.action === 'create' ? result?.url : step.url;
   return url === undefined ? null : safeUrl(url);
 }
@@ -120,11 +120,19 @@ function stepDoneLine(step: BatchStep, result: IssuesItemResult, today: string |
   }
 }
 
+/** Why a step failed. */
+const failedReason = (result: IssuesItemResult | undefined): string => (result?.note === undefined ? cardStatus.failed : linearStatus.rejected[result.note]);
+
+/** What a step that ran or was to run says without naming its issue, when it is not done. */
+export function stepSentence(result: IssuesItemResult): string {
+  return result.state === 'unknown' ? cardStatus.unconfirmed : result.state === 'not_run' ? updateIssuesStatus.notRun : failedReason(result);
+}
+
 /** The line of a step that did not succeed: the not-confirmed line of a lost answer, or its failure reason with what it was about. */
 function failedLine(step: BatchStep, result: IssuesItemResult | undefined): string {
   return result?.state === 'unknown'
     ? updateIssuesStatus.unknown(stepTarget(step, result))
-    : `${stepTarget(step, result)}: ${result?.note === undefined ? cardStatus.failed : linearStatus.rejected[result.note]}`;
+    : `${stepTarget(step, result)}: ${failedReason(result)}`;
 }
 
 /** The lines of the steps from `from` up to `to` that did not succeed, the not-confirmed ones apart; a step without a result counts as failed only when `ended`, a left-out one never. */
@@ -239,6 +247,8 @@ export interface UpdateIssuesDeps extends WriteGateDeps, CancelDeps {
   execute: (linear: LinearClient, payload: ActionPayload, authorize: Authorize) => Promise<ExecutionResult>;
   /** The result pages of a card of several pages, rendered before its row is finished; null for a card of one page. */
   resultPages: (row: PendingAction, payload: BatchPayload, state: 'done' | 'failed' | 'interrupted', results: readonly IssuesItemResult[]) => BatchResult | null;
+  /** What the Mini App tells of each step once the card has ended. */
+  told: (payload: BatchPayload, results: readonly IssuesItemResult[]) => CardResult[];
   /** Shows the card's outcome: the first of its result pages when it has several (`shown`), otherwise the usual result card. */
   editCard: (
     row: PendingAction,
@@ -325,10 +335,9 @@ async function clearPayload(deps: Pick<UpdateIssuesDeps, 'store' | 'logger'>, ro
 }
 
 /**
- * Ends the row as `outcome`. A card of several pages stores its rendered result
- * pages in the same write that finishes it, so a crash never leaves a finished
- * row without them; when that write fails the row is finished as usual, and the
- * pages are shown without buttons. Never rejects.
+ * Ends the row as `outcome`, with what became of each step and, for a card of several pages, its rendered result pages
+ * in the same write, so a crash never leaves a finished row without them. When that write fails the row is finished
+ * without them, its payload is still to be cleared (`kept` false), and the pages are shown without buttons. Never rejects.
  */
 async function finishRow(
   deps: UpdateIssuesDeps,
@@ -337,23 +346,10 @@ async function finishRow(
   outcome: 'done' | 'failed' | 'interrupted',
   results: readonly IssuesItemResult[],
   end: CardEnd,
-): Promise<ShownResult | null> {
-  const { store, clock, logger } = deps;
+): Promise<{ kept: boolean; shown: ShownResult | null }> {
   const result = deps.resultPages(row, payload, outcome, results);
-  if (result !== null) {
-    try {
-      if (await store.finishWithResult(row.id, outcome, clock(), { ...result, end })) return { result, kept: true };
-    } catch (error) {
-      logError(logger, error, 'batch_result_keep_failed');
-    }
-  }
-  try {
-    if (outcome === 'interrupted') await store.interruptPending(row.id, clock());
-    else await store.finishPending(row.id, outcome, clock());
-  } catch (error) {
-    logError(logger, error, 'pending_finish_failed');
-  }
-  return result === null ? null : { result, kept: false };
+  const kept = await finishKeeping(deps, row.id, outcome, { ...result, end, steps: payload.steps.length, results: deps.told(payload, results) });
+  return { kept, shown: result === null ? null : { result, kept } };
 }
 
 type IssuesOutcome = 'done' | 'failed' | 'interrupted' | 'cancelled' | 'dropped';
@@ -503,19 +499,19 @@ async function applyStepsInOrder(
   while (results.length < payload.steps.length) results.push({ state: isLeftOut(payload, results.length) ? 'left_out' : 'not_run' });
   if (stopped) {
     const end = cardEnd({ state: 'interrupted', parts: results.map((result) => result.state) });
-    const shown = await finishRow(deps, row, payload, 'interrupted', results, end);
+    const { kept, shown } = await finishRow(deps, row, payload, 'interrupted', results, end);
     for (const [index, step] of payload.steps.entries()) {
       if (index < handled || isLeftOut(payload, index)) continue;
       await logStep(deps, row, { step: index + 1, linearIdentifier: step.action === 'create' ? null : step.identifier, outcome: 'interrupted' });
     }
     await deps.editCard(row, payload, 'interrupted', results, shown);
-    if (shown?.kept !== true) await clearPayload(deps, row, end);
+    if (!kept) await clearPayload(deps, row, end);
     return { outcome: 'interrupted', end, results };
   }
   const outcome: 'done' | 'failed' = results.every((result) => result.state === 'done' || result.state === 'left_out') ? 'done' : 'failed';
   const end = cardEnd({ state: outcome, parts: results.map((result) => result.state) });
-  const shown = await finishRow(deps, row, payload, outcome, results, end);
+  const { kept, shown } = await finishRow(deps, row, payload, outcome, results, end);
   await deps.editCard(row, payload, outcome, results, shown);
-  if (shown?.kept !== true) await clearPayload(deps, row, end);
+  if (!kept) await clearPayload(deps, row, end);
   return { outcome, end, results };
 }

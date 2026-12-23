@@ -3,6 +3,7 @@ import { logError } from '../logger';
 import type { StatusAudience, StatusReply } from '../statusRound';
 import type { AnswerRank } from '../store/types';
 import type { TurnFacts } from '../tools/runner';
+import { joinOrigins, type BoundTo } from '../pages/pageAccess';
 import type { DeliveryPlacement, DeliveryResult, OriginAudience, PrivateAudience } from './answerDelivery';
 import type { SummaryFollowUp } from './answerTurn';
 import type { Candidate } from './attachments';
@@ -79,10 +80,13 @@ export function audienceOf(turn: Turn): PrivateAudience | OriginAudience {
   return turn.isPrivate ? { kind: 'private', userId: asker.id, rank: asker.rank } : { kind: 'origin', askerId: asker.id, chatId: chat.id, rank: asker.rank };
 }
 
-/** The chats whose files the turn holds, for what is kept or shown of its answer. */
-export function sourced(turn: Turn): { sourceChats?: readonly number[] } {
-  const chats = turn.files?.sourceChats() ?? [];
-  return chats.length === 0 ? {} : { sourceChats: chats };
+/** What the turn's answer is bound to: the chats whose files the turn holds, and those of the answer it quotes. */
+export const boundTo = (turn: Turn): BoundTo => joinOrigins({ sourceChatIds: turn.files?.sourceChats() }, turn.facts.quoted);
+
+/** `boundTo` as the delivery judges it before every message. */
+export function sourced(turn: Turn): Pick<PrivateAudience, 'sourceChats' | 'originChatId'> {
+  const { sourceChatIds, originChatId } = boundTo(turn);
+  return { ...(sourceChatIds === undefined ? {} : { sourceChats: sourceChatIds }), ...(originChatId === undefined ? {} : { originChatId }) };
 }
 
 export function placementOf(turn: Turn): DeliveryPlacement {

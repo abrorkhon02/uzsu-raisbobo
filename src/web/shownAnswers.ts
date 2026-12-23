@@ -40,13 +40,13 @@ export async function shownAnswers(
   rows: readonly AnswerRowShown[],
   decision: Decision,
   now: () => Date,
-): Promise<Pick<RowParts, 'summaries' | 'unproven'> & { shown: Map<number, ShownAnswer> }> {
+): Promise<Omit<RowParts, 'whole'> & { shown: Map<number, ShownAnswer> }> {
   const all = [...(await offerLead(deps, reader, rows)), ...rows];
-  const { summaries, whole, unproven } = await pagedRowParts(deps, reader.userId, all, now, decision);
+  const { whole, ...parts } = await pagedRowParts(deps, reader.userId, all, now, decision);
   const main = reader.conversationId === null;
   const answers = all
     .filter((row) => row.bot && !row.card)
-    .map(({ messageId, date, pageId, text }) => ({ id: messageId, at: date, pageId, text: pageId === undefined ? text : whole.get(messageId) }));
+    .map(({ messageId, date, pageId, text }) => ({ id: messageId, at: date, pageId, text: parts.shut.has(messageId) ? undefined : pageId === undefined ? text : whole.get(messageId) }));
   const mayOffer = main && answers.some(({ text }) => text !== undefined && isOfferable(text));
   const threads = mayOffer ? (await deps.store.listConversations(reader.userId, LIST_MAX)).filter((row) => row.kind === 'thread') : [];
   const shapes = answerShapes(
@@ -63,7 +63,7 @@ export async function shownAnswers(
       return [id, { ...(pageId !== undefined && isWhole && text !== undefined ? { whole: text } : {}), ...(part === undefined ? {} : { firstPart: part }), ...(thread === undefined ? {} : { thread }) }];
     }),
   );
-  return { summaries, unproven, shown };
+  return { ...parts, shown };
 }
 
 /** The rows before `rows` in the main chat, when the first answer among these may be offered a thread: whether it is depends on the answer before it. */

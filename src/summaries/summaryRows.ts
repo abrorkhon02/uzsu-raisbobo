@@ -1,8 +1,8 @@
 import type { Access } from '../access';
 import { errorSummary, type Logger } from '../logger';
-import type { ChatMemory } from '../memory/chatMemory';
+import { rowOrigins, type ChatMemory } from '../memory/chatMemory';
 import { pageExpired } from '../pages/answerPages';
-import { judgePage, newDecision, type Decision, type PageVerdict } from '../pages/pageAccess';
+import { judgePage, newDecision, originsJudge, type Decision, type PageVerdict } from '../pages/pageAccess';
 import type { AnswerPage, ChatContextRow, Store } from '../store/types';
 import { firstPart, isSummaryLine } from './summaryPage';
 
@@ -13,8 +13,8 @@ export interface SummaryRowDeps {
   logger: Logger;
 }
 
-/** What a row says of its page. */
-export type PagedRow = Pick<ChatContextRow, 'messageId' | 'bot' | 'pageId' | 'text'>;
+/** What a row says of its page and of the chats its answer was drawn from. */
+export type PagedRow = Pick<ChatContextRow, 'messageId' | 'bot' | 'pageId' | 'text' | 'rank' | 'originChatId' | 'sourceChatIds' | 'quoted'>;
 
 /** What a reader sees of a summary row: the first part of its page, or nothing of it when the page does not open or could not be judged. */
 export type SummaryRowPart = { state: 'open'; firstPart: string } | { state: 'closed' | 'unknown' };
@@ -24,16 +24,23 @@ export interface RowParts {
   summaries: Map<number, SummaryRowPart>;
   /** The whole text of every page that opens; how much of it a row shows is decided by `answerShapes`. */
   whole: Map<number, string>;
-  /** The rows whose page may be open or closed: a lookup behind it failed just now. */
+  /** The rows whose page or own text may be open or closed: a lookup behind it failed just now. */
   unproven: Set<number>;
+  /**
+   * The rows, a summary's aside, whose answer was drawn from chats that are not proven open to this reader now: neither
+   * their text nor anything made of it is shown.
+   */
+  shut: Map<number, 'closed' | 'unknown'>;
+  /** The questions whose quote is of an answer that is not proven open to this reader now. */
+  shutQuotes: Set<number>;
 }
 
 /**
- * What a history shows this reader of the rows that have a page, by message id: the first part of every chat summary,
+ * What a history shows this reader of the rows that have a page or were drawn from other chats, by message id: the first part of every chat summary,
  * whose row holds a neutral line only, and the whole text of every page that opens. The text comes from the page on every
  * read, under the page's own rule on fresh lookups. All pages of one read are one decision, the caller's own when
  * it gives one: each chat is asked of Telegram at most once, and pages with the same gate are judged once. A page that is gone gives nothing; a failed check
- * and a failed read of the pages leave their rows unproven. Neither is an error.
+ * and a failed read of the pages leave their rows unproven. Neither is an error. The text of a row and a quote of it go by the chats of the row itself, page or not.
  */
 export async function pagedRowParts(deps: SummaryRowDeps, userId: number, rows: readonly PagedRow[], now: () => Date, decision: Decision = newDecision(deps)): Promise<RowParts> {
   const pages = await openPages(deps, userId, rows, now, (ids) => deps.store.listAnswerPages(ids, userId), decision);
@@ -44,7 +51,26 @@ export async function pagedRowParts(deps: SummaryRowDeps, userId: number, rows: 
     if (page !== undefined) whole.set(messageId, page.markdown);
     if (bot && pageId !== undefined && pages.unproven.has(pageId)) unproven.add(messageId);
   }
-  return { summaries: partsOf(rows, pages), whole, unproven };
+  const summaries = partsOf(rows, pages);
+  const judge = originsJudge(() => decision, userId);
+  const shut = new Map<number, 'closed' | 'unknown'>();
+  const shutQuotes = new Set<number>();
+  await Promise.all(
+    rows.map(async (row) => {
+      const { messageId, bot, quoted } = row;
+      // The row of a summary holds a neutral line, and its page has judged it already.
+      const verdict = bot && !summaries.has(messageId) ? await judge(rowOrigins(row)) : 'open';
+      if (verdict !== 'open') {
+        shut.set(messageId, verdict);
+        whole.delete(messageId);
+      }
+      const quote = quoted === undefined ? 'open' : await judge(rowOrigins(quoted));
+      if (quote !== 'open') shutQuotes.add(messageId);
+      if (verdict === 'unknown' || quote === 'unknown') unproven.add(messageId);
+      else if (verdict === 'closed') unproven.delete(messageId);
+    }),
+  );
+  return { summaries, whole, unproven, shut, shutQuotes };
 }
 
 function partsOf(rows: readonly PagedRow[], { known, open, unproven }: ReadPages): Map<number, SummaryRowPart> {

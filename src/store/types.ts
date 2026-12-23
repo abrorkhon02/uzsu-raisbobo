@@ -1,5 +1,6 @@
 import type { MailWatchState } from '../mail/types';
 import type { BatchResult } from '../services/batchPages';
+import type { EndedRow } from '../services/cardEnd';
 import type { TokenCounts } from '../model/cost';
 import type { ReminderStore } from '../reminders/storeTypes';
 
@@ -248,12 +249,14 @@ export interface ChatMessageRecord {
   cardState?: PendingState;
   /** Set by `getChatMessage` on the bot's own answers: the tier the answer was stored under. Writes ignore it. */
   answerTier?: 'exec' | 'member';
-  /** Set by `getChatMessage` on the bot's own answers: the answer's access rank, null on a row written before ranks. Writes ignore it. */
+  /** Set by `getChatMessage` on the bot's own answers: the answer's access rank, null on a row written before ranks. Writes ignore it. `searchChatMessages` sets it, the origin group and the source chats only on an answer that has one of the two. */
   answerRank?: AnswerRank | null;
   /** Set by `getChatMessage` on the bot's own answers shown on a page: the page id. Writes ignore it. */
   answerPageId?: string;
   /** Set by `getChatMessage` on the bot's own answers drawn from a page of a group: that group. Writes ignore it. */
   answerOriginChatId?: number;
+  /** Set by `getChatMessage` on the bot's own answers drawn from other chats: those chats, never empty. Writes ignore it. */
+  answerSourceChatIds?: readonly number[];
   /** Set by `getChatMessage` on the bot's own answers: the message it replied to, its own id when it answered none. */
   answerReplyTo?: number;
   /** On a question row sent as a reply in the web chat: the message it replies to and the quoted text. */
@@ -287,6 +290,8 @@ export interface ChatAnswerOf {
   pageId?: string;
   /** The group whose page the answer was drawn from, as `PageOrigin.originChatId`. */
   originChatId?: number;
+  /** The chats whose files the answer was drawn from, or a summary's chats: its text is given out by `judgeOrigins`. */
+  sourceChatIds?: readonly number[];
   /** The sources the answer lists; never empty. */
   sources?: readonly StoredSource[];
 }
@@ -325,6 +330,8 @@ export interface ChatContextRow {
   sources?: readonly StoredSource[];
   /** On one of the bot's answers the group it is bound to, as `PageOrigin.originChatId`; absent without one. */
   originChatId?: number;
+  /** On one of the bot's answers the chats it was drawn from; absent without any. */
+  sourceChatIds?: readonly number[];
   /**
    * Only in a read `forSummary`: the answer is bound to a group, by itself or by its page (a page of a group, of a file of
    * a chat, or a chat summary), or its page is gone and can no longer tell.
@@ -332,6 +339,8 @@ export interface ChatContextRow {
   groupBound?: true;
   /** On a person's question row sent as a reply in the web chat; the quote is left out for a reader below its rank. */
   reply?: ChatReplyRef;
+  /** Beside a quote of an answer drawn from other chats, the row of that answer: the quote is given only while its text is. */
+  quoted?: Pick<ChatContextRow, 'text' | 'rank' | 'originChatId' | 'sourceChatIds'>;
   /** On one of the bot's rows the person's reaction, on a person's row Rais's; absent without one. */
   reaction?: string;
 }
@@ -406,6 +415,8 @@ export interface ChatMessageQuery {
   senderIds?: readonly number[];
   /** Only messages of people that end in a file marker; with no terms every one of them matches. */
   filesOnly?: boolean;
+  /** Leaves out the bot's answers drawn from any chat but the one they stand in. */
+  ownChatOnly?: boolean;
 }
 
 /** Who reads a saved fact: execs only, or members too. */
@@ -749,6 +760,8 @@ export interface RegisterChange {
   stateKeptFor?: readonly number[];
   updatedBy: number;
   now: Date;
+  /** What the action's row holds in place of its payload once the change is made, written with it. */
+  kept?: EndedRow;
 }
 
 /** The values a fill may set on an entry; `expectEmail` guards an identity attach against a concurrent email edit. */
@@ -959,12 +972,13 @@ export interface Store extends ReminderStore {
   clearPayload(id: string, end?: string): Promise<void>;
   /**
    * running -> done | failed | interrupted in one write that also replaces the
-   * payload with what the card's page buttons show: the finished pages of a long
-   * Linear card (result lines and titles, never the comment or issue text the
-   * payload held). A crash cannot leave a finished row without its pages. The
-   * row's own purge deletes them with it. True when this call changed the row.
+   * payload with how the card ended, what became of each action, and for a long
+   * Linear card the finished pages its page buttons show (result lines and
+   * titles, never the comment or issue text the payload held). A crash cannot
+   * leave a finished row without them. The row's own purge deletes them with it.
+   * True when this call changed the row.
    */
-  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean>;
+  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult | EndedRow): Promise<boolean>;
   /** pending -> cancelled when not expired at `now`, clearing the payload, with `end` kept in its place as `clearPayload` does; true when this call changed it. */
   cancelPending(id: string, now: Date, end?: string): Promise<boolean>;
   /** pending -> expired when expired at `now`, clearing the payload; true when this call changed it. */

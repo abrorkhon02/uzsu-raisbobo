@@ -186,7 +186,8 @@ person gets no tier.
   `linear_invite` card.
 - The card shows everything each step writes: a create step's description and a
   comment in full, as on their single cards, and "from the replied message" when a
-  create step links its source. A card longer than one Telegram message stays one
+  create step links its source. An update or comment step names its issue by key and
+  title, the title cut at 120 characters and without e-mail addresses. A card longer than one Telegram message stays one
   message shown page by page: pages are cut by size (the 4096 limit less a 300
   character margin, measured for the pending card, the plain fallback and the result
   card, each raw and after the link rule) and never inside a step. The header reads
@@ -959,9 +960,9 @@ insert to finish first, and a turn holds the conversation lock for its writes
 for at most five seconds.
 
 **Purge.** A daily job deletes every message of the main chats and of groups older
-than 180 days, claimed once per Berlin day under the `memory-purge:<date>`
-job-run key and checked every hour (and at startup), so a restart or a failed run
-is retried the same day. A separate conversation goes as a whole, 180 days after
+than 180 days, with the quotes other rows hold of an answer drawn from other chats,
+claimed once per Berlin day under the `memory-purge:<date>` job-run key and
+checked every hour (and at startup), so a restart or a failed run is retried the same day. A separate conversation goes as a whole, 180 days after
 its last message, with its title, messages and pages; until then none of its
 messages is too old to be read by its person. A thread needs the answer it
 started from, so a conversation stays as long as any thread under it, at any depth.
@@ -1024,6 +1025,37 @@ membership without a role cannot. Every lookup is fresh, and a failed one keeps 
 closed. The database refuses a summary page that names no chat or is marked as posted,
 and Post to chat refuses an answer shown on one. A summary asked in the asker's private
 chat, on Telegram or in the Mini App, always makes such a page; see "Cross-chat summaries".
+
+**Answers drawn from other chats.** Every row of an answer holds what the answer was drawn from: the chats whose files it
+used (`chat_messages.source_chat_ids`) and the group whose page it follows (`origin_chat_id`), as its page does. The text
+of such a row is given out only while its reader is in that group and may read every one of those chats, on fresh
+lookups. One function decides it for rows and pages (`judgeOrigins` in `src/pages/pageAccess.ts`), and a read judges
+each set of chats once. A lookup that failed counts as not open.
+
+- Memory: the recent rows hold the neutral line "Answer drawn from a group chat" in place of the text, a search and the
+  running summary leave the answer out, and "forget this" still deletes it without showing it.
+- The Mini App: the history gives that line as `markdown` with `summary: true` and `closed: true`, or `unproven: true`
+  when a lookup failed, and no sources, quote, thread or post. An open page keeps the text on the screen until its next
+  read of the history.
+- A thread, a follow-up and Post to chat take the chats of the answer on to what they make.
+- A reply that quotes such an answer hands its chats and its group on to the new answer and to a card proposed from it.
+  In the Mini App the quote is dropped when the answer is not open to the person, or when the new answer cannot be bound
+  to all it is drawn from: a thread under an answer of another group, or under a summary of other chats. On Telegram the
+  replied text comes with the message, so it is judged by the stored row, or by the page when there is no row
+  (`src/bot/summaryReply.ts`), and left out of the turn when that is not open or cannot be read. A message of Rais
+  without either is taken as an ordinary one until it is 180 days old, when every row is purged, and its text is left
+  out after that. The new answer is judged again before it goes out, and a repeated send of the Mini App once more.
+  When a lookup of that last check in the Mini App fails, the answer is dropped and the send gets the 503 `busy`; a
+  question already stored stays, and the same send takes it over. One with files or a recording is withdrawn instead,
+  since the same send stores it anew.
+- A fixed line in place of an answer (busy, a limit, a refusal, a failed call) holds nothing of the chats and is not
+  bound to them. One that also tells what the turn did in the Mini App is.
+  When such a turn cannot go on and the answer it follows or quotes is not open then, that line leaves out the
+  "Not done: step" notes, whose titles may come from it.
+- Not marked: on Telegram, the "Already done" lines and the "Not done: step" notes ahead of them, unless they are part
+  of a marked answer; a saved fact, which goes by its own visibility; an answer from
+  before 2026-12-24 that has no page; a later question that quotes nothing, though its history holds such an answer; a
+  card proposed in a thread; an answer that rests on group messages a search found, not on a file.
 
 **Summaries in the chat history.** A row whose answer is shown on a summary page holds its neutral line in
 `markdown`. `POST /api/chat/history`, the first read and the `from` catch-up alike, adds `summary: true` with
@@ -1092,9 +1124,23 @@ send that is unknown, has ended or belongs to somebody else answers `{}`.
 `changes`, and `history` without `before`, also carry `cards`: the confirmation cards of this conversation that wait or
 run, oldest first, to their asker only, and absent when there are none. Each is
 `{ id, messageId, kind, title, lines, items, state, doAll }`. For 30 minutes after a card ended (`ENDED_CARDS_MS`) the list
-keeps `{ id, messageId, kind, state }` of it, where `state` is how it ended in the words of the table below, and
-`replaced: true` when a corrected card took its place. A card past its ten minutes is `expired` there at once, before
-the sweep has ended it. `messageId` is the `id` of the card's row in the history of the
+keeps `{ id, messageId, kind, state, replaced?, results? }` of it, where `state` is how it ended in the words of the table
+below, and `replaced: true` when a corrected card took its place. A card past its ten minutes is `expired` there at once,
+before the sweep has ended it. `results` says what became of each action (`cardResults` in `src/tools/actions.ts`): one
+`{ what, title, identifier?, url?, state, sentence? }` for a single action, and one per step for a list of Linear changes,
+in the order of the steps and at most 100. `what` and `title` are those of the card's item, the title cut at 120 characters;
+`identifier` is the key of the Linear issue; `url` is the page the Open button of the result in the chat leads to, so only
+an action that was made has one. `state` is `done`, `failed`, `unconfirmed` (it may have been made) or `not_run` (the run
+stopped before it); an action made only in part is `failed`. `sentence` says why an action is not `done`, in the words of the
+result in the chat and never those of an error. A step that was left out is not in the list.
+
+The results are written to the row of the card in place of its payload, in the write that finishes it, and go with the row
+a day later. They hold no description, comment, guest or e-mail address (that of an invite is masked). They are told by
+the rule of an open card: on a fresh answer of Telegram, to an asker whose rank may press a card of this kind and size now
+and may read the card's row. Anyone else gets the card without them, and so does everyone while Telegram cannot be asked. No results
+are kept of a card that expired, was cancelled or replaced, or whose run a restart broke off, nor of the two kinds that act
+on a stored message, `forget_message` and `save_fact`: a result would go on naming a message that is gone or may be
+forgotten at any time. `messageId` is the `id` of the card's row in the history of the
 main chat, where every card is stored, so the page shows a card once. `title` and `lines` are the text of the chat
 message without markup, a long list of changes whole instead of in pages. `items` is the card as data (`cardItems` in
 `src/tools/actions.ts`): one item per action, and for a list of Linear changes one per step, so that the step number is
@@ -1245,12 +1291,12 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   30-day purge, its deletion and the removal of the answer by its asker clear them, and
   a question stored at that moment or later keeps none. The purge waits for nobody: a page that
   is in use, or has a quote that is, goes at the next run. A quote of a short answer
-  goes with its thread.
+  goes with its thread, and that of a short answer drawn from other chats with the answer.
 - When the thread follows a summary, or an answer drawn from one, the model reads the
   quote and the row keeps nothing of it: no words of a summary are in a row, the
   history, a log line or browser storage.
 - The origin is checked fresh at every call that reads or writes the thread, a
-  page by its own access rule, a short answer as its own history shows it. So a
+  page by its own access rule, a short answer by the chats on its row and as its own history shows it. So a
   group's reader may start a private thread from a posted page. When the answer is
   proven gone or closed, the person gets 410 `{ state: "removed" }`; while Telegram
   cannot be asked, the 503 `busy`. A thread under threads is checked at every level,
@@ -1291,7 +1337,7 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   main chat and in a separate chat: when it has details and is longer than 1,200 characters,
   or `needsPage` asks for a page, it stands on a page that closes with those chats, and its
   row holds the summary only. A shorter one, or one the model wrote without details, has no
-  page and stands whole in its row.
+  page and stands whole in its row, which closes with those chats as well.
 - A main chat answer longer than 1,200 characters without a page stands whole in its row.
   The row then carries `firstPart` beside `markdown`, cut as the first part of a summary page
   (`firstPart` in `src/summaries/summaryPage.ts`): at a line within 600 characters, never
@@ -1302,7 +1348,7 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   button.
 - Post to chat sends an answer without a page as Telegram shows a long answer: when it
   passes Telegram's limits, the group gets that same first part and a page of its own, headed by
-  the question. Of a question with files or a recording the heading has its words only, and
+  the question. The page keeps the chats a short answer was drawn from, and posting it needs access to them. Of a question with files or a recording the heading has its words only, and
   "What is this?" when it has none or was forwarded. A code answer is never stored as a page,
   and no row says that it is one: a text with a code block, and an answer that came through
   Telegram, whose row is plain text, go out without a page. An answer posted without a page
@@ -1322,7 +1368,8 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   it: that of the page, or the stored row when the page is gone or does not open for the
   person now. A quote it does not hold is dropped and the reply stays. One of a row whose
   page is gone is read by the model and not stored. In the main chat a quote from a row with a
-  standing page that is not shown whole goes along as sent.
+  standing page that is not shown whole goes along as sent. One of an answer drawn from other chats needs these open to
+  the person first (see "Answers drawn from other chats").
 - A thread under a chat summary, or under an answer in such a thread, is itself drawn
   from that summary: its answers are kept on summary pages, `history` shows them as
   pages and marks the thread with `summary: true` in `conversation`, a later
@@ -1607,7 +1654,8 @@ chat is in.
   an account tied to its entry by username alone, give no name. A register name that starts with "unregistered"
   or the bot name, or holds a square bracket or double quote, is not used. The model is told
   to call a registered person by register name only, and to leave out headings without an
-  item, unread media, greetings and jokes. Exec-only rows and facts are included only when the
+  item, unread media, greetings and jokes. Rais's answers in the chat that were drawn from another chat are never
+  included, whoever asks, since people read a summary who may not read that other chat. Exec-only rows and facts are included only when the
   delivery is private to an exec. One helper model call (`claude-haiku-5-5`, effort low,
   at most 4,000 output tokens) is charged to the asker's tier pool and takes no
   slot of the hourly limit of its own; the summary is redacted, cut to 3,800 characters and passed through the plain
@@ -2306,8 +2354,8 @@ A person asks Rais, in their private chat on Telegram, about a file posted in a 
 
 Limits:
 
-- The person's own answer stays in their private chat memory, so they can still read and recall it after losing access to the group.
-- A short answer (no page) keeps no source chat. Post to chat shows it to the target group on the person's own choice; the rank rule still applies.
+- The answer closes to its person once they lose access to the group, with a page or without one (see "Answers drawn from other chats"). The Telegram message already sent stays in their chat.
+- An answer without a page from before 2026-12-24 keeps no source chat.
 - Posting a page shows its summary to the whole target group, including members who cannot read the source chat; the full page stays closed to them.
 - A copy of the file that the person forwards to Rais again counts as their own file, with no source chat.
 - A later ordinary turn sees Rais's earlier answer in the recent messages of the private chat, also when it was drawn from a group's file, as it does after a forwarded file.

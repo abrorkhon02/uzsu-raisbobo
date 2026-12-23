@@ -8,6 +8,7 @@ import { tokenize } from '../../src/knowledge/index';
 import { FILE_MARKER_PATTERN } from '../../src/memory/constants';
 import type { MailWatchState } from '../../src/mail/types';
 import type { BatchResult } from '../../src/services/batchPages';
+import type { EndedRow } from '../../src/services/cardEnd';
 import { titleOfStored, UNTITLED } from '../../src/conversationTitle';
 import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
 import { isBefore } from '../../src/memory/history';
@@ -101,6 +102,11 @@ const rankHidden = (answer: { tier?: unknown; rank?: unknown }, reader: Pick<Cha
 /** A row as searches and single reads return it: the quote comes back through chatContext only. */
 function withoutQuote({ reply: _reply, quoteRank: _rank, ...row }: ChatMessageRecord): ChatMessageRecord {
   return row;
+}
+
+/** What a stored answer was drawn from, as a message record names it. */
+function answerOrigins({ originChatId, sourceChatIds = [] }: Pick<ChatAnswerOf, 'originChatId' | 'sourceChatIds'>): Pick<ChatMessageRecord, 'answerOriginChatId' | 'answerSourceChatIds'> {
+  return { ...(originChatId === undefined ? {} : { answerOriginChatId: originChatId }), ...(sourceChatIds.length === 0 ? {} : { answerSourceChatIds: [...sourceChatIds] }) };
 }
 
 /** The state of the action a card row belongs to, while the action is kept. */
@@ -234,7 +240,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     await this.transition(id, () => true, { payload: end === undefined ? {} : { end } });
   }
 
-  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean> {
+  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult | EndedRow): Promise<boolean> {
     return this.transition(id, (r) => r.state === 'running', { state: outcome, resolvedAt: now, payload: structuredClone(result) });
   }
 
@@ -886,6 +892,14 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   private dropRow(key: string): boolean {
     this.forgetSummary(key);
     this.chatReactions.delete(key);
+    const [chatId, messageId] = key.split(':').map(Number);
+    if (this.boundAnswer(chatId!, messageId) !== undefined) {
+      for (const row of this.chatMessages.values()) {
+        if (row.chatId !== chatId || row.reply?.messageId === undefined || row.reply.messageId !== messageId) continue;
+        row.reply = { messageId };
+        delete row.quoteRank;
+      }
+    }
     this.chatAnswers.delete(key);
     return this.chatMessages.delete(key);
   }
@@ -1000,7 +1014,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       row && !this.isDeleted(row.conversationId)
         ? {
             ...withoutQuote(row),
-            ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, answerReplyTo: answer.replyTo, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }), ...(answer.originChatId === undefined ? {} : { answerOriginChatId: answer.originChatId }) }),
+            ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, answerReplyTo: answer.replyTo, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }), ...answerOrigins(answer) }),
           }
         : null,
     );
@@ -1045,8 +1059,18 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(this.retitled(rowConversation(chatId, conversationId), () => this.dropRow(`${chatId}:${messageId}`)));
   }
 
-  private groupBound({ originChatId, pageId }: Pick<ChatAnswerOf, 'originChatId' | 'pageId'>): boolean {
-    if (originChatId !== undefined || pageId === undefined) return originChatId !== undefined;
+  /** The answer a quote names, when it was drawn from other chats. */
+  private boundAnswer(chatId: number, messageId: number | undefined): ChatContextRow['quoted'] {
+    const key = `${chatId}:${messageId}`;
+    const [row, answer] = [this.chatMessages.get(key), this.chatAnswers.get(key)];
+    const { originChatId, sourceChatIds = [] } = answer ?? {};
+    if (row === undefined || answer === undefined || (originChatId === undefined && sourceChatIds.length === 0)) return undefined;
+    return { text: row.text, rank: answer.rank, ...(originChatId === undefined ? {} : { originChatId }), ...(sourceChatIds.length === 0 ? {} : { sourceChatIds: [...sourceChatIds] }) };
+  }
+
+  private groupBound({ originChatId, sourceChatIds = [], pageId }: Pick<ChatAnswerOf, 'originChatId' | 'sourceChatIds' | 'pageId'>): boolean {
+    if (originChatId !== undefined || sourceChatIds.length > 0) return true;
+    if (pageId === undefined) return false;
     const page = this.answerPages.get(pageId);
     return page === undefined || page.kind === 'summary' || page.chatId < 0 || page.originChatId !== undefined || (page.sourceChatIds ?? []).length > 0;
   }
@@ -1067,6 +1091,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       const quoteShown =
         quoteRank === 'member' || (quoteRank === 'officer' && query.includeOfficerRows !== false) || (quoteRank === 'exec' && query.includeExecRows);
       const quote = quoteShown ? message.reply?.quote : undefined;
+      const quoted = quote === undefined ? undefined : this.boundAnswer(query.chatId, message.reply?.messageId);
       const reaction = this.chatReactions.get(key);
       rows.push({
         messageId: message.messageId,
@@ -1080,9 +1105,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         ...(answer?.pageId === undefined ? {} : { pageId: answer.pageId }),
         ...(answer === undefined ? {} : { rank: answer.rank }),
         ...(answer?.originChatId === undefined ? {} : { originChatId: answer.originChatId }),
+        ...(answer?.sourceChatIds === undefined || answer.sourceChatIds.length === 0 ? {} : { sourceChatIds: [...answer.sourceChatIds] }),
         ...(query.forSummary === true && answer !== undefined && this.groupBound(answer) ? { groupBound: true as const } : {}),
         ...(answer?.sources === undefined || answer.sources.length === 0 ? {} : { sources: answer.sources.map((source) => ({ ...source })) }),
         ...(message.reply?.messageId !== undefined ? { reply: { messageId: message.reply.messageId, ...(quote === undefined ? {} : { quote }) } } : quote === undefined ? {} : { reply: { quote } }),
+        ...(quoted === undefined ? {} : { quoted }),
         ...(reaction === undefined ? {} : { reaction }),
       });
     }
@@ -1116,6 +1143,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
         return !answer || this.chatMessages.has(`${m.chatId}:${answer.replyTo}`);
       })
+      .filter((m) => {
+        const { originChatId = m.chatId, sourceChatIds = [] } = this.chatAnswers.get(`${m.chatId}:${m.messageId}`) ?? {};
+        return query.ownChatOnly !== true || [originChatId, ...sourceChatIds].every((chatId) => chatId === m.chatId);
+      })
       .filter((m) => query.filesOnly !== true || (!this.chatAnswers.has(`${m.chatId}:${m.messageId}`) && new RegExp(FILE_MARKER_PATTERN).test(m.text)))
       .filter((m) => (query.senderIds === undefined ? (query.filesOnly === true && query.terms.length === 0) || textMatches(m.text, query.terms, query.match) : m.senderId !== null && query.senderIds.includes(m.senderId) && m.text !== ''))
       .sort((a, b) => b.date.getTime() - a.date.getTime() || b.messageId - a.messageId)
@@ -1123,7 +1154,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .map((m) => {
         const answer = this.chatAnswers.get(`${m.chatId}:${m.messageId}`);
         const card = answer?.card === true ? { card: true, ...cardStateOf(this.pending.values(), m) } : {};
-        return { ...withoutQuote(m), bot: answer !== undefined, ...card };
+        const origins = answer === undefined ? {} : answerOrigins(answer);
+        return { ...withoutQuote(m), bot: answer !== undefined, ...(Object.keys(origins).length === 0 ? {} : { answerRank: answer?.rank ?? null, ...origins }), ...card };
       });
     return Promise.resolve(found);
   }
@@ -1372,7 +1404,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const action = this.pending.get(change.actionId);
     if (!action || action.state !== 'running') return Promise.resolve('not_running');
     const done = (): RegisterChangeOutcome => {
-      Object.assign(action, { state: 'done', resolvedAt: change.now });
+      Object.assign(action, { state: 'done', resolvedAt: change.now, ...(change.kept === undefined ? {} : { payload: structuredClone(change.kept) }) });
       return 'done';
     };
     if (!fieldsAllowed(change.after)) return Promise.resolve('conflict');

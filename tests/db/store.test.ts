@@ -141,6 +141,24 @@ describe('PrismaStore pending actions', () => {
     expect(await store.getPending(a.id)).toMatchObject({ state: 'failed', payload: {} });
   });
 
+  it('finishes a running action with its results in place of the payload, and leaves a waiting one alone', async () => {
+    const a = action();
+    const kept = { end: 'done', results: [{ what: 'Comment in Linear', title: 'T', identifier: 'OPS-12', url: 'https://linear.app/example/issue/OPS-12', state: 'done' as const }] };
+    await store.createPending(a);
+    expect(await store.finishWithResult(a.id, 'done', T0, kept)).toBe(false);
+    expect(await store.getPending(a.id)).toMatchObject({ state: 'pending', payload: a.payload });
+
+    await store.claimPending(a.id, T0);
+    expect(await store.finishWithResult(a.id, 'done', T0, kept)).toBe(true);
+
+    const row = await store.getPending(a.id);
+    expect(row).toMatchObject({ state: 'done', resolvedAt: T0 });
+    expect(row!.payload).toEqual({
+      end: 'done',
+      results: [{ what: 'Comment in Linear', title: 'T', identifier: 'OPS-12', url: 'https://linear.app/example/issue/OPS-12', state: 'done' }],
+    });
+  });
+
   it('stamps the claim time and lists running actions claimed at or before a cutoff', async () => {
     const early = action();
     const late = action();
