@@ -86,6 +86,18 @@ export class FakeNode {
     return this.children.at(-1) ?? null;
   }
 
+  get lastChild(): FakeNode | null {
+    return this.childNodes.at(-1) ?? null;
+  }
+
+  /** As in a browser: a string becomes a text. */
+  append(...nodes: (FakeNode | string)[]): void {
+    for (const node of nodes) this.appendChild(typeof node === 'string' ? new FakeText(node) : node);
+  }
+  prepend(...nodes: (FakeNode | string)[]): void {
+    const first = this.childNodes[0] ?? null;
+    for (const node of nodes) this.insertBefore(typeof node === 'string' ? new FakeText(node) : node, first);
+  }
   get children(): FakeElement[] {
     return this.childNodes.filter((node): node is FakeElement => node.nodeType === 1);
   }
@@ -122,10 +134,10 @@ export class FakeNode {
     if (deep) for (const child of this.childNodes) copy.appendChild(child.cloneNode(true));
     return copy;
   }
-  replaceChildren(...nodes: FakeNode[]): void {
+  replaceChildren(...nodes: (FakeNode | string)[]): void {
     for (const child of this.childNodes) child.parentNode = null;
     this.childNodes = [];
-    for (const node of nodes) this.appendChild(node);
+    this.append(...nodes);
   }
 }
 
@@ -261,7 +273,22 @@ export class FakeElement extends FakeNode {
   set offsetHeight(value: number) {
     this.drawn = value;
   }
-  value = '';
+  private typed = '';
+  selectionStart = 0;
+  selectionEnd = 0;
+  /** As in a browser: a new value leaves the caret at its end. */
+  get value(): string {
+    return this.typed;
+  }
+  set value(value: string) {
+    this.typed = value;
+    this.selectionStart = value.length;
+    this.selectionEnd = value.length;
+  }
+  setSelectionRange(start: number, end: number): void {
+    this.selectionStart = start;
+    this.selectionEnd = end;
+  }
   /** As in a browser: the property and the attribute are one, and a control that is disabled loses the focus. */
   get disabled(): boolean {
     return this.hasAttribute('disabled');

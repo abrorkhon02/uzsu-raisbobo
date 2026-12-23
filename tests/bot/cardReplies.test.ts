@@ -581,6 +581,7 @@ describe('the message that changes a card', () => {
     ['a quote', { change: ID, reply: { messageId: 5, quote: 'Print menus' } }],
     ['an id that is none', { change: 'menus' }],
     ['no text id', { change: 7 }],
+    ['something named with "@"', { change: ID, mentions: [{ kind: 'page', id: 'ferry-plan' }] }],
   ])('is refused with %s', async (_what, body) => {
     const s = await start();
 

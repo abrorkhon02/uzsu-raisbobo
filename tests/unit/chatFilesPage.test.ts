@@ -135,8 +135,8 @@ describe('chat files: the plus menu, paste and drop', () => {
   const items = (page: Page) => page.byId('attach').querySelectorAll('button').filter((node) => !node.hidden);
 
   it.each([
-    ['a touch device', true, ['Photo', 'File', 'Camera']],
-    ['a mouse', false, ['Photo', 'File']],
+    ['a touch device', true, ['Photo', 'File', 'Camera', 'Skills', 'Add a page']],
+    ['a mouse', false, ['Photo', 'File', 'Skills', 'Add a page']],
   ])('offers its choices on %s', async (_name, coarsePointer, expected) => {
     const page = await open({ coarsePointer });
 
