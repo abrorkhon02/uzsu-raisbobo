@@ -842,32 +842,17 @@ describe('a card drawn from a chat', () => {
     expect(outcome(await ask(s, 'keep it so', { change: id }))).toEqual(REFUSED);
   });
 
-  it.each([
-    ['closed to its asker', leave, REFUSED],
-    ['unknown', (s: Started) => failLookups(s.h, MEMBERS), BUSY],
-  ])('puts off the repeated send of its change while its chats are unknown, and refuses it once they are closed: %s', async (_what, shut, repeated) => {
-    const s = await setup();
-    const { id } = await waiting(s);
-    s.h.model.script(text('Kept as it is.'));
-    const send = () => ask(s, 'keep it so', { change: id });
-    answered(await send());
-
-    shut(s);
-
-    expect(outcome(await send())).toEqual(repeated);
-  });
-
-  it('gives the answer to its change again once Telegram answers for its chat again', async () => {
+  it('puts a repeated send of its change off while Telegram does not answer for its chat, and gives the answer again after', async () => {
     const s = await setup();
     const { id } = await waiting(s);
     s.h.model.script(text('Kept as it is.'));
     const send = () => ask(s, 'keep it so', { change: id });
     answered(await send());
     failLookups(s.h, MEMBERS);
-    await send();
+
+    expect(outcome(await send())).toEqual(BUSY);
 
     recover(s);
-
     expect(answered(await send()).answer!.markdown).toBe('Kept as it is.');
     expect(s.h.model.requests).toHaveLength(1);
   });

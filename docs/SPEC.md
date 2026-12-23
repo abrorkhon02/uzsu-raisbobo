@@ -1048,7 +1048,9 @@ each set of chats once. A lookup that failed counts as not open.
   read of the history.
 - A thread, a follow-up and Post to chat take the chats of the answer on to what they make.
 - A new card that takes the place of others is bound, from the moment its row is written, to its own chats and to those of every
-  card it takes the place of, at the highest of their ranks. A row names one group, so a card bound to another group than the
+  card it takes the place of whose chats are open to the asker at that moment, at the highest of their ranks. A card whose chats
+  are closed, or cannot be looked up, is replaced all the same, nothing of it is joined, and the model is told the neutral line
+  only. The card a turn changes is judged again here. A row names one group, so an open card bound to another group than the
   new one is not replaced and both stay. In a turn that changes a card the new cards and the answer hold the chats of that card
   whether or not it is replaced, since the model read it. An answer holds the chats of a replaced card too when the model was
   told its words. Those chats are looked up again before the answer is kept and before it is given a second time.
@@ -1065,6 +1067,8 @@ each set of chats once. A lookup that failed counts as not open.
   (`src/bot/summaryReply.ts`), and left out of the turn when that is not open or cannot be read. A message of Rais
   without either is taken as an ordinary one until it is 180 days old, when every row is purged, and its text is left
   out after that. The new answer is judged again before it goes out, and a repeated send of the Mini App once more.
+  A repeated send is refused when the quoted answer, or a chat the answer holds through a card, is closed by then, and gets
+  the 503 `busy` while one of them cannot be looked up.
   When a lookup of that last check in the Mini App fails, the answer is dropped and the send gets the 503 `busy`; a
   question already stored stays, and the same send takes it over. One with files or a recording is withdrawn instead,
   since the same send stores it anew.
@@ -1145,8 +1149,9 @@ send that is unknown, has ended or belongs to somebody else answers `{}`.
 run, oldest first, to their asker only, and absent when there are none. Each is
 `{ id, messageId, kind, title, lines, items, state, doAll }`. For 30 minutes after a card ended (`ENDED_CARDS_MS`) the list
 keeps `{ id, messageId, kind, state, replaced?, replacedBy?, results? }` of it, where `state` is how it ended in the words of the table
-below, and `replaced: true` when a new card took its place, with the id of that card as `replacedBy`. Which card it was is
-held in memory for as long as an ended card is listed; after a restart `replaced: true` stands alone. A card past its ten minutes is `expired` there at once,
+below, and `replaced: true` when a new card took its place, with the id of that card as `replacedBy`. The row of the replaced
+card keeps `{ end: 'replaced', by }` in place of its payload, so `replacedBy` survives a restart; a row without `by` gives
+`replaced: true` alone. A card past its ten minutes is `expired` there at once,
 before the sweep has ended it. `results` says what became of each action (`cardResults` in `src/tools/actions.ts`): one
 `{ what, title, identifier?, url?, state, sentence? }` for a single action, and one per step for a list of Linear changes,
 in the order of the steps and at most 100. `what` and `title` are those of the card's item, the title cut at 120 characters;
@@ -1539,10 +1544,10 @@ which cards stand together and what a read, a press or a change makes of them ar
 of a list are `steps.js`, how one action is drawn is `items.js`).
 
 - One action is one card: a quiet line saying what will happen and where, the title, the text up to four lines with "Show more", the facts with the old value of a change, the field "Change something", then Do it and Skip. An act that cannot be taken back has a red button that names it ("Cancel meeting").
-- Two or more actions, also the steps of one list of Linear changes, are a plain list, with a count above only when they are of different kinds. The x of a row leaves it out and gives it back, a tap opens it in place. The row of a new task names its assignee and its due date, or its team when it has neither. "Do all 3" becomes "Do 2" when one is left out, and "Skip all" when none is left. The buttons stay at the end of the view above the composer while a long list scrolls.
+- Two or more actions, also the steps of one list of Linear changes, are a plain list, with a count above only when they are of different kinds. The x of a row leaves it out and gives it back, a tap opens it in place. A row that opens is scrolled into view: what it opened stands above the pinned buttons, and of a row taller than the view the title stands below the header. A row already in view stays, closing one and a redraw scroll nothing, the reader's own scroll stops the move, and with reduced motion it is made at once. The row of a new task names its assignee and its due date, or its team when it has neither. "Do all 3" becomes "Do 2" when one is left out, and "Skip all" when none is left. The buttons stay at the end of the view above the composer while a long list scrolls.
 - The field always stands above Do it and Skip. While words stand in it Do it, Do all and One by one take no press. Escape empties it. Sent, the words are a reply to the card message and the call names the card in `change`; they stand under the title of the step they are for, with a line "Leave out: <title>" for every other step the person left out, and the step itself is no longer left out.
 - A change is on its way while it is in the reply bar or the waiting message, is being answered, stands as not sent, or was answered and the cards are not read yet. Its card takes no Do it, and a list card also keeps its steps as they are: none is left out or brought back, and the marks send nothing, a skip of all of them included. When the card is replaced meanwhile the change names the new version, in `change` and in the reply; only a retry of a send that may be stored goes word for word as the first. With files or as a recording the message is a plain reply without `change` and lets go of the card. While the waiting message holds a file, words typed on a card stay in its field.
-- A card is swapped for a new one, in its place, only along `replacedBy`, and the steps left out go with it where exactly one step of the new version has the same `what` and title. With `replaced` alone the old card goes and the new one is a card of its own. A card that ran or was skipped is never swapped.
+- A card is swapped for a new one, in its place, only along `replacedBy`, and the steps left out go with it where exactly one step of the new version has the same `what` and title; a card of one action left out stays left out as a whole. A new version that a check brought before the old card ended stands on its own until then, and moves into the old one's place with those marks. With `replaced` alone the old card goes and the new one is a card of its own. A card that ran or was skipped is never swapped.
 - When a card joins a deck on screen or takes another's place there, the deck takes no tap for a moment, as a list as well as one by one.
 - Cards with their own yes are rows of the list too. Do all leaves them, and they are asked one at a time after it. A list that holds one card only runs as a whole, with `own` when that card needs its own yes.
 - One by one shows one action at a time. On a list of Linear changes Do it and Skip only mark a step, and the last mark sends the card once, with `without`, or as `skip` when every step was skipped. While words stand in the field of a step, or a change of the card is on its way, nothing is sent: the page goes to the step with the words, or stays where it is, and with that a button "Do 2" comes at the end of the card. It takes no press while the words stand or the change is on its way, as Do it does, and then sends the marks. Typing and deleting words never changes the height of the card. The button goes when a mark is taken back, the marks are sent or the card is replaced. The shown action is kept by its id and step, not by its place. When it goes, the next one is shown and takes no press for a moment.
@@ -2267,13 +2272,22 @@ A change comes first: the Mini App names the card it changes (`change` of `POST 
 Mini App or in Telegram, is no change and goes by the words alone. The new card takes the place of the changed card when it
 writes everything that one would, whatever the words are, but not when the words
 ask for one more and it makes the task of the same title in another team ("also for the UK"). Otherwise it does when
-the message has words of its own, none of them asks for one more, joins something ("add", "and") or asks for something new, the two cards have a kind of action in
+the message has words of its own, none of them asks for one more, asks to add ("add", "hinzufügen", "добавь", "qo'sh") or
+for something new, no word that only joins ("and", "plus", "und", "и", "va", "ва", "hamda", "ҳамда") opens the message, or
+stands anywhere in it while the new card lacks a title of the old one ("make it Friday and give it to Bek" is a change, a
+title of a step left out does not count), the two cards have a kind of action in
 common (all changes of one task are one kind, a list has the kinds of its steps), the new one has at least as many
 actions, when the old one makes nothing new, both act on at least one same task, meeting, person, page, poll or
 message ("OPS-13 to done", said to a card about OPS-12, is a request of its own), and an invite is for the same address or for the
 same team and project. Steps named in a line "Leave out: <title>" count for neither. Those lines and the title of the changed step
 before the colon come from the page and are not read as words of the person. When none of this holds both cards stay. Of several
 cards of one turn only one takes the place. In such a turn the words correct no other card; one that (a) holds for goes all the same.
+The changed card is read again before a new one is posted, and a card that took its place meanwhile is followed, but for one
+of the same turn. If it runs, or its run ended (done, failed, not confirmed or broken off), no card is posted and the tool
+fails, saying that the card was pressed meanwhile and how it ended, so nothing new is made unless the person asks. A press
+can still land after that read. When the old card then cannot be ended because it was pressed, the new card is taken back
+(cancelled) and the tool fails in the same way, so no card stands that repeats what was run. A card that was cancelled,
+skipped or expired meanwhile leaves the new one an ordinary card.
 In a turn without a change one of these must hold.
 (a) The new one writes everything the old one would on the same existing issue, meeting, person or page.
 (b) Both are for a new thing of the same title (task, meeting, reminder, poll, page, idea) or are texts for the same

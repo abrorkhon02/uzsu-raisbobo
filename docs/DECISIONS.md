@@ -645,7 +645,7 @@ Overrules: the part of D-082 by which a page posted to a group lists no sources.
 
 Decision: while an answer is being made, the Mini App shows its asker what Rais is doing, as fixed sentences per step without a word of the question. It lists the cards that wait, and they are confirmed there one by one or together with Do all. Linear comments, invites, polls, pins, ideas, saved facts, forgetting, changes to a meeting and meetings with invitees keep their own press, also in the app. Who may read a saved fact is chosen in Telegram only. Only a card that was never started can be pressed again. A card that failed with nothing made is asked of Rais again; one made in part, or possibly made, is reported as such and not as failed. A change that happened is reported as done, whatever fails or lapses after it. A save or forget card whose source message could not be looked up waits again and Telegram says so, unless a newer card corrected it meanwhile. A card shows only to an asker whose rank now opens its stored row. The regular check of an open page takes a membership answer up to 30 seconds old and, without one, says that the cards are unknown; loading the history asks fresh. How a card ended is told by the server, for 30 minutes after its end, and never read from the text of the chat. The work of an answer is shown for as long as the turn runs, and a page takes its line away after two minutes without news.
 Why: owner, 2026-12-22, "allow confirm all and confirm one by one". Cards that reach other people or delete something must not leave on a press meant for several.
-Status: built, not released.
+Status: built, not released. Overruled in part by D-104.
 Overrules: none.
 
 ### D-088 2026-12-22 Rais sends the deadline reminders, in private
@@ -756,7 +756,14 @@ Overrules: the place of the rules in D-092.
 
 ### D-103 2026-12-23 A change typed on a card names the card
 
-Decision: words typed in the field of a card are sent with the id of that card (`change`), and only then may a new card be its new version. A plain reply to a card, in the app or in Telegram, goes by its words alone. A change that names a replaced card means the one that took its place. The list of cards names the successor of a replaced one (`replacedBy`). Which cards a new one replaces is decided before it is stored, and it is bound to the chats all of them were drawn from, as is the answer that read them. One call that works takes one failed step of its tool out of the live steps, never one of its own round.
+Decision: words typed in the field of a card are sent with the id of that card (`change`), and only then may a new card be its new version. A plain reply to a card, in the app or in Telegram, goes by its words alone. A change that names a replaced card means the one that took its place. The list of cards names the successor of a replaced one (`replacedBy`). Which cards a new one replaces is decided before it is stored, and it is bound to the chats all of them were drawn from, as is the answer that read them. Only a card whose chats are open to the asker then hands on its chats and rank; a closed or unknown one is replaced, nothing of it is joined and the model hears the neutral line. The row of a replaced card names its successor, so the name survives a restart. A repeated send answers busy while the chats of its cards or its quote cannot be looked up. A word that only joins ("and") keeps both cards only when it opens the message or when the new card lacks a title of the old one; "add" keeps both wherever it stands. The changed card is read again before the new one is posted: if it was pressed to run, no new card is made and the model is told how it ended. A press that lands after that read has the new card taken back. A card that was cancelled, skipped or expired meanwhile leaves an ordinary card. One call that works takes one failed step of its tool out of the live steps, never one of its own round.
 Why: the review of 2026-12-23 found that a change went out as an ordinary reply and the server guessed from its words what was meant. A second change of one card left two waiting cards for the same tasks, a request for one more thing replaced the card, and a new version lost the chats of the old one, so it stayed readable to a person who had left them.
 Status: built, not released.
 Overrules: nothing.
+
+### D-104 2026-12-23 Cards say what will happen
+
+Decision: one action is a card about the task with its field always above Do it and Skip. Several actions are always a plain list with leave out, open in place at full width, Do all and One by one. Steps and results fold to a quiet line. A change is typed on the card itself.
+Why: owner, 2026-12-23.
+Status: built, not released.
+Overrules: D-087 in part.
