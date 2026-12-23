@@ -748,8 +748,9 @@ asker only. `verb` is a line of the same rotation. `steps` lists the tool calls 
 never holds a word of the question or of what was found, a tool without one reads "Look something
 up", `state` is `waiting`, `running`, `done`, `failed` or `waiting_for_you` (the step posted a
 card), and a failed step has a fixed `note`. A chat summary that ends the turn is `done` when it was made and `failed`
-when a line stands in its place; a step the turn ended before is `failed`. Once a call of a tool ends `done` or
-`waiting_for_you`, the earlier `failed` steps of the same tool leave the list; the other steps keep their `id`, and with
+when a line stands in its place; a step the turn ended before is `failed`. When a call of a tool ends `done` or
+`waiting_for_you`, one `failed` step of the same tool from an earlier round of calls leaves the list, never one of its own
+round, since two calls of one round are two things; the other steps keep their `id`, and with
 fewer than three left there is no list. The work is held in memory only, is never logged,
 and is shown for as long as the turn runs, however long the answer takes.
 The response of `POST /api/chat/send` carries `steps`, the same list with the final states, when
@@ -1045,6 +1046,11 @@ each set of chats once. A lookup that failed counts as not open.
   when a lookup failed, and no sources, quote, thread or post. An open page keeps the text on the screen until its next
   read of the history.
 - A thread, a follow-up and Post to chat take the chats of the answer on to what they make.
+- A new card that takes the place of others is bound, from the moment its row is written, to its own chats and to those of every
+  card it takes the place of, at the highest of their ranks. A row names one group, so a card bound to another group than the
+  new one is not replaced and both stay. In a turn that changes a card the new cards and the answer hold the chats of that card
+  whether or not it is replaced, since the model read it. An answer holds the chats of a replaced card too when the model was
+  told its words. Those chats are looked up again before the answer is kept and before it is given a second time.
 - A confirmation card holds the chats of the answer it was proposed from on its own row and closes with them: in the list
   of the Mini App (`cards`), at a press there ("Confirming cards in the app"), at a page turn in Telegram, and in the words
   of the last or a replaced card the model is told, where the neutral line stands instead. One decision judges all cards
@@ -1137,8 +1143,9 @@ send that is unknown, has ended or belongs to somebody else answers `{}`.
 `changes`, and `history` without `before`, also carry `cards`: the confirmation cards of this conversation that wait or
 run, oldest first, to their asker only, and absent when there are none. Each is
 `{ id, messageId, kind, title, lines, items, state, doAll }`. For 30 minutes after a card ended (`ENDED_CARDS_MS`) the list
-keeps `{ id, messageId, kind, state, replaced?, results? }` of it, where `state` is how it ended in the words of the table
-below, and `replaced: true` when a corrected card took its place. A card past its ten minutes is `expired` there at once,
+keeps `{ id, messageId, kind, state, replaced?, replacedBy?, results? }` of it, where `state` is how it ended in the words of the table
+below, and `replaced: true` when a new card took its place, with the id of that card as `replacedBy`. Which card it was is
+held in memory for as long as an ended card is listed; after a restart `replaced: true` stands alone. A card past its ten minutes is `expired` there at once,
 before the sweep has ended it. `results` says what became of each action (`cardResults` in `src/tools/actions.ts`): one
 `{ what, title, identifier?, url?, state, sentence? }` for a single action, and one per step for a list of Linear changes,
 in the order of the steps and at most 100. `what` and `title` are those of the card's item, the title cut at 120 characters;
@@ -1304,6 +1311,14 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
 - A question reads the rows of its own conversation, and in a thread also the
   origin answer, never other rows of the chat that answer is in. A thread is a
   follow-up: the same tools, no files (400), a rank at least the origin's.
+- `send` with `change: "<card id>"` changes a card: the text is what the person typed in the field of that card, and
+  `reply.messageId` names its message for display only. A quote, files, a recording or an id of another form with it is a 400,
+  and so is a retry of the send that names another card or none. The card is looked up when the turn begins, after any turn
+  before it in the conversation: the person's own waiting card of the private chat, or, when it was replaced, the card that took its
+  place, followed to the end. For any other id, and for a card its person may not see now (ended, running, unknown, of another
+  person, drawn from a chat that is closed to them or could not be asked about), and in a follow-up or a thread, which post no card, the
+  message is an ordinary question; the response never says why. Otherwise the model gets the card's title and fields with a
+  fixed sentence (`changedCardBlock`), and the tools of its kind are loaded.
 - `send` with `reply: { quote }` and no `messageId` quotes the answer the thread
   follows, in the first send and in later ones. The server compares the words with
   that answer, read fresh. Words it does not hold, and a quote outside a thread, are
@@ -2243,15 +2258,18 @@ cancelled, expired, interrupted). A new card that corrects a waiting one takes i
 (`src/services/corrections.ts`): the old action is cancelled in the store, so a press on it is refused with
 "Already handled.", and its card loses its buttons and reads "Replaced by the card below." The application
 decides, never the model. Both cards must be of the same asker, chat and topic and answer different messages.
-A reply comes first: the message replies to the old card, in the Mini App or in Telegram, and that card still waits. The new card
-takes the place of that card when it writes everything the old one would, whatever the words are, but not when the words
+A change comes first: the Mini App names the card it changes (`change` of `POST /api/chat/send`). A reply to a card, in the
+Mini App or in Telegram, is no change and goes by the words alone. The new card takes the place of the changed card when it
+writes everything that one would, whatever the words are, but not when the words
 ask for one more and it makes the task of the same title in another team ("also for the UK"). Otherwise it does when
-the message has words of its own, none of them asks for one more or something new, the two cards have a kind of action in
+the message has words of its own, none of them asks for one more, joins something ("add", "and") or asks for something new, the two cards have a kind of action in
 common (all changes of one task are one kind, a list has the kinds of its steps), the new one has at least as many
-actions, and, when the old one makes nothing new, both act on at least one same task, meeting, person, page, poll or
-message ("OPS-13 to done", said to a card about OPS-12, is a request of its own). Steps named in a line "Leave out: <title>" count for neither. Those lines and the title of the changed step
-before the colon come from the page and are not read as words of the person. Without such a
-reply, or when it does not hold, one of these must hold.
+actions, when the old one makes nothing new, both act on at least one same task, meeting, person, page, poll or
+message ("OPS-13 to done", said to a card about OPS-12, is a request of its own), and an invite is for the same address or for the
+same team and project. Steps named in a line "Leave out: <title>" count for neither. Those lines and the title of the changed step
+before the colon come from the page and are not read as words of the person. When none of this holds both cards stay. Of several
+cards of one turn only one takes the place. In such a turn the words correct no other card; one that (a) holds for goes all the same.
+In a turn without a change one of these must hold.
 (a) The new one writes everything the old one would on the same existing issue, meeting, person or page.
 (b) Both are for a new thing of the same title (task, meeting, reminder, poll, page, idea) or are texts for the same
 issue or page, and the words are a correction. Then only the last turn that left such a card is meant.
@@ -2270,7 +2288,7 @@ person to only one of its team and project, so it is looked up first like a fail
 went through is looked up first, each step of a list on its own, and only the rest is made again; when no tool can show
 it, the answer asks before making it again. `failed` is also stored when Linear's answer was lost and when a list made
 only part of its steps. The list of waiting cards is kept in memory: after a restart older
-cards stay pressable until they expire. Every Linear write of a single card (the change,
+cards stay pressable until they expire, except one a change names. Every Linear write of a single card (the change,
 the comment, the create and each log comment) asks for the asker's role fresh right
 before each send attempt, the retry after a rate limit included, and the role must
 still be the one the press ran with. A lapse before the card's first write ends it

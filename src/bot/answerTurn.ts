@@ -49,6 +49,8 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 
   confirmCards: (userId: number, pressed: PressedCards) => Promise<ConfirmOutcome>;
   /** `ActionService.openCards`. */
   openCards: ActionService['openCards'];
+  /** `ActionService.cardUnderChange`. */
+  cardUnderChange: ActionService['cardUnderChange'];
 };
 
 /**
@@ -179,6 +181,8 @@ export interface AnswerTurnInput {
   thread?: true;
   /** The message this web chat question replies to, already validated by the caller; the quote reaches the model as data only. */
   reply?: ChatReplyRef;
+  /** The id of the card the question changes, as the caller sent it; it is looked up when the turn begins. */
+  change?: string;
   /** What the answer that `reply` quotes is bound to, already checked by the caller; absent when it was drawn from no other chat. */
   quoted?: QuotedAnswer;
   /** Told the id of the question's row, of the row on what was changed, if any, and of the answer's row, each before that row is stored. */
@@ -211,6 +215,8 @@ export type AnswerTurnResult =
       answer: AnswerTurnAnswer | null;
       /** What the turn did before a summary or a code answer: a row of its own ahead of the answer's, which may hold a neutral line or nothing. */
       told?: { id: number; at: Date; markdown: string };
+      /** Whether the cards the turn read are open to the person now, read fresh: asked before the answer is given again. Absent when none was drawn from other chats. */
+      cardsNow?: () => Promise<PageVerdict>;
       /** The access rank the turn was answered in: a caller shows the result only to someone who holds it now. */
       rank: AnswerRank;
       /** Set when the answer is a chat summary: whom it discloses, for the caller to judge its scope again before showing it. */
@@ -446,6 +452,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   // The rows of a thread under a summary hold neutral lines, so its earlier answers come from their pages.
   const earlier = input.thread === true && input.followUp?.kind === 'summary' ? await earlierBlock(deps, input, input.followUp, rank) : [];
   const stored: Promise<void>[] = [];
+  // Looked up here, once the turn before it is done: that one may have put a new card in its place. A follow-up posts no card.
+  const changes = input.change === undefined || input.followUp !== undefined ? undefined : ((await deps.cardUnderChange(userId, input.change)) ?? undefined);
   const facts: TurnFacts = {
     messageId: questionId,
     date: askedAt,
@@ -454,8 +462,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     cards: { posted: 0 },
     pings: newTurnPings(),
     askerText: text,
-    ...(input.reply?.messageId === undefined ? {} : { webReplyTo: input.reply.messageId }),
-    ...(input.quoted === undefined ? {} : { quoted: joinOrigins(input.quoted) }),
+    ...(changes === undefined ? {} : { changes }),
+    ...(input.quoted === undefined && changes === undefined ? {} : { quoted: joinOrigins(input.quoted, changes?.origins) }),
     // A follow-up carries the page's question and Markdown as quoted context; the runner allows only the follow-up reads.
     ...(input.followUp === undefined ? {} : { followUpContext: [followUpBlock(input.followUp), ...earlier].join('\n\n') }),
   };
@@ -498,19 +506,35 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   // Telegram is asked anew, which the memory goes by when it stores the answer. The caller reads the access again before it shows any of it.
   await deps.access.tier(userId, { fresh: true });
   // The notes name steps in words that may come from the followed or the quoted answer, so they stay out once it is not open.
-  if (!(await drawnStillOpen(input))) facts.sourceLost = true;
+  if (!(await drawnStillOpen(deps, input, rank, facts))) facts.sourceLost = true;
   // The final answer of a turn that left something behind and cannot go on: a retry gets it again and runs nothing twice.
   const markdown = endTurn({ kind: 'fixed', text: '', ...afterChange('failed') }, facts)?.text ?? '';
   const at = clock();
   input.onRow?.(answerId);
-  await memory.recordAnswer({ chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId, messageId: answerId, text: markdown, tier: path.tier, rank, ...joinOrigins(input.followUp, input.quoted) });
-  return { kind: 'answered', question, answer: { id: answerId, at, markdown, sources: [] }, rank };
+  await memory.recordAnswer({ chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId, messageId: answerId, text: markdown, tier: path.tier, rank, ...joinOrigins(input.followUp, facts.quoted) });
+  return { kind: 'answered', question, answer: { id: answerId, at, markdown, sources: [] }, rank, ...cardsReadOf(deps, input, rank, facts) };
 }
 
-/** Whether the answers this question follows and quotes are open to the asker now; a check that failed counts as not open. */
-async function drawnStillOpen({ followUp, quoted }: AnswerTurnInput): Promise<boolean> {
+/**
+ * Whether the cards this turn read, the one it changes and those a new card took the place of, are open to the asker now,
+ * read fresh by the rule and the rank the turn's answer is stored with; undefined when no such card was drawn from other chats.
+ */
+function cardsVerdict(deps: Pick<AnswerTurnDeps, 'access' | 'memory'>, { userId, quoted }: AnswerTurnInput, rank: AnswerRank, facts: TurnFacts): (() => Promise<PageVerdict>) | undefined {
+  const bound = facts.quoted ?? {};
+  const before = joinOrigins(quoted);
+  const more = (bound.sourceChatIds?.length ?? 0) > (before.sourceChatIds?.length ?? 0) || bound.originChatId !== before.originChatId;
+  return more ? () => originsJudge(() => newDecision(deps), userId)({ rank, ...bound }) : undefined;
+}
+
+const cardsReadOf = (...of: Parameters<typeof cardsVerdict>): { cardsNow?: () => Promise<PageVerdict> } => {
+  const cardsNow = cardsVerdict(...of);
+  return cardsNow === undefined ? {} : { cardsNow };
+};
+
+/** Whether the answers this question follows and quotes, and the cards its turn read, are open to the asker now; a check that failed counts as not open. */
+async function drawnStillOpen(deps: Pick<AnswerTurnDeps, 'access' | 'memory'>, input: AnswerTurnInput, rank: AnswerRank, facts: TurnFacts): Promise<boolean> {
   try {
-    const verdicts = await Promise.all([followUp?.verdictNow(), quoted?.verdictNow()]);
+    const verdicts = await Promise.all([input.followUp?.verdictNow(), input.quoted?.verdictNow(), cardsVerdict(deps, input, rank, facts)?.()]);
     return verdicts.every((verdict) => verdict === undefined || verdict === 'open');
   } catch {
     return false;
@@ -545,7 +569,8 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   const followUp = input.followUp;
   // What a quoted answer was drawn from is in this one too, so it is kept only while that is open.
   // Proven closed refuses; a lookup that failed proves nothing, so the turn ends as busy.
-  const quoted = input.quoted === undefined ? 'open' : await input.quoted.verdictNow();
+  const quotes = await Promise.all([input.quoted?.verdictNow(), cardsVerdict(deps, input, rank, facts)?.()]);
+  const quoted: PageVerdict = quotes.includes('closed') ? 'closed' : quotes.includes('unknown') ? 'unknown' : 'open';
   if (followUp !== undefined) {
     if (input.start === undefined && !(await conversationStands(deps, input))) return { kind: 'refused' };
     const followed = quoted === 'closed' ? 'closed' : await followUpVerdict(deps, userId, rank, followUp);
@@ -563,11 +588,12 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
     }
   }
 
-  if (reply === null) return { kind: 'answered', question, answer: null, rank, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };
+  const cardsRead = cardsReadOf(deps, input, rank, facts);
+  if (reply === null) return { kind: 'answered', question, answer: null, rank, ...cardsRead, ...(path.tier === 'exec' && facts.cards!.posted > 0 ? { notice: 'card_in_chat' as const } : {}) };
 
   const answerTier: AnswerTier = path.tier;
   const fixedLine = isFixedLine(reply);
-  const keep = { tier: answerTier, rank, ...(fixedLine ? {} : joinOrigins(input.followUp, input.quoted)), row: { chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
+  const keep = { tier: answerTier, rank, ...(fixedLine ? {} : joinOrigins(input.followUp, facts.quoted)), row: { chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
   const { shown, kept } =
     reply.kind === 'summary'
       ? await summaryAnswer(deps, input, reply, { line: summaryLine(reply.about), sourceChatIds: reply.targetIds }, keep)
@@ -591,7 +617,7 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   const askedQuestion = { ...question, ...(reaction === undefined ? {} : { reaction }) };
   // A failed code answer is one all the same: its question goes on from there.
   const unanswered = fixedLine && reply.kind !== 'model';
-  return { kind: 'answered', question: askedQuestion, ...told, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary, ...(records && kept.rowKept ? {} : { unsaved: true as const }) }, rank, ...summary, ...(unanswered ? { unanswered: true as const } : {}) };
+  return { kind: 'answered', question: askedQuestion, ...told, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary, ...(records && kept.rowKept ? {} : { unsaved: true as const }) }, rank, ...cardsRead, ...summary, ...(unanswered ? { unanswered: true as const } : {}) };
 }
 
 /**

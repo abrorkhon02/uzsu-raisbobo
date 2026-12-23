@@ -16,7 +16,7 @@ export interface WorkStep {
   note?: string;
 }
 
-type PlannedStep = WorkStep & { tool: string };
+type PlannedStep = WorkStep & { tool: string; /** The calls planned together are of one round. */ round: number };
 
 /** A running answer as its asker sees it. */
 export interface ShownWork {
@@ -35,6 +35,8 @@ interface Work {
   steps: Map<string, PlannedStep>;
   /** How many steps were planned so far: the number of a step stays its own when another one leaves. */
   planned: number;
+  /** How many rounds of calls were planned so far. */
+  rounds: number;
 }
 
 const keyOf = (userId: number, conversationId: ConversationId): string => `${userId}:${conversationId ?? ''}`;
@@ -45,7 +47,7 @@ export interface WorkStatusHandle extends LiveStatusHandle {
   steps(): WorkStep[] | undefined;
 }
 
-const listed = (steps: Map<string, PlannedStep>): WorkStep[] | undefined => (steps.size < STEPS_SHOWN_FROM ? undefined : [...steps.values()].map(({ tool: _, ...step }) => step));
+const listed = (steps: Map<string, PlannedStep>): WorkStep[] | undefined => (steps.size < STEPS_SHOWN_FROM ? undefined : [...steps.values()].map(({ tool: _tool, round: _round, ...step }) => step));
 
 /**
  * The answers being made now, by person and conversation, for the Mini App. Fed by the calls that feed the status
@@ -92,14 +94,15 @@ export class LiveWork {
       steps: () => (work === undefined ? undefined : listed(work.steps)),
       begin: () => {
         if (work === undefined) {
-          work = { startedAt: this.clock().getTime(), verbs: statusVerbs, first: 0, since: 0, steps: new Map(), planned: 0 };
+          work = { startedAt: this.clock().getTime(), verbs: statusVerbs, first: 0, since: 0, steps: new Map(), planned: 0, rounds: 0 };
           this.running.set(key, work);
         }
         say(statusVerbs);
       },
       plan: (calls) => {
         if (work === undefined) return;
-        for (const { id, tool } of calls) work.steps.set(id, { id: String((work.planned += 1)), text: workStep(tool), state: 'waiting', tool });
+        const round = (work.rounds += 1);
+        for (const { id, tool } of calls) work.steps.set(id, { id: String((work.planned += 1)), text: workStep(tool), state: 'waiting', tool, round });
       },
       step: (tool, id) => {
         say(statusToolVerbs(tool));
@@ -111,11 +114,9 @@ export class LiveWork {
         if (work === undefined || step === undefined) return;
         finish(step, end);
         if (step.state === 'failed') return;
-        // A call that ends well makes up for the calls of its tool that failed before it.
-        for (const [before, other] of work.steps) {
-          if (before === id) break;
-          if (other.tool === step.tool && other.state === 'failed') work.steps.delete(before);
-        }
+        // A call that ends well makes up for one call of its tool that failed in an earlier round: two calls of one round are two things.
+        const madeUp = [...work.steps].find(([, other]) => other.tool === step.tool && other.state === 'failed' && other.round < step.round);
+        if (madeUp !== undefined) work.steps.delete(madeUp[0]);
       },
       stop: () => {
         // A turn may end with steps under way or not begun, as when access is lost or a call throws.

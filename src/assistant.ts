@@ -20,7 +20,7 @@ import { normalizeTurnUrl } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { Citations, markedSources, movedMarks, type MarkedText } from './format/citations';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, HISTORY_INTRO, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock } from './model/prompt';
+import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, HISTORY_INTRO, NOT_DONE_PREFIX, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock } from './model/prompt';
 import { languageOf } from './language';
 import type { People } from './people';
 import { namesOwnCard, NO_CARD_POSTED } from './model/cardClaims';
@@ -608,13 +608,14 @@ export class Assistant {
       logger.info({ event: 'access_lost' }, 'access lost while answering');
       return left.sourceLost === true ? { ...this.fixedEnding('chatFileNoAccess'), record: false } : null;
     };
+    const changes = turn.context.turn?.changes;
     const [{ blocks: context, cardWaits, history: built }, rosters, recentFiles, country, corrected, openCard] = await Promise.all([
       this.turnContext(turn),
       this.rosters(turn),
       chatFiles?.listing() ?? null,
       this.options.tools.askerCountry(turn.context),
-      // Words that take something back mean the newest card this person was sent, so the question carries that card.
-      turn.context.turn?.followUpContext === undefined && takesBack(turn.context.turn?.askerText ?? turn.text) ? this.options.tools.newestCard(turn.context) : null,
+      // Words that take something back mean the newest card this person was sent, so the question carries that card; a change of a card carries its own.
+      changes === undefined && turn.context.turn?.followUpContext === undefined && takesBack(turn.context.turn?.askerText ?? turn.text) ? this.options.tools.newestCard(turn.context) : null,
       turn.context.turn?.followUpContext === undefined ? this.options.tools.openCardKind(turn.context) : null,
     ]);
     // Undefined outside a private conversation, and once the API refused the request it was in.
@@ -638,6 +639,7 @@ export class Assistant {
       ...(groupNote === null ? [] : [{ type: 'text' as const, text: groupNote }]),
       ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
       ...(corrected === null ? [] : [{ type: 'text' as const, text: newestCardBlock(corrected) }]),
+      ...(changes === undefined ? [] : [{ type: 'text' as const, text: changedCardBlock(changes.card) }]),
       { type: 'text', text: turn.messageLabel },
       ...turn.files.map(fileBlock),
       { type: 'text', text: turn.followUpInstruction === undefined ? turn.text : `${turn.text}\n\n${turn.followUpInstruction}` },
@@ -649,6 +651,7 @@ export class Assistant {
       // While a card waits, any message may be a word on it ("add Bek too"), and words that take something back may mean a card already pressed.
       ...(openCard === null ? [] : [CARD_GROUPS[openCard]]),
       ...(corrected === null ? [] : [CARD_GROUPS[corrected.kind]]),
+      ...(changes === undefined ? [] : [CARD_GROUPS[changes.kind]]),
     ];
     // What the model and the tools said since the question, a load of tools the words already asked for included.
     const said: Anthropic.MessageParam[] = [...groups.preload(named.filter((group) => group !== null))];

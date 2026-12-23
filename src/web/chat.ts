@@ -98,6 +98,8 @@ interface ReplayEntry {
   quoted: QuotedAnswer | undefined;
   /** The reply as the send carried it; a retry must carry the same one. */
   reply: ChatReplyRef | undefined;
+  /** The card the send changes; a retry must name the same one. */
+  change: string | undefined;
   /** Whether the send asks with the transcript of its recording; a retry must too. */
   voice: boolean;
   /** Set once the turn ended, whatever came of it. */
@@ -125,6 +127,7 @@ interface Turn {
   followUp: FollowUpContext | undefined;
   quoted: QuotedAnswer | undefined;
   reply: ChatReplyRef | undefined;
+  change: string | undefined;
   /** The reply as the turn takes it: without its quote when the quote may not be kept. */
   carried: ChatReplyRef | undefined;
   voice: boolean;
@@ -319,15 +322,15 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return page?.kind === 'summary' ? { reply: kept, summary: page } : { reply: kept, ...quoted };
   };
 
-  const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, quoted, reply, carried, voice }: Turn): Promise<SentTurn> => {
+  const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, quoted, reply, change, carried, voice }: Turn): Promise<SentTurn> => {
     // The work of the turn leaves the board when it ends, so the steps are taken from its own status for the response.
     const live = answer.work.open(userId, conversationId);
-    const sent = answerTurn(answer, { live, userId, conversationId, ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }), ...(quoted === undefined ? {} : { quoted }) }).then((result): SentTurn => {
+    const sent = answerTurn(answer, { live, userId, conversationId, ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }), ...(quoted === undefined ? {} : { quoted }), ...(change === undefined ? {} : { change }) }).then((result): SentTurn => {
       const steps = live.steps();
       return steps === undefined ? result : { ...result, steps };
     });
     countRunning(userId, conversationId, sent);
-    const entry: ReplayEntry = { at: now().getTime(), claim, sent, conversationId, start, pageId, followed, quoted, reply, voice };
+    const entry: ReplayEntry = { at: now().getTime(), claim, sent, conversationId, start, pageId, followed, quoted, reply, change, voice };
     // Deleted first so the entry moves to the newest position, which the pruning relies on.
     replays.delete(key);
     replays.set(key, entry);
@@ -403,6 +406,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (reply === null) return { kind: 'bad_request' };
     const fileIds = parseFiles(body.files);
     if (fileIds === null || (fileIds.length > 0 && pageId !== undefined)) return { kind: 'bad_request' };
+    const { change } = body;
+    // A change is words typed in the field of a card, and nothing else goes along with them.
+    if (change !== undefined && (typeof change !== 'string' || !CARD_ID.test(change) || voice || fileIds.length > 0 || reply?.quote !== undefined)) return { kind: 'bad_request' };
     const typed = text.trim();
     if ((typed.length === 0 && fileIds.length === 0 && !voice) || typed.length > MAX_TEXT_CHARS) return { kind: 'bad_request' };
     // Everything asked before the turn is one decision; the turn asks again when it begins and before it stores the answer.
@@ -441,8 +447,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const at = now().getTime();
     prune(at);
     const current = standing(key, at);
-    // A retry repeats the send it retries: in another conversation, naming another page, or none where one was named, or typing what was spoken, is a different request.
-    if (current !== undefined && (current.conversationId !== conversationId || current.pageId !== followedPage || current.voice !== voice || !sameReply(current.reply, reply))) {
+    // A retry repeats the send it retries: in another conversation, naming another page, or none where one was named, changing another card, or typing what was spoken, is a different request.
+    if (current !== undefined && (current.conversationId !== conversationId || current.pageId !== followedPage || current.voice !== voice || current.change !== change || !sameReply(current.reply, reply))) {
       // A send that joined a thread deleted since now names another one; it is refused as any repeat of a deleted one.
       const gone = current.conversationId !== null && (await answer.store.conversationDeleted(userId, current.conversationId));
       return { kind: gone ? 'refused' : 'bad_request' };
@@ -460,7 +466,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const start = asked.replayed !== undefined ? asked.start : 'start' in target ? { ...target.start, title: target.title ?? conversationTitle(asked.text) } : undefined;
     let result: SentTurn;
     try {
-      result = await (asked.replayed ?? runSend({ key, userId, clientId, text: asked.text, claim: asked.claim, held: asked.held, conversationId, start, thread: origin !== undefined, pageId: followedPage, followed, followUp, quoted, reply, carried, voice }));
+      result = await (asked.replayed ?? runSend({ key, userId, clientId, text: asked.text, claim: asked.claim, held: asked.held, conversationId, start, thread: origin !== undefined, pageId: followedPage, followed, followUp, quoted, reply, change, carried, voice }));
     } catch (error) {
       // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
       if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
@@ -485,7 +491,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
     if (!decided) {
       // What a replayed answer follows or quotes is judged first, so the rank read below is the last read and no lower one follows it.
-      const pageOpen = replayed === undefined || (((await followUp?.verdictNow()) ?? 'open') === 'open' && ((await current?.quoted?.verdictNow()) ?? 'open') === 'open');
+      const pageOpen = replayed === undefined || (((await followUp?.verdictNow()) ?? 'open') === 'open' && ((await current?.quoted?.verdictNow()) ?? 'open') === 'open' && ((result.kind === 'answered' ? await result.cardsNow?.() : undefined) ?? 'open') === 'open');
       const [tier, scoped] = await Promise.all([
         answer.access.tier(userId, { fresh: true }),
         result.kind !== 'answered' || result.summary === undefined ? true : deps.delivery.summaryAllowed({ kind: 'summary', originId: userId, ...result.summary }),

@@ -29,7 +29,7 @@ import type { MemoryAsker } from '../memory/memoryAccess';
 import { joinOrigins, type BoundTo } from '../pages/pageAccess';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
-import type { ActionService, Placement } from '../services/actions';
+import type { ActionService, CardUnderChange, Placement, ReplacedCard } from '../services/actions';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type MemberDetails, type PendingKind, type PendingState, type Poll, type PollOptionSnapshot, type RegisterPerson, type Store } from '../store/types';
 import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
@@ -198,8 +198,8 @@ export interface TurnFacts {
   chatTitle: string | null;
   /** The message it replies to in the same chat, if any. */
   replyTo?: { messageId: number; date: Date; /** The topic of the replied message, null outside a topic. */ topicId?: number | null; /** The replied message was written by a bot (Rais itself included). */ fromBot?: boolean };
-  /** The message a question from the web chat replies to. Kept apart from `replyTo`, which tools act on as the message meant by "this". */
-  webReplyTo?: number;
+  /** The waiting card the message changes, as the Mini App names it; `quoted` holds what it was drawn from. */
+  changes?: CardUnderChange;
   /** The other messages of the album this turn answers: part of the question, so left out of its context. */
   siblingIds?: readonly number[];
   /** The turn's pending stores; a card posted in the turn adds its own, so the turn ends only once the card is stored. */
@@ -216,7 +216,7 @@ export interface TurnFacts {
   statusContext?: string;
   /** The earlier answer page a follow-up question continues, sent to the model as quoted context only. */
   followUpContext?: string;
-  /** What the answer the question quotes was drawn from: whatever is kept of this turn is bound to it too. */
+  /** What the answer the question quotes, the card it changes and the cards a new one took the place of were drawn from: whatever is kept of this turn is bound to it too. */
   quoted?: BoundTo;
   /** Marks the status ask this message answered; the model loop runs it once, when the turn is admitted (after the quota and rate checks). */
   statusAnswered?: () => Promise<void>;
@@ -2701,8 +2701,7 @@ export class ToolRunner {
 
   /** Posts the confirmation card of a payload; nothing changes until the asker presses. */
   private async post(payload: ActionPayload, context: ToolContext): Promise<ToolOutcome> {
-    const replaced: string[] = [];
-    const repliesTo = context.turn?.webReplyTo ?? context.turn?.replyTo?.messageId;
+    const replaced: ReplacedCard[] = [];
     const posted = await this.options.actions.propose(
       payload,
       context.tier === 'exec' ? context.asker.telegramId : context.askerId,
@@ -2716,17 +2715,19 @@ export class ToolRunner {
             ...joinOrigins({ sourceChatIds: context.turn.chatFiles?.sourceChats() }, context.turn.quoted),
             ...(context.turn.stored ? { stored: context.turn.stored } : {}),
             ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
-            ...(repliesTo === undefined ? {} : { repliesTo }),
+            ...(context.turn.changes === undefined ? {} : { changes: context.turn.changes }),
             replaced,
           }
         : undefined,
     );
+    // The model is told what these cards said, so its answer and every later card of the turn may repeat it.
+    if (context.turn && replaced.length > 0) context.turn.quoted = joinOrigins(context.turn.quoted, ...replaced.map(({ origins }) => origins));
     if (posted && context.turn?.cards) {
       context.turn.cards.posted += 1;
       if (LINEAR_WRITE_TOOLS.has(payload.kind)) context.turn.cards.linearPosted = true;
     }
     if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
-    return ok({ status: 'awaiting_confirmation', ...(replaced.length === 0 ? {} : { replaced, replaced_note: REPLACED_CARDS_NOTE }) });
+    return ok({ status: 'awaiting_confirmation', ...(replaced.length === 0 ? {} : { replaced: replaced.map(({ card }) => card), replaced_note: REPLACED_CARDS_NOTE }) });
   }
 
   /**

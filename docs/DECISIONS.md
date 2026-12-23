@@ -753,3 +753,10 @@ Decision: the rules of a tool group are sent as a message with the role `system`
 Why: in the lab the strong model twice told the person that it had ignored a block in their message that claimed to be instructions for the Linear tools, so the rules were lost for that turn. In 3 of 9 lab runs "due 15 January", asked on 23 December 2026, became 15 January 2026.
 Status: built, not released. Not measured on the real model.
 Overrules: the place of the rules in D-092.
+
+### D-103 2026-12-23 A change typed on a card names the card
+
+Decision: words typed in the field of a card are sent with the id of that card (`change`), and only then may a new card be its new version. A plain reply to a card, in the app or in Telegram, goes by its words alone. A change that names a replaced card means the one that took its place. The list of cards names the successor of a replaced one (`replacedBy`). Which cards a new one replaces is decided before it is stored, and it is bound to the chats all of them were drawn from, as is the answer that read them. One call that works takes one failed step of its tool out of the live steps, never one of its own round.
+Why: the review of 2026-12-23 found that a change went out as an ordinary reply and the server guessed from its words what was meant. A second change of one card left two waiting cards for the same tasks, a request for one more thing replaced the card, and a new version lost the chats of the old one, so it stayed readable to a person who had left them.
+Status: built, not released.
+Overrules: nothing.

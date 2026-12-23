@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
-import { TIER_RANK, type Access, type LookupLog, type Tier } from '../access';
+import { higherRank, rankReaches, TIER_RANK, type Access, type LookupLog, type Tier } from '../access';
 import { berlinDate, type Clock } from '../clock';
 import { CANCEL_BUTTON, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
@@ -15,8 +15,8 @@ import { KeyedLock } from '../keyedLock';
 import type { KnowledgeSource } from '../notion/sync';
 import { NotionPartialWriteError, type NotionClient } from '../notion/types';
 import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
-import { MEMORY_MS, type ChatMemory } from '../memory/chatMemory';
-import { CLOSED_ANSWER_LINE, drawnFromChats, newDecision, originsJudge, type OriginsJudge } from '../pages/pageAccess';
+import { MEMORY_MS, messageOrigins, type ChatMemory } from '../memory/chatMemory';
+import { CLOSED_ANSWER_LINE, drawnFromChats, joinOrigins, newDecision, originsJudge, type BoundTo, type OriginsJudge } from '../pages/pageAccess';
 import { pollTotalsOf } from './pollSnapshot';
 import { storeFactSink, type FactSink } from '../memory/factSink';
 import { safeUrl } from '../reminders/html';
@@ -66,7 +66,7 @@ import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY }
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, resultsWithinTier, withinTier, type BatchPage } from './batchPages';
 import { builtResults, cardEnd, finishKeeping, keptResults, mayHaveLanded, REPLACED, storedEnd, wasReplaced, WriteStands, type CardEnd, type CardResult, type EndedRow } from './cardEnd';
 import { judgeCard } from './confirmCards';
-import { correctedCards, type AnsweredCard, type PostedCard } from './corrections';
+import { correctedCards, type CardChange, type PostedCard } from './corrections';
 import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 import { dropCancelled, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
 
@@ -117,6 +117,12 @@ class InviteRejection extends Error {
 const meetingLock = new KeyedLock();
 
 /** One asker in one chat and topic, and there in one conversation: the main chat, a thread or a separate chat. */
+/** What a new card is bound to: all that it and the cards it takes the place of were drawn from, at the highest of their ranks. */
+const boundWith = (own: ListedCard['origins'], taken: readonly PostedCard[]): ListedCard['origins'] => ({
+  rank: taken.reduce((rank, { origins }) => (rank === null || origins.rank === null ? (rank ?? origins.rank) : higherRank(rank, origins.rank)), own.rank),
+  ...joinOrigins(own, ...taken.map(({ origins }) => origins)),
+});
+
 const conversationKey = (telegramUserId: number, placement: Placement, conversationId: ConversationId): string =>
   `${placement.chatId}:${placement.threadId ?? 0}:${conversationId ?? 'main'}:${telegramUserId}`;
 
@@ -267,10 +273,27 @@ export interface CardQuestion {
   stored?: Promise<void>[];
   /** The asker's own words of the turn: they tell a correction of a waiting card from one more request. */
   words?: string;
-  /** The message of the placement's chat the question replies to: a waiting card with this id is the one a new card may be the new version of. */
-  repliesTo?: number;
-  /** Gets the title and fields of each waiting card the posted card took the place of. */
-  replaced?: string[];
+  /** The waiting card the question changes: the one a new card may be the new version of. */
+  changes?: CardChange;
+  /** Gets each waiting card the posted card took the place of. */
+  replaced?: ReplacedCard[];
+}
+
+/** A waiting card a new one took the place of, for the turn that posted the new one. */
+export interface ReplacedCard {
+  /** Its title and fields; a neutral line when the chats it was drawn from are not open to the asker now. */
+  card: string;
+  /** What it was drawn from, when its words are given: an answer that may repeat them is bound to the same. */
+  origins: BoundTo;
+}
+
+/** The waiting card a message of the Mini App changes, open to its asker when the turn began. */
+export interface CardUnderChange extends CardChange {
+  kind: PendingKind;
+  /** Its title and fields. */
+  card: string;
+  /** What it was drawn from: the turn that read it is bound to the same. */
+  origins: BoundTo;
 }
 
 /** The toast for a press, and the work that follows once the press is answered: for "Do it", with how the card ended. */
@@ -319,6 +342,8 @@ export interface LeftCard extends Pick<OpenCard, 'id' | 'messageId' | 'kind'> {
   state: CardEnd;
   /** A corrected card took its place. */
   replaced?: true;
+  /** That card; absent once this process does not know it any more. */
+  replacedBy?: string;
   /** One per action that was not left out; only for someone who may see an open card of this kind now and to whom the chats the card was drawn from are open, and absent when the run told none. */
   results?: CardResult[];
 }
@@ -372,6 +397,8 @@ export class ActionService {
   private readonly waiting = new Map<string, PostedCard[]>();
   /** The runs that may still give their card back, by its id, with the card that corrected it meanwhile. */
   private readonly returnable = new Map<string, { replacedBy: string | null }>();
+  /** The card that took the place of each replaced one, by the id of the replaced one, for as long as an ended card is listed. */
+  private readonly successors = new Map<string, { by: string; at: number }>();
   /**
    * What the cards posted by this process were drawn from, by id, with the time of the post: for a page turn of a card whose
    * message has no row in the history (an officer's card in an exec group, a result sent anew as its card could not be edited).
@@ -467,6 +494,14 @@ export class ActionService {
     if (role === null) return false;
     const now = clock();
     const id = this.newId();
+    const own: ListedCard['origins'] = {
+      rank: role === 'exec' ? 'exec' : (question?.rank ?? null),
+      ...(question?.originChatId === undefined ? {} : { originChatId: question.originChatId }),
+      ...(question?.sourceChatIds === undefined || question.sourceChatIds.length === 0 ? {} : { sourceChatIds: question.sourceChatIds }),
+    };
+    // Decided before anything of the card is kept: its row is bound to all that the cards it takes the place of are bound to.
+    const corrected = question === undefined ? [] : await this.cardsToReplace(payload, own, telegramUserId, placement, question);
+    const origins = boundWith(own, corrected);
     await store.createPending({
       id,
       telegramUserId,
@@ -493,11 +528,6 @@ export class ActionService {
     let postedId: number | null = null;
     try {
       let shown = '';
-      const origins: ListedCard['origins'] = {
-        rank: role === 'exec' ? 'exec' : (question?.rank ?? null),
-        ...(question?.originChatId === undefined ? {} : { originChatId: question.originChatId }),
-        ...(question?.sourceChatIds === undefined || question.sourceChatIds.length === 0 ? {} : { sourceChatIds: question.sourceChatIds }),
-      };
       const card = this.shownCard(payload, 'pending', berlinDate(now));
       const messageId = await sendHtmlPart(api, logger, placement.chatId, card.html, {
         ...placementOptions(placement),
@@ -521,13 +551,13 @@ export class ActionService {
           askerId: telegramUserId,
           tier: role === 'exec' ? 'exec' : 'member',
           ...origins,
-          rank: role === 'exec' ? 'exec' : question.rank,
+          rank: origins.rank ?? question.rank,
           card: true,
         });
         question.stored?.push(recorded);
       }
       logger.info({ event: 'action_proposed', kind: payload.kind }, 'action proposed');
-      if (question) await this.replaceCorrected({ id, messageId, payload, questionId: question.messageId, postedAt: now, origins }, telegramUserId, placement, question);
+      if (question) await this.replaceCorrected({ id, messageId, payload, questionId: question.messageId, postedAt: now, origins }, corrected, telegramUserId, placement, question);
       return true;
     } catch (error) {
       logError(logger, error, 'card_post_failed');
@@ -565,6 +595,52 @@ export class ActionService {
     return null;
   }
 
+  /**
+   * The card a message of the Mini App changes, read when its turn begins: the asker's own waiting card of the private
+   * chat, or the one that took its place, followed to the end. Null for any other id, and for a card that is not open to
+   * the asker now by the rule of `openCards`: the message is then an ordinary question.
+   */
+  async cardUnderChange(telegramUserId: number, cardId: string): Promise<CardUnderChange | null> {
+    const { store, access, clock } = this.options;
+    let id = cardId;
+    let row = await store.getPending(id);
+    const seen = new Set([id]);
+    while (row !== null && row.telegramUserId === telegramUserId && wasReplaced(row)) {
+      const next = this.successorOf(id).replacedBy;
+      if (next === undefined || seen.has(next)) return null;
+      seen.add(next);
+      id = next;
+      row = await store.getPending(id);
+    }
+    if (row === null || row.telegramUserId !== telegramUserId || row.chatId !== telegramUserId || row.cardMessageId === null) return null;
+    if (row.state !== 'pending' || row.expiresAt <= clock()) return null;
+    const payload = parsePayload(row.payload);
+    const proven = await access.provenTier(telegramUserId, { fresh: true });
+    if (payload === null || proven === null || proven.kind === 'none') return null;
+    const role = this.privateRole(proven.kind, row.kind);
+    if (role === null || !withinTier(payload, role === 'exec')) return null;
+    const origins = await this.originsOf(id, row.chatId, row.cardMessageId);
+    if (origins === undefined || !rankReaches(proven.kind, origins.rank ?? 'member') || (await this.judgeFor(telegramUserId)(origins)) !== 'open') return null;
+    return {
+      cardId: id,
+      titles: this.shownItems(payload, berlinDate(clock())).map(({ title }) => title),
+      kind: row.kind,
+      card: this.shownWords(payload),
+      origins: joinOrigins(origins),
+    };
+  }
+
+  /** What a card is bound to, by its row in the history, or as it was posted when it has none; undefined when neither is known. */
+  private async originsOf(id: string, chatId: number, messageId: number): Promise<ListedCard['origins'] | undefined> {
+    const stored = await this.options.store.getChatMessage(chatId, null, messageId);
+    return stored === null ? this.drawnFrom.get(id)?.origins : messageOrigins(stored);
+  }
+
+  private successorOf(id: string): { replacedBy?: string } {
+    const by = this.successors.get(id)?.by;
+    return by === undefined ? {} : { replacedBy: by };
+  }
+
   /** Judges cards for one person on one decision, made only once a card was drawn from other chats. Without a memory, which holds the source checks, none of those is open. */
   private judgeFor(telegramUserId: number): OriginsJudge {
     const { access, memory } = this.options;
@@ -574,42 +650,86 @@ export class ActionService {
 
   /** A card's title and fields as the asker was shown them, with no address a group or the memory may not hold; a neutral line for a card `judge` does not open. */
   private async cardWords({ payload, origins }: PostedCard, judge: OriginsJudge): Promise<string> {
-    if ((await judge(origins)) !== 'open') return CLOSED_ANSWER_LINE;
+    return (await judge(origins)) === 'open' ? this.shownWords(payload) : CLOSED_ANSWER_LINE;
+  }
+
+  private shownWords(payload: ActionPayload): string {
     const { plain } = this.shownCard(payload, 'pending', berlinDate(this.options.clock()));
     return isMeetingAction(payload) || payload.kind === 'linear_invite' ? redactEmails(plain) : plain;
   }
 
   /**
-   * Ends the asker's waiting cards asked for in this conversation that the card just posted corrects (`correctedCards`), so a
-   * press on one is refused from here on. Never throws: the new card is posted either way.
+   * The asker's waiting cards that a card of `payload`, not posted yet, takes the place of (`correctedCards`): those asked
+   * for in this conversation, and the card the question changes, wherever and by whichever process it was posted. One bound
+   * to another group than the new card stays, since a row names one group. Never throws: without an answer of the store no
+   * card is replaced.
    */
-  private async replaceCorrected(posted: PostedCard, telegramUserId: number, placement: Placement, question: CardQuestion): Promise<void> {
+  private async cardsToReplace(payload: ActionPayload, own: ListedCard['origins'], telegramUserId: number, placement: Placement, question: CardQuestion): Promise<PostedCard[]> {
     const { store, clock, logger } = this.options;
+    const { changes } = question;
     const oldest = clock().getTime() - PENDING_TTL_MS;
+    const cards = (this.waiting.get(conversationKey(telegramUserId, placement, question.conversationId)) ?? []).filter((card) => card.postedAt.getTime() > oldest);
+    try {
+      const waiting: PostedCard[] = [];
+      for (const card of cards) {
+        const state = (await store.getPending(card.id))?.state;
+        if (state === 'pending' || (state === 'running' && card.id !== changes?.cardId && this.returnable.has(card.id))) waiting.push(card);
+      }
+      if (changes !== undefined && !cards.some(({ id }) => id === changes.cardId)) waiting.unshift(...(await this.storedCard(changes.cardId)));
+      const taken: PostedCard[] = [];
+      for (const card of correctedCards(waiting, payload, question.messageId, question.words ?? '', changes)) {
+        const { originChatId } = boundWith(own, taken);
+        if (originChatId === undefined || card.origins.originChatId === undefined || originChatId === card.origins.originChatId) taken.push(card);
+      }
+      return taken;
+    } catch (error) {
+      logError(logger, error, 'card_replace_failed');
+      return [];
+    }
+  }
+
+  /** A waiting card as the store holds it, when this process did not post it. */
+  private async storedCard(id: string): Promise<PostedCard[]> {
+    const row = await this.options.store.getPending(id);
+    const payload = row?.state === 'pending' ? parsePayload(row.payload) : null;
+    if (row === null || payload === null || row.cardMessageId === null) return [];
+    const origins = await this.originsOf(id, row.chatId, row.cardMessageId);
+    return origins === undefined ? [] : [{ id, messageId: row.cardMessageId, payload, questionId: null, postedAt: row.createdAt, origins }];
+  }
+
+  /**
+   * Ends the `corrected` cards, which the card just posted takes the place of, so a press on one is refused from here on.
+   * One that was pressed or replaced since they were chosen stays as it is. Never throws: the new card is posted either way.
+   */
+  private async replaceCorrected(posted: PostedCard, corrected: readonly PostedCard[], telegramUserId: number, placement: Placement, question: CardQuestion): Promise<void> {
+    const { store, clock, logger } = this.options;
+    const now = clock().getTime();
     for (const [key, cards] of this.waiting) {
-      const live = cards.filter((card) => card.postedAt.getTime() > oldest);
+      const live = cards.filter((card) => card.postedAt.getTime() > now - PENDING_TTL_MS);
       if (live.length === 0) this.waiting.delete(key);
       else this.waiting.set(key, live);
     }
+    for (const [id, { at }] of this.successors) if (at <= now - ENDED_CARDS_MS) this.successors.delete(id);
     const key = conversationKey(telegramUserId, placement, question.conversationId);
-    const before = this.waiting.get(key) ?? [];
-    const waiting: PostedCard[] = [];
-    let answered: AnsweredCard | undefined;
+    this.waiting.set(key, [...(this.waiting.get(key) ?? []), posted]);
     const judge = this.judgeFor(telegramUserId);
     try {
-      for (const card of before) {
-        const state = (await store.getPending(card.id))?.state;
-        if (state === 'pending' || (state === 'running' && this.returnable.has(card.id))) waiting.push(card);
-        if (state === 'pending' && card.messageId === question.repliesTo) answered = { id: card.id, titles: this.shownItems(card.payload, berlinDate(clock())).map(({ title }) => title) };
-      }
-      for (const card of correctedCards(waiting, posted.payload, posted.questionId, question.words ?? '', answered)) {
+      for (const card of corrected) {
         const row = await store.getPending(card.id);
-        // Noted before the cancel: a card that is given back after it is ended by its run.
+        if (row === null || (row.state !== 'pending' && row.state !== 'running')) continue;
+        // Both noted before the cancel: a card that is given back after it is ended by its run, and whoever reads the ended card finds the new one.
         const run = this.returnable.get(card.id);
         if (run !== undefined) run.replacedBy = posted.id;
-        if (row === null || !(await store.cancelPending(card.id, clock(), REPLACED))) continue;
-        waiting.splice(waiting.indexOf(card), 1);
-        question.replaced?.push(await this.cardWords(card, judge));
+        const noted = this.successors.get(card.id);
+        this.successors.set(card.id, { by: posted.id, at: now });
+        if (!(await store.cancelPending(card.id, clock(), REPLACED))) {
+          // Another new card, posted at the same time, was first.
+          if (noted !== undefined && this.successors.get(card.id)?.by === posted.id) this.successors.set(card.id, noted);
+          continue;
+        }
+        for (const [other, cards] of this.waiting) this.waiting.set(other, cards.filter(({ id }) => id !== card.id));
+        const open = (await judge(card.origins)) === 'open';
+        question.replaced?.push({ card: open ? this.shownWords(card.payload) : CLOSED_ANSWER_LINE, origins: open ? joinOrigins(card.origins) : {} });
         const closed = this.closeReplaced(row, card.payload, posted.id);
         if (question.stored) question.stored.push(closed);
         else await closed;
@@ -617,7 +737,6 @@ export class ActionService {
     } catch (error) {
       logError(logger, error, 'card_replace_failed');
     }
-    this.waiting.set(key, [...waiting, posted]);
   }
 
   /** Shows and logs the end of a cancelled card that the card `by` corrects. */
@@ -647,7 +766,7 @@ export class ActionService {
     // A card past its time reads as expired before the sweep has ended it.
     const endOf = (row: PendingAction): CardEnd | null => (row.state === 'pending' && row.expiresAt <= now ? cardEnd({ state: 'expired' }) : storedEnd(row));
     const left = (row: ListedCard, state: CardEnd, told: { results?: CardResult[] } = {}): LeftCard[] =>
-      row.cardMessageId === null ? [] : [{ id: row.id, messageId: row.cardMessageId, kind: row.kind, state, ...(wasReplaced(row) ? { replaced: true as const } : {}), ...told }];
+      row.cardMessageId === null ? [] : [{ id: row.id, messageId: row.cardMessageId, kind: row.kind, state, ...(wasReplaced(row) ? { replaced: true as const, ...this.successorOf(row.id) } : {}), ...told }];
     const resultsFor = async (row: ListedCard, proven: ReaderTier): Promise<{ results?: CardResult[] }> => {
       const told = this.toldResults(row, proven);
       return told.results === undefined || (await judge(row.origins)) === 'open' ? told : {};
@@ -818,6 +937,7 @@ export class ActionService {
       if (!(await store.releasePending(row.id))) return cardEnd({ state: 'interrupted' });
       const by = this.returnable.get(row.id)?.replacedBy ?? null;
       if (by !== null) {
+        this.successors.set(row.id, { by, at: clock().getTime() });
         // The correction may have ended the card itself, right after the release.
         if (await store.cancelPending(row.id, clock(), REPLACED)) await this.closeReplaced(row, payload, by);
         return cardEnd({ state: 'cancelled' });

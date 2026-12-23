@@ -3,7 +3,7 @@ import { stepPayload, type ActionPayload } from '../tools/actions';
 
 // Which waiting card a new card corrects. Decided here from the two payloads and the asker's own words, never by the
 // model: a card takes the place of an earlier one when it writes everything the earlier one would on the same existing
-// thing, when the asker's words correct it for certain, or when the asker replied to it and the new card is its new
+// thing, when the asker's words correct it for certain, or when the asker changes that card and the new one is its new
 // version. When in doubt both cards stay: an extra card costs a press, a lost one costs the request.
 
 /** One thing a card writes: what it is about, and which parts of it the card sets. */
@@ -17,8 +17,8 @@ export interface PostedCard {
   id: string;
   messageId: number;
   payload: ActionPayload;
-  /** The message the card answers: cards of one turn never replace each other. */
-  questionId: number;
+  /** The message the card answers: cards of one turn never replace each other. Null for a card this process did not post. */
+  questionId: number | null;
   postedAt: Date;
   /** What its row is bound to, as `ListedCard.origins`. */
   origins: ListedCard['origins'];
@@ -119,6 +119,11 @@ const ASKS_ANEW = new RegExp(
   word("create|new|forgot|forgotten|erstell\\p{L}*|neue?[rsn]?|vergessen|созда\\p{L}*|нов\\p{L}*|забыл\\p{L}*|yarat\\p{L}*|yangi|unut\\p{L}*"),
   'iu',
 );
+/** Wording that joins one more thing to what is there: "add the drinks", "and drinks please". */
+const JOINS = new RegExp(
+  word("add|adding|and|plus|und|hinzu\\p{L}*|füg\\p{L}*|ergänz\\p{L}*|и|добав\\p{L}*|va|hamda|qo[ʻʼ'‘’`]?sh\\p{L}*|ва|ҳамда|қўш\\p{L}*"),
+  'iu',
+);
 /** Shortest title word that tells what a message is about. */
 const SUBJECT_LETTERS = 3;
 /** Two words that start with this many equal letters are one word in another form ("flyer", "flyers"). */
@@ -188,9 +193,9 @@ function sharesPart(next: ActionPayload, old: ActionPayload): boolean {
   return before.length === 0 || after.length === 0 || after.some((part) => before.includes(part));
 }
 
-/** The waiting card the asker's message replies to. */
-export interface AnsweredCard {
-  id: string;
+/** The waiting card the asker's message changes: the page names it, the words never do. */
+export interface CardChange {
+  cardId: string;
   /** What each of its actions is about, in order, as the asker was shown it. */
   titles: readonly string[];
 }
@@ -276,6 +281,12 @@ function thingOf(step: Step): string | null {
   }
 }
 
+/** Whether an invite among `steps` is for the same address, or for the same place, as one of `next`; without one there is nothing to tell apart. */
+function sameInvite(next: readonly Step[], steps: readonly Step[]): boolean {
+  const invites = (of: readonly Step[]): Extract<Step, { kind: 'linear_invite' }>[] => of.flatMap((step) => (step.kind === 'linear_invite' ? [step] : []));
+  return invites(steps).every((old) => invites(next).some((step) => step.email.toLowerCase() === old.email.toLowerCase() || (step.teamId === old.teamId && step.projectId === old.projectId)));
+}
+
 /** Whether `steps` act on existing things only and `next` on none of them: then `next` is a request of its own. */
 function onOtherThings(next: readonly Step[], steps: readonly Step[]): boolean {
   const things = steps.map(thingOf);
@@ -283,14 +294,14 @@ function onOtherThings(next: readonly Step[], steps: readonly Step[]): boolean {
 }
 
 /**
- * Whether `next` is the new version of the card the asker replied to. It is when it writes everything that card would,
+ * Whether `next` is the new version of the card the asker changes. It is when it writes everything that card would,
  * whatever the words are, but for words that ask for one more and a task of the same title in another team. Else it is
- * when the words ask for nothing more or new, both hold a kind of action in common, `next` holds no fewer of them, and
- * a card that only changes existing things shares one of them with `next`. The steps the message leaves out do not count.
+ * when the words ask for nothing more or new, both hold a kind of action in common, `next` holds no fewer of them, a
+ * card that only changes existing things shares one of them with `next`, and an invite is still for that person or that
+ * place. The steps the message leaves out do not count.
  */
 function newVersion(next: ActionPayload, old: ActionPayload, titles: readonly string[], words: string): boolean {
-  const list = old.kind === 'linear_batch';
-  const { own, out } = readChange(words, list ? titles : []);
+  const { own, out } = readChange(words, titles);
   const named = (title: string): number => titles.filter((other) => other.trim() === title.trim()).length;
   // Of two steps with one title the message does not tell which is left out: then both are looked for, and only their number counts less.
   const kept = stepsOf(old).filter((_, index) => (out.get(titles[index]?.trim() ?? '') ?? 0) < named(titles[index] ?? ''));
@@ -299,27 +310,29 @@ function newVersion(next: ActionPayload, old: ActionPayload, titles: readonly st
   if (kept.length === 0) return false;
   const adds = ADDS.test(own);
   if (writesAll(steps, kept, adds)) return true;
-  if (own === '' || adds || ASKS_ANEW.test(own) || onOtherThings(steps, kept)) return false;
+  if (own === '' || adds || JOINS.test(own) || ASKS_ANEW.test(own) || onOtherThings(steps, kept) || !sameInvite(steps, kept)) return false;
   const families = new Set(kept.map((step) => familyOf(step.kind)));
   return steps.some((step) => families.has(familyOf(step.kind))) && steps.length >= stepsOf(old).length - leftOut;
 }
 
-/** The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. `answered` is the one the message replies to. */
-export function correctedCards(waiting: readonly PostedCard[], next: ActionPayload, questionId: number, words: string, answered?: AnsweredCard): PostedCard[] {
+/**
+ * The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. In a turn that `changes` a
+ * card the words are about that one, so they correct no other: beside it only a card the new one writes all of goes.
+ */
+export function correctedCards(waiting: readonly PostedCard[], next: ActionPayload, questionId: number, words: string, changes?: CardChange): PostedCard[] {
   const earlier = waiting.filter((card) => card.questionId !== questionId);
   const same = earlier.flatMap((card) => {
     const covered = covers(next, card.payload);
     return covered === null ? [] : [{ card, named: covered.named }];
   });
   const covered = same.filter(({ named }) => !named).map(({ card }) => card);
-  const replied = earlier.find((card) => card.id === answered?.id);
-  if (replied !== undefined && newVersion(next, replied.payload, answered!.titles, words)) return earlier.filter((card) => card === replied || covered.includes(card));
+  if (changes !== undefined) return earlier.filter((card) => (card.id === changes.cardId ? newVersion(next, card.payload, changes.titles, words) : covered.includes(card)));
   if (covered.length > 0) return covered;
   const wording = correction(words, next);
   if (wording === null) return [];
   // A title alone does not make two cards one request, so only the last turn that left such a card is meant, and only
   // when it left one. Without a card of that title, words that open as a correction mean the last card of this kind.
-  const lastOnly = (cards: readonly PostedCard[], turn: number | undefined): PostedCard[] => {
+  const lastOnly = (cards: readonly PostedCard[], turn: number | null | undefined): PostedCard[] => {
     const meant = cards.filter((card) => card.questionId === turn);
     return meant.length === 1 ? meant : [];
   };

@@ -187,6 +187,30 @@ describe('the work of a running answer', () => {
     await sent;
   });
 
+  it('drops one failed step for each later call of its tool that works', async () => {
+    const s = await start();
+    const last = heldStep(text('One of them is there.'));
+    s.h.model.script(tools(LOOK[0]!, ISSUE('OPS-998'), ISSUE('OPS-999')), tools(ISSUE('OPS-12')), last.step);
+    const sent = ask(s, 'how is it going?');
+    await last.arrived;
+
+    expect(states(await changes(s))).toEqual(['done', 'failed', 'done']);
+    last.release();
+    await sent;
+  });
+
+  it('keeps a failed step when another call of the same round works', async () => {
+    const s = await start();
+    const last = heldStep(text('One of them is there.'));
+    s.h.model.script(tools(LOOK[0]!, ISSUE('OPS-999'), ISSUE('OPS-12')), last.step);
+    const sent = ask(s, 'how is it going?');
+    await last.arrived;
+
+    expect(states(await changes(s))).toEqual(['done', 'failed', 'done']);
+    last.release();
+    await sent;
+  });
+
   it('drops a failed step once a later call of its tool posts a card', async () => {
     const s = await start();
     const last = heldStep(text('Shall I go on?'));
