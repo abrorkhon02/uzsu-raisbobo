@@ -73,17 +73,19 @@ html:has(.src-sheet){overflow:hidden}
 
 .ai.enter .src{animation:src-in .2s var(--src-ease,ease-out) .12s both}
 
+/* A finger has the sheet: it stands where the finger puts it. */
+.src-layer.taken :is(.src-scrim,.src-sheet){animation:none}
 .src-layer.leaving{pointer-events:none}
-.src-layer.leaving .src-scrim{animation:src-gone .18s var(--src-ease) both}
-.src-layer.leaving .src-sheet{animation:src-sink .18s var(--src-ease) both}
+.src-layer.leaving .src-scrim{animation:src-gone var(--src-ms,.18s) var(--src-out,var(--src-ease)) both}
+.src-layer.leaving .src-sheet{animation:src-sink var(--src-ms,.18s) var(--src-out,var(--src-ease)) both}
 .src-layer.leaving .src-pop{pointer-events:none;animation:src-gone .12s var(--src-ease) both}
 
 @keyframes src-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @keyframes src-rise{from{transform:translateY(100%)}to{transform:none}}
-@keyframes src-sink{from{transform:none}to{transform:translateY(100%)}}
+@keyframes src-sink{from{transform:var(--src-from,none)}to{transform:translateY(100%)}}
 @keyframes src-pop{from{opacity:0;transform:scale(.95)}to{opacity:1;transform:none}}
 @keyframes src-fade{from{opacity:0}to{opacity:1}}
-@keyframes src-gone{from{opacity:1}to{opacity:0}}
+@keyframes src-gone{from{opacity:var(--src-seen,1)}to{opacity:0}}
 
 /* Reduced motion: every entry and exit is a short fade, and nothing shrinks when pressed. */
 @media (prefers-reduced-motion:reduce){

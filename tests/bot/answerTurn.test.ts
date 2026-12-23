@@ -278,7 +278,7 @@ describe('a web chat turn', () => {
   it('stores a long answer as a page and returns its summary and page id, which the answer row carries', async () => {
     const h = await harness({ pages: PAGES });
     const summary = '**4 people, 2 things open**: catering and the poster.';
-    const notes = Array.from({ length: 24 }, (_, i) => `- Note ${String(i).padStart(2, '0')}: padding that keeps the details long`).join('\n');
+    const notes = Array.from({ length: 40 }, (_, i) => `- Note ${String(i).padStart(2, '0')}: padding that keeps the details long`).join('\n');
     const details = `**Team**\n- Odil: lead\n- Jasurbek: logistics\n\n**Notes**\n${notes}`;
     h.model.script(text(`${summary}\n---details---\n${details}`));
 

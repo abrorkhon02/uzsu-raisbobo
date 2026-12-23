@@ -467,7 +467,7 @@ describe('a summary asked', () => {
     await asks(s, 'What happened in DE InfoCom?');
 
     const rows = await raisRows(s, null);
-    const same = { id: expect.any(Number) as unknown, at: expect.any(String) as unknown, pageId: expect.any(String) as unknown, role: 'rais', markdown: LINE, summary: true, firstPart: BODY };
+    const same = { id: expect.any(Number) as unknown, at: expect.any(String) as unknown, pageId: expect.any(String) as unknown, role: 'rais', markdown: LINE, summary: true, firstPart: BODY, whole: BODY };
     expect(rows.map(({ clientId: _clientId, ...row }) => row)).toEqual([same, same]);
     await expectNoTrace(s.h);
   });

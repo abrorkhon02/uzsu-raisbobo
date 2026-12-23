@@ -1,5 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk';
-import { BRIEF_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK } from '../../src/model/prompt';
+import { BRIEF_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK } from '../../src/model/prompt';
 
 // What the answering model was given as chat context: the labelled text blocks
 // of the final user message of one request, and the earlier messages before it.
@@ -19,7 +19,7 @@ interface Placed {
   block: Block;
 }
 
-/** The history of a private conversation, without its opening line, and the blocks of the turn itself, which start at the preamble. */
+/** The history of a private conversation, without its summary and its opening line, and the blocks of the turn itself, which start at the preamble. */
 function parts(request: Anthropic.MessageCreateParamsNonStreaming): { history: Placed[]; turn: Block[] } {
   const all: Placed[] = [];
   for (const { role, content } of request.messages) {
@@ -29,7 +29,8 @@ function parts(request: Anthropic.MessageCreateParamsNonStreaming): { history: P
   const at = all.findIndex(({ role, block }) => role === 'user' && block.type === 'text' && block.text.startsWith('Today is '));
   const first = request.messages.find(({ role, content }) => role === 'user' && typeof content !== 'string' && content.some((block) => block === all[at]?.block));
   const content = first === undefined || typeof first.content === 'string' ? [] : first.content;
-  return { history: all.slice(1, Math.max(1, at)), turn: at === -1 ? [] : content.slice(content.indexOf(all[at]!.block)) };
+  const opening = all[0]?.block.type === 'text' && all[0].block.text.startsWith(SUMMARY_BLOCK) ? 2 : 1;
+  return { history: all.slice(opening, Math.max(opening, at)), turn: at === -1 ? [] : content.slice(content.indexOf(all[at]!.block)) };
 }
 
 /** The content blocks a turn adds after the history: the preamble, the context blocks, the files and the question. */
@@ -77,7 +78,7 @@ export function rostersOf(request: Anthropic.MessageCreateParamsNonStreaming): s
 /** Whether a request is the answering call of a turn (not a brief or chat-history call). */
 export function isAnswering(request: Anthropic.MessageCreateParamsNonStreaming): boolean {
   const system = typeof request.system === 'string' ? request.system : '';
-  return !system.startsWith('You write a context brief') && !system.startsWith('You answer one question about a Telegram chat');
+  return !system.startsWith('You write a context brief') && !system.startsWith('You answer one question about a Telegram chat') && !system.startsWith('You keep the running summary');
 }
 
 /** The Berlin time of the harness clock at its start (2026-11-08 12:00 UTC). */

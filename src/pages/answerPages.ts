@@ -32,7 +32,7 @@ const LIST_ITEM = /^\s*(?:[-*+]|\d{1,3}[.)])\s+\S/;
 const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 
 /** Whether a Markdown text holds a table: a row of cells followed by its separator line. */
-function hasTable(markdown: string): boolean {
+export function hasTable(markdown: string): boolean {
   const lines = markdown.split('\n');
   return lines.some((line, index) => {
     const next = lines[index + 1];
@@ -40,8 +40,10 @@ function hasTable(markdown: string): boolean {
   });
 }
 
+export const isListItem = (line: string): boolean => LIST_ITEM.test(line);
+
 function listItems(markdown: string): number {
-  return markdown.split('\n').filter((line) => LIST_ITEM.test(line)).length;
+  return markdown.split('\n').filter(isListItem).length;
 }
 
 /**
@@ -51,7 +53,12 @@ function listItems(markdown: string): number {
  */
 export function needsPage(summary: string, details: string | null): boolean {
   if (details === null || details.trim().length === 0) return false;
-  return summary.length + details.length > PAGE_MIN_CHARS || hasTable(details) || listItems(details) > PAGE_MIN_LIST_ITEMS;
+  return pastPageLength(summary, details) || hasTable(details) || listItems(details) > PAGE_MIN_LIST_ITEMS;
+}
+
+/** Whether an answer has details and is longer than PAGE_MIN_CHARS with them. */
+export function pastPageLength(summary: string, details: string | null): boolean {
+  return details !== null && details.trim().length > 0 && summary.length + details.length > PAGE_MIN_CHARS;
 }
 
 /** A new page id: 128 random bits as 22 base64url characters. */

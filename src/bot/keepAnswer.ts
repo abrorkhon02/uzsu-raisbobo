@@ -1,10 +1,11 @@
-import { parseAnswer, wholeText, type AnswerSource, type AnswerTier } from '../format/answer';
+import { parseAnswer, wholeText, type AnswerParts, type AnswerSource, type AnswerTier } from '../format/answer';
 import { filterMarkdownLinks, type LinkPolicy } from '../format/links';
 import { storedSources } from '../format/sources';
 import { errorSummary, type Logger } from '../logger';
 import type { AnswerRow, ChatMemory } from '../memory/chatMemory';
 import type { PageButton } from '../format/deliver';
-import { needsPage, newPageId } from '../pages/answerPages';
+import { needsPage, newPageId, pastPageLength } from '../pages/answerPages';
+import { isLong } from '../pages/wholeAnswers';
 import type { AnswerRank, PageOrigin, Store, StoredSource } from '../store/types';
 import { firstPart } from '../summaries/summaryPage';
 import { truncate } from '../text';
@@ -36,6 +37,15 @@ export interface KeepPage {
   threadId: number | null;
   /** The conversation the answer is given in; absent for the main chat and groups. */
   conversationId?: string;
+  /**
+   * Set for an answer given in the Mini App outside a thread. A row there holds what its reader sees, so that Rais
+   * remembers it: a separate chat shows every answer whole and stores no page, the main chat stores one only for an
+   * answer it shows in part. An answer drawn from other chats or from the page of a group is the exception in both: what
+   * is long of it stands on a page, which closes with them, and never in the row.
+   */
+  app?: 'main' | 'chat';
+  /** Set when `markdown` is the text of a row that holds an answer whole: `firstPart` stands for it, as in the Mini App. */
+  unsplit?: true;
   /** True only for the page Post to chat makes: it opens for the target group, not only its asker. */
   posted: boolean;
   question: string;
@@ -135,10 +145,19 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
   };
 }
 
+/** Whether an answer that is no summary is stored as a page; `closes` when what it was drawn from can close to its reader. */
+function getsPage(app: KeepPage['app'], closes: boolean, { summary, details }: AnswerParts, markdown: string): boolean {
+  if (app === undefined) return needsPage(summary, details);
+  if (closes) return needsPage(summary, details) || (details !== null && isLong(markdown));
+  return app === 'main' && pastPageLength(summary, details) && isLong(markdown);
+}
+
 async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, originChatId }: KeepInput): Promise<KeptPage | null> {
-  const full = parseAnswer(filterMarkdownLinks(page.markdown, page.links), tier, Infinity);
-  if (summary === undefined ? !needsPage(full.summary, full.details) : summary.sourceChatIds.length === 0) return null;
+  const filtered = filterMarkdownLinks(page.markdown, page.links);
+  const full = parseAnswer(filtered, tier, Infinity);
   const markdown = wholeText(full);
+  const closes = originChatId !== undefined || (page.sourceChatIds ?? []).length > 0;
+  if (summary === undefined ? !getsPage(page.app, closes, full, markdown) : summary.sourceChatIds.length === 0) return null;
   const origin: PageOrigin =
     summary !== undefined ? { kind: 'summary', sourceChatIds: summary.sourceChatIds } : page.sourceChatIds === undefined || page.sourceChatIds.length === 0 ? {} : { sourceChatIds: page.sourceChatIds };
   const id = newPageId();
@@ -168,7 +187,7 @@ async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, 
     return null;
   }
   deps.logger.info({ event: 'answer_page_created', pageId: id }, 'answer page created');
-  // A summary is shown by the first part of its whole text; Telegram gets its links by its own rule when it is sent.
-  const shown = (answer: { summary: string; details: string | null }): string => (summary === undefined ? answer.summary : firstPart(wholeText(answer)));
-  return { id, summary: shown(full), telegramSummary: shown(parseAnswer(page.markdown, tier, Infinity)), ...(button === undefined ? {} : { button }) };
+  // A chat summary and an unsplit answer are shown by the first part of the whole text; Telegram gets its links by its own rule when it is sent.
+  const shown = (answer: AnswerParts, text: string): string => (summary !== undefined ? firstPart(wholeText(answer)) : page.unsplit === true ? firstPart(text) : answer.summary);
+  return { id, summary: shown(full, filtered), telegramSummary: shown(parseAnswer(page.markdown, tier, Infinity), page.markdown), ...(button === undefined ? {} : { button }) };
 }

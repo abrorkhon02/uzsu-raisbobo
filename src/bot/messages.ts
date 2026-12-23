@@ -16,6 +16,7 @@ import { chosenSources, type MemberPage } from '../format/sources';
 import { splitHtml } from '../format/split';
 import { logError, type Logger } from '../logger';
 import { indentLaterLines, type ChatMemory } from '../memory/chatMemory';
+import { FORWARD_MARKER } from '../memory/constants';
 import type { DetailsService } from '../details/service';
 import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
@@ -1291,7 +1292,7 @@ async function readVoices(
       const kept =
         item.from === undefined
           ? `${caption === undefined ? '' : `${caption}\n`}${VOICE_MARKER} ${heard.transcript}`
-          : `[forwarded from ${item.from}] ${VOICE_MARKER} ${heard.transcript}${caption === undefined ? '' : `\n${caption}`}`;
+          : `${FORWARD_MARKER}${item.from}] ${VOICE_MARKER} ${heard.transcript}${caption === undefined ? '' : `\n${caption}`}`;
       turn.stored.push(
         messageRecorded(item.ctx)
           .then(() => options.memory.recordEdit(turn.placement.chatId, null, item.message.message_id, kept))

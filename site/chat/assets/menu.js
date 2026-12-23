@@ -2,18 +2,24 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=4c3843422647';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=3e0781f73bbe';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=9541a1df1187';
 import { mount } from './markdown.js?v=515c66728472';
+import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=ec08355477e0';
 
 const SEARCH_ABOVE = 8;
+const NAME_MS = 140;
+const HEAD_MS = 120;
 const HOLD_MS = 450;
 const HOLD_SLACK_PX = 8;
-const SWIPE_SLOP_PX = 8;
-const FLICK_PX_PER_MS = 0.4;
+/** How near the left edge a finger starts that pulls the menu in. */
+const EDGE_PX = 24;
+/** What takes a finger at the edge itself: the field, and what scrolls sideways. */
+const OWN_FINGER = '.composer, pre, .tbl, .sugs, input';
 /** Where the drawer and its scrim come from when the menu opens. */
 const AWAY = { drawer: { transform: 'translateX(-100%)', opacity: 1 }, scrim: { opacity: 0 } };
-const OUT = 'cubic-bezier(.2,.8,.2,1)';
 const IN = 'cubic-bezier(.4,0,1,1)';
+/** The width of the drawer on all but the narrowest phones. */
+const DRAWER_PX = 312;
 export const DELETE_FAILED = 'Couldn’t delete. Try again.';
 /** How long a delete can be undone. */
 const UNDO_MS = 6000;
@@ -32,9 +38,10 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
 /**
  * `current` is the entry on screen, `show` and `showThread` put another one there, `back` leaves the thread on screen
  * for the view `home` names, `fresh` opens an empty chat and `notify` writes a passing line above the composer.
- * `avatar` is Rais's picture.
+ * `avatar` is Rais's picture. `free` says whether a finger at the edge may pull the menu in; `closeSmall`
+ * closes the popovers and menus of the page as it does.
  */
-export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, opened, reread, listChanged, say, holdPage, syncBack }) {
+export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack }) {
   const byId = (id) => document.getElementById(id);
   const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
@@ -58,7 +65,11 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   /** Where the focus stood before the toast took it. */
   let cameFrom = null;
   let printedTitle = '';
+  /** The conversation whose name the header shows. */
+  let titled = null;
   let printedList = '';
+  /** The search the list was last drawn for. */
+  let listedFor = '';
   let hadRows = false;
   /** Conversations seen with nothing new in them, so that a reply is told once, when it comes. */
   const wasRead = new WeakSet();
@@ -75,13 +86,13 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   const animate = (node, frames, duration, easing = OUT, delay = 0) => {
     if (typeof node?.animate !== 'function') return Promise.resolve();
     const shown = reduced() ? frames.map((frame) => ({ opacity: frame.opacity ?? 1 })) : frames;
-    return node.animate(shown, { duration: reduced() ? 120 : duration, easing: reduced() ? 'linear' : easing, delay: reduced() ? 0 : delay, fill: 'backwards' }).finished.catch(() => {});
+    return node.animate(shown, { duration: reduced() ? CALM_MS : duration, easing: reduced() ? 'linear' : easing, delay: reduced() ? 0 : delay, fill: 'backwards' }).finished.catch(() => {});
   };
   /** An exit: the element keeps its last frame until the caller takes it away. */
   const leave = (node, frames, duration, easing = IN) => {
     if (typeof node?.animate !== 'function') return Promise.resolve();
     const shown = reduced() ? frames.map((frame) => ({ opacity: frame.opacity ?? 1 })) : frames;
-    return node.animate(shown, { duration: reduced() ? 120 : duration, easing: reduced() ? 'linear' : easing, fill: 'forwards' }).finished.catch(() => {});
+    return node.animate(shown, { duration: reduced() ? CALM_MS : duration, easing: reduced() ? 'linear' : easing, fill: 'forwards' }).finished.catch(() => {});
   };
   const restored = (node) => {
     for (const running of node.getAnimations?.() ?? []) running.cancel();
@@ -110,12 +121,40 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
 
   const renameField = (entry) => make('input', { class: 'rin', maxlength: 60, 'aria-label': entry.kind === 'thread' ? 'Thread name' : 'Chat name', 'data-key': entry.key, value: titleFor(entry), enterkeyhint: 'done' });
 
+  /** A chat opened by its id alone, after a reload, has no name until the server gives it. */
+  const nameless = (entry) => entry.id !== null && entry.title === '' && entry.chat?.state.phase === 'loading';
+  /** What shows the name of the conversation on screen; null while it is being changed, or while a thread keeps it back. */
+  const nameNode = () => {
+    if (!who.hidden) return who;
+    const shown = chattl.querySelector('.rin') === null ? chattl.firstElementChild : null;
+    if (shown === null || !shown.classList.contains('way')) return shown;
+    return chattl.parentElement.classList.contains('titled') ? shown.querySelector('.ttl') : null;
+  };
+  /**
+   * Notes the name in the header before it is drawn anew; called after that, what this returns lets another name fade in
+   * as the one before it fades out. Into a thread and back the whole header moves instead.
+   */
+  const titleSwap = (entry) => {
+    const old = nameNode();
+    const unnamed = who.hidden && chattl.firstElementChild === null;
+    const apart = titled === null || (titled.kind === 'thread') !== (entry.kind === 'thread');
+    titled = entry;
+    if (apart || (old === null && !unnamed)) return () => {};
+    const words = old?.textContent.trim();
+    const go = old === null ? null : farewell(old, { reduced, host: chattl.parentElement, to: 'none', ms: NAME_MS });
+    return () => {
+      const name = nameNode();
+      if (name === null || name.textContent.trim() === words) return;
+      go?.();
+      appear([name], reduced() ? undefined : NAME_MS);
+    };
+  };
   const drawTitle = () => {
     const entry = current();
     const thread = entry.kind === 'thread';
     const gone = entry.removed || entry.chat?.state.phase === 'removed';
     // A thread is named by the server, or until then by the question of the answer it follows.
-    const title = entry.main ? '' : thread ? (gone ? '' : entry.title || entry.heading || '') : entry.id === null && !isUsed(entry) ? 'New chat' : titleFor(entry);
+    const title = entry.main ? '' : thread ? (gone ? '' : entry.title || entry.heading || '') : nameless(entry) ? '' : entry.id === null && !isUsed(entry) ? 'New chat' : titleFor(entry);
     const editing = renaming !== null && renaming.where === 'title' && renaming.entry === entry;
     const unread = store.unread(entry);
     const from = thread ? home(entry) : null;
@@ -124,6 +163,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const print = JSON.stringify([entry.key, entry.main, entry.id, title, editing, unread, pop?.entry === entry && pop.where === 'title', thread, backTo, held]);
     if (print === printedTitle) return;
     printedTitle = print;
+    const swapped = titleSwap(entry);
 
     menubtn.setAttribute('aria-label', unread ? 'Open history, new reply' : 'Open history');
     menubtn.querySelector('.nd')?.remove();
@@ -137,7 +177,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     thdots.hidden = editing || !thread || held;
     thdots.setAttribute('data-key', entry.key);
     thdots.setAttribute('aria-expanded', pop?.entry === entry && pop.where === 'title' ? 'true' : 'false');
-    if (entry.main) chattl.replaceChildren();
+    if (entry.main || (title === '' && !thread)) chattl.replaceChildren();
     else if (editing) {
       // A field that is being typed in is left alone.
       if (chattl.querySelector('.rin') === null) chattl.replaceChildren(renameField(entry));
@@ -160,6 +200,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       chattl.replaceChildren(button);
       if (heldHere) focus(button);
     }
+    swapped();
   };
 
   const row = (entry, here, thread) => {
@@ -185,8 +226,9 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     );
   };
 
-  /** Where the rows of the list stand, to slide them to their new places. */
-  const rowTops = (list) => new Map([...list.querySelectorAll('.trow')].map((node) => [node.dataset.row, node.getBoundingClientRect().top]));
+  /** What stands in the list by name: its rows, and the headings of its sections. */
+  const lineOf = (node) => node.dataset.row ?? node.textContent;
+  const listLines = (list) => [...list.querySelectorAll('.trow, .dg')].filter((node) => !node.classList.contains('leaving'));
 
   /** The main chat's row: the mark of the chat on screen, the dot of a new reply and when it was last written to. */
   const drawMain = (node, here) => {
@@ -222,7 +264,12 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const held = document.activeElement;
     const heldAs = held instanceof globalThis.HTMLElement && list.contains(held) ? { nav: held.dataset.nav, key: held.dataset.key, field: held.classList.contains('rin') } : null;
     const typed = list.querySelector('.rin')?.value;
-    const tops = hadRows ? rowTops(list) : new Map();
+    // What a search takes in and out just changes; anything else is seen to come and go.
+    const seen = hadRows && listedFor === query;
+    listedFor = query;
+    const lines = hadRows ? listLines(list) : [];
+    const tops = new Map(lines.map((node) => [lineOf(node), node.getBoundingClientRect().top]));
+    const goodbyes = seen ? lines.filter((node) => node.matches('.dg')).map((node) => [node.textContent, farewell(node, { reduced, host: list, to: 'none', ms: HEAD_MS })]) : [];
     const at = list.scrollTop;
     const sections = [
       ['Chats', chats, false],
@@ -236,11 +283,17 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (field !== null && typed !== undefined) field.value = typed;
     if (heldAs?.field) focus(field);
     else if (heldAs !== null) focus(find(list, heldAs.nav, heldAs.key) ?? find(drawer, 'main'));
-    for (const node of list.querySelectorAll('.trow')) {
-      const before = tops.get(node.dataset.row);
+    const now = listLines(list);
+    for (const node of now) {
+      const before = tops.get(lineOf(node));
       const by = before === undefined ? 0 : before - node.getBoundingClientRect().top;
       if (by !== 0) animate(node, [{ transform: `translateY(${by}px)` }, { transform: 'none' }], 200);
+      else if (before === undefined && seen) {
+        if (node.matches('.dg')) appear([node], HEAD_MS);
+        else animate(node, [{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], 200);
+      }
     }
+    for (const [name, go] of goodbyes) if (!now.some((node) => lineOf(node) === name)) go();
   };
 
   const drawSearch = () => {
@@ -291,6 +344,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     // The title's menu hangs from its middle; a row's, and a thread's, from the right edge of its button.
     const middle = pop.where === 'title' && pop.entry.kind !== 'thread';
     const left = middle ? box.left - frame.left + box.width / 2 - menu.offsetWidth / 2 : Math.max(8, Math.min(root.offsetWidth - menu.offsetWidth - 8, right - menu.offsetWidth));
+    menu.classList.toggle('below', !up);
     menu.style.left = `${left}px`;
     menu.style.top = `${up ? box.top - frame.top - menu.offsetHeight - 6 : box.bottom - frame.top + 6}px`;
     menu.style.transformOrigin = `${middle ? '50%' : `${Math.round(right - left - 20)}px`} ${up ? '100%' : '0'}`;
@@ -328,16 +382,42 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     syncBack();
   };
 
-  const openMenu = () => {
-    if (open) return;
-    open = true;
+  /** On its way out the menu takes no tap and no focus. */
+  const reach = (on) => {
+    for (const node of [drawer, scrim]) {
+      node.classList.toggle('leaving', !on);
+      node.inert = !on;
+    }
+  };
+
+  /** Puts the drawer and its scrim on the page, on their way in or under a finger. */
+  const unveil = () => {
     turn += 1;
-    const from = drawer.hidden ? AWAY : stands();
     query = '';
     printedList = '';
     hadRows = false;
     scrim.hidden = false;
     drawer.hidden = false;
+    reach(true);
+  };
+  /** Takes them off again; `speed` is that of the finger that let go, in px per ms. */
+  const withdraw = async (speed) => {
+    const mine = (turn += 1);
+    const from = stands();
+    const { duration, easing } = wayOut(drawer.getBoundingClientRect().right - root.getBoundingClientRect().left, speed);
+    settle();
+    await Promise.all([leave(drawer, [from.drawer, { transform: 'translateX(-100%)', opacity: reduced() ? 0 : 1 }], duration, easing), leave(scrim, [from.scrim, { opacity: 0 }], duration, easing)]);
+    if (mine !== turn) return;
+    drawer.hidden = true;
+    scrim.hidden = true;
+    settle();
+  };
+
+  const openMenu = () => {
+    if (open) return;
+    open = true;
+    const from = drawer.hidden ? AWAY : stands();
+    unveil();
     menubtn.setAttribute('aria-expanded', 'true');
     draw();
     rise(from);
@@ -346,24 +426,19 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     opened();
   };
 
-  const closeMenu = async (refocus = true) => {
+  /** `speed` is that of the finger that flicked the menu away, in px per ms. */
+  const closeMenu = async (refocus = true, speed = 0) => {
     if (!open) return;
     open = false;
-    const mine = (turn += 1);
     pop = null;
     popslot.replaceChildren();
     if (renaming?.where === 'menu') renaming = null;
     menubtn.setAttribute('aria-expanded', 'false');
+    reach(false);
     draw();
     if (refocus) focus(menubtn);
     syncBack();
-    const from = stands();
-    settle();
-    await Promise.all([leave(drawer, [from.drawer, { transform: 'translateX(-100%)', opacity: reduced() ? 0 : 1 }], 200), leave(scrim, [from.scrim, { opacity: 0 }], 160)]);
-    if (mine !== turn) return;
-    drawer.hidden = true;
-    scrim.hidden = true;
-    settle();
+    await withdraw(speed);
   };
 
   /** The rename field of a row stays in view, also when the phone keyboard takes half the window. */
@@ -428,7 +503,19 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     root.classList.toggle('toasted', toast !== null);
     if (toast === null) return void retire(shown);
     seatToast();
-    if (shown?.toast === toast && !shown.classList.contains('leaving')) return;
+    const stays = shown !== null && !shown.classList.contains('leaving');
+    if (stays && shown.toast === toast) return;
+    if (toast.quiet !== true) say(toast.words);
+    // The next offer takes over the toast that stands: only the words change.
+    if (stays) {
+      const words = shown.querySelector('span');
+      const go = farewell(words, { reduced, host: shown, to: 'none' });
+      shown.toast = toast;
+      words.textContent = toast.words;
+      go();
+      appear([words]);
+      return;
+    }
     const node = make(
       'div',
       { class: 'toast' },
@@ -445,7 +532,6 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       if (!node.contains(event.relatedTarget)) freeToast('focus');
     });
     toastslot.replaceChildren(node);
-    if (toast.quiet !== true) say(toast.words);
     void animate(node, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], 200);
   };
 
@@ -457,9 +543,10 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const over = toast;
     window.clearTimeout(toastTimer);
     toast = next;
-    toastHeld.clear();
+    // A pointer or the focus on the toast stays on it when the next offer takes it over.
+    if (over === null || next === null) toastHeld.clear();
     toastLeft = UNDO_MS;
-    if (next !== null) runToast();
+    if (next !== null && toastHeld.size === 0) runToast();
     if (over !== next) over?.commit?.(keepalive);
   };
 
@@ -576,7 +663,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   function draw() {
     if (renaming !== null && renaming.entry.removed) renaming = null;
     drawTitle();
-    if (open) drawDrawer();
+    // A menu that is closing still shows what was chosen in it.
+    if (open || !drawer.hidden) drawDrawer();
     drawToast();
     syncBack();
     holdPage();
@@ -594,9 +682,10 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
 
   const choose = async (entry, keyboard) => {
     leaveForAnother();
-    await closeMenu(false);
+    void closeMenu(false);
     const same = entry === current();
-    const shown = same ? null : entry.kind === 'thread' ? showThread(entry) : show(entry);
+    // It is there under the scrim at once, so all that moves is the menu.
+    const shown = same ? null : (entry.kind === 'thread' ? showThread : show)(entry, { still: true });
     if (!keyboard) return same ? focus(menubtn) : undefined;
     focus(text);
     // A chat read for the first time takes no text until it is there.
@@ -669,50 +758,68 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (pop === null) hold(button);
   });
 
-  /** A finger on the drawer or the scrim that may be swiping the menu away. */
+  /** A finger that may be swiping the menu away, from the drawer or the scrim, or pulling it in from the edge. */
   let swipe = null;
   let swiped = false;
   const follow = (by) => {
     drawer.style.transform = `translateX(${by}px)`;
-    scrim.style.opacity = String(Math.max(0, 1 + by / (drawer.offsetWidth || 312)));
+    scrim.style.opacity = String(Math.max(0, 1 + by / (drawer.offsetWidth || DRAWER_PX)));
   };
   root.addEventListener('pointerdown', (event) => {
+    // A second finger leaves the first one its swipe.
+    if (event.isPrimary === false) return;
     swipe = null;
     swiped = false;
     const origin = event.target instanceof Element ? event.target : null;
-    if (!open || event.pointerType === 'mouse' || event.isPrimary === false || origin === null) return;
-    if (origin.closest('.drawer, .navscrim') === null || origin.closest('input') !== null) return;
-    swipe = { x: event.clientX, y: event.clientY, from: 0, by: 0, moving: false, trail: [{ x: event.clientX, at: event.timeStamp }] };
+    if (event.pointerType === 'mouse' || origin === null) return;
+    const pulls = !open && event.clientX - root.getBoundingClientRect().left <= EDGE_PX && origin.closest(OWN_FINGER) === null && free();
+    if (!pulls && (!open || origin.closest('.drawer, .navscrim') === null || origin.closest('input') !== null)) return;
+    swipe = { pulls, x: event.clientX, y: event.clientY, from: 0, by: 0, moving: false, trail: [{ pos: event.clientX, at: event.timeStamp }] };
   });
   root.addEventListener('pointermove', (event) => {
-    if (swipe === null) return;
+    if (swipe === null || event.isPrimary === false) return;
     const dx = event.clientX - swipe.x;
     if (!swipe.moving) {
       const dy = Math.abs(event.clientY - swipe.y);
       if (Math.max(Math.abs(dx), dy) <= SWIPE_SLOP_PX) return;
       // Up and down is the list's own scroll, and a row held long enough has its popover.
-      if (held || dx >= 0 || dy >= -dx) {
+      const along = swipe.pulls ? dx : -dx;
+      if (held || along <= 0 || dy >= along || (swipe.pulls && !free())) {
         swipe = null;
         return;
       }
       swipe.moving = swiped = true;
       closePop();
-      // An opening still under way is taken over where it stands.
-      swipe.from = drawer.getBoundingClientRect().left - root.getBoundingClientRect().left;
+      if (swipe.pulls) closeSmall();
+      const away = drawer.hidden;
+      if (swipe.pulls && !reduced()) {
+        unveil();
+        draw();
+      }
+      // A move still under way is taken over where it stands.
+      swipe.from = away ? -(drawer.offsetWidth || DRAWER_PX) : drawer.getBoundingClientRect().left - root.getBoundingClientRect().left;
       if (!reduced()) settle();
     }
     swipe.by = Math.min(0, swipe.from + dx);
-    swipe.trail.push({ x: event.clientX, at: event.timeStamp });
+    swipe.trail.push({ pos: event.clientX, at: event.timeStamp });
     if (!reduced()) follow(swipe.by);
   });
   const letGo = (event) => {
+    if (event.isPrimary === false) return;
     const was = swipe;
     swipe = null;
-    if (was === null || !was.moving || !open) return;
-    const recent = was.trail.find((point) => event.timeStamp - point.at <= 100);
-    const speed = recent === undefined || event.timeStamp === recent.at ? 0 : (recent.x - event.clientX) / (event.timeStamp - recent.at);
-    const far = -was.by > (drawer.offsetWidth || 312) / 3;
-    if (event.type === 'pointerup' && (far || speed > FLICK_PX_PER_MS)) void closeMenu();
+    if (was === null || !was.moving || open === was.pulls) return;
+    const speed = fingerSpeed(was.trail, event.clientX, event.timeStamp);
+    const width = drawer.offsetWidth || DRAWER_PX;
+    const lifted = event.type === 'pointerup';
+    if (was.pulls) {
+      const far = was.by + width > width / 3 && speed > -FLICK_PX_PER_MS;
+      if (lifted && (far || speed > FLICK_PX_PER_MS)) openMenu();
+      else if (!reduced()) void withdraw(-speed);
+      return;
+    }
+    const far = -was.by > width / 3;
+    if (lifted && (far || -speed > FLICK_PX_PER_MS)) void closeMenu(true, -speed);
     else if (!reduced()) rise(stands());
   };
   for (const type of ['pointerup', 'pointercancel']) root.addEventListener(type, letGo);
@@ -782,6 +889,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   if (typeof globalThis.ResizeObserver === 'function') {
     new globalThis.ResizeObserver(seatToast).observe(composer);
     new globalThis.ResizeObserver(keepInView).observe(drawer);
+    new globalThis.ResizeObserver(placePop).observe(root);
   }
 
   return {

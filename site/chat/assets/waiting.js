@@ -8,7 +8,7 @@
 
 import { el, icon } from './common.js?v=4c3843422647';
 import { MAX_TEXT_CHARS } from './handoff.js?v=3566f8853dde';
-import { clock } from './voice.js?v=a2c23c4922a9';
+import { clock } from './voice.js?v=9c6a6fe68b32';
 
 /** Where the waiting messages of this visit are kept, in sessionStorage only. */
 export const WAITING_KEY = 'rais.waiting';

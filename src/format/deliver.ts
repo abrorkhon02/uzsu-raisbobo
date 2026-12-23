@@ -151,6 +151,8 @@ export interface OutputScreen {
  * built when that message is prepared, so a page that closed meanwhile is left
  * out of it.
  *
+ * A post without a page goes out whole: the group has no other place to read the rest.
+ *
  * With a `paged` option and no `screen`, only the stored page's summary is
  * rendered, with a button to the page above the source buttons on the last message.
  *
@@ -162,7 +164,7 @@ export interface OutputScreen {
 export function renderAnswer(render: AnswerRender, text: string, sources: readonly AnswerSource[]): RenderedAnswer {
   const { tier, links } = render;
   const paged = render.screen === undefined ? (render.paged ?? null) : null;
-  const { summary, details } = paged === null ? parseAnswer(text, tier) : { summary: paged.summary, details: null };
+  const { summary, details } = paged === null ? parseAnswer(text, tier, render.posted === true ? Infinity : undefined) : { summary: paged.summary, details: null };
   const pieceRule = (piece: string): string => filterPlainLinks(piece, links);
   // The hosts of vouched addresses become links only in what goes out: the text recorded for the model shows them inert.
   const linked = (part: string): string => filterLinks(part, links);

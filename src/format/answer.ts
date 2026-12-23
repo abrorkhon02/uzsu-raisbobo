@@ -26,20 +26,22 @@ export function capDetails(text: string, max: number): string {
   const at = room.lastIndexOf('\n');
   // A spoiler cut mid-line would lose its closing bars and show its text, so it goes whole.
   if (at <= 0) return /^\s*\|\|(?!\|)/.test(text) ? '…' : `${truncate(text, max).slice(0, -1).trimEnd()}…`;
-  const kept = room.slice(0, at).trimEnd();
-  // A last line that is a spoiler stays intact: the ellipsis goes on a line of its own.
-  if (/\|\|\s*$/.test(kept)) return `${kept}\n…`;
-  // A cut inside a fenced block closes the fence first, so the ellipsis stays outside the pre.
+  return markCut(room.slice(0, at).trimEnd());
+}
+
+/**
+ * A text whose end was cut off, marked with an ellipsis. After a spoiler or a closing fence the ellipsis takes a line of
+ * its own, since on theirs it would undo them. A code block the cut left open is closed first.
+ */
+export function markCut(kept: string): string {
+  const lines = kept.split('\n');
+  const last = lines.at(-1)!;
   if (hasOpenFence(kept)) {
-    const lastBreak = kept.lastIndexOf('\n');
     // An opening fence as the last kept line would become an empty pre, so it goes with the cut.
-    if (isOpeningFence(kept.slice(lastBreak + 1))) {
-      const withoutFence = kept.slice(0, Math.max(lastBreak, 0)).trimEnd();
-      return `${withoutFence}…`;
-    }
-    return `${kept}\n\`\`\`\n…`;
+    const before = lines.slice(0, -1).join('\n').trimEnd();
+    return isOpeningFence(last) && !hasOpenFence(before) ? markCut(before) : `${kept}\n\`\`\`\n…`;
   }
-  return `${kept}…`;
+  return /\|\|\s*$/.test(last) || isClosingFence(last) ? `${kept}\n…` : `${kept}…`;
 }
 
 /** A fenced block's opening and closing line indices; an unclosed fence ends on the last line. */

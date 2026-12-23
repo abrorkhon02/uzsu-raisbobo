@@ -173,6 +173,7 @@ interface Stored {
   at: string;
   markdown: string;
   pageId?: string;
+  thread?: string;
   sources?: Array<{ title: string; url: string; ours?: boolean }>;
   marks?: Array<{ at: number; n: number }>;
 }
@@ -361,7 +362,7 @@ describe('the sheet of a narrow screen', () => {
   });
 
   it('is closed by Telegram Back before the thread it is over', async () => {
-    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE })]);
+    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE, thread: 'button' })]);
     await page.click(page.find('.open', bubble(page)));
     await later();
     const block = () => page.find('.ans');
@@ -393,15 +394,214 @@ describe('the sheet of a narrow screen', () => {
   it('gives the focus to the line of the answer as it was drawn again', async () => {
     const page = await chat();
     await press(page, lineOf(bubble(page)));
-    const before = lineOf(bubble(page));
     page.server.rows = [answer(2, 'Hall C is booked. Lunch is at one.', CITED)];
     page.server.mark = 'n';
     await later(5000);
-    expect(lineOf(bubble(page)) === before).toBe(false);
+    expect(bubble(page).textContent).toContain('Hall C');
 
     await escape(page);
 
     expect(focused(page) === lineOf(bubble(page))).toBe(true);
+  });
+});
+
+describe('pulling the sources sheet down', () => {
+  const sheet = (page: Page): FakeElement => page.find('.src-sheet', page.doc.body);
+  const transform = (page: Page) => sheet(page).style.transform;
+  /** The open sheet, 300 px high, and what Telegram was told about its own vertical swipe. */
+  async function opened(where: 'chat' | 'answer page' = 'chat') {
+    vi.spyOn(FakeElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: FakeElement) {
+      return this.classList.contains('src-sheet') ? 300 : 0;
+    });
+    const page = where === 'chat' ? await chat() : await answerPage();
+    const told: string[] = [];
+    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { disableVerticalSwipes: () => told.push('off'), enableVerticalSwipes: () => told.push('on') });
+    await press(page, page.find('.src-line', page.doc.body));
+    return Object.assign(page, { told });
+  }
+  const finger = async (page: Page, type: string, y: number, at: number, { on = '.src-head', isPrimary = true } = {}): Promise<void> => {
+    fire(sheet(page).querySelector(on)!, type, { pointerType: 'touch', isPrimary, clientX: 200, clientY: y, timeStamp: at });
+    await flush();
+  };
+
+  it.each(['chat', 'answer page'] as const)('follows a finger on the handle and closes past a third, in the %s', async (where) => {
+    const page = await opened(where);
+    await finger(page, 'pointerdown', 500, 0, { on: '.src-grab' });
+    await finger(page, 'pointermove', 601, 400, { on: '.src-grab' });
+    expect(transform(page)).toBe('translateY(101px)');
+
+    await finger(page, 'pointerup', 601, 900, { on: '.src-grab' });
+
+    expect(isOpen(page)).toBe(false);
+    await later();
+    expect(page.doc.body.querySelectorAll('.src-layer').length).toBe(0);
+  });
+
+  it('goes back up when let go at a third', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 500, 0);
+    await finger(page, 'pointermove', 600, 400);
+    expect(transform(page)).toBe('translateY(100px)');
+    await finger(page, 'pointerup', 600, 900);
+
+    expect([isOpen(page), transform(page)]).toEqual([true, '']);
+  });
+
+  it('closes on a quick flick short of a third', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 500, 0);
+    await finger(page, 'pointermove', 540, 40);
+    await finger(page, 'pointerup', 540, 50);
+
+    expect(isOpen(page)).toBe(false);
+  });
+
+  it('leaves from where the finger let it go', async () => {
+    const page = await opened();
+    vi.stubGlobal('getComputedStyle', (node: FakeElement) => (node.classList.contains('src-sheet') ? { transform: 'matrix(1, 0, 0, 1, 0, 101)', opacity: '1' } : { transform: 'none', opacity: '0.66' }));
+    const layer = layers(page)[0]!;
+    await escape(page);
+
+    expect(['--src-from', '--src-seen'].map((name) => layer.style.getPropertyValue(name))).toEqual(['matrix(1, 0, 0, 1, 0, 101)', '0.66']);
+  });
+
+  it('leaves a drag over the rows to their scroll', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 600, 0, { on: '.src-rows' });
+    await finger(page, 'pointermove', 750, 400, { on: '.src-rows' });
+    expect(transform(page)).toBe('');
+    await finger(page, 'pointerup', 750, 900, { on: '.src-rows' });
+
+    expect(isOpen(page)).toBe(true);
+  });
+
+  it('stays with the first finger when a second one moves and lifts', async () => {
+    const page = await opened();
+    await finger(page, 'pointerdown', 500, 0);
+    await finger(page, 'pointermove', 550, 100);
+    await finger(page, 'pointermove', 780, 200, { isPrimary: false });
+    await finger(page, 'pointerup', 780, 300, { isPrimary: false });
+
+    expect([isOpen(page), transform(page)]).toEqual([true, 'translateY(50px)']);
+  });
+
+  it('takes the downward finger from Telegram only while the sheet is open', async () => {
+    const page = await opened();
+    expect(page.told).toEqual(['off']);
+
+    await escape(page);
+
+    expect(page.told).toEqual(['off', 'on']);
+  });
+
+  it('stands still under the finger with reduced motion and closes past a third all the same', async () => {
+    const page = await opened();
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }));
+    await finger(page, 'pointerdown', 500, 0);
+    await finger(page, 'pointermove', 601, 400);
+    expect([isOpen(page), transform(page)]).toEqual([true, '']);
+
+    await finger(page, 'pointerup', 601, 900);
+
+    expect(isOpen(page)).toBe(false);
+  });
+});
+
+describe('a sheet or a number card whose answer changes under it', () => {
+  const GONE = [answer(3, 'Something else.')];
+  const OTHER = [answer(2, TEXT, { sources: [GUIDE, BUDGET], marks: MARKS })];
+  const mouse = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('pointer:fine'), addEventListener() {}, removeEventListener() {} }));
+  const redraw = async (page: Awaited<ReturnType<typeof chat>>, rows: Stored[]) => {
+    page.server.rows = rows;
+    page.server.mark = 'n';
+    await later(5000);
+  };
+  const lastNumber = (page: Page) => numbers(bubble(page)).at(-1)!;
+
+  it.each([
+    ['the sources of its answer change', OTHER],
+    ['its answer goes', GONE],
+  ])('closes the sheet once %s', async (_what, rows) => {
+    const page = await chat();
+    await press(page, lineOf(bubble(page)));
+
+    await redraw(page, rows);
+
+    expect([isOpen(page), page.button.shown]).toEqual([false, false]);
+  });
+
+  it('keeps the sheet open while the sources stay the same', async () => {
+    const page = await chat();
+    await press(page, lineOf(bubble(page)));
+
+    await redraw(page, [answer(2, 'Hall C is booked. Lunch is at one.', CITED), answer(3, 'Also the keys.')]);
+
+    expect(bubble(page).textContent).toContain('Hall C');
+    expect(titles(page)).toEqual(['Travel guide', 'Hall plan']);
+    expect(lineOf(bubble(page)).getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('gives the focus of a sheet to the line with the new sources', async () => {
+    const page = await chat();
+    await press(page, lineOf(bubble(page)));
+
+    await redraw(page, OTHER);
+
+    expect(focused(page) === lineOf(bubble(page))).toBe(true);
+  });
+
+  it('gives the focus of a number card to the same number with its new source', async () => {
+    const page = await chat();
+    expect(lastNumber(page).getAttribute('data-n')).toBe('2');
+    await press(page, lastNumber(page));
+
+    await redraw(page, OTHER);
+
+    expect(isOpen(page)).toBe(false);
+    expect(focused(page) === lastNumber(page)).toBe(true);
+  });
+
+  it.each([
+    ['the sheet', (page: Page) => lineOf(bubble(page))],
+    ['a number card', lastNumber],
+  ])('gives the focus of %s to the message field once the answer is gone, on a page with a mouse', async (_what, opener) => {
+    const page = await chat();
+    mouse();
+    await press(page, opener(page));
+
+    await redraw(page, GONE);
+
+    expect(focused(page) === page.byId('text')).toBe(true);
+  });
+
+  it('brings up no keyboard on a phone once the answer is gone', async () => {
+    const page = await chat();
+    await press(page, lineOf(bubble(page)));
+
+    await redraw(page, GONE);
+
+    expect(focused(page) === page.doc.body).toBe(true);
+  });
+
+  it('leaves a focus that is elsewhere where it is', async () => {
+    const page = await chat();
+    mouse();
+    await press(page, lastNumber(page));
+    page.byId('menubtn').focus();
+
+    await redraw(page, OTHER);
+
+    expect(isOpen(page)).toBe(false);
+    expect(focused(page) === page.byId('menubtn')).toBe(true);
+  });
+
+  it('closes a number card as a finger pulls the menu in from the edge', async () => {
+    const page = await chat();
+    await press(page, lastNumber(page));
+
+    for (const [type, x, at] of [['pointerdown', 10, 0], ['pointermove', 130, 300]] as const) fire(page.byId('msgs'), type, { pointerType: 'touch', clientX: x, clientY: 400, timeStamp: at });
+
+    expect([isOpen(page), page.byId('drawer').hidden]).toEqual([false, false]);
   });
 });
 
@@ -494,7 +694,7 @@ describe('a number in the text', () => {
   });
 
   it('opens its source in the answer a thread follows', async () => {
-    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE })]);
+    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE, thread: 'button' })]);
     await page.click(page.find('.open', bubble(page)));
     await later();
 
@@ -504,7 +704,7 @@ describe('a number in the text', () => {
   });
 
   it('opens its source in a message of a thread', async () => {
-    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE })], [answer(22, TEXT, { sources: [BUDGET, GUIDE], marks: MARKS })]);
+    const page = await chat([answer(2, 'Hall B is booked.', { pageId: PAGE, thread: 'button' })], [answer(22, TEXT, { sources: [BUDGET, GUIDE], marks: MARKS })]);
     await page.click(page.find('.open', bubble(page)));
     await later();
 
@@ -584,7 +784,6 @@ describe('a popover while the page moves', () => {
 
   it('stays with its number after a new message and a refresh redrew the answer', async () => {
     const { page, place, style } = await opened();
-    const before = numbers(bubble(page))[0]!;
     page.server.rows = [answer(2, 'Hall B is booked! Lunch is at one.', CITED), answer(3, 'Also the keys.')];
     page.server.mark = 'n';
     await later(5000);
@@ -592,7 +791,7 @@ describe('a popover while the page moves', () => {
     await later(50);
 
     expect(bubble(page, 3).textContent).toContain('Also the keys.');
-    expect(numbers(bubble(page))[0] === before).toBe(false);
+    expect(bubble(page).textContent).toContain('booked!');
     expect(titles(page)).toEqual(['Travel guide']);
     expect(style().top).toBe('242px');
     expect(numbers(bubble(page))[0]!.getAttribute('aria-expanded')).toBe('true');

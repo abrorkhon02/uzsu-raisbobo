@@ -145,7 +145,8 @@ describe('show more: opening and closing', () => {
     server.rows.push(a(3, 'One more thing.'));
     await pass(5000);
 
-    expect(bubble(page, 1)).not.toBe(before);
+    expect(list(page).querySelectorAll('.ai[data-id]')).toHaveLength(2);
+    expect(bubble(page, 1) === before).toBe(true);
     expect(shown(page, 1)).toEqual(OPENED);
   });
 

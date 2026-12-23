@@ -36,7 +36,7 @@ async function rows(s: Started, conversation?: string): Promise<Shown[]> {
   return (JSON.parse(res.body) as { rows: Shown[] }).rows;
 }
 
-const LAST_LINE = '- Note 23: padding that keeps the details long';
+const LAST_LINE = '- Note 39: padding that keeps the details long';
 
 describe('a long answer in a thread', () => {
   it('comes whole with the send and with every later history', async () => {
@@ -98,19 +98,15 @@ describe('a long answer in a thread', () => {
   });
 });
 
-describe('a long answer outside a thread', () => {
-  it.each([
-    ['the main chat', undefined],
-    ['a separate chat', TRIP],
-  ])('comes in %s with its first part and its page, and nothing more', async (_name, conversation) => {
+describe('a long answer in the main chat', () => {
+  it('comes with its first part and the way into a thread, and without its other text', async () => {
     const s = await start({ pages: true });
-    await chat(s.h, TRIP, AMINA, 'Harbour trip');
-    s.h.model.script(long('Nilufar at night.'));
+    s.h.model.script(text(`Nilufar at night.\n---details---\n${'x'.repeat(1500)}\n\n${LAST_LINE}`));
 
-    const { answer } = answered(await ask(s, 'who?', conversation === undefined ? {} : { conversation }));
+    const { answer } = answered(await ask(s, 'who?'));
 
-    expect(Object.keys(answer!).sort()).toEqual(['at', 'id', 'markdown', 'pageId']);
-    const shown = (await rows(s, conversation)).at(-1)!;
+    expect(Object.keys(answer!).sort()).toEqual(['at', 'id', 'markdown', 'pageId', 'thread']);
+    const shown = (await rows(s)).at(-1)!;
     expect(shown.id).toBe(answer!.id);
     expect(shown).not.toHaveProperty('whole');
     expect(shown.markdown).not.toContain(LAST_LINE);
@@ -155,15 +151,15 @@ describe('a quote from a long answer', () => {
     expect((await rows(s, THREAD)).flatMap((row) => row.reply ?? [])).toEqual([{ messageId: ROW + 1 }, { messageId: ROW + 1, quote: 'keeper answer' }]);
   });
 
-  it('in a separate chat goes along as it was sent', async () => {
+  it('in a separate chat, which shows it whole too, goes along when its page holds it', async () => {
     const s = await start();
     await chat(s.h, TRIP, AMINA, 'Harbour trip');
     await s.h.rawStore.createAnswerPage(page(s.h, { conversationId: TRIP }));
     await exchange(s.h, TRIP, TRIP_ROW, 'ferry trip', AMINA, { pageId: PAGE_ID });
     s.h.model.script(text('Since May.'));
 
-    answered(await ask(s, 'since when?', { conversation: TRIP, reply: { messageId: TRIP_ROW + 1, quote: 'Two keepers, both good' } }));
+    answered(await ask(s, 'since when?', { conversation: TRIP, reply: { messageId: TRIP_ROW + 1, quote: 'Otabek by day' } }));
 
-    expect((await rows(s, TRIP))[2]!.reply).toEqual({ messageId: TRIP_ROW + 1, quote: 'Two keepers, both good' });
+    expect((await rows(s, TRIP))[2]!.reply).toEqual({ messageId: TRIP_ROW + 1, quote: 'Otabek by day' });
   });
 });

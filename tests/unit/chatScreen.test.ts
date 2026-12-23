@@ -101,12 +101,12 @@ function chatWith(api: ChatApi, ids: string[] = ['client-id-0001', 'client-id-00
 
 const HISTORY = [
   { id: 1, role: 'user', at: '2026-03-10T09:12:00.000Z', markdown: 'Who approves leave?' },
-  { id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown: 'Your **line manager** approves it.', pageId: PAGE_ID },
+  { id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown: 'Your **line manager** approves it.', pageId: PAGE_ID, thread: 'button' },
   { id: 3, role: 'user', at: '2026-03-10T09:13:00.000Z', markdown: 'Thanks' },
 ];
 
 describe('chat screen: history', () => {
-  it('shows the stored rows oldest first under one stamp, with Open full answer only on the answer that has a page', async () => {
+  it('shows the stored rows oldest first under one stamp, with the way into a thread only where the server puts it', async () => {
     const { api } = fakeApi({ history: [reply(200, { rows: HISTORY })] });
     const { chat } = chatWith(api);
 
@@ -114,19 +114,19 @@ describe('chat screen: history', () => {
     const screen = view(chat.state, CTX);
 
     expect(screen.msgs.className).toBe('msgs');
-    expect(screen.msgs.nodes.map(textIn)).toEqual(['Today 9:12 AM', 'Who approves leave?', 'Your line manager approves it.Open full answer', '', 'Thanks']);
+    expect(screen.msgs.nodes.map(textIn)).toEqual(['Today 9:12 AM', 'Who approves leave?', 'Your line manager approves it.Continue in a thread', '', 'Thanks']);
     const open = withClass(screen.msgs.nodes, 'open');
-    expect(open.map((node) => [node.tag, node.attrs?.href])).toEqual([['a', `/a/${PAGE_ID}`]]);
+    expect(open.map((node) => [node.tag, node.attrs?.['data-id']])).toEqual([['button', '2']]);
   });
 
-  it('drops a pageId that is not a page id, so no link to another path is built', async () => {
+  it('drops a pageId that is not a page id, so no other path is asked for', async () => {
     const rows = [{ id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown: 'Hi', pageId: '../admin' }];
     const { api } = fakeApi({ history: [reply(200, { rows })] });
     const { chat } = chatWith(api);
 
     await chat.load();
 
-    expect(withClass(view(chat.state, CTX).msgs.nodes, 'open')).toEqual([]);
+    expect(chat.state.rows.map(({ id, pageId }) => [id, pageId])).toEqual([[2, undefined]]);
   });
 
   it('shows an answer containing an img tag with an onerror handler as plain text', async () => {
@@ -222,6 +222,7 @@ describe('chat screen: history', () => {
       'dropPage',
       'editWaiting',
       'freeRoom',
+      'goOn',
       'holdSend',
       'jumpTo',
       'keep',

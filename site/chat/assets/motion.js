@@ -1,0 +1,383 @@
+// The movement of the message list. A change is applied at once, with its final scroll place; what stays in view then
+// travels there from where it was, by transform alone, so nothing is laid out again on the way.
+
+export const CURVE = 'cubic-bezier(.2,.8,.2,1)';
+const GLIDE_MS = 240;
+const SEND_MS = 280;
+/** A change that takes the reader further than one view, as from the top of a long answer to the question under it. */
+const FAR_MS = 320;
+const GONE_MS = 100;
+/** All that moves under reduced motion: one short fade. */
+export const CALM_MS = 120;
+const THINK = { delay: 120, duration: 200 };
+const GROW_MS = 200;
+const SHRINK_MS = 140;
+/** A transcript waits a moment, so the bubble above it has made room. */
+const LINE = { delay: 60, duration: 160 };
+/** A row that comes back, or in between others, waits until these have made most of its room. */
+const COME = { delay: 120, duration: 160 };
+/** What leaves the list and is seen going. */
+const LEAVING = '.acts, .think, .rxs';
+/** What stands around a question that was not sent; it comes and goes while the bubble stays. */
+const AROUND = '.fi, .retry, .why';
+const POP_MS = 160;
+const PART_MS = 140;
+/** A list that was read comes in as its placeholders go. */
+const READ_MS = 160;
+
+/** Takes from a node that is only seen going what a tap, a reader or a lookup could find it by. */
+const retire = (node) => {
+  for (const inner of [node, ...node.querySelectorAll('[data-id], [data-action]')]) {
+    inner.removeAttribute('data-id');
+    inner.removeAttribute('data-action');
+  }
+  // What is open over it would come in again with it.
+  for (const over of node.querySelectorAll('.moremenu, .rxp')) over.remove();
+  node.inert = true;
+  node.setAttribute('aria-hidden', 'true');
+};
+
+/**
+ * Notes how `node`, something open over the page, stands before a change that may close it. What this returns is called
+ * once it is closed: a copy of it fades where it was, in `host`, the positioned element its place is counted from. The
+ * copy is out of reach at once, so the next one may open over it. `to` is the transform it leaves by. `foot` counts its
+ * place from the foot of a host that stands on it and grows low as this goes. `ms` is how long it takes.
+ */
+export function farewell(node, { reduced, host = node.parentElement, to = 'translateY(4px) scale(.95)', foot = false, ms = GONE_MS }) {
+  if (typeof node.animate !== 'function') return () => {};
+  const { opacity, transform } = globalThis.getComputedStyle(node);
+  const place = { left: `${node.offsetLeft}px`, width: `${node.offsetWidth}px`, ...(foot ? { top: 'auto', bottom: `${host.offsetHeight - node.offsetTop - node.offsetHeight}px` } : { top: `${node.offsetTop - (node.parentElement?.scrollTop ?? 0)}px`, bottom: 'auto' }) };
+  // Taken now: the words in it may be exchanged before it goes.
+  const ghost = node.cloneNode(true);
+  return () => {
+    retire(ghost);
+    // A toolbar that is on makes room below its answer.
+    ghost.classList.remove('on');
+    ghost.classList.add('leaving');
+    for (const named of [ghost, ...ghost.querySelectorAll('[id]')]) named.removeAttribute('id');
+    Object.assign(ghost.style, { ...place, position: 'absolute', right: 'auto', gridArea: 'auto', boxSizing: 'border-box', margin: '0', animation: 'none', visibility: 'visible', pointerEvents: 'none' });
+    host.appendChild(ghost);
+    const calm = reduced();
+    const frames = [{ opacity, ...(calm ? {} : { transform }) }, { opacity: 0, ...(calm ? {} : { transform: to }) }];
+    ghost.animate(frames, { duration: calm ? CALM_MS : ms, easing: 'linear', fill: 'forwards' }).onfinish = () => ghost.remove();
+  };
+}
+
+/** Lets nodes that were added come in by a short fade, or a text that was exchanged. */
+export function appear(nodes, ms = CALM_MS) {
+  for (const node of nodes) node.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: 'linear' });
+}
+
+/**
+ * The timing of what leaves over `distance` px. After a flick of `speed` px per ms it sets out as fast as the finger
+ * was; `ms` is the longest it takes.
+ */
+export function wayOut(distance, speed = 0, ms = 200) {
+  if (speed <= 0 || distance <= 0) return { duration: ms, easing: CURVE };
+  const duration = Math.max(80, Math.min(ms, (5 * distance) / speed));
+  return { duration, easing: `cubic-bezier(.2,${Math.min(1, (0.2 * speed * duration) / distance).toFixed(3)},.2,1)` };
+}
+
+/** A drag that ends faster than this, in px per ms, is a flick. */
+export const FLICK_PX_PER_MS = 0.4;
+/** How far a finger goes before it counts as a drag. */
+export const SWIPE_SLOP_PX = 8;
+/** The speed a finger has at `now`, in px per ms along the way it went; `trail` holds where it was as { pos, at }. */
+export function fingerSpeed(trail, pos, now) {
+  const recent = trail.find((point) => now - point.at <= 100);
+  return recent === undefined || now === recent.at ? 0 : (pos - recent.pos) / (now - recent.at);
+}
+
+/** `msgs` is the list in `stage`; a question sent from here starts at `field`. */
+export function listMotion({ msgs, stage, field, reduced }) {
+  /** The moves under way, by row: { node, run, y, scale }. */
+  const moves = new Map();
+  let depth = 0;
+  let open = null;
+
+  /** The newest question is in a row with its arrow, one not sent in a block with Try again; these come and go, the bubble stays. */
+  const rowOf = (node) => (node.matches('.mrow, .mw') ? (node.querySelector('.me') ?? node) : node);
+  /** What the list holds, by row and by the id of its message: a row may be made anew for the same message. */
+  const heldNow = () => {
+    const rows = [...msgs.children].map(rowOf);
+    return new Set([...rows, ...rows.map((row) => row.dataset.id).filter((id) => id !== undefined)]);
+  };
+  const place = (node) => node.offsetTop - msgs.scrollTop;
+  /** How far a row is from its place right now. */
+  const away = (row) => {
+    const move = moves.get(row);
+    if (move === undefined) return { y: 0, scale: 1 };
+    const left = 1 - (move.run.effect?.getComputedTiming().progress ?? 1);
+    return { y: move.y * left, scale: 1 - (1 - move.scale) * left };
+  };
+  const start = (row, node, { y, scale = 1 }, timing) => {
+    moves.get(row)?.run.cancel();
+    const run = node.animate([{ transform: `translateY(${y}px) scale(${scale})` }, { transform: 'translateY(0) scale(1)' }], { easing: CURVE, fill: 'backwards', ...timing });
+    const move = { node, run, y, scale };
+    moves.set(row, move);
+    run.onfinish = () => moves.get(row) === move && moves.delete(row);
+  };
+  const fade = (node, timing) => node.animate([{ opacity: 0 }, { opacity: 1 }], { easing: 'linear', fill: 'backwards', ...timing });
+
+  /** Where the things around a question that was not sent stand in its block. */
+  const partsOf = (node) => {
+    if (!node.matches('.mw')) return [];
+    const box = node.getBoundingClientRect();
+    return [...node.querySelectorAll(AROUND)].map((part) => {
+      const { left, top, width } = part.getBoundingClientRect();
+      return { node: part, left: left - box.left, top: top - box.top, width };
+    });
+  };
+
+  /** The rows near the view, from the last one up. */
+  const near = () => {
+    const found = new Map();
+    const room = msgs.clientHeight;
+    for (const node of [...msgs.children].reverse()) {
+      const top = place(node);
+      if (top > 2 * room) continue;
+      if (top + node.offsetHeight < -room) break;
+      const row = rowOf(node);
+      found.set(row, { node, top, height: node.offsetHeight, left: node.offsetLeft, parts: partsOf(node), ...away(row) });
+    }
+    return found;
+  };
+
+  /** Lets a node that has left the list fade where it was, moving on with its neighbours. */
+  const leave = ({ node, top, left, y, opacity = 1 }, shift, ms = GONE_MS) => {
+    retire(node);
+    Object.assign(node.style, { position: 'absolute', margin: '0', left: `${left}px`, top: `${msgs.offsetTop + top + y}px`, pointerEvents: 'none' });
+    stage.appendChild(node);
+    if (!reduced()) node.animate([{ transform: 'none' }, { transform: `translateY(${shift}px)` }], { duration: GLIDE_MS, easing: CURVE });
+    node.animate([{ opacity }, { opacity: 0 }], { duration: reduced() ? CALM_MS : ms, easing: 'linear', fill: 'forwards' }).onfinish = () => node.remove();
+  };
+
+  /** What stands around a question comes in as its sending fails, and goes as it is tried again. */
+  const around = (was, now) => {
+    const calm = reduced();
+    if (now.node.matches('.mw') && !was?.node.matches('.mw')) {
+      for (const { node } of now.parts) {
+        const frames = calm ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'scale(1)' }];
+        node.animate(frames, { duration: calm ? CALM_MS : POP_MS, easing: CURVE, fill: 'backwards' });
+      }
+    } else if (was?.node.matches('.mw') && !now.node.matches('.mw')) {
+      for (const { node, left, top, width } of was.parts) {
+        node.style.width = `${width}px`;
+        leave({ node, left: was.left + left, top: was.top + top, y: was.y }, now.top - was.top, PART_MS);
+        // The arrow of Try again turns once under the finger.
+        if (!calm && node.matches('.retry')) node.querySelector('svg')?.animate?.([{ transform: 'rotate(0)' }, { transform: 'rotate(360deg)' }], { duration: PART_MS, easing: CURVE });
+      }
+    }
+  };
+
+  const play = ({ before, held, sent, from }) => {
+    const after = near();
+    const calm = reduced();
+    const room = msgs.clientHeight;
+    const seen = ({ top, height }) => top < room && top + height > 0;
+    const thought = [...before.values()].find(({ node }) => node.classList.contains('think') && node.parentNode === null);
+    // A row taller than the view that stays in it fills the way however far that is, and takes its neighbours along.
+    const long = [...after].find(([row, now]) => {
+      const was = before.get(row);
+      return was !== undefined && seen(was) && seen(now) && Math.abs(was.top - now.top) > room;
+    });
+    /** How far the list comes from as one, null for a change within the view. */
+    const far = long === undefined ? null : before.get(long[0]).top + before.get(long[0]).y - long[1].top;
+    const reach = far === null ? room : Infinity;
+    const shifts = new Map();
+    const lines = [];
+    const news = [];
+    /** Messages that come in with no entry of their own, such as one whose delete was taken back, and what is new around them. */
+    const back = [...after].filter(([row, now]) => seen(now) && row.matches('.me, .ai') && !row.matches('.enter, .rev, .think') && !held.has(row) && !held.has(row.dataset.id));
+    const comers = back.length === 0 ? [] : [...after].filter(([row, now]) => seen(now) && !held.has(row) && (back.some(([other]) => other === row) || now.node.matches('.ts, .acts, .rxs, .tline, .tr')));
+    let answer = null;
+    for (const [row, now] of after) {
+      const was = before.get(row);
+      if (seen(now) || (was !== undefined && seen(was))) around(was, now);
+      if (was !== undefined) {
+        shifts.set(row, now.top - was.top);
+        // One that keeps its place keeps the move it is in.
+        if (calm || (was.top === now.top && was.node === now.node)) continue;
+        const y = was.top + was.y - now.top;
+        if ((seen(was) || seen(now)) && Math.abs(y) >= 1 && Math.abs(y) <= reach) start(row, now.node, { y, scale: was.scale }, { duration: far === null ? GLIDE_MS : FAR_MS });
+        else {
+          moves.get(row)?.run.cancel();
+          moves.delete(row);
+        }
+        continue;
+      }
+      if (!seen(now) || comers.some(([other]) => other === row)) continue;
+      const { node } = now;
+      if (node.classList.contains('tr')) lines.push([row, node]);
+      else if (node.classList.contains('think')) {
+        if (calm) fade(node, { duration: CALM_MS });
+        else {
+          start(row, node, { y: 8, scale: 0.96 }, THINK);
+          fade(node, THINK);
+        }
+      } else if (node.classList.contains('ts')) {
+        // The time over a question from far down comes up with it, not across the text on its way.
+        if (!calm && far !== null) start(row, node, { y: far }, { duration: FAR_MS });
+      } else if (node.classList.contains('acts')) fade(node, { duration: calm ? CALM_MS : 160 });
+      else if (row.classList.contains('enter') && row.classList.contains('ai')) {
+        answer = now;
+        if (thought === undefined) news.push([row, node]);
+        const y = thought === undefined ? 0 : thought.top + thought.y - now.top;
+        if (!calm && Math.abs(y) >= 1 && Math.abs(y) <= room) start(row, node, { y }, { duration: GLIDE_MS });
+      } else if (!calm && row.classList.contains('enter') && row.classList.contains('me')) {
+        if (far !== null) start(row, node, { y: far }, { duration: FAR_MS });
+        else if (from !== undefined) start(row, node, { y: from - now.top }, { duration: GLIDE_MS });
+        else {
+          const y = sent ? field.getBoundingClientRect().bottom - msgs.getBoundingClientRect().top - now.top - now.height : 12;
+          start(row, node, sent ? { y, scale: 0.96 } : { y }, { duration: sent ? SEND_MS : GLIDE_MS });
+        }
+      }
+    }
+    const pushed = [...shifts.values()].some((by) => Math.abs(by) >= 1);
+    for (const [, { node }] of comers) fade(node, calm ? { duration: CALM_MS } : { ...COME, delay: pushed ? COME.delay : 0 });
+    // The words of a recording come in under its bubble and travel with it, so the two never cross.
+    for (const [row, node] of lines) {
+      const above = node.previousElementSibling;
+      const y = above === null ? 0 : (moves.get(rowOf(above))?.y ?? 0);
+      if (!calm) start(row, node, { y: y === 0 ? -6 : y }, { duration: GLIDE_MS });
+      fade(node, calm ? { duration: CALM_MS } : LINE);
+    }
+    // An answer nobody here waited for comes up with the rows above it, as one.
+    for (const [row, node] of calm ? [] : news) {
+      const above = [...after.values()].find(({ top }) => top < after.get(row).top);
+      const y = moves.get(above === undefined ? null : rowOf(above.node))?.y ?? 0;
+      start(row, node, { y: y === 0 ? 8 : y }, { duration: GLIDE_MS });
+    }
+    // From the last one up, so the row a leaving node stood under is the next one still there.
+    const all = [...before];
+    all.forEach(([row, was], at) => {
+      if (row.parentNode !== null || !was.node.matches(LEAVING) || !seen(was)) return;
+      const above = all.slice(at + 1).find(([other]) => shifts.has(other));
+      if (was.node.matches('.rxs')) {
+        // A chip goes with its message, and one that takes its place is seen instead.
+        const owner = all[at + 1];
+        if (owner === undefined || owner !== above || after.get(owner[0])?.node.nextElementSibling?.matches('.rxs')) return;
+        // Put back on the page, it would play its entry again.
+        for (const chip of was.node.children) chip.classList.remove('pop');
+        if (!calm) for (const chip of was.node.children) chip.animate([{ transform: 'scale(1)' }, { transform: 'scale(.82)' }], { duration: GONE_MS, easing: CURVE, fill: 'forwards' });
+      }
+      const shift = was === thought && answer !== null ? answer.top - was.top : (shifts.get(above?.[0]) ?? 0);
+      leave(was, shift);
+    });
+  };
+
+  return {
+    /** Before a change of the list or of the room it has. Changes nest: the outermost one moves. */
+    begin() {
+      if (depth === 0) open = typeof msgs.animate === 'function' ? { before: near(), held: heldNow(), sent: false, moves: false } : null;
+      depth += 1;
+    },
+    /**
+     * After it, once the list stands where it will. `moves` says that this change is to be seen, `sent` that a question
+     * left the field, `from` how far down the view that question stood already, when it did.
+     */
+    end({ moves: seen = false, sent = false, from } = {}) {
+      depth -= 1;
+      if (open === null) return;
+      open.moves ||= seen;
+      open.sent ||= sent;
+      open.from ??= from;
+      if (depth > 0) return;
+      const change = open;
+      open = null;
+      if (change.moves) play(change);
+    },
+    /**
+     * Notes the placeholders of a list that is being read. What this returns is called after the next draw: when they
+     * have given way, what was read fades in as they fade out. Under a copy of the last view that still fades over the
+     * page (`covered`) it stands at once: that fade shows it, and a second one would let the ground through.
+     */
+    reading(covered) {
+      const bones = [...msgs.querySelectorAll('.skb')].map((node) => ({ node, top: place(node), left: node.offsetLeft, width: node.offsetWidth, y: 0, opacity: Number(globalThis.getComputedStyle(node).opacity) }));
+      if (bones.length === 0 || typeof msgs.animate !== 'function') return () => {};
+      const held = new Set(msgs.children);
+      return () => {
+        if (msgs.querySelector('.skb') !== null) return;
+        const read = [...msgs.children].filter((node) => !held.has(node));
+        if (!covered) appear(read.length === msgs.children.length ? [msgs] : read, reduced() ? CALM_MS : READ_MS);
+        // Those of a short wait were never seen.
+        for (const bone of bones) {
+          if (!(bone.opacity > 0)) continue;
+          Object.assign(bone.node.style, { width: `${bone.width}px`, animation: 'none' });
+          leave(bone, 0, READ_MS);
+        }
+      };
+    },
+    /** The height of the list's content. A row on its way from below the end stretches what the browser reports, so it is read with every row in its place. */
+    height() {
+      const nodes = [...moves.values()].map(({ node }) => node);
+      for (const node of nodes) node.style.setProperty('transform', 'none', 'important');
+      const height = msgs.scrollHeight;
+      for (const node of nodes) node.style.removeProperty('transform');
+      return height;
+    },
+    /** How far the row of `node` still is from its place, in pixels down. */
+    shift(node) {
+      for (const [row, move] of moves) if (row === node || move.node === node) return away(row).y;
+      return 0;
+    },
+  };
+}
+
+/**
+ * The recording pill, which takes the place of the composer's pill: it grows out of the microphone, and goes by fading
+ * over the composer that is already back. A change under way is taken over from where it stands.
+ */
+export function pillMotion({ rec, wave, send, reduced }) {
+  let runs = [];
+  const moving = () => typeof rec.animate === 'function' && !reduced();
+  const play = (node, frames, timing) => {
+    const run = node.animate(frames, { easing: CURVE, fill: 'backwards', ...timing });
+    runs.push(run);
+    return run;
+  };
+  const settle = () => {
+    for (const run of runs) run.cancel();
+    runs = [];
+    rec.classList.remove('leaving');
+    rec.inert = false;
+    rec.removeAttribute('aria-hidden');
+  };
+  /** What slides in from the microphone's side: all but the bars and the send button. */
+  const rest = () => [...rec.children].filter((node) => node !== wave && node !== send);
+
+  return {
+    grow() {
+      settle();
+      rec.hidden = false;
+      if (!moving()) return;
+      const timing = { duration: GROW_MS };
+      play(send, [{ opacity: 0.5, transform: 'scale(.7)', offset: 0 }], timing);
+      play(wave, [{ opacity: 0, transform: 'scaleX(.2)' }, { opacity: 1, transform: 'scaleX(1)' }], timing);
+      for (const node of rest()) play(node, [{ opacity: 0, transform: 'translateX(24px)' }, { opacity: 1, transform: 'translateX(0)' }], timing);
+    },
+    /** `shrink` for a recording that is dropped; one that is sent only fades, as its bubble rises from the pill. */
+    leave({ shrink }) {
+      if (rec.hidden) return;
+      if (!moving()) {
+        settle();
+        rec.hidden = true;
+        return;
+      }
+      rec.classList.add('leaving');
+      rec.inert = true;
+      rec.setAttribute('aria-hidden', 'true');
+      const ms = shrink ? SHRINK_MS : GONE_MS;
+      // What is in the pill goes first and the pill itself after it, so two texts are never read over each other.
+      const first = { duration: ms / 2, fill: 'forwards' };
+      // One frame each, so they set out from where the growth has them.
+      play(wave, [shrink ? { opacity: 0, transform: 'scaleX(.2)' } : { opacity: 0 }], first);
+      play(send, [{ opacity: 0 }], first);
+      for (const node of rest()) play(node, [shrink ? { opacity: 0, transform: 'translateX(24px)' } : { opacity: 0 }], first);
+      play(rec, [{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], { duration: ms, easing: 'linear', fill: 'forwards' }).onfinish = () => {
+        rec.hidden = true;
+        settle();
+      };
+    },
+  };
+}

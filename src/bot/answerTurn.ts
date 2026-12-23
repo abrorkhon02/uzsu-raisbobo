@@ -1,4 +1,4 @@
-import { TIER_RANK } from '../access';
+import { higherRank, TIER_RANK } from '../access';
 import { endTurn, leftBehind, type Question, type MemberQuestion, type Reply } from '../assistant';
 import { afterChange } from '../copy';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
@@ -187,9 +187,6 @@ export type AnswerTurnResult =
 type Path = { tier: 'exec'; person: Person } | { tier: 'member'; officer: boolean };
 
 const pathRank = (path: Path): AnswerRank => (path.tier === 'exec' ? 'exec' : path.officer ? 'officer' : 'member');
-
-/** The higher of two ranks. */
-const higherRank = (a: AnswerRank, b: AnswerRank): AnswerRank => (TIER_RANK[a] >= TIER_RANK[b] ? a : b);
 
 /** Said with every follow-up: its tools only read, whatever this person may do elsewhere. */
 export const FOLLOW_UP_LIMIT = 'Under an answer you can only look things up. For a task, a meeting, a reminder or any other change, say that it works in the chat itself and to ask there; never that this person may not do it.';
@@ -608,6 +605,7 @@ async function modelAnswer(
     sources: [],
     ...shownSources(storedSources(chosen, { row: markdown }), { tier, memberPage: deps.memberPage }, markdown, 'marks'),
   });
+  const app = input.thread === true ? undefined : input.conversationId === null ? 'main' : 'chat';
   const kept = await keepAnswer(deps, {
     ...keep,
     sources: chosen,
@@ -615,7 +613,7 @@ async function modelAnswer(
     page:
       deps.pages === undefined
         ? null
-        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, ...(input.conversationId === null ? {} : { conversationId: input.conversationId }), posted: false, question: input.text || FILE_QUESTION, ...(input.followUp?.sourceChatIds === undefined ? {} : { sourceChatIds: input.followUp.sourceChatIds }) },
+        : { markdown: reply.text, links: policy, chatId: input.userId, askerId: input.userId, threadId: null, ...(input.conversationId === null ? {} : { conversationId: input.conversationId }), ...(app === undefined ? {} : { app }), posted: false, question: input.text || FILE_QUESTION, ...(input.followUp?.sourceChatIds === undefined ? {} : { sourceChatIds: input.followUp.sourceChatIds }) },
   });
   if (kept.page !== null) return { shown: { ...under(kept.page.summary), pageId: kept.page.id }, kept };
   const full = parseAnswer(filtered, tier, Infinity);

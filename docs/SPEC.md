@@ -803,7 +803,7 @@ the answers it sent are stored, so the next turn's window holds them.
    The request of a member or officer names no asker, so their own lines in the recent messages, the brief's
    input and the recalled messages carry "(the person asking)" after the sender. Every tier's prompt says that
    what someone else wrote about themselves is not true of the person asking.
-2. Older part: the 100 messages before the recent ones (in a private conversation, before the start of its history) within the last 30 days,
+2. Older part: the 100 messages before the recent ones (in a private conversation, those before its history that the running summary below does not reach) within the last 30 days,
    capped at 100,000 characters, never sent word for word. A Haiku call
    (`claude-haiku-5-5`, effort low, at most 3,000 output tokens, 1,000 for the
    member pool, 8 second timeout) writes a context brief for the message being
@@ -838,6 +838,30 @@ it. The opening line and every block of the person end with a line break, so tha
   conversation without a start begins 30 days back. The row goes with its conversation. That of the main chat goes with the daily purge, once it is
   older than 180 days or no message of the main chat is left. When the start cannot be read, the turn has no history and sends the
   newest 100 messages as one block instead.
+- What left it is kept as a running summary (`conversation_memory`, `src/memory/conversationSummary.ts`), which stands ahead of the
+  opening line, labelled as an incomplete earlier part and data without force, and so in the cached part. It is written
+  when it does not reach the start of the history, from the summary so far and the messages after it, by `claude-haiku-5-5`
+  asked for at most 350 words, one fact a line, the newest and the decided ones first, with at most 1,500 output tokens and
+  160,000 characters or 1,000 rows a step, more than one ordinary move leaves out. A text cut off at the token limit is used up to its last
+  whole line, or to its last whole sentence when it has no line break.
+- The question waits at most 8 seconds for the step and the brief together, beside the other lookups. The brief, of the messages the
+  stored summary leaves out, starts when the step has taken 4.5 seconds, or at once when it failed before that or ended short of the start.
+  Whichever is ready first ends the wait: a finished summary that reaches the start goes out without the brief, and a brief that is ready
+  before the step goes out with the summary stored so far, if there is one. The step then goes on, up to 25 seconds, and is stored
+  for the next question. With neither, one line tells the model that earlier messages are not shown. The summary that goes out is
+  always the stored one as this reader may have it, read again after the step and after the brief, so one forgotten meanwhile does not
+  go out; the same line then tells of messages the brief does not cover. A brief nobody waits for any more is not sent.
+- A step whose call was sent and failed, was refused, came back empty or was cut off before its first whole line or sentence is not tried again for this
+  conversation for 10 minutes, held in the process; the brief stands in. One the budget check kept from being sent is tried with the next question. Both calls pass the budget check and are recorded as usage, a
+  brief nobody waited for included, and neither is made for a person at the hourly limit.
+- One call writes the summary of a conversation at a time: it holds a claim, which ends by itself after 60 seconds. A thread has none, nor has a group.
+- The summary carries the highest rank of its rows and the rank of the reader it was written for. A reader below the first does not get
+  it, and for one above the second it would be missing rows: for both it is thrown away and made again from the rows they may
+  read, by the read the history uses. An answer bound to a group, by its row or its page, or whose page is gone, never goes in;
+  of a summary page only its title line does.
+- A trigger on `chat_messages` clears the summary, in the same transaction, when a message before the start of the history is
+  deleted or its text changes, whatever does it, the 180-day purge included, and ends a claim that is open. The next question makes it
+  again from what is stored. `conversation_summary` is logged with a row count and the outcome only.
 - It carries a 1 hour cache mark at its end and one on the block before the person's last run of messages, where it ended a
   question ago, because the API finds an earlier entry only within 20 blocks of a mark and reminders, briefs or the person's own
   messages can put more than that between two questions. With the system mark and the 5 minute mark on the tail these are 4, the
@@ -925,7 +949,7 @@ started from, so a conversation stays as long as any thread under it, at any dep
 
 **Widths.** Below 560 px the chat and the answer page keep the phone layout; from 560 px the column grows with the window (`clamp(480px, min(88cqw, 100cqw - 80px), 960px)` in the chat, up to 960 px on the answer page), running text stops at 720 px and the person's own bubble at 560 px, tables and code take the whole column, and sheets, menus, the first screen and the details form keep their size.
 
-**Long answers.** A long answer is sent as its summary plus an "Open full answer"
+**Long answers.** In Telegram a long answer is sent as its summary plus an "Open full answer"
 button. In a private chat the button opens the Mini App page directly. In a group
 it is a t.me link with `startapp=<page id>`, and the Mini App opens the page from
 it. Without `RAIS_WEBAPP_SHORTNAME` a group gets the standard in-chat reply, details cut at the usual tier limits, and no page. The code is
@@ -953,8 +977,9 @@ hourly purge does it, and a page older than 30 days is refused even before the
 purge runs. A reader who would pass the page's checks then sees "The content has
 been redacted after 30 days for security reasons. If you need this again, ask
 Rais for an update." Anyone else gets the common 403. Tombstones are kept 180
-days. Chat history rows keep only the summary and the page id, never the
-details. A page is stored as long as a thread of anybody that started from it
+days. The chat history row of an answer with a page keeps only the summary and the
+page id, never the details. A row without a page holds the whole answer, for as long as
+the conversation keeps its messages. A page is stored as long as a thread of anybody that started from it
 stands, or its delete can be undone. Past its 30 days it opens only for a person
 with a standing thread of their own from it, until 180 days after the last
 message of that thread or of one under its short answers, and only while the page's access
@@ -993,6 +1018,19 @@ An own message, typed or a voice transcript, of more than 12 lines shows its fir
 in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`). The action row under the last
 answer goes as a question is sent from the chat, or while one asked elsewhere waits for its answer, and returns if the
 send fails.
+
+**The list on the page.** The message list keeps the node of each row by its kind and message id and changes only what
+differs, so focus, a selection and an open text survive a draw; a sent question keeps its node when the server gives it
+an id (`site/chat/assets/list.js`). A change is applied at once, with its final scroll place. The rows in view then move
+there from where they stood, by transform alone, in 240 ms, and a further change takes over from where they are
+(`site/chat/assets/motion.js`). News while the reader is further up moves nothing, a row more than a screen away does not
+travel, and reduced motion leaves only fades. A row on its way can stretch the scroll height, so the page takes the
+height of the list from `motion.height()`. The arrow beside the newest question stays away while the list goes to its end.
+
+**Fingers on the page.** The bottom sheet follows a finger from its handle or head and closes when it is let go past a
+third of its height or on a flick, else it goes back; its list keeps its own scroll. A finger that starts within 24 px of
+the left edge pulls the menu in, but not in a thread, over a sheet, while a recording runs, with text selected or while
+the page is zoomed in. Only the first finger counts. Reduced motion shows the end at once, with a fade of 120 ms.
 
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
 within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
@@ -1111,22 +1149,63 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
 - A thread is stored only while the answer, the page and the conversation it starts
   from stand. A delete or a removal at the same moment either refuses the thread or
   takes it along.
-- A thread shows its answers whole. A bot row of a thread that has a page carries
+- The server decides for every answer row how it shows (`answerShapes` in
+  `src/pages/wholeAnswers.ts`), the same in the answer of `send` and in `history`; the
+  page only draws it. A separate chat and a thread show every answer whole. The main chat
+  shows an answer of up to 1,200 characters whole, with or without a table or a list. A
+  longer one shows its first part and carries `thread: "button"`, the button "Continue in a
+  thread", which opens or reopens the thread with the whole answer on top. An answer of 600
+  to 1,200 characters that covers several points (a list of four or more items, a table, or
+  two or more headings) is whole and carries `thread: "offer"`, the same button in a quiet
+  colour. Characters are counted as the reader sees them: no markup, addresses, source
+  marks or sources. An answer given in Telegram is stored as plain text, so its headings do
+  not count.
+- An offer does not come right after one that was ignored, which means that no thread was
+  started from that answer before the next one came. A thread started later adds no offer
+  below it. Offers are not stored: once a thread is deleted, its answer counts as ignored
+  and the offers below it may move by one. An answer that has a thread carries no offer, and the page hides it as soon as
+  the thread's line stands under the answer.
+- What the reader sees in the main chat or a separate chat, Rais remembers there: the row
+  holds it, not only a page, for as long as the conversation keeps its messages. An answer
+  given in a separate chat gets no page; chat summaries keep theirs. One given in the main
+  chat gets a page only when it is shown in part and has details that make it longer than
+  1,500 characters. A thread and Telegram keep the rule of `needsPage`.
+- An answer drawn from other chats or from the page of a group is the exception, in the
+  main chat and in a separate chat: when it has details and is longer than 1,200 characters,
+  or `needsPage` asks for a page, it stands on a page that closes with those chats, and its
+  row holds the summary only. A shorter one, or one the model wrote without details, has no
+  page and stands whole in its row.
+- A main chat answer longer than 1,200 characters without a page stands whole in its row.
+  The row then carries `firstPart` beside `markdown`, cut as the first part of a summary page
+  (`firstPart` in `src/summaries/summaryPage.ts`): at a line within 600 characters, never
+  ending with a heading, or at a word when that would leave 200 characters or less of a text
+  that goes on in the same line. The ellipsis stands on a line of its own after a spoiler or a
+  code block, and a block the cut falls in is closed before it. The page shows that part above the button, with the numbers that stand in
+  it, and the thread opened from it shows the whole with all of them. An answer that could not be stored shows whole without a
+  button.
+- Post to chat sends an answer without a page as Telegram shows a long answer: when it
+  passes Telegram's limits, the group gets that same first part and a page of its own, headed by
+  the question. Of a question with files or a recording the heading has its words only, and
+  "What is this?" when it has none or was forwarded. A code answer is never stored as a page,
+  and no row says that it is one: a text with a code block, and an answer that came through
+  Telegram, whose row is plain text, go out without a page. An answer posted without a page
+  goes out whole, past the tier limits on details: a long one takes several messages, and a
+  code block split between two is a code block in both.
+- A bot row that is shown whole and has a page carries
   `whole`, the Markdown of that page, beside `markdown`, both in the answer of `send`
   and in `history`; summary pages are included. `whole` is read from the page on every
-  read, under the rule of opening it (`threadRowParts` in `src/summaries/summaryRows.ts`,
+  read, under the rule of opening it (`pagedRowParts` in `src/summaries/summaryRows.ts`,
   all pages of a history in one read). A page that is gone or closed to the reader gives
-  no `whole`: the row then shows the stored first part alone, or the closed line for a
-  summary, and leaves no link to the page. The main chat and a separate chat carry no
-  `whole` and keep the first part with "Open full answer".
-- Nothing inside a thread leads into another thread: no "Open full answer", no thread
+  no `whole` and no `thread`: the row then shows the stored first part alone, or the closed
+  line for a summary, and leaves no way to the page.
+- Nothing inside a thread leads into another thread: no "Continue in a thread", no thread
   line under an answer and no "Start thread" in its menu. A thread already under one of
   its answers opens from the menu.
-- A quote in a reply inside a thread is kept only when the text the thread shows holds
+- A quote in a reply to an answer shown whole is kept only when the text shown holds
   it: that of the page, or the stored row when the page is gone or does not open for the
   person now. A quote it does not hold is dropped and the reply stays. One of a row whose
-  page is gone is read by the model and not stored. Outside a thread a quote from a row with a
-  standing page goes along as sent.
+  page is gone is read by the model and not stored. In the main chat a quote from a row with a
+  standing page that is not shown whole goes along as sent.
 - A thread under a chat summary, or under an answer in such a thread, is itself drawn
   from that summary: its answers are kept on summary pages, `history` shows them as
   pages and marks the thread with `summary: true` in `conversation`, a later
@@ -1339,13 +1418,14 @@ sign-in header.
 
 **Voice messages.** While the field is empty and no file waits, the composer
 shows a microphone, only where the browser records `audio/webm` with Opus,
-`audio/mp4` or `audio/ogg` with Opus. A tap asks for the microphone and puts a
-recording pill (cancel, clock, live level bars, send) in the composer's place. A
+`audio/mp4` or `audio/ogg` with Opus. A tap puts a recording pill (cancel,
+clock, live level bars, send) in the composer's place and, once that is on
+screen, asks for the microphone; send is disabled until the microphone runs. A
 refused, missing or failing microphone shows one line where refusals of files
 stand. Recording stops by itself at 295 seconds, when the page is hidden or left,
 when the system ends the track and when it keeps it muted for more than a second,
-and keeps what it has; stopping releases the microphone. Cancel, Escape and a
-send under one second drop the recording. From the tap on send until the
+and keeps what it has; stopping releases the microphone. Cancel and a send
+under one second drop the recording. From the tap on send until the
 recording is finished no other question starts, a typed one stays in the field,
 and an empty recording shows a line. The site is `site/chat/assets/voice.js`; the
 calls are under "Web chat" in "Voice messages".
@@ -1357,6 +1437,12 @@ the bubble goes, after `failed` it stays with Retry under the same client id. On
 `voice_gone` the page sends the recording again once. A stored voice message has
 no audio: its bubble says `Voice message`, shows its caption and the transcript,
 and copy takes the words. A forwarded recording stays plain text.
+
+The recording pill grows out of the microphone and fades when it goes, shrinking
+back when the recording is dropped. While a recording plays, its button shows
+pause and the progress moves every frame. With reduced motion the pill appears
+and goes at once, the live bars keep one still shape and the progress moves in
+whole bars with the player's own ticks.
 
 ## Cross-chat summaries
 

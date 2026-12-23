@@ -496,6 +496,8 @@ const PAGE_ASSET_TYPES: Readonly<Record<string, string>> = {
   'common.js': 'text/javascript; charset=utf-8',
   'quote.js': 'text/javascript; charset=utf-8',
   'layers.js': 'text/javascript; charset=utf-8',
+  'motion.js': 'text/javascript; charset=utf-8',
+  'sheet.js': 'text/javascript; charset=utf-8',
   'sources.js': 'text/javascript; charset=utf-8',
   'sources.css': 'text/css; charset=utf-8',
   'rais.png': 'image/png',

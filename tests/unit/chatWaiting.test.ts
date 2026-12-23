@@ -18,7 +18,7 @@ const HISTORY = [
 const stored = (id: number, answer: string, more: Record<string, unknown> = {}): Reply =>
   ok({ question: { id, at: `2026-03-10T10:00:${id}.000Z` }, answer: { id: id + 1, at: `2026-03-10T10:00:${id + 1}.000Z`, markdown: answer }, ...more });
 
-/** A server that leaves every send open: `answer(at, reply)` answers the one at `at`. `seen` is what the page showed as each came. */
+/** A server that leaves every send open, under a page that shows an answer at once unless a test asks for motion: `answer(at, reply)` answers the one at `at`. `seen` is what the page showed as each came. */
 function server(conversations: unknown[] = []) {
   const finish: Array<(reply: Reply) => void> = [];
   const seen: string[][] = [];
@@ -39,7 +39,7 @@ function server(conversations: unknown[] = []) {
   return {
     seen,
     async open(options: OpenOptions = {}): Promise<Page> {
-      const page = await openPage('index.html', { serve, ...options });
+      const page = await openPage('index.html', { serve, reduced: true, ...options });
       shown = () => messages(page);
       return page;
     },
@@ -133,6 +133,8 @@ async function choose(page: Page, name: string): Promise<void> {
 /** Records two seconds and sends them. */
 async function speak(page: Page): Promise<void> {
   await page.click(page.byId('mic'));
+  // The microphone opens once the pill has been painted, one frame later.
+  await vi.advanceTimersByTimeAsync(17);
   await vi.advanceTimersByTimeAsync(2000);
   await page.click(page.byId('rsend'));
 }

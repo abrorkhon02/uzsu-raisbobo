@@ -3,18 +3,20 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=4c3843422647';
-import { cutTitle } from './conversations.js?v=3e0781f73bbe';
-import { byAge } from './sync.js?v=937fe877e192';
+import { cutTitle } from './conversations.js?v=9541a1df1187';
+import { byAge } from './sync.js?v=9f87f43d381c';
 import { cards } from './markdown.js?v=515c66728472';
-import { sourceRow } from './sources.js?v=2f499fba388a';
-import { answerText } from './quote.js?v=93ca6b9245e5';
+import { sourceRow } from './sources.js?v=d8867ecb5d14';
+import { answerText } from './quote.js?v=477f0e8a823d';
+import { appear, CALM_MS, CURVE, farewell } from './motion.js?v=ec08355477e0';
 
-const CURVE = 'cubic-bezier(.2,.8,.2,1)';
 const IN_MS = 320;
 const OUT_MS = 240;
 /** How far the view underneath gives way, as a share of the width, and how much it darkens. */
 const UNDER = 0.24;
 const SHADED = 'brightness(.6)';
+const COUNT_MS = 140;
+const LINE_MS = 120;
 const RETRY_MS = 4000;
 const MAX_RETRY_MS = 60000;
 
@@ -36,11 +38,14 @@ const skeleton = () => [
 /**
  * `current` is the entry on screen, `show` puts another one there, `redraw` draws the chat on screen again, `answer`
  * reads an answer page, `stateOf` gives the state of a chat and reads it if it was not, `build` mounts a tree. `avatar`
- * is Rais's picture, `heldBubble` draws the question a thread holds until its messages are read.
+ * is Rais's picture, `heldBubble` draws the question a thread holds until its messages are read, `height` is
+ * that of the list's content and `shift` how far a row of it still is from its place.
  */
-export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, build, reduced, current, show, redraw, heldBubble, answer, stateOf, say }) {
+export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, build, reduced, current, show, redraw, heldBubble, height, shift, answer, stateOf, say }) {
   /** The thread whose loading was told, so that drawing its skeleton again says nothing. */
   let toldLoading = null;
+  /** When that was. Its skeleton is made anew with every draw and goes on from there. */
+  let waitsSince = 0;
   const isThread = (entry) => entry.kind === 'thread';
 
   const startedFrom = (item, row) => (item.messageId !== undefined && item.messageId === row.id) || (item.pageId !== undefined && item.pageId === row.pageId);
@@ -80,12 +85,34 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     for (const node of [header, stage]) {
       const copy = node.cloneNode(true);
       for (const named of [copy, ...copy.querySelectorAll('[id]')]) named.removeAttribute('id');
+      // What is open over the list does not come in again with the copy.
+      for (const over of copy.querySelectorAll('.moremenu, .rxp, .qpop, .leaving')) over.remove();
       ghost.appendChild(copy);
     }
     ghost.inert = true;
     ghost.style.bottom = `${composer.offsetHeight}px`;
     return ghost;
   };
+  /** Holds a still copy of the view over the page; what this returns lets it fade off the one that has taken its place. */
+  const hold = () => {
+    const ghost = still(root.querySelector('.hdr'));
+    const top = msgs.scrollTop;
+    stop();
+    ghost.classList.add('over');
+    root.appendChild(ghost);
+    const list = ghost.querySelector('.msgs');
+    if (list !== null) list.scrollTop = top;
+    return () => {
+      const mine = { ghost, calm: true, running: [ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: CALM_MS, easing: 'linear', fill: 'forwards' })] };
+      run = mine;
+      void mine.running[0].finished.then(
+        () => run === mine && stop(),
+        () => {},
+      );
+    };
+  };
+  /** Whether such a copy fades over the page right now. */
+  const covering = () => run?.calm === true;
   /**
    * Runs `swap`, which puts the other view on screen, and moves from the one to the other: `into` a thread or back out
    * of it. A move taken over while another runs starts where that one stands.
@@ -94,9 +121,9 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     const header = root.querySelector('.hdr');
     if (typeof stage.animate !== 'function' || typeof stage.cloneNode !== 'function') return swap();
     if (reduced()) {
-      stop();
+      const fade = hold();
       const done = swap();
-      for (const node of [header, stage]) node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'linear' });
+      fade();
       return done;
     }
     const width = root.offsetWidth;
@@ -133,22 +160,28 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
 
   // The ways in and back.
 
-  /** Shows the thread `entry`, coming from `from`, at the top of its answer or at its end. */
-  const open = (entry, { from, at }) => {
+  /** Puts the other view on screen with no move of its own. */
+  const cut = (swap) => {
+    stop();
+    return swap();
+  };
+
+  /** Shows the thread `entry`, coming from `from`, at the top of its answer or at its end; `still` without a slide. */
+  const open = (entry, { from, at, still: unmoved = false }) => {
     const here = current();
     if (entry === here) return Promise.resolve();
     entry.from = from;
     entry.place = at;
     const reopen = entry.source?.state === 'failed';
     if (reopen) delete entry.source;
-    const swap = () => show(entry, { exact: true, quiet: !isThread(here) });
-    return isThread(here) ? swap() : move(true, swap);
+    const swap = () => show(entry, { exact: true, quiet: unmoved || !isThread(here) });
+    return unmoved ? cut(swap) : isThread(here) ? swap() : move(true, swap);
   };
 
   /** An answer without a page, as a thread not stored yet shows it: from its row, under the question it answered. */
   const fromRow = (row, rows) => {
     const asked = rows.slice(0, rows.indexOf(row)).reverse().find((item) => item.role === 'user');
-    return { origin: row.markdown, sources: row.sources, marks: row.marks, heading: asked === undefined ? '' : cutTitle(asked.markdown) };
+    return { origin: row.full ?? row.markdown, sources: row.sources, marks: row.marks, heading: asked === undefined ? '' : cutTitle(asked.markdown) };
   };
 
   /** The thread of a row, or the entry of one that does not exist before its first message. */
@@ -182,14 +215,15 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
   };
 
   /** Back to where the thread on screen was opened from, to the place the reader left there. */
-  const back = () => {
+  const back = ({ still: unmoved = false } = {}) => {
     const left = current();
     if (!isThread(left)) return Promise.resolve();
     const dest = home(left);
     const hadLine = dest.lines?.has(left.messageId) === true;
-    const done = move(false, () => show(dest, { quiet: true }));
+    const swap = () => show(dest, { quiet: true });
+    const done = unmoved ? cut(swap) : move(false, swap);
     const line = [...msgs.querySelectorAll('.tline')].find((node) => node.dataset.id === String(left.messageId));
-    const link = [...msgs.querySelectorAll('.ai[data-id]')].find((node) => node.dataset.id === String(left.messageId))?.querySelector('.open');
+    const link = [...msgs.querySelectorAll('.ai[data-id]')].find((node) => node.dataset.id === String(left.messageId))?.querySelector('button.open');
     (line ?? link ?? document.getElementById('menubtn'))?.focus({ preventScroll: true });
     if (line !== undefined && !hadLine) {
       line.animate?.(reduced() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: reduced() ? 120 : 220, delay: reduced() ? 0 : 80, easing: CURVE, fill: 'backwards' });
@@ -322,15 +356,28 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
 
   // The line under an answer that has a thread. Inside a thread there is none: a thread under it opens from the menu.
 
+  /** The chat whose lines are on screen: only there is one seen to come and go. */
+  let linedFor = null;
   const lines = (state) => {
     const entry = current();
+    const seen = linedFor === entry;
+    linedFor = state.phase === 'ready' ? entry : null;
     entry.lines = new Set();
+    const offers = [];
     // A line that says the same stays the node it was, so the focus on it stays too.
     const old = new Map([...msgs.querySelectorAll('.tline')].map((node) => [node.dataset.id, node]));
     for (const bubble of state.phase === 'ready' && !isThread(entry) ? msgs.querySelectorAll('.ai[data-id]') : []) {
       const row = state.rows.find((item) => String(item.id) === bubble.dataset.id);
       const thread = row === undefined ? undefined : of(row);
       const count = thread === undefined ? 0 : (thread.messages ?? 0);
+      // The line stands in place of an offer to start the thread.
+      const way = bubble.querySelector('button.open');
+      // The keyboard goes from the one to the other.
+      const held = way !== null && way === document.activeElement;
+      if (way !== null) {
+        if (count > 0 && way.classList.contains('quiet')) way.hidden = true;
+        else if (way.hidden) offers.push(way);
+      }
       if (count === 0) continue;
       const words = `${count} ${count === 1 ? 'message' : 'messages'}`;
       const label = `Thread, ${words}${thread.unread ? ', new reply' : ''}`;
@@ -343,25 +390,37 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
             { class: thread.unread ? 'tline new' : 'tline', type: 'button', 'data-action': 'thread-open', 'data-id': String(row.id), 'aria-label': label },
             ...(thread.unread ? [el('span', { class: 'nd', 'aria-hidden': 'true' })] : []),
             icon('thread', 18),
-            el('span', null, `Thread · ${words}`),
+            el('span', { class: 'tw2' }, `Thread · ${words}`),
             icon('chevron', 16, '2.25'),
           ),
         ]);
-        if (line === undefined) line = drawn;
+        if (line === undefined) {
+          line = drawn;
+          if (seen) appear([line], LINE_MS);
+        }
         else {
           // The button stays; new words in it must not take the keyboard off it.
           line.className = drawn.className;
           line.setAttribute('aria-label', label);
           line.replaceChildren(...drawn.childNodes);
+          appear([line.querySelector('.tw2')], reduced() ? undefined : COUNT_MS);
         }
       }
       const nodes = [...msgs.children];
       let at = nodes.indexOf(bubble) + 1;
       if (nodes[at]?.classList.contains('rxs')) at += 1;
       if (nodes[at] !== line) msgs.insertBefore(line, nodes[at] ?? null);
+      if (held && way.hidden) line.focus({ preventScroll: true });
       entry.lines.add(row.id);
     }
-    for (const node of old.values()) node.remove();
+    for (const node of old.values()) {
+      const go = seen ? farewell(node, { reduced, host: stage, to: 'none', ms: LINE_MS }) : null;
+      node.remove();
+      go?.();
+    }
+    // Only now, so a line that goes fades where it stood.
+    for (const way of offers) way.hidden = false;
+    if (seen) appear(offers, LINE_MS);
   };
 
   /** Fades the header's title in once the answer's heading has scrolled away, and lines the header off the list. */
@@ -373,7 +432,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     // While the answer is read, and once the thread is removed, the way back stands alone in the middle; without a heading
     // it stands where it does over a title.
     const bare = msgs.querySelector('.skb') !== null || current().chat.state.phase === 'removed';
-    header.classList.toggle('titled', thread && (heading === null ? !bare : heading.getBoundingClientRect().bottom < header.getBoundingClientRect().bottom));
+    header.classList.toggle('titled', thread && (heading === null ? !bare : heading.getBoundingClientRect().bottom - shift(heading.parentElement) < header.getBoundingClientRect().bottom));
     header.classList.toggle('scrolled', thread && msgs.scrollTop > 2);
   };
 
@@ -383,6 +442,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     root.querySelector('.hdr')?.classList.toggle('thdr', isThread(entry));
     lines(state);
     if (!isThread(entry) || state.phase === 'blocked' || state.phase === 'removed') {
+      msgs.querySelector('.ans')?.remove();
       toldLoading = null;
       return;
     }
@@ -390,21 +450,31 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     const held = state.phase !== 'ready' && entry.followUp !== undefined ? heldBubble(entry) : [];
     if (node !== null) toldLoading = null;
     else {
-      if (toldLoading !== entry) say(LOADING_THREAD);
+      const now = globalThis.performance?.now?.() ?? Date.now();
+      if (toldLoading !== entry) {
+        say(LOADING_THREAD);
+        waitsSince = now;
+      }
       toldLoading = entry;
       // What was asked here on this visit stands under the skeleton, and at the end of the list once the answer is there.
       const asked = state.phase === 'ready' && state.rows.some((row) => row.local === true || row.localId !== undefined);
       if (asked) entry.place = 'end';
       msgs.classList.remove('center', 'empty');
       msgs.classList.add('msgs', 'load', 'inthread');
-      msgs.replaceChildren(...build(skeleton()), ...(asked ? msgs.children : held));
+      const bones = build(skeleton());
+      for (const node of bones) node.style.setProperty('--waited', `${Math.round(now - waitsSince)}ms`);
+      msgs.replaceChildren(...bones, ...(asked ? msgs.children : held));
       return;
     }
     // While the thread's messages are read, or the server is too busy for them, the answer stands alone.
     if (state.phase === 'loading' || (state.phase === 'failed' && state.busy)) msgs.replaceChildren(...held);
     if (state.phase !== 'failed' || state.busy) msgs.className = 'msgs';
-    if (node !== undefined) msgs.insertBefore(node, msgs.firstElementChild);
-    else if (entry.source?.state === 'failed' && entry.id === null && state.rows.length === 0) {
+    // The list keeps its nodes, so an answer that was read anew takes the place of the one before it.
+    const old = [...msgs.children].find((item) => item.classList.contains('ans'));
+    if (old !== undefined && old !== node) old.remove();
+    if (node !== undefined) {
+      if (msgs.firstElementChild !== node) msgs.insertBefore(node, msgs.firstElementChild);
+    } else if (entry.source?.state === 'failed' && entry.id === null && state.rows.length === 0) {
       msgs.className = 'msgs center';
       msgs.replaceChildren(...build(centered(icon('alert', 28), 'Couldn’t load this answer', [el('button', { class: 'act', type: 'button', 'data-action': 'thread-retry' }, icon('retry', 18), 'Try again')])));
     }
@@ -415,10 +485,10 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
   const place = (state) => {
     const entry = current();
     if (!isThread(entry) || entry.place === undefined) return false;
-    msgs.scrollTop = entry.place === 'top' ? 0 : msgs.scrollHeight;
+    msgs.scrollTop = entry.place === 'top' ? 0 : height();
     if (state.phase === 'ready' && entry.source?.state !== 'loading') delete entry.place;
     return true;
   };
 
-  return { of, home, open, openAnswer, openFrom, back, paint, place, lines, head, words, textIn, isThread, awaits, recheck };
+  return { of, home, hold, covering, open, openAnswer, openFrom, back, paint, place, lines, head, words, textIn, isThread, awaits, recheck };
 }
