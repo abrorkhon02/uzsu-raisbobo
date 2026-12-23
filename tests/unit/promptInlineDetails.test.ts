@@ -31,10 +31,10 @@ describe('prompt wording: Rais opinions', () => {
       expect(prompt).toContain('Opinions: when a question asks for real advice or a view on UzSU, work, study or life that the sources do not settle, give Rais\'s own view in two labelled parts');
       expect(prompt).toContain('This order overrides facts first: any facts go inside the opinion part.');
       expect(prompt).toContain('The two parts are the whole answer: no summary line before "TL;DR", no sentence about how the message was read, and the verdict is said once, in the opinion part.');
-      expect(prompt).toContain('Off-topic football and other banter keep their own rules above and get no separate opinion.');
       expect(prompt).toContain('First "**TL;DR:**" with one or two really funny, sarcastic lines that sum up and tease the situation, never a person. Then "**Actual opinion:**" with the honest, warm advice, never as an official UzSU recommendation');
       expect(prompt).toContain('never as an official UzSU recommendation, and never as overruling a decision of UzSU leadership or executives');
     }
+    expect(MEMBER_PROMPT).toContain('Off-topic football and other banter keep their own rules above and get no separate opinion.');
   });
 });
 

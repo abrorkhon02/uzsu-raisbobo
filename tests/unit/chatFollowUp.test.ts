@@ -451,7 +451,19 @@ describe('chat follow-up send', () => {
     await followUp(port, signed(h, EXEC.id), 'what else?', PAGE_ID);
 
     const offered = (h.model.requests[0]!.tools ?? []).map((t) => (t as { name: string }).name).sort();
-    expect(offered).toEqual(['find_people', 'list_reminders', 'search_chat_memory', 'search_knowledge', 'whats_new']);
+    expect(offered).toEqual(['find_people', 'list_reminders', 'load_tools', 'search_chat_memory', 'search_knowledge', 'whats_new']);
+    const loader = (h.model.requests[0]!.tools as { name: string; description: string }[]).find((entry) => entry.name === 'load_tools')!;
+    expect(loader.description.split('\n').slice(1)).toEqual(['- reminders: list reminders', '- about: introduce yourself and say what you can do, tell what is new in Rais']);
+  });
+
+  it('gives a follow-up no reason for a group it does not have', async () => {
+    const { h, port } = await start();
+    await h.rawStore.createAnswerPage(pageFor(h, PAGE_ID));
+    h.model.script(tool('load_tools', { group: 'meetings' }), text('Follow-up answer.'));
+
+    await followUp(port, signed(h, EXEC.id), 'and then?', PAGE_ID);
+
+    expect(h.model.toolResults(1)[0]!.content).toBe('{"error":"There is no such group. The groups are: reminders, about."}');
   });
 
   it('delivers and keeps a follow-up judged open by the turn, with no second page check that could take it back', async () => {
@@ -631,7 +643,7 @@ describe('chat follow-up send', () => {
 
     expect(res.status).toBe(200);
     const offered = (h.model.requests[0]!.tools ?? []).map((t) => (t as { name: string }).name).sort();
-    expect(offered).toEqual(['list_reminders', 'search_chat_memory', 'search_knowledge', 'whats_new']);
+    expect(offered).toEqual(['list_reminders', 'load_tools', 'search_chat_memory', 'search_knowledge', 'whats_new']);
   });
 
   it('stores a long follow-up answer as its own page to the asker', async () => {

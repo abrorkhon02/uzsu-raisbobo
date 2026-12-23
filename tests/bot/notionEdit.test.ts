@@ -406,13 +406,13 @@ describe('member tier', () => {
       text('No.'),
     );
 
-    await h.send(privateText(TG.member, 'edit the page'));
+    await h.send(privateText(TG.member, 'add this to the Notion page'));
 
+    expect(JSON.stringify(h.model.requests[0]!)).not.toContain('Notion editing');
     const refusal = JSON.stringify({ error: MEMBER_TOOL_REFUSAL });
     expect(h.model.toolResults(1).map((r) => r.content)).toEqual([refusal, refusal, refusal]);
     const offered = ((h.model.requests[0]!.tools ?? []) as Anthropic.Tool[]).map((entry) => entry.name);
     expect(offered.filter((name) => name.startsWith('notion_'))).toEqual([]);
-    expect(JSON.stringify(h.model.requests[0]!.system)).not.toContain('Notion editing');
     expect(memberToolList({ knowledge: true }).map((t) => t.name).filter((name) => name.startsWith('notion_'))).toEqual([]);
     expect(h.tg.cardsIn(TG.member.id)).toEqual([]);
     expect(de.writes).toEqual([]);
@@ -423,11 +423,11 @@ describe('member tier', () => {
     const { h } = await world();
     h.model.repeat(text('ok'));
 
-    await h.send(privateText(TG.amina, 'hello'));
+    await h.send(privateText(TG.amina, 'add this to the Notion page'));
 
     const offered = ((h.model.requests[0]!.tools ?? []) as Anthropic.Tool[]).map((entry) => entry.name);
     expect(offered.filter((name) => name.startsWith('notion_'))).toEqual(['notion_create_page', 'notion_append', 'notion_update_property']);
-    expect(JSON.stringify(h.model.requests[0]!.system)).toContain(JSON.stringify(NOTION_EDIT_PROMPT).slice(1, -1));
+    expect(JSON.stringify(h.model.requests[0]!.messages)).toContain(JSON.stringify(NOTION_EDIT_PROMPT).slice(1, -1));
   });
 });
 

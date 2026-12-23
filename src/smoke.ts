@@ -18,9 +18,10 @@ import { ImapMailClient } from './mail/client';
 import { mailboxPassword, type Mailbox } from './mail/config';
 import { usageCost } from './model/cost';
 import { anthropicModelClient } from './model/client';
-import { systemBlocks } from './model/prompt';
+import { groupRules, systemBlocks } from './model/prompt';
 import { HttpNotionClient } from './notion/http';
 import { toolList } from './tools/definitions';
+import { groupedTools } from './tools/groups';
 import { loadRuntimeConfig } from './runtimeConfig';
 
 // Check to run on the server after a deploy and restart:
@@ -225,8 +226,8 @@ export function smokeRequest(
     model,
     max_tokens: SMOKE_MAX_TOKENS,
     output_config: { effort: 'low' },
-    system: systemBlocks(knowledge, { notion, mail: mail.length > 0 }),
-    tools: toolList({ knowledge: notion, mail }),
+    system: systemBlocks(knowledge, { notion }),
+    tools: groupedTools(toolList({ knowledge: notion, mail }), groupRules('exec', { notion, mail: mail.length > 0 })),
     messages: [{ role: 'user', content: 'Reply with OK.' }],
   };
 }
