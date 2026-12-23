@@ -6,7 +6,7 @@ import { linearStatus } from '../../src/copy';
 import type { LinearUser } from '../../src/linear/types';
 import { OFFICER_DAILY_LIMIT } from '../../src/tools/runner';
 import { FakeLinear, STATES, TEAMS, USERS } from '../helpers/fakeLinear';
-import { text, tool } from '../helpers/fakeModel';
+import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, groupChat, groupText, topicText } from '../helpers/telegram';
 
@@ -192,6 +192,13 @@ describe('officer Linear changes', () => {
     await ask(second.h, ...LOOKUPS, { name: 'create_issue', input: { team: 'IT', title: 'Print the volunteer list' } }, TASK);
     expect(second.h.model.toolResults(4)[0]).toMatchObject({ is_error: true });
     expect(second.h.tg.cardsIn(GROUP_ID)).toEqual([]);
+  });
+
+  it('gives nobody without Linear a third round for a change they are not offered', async () => {
+    const { h } = await officerHarness({ linked: false });
+    h.model.script(tool('search_knowledge', { query: 'hall' }), tool('search_knowledge', { query: 'chairs' }), tools(TASK, { name: 'search_knowledge', input: { query: 'tables' } }), text('Done.'));
+    await h.send(groupText(OFFICER, GROUP_ID, `${BOT_MENTION} please`));
+    expect(h.model.toolResults(3).map((entry) => entry.is_error)).toEqual([true, true]);
   });
 
   it('refuses a change of another team issue at proposal, with no card', async () => {

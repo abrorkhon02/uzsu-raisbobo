@@ -815,6 +815,7 @@ export class Assistant {
               !freeRound &&
               !lateWriteUsed &&
               turn.context.tier === 'member' &&
+              turn.tools.some((tool) => LINEAR_WRITE_TOOLS.has(tool.name)) &&
               turn.context.turn?.cards?.linearPosted !== true &&
               calls.slice(0, turn.maxCallsPerRound).some((call) => LINEAR_WRITE_TOOLS.has(call.name));
             if (freeRound) freeGuardRoundUsed = true;

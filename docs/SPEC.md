@@ -147,9 +147,9 @@ person gets no tier.
   effort `low` with the member `maxAnswerTokens`, the member daily request
   cap and the member monthly pool, at most 2 tool rounds (plus one free round when a
   file is opened, and the last call without tools, up to 5 model calls, or 6 when a refused Linear write also gets its
-  free round) and 3 tool calls per round. When no Linear card was posted yet, a Linear write asked for after the
-  last round still runs, once per turn, which is one more model call: looking up the team and the tasks can take both
-  rounds. Web search is not offered to an officer.
+  free round) and 3 tool calls per round. When no Linear card was posted yet, the first response with a Linear
+  write after the last round still runs, once per turn, which is one more model call: looking up the team and the
+  tasks can take both rounds. Web search is not offered to an officer.
 - Tools: the member knowledge, memory, reminder, Google file, code question (when configured) and meeting tools
   (not `whats_new`), plus the Linear read tools, the Linear write tools and
   the status round tools only when the person's register entry carries a
