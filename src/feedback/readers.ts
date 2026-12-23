@@ -4,9 +4,10 @@ import type { BotContext } from '../bot/context';
 import type { Logger } from '../logger';
 import type { Store } from '../store/types';
 import { escapeHtml, HTML_OPTIONS, singleLine } from '../text';
+import { answerMessage, answerPress } from './answers';
 import { caseLines, feedbackCopy as copy, QUESTIONS, readerLines } from './copy';
 import type { FeedbackDelivery } from './delivery';
-import { codeOf, isRefused } from './errorCode';
+import { codeOf, meaningOf } from './errorCode';
 import type { Belonging } from './ownership';
 import { named } from './people';
 import { pressOf } from './readerCard';
@@ -33,14 +34,7 @@ export class FeedbackReaders {
 
   /** A press on a button of a reader's card. */
   async press(ctx: BotContext, data: string): Promise<void> {
-    let said: string | undefined;
-    try {
-      said = await this.pressed(ctx, data);
-    } catch (error) {
-      this.failed('feedback_press_failed', error);
-      said = copy.failed;
-    }
-    await ctx.answerCallbackQuery(said === undefined ? {} : { text: said }).catch((error: unknown) => this.failed('feedback_answer_failed', error));
+    await answerPress(ctx, () => this.pressed(ctx, data), (event, error) => this.failed(event, error));
   }
 
   /** Returns what the press is answered with. */
@@ -78,7 +72,7 @@ export class FeedbackReaders {
       await api.sendMessage(id, question, form);
       return undefined;
     } catch (error) {
-      if (!isRefused(error)) throw error;
+      if (meaningOf(error) !== 'refused') throw error;
       return copy.startChat;
     }
   }
@@ -179,14 +173,8 @@ export class FeedbackReaders {
     await Promise.all(messageIds.map((id) => this.options.api.deleteMessage(chatId, id).catch(() => undefined)));
   }
 
-  private async say({ chat, message_id: id, is_topic_message: inTopic, message_thread_id: topic }: Message, text: string): Promise<void> {
-    await this.options.api
-      .sendMessage(chat.id, text, {
-        disable_notification: true,
-        reply_parameters: { message_id: id, allow_sending_without_reply: true },
-        ...(inTopic === true && topic !== undefined ? { message_thread_id: topic } : {}),
-      })
-      .catch((error: unknown) => this.failed('feedback_answer_failed', error));
+  private async say(message: Message, text: string): Promise<void> {
+    await answerMessage(this.options.api, message, text, (event, error) => this.failed(event, error));
   }
 
   private failed(event: string, error: unknown): void {

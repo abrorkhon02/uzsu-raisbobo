@@ -1,10 +1,10 @@
-import { GrammyError, type Api } from 'grammy';
+import type { Api } from 'grammy';
 import { berlinDate, type Clock } from '../clock';
 import { KeyedLock } from '../keyedLock';
 import type { Logger } from '../logger';
 import { escapeHtml, HTML_OPTIONS } from '../text';
 import { caseLines, feedbackCopy } from './copy';
-import { codeOf, isRefused } from './errorCode';
+import { codeOf, meaningOf } from './errorCode';
 import { readerCard } from './readerCard';
 import type { Route, Subject } from './routes';
 import type { CaseStore, Copy, Delivery, ReaderCase, ReaderEvent } from './types';
@@ -124,7 +124,8 @@ export class FeedbackDelivery {
       messageId = message.message_id;
     } catch (error) {
       // Only an answer of Telegram that refuses the message proves that it was not sent.
-      if (!(error instanceof GrammyError) || error.error_code >= 500) return 'uncertain';
+      const meaning = meaningOf(error);
+      if (meaning === 'unknown') return 'uncertain';
       try {
         await this.options.cases.unclaim(id);
       } catch (failure) {
@@ -133,7 +134,7 @@ export class FeedbackDelivery {
         return 'uncertain';
       }
       // Too many messages at once pass by themselves; every other refusal needs somebody to look.
-      return error.error_code === 429 ? 'failed' : 'unreachable';
+      return meaning === 'later' ? 'failed' : 'unreachable';
     }
     try {
       await this.options.cases.delivered(id, messageId, seq);
@@ -150,9 +151,10 @@ export class FeedbackDelivery {
     try {
       await this.options.api.editMessageText(chatId, messageId, card.text, { ...HTML_OPTIONS, ...keyboardOf(card) });
     } catch (error) {
-      if (!isRefused(error)) return 'failed';
+      const meaning = meaningOf(error);
+      if (meaning === 'later' || meaning === 'unknown') return 'failed';
       // A card that was deleted or cannot be edited stays as it is.
-      if (!/message is not modified/i.test(error.description)) outcome = 'gone';
+      if (meaning === 'refused') outcome = 'gone';
     }
     await this.options.cases.delivered(id, messageId, seq);
     return outcome;
@@ -169,8 +171,9 @@ export class FeedbackDelivery {
         ...(threadId === null ? {} : { message_thread_id: threadId }),
       });
     } catch (error) {
-      if (isRefused(error)) outcome = 'gone';
-      else if (error instanceof GrammyError && error.error_code < 500) return 'failed';
+      const meaning = meaningOf(error);
+      if (meaning === 'later') return 'failed';
+      if (meaning === 'refused') outcome = 'gone';
     }
     await this.options.cases.noticeDelivered(id);
     return outcome;

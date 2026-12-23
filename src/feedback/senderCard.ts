@@ -28,13 +28,12 @@ export function senderCard({ kind, country, reference, anonymous, submittedOn, b
   );
 }
 
-/** What is new in a case of a named sender: where it stands now, with the result or the reason, and the replies. */
-export function newsOf({ reference, events }: Push): string {
-  const state = events.findLast((event) => event.to !== null);
-  return fitted(
-    [caseLines.news(reference), ...(state === undefined ? [] : [entry(STATE_LABELS[state.to!], state.text)])],
-    [events.filter((event) => event.kind === 'PUBLIC_REPLY').map(replyIn)],
-  );
+/** What is new in a case of a named sender: a new state it still has, with the result or the reason, and the replies. Null when nothing is. */
+export function newsOf({ reference, status, events }: Push): string | null {
+  const state = events.findLast((event) => event.to === status);
+  const replies = events.filter((event) => event.kind === 'PUBLIC_REPLY').map(replyIn);
+  if (state === undefined && replies.length === 0) return null;
+  return fitted([caseLines.news(reference), ...(state === undefined ? [] : [entry(STATE_LABELS[status], state.text)])], [replies]);
 }
 
 const replyIn = ({ on, text }: CaseEvent): string => entry(copy.replyFromTeam(readableDate(on)), text);

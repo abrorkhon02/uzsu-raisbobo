@@ -68,6 +68,7 @@ export const caseLines = {
   closed: (reference: string): string => `Case ${reference} is already closed.`,
   cards: (reference: string): string => `Feedback case ${reference} for`,
   news: (reference: string): string => `News on your case ${reference}`,
+  askDetails: (reference: string): string => `What do you want to add to case ${reference}?`,
 };
 
 /** The one-line answers of Rais to a reader that name no case. */
@@ -83,12 +84,12 @@ export const readerLines = {
 
 /** The one-line messages of Rais to the sender of a case that name no case. */
 export const senderLines = {
-  askDetails: 'What do you want to add?',
   openAgain: 'Open the case again to add details.',
   tooLong: (length: number | string): string => `At most ${SENDER_TEXT_MAX} characters, please. This has ${length}. Answer the question again.`,
   limit: `This case takes ${DETAILS_PER_DAY} additions a day. Try again tomorrow.`,
   noCaseWithKey: 'No case has this key.',
   notOpened: 'The case did not open. Send the key again.',
+  moreThanKey: 'Your message holds more than the key, so I left it. Delete it when you no longer need it.',
   cases: 'Your cases',
   cardClosed: 'Closed.',
 };

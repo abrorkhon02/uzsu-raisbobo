@@ -10,5 +10,13 @@ export function codeOf(error: unknown): string {
   return postgres ?? String(code ?? name);
 }
 
-/** Telegram will not do this later either: the message or the chat is gone or closed to Rais. */
-export const isRefused = (error: unknown): error is GrammyError => error instanceof GrammyError && (error.error_code === 400 || error.error_code === 403);
+/**
+ * What an error of a request to Telegram means. `unchanged`: the message already looks like that. `refused`: the message or
+ * the chat is gone or closed to Rais, so a later try ends the same. `later`: nothing was done, and a later try may work.
+ * `unknown`: nobody can tell whether it was done.
+ */
+export function meaningOf(error: unknown): 'unchanged' | 'refused' | 'later' | 'unknown' {
+  if (!(error instanceof GrammyError) || error.error_code >= 500) return 'unknown';
+  if (error.error_code !== 400 && error.error_code !== 403) return 'later';
+  return /message is not modified/i.test(error.description) ? 'unchanged' : 'refused';
+}

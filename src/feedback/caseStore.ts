@@ -258,7 +258,7 @@ export class PrismaCaseStore implements CaseStore {
     const rows = await this.transaction((tx) =>
       tx.feedbackCase.findMany({ where: { events: { some: { pushPending: true } } }, include: { sender: true, events: { where: { pushPending: true }, orderBy: { seq: 'asc' } } } }),
     );
-    return rows.flatMap(({ sender, reference, events }) => (sender === null ? [] : [{ telegramId: Number(sender.telegramId), reference, events: events.map(toEvent) }]));
+    return rows.flatMap((row) => (row.sender === null ? [] : [{ telegramId: Number(row.sender.telegramId), reference: row.reference, status: statusOf(row), events: row.events.map(toEvent) }]));
   }
 
   async pushed(eventIds: readonly string[]): Promise<void> {

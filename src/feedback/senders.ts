@@ -1,13 +1,15 @@
 import { randomBytes } from 'node:crypto';
-import { GrammyError, type Api, type InlineKeyboard } from 'grammy';
+import type { Api, InlineKeyboard } from 'grammy';
 import type { Message } from 'grammy/types';
 import type { BotContext } from '../bot/context';
 import type { Clock } from '../clock';
 import type { Logger } from '../logger';
 import { HTML_OPTIONS } from '../text';
+import { answerMessage, answerPress } from './answers';
 import { caseLines, feedbackCopy as copy, readerLines, senderLines } from './copy';
 import type { FeedbackDelivery } from './delivery';
-import { codeOf, isRefused } from './errorCode';
+import { codeOf, meaningOf } from './errorCode';
+import { holdsOnly, REFERENCE } from './keys';
 import type { Belonging } from './ownership';
 import { listKeyboard, mineKeyboard, newsOf, openKeyboard, senderCard, senderKeyboard, senderPressOf } from './senderCard';
 import { isClosed } from './steps';
@@ -20,7 +22,7 @@ import type { CaseStore, Push, SenderCase, SenderProof } from './types';
 const HELD_MS = 30 * 60 * 1000;
 /** The most cases of the list. */
 const LISTED_MAX = 10;
-const REFERENCE = /^UZ-[0-9A-Z]{4}$/;
+const IS_REFERENCE = new RegExp(`^${REFERENCE}$`);
 
 export type SenderDetails = Extract<Belonging, { as: 'details' }>;
 
@@ -34,6 +36,7 @@ interface Held {
 /** The question what to add. `proof` is what the buttons of the card carry. */
 interface Question {
   proof: string;
+  reference: string;
   cardId: number;
   askedAt: number;
 }
@@ -69,14 +72,7 @@ export class FeedbackSenders {
 
   /** A press on a button of a sender's card, of the list or under a line about a case. */
   async press(ctx: BotContext, data: string): Promise<void> {
-    let said: string | undefined;
-    try {
-      said = await this.pressed(ctx, data);
-    } catch (error) {
-      this.failed('feedback_press_failed', error);
-      said = copy.failed;
-    }
-    await ctx.answerCallbackQuery(said === undefined ? {} : { text: said }).catch((error: unknown) => this.failed('feedback_answer_failed', error));
+    await answerPress(ctx, () => this.pressed(ctx, data), (event, error) => this.failed(event, error));
   }
 
   /** Returns what the press is answered with. */
@@ -113,15 +109,15 @@ export class FeedbackSenders {
     }
     if (action !== 'keep' && isClosed(shown.status)) return this.showClosed(person, carried, proof, messageId);
     if (action === 'add') {
-      const { message_id: question } = await this.options.api.sendMessage(person, senderLines.askDetails, { disable_notification: true, reply_markup: { force_reply: true } });
-      this.questions.set(place(person, question), { proof: carried, cardId: messageId, askedAt: this.now() });
+      const { message_id: question } = await this.options.api.sendMessage(person, caseLines.askDetails(shown.reference), { disable_notification: true, reply_markup: { force_reply: true } });
+      this.questions.set(place(person, question), { proof: carried, reference: shown.reference, cardId: messageId, askedAt: this.now() });
       return undefined;
     }
     await this.redraw(person, messageId, shown, carried, action === 'withdraw');
     return undefined;
   }
 
-  /** The person sent access keys. A message whose keys all opened their case is deleted; another number in it may be of use to them. */
+  /** The person sent access keys. The message is deleted only when it holds nothing else and each of them opened its case: other words are nowhere else. */
   async open(message: Message, keys: readonly string[]): Promise<void> {
     const { id: person } = message.chat;
     let opened = 0;
@@ -139,16 +135,17 @@ export class FeedbackSenders {
       return this.say(message, senderLines.notOpened);
     }
     if (opened === 0) return this.say(message, senderLines.noCaseWithKey);
-    if (opened === keys.length) await this.options.api.deleteMessage(person, message.message_id).catch((error: unknown) => this.failed('feedback_key_left', error));
+    if (opened < keys.length || message.text === undefined || !holdsOnly(keys, message.text)) return this.say(message, senderLines.moreThanKey);
+    await this.options.api.deleteMessage(person, message.message_id).catch((error: unknown) => this.failed('feedback_key_left', error));
   }
 
   /** The answer to the question what to add. */
-  async add(message: Message, { text, keys }: SenderDetails): Promise<void> {
+  async add(message: Message, { reference, text, keys }: SenderDetails): Promise<void> {
     const { id: person } = message.chat;
     const questionId = message.reply_to_message!.message_id;
     const at = place(person, questionId);
     const question = this.questions.get(at);
-    const proof = question === undefined || !this.isFresh(question.askedAt) ? null : this.proofOf(question.proof, person);
+    const proof = question?.reference !== reference || !this.isFresh(question.askedAt) ? null : this.proofOf(question.proof, person);
     if (question === undefined || proof === null) return keys.length > 0 ? this.open(message, keys) : this.say(message, senderLines.openAgain);
     /** The question stays open for another answer. */
     const again = (line: string): Promise<void> => {
@@ -204,24 +201,25 @@ export class FeedbackSenders {
     }
     for (const push of pushes) {
       try {
-        const outcome = await this.tell(push);
-        count[outcome] += 1;
+        const text = newsOf(push);
+        const outcome = text === null ? null : await this.tell(push, text);
+        if (outcome !== null) count[outcome] += 1;
         if (outcome !== 'failed') await cases.pushed(push.events.map(({ id }) => id));
       } catch (error) {
         this.failed('feedback_news_failed', error);
       }
     }
-    if (pushes.length > 0) logger.info({ event: 'feedback_news', ...count }, 'news of feedback cases sent');
+    if (Object.values(count).some((news) => news > 0)) logger.info({ event: 'feedback_news', ...count }, 'news of feedback cases sent');
   }
 
   /** The case shows the news as well, so what may have arrived, or never will, is not sent again. */
-  private async tell(push: Push): Promise<NewsOutcome> {
+  private async tell({ telegramId, reference }: Push, text: string): Promise<NewsOutcome> {
     try {
-      await this.options.api.sendMessage(push.telegramId, newsOf(push), { ...HTML_OPTIONS, reply_markup: openKeyboard(push.reference) });
+      await this.options.api.sendMessage(telegramId, text, { ...HTML_OPTIONS, reply_markup: openKeyboard(reference) });
       return 'sent';
     } catch (error) {
-      if (isRefused(error)) return 'refused';
-      return error instanceof GrammyError && error.error_code < 500 ? 'failed' : 'uncertain';
+      const meaning = meaningOf(error);
+      return meaning === 'later' ? 'failed' : meaning === 'unknown' ? 'uncertain' : 'refused';
     }
   }
 
@@ -234,7 +232,7 @@ export class FeedbackSenders {
 
   /** What the buttons carry, as the store asks for it. Null for a key that is held no more, or for somebody else. */
   private proofOf(carried: string, person: number): SenderProof | null {
-    if (REFERENCE.test(carried)) return { telegramId: person, reference: carried };
+    if (IS_REFERENCE.test(carried)) return { telegramId: person, reference: carried };
     const held = this.held.get(carried);
     if (held === undefined || held.person !== person || !this.isFresh(held.usedAt)) return null;
     held.usedAt = this.now();
@@ -258,8 +256,9 @@ export class FeedbackSenders {
     try {
       await this.options.api.editMessageText(person, cardId, senderCard(shown), { ...HTML_OPTIONS, reply_markup: senderKeyboard(shown, carried, asksWithdrawal) });
     } catch (error) {
-      if (!isRefused(error)) throw error;
-      if (!/message is not modified/i.test(error.description)) await this.post(person, shown, carried);
+      const meaning = meaningOf(error);
+      if (meaning === 'later' || meaning === 'unknown') throw error;
+      if (meaning === 'refused') await this.post(person, shown, carried);
     }
   }
 
@@ -277,10 +276,8 @@ export class FeedbackSenders {
     await Promise.all(messageIds.map((id) => this.options.api.deleteMessage(person, id).catch(() => undefined)));
   }
 
-  private async say({ chat, message_id: id }: Message, text: string): Promise<void> {
-    await this.options.api
-      .sendMessage(chat.id, text, { disable_notification: true, reply_parameters: { message_id: id, allow_sending_without_reply: true } })
-      .catch((error: unknown) => this.failed('feedback_answer_failed', error));
+  private async say(message: Message, text: string): Promise<void> {
+    await answerMessage(this.options.api, message, text, (event, error) => this.failed(event, error));
   }
 
   private now(): number {

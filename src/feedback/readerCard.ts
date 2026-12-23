@@ -3,6 +3,7 @@ import { readableDate } from '../clock';
 import { escapeHtml, truncate } from '../text';
 import { entry, fitted } from './cardText';
 import { ACTION_LABELS, COUNTRY_LABELS, feedbackCopy as copy, KIND_LABELS, STATE_LINES } from './copy';
+import { REFERENCE } from './keys';
 import { actionsOf } from './steps';
 import type { ReaderAction, ReaderCase, ReaderEvent } from './types';
 
@@ -45,7 +46,7 @@ function keyboardOf(reference: string, actions: readonly ReaderAction[]): Inline
   return shown.length === 0 ? undefined : new InlineKeyboard(shown.map((row) => row.map((action) => InlineKeyboard.text(ACTION_LABELS[action], pressData(reference, action)))));
 }
 
-const PRESS = /^fc:(UZ-[0-9A-Z]{4}):([a-z_]+)$/;
+const PRESS = new RegExp(`^fc:(${REFERENCE}):([a-z_]+)$`);
 export const pressData = (reference: string, action: ReaderAction): string => `fc:${reference}:${action.toLowerCase()}`;
 
 /** What a press on a reader's card asks for; null when it is none of its buttons. */

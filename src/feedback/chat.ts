@@ -10,7 +10,7 @@ import type { DailyLimit } from './dailyLimit';
 import type { FeedbackDelivery } from './delivery';
 import { choose, drawCard, factsOf, isFull, menuOf, newChoices, noReaderLine, withPerson, type Choices } from './draftCard';
 import { codeOf } from './errorCode';
-import { askedOf, belongingOf, NOTHING_STORED, type Stored } from './ownership';
+import { askedOf, belongingOf, type Belonging, NOTHING_STORED, type Stored } from './ownership';
 import type { FeedbackReaders } from './readers';
 import { openKeyboard } from './senderCard';
 import type { FeedbackSenders } from './senders';
@@ -98,16 +98,24 @@ export class FeedbackChat {
       const data = ctx.callbackQuery?.data;
       if (data?.startsWith('fb:') === true) return this.press(ctx, data);
       if (data?.startsWith('fc:') === true) return this.options.readers.press(ctx, data);
-      if (data?.startsWith('fs:') === true) return this.options.senders.press(ctx, data);
+      if (data?.startsWith('fs:') === true) {
+        // Whoever looks at a sent case is not about to write another one.
+        if (ctx.from !== undefined) this.asked.delete(ctx.from.id);
+        return this.options.senders.press(ctx, data);
+      }
       // An edit changes no case, and Rais keeps no words of one that turn up in it.
-      if (ctx.editedMessage !== undefined) return belongingOf(ctx.editedMessage, ctx.me, await this.storedOf(ctx.editedMessage, ctx.me)).as === 'none' ? next() : undefined;
+      const { editedMessage: edited } = ctx;
+      if (edited !== undefined) {
+        const belonging = belongingOf(edited, ctx.me, await this.storedOf(edited, ctx.me));
+        return belonging.as === 'none' ? passOn(edited, belonging, next) : undefined;
+      }
       const { message } = ctx;
       if (message === undefined) return next();
       if (message.chat.type === 'private') return message.from === undefined || message.from.is_bot ? next() : this.inPrivate(ctx, message, message.from, next);
       // Asked before who wrote it: an administrator who writes anonymously comes as a bot.
       const stored = await this.storedOf(message, ctx.me);
       const belonging = belongingOf(message, ctx.me, stored, { text: false, name: false, taken: this.taken.get(message.chat.id) ?? [] });
-      if (belonging.as === 'none') return next();
+      if (belonging.as === 'none') return passOn(message, belonging, next);
       this.take(message.chat.id, [message.message_id]);
       if (belonging.as === 'answer') await this.options.readers.answer(message, belonging);
       else if (belonging.as === 'answer_with_key') await this.options.readers.refuseKey(message, belonging.reference);
@@ -212,7 +220,7 @@ export class FeedbackChat {
           if (draft !== undefined) draft.askedName = null;
         }
         this.keepWords(message, from);
-        return next();
+        return passOn(message, belonging, next);
     }
   }
 
@@ -447,4 +455,13 @@ export class FeedbackChat {
 function draftOf(from: User, choices: Choices): Draft {
   const sender = { telegramId: from.id, username: from.username ?? null, displayName: [from.first_name, from.last_name].filter(Boolean).join(' ') };
   return { id: randomBytes(6).toString('base64url'), sender, messageId: null, choices, shown: null, askedName: null, sending: false };
+}
+
+/** Hands on what is not feedback, without the question about a case that a command stands under: nothing after this may read it. */
+function passOn(message: Message, { underQuestion }: Extract<Belonging, { as: 'none' }>, next: () => Promise<void>): Promise<void> {
+  if (underQuestion === true) {
+    delete message.reply_to_message;
+    delete message.quote;
+  }
+  return next();
 }

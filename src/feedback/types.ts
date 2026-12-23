@@ -136,6 +136,8 @@ export type Deliveries = { state: 'ok'; owed: Delivery[] } | { state: 'no_reader
 export interface Push {
   telegramId: number;
   reference: string;
+  /** Where the case stands now; an event may name an older state. */
+  status: CaseStatus;
   events: CaseEvent[];
 }
 

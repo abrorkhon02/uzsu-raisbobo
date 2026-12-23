@@ -96,6 +96,11 @@ describe('a message is to feedback', () => {
     expect(belongingOf(message, BOT_INFO, stored, asked)).toEqual(expected);
   });
 
+  it('with at most 20 keys, however many are written in it', () => {
+    const written = Array.from({ length: 21 }, (_, at) => `4K2P-7XQ1-AAAA-Z${100 + at}`);
+    expect(belongingOf(said(written.join(' ')), BOT_INFO, stored)).toEqual(key(...written.slice(0, 20)));
+  });
+
   it('asked of the store only for what may be a key, at most 20 of them, and those with a digit first', () => {
     expect(askedOf(said('Lunch at noon'), BOT_INFO)).toEqual({ hashes: [], card: null });
     const words = [...'ABCDEFGHJKMNPQRSTVWXYZ'].map((letter) => letter.repeat(16)).join(' ');
@@ -106,6 +111,7 @@ describe('a message is to feedback', () => {
 
 describe('every message of Rais about a sent case', () => {
   const asked = (action: keyof typeof QUESTIONS): string => `Bek\n${QUESTIONS[action](REF)}`;
+  const under = (question: string, words: string): Message => said(words, { reply_to_message: { message_id: 31, date: 0, chat: privateChat(BEK), from: BOT_INFO, text: question } });
   const answer = (action: keyof typeof QUESTIONS): Belonging => ({ as: 'answer', action, reference: 'UZ-4K2P', text: 'did they read it?' });
 
   it.each<[string, string, Belonging]>([
@@ -119,15 +125,16 @@ describe('every message of Rais about a sent case', () => {
     ['the notice of a withdrawal', caseLines.withdrew(REF), reply],
     ['the line about a closed case', caseLines.closed(REF), reply],
     ['the card for the sender', SENDER_CARD, reply],
-    ['the news for the sender', plainText(newsOf({ telegramId: 1, reference: REF, events: [{ id: '1', seq: 1, kind: 'STATUS_CHANGE', text: null, from: 'RECEIVED', to: 'SEEN', on: '2026-11-08', at: null }] })), reply],
+    ['the news for the sender', plainText(newsOf({ telegramId: 1, reference: REF, status: 'SEEN', events: [{ id: '1', seq: 1, kind: 'STATUS_CHANGE', text: null, from: 'RECEIVED', to: 'SEEN', on: '2026-11-08', at: null }] })!), reply],
     ['the line after Send', feedbackCopy.sent(REF), reply],
-    ['the question what to add', senderLines.askDetails, { as: 'details', text: 'did they read it?', keys: [] }],
+    ['the question what to add', caseLines.askDetails(REF), { as: 'details', reference: 'UZ-4K2P', text: 'did they read it?', keys: [] }],
     ['the list', senderLines.cases, reply],
     ['the line to open the case again', senderLines.openAgain, reply],
     ['the line about long details', senderLines.tooLong(1201), reply],
     ['the line about the limit of a day', senderLines.limit, reply],
     ['the line about a key that no case has', senderLines.noCaseWithKey, reply],
     ['the line about a case that did not open', senderLines.notOpened, reply],
+    ['the line about a message with more than a key', senderLines.moreThanKey, reply],
     ['the line in place of a closed card', senderLines.cardClosed, reply],
     ['the line about the access', readerLines.notAvailable, reply],
     ['the line about the buttons', readerLines.useButtons, reply],
@@ -147,11 +154,17 @@ describe('every message of Rais about a sent case', () => {
 
   it.each<[string, Message, Belonging]>([
     ['a question that somebody else wrote', replyTo({ from: BEK, text: asked('DECLINED') }), reply],
-    ['the question what to add that somebody else wrote', replyTo({ from: BEK, text: 'What do you want to add?' }), none()],
-    ['the question what to add quoted from another chat', quoting('What do you want to add?'), reply],
-    ['a photo as the answer what to add', photoMessage(BEK, privateChat(BEK), [{ id: 'photo-1', size: 10, width: 10 }], 'Look', { reply_to_message: { message_id: 31, date: 0, chat: privateChat(BEK), from: BOT_INFO, text: 'What do you want to add?' } }).message!, { as: 'details', text: null, keys: [] }],
+    ['the same question of the model without a case', replyTo({ from: BOT_INFO, text: 'What do you want to add?' }), none()],
+    ['the question what to add quoted from another chat', quoting('What do you want to add to case UZ-4K2P?'), reply],
+    ['a photo as the answer what to add', photoMessage(BEK, privateChat(BEK), [{ id: 'photo-1', size: 10, width: 10 }], 'Look', { reply_to_message: { message_id: 31, date: 0, chat: privateChat(BEK), from: BOT_INFO, text: 'What do you want to add to case UZ-4K2P?' } }).message!, { as: 'details', reference: 'UZ-4K2P', text: null, keys: [] }],
     ['the words of such a line from somebody else', replyTo({ from: BEK, text: 'Not available' }), none()],
     ['an answer that holds an access key', said('Their key is 4K2P-7XQ1-AAAA-Z09B', { reply_to_message: { message_id: 31, date: 0, chat: privateChat(BEK), from: BOT_INFO, text: asked('NOTE') } }), { as: 'answer_with_key', reference: 'UZ-4K2P' }],
+    ['/feedback under a question to a reader', under(asked('REPLY'), '/feedback The boats were late'), command(WRITTEN)],
+    ['/feedback after a mention under the question what to add', under(caseLines.askDetails(REF), `@${BOT_INFO.username} /feedback The boats were late`), command(WRITTEN)],
+    ['another command under a question to a reader', under(asked('NOTE'), `@${BOT_INFO.username} /help`), { as: 'none', otherCommand: true, underQuestion: true }],
+    ['another command under the question what to add', under(caseLines.askDetails(REF), '/help'), { as: 'none', otherCommand: true, underQuestion: true }],
+    ['a command with a key under a question to a reader', under(asked('NOTE'), '/feedback 4K2P-7XQ1-AAAA-Z09B'), key('4K2P7XQ1AAAAZ09B')],
+    ['a command with a key under the question what to add', under(caseLines.askDetails(REF), '/feedback 4K2P-7XQ1-AAAA-Z09B'), key('4K2P7XQ1AAAAZ09B')],
   ])('is not mistaken: %s', (_what, message, expected) => {
     expect(belongingOf(message, BOT_INFO, stored)).toEqual(expected);
   });
