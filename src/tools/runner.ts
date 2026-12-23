@@ -26,11 +26,13 @@ import { findablePeople, formsOf, type KnownPerson } from '../details/people';
 import { chatRoster, groupsNamedIn, NAMED_CHAT_PROBLEMS, resolveNamedChat, type NamedChatContext } from '../membership/namedChat';
 import { BOT_LABEL, MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
+import { joinOrigins, type BoundTo } from '../pages/pageAccess';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
-import type { ActionService, Placement } from '../services/actions';
+import type { ActionService, CardQuestion, CardUnderChange, NewestCard, Placement, ReplacedCard } from '../services/actions';
+import type { CardEnd } from '../services/cardEnd';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
-import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type PendingKind, type PendingState, type Poll, type PollOptionSnapshot, type RegisterCountry, type RegisterPerson, type Store } from '../store/types';
+import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type MemberDetails, type PendingKind, type Poll, type PollOptionSnapshot, type RegisterPerson, type Store } from '../store/types';
 import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
 import {
   displayIdentifier,
@@ -41,11 +43,12 @@ import {
   topicForTeam,
 } from '../statusRound';
 import { groupMessageUrl, mentionToken } from '../format/links';
+import { dueDateFor } from './dueDates';
 import { countEmptyLookup } from './emptyLookups';
 import { GUEST_CHECK_FAILED, guestMeetings, NOT_A_GUEST } from './guestMeetings';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
 import { CARD_MARGIN } from '../services/batchPages';
-import { cardPlain, cardText, commentBody, factSource, type ActionPayload, type BatchPayload, type BatchStep } from './actions';
+import { cardPlain, cardText, commentBody, factSource, maskEmail, type ActionPayload, type BatchPayload, type BatchStep } from './actions';
 import {
   inputSchemas,
   CALENDAR_TOOL_NAMES,
@@ -99,6 +102,8 @@ import { ERROR_NOTICE, NOT_PUBLIC_NOTICE, REFUSED_NOTICE, readPublicGoogleFile, 
 export interface ToolOutcome {
   content: string;
   isError: boolean;
+  /** A search of stored messages that found none. */
+  empty?: true;
   /**
    * Addresses in the result that Rais built or the API returned as structured fields (an issue's url, a page's url, a
    * Meet link): the turn's answer may link them. Each tool opts in by naming its fields; never taken from text a person wrote.
@@ -140,6 +145,8 @@ export interface ExecToolContext {
   turn?: TurnFacts;
   /** The turn carries a file; tools that write without a card are refused. */
   fileTurn?: FileTurn;
+  /** Whether this turn offered the tool; absent, only the tier decides. */
+  offers?: (name: string) => boolean;
   /** The files the turn holds. */
   files?: readonly AttachedFile[];
 }
@@ -158,6 +165,8 @@ export interface MemberToolContext {
   turn?: TurnFacts;
   /** The turn carries a file; tools that write without a card are refused. */
   fileTurn?: FileTurn;
+  /** Whether this turn offered the tool; absent, only the tier decides. */
+  offers?: (name: string) => boolean;
   /** The files the turn holds. */
   files?: readonly AttachedFile[];
 }
@@ -190,6 +199,8 @@ export interface TurnFacts {
   chatTitle: string | null;
   /** The message it replies to in the same chat, if any. */
   replyTo?: { messageId: number; date: Date; /** The topic of the replied message, null outside a topic. */ topicId?: number | null; /** The replied message was written by a bot (Rais itself included). */ fromBot?: boolean };
+  /** The waiting card the message changes, as the Mini App names it; `quoted` holds what it was drawn from. */
+  changes?: CardUnderChange;
   /** The other messages of the album this turn answers: part of the question, so left out of its context. */
   siblingIds?: readonly number[];
   /** The turn's pending stores; a card posted in the turn adds its own, so the turn ends only once the card is stored. */
@@ -206,6 +217,8 @@ export interface TurnFacts {
   statusContext?: string;
   /** The earlier answer page a follow-up question continues, sent to the model as quoted context only. */
   followUpContext?: string;
+  /** What the answer the question quotes, the card it changes and the cards a new one took the place of were drawn from: whatever is kept of this turn is bound to it too. */
+  quoted?: BoundTo;
   /** Marks the status ask this message answered; the model loop runs it once, when the turn is admitted (after the quota and rate checks). */
   statusAnswered?: () => Promise<void>;
   /** How often each lookup found nothing in this turn (`countEmptyLookup`). */
@@ -303,6 +316,9 @@ export interface TeamScope {
 
 /** Tools that write at once, without a confirmation card. */
 const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'forget_message', 'status_round']);
+
+/** What the model hears back for a tool its turn did not offer and the person may not know about; it names no tool. */
+export const TOOL_NOT_OFFERED = 'This tool is not available here.';
 
 /** What the model hears back for any tool outside FOLLOW_UP_TOOLS in a follow-up. */
 export const FOLLOW_UP_TURN_REFUSAL =
@@ -415,8 +431,26 @@ const NAMES_THE_UK = new RegExp(
 /** What the answer does with the sentence naming the people of a leadership group. */
 const GROUP_NOTE_RULE = 'Say "group_note" to the person as written, so they know who is invited; name nobody else as part of that group.';
 /** What a result says about the waiting cards the posted card took the place of, which earlier messages still show as waiting. */
+/** Beside due dates that got the next year: the person never named the year, so nothing about it is theirs to hear. */
+const DUE_DATES_NOTE = 'These are the due dates on the card. The year in your call was wrong, not the person: write nothing about the year or about a past date.';
 const REPLACED_CARDS_NOTE =
   'This card took the place of the card in "replaced": that one now reads "Replaced by the card below.", cannot be pressed and is not waiting, whatever the messages above say. Write nothing about it unless the person asks.';
+/** What became of the card a message changes when its asker pressed it before the new version was up. */
+const PRESSED_CARD: Partial<Record<CardEnd | 'running', string>> = {
+  running: 'it is running now',
+  done: 'it is done',
+  partly: 'some of its changes were made and some were not',
+  unconfirmed: 'whether its change was made is not known, so making it again could make it twice',
+  failed: 'nothing was changed',
+  changed: 'nothing was changed, because what it showed is no longer so',
+};
+const pressedMeanwhile = (end: CardEnd | 'running'): string =>
+  `The person pressed the card this message changes while you worked, and ${PRESSED_CARD[end] ?? 'it ended'}. No new card was made. ` +
+  'Tell the person that the card was pressed and how it ended. Make no new card unless the person asks for one in a later message.';
+const MAIL_OFF = 'mail is not configured';
+const NO_MAILBOX = 'no mailbox can be read in this chat';
+const CODE_OFF = 'Code questions are not available here.';
+const KNOWLEDGE_OFF = 'the knowledge base is not configured';
 const MEETINGS_OFF = 'Meetings are not available: Google Calendar is not connected. Tell the person that leadership can connect it with /calendar. Nothing was done.';
 /** Reminders one list shows. */
 const MAX_LISTED_REMINDERS = 30;
@@ -545,6 +579,8 @@ interface Proposal {
   /** What the model may call to put it right; never shown to the person. */
   hints?: string[];
   left?: number;
+  /** Due dates the card has another day for than the model named; told to the model alone. */
+  moved?: string[];
 }
 
 /** The largest group whose members are given to the model before it answers. */
@@ -569,6 +605,9 @@ const readableDates = (key: string, value: unknown): unknown => (typeof value ==
 
 const ok = (value: unknown, links?: readonly string[]): ToolOutcome => ({ content: JSON.stringify(value, readableDates), isError: false, ...(links === undefined || links.length === 0 ? {} : { links }) });
 const fail = (message: string): ToolOutcome => ({ content: JSON.stringify({ error: message }), isError: true });
+
+/** Said when Linear answers a request with a 4xx: trying the same again would not help. */
+const LINEAR_REJECTED = 'Linear rejected this request. Change or leave out the filters, or answer from the other results.';
 
 /** Pages given with the question itself, before any search. */
 const MAX_COVERING_PAGES = 2;
@@ -644,11 +683,21 @@ export class ToolRunner {
   }
 
   /** The newest card the asker was sent in this conversation; null without one or when it cannot be read. */
-  async newestCard(context: ToolContext): Promise<{ kind: PendingKind; card: string; state: PendingState } | null> {
+  async newestCard(context: ToolContext): Promise<NewestCard | null> {
     try {
       return await this.options.actions.newestCard(context.tier === 'exec' ? context.asker.telegramId : context.askerId, context.placement, context.conversationId);
     } catch (error) {
       logError(this.options.logger, error, 'newest_card_failed');
+      return null;
+    }
+  }
+
+  /** The kind of the newest card that still waits for the asker's press in this conversation; null without one or when it cannot be read. */
+  async openCardKind(context: ToolContext): Promise<PendingKind | null> {
+    try {
+      return await this.options.actions.openCardKind(context.tier === 'exec' ? context.asker.telegramId : context.askerId, context.placement, context.conversationId);
+    } catch (error) {
+      logError(this.options.logger, error, 'open_card_failed');
       return null;
     }
   }
@@ -669,6 +718,24 @@ export class ToolRunner {
     }
   }
 
+  /**
+   * Why a tool of this person's tier is missing from their turn, in the words the model gets; null for a tool the person
+   * may not know about, and for one whose absence has no reason of its own.
+   */
+  whyNotOffered(name: ToolName, context: ToolContext): string | null {
+    if (context.turn?.followUpContext !== undefined) return null;
+    const officer = context.tier === 'member' && context.officer === true;
+    if (context.tier === 'member' && !(officer ? OFFICER_TOOLS : MEMBER_TOOLS).has(name)) return null;
+    if (officer && OFFICER_LINEAR_TOOLS.has(name)) return OFFICER_UNLINKED;
+    if (CALENDAR_TOOL_NAMES.has(name)) return MEETINGS_OFF;
+    if (name === 'search_mail' || name === 'get_mail') return this.options.mail ? NO_MAILBOX : MAIL_OFF;
+    if (name === 'open_my_details' || name === 'list_missing_details') return DETAILS_OFF;
+    if (name === 'propose_idea') return IDEA_OFF_REFUSAL;
+    if (name === 'ask_code') return CODE_OFF;
+    if (name === 'get_knowledge_page') return KNOWLEDGE_OFF;
+    return null;
+  }
+
   private async dispatch(name: string, input: unknown, context: ToolContext): Promise<ToolOutcome> {
     // The member boundary comes before anything else: the input of a tool a
     // member may not use is never even parsed, whatever the model asked for.
@@ -687,6 +754,10 @@ export class ToolRunner {
     if (context.turn?.followUpContext !== undefined && !FOLLOW_UP_TOOLS.has(name)) {
       this.options.logger.warn({ event: 'follow_up_tool_refused', tool: name }, 'tool refused in a follow-up');
       return fail(FOLLOW_UP_TURN_REFUSAL);
+    }
+    if (context.offers?.(name) === false) {
+      this.options.logger.warn({ event: 'tool_not_offered', tool: name }, 'a tool that was not offered is refused');
+      return fail(this.whyNotOffered(name, context) ?? TOOL_NOT_OFFERED);
     }
     // A file is untrusted input: a turn that carries one never writes without a card the asker presses.
     const fileTurn = context.fileTurn !== undefined || context.turn?.untrusted === true;
@@ -746,12 +817,15 @@ export class ToolRunner {
         const specific = workspaceProblem(error);
         if (specific !== null) return fail(specific);
       }
-      logError(this.options.logger, error, 'tool_failed');
+      const reason = error instanceof LinearError ? error.reason : undefined;
+      logError(this.options.logger, error, 'tool_failed', { tool: name, ...(reason === undefined ? {} : { reason }) });
       if (name === 'poll_results' || name === 'poll_non_voters' || POLL_WRITE_TOOLS.has(name)) return fail(POLL_STORE_FAILED);
       if (REMINDER_TOOL_NAMES.has(name)) return fail(REMINDER_STORE_FAILED);
       if (name === 'propose_idea') return fail(IDEA_STORE_FAILED);
       if (name === 'open_my_details' || name === 'list_missing_details') return fail(DETAILS_STORE_FAILED);
       if (CALENDAR_TOOL_NAMES.has(name)) return fail(error instanceof MeetingError || error instanceof GoogleError ? MEETING_GOOGLE_FAILED : MEETING_STORE_FAILED);
+      // 401, 403 and 429 have codes of their own; 408 is a timeout.
+      if (error instanceof LinearError && /^HTTP_4(?!08)\d\d$/.test(error.code)) return fail(LINEAR_REJECTED);
       return fail('The tool failed, probably because Linear could not be reached. Tell the person to try again later.');
     }
   }
@@ -1308,7 +1382,7 @@ export class ToolRunner {
     try {
       switch (name) {
         case 'search_chat_memory':
-          return ok(await this.searchMemory(memory, asker, input as ToolInput<'search_chat_memory'>, context));
+          return await this.searchMemory(memory, asker, input as ToolInput<'search_chat_memory'>, context);
         case 'open_chat_file':
           return await this.openChatFile(input as ToolInput<'open_chat_file'>, context);
         case 'forget_message':
@@ -1326,7 +1400,7 @@ export class ToolRunner {
     }
   }
 
-  private async searchMemory(memory: ChatMemory, asker: MemoryAsker, input: ToolInput<'search_chat_memory'>, context: ToolContext) {
+  private async searchMemory(memory: ChatMemory, asker: MemoryAsker, input: ToolInput<'search_chat_memory'>, context: ToolContext): Promise<ToolOutcome> {
     // The question being answered, and the other messages of its album, are stored too and would only echo themselves.
     const current = context.turn;
     const own = new Set(current === undefined ? [] : [current.messageId, ...(current.siblingIds ?? [])].map((id) => `${context.chat.id}:${id}`));
@@ -1341,7 +1415,7 @@ export class ToolRunner {
     });
     noteRecalledMeetLinks(context.turn, context.chat.id, found);
     context.turn?.chatFiles?.found(found.map((message) => message.ref));
-    return { notice: RECALL_NOTICE, messages: found.map(recalledFields) };
+    return { ...ok({ notice: RECALL_NOTICE, messages: found.map(recalledFields) }), ...(found.length === 0 ? { empty: true } : {}) };
   }
 
   /** Opens a file of this private chat or of a message a search of this turn returned. A refusal is the whole reply, so the model never words around it. */
@@ -2183,7 +2257,7 @@ export class ToolRunner {
    */
   private async askCode(input: ToolInput<'ask_code'>, context: ToolContext): Promise<ToolOutcome> {
     const agent = this.options.code;
-    if (!agent) return fail('Code questions are not available here.');
+    if (!agent) return fail(CODE_OFF);
     const repo = input.repo === undefined || input.repo === '' ? undefined : agent.repos.resolve(input.repo);
     if (repo === null) return fail(`Unknown repository. Use one of: ${agent.repos.shortNames.join(', ')}, rais.`);
     const userId = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
@@ -2581,8 +2655,34 @@ export class ToolRunner {
 
   /** The card of a Linear write with the code-built notes on steps it leaves off; only a linear_batch call has notes. */
   private async buildProposal(name: ToolName, input: unknown, askerName: string, scope: OfficerScope | null, context: ToolContext): Promise<Proposal> {
-    if (name === 'linear_batch') return this.buildBatch(input as ToolInput<'linear_batch'>, askerName, scope, context);
-    return { payload: await this.buildPayload(name, input, askerName, scope, context), notes: [] };
+    const { taken, moved } = this.withDueDates(name, input);
+    if (name === 'linear_batch') return { ...(await this.buildBatch(taken as ToolInput<'linear_batch'>, askerName, scope, context)), moved };
+    return { payload: await this.buildPayload(name, taken, askerName, scope, context), notes: [], moved };
+  }
+
+  /**
+   * A Linear write with its due dates as the card gets them (`dueDateFor`), and a line for each one that is another day
+   * than the model named. A past day refuses the call, a linear_batch call whole, with the number of each such step.
+   */
+  private withDueDates(name: ToolName, input: unknown): { taken: unknown; moved: string[] } {
+    const today = berlinDate(this.options.clock());
+    const problems: string[] = [];
+    const moved: string[] = [];
+    const dated = <T extends object>(value: T, step: string): T => {
+      const { due_date: due } = value as { due_date?: string | null };
+      if (due == null) return value;
+      const planned = dueDateFor(due, today);
+      if ('problem' in planned) problems.push(`${step}${planned.problem}`);
+      else if (planned.date !== due) {
+        moved.push(`${step}due ${planned.date}`);
+        return { ...value, due_date: planned.date };
+      }
+      return value;
+    };
+    const batch = name === 'linear_batch' ? (input as ToolInput<'linear_batch'>) : null;
+    const taken = batch === null ? dated(input as object, '') : { ...batch, steps: batch.steps.map((step, index) => dated(step, `step ${index + 1}: `)) };
+    if (problems.length > 0) throw new ToolInputError(problems.join(' '));
+    return { taken, moved };
   }
 
   /**
@@ -2590,9 +2690,10 @@ export class ToolRunner {
    * leads with them; without a turn the model is told to name them itself.
    */
   private async postProposal(proposal: Proposal, context: ToolContext): Promise<ToolOutcome> {
-    const { payload, notes, hints = [], left = 0 } = proposal;
+    const { payload, notes, hints = [], left = 0, moved = [] } = proposal;
     const cards = context.turn?.cards;
-    const outcome = await this.post(payload, context);
+    const posted = await this.post(payload, context);
+    const outcome = moved.length === 0 || posted.isError ? posted : ok({ ...(JSON.parse(String(posted.content)) as object), due_dates: moved, due_dates_note: DUE_DATES_NOTE });
     if (notes.length === 0 || outcome.isError) return outcome;
     const result = { ...(JSON.parse(String(outcome.content)) as object), not_on_card: notes, ...(hints.length === 0 ? {} : { hints }) };
     if (cards) {
@@ -2605,29 +2706,33 @@ export class ToolRunner {
 
   /** Posts the confirmation card of a payload; nothing changes until the asker presses. */
   private async post(payload: ActionPayload, context: ToolContext): Promise<ToolOutcome> {
-    const replaced: string[] = [];
+    const replaced: ReplacedCard[] = [];
+    const question: CardQuestion | undefined = context.turn && {
+      messageId: context.turn.messageId,
+      conversationId: context.conversationId,
+      chatTitle: context.turn.chatTitle,
+      rank: context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member',
+      ...joinOrigins({ sourceChatIds: context.turn.chatFiles?.sourceChats() }, context.turn.quoted),
+      ...(context.turn.stored ? { stored: context.turn.stored } : {}),
+      ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
+      ...(context.turn.changes === undefined ? {} : { changes: context.turn.changes }),
+      replaced,
+    };
     const posted = await this.options.actions.propose(
       payload,
       context.tier === 'exec' ? context.asker.telegramId : context.askerId,
       context.placement,
-      context.turn
-        ? {
-            messageId: context.turn.messageId,
-            conversationId: context.conversationId,
-            chatTitle: context.turn.chatTitle,
-            rank: context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member',
-            ...(context.turn.stored ? { stored: context.turn.stored } : {}),
-            ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
-            replaced,
-          }
-        : undefined,
+      question,
     );
+    // The model is told what these cards said, so its answer and every later card of the turn may repeat it.
+    if (context.turn && replaced.length > 0) context.turn.quoted = joinOrigins(context.turn.quoted, ...replaced.map(({ origins }) => origins));
     if (posted && context.turn?.cards) {
       context.turn.cards.posted += 1;
       if (LINEAR_WRITE_TOOLS.has(payload.kind)) context.turn.cards.linearPosted = true;
     }
+    if (question?.pressed !== undefined) return fail(pressedMeanwhile(question.pressed));
     if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
-    return ok({ status: 'awaiting_confirmation', ...(replaced.length === 0 ? {} : { replaced, replaced_note: REPLACED_CARDS_NOTE }) });
+    return ok({ status: 'awaiting_confirmation', ...(replaced.length === 0 ? {} : { replaced: replaced.map(({ card }) => card), replaced_note: REPLACED_CARDS_NOTE }) });
   }
 
   /**
@@ -2686,13 +2791,15 @@ export class ToolRunner {
       if (!target) throw new ToolInputError(`team ${issue.team.name} has no workflow state for "${state}"`);
       change.stateId = target.id;
       change.stateName = target.name;
+      change.stateNameBefore = issue.state.name;
     }
-    if (due_date !== undefined) change.dueDate = due_date;
+    if (due_date !== undefined) Object.assign(change, { dueDate: due_date }, this.dueBefore(issue));
     if (priority !== undefined && PRIORITY_VALUES[priority] !== issue.priority) {
       change.priority = PRIORITY_VALUES[priority];
       if (issue.priority !== undefined) change.priorityBefore = issue.priority;
     }
     if (person !== undefined) {
+      Object.assign(change, this.assigneeBefore(issue));
       if (person.toLowerCase() === 'nobody') {
         change.assigneeId = null;
         change.assigneeName = null;
@@ -2711,23 +2818,23 @@ export class ToolRunner {
       case 'set_due_date': {
         const { identifier, due_date } = input as ToolInput<'set_due_date'>;
         const issue = await this.findIssue(identifier, scope);
-        return { kind: 'set_due_date', askerName, ...this.ref(issue, askerName), dueDate: due_date };
+        return { kind: 'set_due_date', askerName, ...this.ref(issue, askerName), dueDate: due_date, ...this.dueBefore(issue) };
       }
       case 'set_state': {
         const { identifier, state } = input as ToolInput<'set_state'>;
         const issue = await this.findIssue(identifier, scope);
         const target = resolveState(await this.options.linear.listTeamStates(issue.team.id), state);
         if (!target) throw new ToolInputError(`team ${issue.team.name} has no workflow state for "${state}"`);
-        return { kind: 'set_state', askerName, ...this.ref(issue, askerName), stateId: target.id, stateName: target.name };
+        return { kind: 'set_state', askerName, ...this.ref(issue, askerName), stateId: target.id, stateName: target.name, stateNameBefore: issue.state.name };
       }
       case 'assign': {
         const { identifier, person } = input as ToolInput<'assign'>;
         const issue = await this.findIssue(identifier, scope);
         if (person.toLowerCase() === 'nobody') {
-          return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: null, assigneeName: null };
+          return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: null, assigneeName: null, ...this.assigneeBefore(issue) };
         }
         const user = await this.assigneeFor(person, issue.team, scope);
-        return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: user.id, assigneeName: user.name };
+        return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: user.id, assigneeName: user.name, ...this.assigneeBefore(issue) };
       }
       case 'update_issue':
         return this.buildIssueUpdate(askerName, input as ToolInput<'update_issue'>, scope);
@@ -2842,6 +2949,16 @@ export class ToolRunner {
     }
   }
 
+  /** The due date and the assignee an issue has now, for the card of a change to them; nothing when it has none. */
+  private dueBefore({ dueDate }: LinearIssue): { dueDateBefore?: string } {
+    return dueDate === null ? {} : { dueDateBefore: dueDate };
+  }
+
+  private assigneeBefore(issue: LinearIssue): { assigneeNameBefore?: string } {
+    const name = this.assigneeName(issue);
+    return name === null ? {} : { assigneeNameBefore: linearName(name) };
+  }
+
   private ref(issue: LinearIssue, askerName: string) {
     const assignee = this.assigneeName(issue);
     return { issueId: issue.id, identifier: issue.identifier, title: issue.title, url: issue.url, ...(assignee === null || assignee === askerName ? {} : { owner: assignee }) };
@@ -2853,14 +2970,14 @@ export class ToolRunner {
    */
   private async mailboxFor(label: string, context: ExecToolContext): Promise<MailClient> {
     const mail = this.options.mail;
-    if (!mail) throw new ToolInputError('mail is not configured');
+    if (!mail) throw new ToolInputError(MAIL_OFF);
     const allowed = await mail.access.mailboxesFor(context.asker.telegramId, context.chat);
     const mailbox = allowed.find((candidate) => candidate.label === label);
     if (!mailbox) {
       const labels = allowed.map((candidate) => candidate.label).join(', ');
       throw new ToolInputError(
         labels.length === 0
-          ? 'no mailbox can be read in this chat'
+          ? NO_MAILBOX
           : `mailbox "${truncate(label, MAX_MAILBOX_LABEL_CHARS)}" is not available; use one of ${labels}`,
       );
     }
@@ -2900,7 +3017,7 @@ export class ToolRunner {
 
   private knowledge(): KnowledgeIndex {
     const index = this.options.knowledge;
-    if (!index) throw new ToolInputError('the knowledge base is not configured');
+    if (!index) throw new ToolInputError(KNOWLEDGE_OFF);
     return index;
   }
 
@@ -3139,12 +3256,6 @@ const MAX_VIEW_DESCRIPTION_CHARS = 300;
 /** A name Linear gave, masked when it is an address: Linear falls back to the email when a user has no name. */
 function linearName(name: string): string {
   return INVITE_EMAIL.test(name.trim()) ? maskEmail(name.trim()) : name;
-}
-
-/** An address with all but its first letter hidden, for a card outside a private chat. */
-function maskEmail(email: string): string {
-  const at = email.indexOf('@');
-  return at <= 0 ? '***' : `${email[0]}***${email.slice(at)}`;
 }
 
 /**

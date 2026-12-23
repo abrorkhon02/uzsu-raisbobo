@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { allowedUpdates, createApp } from '../src/app';
+import { STRONG_MODEL } from '../src/config';
 import { createBriefBuilder } from '../src/brief/build';
 import { CHAT_REMINDER_TICK_MS, runChatReminderTick } from '../src/chatReminders';
 import { systemClock } from '../src/clock';
@@ -11,6 +12,7 @@ import type { Mailbox } from '../src/mail/config';
 import type { ModelClient } from '../src/model/client';
 import { buildKeyterms, elevenLabsTranscriber, type Transcriber } from '../src/model/transcribe';
 import { syncKnowledge } from '../src/notion/sync';
+import { findRecipient } from '../src/reminders/directory';
 import { scheduleEvery } from '../src/scheduler';
 import { PrismaStore } from '../src/store/prismaStore';
 import type { Store } from '../src/store/types';
@@ -112,7 +114,7 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
   ];
   const brief = createBriefBuilder({
     linear,
-    people: LAB_ALLOWLIST,
+    reader: async (id) => findRecipient({ store, people: LAB_ALLOWLIST, users: await linear.listUsers() }, id),
     github: labGitHub(now),
     repos: [...LAB_REPOS],
     health: createHealthChecker({ urls: [], files: [] }),
@@ -133,6 +135,8 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
     knowledgeIndex,
     notionSources,
     model,
+    // The execs of the real bot are answered by this one; everybody else gets the cheap one in both.
+    defaultModel: STRONG_MODEL,
     linear,
     code: { source: labCode(now), repos: [...LAB_REPOS] },
     brief,
@@ -142,6 +146,8 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
     mailboxes,
     mailClientFor: () => mail,
     reminders: {
+      mode: 'all',
+      workspaces: [linear],
       departments: {
         chatId: CHATS.leadership,
         departments: [

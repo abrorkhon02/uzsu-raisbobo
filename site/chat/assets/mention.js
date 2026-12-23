@@ -33,6 +33,13 @@ const sent = (pick) =>
 /** What a send and a kept draft carry: kind and id, or the words searched for. Undefined when there is nothing. */
 export const pickBody = (picks) => (picks === undefined || picks.length === 0 ? undefined : picks.map(sent));
 
+/** Several lists of picks as one, each thing once and in order. */
+export function joinPicks(...lists) {
+  const all = new Map();
+  for (const pick of lists.flatMap((list) => list ?? [])) if (!all.has(keyOf(pick))) all.set(keyOf(pick), pick);
+  return [...all.values()];
+}
+
 /** The picks a reply or the history names, as the page may show them; anything else is left out. */
 export function readPicks(value) {
   if (!Array.isArray(value)) return [];

@@ -19,10 +19,13 @@ import { AMINA, answered, ask, BEK, BOAT, call, exchange, failLookups, MAIN_ROW,
 
 interface Card {
   id: string;
+  /** On an ended card that a corrected one took the place of. */
+  replaced?: true;
   messageId: number;
   kind: string;
   title: string;
   lines: string[];
+  items: { what: string; title: string; text?: string; facts: { label: string; value: string; before?: string }[]; leftOut?: true }[];
   state: string;
   doAll: boolean;
 }
@@ -53,6 +56,7 @@ async function card(s: Started, wanted: Call, body: object = {}, userId = AMINA)
   return added[0]!;
 }
 
+const listedIn = async (s: Started): Promise<unknown[]> => ((await shown(s)).cards ?? []).map(({ id, state }) => [id, state]);
 const confirm = async (s: Started, body: object, userId = AMINA): Promise<[number, unknown]> => outcome(await call(s, 'confirm', body, userId));
 const updates = ({ h }: Started): unknown[] => h.linear.mutations.filter(({ method }) => method === 'updateIssue').map(({ args }) => args);
 
@@ -99,8 +103,10 @@ describe('the cards of a conversation', () => {
     const listed = (await shown(s)).cards;
 
     expect(listed).toEqual([
-      { id: expect.any(String) as string, messageId: expect.any(Number) as number, kind: 'set_due_date', title: 'Move due date to 30 Nov', lines: ['Book the hall for the winter meetup OPS-12'], state: 'waiting', doAll: true },
-      { id: expect.any(String) as string, messageId: expect.any(Number) as number, kind: 'add_comment', title: 'Comment', lines: ['Archive old photos OPS-14', '> The kites are packed.'], state: 'waiting', doAll: false },
+      { id: expect.any(String) as string, messageId: expect.any(Number) as number, kind: 'set_due_date', title: 'Move due date to 30 Nov (was 20 Nov)', lines: ['Book the hall for the winter meetup OPS-12'],
+        items: [{ what: 'Change a task in Linear', title: 'Book the hall for the winter meetup', facts: [{ label: 'Task', value: 'OPS-12' }, { label: 'Due', value: '30 Nov', before: '20 Nov' }] }], state: 'waiting', doAll: true },
+      { id: expect.any(String) as string, messageId: expect.any(Number) as number, kind: 'add_comment', title: 'Comment', lines: ['Archive old photos OPS-14', '> The kites are packed.'],
+        items: [{ what: 'Comment in Linear', title: 'Archive old photos', text: 'The kites are packed.', facts: [{ label: 'Task', value: 'OPS-14' }] }], state: 'waiting', doAll: false },
     ]);
     expect((JSON.parse((await call(s, 'history', {})).body) as { cards: Card[] }).cards).toEqual(listed);
   });
@@ -144,7 +150,7 @@ describe('the cards of a conversation', () => {
     s.h.model.script(tool(DUE.name, DUE.input), text('The card is ready.'));
     const { id } = await started(s, 'move the hall', { new: 'chat' });
 
-    expect((await shown(s, { conversation: id })).cards?.map(({ title }) => title)).toEqual(['Move due date to 30 Nov']);
+    expect((await shown(s, { conversation: id })).cards?.map(({ title }) => title)).toEqual(['Move due date to 30 Nov (was 20 Nov)']);
     expect((await shown(s)).cards).toBeUndefined();
   });
 
@@ -158,21 +164,60 @@ describe('the cards of a conversation', () => {
     await confirm(s, { cards: [id] });
 
     const ended = await shown(s, { conversation: TRIP });
-    expect(ended.cards).toBeUndefined();
+    expect(ended.cards).toMatchObject([{ id, state: 'done' }]);
     expect(ended.mark).not.toBe(waiting);
     await card(s, STATE, { conversation: TRIP });
     expect((await shown(s, { conversation: TRIP })).mark).not.toBe(ended.mark);
   });
 
-  it('are gone from the list at the minute they expire', async () => {
+  it('read as expired at the minute their time is over, before the sweep has ended them', async () => {
     const s = await start();
-    await card(s, DUE);
+    const { id, messageId } = await card(s, DUE);
     const asked = s.h.now.value.getTime();
 
     s.h.now.value = new Date(asked + 10 * MINUTE - 1);
-    expect((await shown(s)).cards).toHaveLength(1);
+    expect(await listedIn(s)).toEqual([[id, 'waiting']]);
     s.h.now.value = new Date(asked + 10 * MINUTE);
-    expect((await shown(s)).cards).toBeUndefined();
+    expect((await shown(s)).cards).toEqual([{ id, messageId, kind: 'set_due_date', state: 'expired' }]);
+    expect((await s.h.rawStore.getPending(id))?.state).toBe('pending');
+  });
+
+  it('are told as ended for half an hour and no longer', async () => {
+    const s = await start();
+    const { id } = await card(s, DUE);
+    await confirm(s, { cards: [id] });
+    const ended = s.h.now.value.getTime();
+
+    s.h.now.value = new Date(ended + 30 * MINUTE - 1);
+    const last = await shown(s);
+    expect(last.cards?.map(({ state }) => state)).toEqual(['done']);
+    s.h.now.value = new Date(ended + 30 * MINUTE);
+    expect(await shown(s)).toEqual({ mark: last.mark });
+  });
+
+  it('say how each ended: pressed or cancelled in Telegram, or failed', async () => {
+    const s = await start();
+    const [due, state, assign] = [await card(s, DUE), await card(s, STATE), await card(s, ASSIGN)];
+    const [, inTelegram, cancelled] = s.h.tg.cardsIn(AMINA);
+    s.h.linear.failOn.updateIssue = new LinearError('no', 'INVALID_INPUT');
+    await confirm(s, { cards: [due.id] });
+    await s.h.press(TG.amina, inTelegram!, '✅ Do it');
+    await s.h.press(TG.amina, cancelled!, 'Cancel');
+
+    expect(await listedIn(s)).toEqual([[due.id, 'failed'], [state.id, 'done'], [assign.id, 'skipped']]);
+  });
+
+  it('are told as ended without asking Telegram who may see them when none has results', async () => {
+    const s = await start();
+    const { id } = await card(s, DUE);
+    await confirm(s, { skip: [id] });
+    await shown(s);
+    const before = s.h.tg.calls.filter(({ method }) => method === 'getChatMember').length;
+    // Past the 30 seconds a card that waits may be shown on an earlier answer.
+    s.h.now.value = new Date(s.h.now.value.getTime() + 31_000);
+
+    expect(await listedIn(s)).toEqual([[id, 'skipped']]);
+    expect(s.h.tg.calls.filter(({ method }) => method === 'getChatMember')).toHaveLength(before);
   });
 
   it('are not shown on a remembered tier once their asker is no exec any more', async () => {
@@ -296,7 +341,7 @@ describe('Do all', () => {
     expect(await confirm(s, { cards: [assign.id, due.id, state.id] })).toEqual([200, { cards: [{ id: assign.id, state: 'done' }, { id: due.id, state: 'done' }, { id: state.id, state: 'done' }] }]);
 
     expect(updates(s)).toEqual([ASSIGNED, DUE_MOVED, STATE_MOVED]);
-    expect((await shown(s)).cards).toBeUndefined();
+    expect(await listedIn(s)).toEqual([[due.id, 'done'], [state.id, 'done'], [assign.id, 'done']]);
   });
 
   it('goes on after a card that fails, and never runs that one again', async () => {
@@ -315,19 +360,19 @@ describe('Do all', () => {
     const old = await card(s, DUE);
     s.h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-12-02' }), text('Corrected.'));
     answered(await ask(s, 'no, on 2 December instead', { clientId: 'client-fix1' }));
-    const [current, ...others] = (await shown(s)).cards!;
-    expect(others).toEqual([]);
+    const [first, current, ...others] = (await shown(s)).cards!;
+    expect([first, others]).toEqual([{ id: old.id, messageId: old.messageId, kind: 'set_due_date', state: 'changed', replaced: true, replacedBy: current!.id }, []]);
 
     expect(await confirm(s, { cards: [old.id, current!.id] })).toEqual([200, { cards: [{ id: old.id, state: 'changed' }, { id: current!.id, state: 'done' }] }]);
     expect(updates(s)).toEqual([['issue-OPS-12', { dueDate: '2026-12-02' }]]);
   });
 
-  it('answers changed for a card that expired, and does not run it', async () => {
+  it('answers expired for a card that expired, and does not run it', async () => {
     const s = await start();
     const { id } = await card(s, DUE);
     s.h.now.value = new Date(s.h.now.value.getTime() + 10 * MINUTE);
 
-    expect(await confirm(s, { cards: [id] })).toEqual([200, { cards: [{ id, state: 'changed' }] }]);
+    expect(await confirm(s, { cards: [id] })).toEqual([200, { cards: [{ id, state: 'expired' }] }]);
     expect(updates(s)).toEqual([]);
   });
 
@@ -428,7 +473,7 @@ describe('a card pressed on its own', () => {
     const { id } = await card(s, COMMENT);
     expect(await confirm(s, { own: id })).toEqual([200, { cards: [{ id, state: 'done' }] }]);
     expect(made(s)).toEqual([['addComment', 'issue-OPS-14']]);
-    expect((await shown(s)).cards).toBeUndefined();
+    expect(await listedIn(s)).toEqual([[id, 'done']]);
   });
 
   it('sends the invite', async () => {
@@ -500,7 +545,7 @@ describe('a skipped card', () => {
     expect(updates(s)).toEqual([DUE_MOVED]);
     expect((await s.h.rawStore.getPending(comment.id))?.state).toBe('cancelled');
     expect(s.h.tg.message(AMINA, commentMessage!.messageId).buttons).not.toContainEqual(expect.objectContaining({ text: 'Cancel' }));
-    expect(await confirm(s, { cards: [comment.id] })).toEqual([200, { cards: [{ id: comment.id, state: 'changed' }] }]);
+    expect(await confirm(s, { cards: [comment.id] })).toEqual([200, { cards: [{ id: comment.id, state: 'skipped' }] }]);
   });
 
   it('that already ran answers done', async () => {
@@ -513,6 +558,21 @@ describe('a skipped card', () => {
 });
 
 describe('Do all beside another press', () => {
+  it('runs the cards of a second call of the person after all of the first', async () => {
+    const s = await start();
+    const [due, state, assign] = [await card(s, DUE), await card(s, STATE), await card(s, ASSIGN)];
+    const held = holdLinear(s);
+    const first = confirm(s, { cards: [due.id, assign.id] });
+    await held.arrived;
+    const { answer } = await confirmBeside(s, { cards: [state.id] });
+
+    held.release();
+
+    expect(await first).toEqual([200, { cards: [{ id: due.id, state: 'done' }, { id: assign.id, state: 'done' }] }]);
+    expect(await answer).toEqual([200, { cards: [{ id: state.id, state: 'done' }] }]);
+    expect(updates(s)).toEqual([DUE_MOVED, ASSIGNED, STATE_MOVED]);
+  });
+
   it('runs each card once for two devices, and both learn how it ended', async () => {
     const s = await start();
     const [due, state] = [await card(s, DUE), await card(s, STATE)];
@@ -572,6 +632,7 @@ describe('Do all beside another press', () => {
   it('answers done for a change that happened when the store and Telegram fail after it', async () => {
     const s = await start();
     const { id } = await card(s, DUE);
+    s.h.failStore('finishWithResult');
     s.h.failStore('finishPending');
     s.h.failStore('logAction');
     s.h.failStore('clearPayload');
@@ -831,11 +892,20 @@ describe('a card given back while its source is looked up', () => {
     await end();
 
     const listed = (await shown(s)).cards ?? [];
-    expect(listed.map(({ kind, state }) => [kind, state])).toEqual([['forget_message', 'waiting']]);
-    expect(listed[0]!.id).not.toBe(id);
+    expect(listed.map(({ id: listedId, state, replaced }) => [listedId === id, state, replaced])).toEqual([[true, 'changed', true], [false, 'waiting', undefined]]);
     expect(s.h.tg.message(AMINA, messageId).text).toContain('Replaced by the card below.');
     expect(s.h.tg.message(AMINA, messageId).buttons).toEqual([]);
     expect(await confirm(s, { own: id })).toEqual([200, { cards: [{ id, state: 'changed' }] }]);
+  });
+
+  it('waits again beside the card for another message that a reply to it asked for meanwhile', async () => {
+    const { s, id, end } = await held();
+    await exchange(s.h, null, 900_011, 'Where are the kites?');
+    s.h.model.script(tool(FORGET.name, { ref: `${AMINA}:900011` }), text('Ready.'));
+    answered(await ask(s, 'the kites message please', { clientId: 'client-kites', reply: { messageId: s.h.tg.cardsIn(AMINA)[0]!.messageId } }));
+    await end();
+
+    expect((await shown(s)).cards?.map(({ id: listedId, state }) => [listedId === id, state])).toEqual([[true, 'waiting'], [false, 'waiting']]);
   });
 
   it('stays interrupted when recovery ended it meanwhile', async () => {
@@ -1066,7 +1136,7 @@ describe('the answer of a pressed card', () => {
       },
     ],
     [
-      'changed',
+      'expired',
       'a card that expired',
       async () => {
         const s = await start();

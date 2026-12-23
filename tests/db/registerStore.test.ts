@@ -135,6 +135,20 @@ describe('register table constraints', () => {
     await expect(insertNamed('  BASE ')).rejects.toThrow(/23505.*already exists/s);
   });
 
+  it('keeps the result of a card with its change, and nothing of it when the change is refused', async () => {
+    const person = (await store.insertRegisterPerson({ name: 'Malika', team: 'Events', source: 'card', now: NOW }))!;
+    const kept = { end: 'done', results: [{ what: 'Change in the people register', title: 'Malika', state: 'done' as const }] };
+    const change = (actionId: string, before: string) => store.applyRegisterChange({ actionId, personId: person.id, before: { team: before }, after: { team: 'Media' }, updatedBy: 5, now: NOW, kept });
+    await runningAction(ACTIONS[0]);
+    await runningAction(ACTIONS[1]);
+
+    expect(await change(ACTIONS[0], 'IT')).toBe('stale');
+    expect(await change(ACTIONS[1], 'Events')).toBe('done');
+
+    expect(await store.getPending(ACTIONS[0])).toMatchObject({ state: 'running', payload: {} });
+    expect((await store.getPending(ACTIONS[1]))?.payload).toEqual({ end: 'done', results: [{ what: 'Change in the people register', title: 'Malika', state: 'done' }] });
+  });
+
   it('refuses an insert, a fill and a card holding an @ outside the email without touching the row', async () => {
     expect(await store.insertRegisterPerson({ name: 'ok', team: 'a@b.example', source: 'card', now: NOW })).toBeNull();
     const person = (await store.insertRegisterPerson({ name: 'Malika', source: 'card', now: NOW }))!;

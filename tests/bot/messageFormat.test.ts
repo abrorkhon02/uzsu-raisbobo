@@ -13,7 +13,7 @@ afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const COUNTS = { overdue: 1, dueToday: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 };
+const COUNTS = { overdue: 1, dueToday: 0, dueSoon: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 };
 const BUSY_DETAILS =
   '<blockquote expandable><b>Operations · Germany</b>\n<i>Overdue</i>\n• <a href="https://linear.app/uzsu/issue/DEOP-151">DEOP-151</a> Catering quote · Odil · 2 d late</blockquote>';
 const BUSY: BriefMessage = {
@@ -21,7 +21,7 @@ const BUSY: BriefMessage = {
   details: [BUSY_DETAILS],
   linearUrl: 'https://linear.app/uzsu',
 };
-const providerOf = (message: BriefMessage): BriefProvider => ({ build: () => Promise.resolve({ message, counts: COUNTS }) });
+const providerOf = (message: BriefMessage): BriefProvider => ({ build: () => Promise.resolve({ message, counts: COUNTS, tasksRead: true }) });
 
 const buttons = (message: ShownMessage): string[] => message.buttons.map((button) => button.text);
 
@@ -96,7 +96,7 @@ describe('the brief message', () => {
       logger: h.logger,
       hour: 0,
       recipients: [TG.amina.id],
-      build: () => Promise.resolve({ message: BUSY, counts: COUNTS }),
+      build: () => Promise.resolve({ message: BUSY, counts: COUNTS, tasksRead: true }),
       send: (recipientId, message) => sendBrief({ api: h.app.bot.api, logger: h.logger }, recipientId, message),
     });
 
@@ -174,7 +174,7 @@ describe('a long brief', () => {
         logger: h.logger,
         hour: 0,
         recipients: [TG.amina.id],
-        build: () => Promise.resolve({ message: long, counts: COUNTS }),
+        build: () => Promise.resolve({ message: long, counts: COUNTS, tasksRead: true }),
         send: (recipientId, message) => sendBrief({ api: h.app.bot.api, logger: h.logger }, recipientId, message),
       });
 
@@ -202,7 +202,7 @@ describe('a long brief', () => {
         logger: h.logger,
         hour: 0,
         recipients: [TG.amina.id],
-        build: () => Promise.resolve({ message, counts: COUNTS }),
+        build: () => Promise.resolve({ message, counts: COUNTS, tasksRead: true }),
         send: (recipientId, sent) => sendBrief({ api: h.app.bot.api, logger: h.logger }, recipientId, sent),
       });
 
@@ -292,8 +292,8 @@ describe('a confirmation card that Telegram refuses as HTML', () => {
     h.tg.failNext('sendMessage', 400, "Bad Request: can't parse entities: bad");
     await h.send(privateText(TG.amina, 'please'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
-    expect(card.text).toBe('Move due date to 30 Nov\n\nBook the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12');
-    expect(card.html).toBe('Move due date to 30 Nov\n\nBook the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12');
+    expect(card.text).toBe('Move due date to 30 Nov (was 20 Nov)\n\nBook the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12');
+    expect(card.html).toBe('Move due date to 30 Nov (was 20 Nov)\n\nBook the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12');
     expect(card.buttons.map((b) => b.text)).toEqual(['✅ Do it', 'Cancel', 'Open OPS-12']);
     expect(h.logs.some((entry) => entry.includes('answer_html_rejected'))).toBe(true);
   });

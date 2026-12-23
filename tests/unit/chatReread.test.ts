@@ -35,7 +35,7 @@ function world({ thread = true } = {}) {
       const id = body.conversation as string | undefined;
       if (id === 'c1') return ok({ rows: [q(11, 'What does a stall cost?'), a(12, server.lost ? 'Ask the exec team.' : 'It costs 40 EUR.')], mark: server.mark, answering: false });
       if (id === 't1') return server.lost ? REMOVED : ok({ rows: [q(21, 'How many seats?'), a(22, 'One hundred and twenty.')], mark: server.mark, answering: false });
-      const rows = server.main.map((row) => (row.id === 2 ? { ...row, pageId: PAGE, summary: true, ...(server.lost ? { closed: true } : { firstPart: SECRET }) } : row));
+      const rows = server.main.map((row) => (row.id === 2 ? { ...row, pageId: PAGE, thread: 'button', summary: true, ...(server.lost ? { closed: true } : { firstPart: SECRET }) } : row));
       return ok({ rows, mark: server.mark, answering: false });
     },
   };
@@ -211,7 +211,7 @@ describe('the main chat, come back to', () => {
     server.broken = new Promise<Reply>((resolve) => (answer = resolve));
     server.mark = 'n';
     await pass(4000);
-    const stale = ok({ rows: server.main.map((row) => (row.id === 2 ? { ...row, pageId: PAGE, summary: true, firstPart: SECRET } : row)), mark: 'n', answering: false });
+    const stale = ok({ rows: server.main.map((row) => (row.id === 2 ? { ...row, pageId: PAGE, thread: 'button', summary: true, firstPart: SECRET } : row)), mark: 'n', answering: false });
     server.lost = true;
 
     await comeBack(page);

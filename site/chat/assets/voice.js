@@ -2,6 +2,7 @@
 // and the one upload request. The chat only wires these together.
 
 import { el, icon } from './common.js?v=4c3843422647';
+import { pillMotion } from './motion.js?v=ac9ad2234f83';
 
 /** The types asked for, in this order; the first one the browser records is used. */
 export const VOICE_TYPES = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
@@ -56,6 +57,9 @@ export function liveBar(level) {
   return LOWEST_BAR + Math.round(Math.min(1, Math.max(0, heard)) * (HIGHEST_BAR - LOWEST_BAR));
 }
 
+/** Resolves once the frame now due has been painted. */
+const nextFrame = () => new Promise((resolve) => globalThis.requestAnimationFrame(() => window.setTimeout(resolve, 0)));
+
 /** The level of the microphone since the last read, 0 to 1; always 0 where the browser offers no analyser. */
 function levelMeter() {
   let context = null;
@@ -108,8 +112,7 @@ function levelMeter() {
  * what it has.
  * Stopping releases the microphone. `onTick(level, ms)` runs while it records, `onStop` once when it stops.
  */
-export async function openRecording(type, { onTick, onStop }) {
-  const meter = levelMeter();
+export async function openRecording(type, { onTick, onStop, meter = levelMeter() }) {
   let stream = null;
   const release = () => {
     for (const track of stream?.getTracks() ?? []) track.stop();
@@ -213,9 +216,11 @@ const MIC_LINES = new Map([
  * the composer takes a question at all, `empty()` whether it holds neither text nor a file, `ready()` whether a send
  * would go out now.
  */
-export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send }, reduced, open, empty, ready, opening, started, refused, announce, holding, hold, deliver }) {
+export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send }, reduced, open, empty, ready, opening, started, closed, refused, announce, holding, hold, deliver }) {
   const type = voiceType();
-  let asking = false;
+  const swap = pillMotion({ rec, wave, send, reduced });
+  /** Stands for the pill on screen, from the tap until it goes; `recording` follows once the microphone is there. */
+  let live = null;
   let recording = null;
   let bars = [];
   let levels = [];
@@ -224,7 +229,8 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
   const draw = () => {
     const still = reduced();
     bars.forEach((bar, at) => {
-      bar.style.height = `${still ? STILL_BARS[at % STILL_BARS.length] : liveBar(levels[at - bars.length + levels.length] ?? 0)}px`;
+      const height = still ? STILL_BARS[at % STILL_BARS.length] : liveBar(levels[at - bars.length + levels.length] ?? 0);
+      bar.style.transform = `scaleY(${Number((height / HIGHEST_BAR).toFixed(3))})`;
     });
   };
 
@@ -238,37 +244,57 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
 
   const sync = () => {
     mic.hidden = type === null || !open() || !empty();
-    if (recording === null) return;
+    if (live === null) return;
     if (!open()) return cancel();
-    send.disabled = !ready();
+    // Nothing can be sent before the microphone runs.
+    send.disabled = recording === null || !ready();
   };
 
   /** Puts the composer back; a focus that was on the pill goes to the microphone, or to the field where that is hidden. */
-  const close = () => {
+  const close = ({ shrink }) => {
     const held = rec.contains(document.activeElement);
+    live = null;
     recording = null;
     holding(false);
-    rec.hidden = true;
     pill.hidden = false;
+    closed();
+    rec.classList.remove('starting');
+    swap.leave({ shrink });
     sync();
     if (held) (mic.hidden ? field : mic).focus({ preventScroll: true });
   };
 
   function cancel() {
-    if (recording === null) return;
-    recording.cancel();
-    close();
+    if (live === null) return;
+    recording?.cancel();
+    close({ shrink: true });
   }
 
   const start = async () => {
-    if (asking || recording !== null || mic.hidden) return;
-    asking = true;
+    if (live !== null || mic.hidden) return;
     opening();
+    const ticket = {};
+    live = ticket;
+    // Made on the tap itself: a context made once the permission question is answered stays asleep on iOS.
+    const meter = levelMeter();
     levels = [];
     shown = 0;
-    let made = null;
+    time.textContent = clock(0);
+    rec.classList.remove('stopped');
+    rec.classList.add('starting');
+    pill.hidden = true;
+    swap.grow();
+    fill();
+    sync();
+    const drop = rec.querySelector('button');
+    drop.focus({ preventScroll: true });
+    // The pill is on screen before the microphone is opened, which can hold the page up.
+    await nextFrame();
+    if (live !== ticket) return meter.close();
+    let made;
     try {
       made = await openRecording(type, {
+        meter,
         onTick: (level, ms) => {
           levels = [...levels, level].slice(-MAX_LIVE_BARS);
           if (!reduced()) draw();
@@ -276,29 +302,34 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
           if (seconds !== shown) time.textContent = clock((shown = seconds));
         },
         onStop: (ms) => {
+          if (live !== ticket) return;
           time.textContent = clock(Math.floor(ms / 1000));
           rec.classList.add('stopped');
         },
       });
     } catch (error) {
+      if (live !== ticket) return;
+      close({ shrink: true });
       refused(MIC_LINES.get(error?.name) ?? 'Couldn’t start');
+      return;
     }
-    asking = false;
-    if (made === null) return;
-    // The chat may have locked while the permission question was open.
-    if (!open()) return made.cancel();
+    // Cancelled, or the chat locked, while the permission question was open.
+    if (live !== ticket) return made.cancel();
+    if (!open()) {
+      made.cancel();
+      return close({ shrink: true });
+    }
     recording = made;
     holding(true);
     // What was played during the permission question would be heard by the microphone.
     started();
     time.textContent = clock(Math.floor(made.elapsed() / 1000));
-    // A page hidden during the permission question has stopped the recording before its pill shows.
+    rec.classList.remove('starting');
+    // A page hidden during the permission question has stopped the recording already.
     rec.classList.toggle('stopped', made.stopped());
-    pill.hidden = true;
-    rec.hidden = false;
-    fill();
     sync();
-    (send.disabled ? rec.querySelector('button') : send).focus({ preventScroll: true });
+    // The focus moves on to send, unless it was taken elsewhere during the permission question.
+    if (!send.disabled && document.activeElement === drop) send.focus({ preventScroll: true });
     announce('Recording');
   };
 
@@ -306,7 +337,7 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
     if (recording === null || !ready()) return;
     if (recording.elapsed() < MIN_VOICE_MS) return cancel();
     const taken = recording;
-    close();
+    close({ shrink: false });
     hold();
     let recorded = null;
     try {
@@ -317,7 +348,7 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
     deliver(recorded);
   };
 
-  return { start, cancel, send: finish, sync, active: () => recording !== null, running: () => recording !== null && !recording.stopped() };
+  return { start, cancel, send: finish, sync, active: () => live !== null, running: () => recording !== null && !recording.stopped() };
 }
 
 const MARK = /^\[voice message\](?: (.*))?$/;
@@ -338,7 +369,8 @@ export function voiceRow(voice) {
   return el(
     'div',
     { class: 'vrow' },
-    el('button', { class: 'play', type: 'button', 'data-action': 'voice-play', 'data-id': voice.key, 'aria-label': 'Play voice message' }, icon('play', 18)),
+    // Both icons stand in the button, so one can cross over into the other.
+    el('button', { class: 'play', type: 'button', 'data-action': 'voice-play', 'data-id': voice.key, 'aria-label': 'Play voice message' }, icon('play', 18), icon('pause', 18)),
     el('span', { class: 'vw', role: 'slider', tabindex: '0', 'data-action': 'voice-seek', 'data-id': voice.key, 'aria-label': 'Voice message position' }, ...voice.bars.map((step) => el('i', { class: `b${step}` }))),
     el('span', { class: 'vd' }, clock(voice.seconds)),
   );
@@ -350,9 +382,31 @@ export const transcriptLine = (words) => el('p', { class: 'tr' }, el('span', { c
  * The one player of the chat: starting a recording's playback ends any other. `voiceOf(key)` is null once its bubble is
  * gone; while `blocked()` nothing is played or moved.
  */
-export function voicePlayer({ root, voiceOf, blocked }) {
+export function voicePlayer({ root, voiceOf, blocked, reduced }) {
   let audio = null;
   let current = null;
+  let frame = 0;
+
+  /** Fills the bars up to `part` of the whole. The one being passed lights up by degrees; with reduced motion it steps. */
+  const fillBars = (wave, part) => {
+    const bars = [...wave.children];
+    const head = part * bars.length;
+    const full = reduced() ? Math.round(head) : Math.floor(head);
+    bars.forEach((bar, index) => {
+      bar.classList.toggle('p', index < full);
+      bar.style.opacity = !reduced() && index === full && head > full ? String(Number((0.45 + 0.55 * (head - full)).toFixed(2))) : '';
+    });
+  };
+
+  /** While it plays the bars follow every frame; the browser's own ticks are four a second. */
+  const sweep = () => {
+    frame = 0;
+    if (current === null || audio.paused || reduced()) return;
+    for (const wave of root.querySelectorAll('[data-action="voice-seek"]')) {
+      if (wave.dataset.id === current.key) fillBars(wave, Math.min(current.seconds, audio.currentTime) / current.seconds);
+    }
+    frame = globalThis.requestAnimationFrame(sweep);
+  };
 
   const paint = () => {
     if (current !== null && voiceOf(current.key) === null) {
@@ -365,9 +419,8 @@ export function voicePlayer({ root, voiceOf, blocked }) {
       if (voice === null) continue;
       const mine = current?.key === voice.key;
       const at = mine ? Math.min(voice.seconds, audio.currentTime) : 0;
-      const bars = [...wave.children];
       wave.classList.toggle('on', mine && (at > 0 || !audio.paused));
-      bars.forEach((bar, index) => bar.classList.toggle('p', index < Math.round((at / voice.seconds) * bars.length)));
+      fillBars(wave, at / voice.seconds);
       wave.setAttribute('aria-valuemin', '0');
       wave.setAttribute('aria-valuemax', String(voice.seconds));
       wave.setAttribute('aria-valuenow', String(Math.floor(at)));
@@ -376,8 +429,9 @@ export function voicePlayer({ root, voiceOf, blocked }) {
     for (const button of root.querySelectorAll('[data-action="voice-play"]')) {
       const playing = current?.key === button.dataset.id && !audio.paused;
       button.setAttribute('aria-label', playing ? 'Pause voice message' : 'Play voice message');
-      button.querySelector('use')?.setAttribute('href', playing ? '#i-pause' : '#i-play');
+      button.classList.toggle('on', playing);
     }
+    if (frame === 0 && current !== null && !audio.paused && !reduced()) frame = globalThis.requestAnimationFrame(sweep);
   };
 
   const take = (key) => {

@@ -1,0 +1,185 @@
+import { describe, expect, it } from 'vitest';
+import type { FakeElement } from '../helpers/fakeDom';
+import { card, checked, fakeClock, item, ok, open, settled, pass, world, key, type CardPage } from '../helpers/cardWorld';
+
+fakeClock();
+
+/** Four that Do all may run and two that need their own yes. */
+const mixed = () => [card('OPS-1', 3), card('OPS-2', 4), card('OPS-3', 5), card('OPS-4', 6), card('poll', 7, { kind: 'poll', title: 'Post the poll', doAll: false, items: [item('Post the poll', { what: 'Post a poll' })] }), card('pin', 8, { kind: 'pin', title: 'Pin the note', doAll: false })];
+const four = () => [card('OPS-1', 3), card('OPS-2', 4), card('OPS-3', 5), card('OPS-4', 6)];
+
+const rows = (page: CardPage): [string, string][] => page.kard().querySelectorAll('.rows li').map((li) => [li.querySelector('.rt')!.textContent, li.getAttribute('data-st')!]);
+const foot = (page: CardPage): string[] => page.kard().querySelectorAll('.bfoot button').map((node) => node.textContent);
+const closedLine = (page: CardPage): string => page.kard().querySelector('.line .sum')!.textContent;
+
+async function listOf(cards = four()) {
+  const server = world(cards);
+  const page = await open(server);
+  return { server, page };
+}
+
+const disabled = (page: CardPage): boolean[] => page.kard().querySelectorAll('.bfoot button').map((node) => (node as unknown as { disabled: boolean }).disabled);
+const openRow = (page: CardPage, index: number): Promise<void> => page.click(page.kard().querySelectorAll('.rows .rtx')[index]!);
+const fieldOfRow = (page: CardPage, index: number): FakeElement => page.kard().querySelectorAll('.rows li')[index]!.querySelector('input')!;
+
+describe('two or more actions of a turn', () => {
+  it('open as one list with no summary card in between', async () => {
+    const page = await open(world(mixed()));
+
+    expect([page.kard().querySelector('h3')!.textContent, foot(page), page.slides().length]).toEqual(['6 actions', ['Do 4', 'One by one'], 0]);
+  });
+
+  it('list the ones that ask first with the others and leave them out of the count', async () => {
+    const { page } = await listOf(mixed());
+
+    expect(rows(page).map(([title]) => title)).toEqual(['Create OPS-1', 'Create OPS-2', 'Create OPS-3', 'Create OPS-4', 'Post the poll', 'Pin the note']);
+    expect(page.kard().querySelectorAll('.rows .rs').map((node) => node.textContent).slice(3, 5)).toEqual(['New task · Operations', 'Post a poll, asks you first']);
+    expect(foot(page)).toEqual(['Do 4', 'One by one']);
+  });
+
+  it('say who a new task is for and when it is due', async () => {
+    const facts = [{ label: 'Team', value: 'Operations' }, { label: 'Assignee', value: 'Bek' }, { label: 'Due', value: '20 January' }, { label: 'Priority', value: 'High' }];
+    const { page } = await listOf([card('OPS-1', 3, { items: [item('Print menus', { facts })] }), card('OPS-2', 4)]);
+
+    expect(page.kard().querySelectorAll('.rows .rs')[0]!.textContent).toBe('New task · Bek · 20 January');
+  });
+
+  it.each([
+    ['only its assignee', [{ label: 'Assignee', value: 'Bek' }], 'New task · Bek'],
+    ['only its due date', [{ label: 'Due', value: '20 January' }], 'New task · 20 January'],
+    ['its team when it has neither', [], 'New task · UK Operations'],
+  ])('show for a new task %s', async (_name, facts, line) => {
+    const { page } = await listOf([card('OPS-1', 3, { items: [item('Print menus', { facts: [{ label: 'Team', value: 'UK Operations' }, ...facts] })] }), card('OPS-2', 4)]);
+
+    expect(page.kard().querySelectorAll('.rows .rs')[0]!.textContent).toBe(line);
+  });
+
+  it('leave a row out and bring it back, and do the rest', async () => {
+    const { page } = await listOf();
+
+    await page.press('Leave out: Create OPS-2');
+    expect([rows(page)[1], foot(page)]).toEqual([['Create OPS-2', 'left'], ['Do 3', 'One by one']]);
+    await page.press('Bring back: Create OPS-2');
+    expect([rows(page)[1], foot(page)]).toEqual([['Create OPS-2', 'waiting'], ['Do all 4', 'One by one']]);
+    await page.press('Leave out: Create OPS-3');
+    await page.press('Do 3');
+
+    expect(page.calls()).toEqual([{ cards: ['OPS-1', 'OPS-2', 'OPS-4'] }]);
+  });
+
+  it('switch Do and One by one off while a field holds words, and on again once Escape empties it', async () => {
+    const { page } = await listOf();
+    await openRow(page, 0);
+    await page.type(fieldOfRow(page, 0), 'Make it Friday');
+    const typed = [foot(page), disabled(page), (page.button('Leave out: Create OPS-2', page.kard()) as unknown as { disabled: boolean }).disabled];
+    await openRow(page, 1);
+    const still = page.kard().querySelectorAll('.rows input').map((node) => (node as unknown as { value: string }).value);
+
+    await key(fieldOfRow(page, 0), 'Escape');
+
+    expect(typed).toEqual([['Do all 4', 'One by one'], [true, true], false]);
+    expect(still).toEqual(['Make it Friday', '']);
+    expect(disabled(page)).toEqual([false, false]);
+    expect(page.calls()).toEqual([]);
+  });
+
+  it('skip everything once every row is left out', async () => {
+    const { page } = await listOf();
+    for (const name of ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4']) await page.press(`Leave out: Create ${name}`);
+    expect(foot(page)).toEqual(['Skip all']);
+
+    await page.press('Skip all');
+
+    expect(page.calls()).toEqual([{ skip: ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'] }]);
+  });
+
+  it('skip only the row left out once the others are done', async () => {
+    const { page } = await listOf();
+    await page.press('Leave out: Create OPS-2');
+    await page.press('Do 3');
+    await pass(1000);
+    expect(foot(page)).toEqual(['Skip 1']);
+
+    await page.press('Skip 1');
+
+    expect(page.calls()).toEqual([{ cards: ['OPS-1', 'OPS-3', 'OPS-4'] }, { skip: ['OPS-2'] }]);
+  });
+
+  it.each([
+    ['refused', () => ({ status: 503, body: { state: 'busy' } })],
+    ['lost', () => Promise.reject(new Error('offline'))],
+  ])('stay left out when Skip all was %s, and Skip all skips once more', async (_name, confirm) => {
+    const { server, page } = await listOf();
+    const names = ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'];
+    for (const name of names) await page.press(`Leave out: Create ${name}`);
+    server.confirm = confirm;
+
+    await page.press('Skip all');
+    const first = [rows(page), foot(page)];
+    await checked();
+    const later = [rows(page), foot(page)];
+    const line = page.kard().querySelector('.rows .rs')!.textContent;
+    await page.press('Skip all');
+
+    const left = [names.map((name) => [`Create ${name}`, 'left']), ['Skip all']];
+    expect([first, later, line]).toEqual([left, left, 'Not skipped · Left out']);
+    expect(page.calls()).toEqual([{ skip: names }, { skip: names }]);
+  });
+
+  it('bring a row back as waiting, not as one to try again, after its skip was lost', async () => {
+    const { server, page } = await listOf();
+    for (const name of ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4']) await page.press(`Leave out: Create ${name}`);
+    server.confirm = () => Promise.reject(new Error('offline'));
+    await page.press('Skip all');
+
+    await page.press('Bring back: Create OPS-2');
+    await checked();
+
+    expect([rows(page)[1], foot(page)]).toEqual([['Create OPS-2', 'waiting'], ['Do 1', 'One by one']]);
+    expect(page.calls()).toEqual([{ skip: ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'] }]);
+  });
+
+  it('take the own-yes cards one by one after Do all, and then close by themselves', async () => {
+    const { page } = await listOf(mixed());
+
+    await page.press('Do 4');
+    await pass(1000);
+    expect([page.title(), page.counter()]).toEqual(['Post the poll', '1 of 2']);
+
+    await page.tap('Do it');
+    await settled();
+    await page.tap('Do it');
+    await settled();
+
+    expect(page.calls()).toEqual([{ cards: ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'] }, { own: 'poll' }, { own: 'pin' }]);
+    expect(closedLine(page)).toBe('6 actions done');
+  });
+
+  it('go back from the first card that asks first to the list', async () => {
+    const { page } = await listOf(mixed());
+    await page.press('Do 4');
+    await pass(1000);
+
+    await page.press('Show list');
+
+    expect(rows(page).map(([, state]) => state)).toEqual(['done', 'done', 'done', 'done', 'waiting', 'waiting']);
+    expect(foot(page)).toEqual(['One by one']);
+  });
+
+  it('keep a changed row in the list and count it in the closing line that comes by itself', async () => {
+    const { server, page } = await listOf(mixed());
+    server.confirm = (body) => ok({ cards: body.own === undefined ? body.cards!.map((id) => ({ id, state: id === 'OPS-2' ? 'changed' : 'done' })) : [{ id: body.own, state: 'done' }] });
+
+    await page.press('Do 4');
+    await pass(1000);
+    expect(rows(page).map(([, state]) => state)).toEqual(['done', 'changed', 'done', 'done', 'waiting', 'waiting']);
+
+    await page.press('One by one');
+    await page.tap('Do it');
+    await settled();
+    await page.tap('Do it');
+    await settled();
+
+    expect(closedLine(page)).toBe('5 actions done, 1 changed meanwhile');
+  });
+});

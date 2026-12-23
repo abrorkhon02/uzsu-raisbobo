@@ -1,0 +1,92 @@
+/* The sources of an answer (sources.js), on the chat page and on the answer page. Each page brings its own tokens; the
+   chat calls its surface for a sheet --raise, the answer page --card. */
+.src,.src-layer{--src-raise:var(--raise,var(--card));--src-box:color-mix(in srgb,var(--text) 9%,transparent);--src-tile:#e4e5e9;--src-ink:#3f4248;--src-ease:cubic-bezier(.2,.8,.2,1)}
+html[data-scheme="dark"] :is(.src,.src-layer){--src-tile:#35363b;--src-ink:#d2d4d9}
+
+/* The line. It sits in the bubble's padding, its 44 px target around the words. */
+.src{margin:6px 0 -8px;font-family:var(--sans);-webkit-user-select:none;user-select:none}
+.ans .src,.rb .src{margin-top:16px}
+.src.one{margin-top:8px}
+.src .src-line{display:flex;align-items:center;gap:8px;width:fit-content;max-width:calc(100% + 6px);min-height:44px;margin:0 0 0 -6px;padding:0 8px 0 6px;border:0;border-radius:12px;background:none;color:var(--muted);font:500 14px/20px var(--sans);text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.src .src-line[aria-expanded="true"]{background:var(--src-box)}
+.src .src-line>svg{flex:none}
+.src-stack{display:flex;flex:none}
+.src-tile{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:9px;background:var(--src-tile);color:var(--src-ink)}
+.src-stack .src-tile,.src .solo .src-tile{width:28px;height:28px;border-radius:8px}
+.src-stack .src-tile{box-shadow:0 0 0 2px var(--ground,var(--bg))}
+.ai .src-stack .src-tile{box-shadow:0 0 0 2px var(--surface)}
+.src-stack .src-tile+.src-tile{margin-left:-4px}
+.src-stack svg{width:15px;height:15px}
+.src-count{white-space:nowrap;font-variant-numeric:tabular-nums}
+.src-list{display:none}
+.src a.src-line.solo{gap:10px;width:calc(100% + 6px);max-width:none;min-height:48px;color:var(--text);text-decoration:none}
+.src .solo .src-text{flex:1}
+.src .solo .src-title{-webkit-line-clamp:2}
+.src .solo>svg{color:var(--muted)}
+
+.src-text{display:block;min-width:0;text-align:left}
+.src-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;font:500 14px/18px var(--sans);overflow-wrap:anywhere}
+.src-site{display:block;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font:400 12.5px/16px var(--sans)}
+
+/* The number that opened its card. */
+.cite[aria-expanded="true"]{background:var(--accent);color:var(--bg)}
+
+/* The sheet and the popover lie over the whole page. */
+.src-layer{position:fixed;inset:0;z-index:9;display:flex;align-items:flex-end;justify-content:center;color:var(--text);font-family:var(--sans);overflow-wrap:normal}
+.src-scrim{position:absolute;inset:0;background:rgba(0,0,0,.4)}
+html[data-scheme="dark"] .src-scrim{background:rgba(0,0,0,.6)}
+.src-sheet{position:relative;display:flex;flex-direction:column;width:100%;max-height:calc(100% - 52px);padding-bottom:env(safe-area-inset-bottom,0px);border-radius:24px 24px 0 0;background:var(--src-raise);box-shadow:0 0 0 1px var(--line);outline:0;animation:src-rise .24s var(--src-ease) both}
+.src-grab{flex:none;align-self:center;width:36px;height:5px;margin:8px 0 0;border-radius:3px;background:color-mix(in srgb,var(--text) 24%,transparent)}
+.src-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px 4px 24px}
+.src-layer .src-head h2{margin:0;font:600 20px/26px var(--sans)}
+.src-layer .src-x{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
+.src-x i{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--src-box)}
+.src-scrim{animation:src-fade .24s var(--src-ease) both}
+
+/* The answer page scrolls as a whole: it stands still behind a sheet. */
+html:has(.src-sheet){overflow:hidden}
+.src-scrim,.src-grab,.src-head{touch-action:none}
+
+.src-layer.pop{display:block;pointer-events:none}
+.src-pop{position:absolute;left:0;top:0;display:flex;flex-direction:column;width:min(360px,calc(100% - 24px));max-height:min(400px,calc(100% - 24px));padding:6px;border-radius:18px;background:var(--src-raise);box-shadow:0 0 0 1px var(--line),0 16px 32px -12px rgba(0,0,0,.45);pointer-events:auto;outline:0;animation:src-pop .16s var(--src-ease) both}
+.src-layer.card .src-pop{width:min(312px,calc(100% - 24px))}
+
+.src-layer .src-rows{min-height:0;margin:0;padding:0 12px 8px;overflow-y:auto;overscroll-behavior:contain;list-style:none}
+.src-layer.pop .src-rows{padding:0}
+.src-rows li{margin:0;padding:0}
+.src-layer a.src-row{display:flex;align-items:center;gap:12px;min-height:60px;padding:8px 12px;border-radius:12px;color:var(--text);text-decoration:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.src-layer.pop a.src-row{padding:8px}
+.src-row .src-text{flex:1}
+.src-row .src-title{font-size:15px;line-height:20px}
+.src-row .src-site{white-space:normal;overflow-wrap:anywhere;font-size:13px;line-height:18px}
+.src-row>svg{flex:none;color:var(--muted)}
+.src-mark{position:relative;flex:none}
+.src-num{position:absolute;right:-5px;bottom:-5px;display:grid;place-items:center;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--text);color:var(--bg);box-shadow:0 0 0 2px var(--src-raise);font:700 10.5px/1 var(--sans);font-variant-numeric:tabular-nums}
+.more .src-rows{-webkit-mask-image:linear-gradient(#000 calc(100% - 40px),transparent);mask-image:linear-gradient(#000 calc(100% - 40px),transparent)}
+/* A sheet or a popover is focused as a whole, to be read from its name; the ring belongs to its controls. */
+.src-layer .src-sheet:focus-visible,.src-layer .src-pop:focus-visible{outline:0}
+.src .src-line:focus-visible,.src-layer .src-x:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.src-layer a.src-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media (hover:hover) and (pointer:fine){.src-layer a.src-row:hover{background:var(--src-box)}}
+
+.ai.enter .src{animation:src-in .2s var(--src-ease,ease-out) .12s both}
+
+/* A finger has the sheet: it stands where the finger puts it. */
+.src-layer.taken :is(.src-scrim,.src-sheet){animation:none}
+.src-layer.leaving{pointer-events:none}
+.src-layer.leaving .src-scrim{animation:src-gone var(--src-ms,.18s) var(--src-out,var(--src-ease)) both}
+.src-layer.leaving .src-sheet{animation:src-sink var(--src-ms,.18s) var(--src-out,var(--src-ease)) both}
+.src-layer.leaving .src-pop{pointer-events:none;animation:src-gone .12s var(--src-ease) both}
+
+@keyframes src-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes src-rise{from{transform:translateY(100%)}to{transform:none}}
+@keyframes src-sink{from{transform:var(--src-from,none)}to{transform:translateY(100%)}}
+@keyframes src-pop{from{opacity:0;transform:scale(.95)}to{opacity:1;transform:none}}
+@keyframes src-fade{from{opacity:0}to{opacity:1}}
+@keyframes src-gone{from{opacity:var(--src-seen,1)}to{opacity:0}}
+
+/* Reduced motion: every entry and exit is a short fade, and nothing shrinks when pressed. */
+@media (prefers-reduced-motion:reduce){
+  .ai.enter .src,.src-scrim,.src-sheet,.src-pop{animation:src-fade .12s linear both}
+  .src-layer.leaving .src-scrim,.src-layer.leaving .src-sheet,.src-layer.leaving .src-pop{animation:src-gone .12s linear both}
+}

@@ -1,0 +1,39 @@
+/*
+ * The pressed look of every control of the Mini App and the answer page; press.js sets data-press. A new control is
+ * only named here, in the lists of its kind. A control with a transition of its own declares it as --pt.
+ *
+ * Round or icon (up to 48 px): scale .9, and a --box circle behind a bare icon or a slightly darker fill.
+ * Pill, button with words, card that is one button: scale .97, and --box or slightly darker. An answer only darkens: it may be taller than the screen.
+ * Row of a list or menu: a fill in its own radius. Link in text: opacity .6. Neither scales.
+ */
+@property --pt{syntax:'*';inherits:false}
+
+[data-press="down"]{--pms:80ms}
+[data-press="up"]{--pms:220ms}
+[data-press]{transition:scale var(--pms) cubic-bezier(.2,.8,.2,1),background-color var(--pms) cubic-bezier(.2,.8,.2,1),filter var(--pms) cubic-bezier(.2,.8,.2,1),opacity var(--pms) cubic-bezier(.2,.8,.2,1),var(--pt,visibility 0s)!important}
+
+@media (prefers-reduced-motion:no-preference){
+  /* round */
+  :root :is(.ib,.ab,.emo-b,.pb,.go,.composer .go,.play,.sh-x,.src-x,.rm,.rowx,.search .sx,.toast .tx2,.rb-x,.latest,.jump,.tile.up,.cite,.turn .pager button,.turn .rdrop,.turn .snd)[data-press="down"]{scale:.9}
+  /* pills, words, cards */
+  :root :is(.hdr .who.chattl,.way,.tline,.toast .undo,.qp,button.rx,.qblock,.sug,.act,.primary,.btn,.gr:not(.sk),.src .src-line,.me[data-action],.fold,.ai>button.open,.turn .kard .yes,.turn .kard .no:not(.link),.turn .swap button)[data-press="down"]{scale:.97}
+}
+
+/* bare icons: a round fill; the radius stays while it fades */
+:root :is(.ib,.ab,.emo-b,.pb,.rowx,.search .sx,.toast .tx2,.rb-x,.turn .pager button,.turn .rdrop)[data-press]{border-radius:999px}
+:root :is(.ib,.ab,.emo-b,.pb,.rowx,.search .sx,.toast .tx2,.rb-x,.hdr .who.chattl,.way,.tline,.toast .undo,.moremenu button,.popmenu button,.turn .pager button,.turn .rdrop,.turn .swap button,.turn .rtx:not([aria-disabled]),.turn .phead,.turn .steps button.row,.turn a.dres)[data-press="down"]{background-color:var(--box,color-mix(in srgb,var(--text) 9%,var(--bg)))}
+:root :is(.src .src-line,.src-layer a.src-row)[data-press="down"]{background-color:var(--src-box)}
+/* the selection popover is filled with the accent: its buttons darken what is under them */
+:root .qp[data-press="down"]{background-color:rgba(0,0,0,.16)}
+/* filled: slightly darker */
+:root :is(.go,.composer .go,.play,.sh-x,.src-x,.rm,.latest,.jump,.tile.up,.cite,button.rx,.qblock,.sug,.act,.primary,.btn,.gr:not(.sk),.me[data-action],.ai[data-action],.turn .kard .yes,.turn .kard .no:not(.link))[data-press="down"]{filter:brightness(.9)}
+/* links in text, buttons of bare words with no room for a fill, the voice waveform */
+:root :is(a:not(.src-row),.fold,.ai>button.open,.vw,.turn .more,.turn .ask-again.link)[data-press="down"]{opacity:.6}
+
+/* drawer rows are painted by --fill, on the row's box */
+:root .trow:has(>.row[data-press]){transition:background-color 80ms cubic-bezier(.2,.8,.2,1)}
+:root .trow:has(>.row[data-press="up"]){transition-duration:220ms}
+:root .trow:has(>.row[data-press="down"]){--fill:var(--press)}
+:root .mainrow[data-press="down"]{--fill:var(--main-press)}
+:root :is(.trow.on:has(>.row[data-press="down"]),.mainrow.on[data-press="down"]){--fill:var(--mark-press)}
+:root :is(.row[data-press="down"] .rm2,.mainrow[data-press="down"] :is(.ms,.rm2)){color:var(--text)}

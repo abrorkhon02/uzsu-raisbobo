@@ -4,6 +4,7 @@ import { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import type { SpendPool, Store, UsageEntry } from '../store/types';
 import { maxInputRate, priceFor, WEB_SEARCH_MICRO_USD } from './cost';
+import { readTools } from '../tools/groups';
 import { fileTokenBound, type AttachedFile } from './files';
 
 /**
@@ -23,11 +24,13 @@ export const WEB_SEARCH_RESULT_TOKENS = 25_000;
  * output is `max_tokens` at the output rate. Files are priced on their own: a
  * text file at one token a character, which is above what ordinary text
  * takes but no bound for every script, since a character can be several bytes.
+ * A deferred tool is counted once a message loads it; until then the model does not read it.
  * Each allowed search adds WEB_SEARCH_RESULT_TOKENS of input and its fee.
  */
 export function maxRequestCostMicroUsd(params: Anthropic.MessageCreateParamsNonStreaming, files: readonly AttachedFile[] = []): number {
+  const read = params.tools === undefined ? params : { ...params, tools: readTools(params.tools, params.messages) };
   // The content of a file is priced by its pixels, pages or characters (fileTokenBound), so it is left out of the byte count.
-  const text = JSON.stringify(params, (_key, value: unknown) => (isFileSource(value) ? { ...value, data: '' } : value));
+  const text = JSON.stringify(read, (_key, value: unknown) => (isFileSource(value) ? { ...value, data: '' } : value));
   const searches = maxSearches(params);
   const inputTokens =
     Buffer.byteLength(text, 'utf8') + REQUEST_OVERHEAD_TOKENS + files.reduce((sum, file) => sum + fileTokenBound(file), 0) + searches * WEB_SEARCH_RESULT_TOKENS;

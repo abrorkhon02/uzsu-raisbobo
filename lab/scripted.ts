@@ -50,10 +50,20 @@ function blocksOf(message: Anthropic.MessageParam | undefined): readonly Anthrop
 
 const lastText = (message: Anthropic.MessageParam | undefined): string => blocksOf(message).findLast((block) => block.type === 'text')?.text ?? '';
 
+const isLoad = (message: Anthropic.MessageParam | undefined): boolean =>
+  blocksOf(message).some((block) => block.type === 'tool_result' && Array.isArray(block.content) && block.content.some((part) => part.type === 'tool_reference'));
+
+/** The request as it was before its groups of tools were loaded, without the system messages of their rules: the script answers the question, never a load. */
+function withoutLoads(params: Params): Params {
+  let messages = params.messages.filter((message) => message.role !== 'system');
+  while (isLoad(messages.at(-1))) messages = messages.slice(0, -2);
+  return { ...params, messages };
+}
+
 /** The words of the person: the last text of the last message they sent. An answer the app sent back is given again. */
 function questionOf(params: Params): string {
   const last = lastText(params.messages.at(-1));
-  return last === CHECK_FIRST ? lastText(params.messages.at(-3)) : last;
+  return last === CHECK_FIRST ? questionOf(withoutLoads({ ...params, messages: params.messages.slice(0, -2) })) : last;
 }
 
 function answer(params: Params): Anthropic.Message {
@@ -76,7 +86,7 @@ function answer(params: Params): Anthropic.Message {
 }
 
 export const scriptedModel: ModelClient = {
-  createMessage: (params) => new Promise((resolve) => resolve({ ...answer(params), model: params.model })),
+  createMessage: (params) => new Promise((resolve) => resolve({ ...answer(withoutLoads(params)), model: params.model })),
 };
 
 /** Stands in for the speech service when there is no key: every recording says the same. */

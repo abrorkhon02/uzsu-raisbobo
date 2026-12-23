@@ -2,7 +2,7 @@ import type { Api } from 'grammy';
 import type { AccessGroup, AccessRegister } from './accessRegister';
 import type { Clock } from './clock';
 import { withoutRetry } from './bot/rateLimitRetry';
-import { logError, type Logger } from './logger';
+import { errorSummary, logError, type Logger } from './logger';
 import type { People, Person } from './people';
 import type { AnswerRank } from './store/types';
 
@@ -54,6 +54,11 @@ export type Tier = { kind: 'exec'; person: Person } | { kind: 'officer' } | { ki
 
 /** How much a tier may see: an answer, a page or a post of one rank is open only to a tier at least as high. */
 export const TIER_RANK: Readonly<Record<Tier['kind'], number>> = { none: 0, member: 1, officer: 2, exec: 3 };
+
+/** Whether someone of the rank `held` may read what needs `needed`. */
+export const rankReaches = (held: Tier['kind'], needed: AnswerRank): boolean => TIER_RANK[held] >= TIER_RANK[needed];
+
+export const higherRank = (one: AnswerRank, other: AnswerRank): AnswerRank => (rankReaches(one, other) ? one : other);
 
 /**
  * The membership lookups of ONE access decision, by "<chatId>:<userId>": each is asked of Telegram once, past the cache,
@@ -181,6 +186,16 @@ export class Access {
   async status(userId: number, options: { fresh?: boolean; log?: LookupLog } = {}): Promise<AccessStatus> {
     if (!this.execPerson(userId)) return 'denied';
     return this.membershipStatus(this.execGroups, userId, options.fresh === true, undefined, options.log);
+  }
+
+  /**
+   * Whether the user may use RaisBobo at all right now, in any tier: an exec
+   * in an exec group, or, while the member tier is on, anyone in a configured
+   * group. `unknown` is a failed lookup that no other group made up for.
+   */
+  async useStatus(userId: number, options: { fresh?: boolean } = {}): Promise<AccessStatus> {
+    if (this.options.register.members === null) return this.status(userId, options);
+    return this.membershipStatus(this.options.register.groups, userId, options.fresh === true);
   }
 
   /**
@@ -354,19 +369,29 @@ export class Access {
 
   /**
    * This rule for one decision made of several checks: every fresh lookup is asked of Telegram once and its answer
-   * serves all of them. A later decision takes a new one.
+   * serves all of them. A later decision takes a new one. With `retry` false none of them waits out a rate limit.
    */
-  forDecision(): Access {
+  forDecision({ retry }: Pick<LookupOptions, 'retry'> = {}): Access {
     const asked: DecisionLookups = new Map();
     const view = Object.create(this) as Access;
     view.lookUp = (chatId, userId, options) => {
       if (options.fresh !== true) return this.lookUp(chatId, userId, options);
       const key = `${chatId}:${userId}`;
-      const answer = asked.get(key) ?? this.lookUp(chatId, userId, options);
+      const answer = asked.get(key) ?? this.lookUp(chatId, userId, retry === false ? { ...options, retry } : options);
       asked.set(key, answer);
       return answer;
     };
+    let logged = false;
+    view.authorizeFailed = (error, chats) => {
+      if (!logged) this.authorizeFailed(error, chats);
+      logged = true;
+    };
     return view;
+  }
+
+  /** Logs that a check of who may see an answer drawn from `chats` chats threw; the rule of one decision (`forDecision`) logs it once. */
+  authorizeFailed(error: unknown, chats: number): void {
+    this.options.logger.error({ err: errorSummary(error), chats }, 'answer_authorize_failed');
   }
 
   private execPerson(userId: number): Person | undefined {

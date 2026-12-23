@@ -177,10 +177,10 @@ describe('mail stays out of groups and away from people without access', () => {
     h.model.script(tool('get_mail', { mailbox: 'IT', uid: 10 }), text('Summarised.'));
     const before = h.model.requests.length;
 
-    await h.send(privateText(TG.amina, 'read it'));
+    await h.send(privateText(TG.amina, 'read the mail'));
 
     const system = h.model.requests[before]!.system as { text: string }[];
-    expect(system.map((block) => block.text).join('\n')).toContain('never repeat mail content in a group chat');
+    expect(JSON.stringify(h.model.requests[before]!.messages)).toContain('never repeat mail content in a group chat');
     expect(system.map((block) => block.text).join('\n')).not.toContain('x'.repeat(100));
     expect(h.tg.lastTextTo(TG.amina.id)).toBe('Summarised.');
   });

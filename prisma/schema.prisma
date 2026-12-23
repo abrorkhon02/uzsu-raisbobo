@@ -459,9 +459,13 @@ model ChatMessage {
   pageId     String?                  @map("page_id") @db.VarChar(22)
   // Only on an answer drawn from a page of a group: that group, as on answer_pages. A short answer has no page to hold it.
   originChatId BigInt?                @map("origin_chat_id")
+  // Only on the bot's own answers: the chats whose files it was drawn from, on every message of it, as on answer_pages.
+  // With them or an origin group the text is given out only while its reader may read them (`judgeOrigins`).
+  sourceChatIds BigInt[]             @default([]) @map("source_chat_ids")
   // Only on a person's question row sent as a reply from the web chat: the message it quotes (no foreign key), the
   // quoted text, and the asker's access rank when it was stored. Kept apart from `text`, so the search index and model
-  // history read `text` only; a history read returns the quote only to a reader who may see answers of that rank.
+  // history read `text` only; a history read returns the quote only to a reader who may see answers of that rank. A quote
+  // without a message is of the answer the row's thread follows.
   quotedMessageId Int?               @map("quoted_message_id")
   quoteText       String?            @map("quote_text")
   quoteRank       String?            @map("quote_rank") @db.VarChar(8)
@@ -515,10 +519,37 @@ model Conversation {
   // The person chose the title; otherwise it holds words of the first question and goes with it.
   titleChosen          Boolean       @default(false) @map("title_chosen")
   messages             ChatMessage[]
+  memory               ConversationMemory[]
 
   @@unique([id, userId])
   @@index([userId, lastMessageAt])
   @@map("conversations")
+}
+
+// Where the history of a private conversation starts that is sent to the model word for word. One row a conversation, and
+// one for the main chat, whose conversation id is null (a unique index over an expression in the migration).
+model ConversationMemory {
+  id             Int           @id @default(autoincrement())
+  chatId         BigInt        @map("chat_id")
+  conversationId String?       @map("conversation_id") @db.Uuid
+  conversation   Conversation? @relation(fields: [conversationId, chatId], references: [id, userId], onDelete: Cascade, onUpdate: Restrict)
+  // The message it starts with. No foreign key: the place holds when the message is forgotten.
+  fromSentAt     DateTime      @map("from_sent_at") @db.Timestamptz(3)
+  fromMessageId  Int           @map("from_message_id")
+  // The running summary of what left the history and the highest rank of its sources (member, officer or exec).
+  summary        String?
+  summaryRank    String?       @map("summary_rank") @db.VarChar(8)
+  // It covers the messages before this place. A trigger on chat_messages clears it when one of them is deleted or changed.
+  summaryToSentAt    DateTime? @map("summary_to_sent_at") @db.Timestamptz(3)
+  summaryToMessageId Int?      @map("summary_to_message_id")
+  // The rank of the reader it was written for: rows above that rank are not in it.
+  summaryView        String?   @map("summary_view") @db.VarChar(8)
+  // One higher with every claim and every forgetting: a summary is stored only under the epoch of its own claim.
+  summaryEpoch       Int       @default(0) @map("summary_epoch")
+  summaryClaimedAt   DateTime? @map("summary_claimed_at") @db.Timestamptz(3)
+  updatedAt      DateTime      @map("updated_at") @db.Timestamptz(3)
+
+  @@map("conversation_memory")
 }
 
 // The last message id given out in a chat for a message that did not come through Telegram (the web chat). Ids

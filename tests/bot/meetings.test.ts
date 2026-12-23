@@ -503,7 +503,7 @@ describe('who gets the tools', () => {
     const result = await ask(h, TG.member, 'create_meeting', { title: 'Planning', start: START });
 
     expect(result.is_error).toBe(true);
-    expect(parsed(result).error).toContain('Google Calendar is not connected');
+    expect(parsed(result).error).toBe('Meetings are not available: Google Calendar is not connected. Tell the person that leadership can connect it with /calendar. Nothing was done.');
     expect(h.tg.cardsIn(TG.member.id)).toEqual([]);
     expect(google.calls).toEqual([]);
   });

@@ -1,5 +1,6 @@
 import type { MailWatchState } from '../mail/types';
 import type { BatchResult } from '../services/batchPages';
+import type { EndedRow } from '../services/cardEnd';
 import type { TokenCounts } from '../model/cost';
 import type { ReminderStore } from '../reminders/storeTypes';
 
@@ -69,6 +70,11 @@ export interface PendingAction {
   claimedAt: Date | null;
   /** When the action reached a final state. */
   resolvedAt: Date | null;
+}
+
+/** A card of the person's private chat with what its row there is bound to, as the row of an answer is: its content is told by `judgeOrigins`. */
+export interface ListedCard extends PendingAction {
+  origins: { rank: AnswerRank | null; sourceChatIds?: readonly number[]; originChatId?: number };
 }
 
 export type NewPendingAction = Omit<PendingAction, 'cardMessageId' | 'state' | 'claimedAt' | 'resolvedAt'>;
@@ -248,12 +254,14 @@ export interface ChatMessageRecord {
   cardState?: PendingState;
   /** Set by `getChatMessage` on the bot's own answers: the tier the answer was stored under. Writes ignore it. */
   answerTier?: 'exec' | 'member';
-  /** Set by `getChatMessage` on the bot's own answers: the answer's access rank, null on a row written before ranks. Writes ignore it. */
+  /** Set by `getChatMessage` on the bot's own answers: the answer's access rank, null on a row written before ranks. Writes ignore it. `searchChatMessages` sets it, the origin group and the source chats only on an answer that has one of the two. */
   answerRank?: AnswerRank | null;
   /** Set by `getChatMessage` on the bot's own answers shown on a page: the page id. Writes ignore it. */
   answerPageId?: string;
   /** Set by `getChatMessage` on the bot's own answers drawn from a page of a group: that group. Writes ignore it. */
   answerOriginChatId?: number;
+  /** Set by `getChatMessage` on the bot's own answers drawn from other chats: those chats, never empty. Writes ignore it. */
+  answerSourceChatIds?: readonly number[];
   /** Set by `getChatMessage` on the bot's own answers: the message it replied to, its own id when it answered none. */
   answerReplyTo?: number;
   /** On a question row sent as a reply in the web chat: the message it replies to and the quoted text. */
@@ -277,12 +285,9 @@ export type MentionPick = { kind: MentionKind; id: string } | { kind?: MentionKi
 /**
  * The reply a web chat question carries: the id of the message replied to (no foreign key, never read to build a
  * prompt or a history) and the text the asker quoted, trimmed and at most 500 characters. The quote is untrusted user
- * text, kept apart from the question's `text`.
+ * text, kept apart from the question's `text`. Without an id the quote is of the answer the question's thread follows.
  */
-export interface ChatReplyRef {
-  messageId: number;
-  quote?: string;
-}
+export type ChatReplyRef = { messageId: number; quote?: string } | { messageId?: undefined; quote: string };
 
 /** The exchange one of the bot's own rows belongs to: the question it answered and who asked it. */
 export interface ChatAnswerOf {
@@ -299,6 +304,8 @@ export interface ChatAnswerOf {
   pageId?: string;
   /** The group whose page the answer was drawn from, as `PageOrigin.originChatId`. */
   originChatId?: number;
+  /** The chats whose files the answer was drawn from, or a summary's chats: its text is given out by `judgeOrigins`. */
+  sourceChatIds?: readonly number[];
   /** The sources the answer lists; never empty. */
   sources?: readonly StoredSource[];
 }
@@ -308,6 +315,10 @@ export interface StoredSource {
   title: string;
   url: string;
   pageId?: string;
+  /** Where the text of its row cites it, as UTF-16 offsets, rising; absent without a mark, as in every row of a Telegram message. */
+  marks?: readonly number[];
+  /** The same for the text of the answer's page. */
+  pageMarks?: readonly number[];
 }
 
 /** One stored message of a chat context read: a person's message or one of the bot's rows. */
@@ -323,6 +334,8 @@ export interface ChatContextRow {
   card: boolean;
   /** What became of that card's action; absent once the action's row is purged, a day after it ended. */
   cardState?: PendingState;
+  /** When that action reached its final state; absent while it is open and once its row is purged. */
+  cardEndedAt?: Date;
   /** The answer page one of the bot's rows links to; absent when it links to none. */
   pageId?: string;
   /** The access rank of one of the bot's answers; null on a row written before ranks, absent on a person's row. */
@@ -331,8 +344,17 @@ export interface ChatContextRow {
   sources?: readonly StoredSource[];
   /** On one of the bot's answers the group it is bound to, as `PageOrigin.originChatId`; absent without one. */
   originChatId?: number;
+  /** On one of the bot's answers the chats it was drawn from; absent without any. */
+  sourceChatIds?: readonly number[];
+  /**
+   * Only in a read `forSummary`: the answer is bound to a group, by itself or by its page (a page of a group, of a file of
+   * a chat, or a chat summary), or its page is gone and can no longer tell.
+   */
+  groupBound?: true;
   /** On a person's question row sent as a reply in the web chat; the quote is left out for a reader below its rank. */
   reply?: ChatReplyRef;
+  /** Beside a quote of an answer drawn from other chats, the row of that answer: the quote is given only while its text is. */
+  quoted?: Pick<ChatContextRow, 'text' | 'rank' | 'originChatId' | 'sourceChatIds'>;
   /** On a person's question row: what it names with "@", not yet read for the reader; absent without any. */
   mentions?: readonly MentionPick[];
   /** On one of the bot's rows the person's reaction, on a person's row Rais's; absent without one. */
@@ -347,6 +369,26 @@ export interface ChatRowCursor {
 
 /** The first id the chat id counter gives out; each later one is one higher, and every id stays below zero. */
 export const FIRST_ALLOCATED_CHAT_MESSAGE_ID = -2147483647;
+
+/** The running summary of a private conversation. */
+export interface ConversationSummary {
+  /** Null when nothing before `to` was worth one. */
+  text: string | null;
+  /** The highest rank among the rows it was made from; `member` without a text. */
+  rank: AnswerRank;
+  /** The rank of the reader it was written for: rows above it are left out. */
+  view: AnswerRank;
+  /** It covers the messages before this place. */
+  to: ChatRowCursor;
+}
+
+/** The right to write the summary of one conversation, held by one call at a time. */
+export interface SummaryClaim {
+  epoch: number;
+  /** The stored start of the history: the summary may cover what stands before it. */
+  start: ChatRowCursor;
+  summary: ConversationSummary | null;
+}
 
 /** The messages of one chat and thread since a date, from every sender, newest first, up to `limit` rows. */
 export interface ChatContextQuery {
@@ -363,6 +405,8 @@ export interface ChatContextQuery {
   includeOfficerRows?: boolean;
   /** Only the rows after this place in the newest-first order: an earlier time, or the same time and a lower message id. */
   before?: ChatRowCursor;
+  /** For the running summary: oldest first, each answer told whether it is `groupBound`. */
+  forSummary?: true;
 }
 
 /** How several search terms combine: every term, or any of them. */
@@ -387,6 +431,8 @@ export interface ChatMessageQuery {
   senderIds?: readonly number[];
   /** Only messages of people that end in a file marker; with no terms every one of them matches. */
   filesOnly?: boolean;
+  /** Leaves out the bot's answers drawn from any chat but the one they stand in. */
+  ownChatOnly?: boolean;
 }
 
 /** Who reads a saved fact: execs only, or members too. */
@@ -726,8 +772,12 @@ export interface RegisterChange {
   after: Partial<RegisterFields>;
   /** The values the card showed, for an existing entry its name among them; the change applies only while the entry still holds them. */
   before: Partial<RegisterFields>;
+  /** The Telegram ids whose reminder state stays under its e-mail when the entry's e-mail changes: config/people.json holds their key. */
+  stateKeptFor?: readonly number[];
   updatedBy: number;
   now: Date;
+  /** What the action's row holds in place of its payload once the change is made, written with it. */
+  kept?: EndedRow;
 }
 
 /** The values a fill may set on an entry; `expectEmail` guards an identity attach against a concurrent email edit. */
@@ -912,14 +962,17 @@ export interface Store extends ReminderStore {
   deletePending(id: string): Promise<void>;
   getPending(id: string): Promise<PendingAction | null>;
   /**
-   * The cards in the person's private chat that run or still wait at `now` and were asked for in this conversation,
-   * oldest first. The question a card answers tells the conversation: one asked in Telegram is of the main chat, and a card
+   * The cards in the person's private chat that run or wait, or that ended or ran out of time after `endedSince`, and
+   * were asked for in this conversation, oldest first. The question a card answers tells the conversation: one asked in Telegram is of the main chat, and a card
    * whose web question is not stored, yet or any more, is left out. Cards of a higher rank than the reader's are left out
-   * as `chatContext` leaves out their rows.
+   * as `chatContext` leaves out their rows. Each comes with the chats its row is bound to, not yet judged for the reader.
    */
-  openCards(userId: number, conversationId: ConversationId, now: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<PendingAction[]>;
-  /** pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. */
-  claimPending(id: string, now: Date): Promise<boolean>;
+  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<ListedCard[]>;
+  /**
+   * pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. A `payload`
+   * takes the place of the stored one in the same write, so only the press that won decides what runs.
+   */
+  claimPending(id: string, now: Date, payload?: unknown): Promise<boolean>;
   /** running -> pending, giving back the claim of a run that started nothing; true when the card waits again. */
   releasePending(id: string): Promise<boolean>;
   /** running -> done | failed | cancelled. The payload is cleared by `clearPayload`, in its own step. */
@@ -935,14 +988,15 @@ export interface Store extends ReminderStore {
   clearPayload(id: string, end?: string): Promise<void>;
   /**
    * running -> done | failed | interrupted in one write that also replaces the
-   * payload with what the card's page buttons show: the finished pages of a long
-   * Linear card (result lines and titles, never the comment or issue text the
-   * payload held). A crash cannot leave a finished row without its pages. The
-   * row's own purge deletes them with it. True when this call changed the row.
+   * payload with how the card ended, what became of each action, and for a long
+   * Linear card the finished pages its page buttons show (result lines and
+   * titles, never the comment or issue text the payload held). A crash cannot
+   * leave a finished row without them. The row's own purge deletes them with it.
+   * True when this call changed the row.
    */
-  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult): Promise<boolean>;
-  /** pending -> cancelled when not expired at `now`, clearing the payload; true when this call changed it. */
-  cancelPending(id: string, now: Date): Promise<boolean>;
+  finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult | EndedRow): Promise<boolean>;
+  /** pending -> cancelled when not expired at `now`, clearing the payload, with `kept` in its place: how the card ended, and the card that took its place. True when this call changed it. */
+  cancelPending(id: string, now: Date, kept?: Pick<EndedRow, 'end' | 'by'>): Promise<boolean>;
   /** pending -> expired when expired at `now`, clearing the payload; true when this call changed it. */
   expirePending(id: string, now: Date): Promise<boolean>;
   /** Pending actions whose time ran out at `now`. */
@@ -1217,6 +1271,23 @@ export interface Store extends ReminderStore {
    * the exec tier.
    */
   chatContext(query: ChatContextQuery): Promise<ChatContextRow[]>;
+  /** Where the word for word history of a private conversation starts; null before its first turn. A place in the order, which may hold no message any more. */
+  historyStart(chatId: number, conversationId: ConversationId): Promise<ChatRowCursor | null>;
+  /** Moves that place forward, never back. It goes with its conversation, and in the main chat with `purgeChatMessages`, once it is older than what is kept or no message of the chat is left. */
+  setHistoryStart(chatId: number, conversationId: ConversationId, start: ChatRowCursor, at: Date): Promise<void>;
+  /**
+   * The running summary of the conversation, null without one. It is gone, in the same transaction, once a message before the
+   * start of the history or before the end of the summary is deleted or changed, whatever deletes it.
+   */
+  conversationSummary(chatId: number, conversationId: ConversationId): Promise<ConversationSummary | null>;
+  /**
+   * Claims the writing of the summary; null while another claim younger than `staleBefore` holds, for a thread, and
+   * without a stored start. `discard` throws the stored summary away. Rows read after it are safe to use: a message deleted
+   * or changed later ends the claim.
+   */
+  claimSummary(chatId: number, conversationId: ConversationId, claim: { at: Date; staleBefore: Date; discard: boolean }): Promise<SummaryClaim | null>;
+  /** Stores the summary, or with null only gives the claim back; false, with nothing changed, when the claim ended. */
+  settleSummary(chatId: number, conversationId: ConversationId, epoch: number, summary: ConversationSummary | null): Promise<boolean>;
   /**
    * An opaque mark of the rows of one conversation of the chat outside topics dated at or after `since`: it changes when a row is added, removed
    * or edited, or its reaction changes.
@@ -1280,7 +1351,8 @@ export interface Store extends ReminderStore {
   /**
    * Applies a confirmed card in one transaction with the action's running -> done, under a lock on the entry (a
    * change) after the register lock. A change applies only while every before-value still holds; a name already
-   * held by another entry, and any clash, is 'conflict'.
+   * held by another entry, and any clash, is 'conflict'. When the e-mail of an entry changes, the pause, mutes,
+   * snoozes, seen issues, sent reminders and honks kept under the old one move to the new one with it.
    */
   applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome>;
   /** Stores a poll Rais created; a repeated Telegram poll id returns the stored poll unchanged. */
@@ -1298,8 +1370,11 @@ export interface Store extends ReminderStore {
   updatePollTotals(pollId: string, totals: PollTotals, closedAt: Date | null): Promise<void>;
   /** The current votes of a poll, oldest first. */
   pollAnswers(pollId: string): Promise<PollAnswer[]>;
-  /** Register names by Telegram id, one lookup for any number of ids; ids with no entry are absent. */
-  registerNamesByTelegramId(telegramIds: readonly number[]): Promise<Map<number, string>>;
+  /**
+   * Register names by Telegram id, one lookup for any number of ids; ids with no entry are absent. `confirmed` leaves out
+   * the names nobody checked: an entry that is only a Telegram profile, and an account tied to its entry by username alone.
+   */
+  registerNamesByTelegramId(telegramIds: readonly number[], options?: { confirmed: true }): Promise<Map<number, string>>;
   /**
    * Records one membership event and upserts the person in the register by Telegram id in the same transaction:
    * name and username follow the profile given, never email, Linear id, country, team or role; a username held by
@@ -1445,6 +1520,8 @@ export interface Store extends ReminderStore {
   createAnswerPage(page: AnswerPage): Promise<void>;
   /** The page, null while the conversation it was made in is deleted; `threadAt` is that of the reader named. */
   getAnswerPage(id: string, readerId?: number): Promise<AnswerPage | null>;
+  /** `getAnswerPage` for several ids in one read, in no order; an id it would answer with null is left out. */
+  listAnswerPages(ids: readonly string[], readerId?: number): Promise<AnswerPage[]>;
   /** The pages of chat summaries among these ids, in no order; other pages and unknown ids are left out. */
   listSummaryPages(ids: readonly string[]): Promise<AnswerPage[]>;
   /** Deletes a page no one was given a link to (a post that did not go out); leaves no tombstone. */

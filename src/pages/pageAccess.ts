@@ -24,8 +24,9 @@ export interface Decision {
   reads: PageReads;
 }
 
-export function newDecision({ access, memory }: { access: Access; memory: { readsOn(access: Access): PageReads } }): Decision {
-  const view = access.forDecision();
+/** `retry` false: a lookup that meets a rate limit fails at once instead of waiting it out. */
+export function newDecision({ access, memory }: { access: Access; memory: { readsOn(access: Access): PageReads } }, how: { retry?: boolean } = {}): Decision {
+  const view = access.forDecision(how);
   return { access: view, reads: memory.readsOn(view) };
 }
 
@@ -54,21 +55,96 @@ export async function mayOpenPage(access: Access, userId: number, page: PageGate
   return (await judgePage(access, userId, page, reads)) === 'open';
 }
 
+/** What stands in place of the text of an answer that is not given to its reader now, closed to them or not proven open. */
+export const CLOSED_ANSWER_LINE = 'Answer drawn from a group chat';
+
+/** What an answer or a confirmation card was drawn from: its row and its page hold the same, and all of them close with it. */
+export interface AnswerOrigins {
+  /** Set for the row of a chat summary, which goes by the scope of a summary: its asker may summarise a chat they do not read. */
+  kind?: 'summary';
+  /** The rank its reader must hold in the source chats; null, a row from before ranks, counts as `member`. */
+  rank: PageTier | null;
+  sourceChatIds?: readonly number[];
+  originChatId?: number;
+}
+
+/**
+ * The one rule of an answer drawn from other chats, for its rows and its page alike: it is given to its reader only while
+ * they are in the group it is bound to and may read every chat its files came from, on fresh lookups. An answer drawn from
+ * neither is open without a lookup. A lookup that failed is `unknown`, never `open` and never proof that it closed; one
+ * that throws is logged besides, once per decision.
+ */
+export async function judgeOrigins(access: Access, userId: number, { kind, rank, sourceChatIds = [], originChatId }: AnswerOrigins, reads?: PageReads, lookups?: DecisionLookups): Promise<PageVerdict> {
+  const log: LookupLog = { failed: false };
+  const readsSources = async (): Promise<boolean> => {
+    if (sourceChatIds.length === 0) return true;
+    if (reads === undefined) return false;
+    return kind === 'summary' ? reads.summarisesAll(userId, sourceChatIds, log) : reads.readsAll(userId, rank ?? 'member', sourceChatIds, log);
+  };
+  try {
+    if ((await inOriginGroup(access, userId, originChatId, { log, ...(lookups === undefined ? {} : { lookups }) })) && (await readsSources())) return 'open';
+    return log.failed ? 'unknown' : 'closed';
+  } catch (error) {
+    access.authorizeFailed(error, sourceChatIds.length);
+    return 'unknown';
+  }
+}
+
+/** Whether an answer was drawn from other chats at all: only then is it judged. */
+export const drawnFromChats = ({ sourceChatIds = [], originChatId }: Pick<AnswerOrigins, 'sourceChatIds' | 'originChatId'>): boolean => sourceChatIds.length > 0 || originChatId !== undefined;
+
+/** The chats and the group an answer is bound to, as its row and its page name them. */
+export type BoundTo = Pick<AnswerOrigins, 'sourceChatIds' | 'originChatId'>;
+
+/** What an answer drawn from all of these is bound to. A row and a page name one group: callers join no two different ones. */
+export function joinOrigins(...all: readonly (BoundTo | undefined)[]): BoundTo {
+  const sourceChatIds = [...new Set(all.flatMap((each) => each?.sourceChatIds ?? []))];
+  const originChatId = all.find((each) => each?.originChatId !== undefined)?.originChatId;
+  return { ...(sourceChatIds.length === 0 ? {} : { sourceChatIds }), ...(originChatId === undefined ? {} : { originChatId }) };
+}
+
+/** Whether what is drawn from both can be bound to both: a row and a page name one group. */
+export const oneGroup = (a: BoundTo | undefined, b: BoundTo | undefined): boolean =>
+  a?.originChatId === undefined || b?.originChatId === undefined || a.originChatId === b.originChatId;
+
+export type OriginsJudge = (origins: AnswerOrigins) => Promise<PageVerdict>;
+
+/**
+ * `judgeOrigins` for one reader over the answers of one read: each distinct set of chats is judged once, all on one
+ * decision, which is made only when an answer has something to judge.
+ */
+export function originsJudge(decide: () => Decision, userId: number): OriginsJudge {
+  let decision: Decision | undefined;
+  const judged = new Map<string, Promise<PageVerdict>>();
+  return (origins) => {
+    if (!drawnFromChats(origins)) return Promise.resolve('open');
+    const { kind, rank, sourceChatIds = [], originChatId } = origins;
+    const key = JSON.stringify([kind, rank ?? 'member', originChatId, [...new Set(sourceChatIds)].sort((a, b) => a - b)]);
+    decision ??= decide();
+    const verdict = judged.get(key) ?? judgeOrigins(decision.access, userId, origins, decision.reads);
+    judged.set(key, verdict);
+    return verdict;
+  };
+}
+
+/** What a page or an answer is to a reader: `unknown` when a lookup failed, so it may still be open to them. */
+export type PageVerdict = 'open' | 'closed' | 'unknown';
+
 /** The rule of `mayOpenPage`, a refusal told apart by whether every lookup behind it was answered (`closed`) or one failed (`unknown`). */
-async function judgePage(access: Access, userId: number, page: PageGate, reads?: PageReads): Promise<'open' | 'closed' | 'unknown'> {
+export async function judgePage(access: Access, userId: number, page: PageGate, reads?: PageReads): Promise<PageVerdict> {
+  // Reading the chats of a summary is not enough to open it: `opensSummary` asks for the scope of each instead.
+  const origins = await judgeOrigins(access, userId, { rank: page.requiredTier, originChatId: page.originChatId, sourceChatIds: page.kind === 'summary' ? [] : page.sourceChatIds }, reads);
+  if (origins !== 'open') return origins;
   const log: LookupLog = { failed: false };
   try {
-    if (!(await inOriginGroup(access, userId, page.originChatId, { log }))) return log.failed ? 'unknown' : 'closed';
-    if (await (page.kind === 'summary' ? opensSummary(access, userId, page, reads, log) : opens(access, userId, page, reads, log))) return 'open';
+    if (await (page.kind === 'summary' ? opensSummary(access, userId, page, reads, log) : opens(access, userId, page, log))) return 'open';
     return log.failed ? 'unknown' : 'closed';
   } catch {
     return 'unknown';
   }
 }
 
-async function opens(access: Access, userId: number, page: PageGate, reads: PageReads | undefined, log: LookupLog): Promise<boolean> {
-  const sources = page.sourceChatIds ?? [];
-  if (sources.length > 0 && !(reads !== undefined && (await reads.readsAll(userId, page.requiredTier, sources, log)))) return false;
+async function opens(access: Access, userId: number, page: PageGate, log: LookupLog): Promise<boolean> {
   if (page.chatId > 0) {
     if (userId !== page.askerId || page.chatId !== page.askerId) return false;
     return TIER_RANK[(await access.tier(userId, { fresh: true, log })).kind] >= TIER_RANK[page.requiredTier];

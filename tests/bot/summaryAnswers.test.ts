@@ -129,6 +129,19 @@ describe('a web question that follows a summary page', () => {
     await expectNoTrace(h);
   });
 
+  it('leads into no thread when its page cannot be stored, however long it is', async () => {
+    const { h, ask } = await world();
+    await shown(h);
+    vi.spyOn(h.app.answerDeps.store, 'createAnswerPage').mockRejectedValue(new Error('database down'));
+    const details = 'word '.repeat(300).trim();
+    h.model.script(text(`Bek does.\n---details---\n${details}`));
+
+    const sent = await ask({ text: 'Who paints?', pageId: SUMMARY_PAGE });
+
+    expect(sent.answer).toMatchObject({ markdown: `Bek does.\n\n${details}`, unsaved: true });
+    for (const field of ['thread', 'firstPart']) expect(sent.answer).not.toHaveProperty(field);
+  });
+
   it('keeps no row of the answer when its page cannot be stored', async () => {
     const { h, ask } = await world();
     await shown(h);
@@ -386,7 +399,7 @@ describe('a private Telegram reply to a summary', () => {
     const { h } = await world();
     h.model.script(text('Until ten.'));
 
-    await h.send(replying('Until when?', { text: 'The hall is free on Friday.' }));
+    await h.send(replying('Until when?', { text: 'The hall is free on Friday.', date: h.now.value.getTime() / 1000 }));
 
     expect(prompt(h, 0)).toContain('The hall is free on Friday.');
   });
@@ -609,6 +622,44 @@ describe('a summary asked in the private chat', () => {
     expect(sent.answer.pageId).toBeUndefined();
     expect(sent.answer.unsaved).toBe(true);
     expect(await h.rawStore.getChatMessage(AMINA, null, sent.answer.id)).toBeNull();
+  });
+
+  const unansweredOf = (sent: { body: string }) => (JSON.parse(sent.body) as { unanswered?: boolean }).unanswered;
+
+  it('says that the question is unanswered when the summary is denied', async () => {
+    const { h, ask, mayRead } = await world();
+    await mayRead(false);
+    h.model.script(tool('summarize_chat', { chat: 'DE InfoCom' }));
+
+    expect(unansweredOf(await ask({ text: 'what happened in DE InfoCom?' }))).toBe(true);
+  });
+
+  it('says that the question is unanswered when the model could not write the summary', async () => {
+    const { h, ask } = await world();
+    h.model.script(tool('summarize_chat', { chat: 'DE InfoCom' }), text(''));
+
+    const sent = await ask({ text: 'what happened in DE InfoCom?' });
+
+    expect([sent.answer.markdown, unansweredOf(sent)]).toEqual(['⚠️ That did not work, and it is my fault. Try again in a bit.', true]);
+  });
+
+  it('says that the question is unanswered when the chat cannot be reached', async () => {
+    const { h, ask } = await world();
+    h.tg.failNext('getChat', 400, 'Bad Request: chat not found', DE_INFOCOM);
+    h.model.script(tool('summarize_chat', { chat: 'DE InfoCom' }));
+
+    const sent = await ask({ text: 'what happened in DE InfoCom?' });
+
+    expect([sent.answer.markdown, unansweredOf(sent)]).toEqual(['I cannot reach that chat right now, so I cannot summarise it.', true]);
+  });
+
+  it('counts the line that there were no messages in the days asked for as an answer', async () => {
+    const { h, ask } = await world();
+    h.model.script(tool('summarize_chat', { chat: 'DE InfoCom', from: '2026-11-05', to: '2026-11-06' }));
+
+    const sent = await ask({ text: 'what happened in DE InfoCom?' });
+
+    expect([sent.answer.markdown, unansweredOf(sent)]).toEqual(['No messages in DE InfoCom on these days: 5 to 6 Nov. The newest is from 8 Nov.', undefined]);
   });
 
   it('answers a denial in Telegram with its fixed line, with no page and no button', async () => {

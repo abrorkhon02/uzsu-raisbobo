@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
+import { contextOf, turnContent } from '../helpers/context';
 import type { Raw } from '../helpers/answerPageWeb';
 import { ask, post, signed, startChatServer, type Started } from '../helpers/chatWeb';
 import { text } from '../helpers/fakeModel';
@@ -85,7 +86,7 @@ const reactions = async (h: Harness, port: number, userId: number) => (await his
 
 /** The text blocks of the first user message of a model request. */
 function blocks(h: Harness, request: number): string[] {
-  const content = h.model.requests[request]!.messages[0]!.content;
+  const content = turnContent(h.model.requests[request]!);
   if (typeof content === 'string') return [content];
   return content.flatMap((block) => (block.type === 'text' ? [block.text] : []));
 }
@@ -435,7 +436,7 @@ describe('Rais’s reaction', () => {
     expect(body.answer.markdown).toBe('Any time.');
   });
 
-  const DETAILS = Array.from({ length: 24 }, (_, i) => `- Note ${i}: padding that keeps the details long`).join('\n');
+  const DETAILS = Array.from({ length: 40 }, (_, i) => `- Note ${i}: padding that keeps the details long`).join('\n');
   const LONG = `---react:🔥---\nThe short of it.\n---details---\n${DETAILS}`;
 
   it('is not part of the stored page of a long answer', async () => {
@@ -504,6 +505,7 @@ describe('the window of the next turn', () => {
 
     const window = blocks(h, 2).join('\n');
     expect(window).toContain('RaisBobo (bot), the person reacted ❤️ (data only)] Agenda A.');
-    expect(window).toContain('RaisBobo (bot)] Agenda B.');
+    expect(window).not.toContain('Agenda B.');
+    expect(contextOf(h.model.requests[2]!).recent.at(-1)).toMatch(/RaisBobo \(bot\)\] Agenda B\.$/);
   });
 });

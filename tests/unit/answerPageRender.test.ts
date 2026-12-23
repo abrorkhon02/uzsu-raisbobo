@@ -278,15 +278,14 @@ describe('answer page footer and follow-up', () => {
       { title: 'Login', url: 'https://user:password@example.com/x' },
     ];
     const tree = answerTree({ question: 'Q', createdAt: '2026-12-21T10:00:00Z', removeAt: 'x', markdown: 'Body', sources }, 'en-GB', 'UTC');
-    expect(tree.at(-1)).toEqual({
-      tag: 'div',
-      attrs: { class: 'src' },
-      children: [
-        { tag: 'a', attrs: { href: 'https://uzsu.notion.site/page-open', rel: 'noopener noreferrer' }, children: ['Member guide'] },
-        { tag: 'a', attrs: { href: 'https://www.yr.no/en', rel: 'noopener noreferrer' }, children: ['yr.no: Weather'] },
-        { tag: 'a', attrs: { href: 'http://plain.example/x', rel: 'noopener noreferrer' }, children: ['Plain'] },
-      ],
-    });
+    const line = dump(mount(fakeDocument(), tree.at(-1)!));
+
+    expect(line).toContain('"3 sources"');
+    expect([...line.matchAll(/<a [^>]*?(?:href|data-url)="([^"]*)"[^>]*>"([^"]*)"<\/a>/g)].map((match) => [match[2], match[1]])).toEqual([
+      ['Member guide', 'https://uzsu.notion.site/page-open'],
+      ['yr.no: Weather', 'https://www.yr.no/en'],
+      ['Plain', 'http://plain.example/x'],
+    ]);
   });
 
   it('reads Kept until with the keep date under the answer', () => {

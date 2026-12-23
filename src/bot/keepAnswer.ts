@@ -1,10 +1,11 @@
-import { parseAnswer, type AnswerSource, type AnswerTier } from '../format/answer';
+import { parseAnswer, wholeText, type AnswerParts, type AnswerSource, type AnswerTier } from '../format/answer';
 import { filterMarkdownLinks, type LinkPolicy } from '../format/links';
 import { storedSources } from '../format/sources';
 import { errorSummary, type Logger } from '../logger';
 import type { AnswerRow, ChatMemory } from '../memory/chatMemory';
 import type { PageButton } from '../format/deliver';
-import { needsPage, newPageId } from '../pages/answerPages';
+import { needsPage, newPageId, pastPageLength } from '../pages/answerPages';
+import { isLong } from '../pages/wholeAnswers';
 import type { AnswerRank, PageOrigin, Store, StoredSource } from '../store/types';
 import { firstPart } from '../summaries/summaryPage';
 import { truncate } from '../text';
@@ -36,11 +37,18 @@ export interface KeepPage {
   threadId: number | null;
   /** The conversation the answer is given in; absent for the main chat and groups. */
   conversationId?: string;
+  /**
+   * Set for an answer given in the Mini App outside a thread. A row there holds what its reader sees, so that Rais
+   * remembers it: a separate chat shows every answer whole and stores no page, the main chat stores one only for an
+   * answer it shows in part. An answer drawn from other chats or from the page of a group is the exception in both: what
+   * is long of it stands on a page, which closes with them, and never in the row.
+   */
+  app?: 'main' | 'chat';
+  /** Set when `markdown` is the text of a row that holds an answer whole: `firstPart` stands for it, as in the Mini App. */
+  unsplit?: true;
   /** True only for the page Post to chat makes: it opens for the target group, not only its asker. */
   posted: boolean;
   question: string;
-  /** The chats whose files the answer was drawn from: the page opens only while its reader may read them all. */
-  sourceChatIds?: readonly number[];
   /** The sources of a posted page, which has no row of its own to hold them; judged at every read. */
   sources?: readonly StoredSource[];
   /** The button for a page id, or null when none can be made, which stores no page. Absent: the page needs no button (the web chat). */
@@ -64,12 +72,16 @@ export interface KeepInput {
   rank: AnswerRank;
   /** The group whose page the answer was drawn from: its page and its rows are bound to it. */
   originChatId?: number;
+  /** The chats whose files the answer was drawn from: its page and every row of it open only while their reader may read them all. A summary names its own. */
+  sourceChatIds?: readonly number[];
   /** Null stores no page: a fixed line, a code answer, or pages turned off. */
   page: KeepPage | null;
   /** Always a page of its own, however short, and never a row with its text: without a page there is no row. */
   summary?: KeepSummary;
-  /** The sources the answer may list (`chosenSources`), web results too when the sent text links them; kept with its last row, never with a summary's. */
+  /** The sources the answer may list (`chosenSources`), web results too when the sent text links them; kept with its last row, never with a summary's. Their marks are placed in the Markdown the answer is shown as (`placedMarks`). */
   sources?: readonly AnswerSource[];
+  /** The rows hold that Markdown, so their text has marks too; a Telegram row holds plain text and has none. */
+  markdownRows?: true;
   /** Null records no rows. */
   row: KeepRow | null;
 }
@@ -113,6 +125,7 @@ export interface KeptAnswer {
 export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<KeptAnswer> {
   const page = input.page === null ? null : await storePage(deps, input.page, input);
   const { row, summary, originChatId } = input;
+  const sourceChatIds = summary?.sourceChatIds ?? input.sourceChatIds ?? [];
   return {
     page,
     rowKept: row !== null && deps.memory !== undefined && (summary === undefined || page !== null),
@@ -127,20 +140,28 @@ export async function keepAnswer(deps: KeepDeps, input: KeepInput): Promise<Kept
         rank: input.rank,
         ...(carries.page && page !== null ? { pageId: page.id } : {}),
         ...(originChatId === undefined ? {} : { originChatId }),
-        ...(carries.sources && summary === undefined && input.sources !== undefined && input.sources.length > 0 ? { sources: storedSources(input.sources) } : {}),
+        ...(sourceChatIds.length === 0 ? {} : { sourceChatIds }),
+        ...(carries.sources && summary === undefined && input.sources !== undefined && input.sources.length > 0 ? { sources: storedSources(input.sources, { row: input.markdownRows === true ? text : undefined, page: carries.page && page !== null }) } : {}),
       });
     },
   };
 }
 
-const whole = ({ summary, details }: { summary: string; details: string | null }): string => (details === null ? summary : `${summary}\n\n${details}`);
+/** Whether an answer that is no summary is stored as a page; `closes` when what it was drawn from can close to its reader. */
+function getsPage(app: KeepPage['app'], closes: boolean, { summary, details }: AnswerParts, markdown: string): boolean {
+  if (app === undefined) return needsPage(summary, details);
+  if (closes) return needsPage(summary, details) || (details !== null && isLong(markdown));
+  return app === 'main' && pastPageLength(summary, details) && isLong(markdown);
+}
 
-async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, originChatId }: KeepInput): Promise<KeptPage | null> {
-  const full = parseAnswer(filterMarkdownLinks(page.markdown, page.links), tier, Infinity);
-  if (summary === undefined ? !needsPage(full.summary, full.details) : summary.sourceChatIds.length === 0) return null;
-  const markdown = whole(full);
+async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, originChatId, sourceChatIds = [] }: KeepInput): Promise<KeptPage | null> {
+  const filtered = filterMarkdownLinks(page.markdown, page.links);
+  const full = parseAnswer(filtered, tier, Infinity);
+  const markdown = wholeText(full);
+  const closes = originChatId !== undefined || sourceChatIds.length > 0;
+  if (summary === undefined ? !getsPage(page.app, closes, full, markdown) : summary.sourceChatIds.length === 0) return null;
   const origin: PageOrigin =
-    summary !== undefined ? { kind: 'summary', sourceChatIds: summary.sourceChatIds } : page.sourceChatIds === undefined || page.sourceChatIds.length === 0 ? {} : { sourceChatIds: page.sourceChatIds };
+    summary !== undefined ? { kind: 'summary', sourceChatIds: summary.sourceChatIds } : sourceChatIds.length === 0 ? {} : { sourceChatIds };
   const id = newPageId();
   const button = page.link?.(id);
   if (button === null) {
@@ -168,7 +189,7 @@ async function storePage(deps: KeepDeps, page: KeepPage, { tier, rank, summary, 
     return null;
   }
   deps.logger.info({ event: 'answer_page_created', pageId: id }, 'answer page created');
-  // A summary is shown by the first part of its whole text; Telegram gets its links by its own rule when it is sent.
-  const shown = (answer: { summary: string; details: string | null }): string => (summary === undefined ? answer.summary : firstPart(whole(answer)));
-  return { id, summary: shown(full), telegramSummary: shown(parseAnswer(page.markdown, tier, Infinity)), ...(button === undefined ? {} : { button }) };
+  // A chat summary and an unsplit answer are shown by the first part of the whole text; Telegram gets its links by its own rule when it is sent.
+  const shown = (answer: AnswerParts, text: string): string => (summary !== undefined ? firstPart(wholeText(answer)) : page.unsplit === true ? firstPart(text) : answer.summary);
+  return { id, summary: shown(full, filtered), telegramSummary: shown(parseAnswer(page.markdown, tier, Infinity), page.markdown), ...(button === undefined ? {} : { button }) };
 }

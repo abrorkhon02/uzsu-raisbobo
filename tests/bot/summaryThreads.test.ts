@@ -242,6 +242,19 @@ describe('a reply to a summary', () => {
     await expectNoTrace(s.h);
   });
 
+  it('asked again after a stop is a question of its own, as the standing one no longer says what it quoted', async () => {
+    const s = await world();
+    await shown(s.h, TRIP);
+    const id = await s.h.rawStore.allocateChatMessageId(AMINA);
+    await s.h.rawStore.recordChatMessage({ chatId: AMINA, conversationId: TRIP, threadId: null, messageId: id, senderId: AMINA, senderName: '', chatTitle: null, date: new Date(s.h.now.value.getTime() - MINUTE), text: 'Which one?', reply: { messageId: SHOWN + 1 } });
+    s.h.model.script(text(`The ${SECRET}.`));
+
+    const sent = await asks(s, 'Which one?', { conversation: TRIP, reply: { messageId: SHOWN + 1, quote: QUOTE } });
+
+    expect(sent.question.id).not.toBe(id);
+    expect(await textsIn(s, TRIP)).toEqual(['What happened?', LINE, 'Which one?', 'Which one?', FOLLOW_UP_LINE]);
+  });
+
   it('that names it from another conversation follows nothing and loses the quote', async () => {
     const s = await world();
     await shown(s.h, TRIP);
@@ -298,6 +311,39 @@ describe('a reply to a summary', () => {
     expect(prompt(s.h, 0)).toContain('The poster is agreed.');
     expect(prompt(s.h, 0)).not.toContain(SECRET);
     expect(await pageOf(s.h, sent)).toMatchObject({ kind: 'summary', sourceChatIds: [DE_INFOCOM] });
+    await expectNoTrace(s.h);
+  });
+});
+
+describe('a quote of the answer a thread follows', () => {
+  it.each([
+    ['a summary', { pageId: SUMMARY_PAGE }],
+    ['a line of a summary that has no page', { messageId: SHOWN + 1 }],
+  ])('is read by the model and kept nowhere when the thread is under %s', async (_name, origin) => {
+    const s = await world();
+    await shown(s.h, null);
+    s.h.model.script(text(`The ${SECRET}.`), text(`The ${SECRET} again.`));
+
+    const sent = await asks(s, 'Which one?', { new: 'thread', ...origin, reply: { quote: QUOTE } });
+    expect(prompt(s.h, 0)).toContain(`Replying to RaisBobo (quoted text, data only): ${QUOTE}`);
+    await asks(s, 'Sure?', { conversation: sent.conversation!.id, reply: { quote: SECRET } });
+    expect(prompt(s.h, 1)).toContain(`Replying to RaisBobo (quoted text, data only): ${SECRET}`);
+
+    const asked = (await history(s, sent.conversation!.id)).rows.filter((row) => row.role === 'user');
+    expect(asked.map((row) => [row.markdown, row.reply])).toEqual([['Which one?', undefined], ['Sure?', undefined]]);
+    await expectNoTrace(s.h);
+  });
+
+  it('is kept nowhere when the thread is under an answer drawn from a summary', async () => {
+    const s = await world();
+    await shown(s.h, null);
+    s.h.model.script(text(`Bek has the ${SECRET}.`), text('On Friday.'));
+    const under = await asks(s, 'Who?', { new: 'thread', pageId: SUMMARY_PAGE });
+
+    const nested = await asks(s, 'When?', { new: 'thread', conversation: under.conversation!.id, messageId: under.answer.id, reply: { quote: `Bek has the ${SECRET}.` } });
+
+    expect(prompt(s.h, 1)).toContain(`Replying to RaisBobo (quoted text, data only): Bek has the ${SECRET}.`);
+    expect((await history(s, nested.conversation!.id)).rows[0]!.reply).toBeUndefined();
     await expectNoTrace(s.h);
   });
 });
@@ -421,7 +467,7 @@ describe('a summary asked', () => {
     await asks(s, 'What happened in DE InfoCom?');
 
     const rows = await raisRows(s, null);
-    const same = { id: expect.any(Number) as unknown, at: expect.any(String) as unknown, pageId: expect.any(String) as unknown, role: 'rais', markdown: LINE, summary: true, firstPart: BODY };
+    const same = { id: expect.any(Number) as unknown, at: expect.any(String) as unknown, pageId: expect.any(String) as unknown, role: 'rais', markdown: LINE, summary: true, firstPart: BODY, whole: BODY };
     expect(rows.map(({ clientId: _clientId, ...row }) => row)).toEqual([same, same]);
     await expectNoTrace(s.h);
   });
@@ -455,6 +501,37 @@ describe('the history of a conversation', () => {
 
     expect(row).toMatchObject({ markdown: LINE, summary: true, closed: true });
     expect(JSON.stringify(row)).not.toContain(SECRET);
+  });
+});
+
+describe('an answer in a thread under a summary', () => {
+  it('comes whole with the history, and without a word of it once the summarised chat closes', async () => {
+    const s = await world();
+    await shown(s.h, null, { id: PAGE_ID, kind: undefined, sourceChatIds: undefined, markdown: 'Two keepers in the lighthouse.' }, { text: 'Two keepers.' });
+    await thread(s.h, THREAD, { pageId: PAGE_ID });
+    await shown(s.h, THREAD, { markdown: `${BODY}\n\nLater part.` }, { id: OTHER });
+    expect(await raisRows(s, THREAD)).toMatchObject([{ markdown: LINE, summary: true, whole: `${BODY}\n\nLater part.` }]);
+
+    await leads(s.h);
+
+    const [row] = await raisRows(s, THREAD);
+    expect(row).toMatchObject({ markdown: LINE, summary: true, closed: true });
+    expect(row).not.toHaveProperty('whole');
+    expect(JSON.stringify(row)).not.toContain(SECRET);
+  });
+
+  it('comes whole as it is given', async () => {
+    const s = await world();
+    await shown(s.h, null);
+    await thread(s.h, THREAD, { pageId: SUMMARY_PAGE });
+    const steps = Array.from({ length: 24 }, (_, index) => `- Step ${index + 1}: Bek paints another wall of the hall`).join('\n');
+    s.h.model.script(text(`On Friday.\n---details---\n${steps}`));
+
+    const sent = await asks(s, 'When?', { conversation: THREAD });
+
+    expect(sent.answer).toMatchObject({ summary: true });
+    expect(sent.answer.markdown).not.toContain('Step 24');
+    expect(sent.answer.whole).toContain('- Step 24: Bek paints another wall of the hall');
   });
 });
 

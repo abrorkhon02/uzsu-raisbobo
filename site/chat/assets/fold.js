@@ -1,13 +1,14 @@
 // A person's own long message is shortened to its first lines, with a button that opens it in place.
 
+import { appear, CURVE } from './motion.js?v=ac9ad2234f83';
 import { el } from './common.js?v=4c3843422647';
 
 /** A text of more lines than this is shortened to the nine lines of `.cut`, so shortening always saves at least four. */
 const LINES = 12;
 const MORE = 'Show more';
 const LESS = 'Show less';
-/** The page's own curve, for the height of a message that opens or closes. */
-const MOTION = { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' };
+/** The height of a message that opens or closes. */
+const MOTION = { duration: 220, easing: CURVE };
 
 /** A CSS length in pixels, 0 for anything else. */
 const px = (value) => Number.parseFloat(value) || 0;
@@ -32,6 +33,8 @@ export function longTexts({ msgs, build, rows, reduced, clear, resized, settled 
   let frame = 0;
   /** The first child whose margin an opening froze. */
   let pinned = null;
+  /** The texts whose size is followed. */
+  const watched = new WeakSet();
 
   const texts = () => [
     ...[...msgs.querySelectorAll('.me[data-id]')].flatMap((message) => [...message.children].filter((node) => node.tagName === 'P').map((text) => ({ text, action: 'fold', id: message.dataset.id }))),
@@ -77,6 +80,7 @@ export function longTexts({ msgs, build, rows, reduced, clear, resized, settled 
     if (!opening && was < clear) {
       msgs.scrollTop += above() - clear;
       done();
+      appear([text], reduced() ? undefined : 150);
       return;
     }
     const to = text.offsetHeight;
@@ -118,6 +122,8 @@ export function longTexts({ msgs, build, rows, reduced, clear, resized, settled 
         changed = true;
         return;
       }
+      // A question sent here has a new id once it is stored.
+      button?.setAttribute('data-id', id);
       if (button === null) {
         [button] = build([el('button', { class: 'fold', type: 'button', 'data-action': action, 'data-id': id }, MORE)]);
         const siblings = [...text.parentElement.children];
@@ -156,12 +162,18 @@ export function longTexts({ msgs, build, rows, reduced, clear, resized, settled 
       const first = msgs.firstElementChild;
       if (pinned !== null && first !== null && first !== pinned && pinned.style.marginTop) {
         first.style.marginTop = pinned.style.marginTop;
+        pinned.style.marginTop = '';
         pinned = first;
       }
       apply();
-      observer?.disconnect();
-      for (const { text } of texts()) observer?.observe(text);
+      for (const { text } of texts()) {
+        if (watched.has(text)) continue;
+        watched.add(text);
+        observer?.observe(text);
+      }
     },
+    /** Whether an open text keeps the margin of `node`. */
+    holds: (node) => node === pinned,
     toggle,
   };
 }

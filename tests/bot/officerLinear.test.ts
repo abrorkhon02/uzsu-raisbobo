@@ -4,9 +4,9 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { linearStatus } from '../../src/copy';
 import type { LinearUser } from '../../src/linear/types';
-import { OFFICER_DAILY_LIMIT, OFFICER_UNLINKED } from '../../src/tools/runner';
+import { OFFICER_DAILY_LIMIT } from '../../src/tools/runner';
 import { FakeLinear, STATES, TEAMS, USERS } from '../helpers/fakeLinear';
-import { text, tool } from '../helpers/fakeModel';
+import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, groupChat, groupText, topicText } from '../helpers/telegram';
 
@@ -16,7 +16,7 @@ afterAll(async () => {
 
 const OFFICER = TG.member;
 const OFFICER_USER: LinearUser = { id: 'lu-olim', name: 'Olim Linear', email: 'olim@uzsu.example' };
-const CARD = 'Move due date to 30 Nov\n\nBook the hall for the winter meetup OPS-12\nAssigned to Amina';
+const CARD = 'Move due date to 30 Nov (was 20 Nov)\n\nBook the hall for the winter meetup OPS-12\nAssigned to Amina';
 
 function register(): AccessRegister {
   return {
@@ -142,9 +142,9 @@ describe('an officer without a Linear link', () => {
     const { h, linear } = await officerHarness({ linked: false });
     await ask(h, { name: 'list_issues', input: {} });
 
-    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'propose_idea', 'whats_new', 'read_google_file']);
+    expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'propose_idea', 'load_tools', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new', 'read_google_file']);
     expect(JSON.stringify(h.model.requests[0]!.system)).toContain('ask leadership to link their Linear account');
-    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_UNLINKED }) });
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: '{"error":"This person is not linked to a Linear account in the register, so Linear is not available to them. Tell them to ask leadership to link their Linear account. Nothing was read or changed."}' });
     expect(linear.reads).toEqual([]);
   });
 });
@@ -171,6 +171,34 @@ describe('officer Linear changes', () => {
     expect(h.tg.message(GROUP_ID, card.messageId).text).toBe('Due date of OPS-12 moved to 30 Nov.');
     expect(h.tg.message(GROUP_ID, card.messageId).buttons).toEqual([{ text: 'Open OPS-12', url: 'https://linear.app/example/issue/OPS-12' }]);
     expect(await h.actionLog()).toEqual([{ telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'done' }]);
+  });
+
+  const LOOKUPS = [{ name: 'list_teams', input: {} }, { name: 'list_issues', input: {} }];
+  const TASK = { name: 'create_issue', input: { team: 'OPS', title: 'Print the volunteer list' } };
+
+  it('posts the card of a change asked for after both lookup rounds', async () => {
+    const { h } = await officerHarness();
+    await ask(h, ...LOOKUPS, TASK);
+    expect(h.model.toolResults(3)[0]!.is_error).toBeUndefined();
+    expect(h.tg.cardsIn(GROUP_ID)).toHaveLength(1);
+  });
+
+  it('runs no other lookup after both rounds, and no second change after the late one', async () => {
+    const { h } = await officerHarness();
+    await ask(h, ...LOOKUPS, { name: 'list_people', input: {} });
+    expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true });
+
+    const second = await officerHarness();
+    await ask(second.h, ...LOOKUPS, { name: 'create_issue', input: { team: 'IT', title: 'Print the volunteer list' } }, TASK);
+    expect(second.h.model.toolResults(4)[0]).toMatchObject({ is_error: true });
+    expect(second.h.tg.cardsIn(GROUP_ID)).toEqual([]);
+  });
+
+  it('gives nobody without Linear a third round for a change they are not offered', async () => {
+    const { h } = await officerHarness({ linked: false });
+    h.model.script(tool('search_knowledge', { query: 'hall' }), tool('search_knowledge', { query: 'chairs' }), tools(TASK, { name: 'search_knowledge', input: { query: 'tables' } }), text('Done.'));
+    await h.send(groupText(OFFICER, GROUP_ID, `${BOT_MENTION} please`));
+    expect(h.model.toolResults(3).map((entry) => entry.is_error)).toEqual([true, true]);
   });
 
   it('refuses a change of another team issue at proposal, with no card', async () => {
@@ -284,7 +312,7 @@ describe('officer Linear changes', () => {
     await h.press(OFFICER, card, '✅ Do it');
 
     expect(linear.mutations).toEqual([]);
-    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe('Move due date to 30 Nov\n\nBook the hall for the winter meetup OPS-12');
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toBe('Move due date to 30 Nov (was 20 Nov)\n\nBook the hall for the winter meetup OPS-12');
   });
 });
 

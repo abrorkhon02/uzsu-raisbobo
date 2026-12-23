@@ -661,7 +661,7 @@ describe('a thread from a full answer', () => {
     const { id } = await thread(s);
     answered(await ask(s, 'remind me', { conversation: id, clientId: 'client-0002' }));
     expect(s.h.model.requests).toHaveLength(3);
-    for (const request of s.h.model.requests) for (const offered of request.tools ?? []) expect([...FOLLOW_UP_TOOLS]).toContain('name' in offered ? offered.name : '');
+    for (const request of s.h.model.requests) for (const offered of request.tools ?? []) expect([...FOLLOW_UP_TOOLS, 'load_tools']).toContain('name' in offered ? offered.name : '');
     expect(s.h.model.toolResults(2)[0]!.is_error).toBe(true);
     expect(s.h.tg.cardsIn(AMINA)).toEqual([]);
   });
@@ -971,8 +971,8 @@ describe('what one call asks Telegram', () => {
       counts.push(asked().filter((who) => who === `members ${AMINA}`).length);
       await s.close();
     }
-    // Once for the call, once as the turn begins and once before the answer is stored.
-    expect(counts).toEqual([3, 3]);
+    // Once for the call, once as the turn begins, once for the thread's earlier answers the model reads, and once before the answer is stored.
+    expect(counts).toEqual([4, 4]);
   });
 });
 
@@ -1075,7 +1075,7 @@ describe('a thread from a short answer', () => {
     const { id } = await started(s, 'which ferry question did we settle?', { new: 'thread', messageId: TRIP_ROW + 1, conversation: TRIP });
     answered(await ask(s, 'and which ferry goes back?', { conversation: id, clientId: 'client-0002' }));
     expect(s.h.model.requests.map(given)).toEqual([['ferry trip answer'], ['ferry trip answer']]);
-    for (const offered of s.h.model.requests[1]!.tools ?? []) expect([...FOLLOW_UP_TOOLS]).toContain('name' in offered ? offered.name : '');
+    for (const offered of s.h.model.requests[1]!.tools ?? []) expect([...FOLLOW_UP_TOOLS, 'load_tools']).toContain('name' in offered ? offered.name : '');
   });
 
   it.each([

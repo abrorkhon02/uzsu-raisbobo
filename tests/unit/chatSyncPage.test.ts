@@ -591,6 +591,40 @@ describe('an open chat: the reader’s own send', () => {
     expect(page.byId('msgs').querySelectorAll('[data-action="retry"]')).toHaveLength(0);
   });
 
+  it('keeps a failed question below the one before it, and below its answer, once that one is found', async () => {
+    const server = chatServer(START());
+    const page = await open(server);
+    await sendText(page, 'First');
+    await sendText(page, 'Second');
+    const { clientId: first } = page.requests.find((request) => request.path === '/api/chat/send')!.body as { clientId: string };
+
+    server.rows.push(q(3, 'First', { clientId: first }), a(4, 'Answer to the first', { clientId: first }));
+    await pass(4000);
+
+    expect(messages(page).slice(2)).toEqual(['First', 'Answer to the first', 'Second']);
+    expect(page.byId('msgs').querySelectorAll('[data-action="retry"]')).toHaveLength(1);
+  });
+
+  it('keeps two failed questions in their order when the server stored the first one after the second', async () => {
+    const server = chatServer(START());
+    const page = await open(server);
+    const stores = (id: number, words: string) => () => {
+      const { clientId } = page.requests.filter((request) => request.path === '/api/chat/send').at(-1)!.body as { clientId: string };
+      server.rows.push(q(id, words, { clientId }));
+      return { status: 500, body: null };
+    };
+    await sendText(page, 'First');
+    server.send = stores(3, 'Second');
+    await sendText(page, 'Second');
+    server.send = stores(4, 'First');
+    await page.click(page.byId('msgs').querySelector('[data-action="retry"]')!);
+
+    await pass(4000);
+
+    expect(messages(page).slice(2)).toEqual(['First', 'Second']);
+    expect(page.byId('msgs').querySelectorAll('[data-action="retry"]')).toHaveLength(2);
+  });
+
   it('keeps a failed question with its retry when the same words were asked and answered elsewhere', async () => {
     const server = chatServer(START());
     const page = await open(server);
@@ -636,11 +670,11 @@ describe('an open chat: the reader’s own send', () => {
     const chat = createChat({ api, newId: () => 'voice-send-01', now: () => new Date(), urls });
     await chat.load();
     await chat.sendVoice({ blob: new Blob(['spoken']), type: 'audio/webm', seconds: 2, bars: [1, 2] });
-    expect(chat.state.failed?.clientId).toBe('voice-send-01');
+    expect(chat.state.failed[0]?.clientId).toBe('voice-send-01');
 
     await chat.sync();
 
-    expect(chat.state.failed).toBeNull();
+    expect(chat.state.failed).toEqual([]);
     expect(chat.state.rows.slice(2).map((row) => [row.id, row.markdown, row.voice?.url])).toEqual([
       [3, 'When is it?', 'blob:recording'],
       [4, 'On Friday.', undefined],

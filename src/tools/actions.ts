@@ -1,11 +1,12 @@
 import { z } from 'zod';
-import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
+import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
 import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { cardDateTime } from '../clock';
 import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
+import { redactEmails } from '../notion/write';
 import { safeUrl } from '../reminders/html';
 import { htmlToPlain } from '../format/html';
 import { escapeHtml, singleLine, textBlock } from '../text';
@@ -19,9 +20,12 @@ import {
   batchResultText,
   commentFoundLine,
   issueFoundLine,
+  stepSentence,
+  stepUrl,
   type IssueChangeFields,
 } from '../services/updateIssues';
 import type { BatchPage } from '../services/batchPages';
+import type { CardEnd, CardResult } from '../services/cardEnd';
 
 // A pending action holds the validated input of a write tool together with
 // the Linear ids it resolved to. The card text is built here from that
@@ -50,6 +54,10 @@ function pairedLabels(ids: readonly string[] | undefined, names: readonly string
 
 /** Each change of an issue update is present only when asked for; null clears a due date or the assignee. */
 const issueChangeFields = {
+  /** What the issue had when the card was proposed; absent when it had none, and on a card stored before old values were kept. */
+  stateNameBefore: z.string().optional(),
+  dueDateBefore: z.string().optional(),
+  assigneeNameBefore: z.string().optional(),
   /** The new title; `title` of the reference stays the current one. */
   newTitle: z.string().min(1).max(MAX_TITLE_CHARS).optional(),
   /** The label ids to add and to remove, and their names as the card shows them; the rest of the issue's labels stay as they are. */
@@ -136,14 +144,15 @@ const batchStepSchema = z.discriminatedUnion('action', [
 ]);
 
 export const payloadSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('set_due_date'), askerName: z.string(), ...issueRef, dueDate: z.string().nullable() }),
-  z.object({ kind: z.literal('set_state'), askerName: z.string(), ...issueRef, stateId: z.string().min(1), stateName: z.string() }),
+  z.object({ kind: z.literal('set_due_date'), askerName: z.string(), ...issueRef, dueDate: z.string().nullable(), dueDateBefore: z.string().optional() }),
+  z.object({ kind: z.literal('set_state'), askerName: z.string(), ...issueRef, stateId: z.string().min(1), stateName: z.string(), stateNameBefore: z.string().optional() }),
   z.object({
     kind: z.literal('assign'),
     askerName: z.string(),
     ...issueRef,
     assigneeId: z.string().nullable(),
     assigneeName: z.string().nullable(),
+    assigneeNameBefore: z.string().optional(),
   }),
   z
     .object({
@@ -157,6 +166,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     kind: z.literal('linear_batch'),
     askerName: z.string(),
     steps: z.array(batchStepSchema).min(1).max(MAX_BATCH_CARD_STEPS),
+    /** The step numbers, counted from 1, the asker left out at the press; stored in the write of the claim, absent on a card that waits. */
+    leftOut: z.array(z.number().int().min(1).max(MAX_BATCH_CARD_STEPS)).optional(),
   }),
   z.object({ kind: z.literal('add_comment'), askerName: z.string(), ...issueRef, body: z.string().min(1), writeId }),
   z.object({ kind: z.literal('create_issue'), askerName: z.string(), ...createIssueFields }).superRefine(checkLabels),
@@ -383,10 +394,28 @@ export function stepPayload(askerName: string, step: BatchStep): Extract<ActionP
   }
 }
 
+/** Whether the asker left out the step at this index (counted from 0) at the press. */
+export function isLeftOut(payload: BatchPayload, index: number): boolean {
+  return payload.leftOut?.includes(index + 1) === true;
+}
+
+/** The steps of a linear_batch card the press runs: all but those the asker left out. */
+export function stepsToRun(payload: BatchPayload): BatchStep[] {
+  return payload.steps.filter((_, index) => !isLeftOut(payload, index));
+}
+
+/** Whether these step numbers, counted from 1, name steps of this card, each once. */
+export function namesSteps(payload: ActionPayload, numbers: readonly number[]): boolean {
+  return payload.kind === 'linear_batch' && new Set(numbers).size === numbers.length && numbers.every((step) => Number.isInteger(step) && step >= 1 && step <= payload.steps.length);
+}
+
 /** What happened to one step of a linear_batch card when the press ran it. */
 export interface IssuesItemResult {
-  /** `unknown`: the change was sent and Linear's answer was lost, so it may have landed; it is never sent again. */
-  state: 'done' | 'failed' | 'unknown' | 'not_run';
+  /**
+   * `unknown`: the change was sent and Linear's answer was lost, so it may have landed; it is never sent again.
+   * `not_run`: the run stopped before it. `left_out`: the asker chose at the press not to run it.
+   */
+  state: 'done' | 'failed' | 'unknown' | 'not_run' | 'left_out';
   /** Why an officer's step was refused at the press, when it was. */
   note?: LinearNote;
   /** The step repeated an earlier request, and its issue or comment was found in Linear instead of made again. */
@@ -552,25 +581,37 @@ function priorityRow(before: number | undefined, after: number): string {
 
 const labelWord = (names: readonly string[]): string => (names.length === 1 ? 'label' : 'labels');
 
+/** The old value of a change, after the new one; nothing when none is known. */
+const was = (before: string | undefined): string => (before === undefined ? '' : ` (was ${before})`);
+
+const stateChange = ({ stateName = '', stateNameBefore }: IssueChangeFields): string => `Move to ${shown(stateName)}${was(stateNameBefore && shown(stateNameBefore))}`;
+
+const dueChange = ({ dueDate = null, dueDateBefore }: IssueChangeFields, today: string | undefined): string =>
+  `${dueDate === null ? 'Remove due date' : `Move due date to ${dayLabel(dueDate, today)}`}${was(dueDateBefore && dayLabel(dueDateBefore, today))}`;
+
+const assigneeChange = ({ assigneeName, assigneeNameBefore }: IssueChangeFields): string =>
+  `${assigneeName == null ? 'Remove assignee' : `Assign to ${shown(assigneeName)}`}${was(assigneeNameBefore && shown(assigneeNameBefore))}`;
+
 /** The change rows of one issue update, in the order the card shows them. */
 function updateChangeLines(change: IssueChangeFields, today?: string): string[] {
   const lines: string[] = [];
   if (change.newTitle !== undefined) lines.push(`Rename to ${shown(change.newTitle, MAX_TITLE_CHARS)}`);
   if (change.addedLabelNames && change.addedLabelNames.length > 0) lines.push(`Add ${labelWord(change.addedLabelNames)} ${change.addedLabelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}`);
   if (change.removedLabelNames && change.removedLabelNames.length > 0) lines.push(`Remove ${labelWord(change.removedLabelNames)} ${change.removedLabelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}`);
-  if (change.stateName !== undefined) lines.push(`Move to ${shown(change.stateName)}`);
-  if (change.dueDate !== undefined) lines.push(change.dueDate === null ? 'Remove due date' : `Move due date to ${dayLabel(change.dueDate, today)}`);
-  if (change.assigneeId !== undefined) lines.push(change.assigneeName == null ? 'Remove assignee' : `Assign to ${shown(change.assigneeName)}`);
+  if (change.stateName !== undefined) lines.push(stateChange(change));
+  if (change.dueDate !== undefined) lines.push(dueChange(change, today));
+  if (change.assigneeId !== undefined) lines.push(assigneeChange(change));
   if (change.priority !== undefined) lines.push(priorityRow(change.priorityBefore, change.priority));
   return lines;
 }
 
-/** The identifier of an existing issue on a step line, as a link to its page when the link is safe. */
-function stepIssue(ref: { identifier: string; url?: string | undefined; owner?: string | undefined }): string {
+/** The identifier of an existing issue on a step line, as a link to its page when the link is safe, then the title it had at the proposal. */
+function stepIssue(ref: { identifier: string; title: string; url?: string | undefined; owner?: string | undefined }): string {
   const identifier = escapeHtml(shown(ref.identifier, 32));
   const url = ref.url === undefined ? null : safeUrl(ref.url);
   const owner = ref.owner === undefined ? '' : ` (assigned to ${escapeHtml(shown(ref.owner))})`;
-  return `${url === null ? identifier : `<a href="${escapeHtml(url)}">${identifier}</a>`}${owner}`;
+  const title = escapeHtml(shown(redactEmails(ref.title), MAX_TITLE_ON_CARD));
+  return `${url === null ? identifier : `<a href="${escapeHtml(url)}">${identifier}</a>`}${title === '' ? '' : ` ${title}`}${owner}`;
 }
 
 /** The comment text the person asked for, without the prefix naming them. */
@@ -613,16 +654,16 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
   switch (payload.kind) {
     case 'set_due_date':
       return {
-        header: payload.dueDate === null ? 'Remove due date' : `Move due date to ${dayLabel(payload.dueDate, today)}`,
+        header: dueChange(payload, today),
         issue: issueLine(payload),
         detail: null,
         block: null,
       };
     case 'set_state':
-      return { header: `Move to ${shown(payload.stateName)}`, issue: issueLine(payload), detail: null, block: null };
+      return { header: stateChange(payload), issue: issueLine(payload), detail: null, block: null };
     case 'assign':
       return {
-        header: payload.assigneeName === null ? 'Remove assignee' : `Assign to ${shown(payload.assigneeName)}`,
+        header: assigneeChange(payload),
         issue: issueLine(payload),
         detail: null,
         block: null,
@@ -857,12 +898,243 @@ export function asksWhichYes(payload: ActionPayload): boolean {
   return payload.kind === 'save_fact';
 }
 
-/** A waiting card as lines of text, whole and without the addresses behind its links: its header first, a quote with its `> ` prefix. */
+/**
+ * A waiting card as lines of text for the Mini App, whole and without the addresses behind its links: its header first, a
+ * quote with its `> ` prefix. What each action is about holds no e-mail address, as in `cardItems`; the card in Telegram keeps it.
+ */
 export function cardLines(payload: ActionPayload, today: string): string[] {
-  const { header, body } = cardSections(payload, 'pending', undefined, today);
+  const { header, body } = cardSections(withoutAddresses(payload), 'pending', undefined, today);
   return htmlToPlain(`${header}\n${body}`.replace(/<\/?a\b[^>]*>/g, ''))
     .split('\n')
     .filter((line) => line.trim() !== '');
+}
+
+/** One thing a card shows about an action; `before` is the old value of a change, when it is known. */
+export interface CardFact {
+  label: string;
+  value: string;
+  before?: string;
+}
+
+/** One action of a card as data: what will happen, to what, and the facts that exist. Plain text. */
+export interface CardItem {
+  what: string;
+  title: string;
+  /** A description, comment or message, whole. */
+  text?: string;
+  facts: CardFact[];
+  /** The asker left this step out at the press. */
+  leftOut?: true;
+}
+
+/** A fact without a value is no fact. */
+const fact = (label: string, value: string | null | undefined, before?: string | null): CardFact[] =>
+  value == null || value === '' ? [] : [{ label, value, ...(before == null || before === '' ? {} : { before }) }];
+
+const NO_VALUE = 'None';
+
+function labelsFact(label: string, names: readonly string[] | undefined): CardFact[] {
+  return fact(label, names?.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', '));
+}
+
+const priorityName = (priority: number | undefined): string | undefined => (priority === undefined ? undefined : (priorityLabel(priority) ?? String(priority)));
+
+/** A change to an issue: its title and key, then each value that changes with the one it has now. */
+function issueChangeItem(ref: { identifier: string; title: string }, change: IssueChangeFields, today: string): CardItem {
+  const { newTitle, stateName, stateNameBefore, dueDate, dueDateBefore, assigneeId, assigneeName, assigneeNameBefore, priority, priorityBefore } = change;
+  return {
+    what: 'Change a task in Linear',
+    title: singleLine(ref.title),
+    facts: [
+      ...fact('Task', shown(ref.identifier, 32)),
+      ...(newTitle === undefined ? [] : fact('Title', singleLine(newTitle), singleLine(ref.title))),
+      ...labelsFact('Add labels', change.addedLabelNames),
+      ...labelsFact('Remove labels', change.removedLabelNames),
+      ...(stateName === undefined ? [] : fact('Status', shown(stateName), stateNameBefore && shown(stateNameBefore))),
+      ...(dueDate === undefined ? [] : fact('Due', dueDate === null ? NO_VALUE : dayLabel(dueDate, today), dueDateBefore && dayLabel(dueDateBefore, today))),
+      ...(assigneeId === undefined ? [] : fact('Assignee', assigneeName == null ? NO_VALUE : shown(assigneeName), assigneeNameBefore && shown(assigneeNameBefore))),
+      ...fact('Priority', priorityName(priority), priorityName(priorityBefore)),
+    ],
+  };
+}
+
+const textOf = (text: string | null | undefined): { text?: string } => (text == null || text.trim() === '' ? {} : { text: textBlock(text) });
+
+/** The person of an invite card; the label of someone without a register name is the address itself. */
+const maskedLabel = ({ personLabel }: Extract<ActionPayload, { kind: 'linear_invite' }>): string => shown(personLabel, MAX_TITLE_ON_CARD).replace(/[^\s()<>]+@[^\s()<>]+/g, maskEmail);
+
+/** The payload as the Mini App may show it: no e-mail address in what an action is about, whichever field of its kind names that. */
+function withoutAddresses(payload: BatchPayload): BatchPayload;
+function withoutAddresses(payload: Exclude<ActionPayload, BatchPayload>): Exclude<ActionPayload, BatchPayload>;
+function withoutAddresses(payload: ActionPayload): ActionPayload;
+function withoutAddresses(payload: ActionPayload): ActionPayload {
+  const ruled = (title: string): string => redactEmails(singleLine(title));
+  switch (payload.kind) {
+    case 'linear_batch':
+      return { ...payload, steps: payload.steps.map((step) => ({ ...step, title: ruled(step.title) })) };
+    case 'linear_invite':
+      return { ...payload, personLabel: maskedLabel(payload) };
+    case 'save_fact':
+      return { ...payload, sourceChatTitle: payload.sourceChatTitle && ruled(payload.sourceChatTitle) };
+    case 'forget_message':
+      return { ...payload, chatTitle: payload.chatTitle && ruled(payload.chatTitle) };
+    case 'update_person':
+      return { ...payload, personName: ruled(payload.personName) };
+    case 'notion_append':
+    case 'notion_update_property':
+      return { ...payload, targetTitle: ruled(payload.targetTitle) };
+    case 'create_poll':
+    case 'close_poll':
+      return { ...payload, question: ruled(payload.question) };
+    case 'pin_message':
+    case 'unpin_message':
+      return { ...payload, pollQuestion: payload.pollQuestion && ruled(payload.pollQuestion) };
+    case 'chat_reminder':
+      return { ...payload, text: ruled(payload.text) };
+    default:
+      return { ...payload, title: ruled(payload.title) };
+  }
+}
+
+/** One card's action as data, with no e-mail address in a title. A list of Linear changes has one item per step, in the order of the step numbers. */
+export function cardItems(payload: ActionPayload, today: string): CardItem[] {
+  if (payload.kind !== 'linear_batch') return [cardItem(withoutAddresses(payload), today)];
+  return withoutAddresses(payload).steps.map((step, index) => ({ ...cardItem(stepPayload(payload.askerName, step), today), ...(isLeftOut(payload, index) ? { leftOut: true as const } : {}) }));
+}
+
+function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string): CardItem {
+  switch (payload.kind) {
+    case 'set_due_date':
+      return issueChangeItem(payload, { dueDate: payload.dueDate, dueDateBefore: payload.dueDateBefore }, today);
+    case 'set_state':
+      return issueChangeItem(payload, { stateName: payload.stateName, stateNameBefore: payload.stateNameBefore }, today);
+    case 'assign':
+      return issueChangeItem(payload, { assigneeId: payload.assigneeId, assigneeName: payload.assigneeName, assigneeNameBefore: payload.assigneeNameBefore }, today);
+    case 'update_issue':
+      return issueChangeItem(payload, payload, today);
+    case 'add_comment':
+      return { what: 'Comment in Linear', title: singleLine(payload.title), ...textOf(commentText(payload.askerName, payload.body)), facts: fact('Task', shown(payload.identifier, 32)) };
+    case 'create_issue':
+      return {
+        what: 'New task in Linear',
+        title: singleLine(payload.title),
+        ...textOf(payload.description),
+        facts: [
+          ...fact('Team', `${payload.teamWorkspace ? `${shown(payload.teamWorkspace, 32)}: ` : ''}${shown(payload.teamName)}`),
+          ...fact('Assignee', payload.assigneeName === null ? null : shown(payload.assigneeName)),
+          ...fact('Due', payload.dueDate === null ? null : dayLabel(payload.dueDate, today)),
+          ...fact('Priority', payload.priority ? priorityName(payload.priority) : null),
+          ...labelsFact('Labels', payload.labelNames),
+          ...fact('From', payload.sourceUrl === undefined ? null : 'the replied message'),
+        ],
+      };
+    case 'linear_invite':
+      return {
+        what: payload.userId === null ? 'Invite to Linear' : 'Add in Linear',
+        title: singleLine(payload.personLabel),
+        facts: [
+          ...fact('Workspace', payload.workspace === null ? null : shown(payload.workspace, 32)),
+          ...fact('Team', payload.teamName === null ? null : shown(payload.teamName)),
+          ...fact('Project', payload.projectName === null ? null : shown(payload.projectName)),
+          ...fact('Role', payload.userId === null ? payload.role : null),
+        ],
+      };
+    case 'save_fact':
+      return { what: 'Save to the knowledge base', title: `From ${factSource(payload.sourceChatId, payload.sourceChatTitle, new Date(payload.sourceDate))}`, ...textOf(payload.text), facts: [] };
+    case 'forget_message':
+      return { what: 'Forget a stored message', title: `From ${factSource(payload.chatId, payload.chatTitle, new Date(payload.sentAt))}`, facts: fact('Sent by', shown(payload.senderName)) };
+    case 'update_person':
+      return {
+        what: payload.personId === null ? 'Add to the people register' : 'Change in the people register',
+        title: shown(payload.personName),
+        facts: payload.changes.flatMap(({ field, before, after }) => fact(FIELD_LABELS[field], personValue(field, after), payload.personId === null ? null : personValue(field, before))),
+      };
+    case 'notion_create_page':
+      return { what: 'Create a Notion page', title: singleLine(payload.title), ...textOf(payload.text), facts: [...fact('In', singleLine(payload.targetTitle)), ...fact('Workspace', payload.workspace)] };
+    case 'notion_append':
+      return { what: 'Add to a Notion page', title: singleLine(payload.targetTitle), ...textOf(payload.text), facts: fact('Workspace', payload.workspace) };
+    case 'notion_update_property':
+      return {
+        what: 'Change a Notion page property',
+        title: singleLine(payload.targetTitle),
+        facts: [...fact('Workspace', payload.workspace), ...fact(singleLine(payload.property), singleLine(payload.after) || NO_VALUE, payload.before === null ? null : singleLine(payload.before))],
+      };
+    case 'create_poll':
+      return {
+        what: payload.anonymous ? 'Post an anonymous poll' : 'Post a poll',
+        title: singleLine(payload.question),
+        facts: [
+          ...payload.options.flatMap((option, index) => fact(`Option ${index + 1}`, singleLine(option))),
+          ...fact('Answers', payload.multiple ? 'Several allowed' : null),
+          ...fact('New options', payload.allowAddingOptions ? 'Members can add them' : null),
+        ],
+      };
+    case 'close_poll':
+      return { what: 'Close a poll', title: singleLine(payload.question), facts: [] };
+    case 'pin_message':
+    case 'unpin_message':
+      return {
+        what: payload.kind === 'pin_message' ? 'Pin a message' : 'Unpin a message',
+        title: payload.pollQuestion === null ? 'The message you replied to' : `Poll: ${singleLine(payload.pollQuestion)}`,
+        facts: fact('Notification', payload.kind === 'pin_message' ? NO_VALUE : null),
+      };
+    case 'chat_reminder': {
+      const due = new Date(payload.dueAt);
+      return {
+        what: 'Set a reminder',
+        title: singleLine(payload.text),
+        facts: [
+          ...fact('When', Number.isNaN(due.getTime()) ? 'unknown time' : cardDateTime(due)),
+          ...fact('Repeats', payload.repeat === 'none' ? null : payload.repeat),
+          ...fact('In', (payload.chatTitle == null ? '' : shown(payload.chatTitle)) || 'this chat'),
+        ],
+      };
+    }
+    case 'send_idea':
+      return { what: 'Send this idea to the developer', title: singleLine(payload.title), ...textOf(payload.summary), facts: [] };
+    case 'meeting_create':
+      return {
+        what: 'Schedule a meeting',
+        title: singleLine(payload.title),
+        ...textOf(payload.description),
+        facts: [
+          ...fact('When', meetingWhen(payload)),
+          ...fact('Invitees', payload.invitees.length === 0 ? 'No one' : inviteeList(payload.invitees, payload.inviteeLabels)),
+          ...(payload.groupNotes ?? []).flatMap((note) => fact('Group', note)),
+          ...fact('Meet link', payload.meetLink),
+        ],
+      };
+    case 'meeting_update': {
+      const uk = payload.ukTime === true;
+      return {
+        what: 'Change a meeting',
+        title: singleLine(payload.title),
+        facts: [
+          ...(payload.newTitle === undefined ? [] : fact('Title', singleLine(payload.newTitle), singleLine(payload.title))),
+          ...(payload.newStartAt === undefined ? [] : fact('Start', meetingStart(payload.newStartAt, uk), meetingStart(payload.startAt, uk))),
+          ...(payload.newDurationMin === undefined ? [] : fact('Duration', `${payload.newDurationMin} minutes`, `${payload.durationMin} minutes`)),
+          ...fact('Add', payload.addInvitees.length === 0 ? null : inviteeList(payload.addInvitees, payload.addLabels)),
+          ...fact('Remove', payload.removeInvitees.length === 0 ? null : inviteeList(payload.removeInvitees, payload.removeLabels)),
+          ...(payload.groupNotes ?? []).flatMap((note) => fact('Group', note)),
+        ],
+      };
+    }
+    case 'meeting_cancel':
+      return {
+        what: 'Cancel a meeting',
+        title: singleLine(payload.title),
+        facts: [
+          ...fact('When', meetingWhen(payload)),
+          ...fact('Invitees', payload.partialInvitees === true ? 'Everyone invited is told.' : payload.hideInvitees === true ? inviteeTally(payload.invitees.length) : inviteeList(payload.invitees, payload.inviteeLabels)),
+        ],
+      };
+  }
+}
+
+/** An address with all but its first letter hidden, for a card outside a private chat. */
+export function maskEmail(email: string): string {
+  const at = email.indexOf('@');
+  return at <= 0 ? '***' : `${email[0]}***${email.slice(at)}`;
 }
 
 /** The past-tense line of each change of a done Linear action. */
@@ -1128,6 +1400,64 @@ function cardSections(payload: ActionPayload, state: CardState, created: Created
   const status = statusLine(payload, state, note);
   const body = [issue, ...(parts.detail === null ? [] : [parts.detail]), ...(parts.block === null ? [] : [parts.block])].join('\n');
   return { header: `<b>${escapeHtml(parts.header)}</b>`, body, status };
+}
+
+/** What a run knows when its card has ended: the results of a list of Linear changes, or the outcome of a single action. */
+export type CardRun =
+  | { steps: readonly IssuesItemResult[] }
+  | { end: CardEnd; outcome: 'done' | 'failed' | 'unconfirmed'; created?: CreatedIssue | undefined; note?: CardNote | undefined; targets?: readonly InviteTargetResult[] | undefined };
+
+/**
+ * What became of each action of a card that ended, with `what` and `title` as `cardItems` has them, or null for a
+ * forget card: a result would go on naming the message that is gone. A step that was left out is not in the list. The link is the one of the card's Open button, so only
+ * a change that was made has one.
+ */
+export function cardResults(payload: ActionPayload, run: CardRun, today: string): CardResult[] | null {
+  if (payload.kind === 'forget_message') return null;
+  const items = cardItems(payload, today);
+  if (payload.kind === 'linear_batch') {
+    if (!('steps' in run)) return null;
+    return payload.steps
+      .flatMap((step, index) => {
+        const result = run.steps[index];
+        if (result === undefined || result.state === 'left_out') return [];
+        const done = result.state === 'done';
+        const identifier = step.action === 'create' ? result.identifier : step.identifier;
+        return [toldResult(items[index]!, result.state === 'unknown' ? 'unconfirmed' : result.state, identifier, done ? stepUrl(step, result) : null, done ? null : stepSentence(result))];
+      })
+      .slice(0, MAX_BATCH_CARD_STEPS);
+  }
+  if ('steps' in run) return null;
+  const { end, outcome, created, note, targets } = run;
+  // A change that was made in part is not done, and its sentence says what is missing.
+  const state = end === 'done' || end === 'unconfirmed' ? end : 'failed';
+  const identifier = payload.kind === 'create_issue' ? created?.identifier : 'identifier' in payload ? payload.identifier : undefined;
+  return [toldResult(items[0]!, state, identifier, cardResultLink(payload, outcome, created)?.url ?? null, state === 'done' ? null : actionSentence(payload, state, outcome, note, targets))];
+}
+
+function toldResult({ what, title }: CardItem, state: CardResult['state'], identifier: string | undefined, url: string | null, sentence: string | null): CardResult {
+  return {
+    what,
+    title: shown(title, MAX_TITLE_ON_CARD),
+    ...(identifier === undefined || identifier === '' ? {} : { identifier: shown(identifier, 32) }),
+    ...(url === null ? {} : { url }),
+    state,
+    ...(sentence === null ? {} : { sentence: htmlToPlain(sentence).replace(/^⚠️\s*/u, '') }),
+  };
+}
+
+/** Why a single action is not done, in the words of its result in the chat and without what it is about. */
+function actionSentence(payload: ActionPayload, state: 'failed' | 'unconfirmed', outcome: 'done' | 'failed' | 'unconfirmed', note: CardNote | undefined, targets: readonly InviteTargetResult[] | undefined): string {
+  if (note === 'partial') return notionStatus.partial;
+  if (payload.kind === 'linear_invite') {
+    const person = escapeHtml(maskedLabel(payload));
+    if (note === 'pending' || note === 'existing') return inviteStatus[note](person);
+    const missed = (targets ?? []).filter((target) => target.outcome === 'failed' || target.outcome === 'unconfirmed');
+    if (missed.length > 0 && note !== 'no_admin') return missed.map((target) => inviteTargetLines(person, target)[0]!).join(' ');
+  }
+  // The line of a failure may say to ask again, which would repeat a change that was made.
+  if (state === 'unconfirmed' && outcome !== 'unconfirmed') return MAY_BE_DONE;
+  return statusLine(payload, outcome, note) ?? cardStatus[outcome];
 }
 
 /** The status line under a card: each kind has its own wording. */

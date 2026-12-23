@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import type { AccessRegister } from '../../src/accessRegister';
+import type { CodeSource } from '../../src/github/code';
 import { AnswerDelivery } from '../../src/bot/answerDelivery';
 import { startWebServer } from '../../src/web/server';
 import type { KnowledgeIndex } from '../../src/knowledge/index';
@@ -27,6 +28,8 @@ export interface ChatServerOptions extends Pick<HarnessOptions, 'calendar' | 'no
   knowledgeIndex?: KnowledgeIndex;
   /** Absent, nobody can be heard. */
   transcribe?: Transcriber;
+  /** Turns the code questions on. */
+  code?: { source: CodeSource; repos: readonly string[] };
   chat?: boolean;
   pages?: boolean;
   /** With `pages`: nobody submitted the details form. */
@@ -44,6 +47,7 @@ export async function startChatServer(options: ChatServerOptions): Promise<Start
     ...(options.webSearchDailyPerUser === undefined ? {} : { webSearchDailyPerUser: options.webSearchDailyPerUser }),
     ...(options.knowledgeIndex === undefined ? {} : { notion: true, knowledgeIndex: options.knowledgeIndex }),
     ...(options.transcribe === undefined ? {} : { transcribe: options.transcribe }),
+    ...(options.code === undefined ? {} : { code: options.code }),
     ...(options.pages === true ? { pages: PAGES } : {}),
     ...(options.newcomers === undefined ? {} : { newcomers: options.newcomers }),
     ...(options.calendar === undefined ? {} : { calendar: options.calendar }),

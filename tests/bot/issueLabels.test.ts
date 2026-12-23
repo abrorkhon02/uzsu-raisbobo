@@ -26,7 +26,7 @@ describe('update_issue title', () => {
     await h.send(privateText(TG.amina, 'rename OPS-12 and start it'));
     const cards = h.tg.cardsIn(TG.amina.id);
     expect(cards).toHaveLength(1);
-    expect(cards[0]!.text).toBe(`Rename to Upload all media to GDrive\nMove to In Progress\n\n${ISSUE}`);
+    expect(cards[0]!.text).toBe(`Rename to Upload all media to GDrive\nMove to In Progress (was Todo)\n\n${ISSUE}`);
 
     await h.press(TG.amina, cards[0]!, '✅ Do it');
     const updates = h.linear.mutations.filter((mutation) => mutation.method === 'updateIssue');
@@ -265,6 +265,6 @@ describe('limits', () => {
     const second = h.tg.message(TG.amina.id, card.messageId);
     expect(second.text.split('\n')[0]).toBe('10 Linear changes · page 2 of 2');
     expect(second.text.endsWith('priority: Urgent')).toBe(true);
-    expect(second.text).toContain('10. OPS-2009: rename to');
+    expect(second.text).toContain(`10. OPS-2009 ${'y'.repeat(119)}…: rename to`);
   });
 });

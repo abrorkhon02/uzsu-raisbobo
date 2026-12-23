@@ -1,0 +1,1 @@
+../chat/assets/quote.js

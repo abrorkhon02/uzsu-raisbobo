@@ -80,7 +80,7 @@ async function sendSummary(turn: Turn, message: SummaryMessage): Promise<Deliver
 
 /** Sends the answer to a question that followed a summary page; nothing goes out once that page closed for the asker. */
 export async function sendSummaryAnswer(turn: Turn, followed: SummaryFollowUp, text: string, links: LinkPolicy): Promise<boolean> {
-  if (!(await followed.stillOpen()) || followed.expired()) return false;
+  if ((await followed.verdictNow()) !== 'open' || followed.expired()) return false;
   const { summary, details } = parseAnswer(text, turn.asker.tier, Infinity);
   const whole = details === null ? summary : `${summary}\n\n${details}`;
   const result = await sendSummary(turn, {

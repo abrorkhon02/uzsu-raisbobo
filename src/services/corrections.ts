@@ -1,10 +1,10 @@
-import type { PendingKind } from '../store/types';
+import type { ListedCard, PendingKind } from '../store/types';
 import { stepPayload, type ActionPayload } from '../tools/actions';
 
 // Which waiting card a new card corrects. Decided here from the two payloads and the asker's own words, never by the
 // model: a card takes the place of an earlier one when it writes everything the earlier one would on the same existing
-// thing, or when the asker's words correct it for certain. When in doubt both cards stay: an extra card costs a press, a
-// lost one costs the request.
+// thing, when the asker's words correct it for certain, or when the asker changes that card and the new one is its new
+// version. When in doubt both cards stay: an extra card costs a press, a lost one costs the request.
 
 /** One thing a card writes: what it is about, and which parts of it the card sets. */
 interface Write {
@@ -17,9 +17,11 @@ export interface PostedCard {
   id: string;
   messageId: number;
   payload: ActionPayload;
-  /** The message the card answers: cards of one turn never replace each other. */
-  questionId: number;
+  /** The message the card answers: cards of one turn never replace each other. Null for a card this process did not post. */
+  questionId: number | null;
   postedAt: Date;
+  /** What its row is bound to, as `ListedCard.origins`. */
+  origins: ListedCard['origins'];
 }
 
 /** Two names or titles that differ only in case, spacing or punctuation are the same. */
@@ -117,6 +119,12 @@ const ASKS_ANEW = new RegExp(
   word("create|new|forgot|forgotten|erstell\\p{L}*|neue?[rsn]?|vergessen|созда\\p{L}*|нов\\p{L}*|забыл\\p{L}*|yarat\\p{L}*|yangi|unut\\p{L}*"),
   'iu',
 );
+/** Wording that asks for one more thing beside what is there: "add the drinks". */
+const ASKS_TO_ADD = new RegExp(word("add|adding|hinzu\\p{L}*|füg\\p{L}*|ergänz\\p{L}*|добав\\p{L}*|qo[ʻʼ'‘’`]?sh\\p{L}*|қўш\\p{L}*"), 'iu');
+/** Words that only join: "and drinks please" asks for one more thing, "make it Friday and give it to Bek" does not. */
+const JOINING = word('and|plus|und|и|va|ва|hamda|ҳамда');
+const JOINS = new RegExp(JOINING, 'iu');
+const OPENS_JOINING = new RegExp(`^[^\\p{L}\\p{N}]*${JOINING}`, 'iu');
 /** Shortest title word that tells what a message is about. */
 const SUBJECT_LETTERS = 3;
 /** Two words that start with this many equal letters are one word in another form ("flyer", "flyers"). */
@@ -186,20 +194,166 @@ function sharesPart(next: ActionPayload, old: ActionPayload): boolean {
   return before.length === 0 || after.length === 0 || after.some((part) => before.includes(part));
 }
 
-/** The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. */
-export function correctedCards(waiting: readonly PostedCard[], next: ActionPayload, questionId: number, words: string): PostedCard[] {
+/** The waiting card the asker's message changes: the page names it, the words never do. */
+export interface CardChange {
+  cardId: string;
+  /** What each of its actions is about, in order, as the asker was shown it. */
+  titles: readonly string[];
+}
+
+/** A card not posted yet. */
+export interface NextCard {
+  payload: ActionPayload;
+  /** What each of its actions is about, as `CardChange.titles`. */
+  titles: readonly string[];
+}
+
+type Step = Exclude<ActionPayload, { kind: 'linear_batch' }>;
+const stepsOf = (payload: ActionPayload): Step[] => (payload.kind === 'linear_batch' ? payload.steps.map((step) => stepPayload(payload.askerName, step)) : [payload]);
+
+const LEAVE_OUT = 'Leave out: ';
+
+/**
+ * A change of a list as the page sends it, read against the titles of the list: the asker's own words, without the title
+ * of the changed step before them and without the lines that name the steps left out, and how often each title is named so.
+ */
+function readChange(words: string, titles: readonly string[]): { own: string; out: Map<string, number> } {
+  const out = new Map<string, number>();
+  const own = words.split('\n').filter((line) => {
+    const title = line.startsWith(LEAVE_OUT) ? line.slice(LEAVE_OUT.length).trim() : null;
+    if (title === null || !titles.some((name) => name.trim() === title)) return true;
+    out.set(title, (out.get(title) ?? 0) + 1);
+    return false;
+  });
+  const text = own.join('\n');
+  const heads = titles.map((title) => `${title.trim()}: `).filter((head) => text.startsWith(head));
+  return { own: text.slice(Math.max(0, ...heads.map((head) => head.length))).trim(), out };
+}
+
+/** What one step writes; a text is one with its place and its words. `once`: each such write is one of its own, so two of them need two. */
+function writeOf(step: Step): Write & { once: boolean } {
+  if (step.kind === 'add_comment') return { target: `comment:${step.issueId}:${plain(step.body)}`, parts: [], once: true };
+  if (step.kind === 'notion_append') return { target: `text:${step.targetId}:${plain(step.text)}`, parts: [], once: true };
+  const { writes, named } = writesOf(step)!;
+  return { ...writes[0]!, once: named };
+}
+
+/** Whether `next` writes everything these steps do. With `sameTeam`, a new task of one title in another team is another task. */
+function writesAll(next: readonly Step[], steps: readonly Step[], sameTeam: boolean): boolean {
+  const placed = (step: Step): Write & { once: boolean } => {
+    const write = writeOf(step);
+    return sameTeam && step.kind === 'create_issue' ? { ...write, target: `${write.target}:${step.teamId}` } : write;
+  };
+  const free = next.map(placed);
+  return steps.map(placed).every((write) => {
+    const at = free.findIndex((other) => other.target === write.target && write.parts.every((part) => other.parts.includes(part)));
+    if (at >= 0 && write.once) free.splice(at, 1);
+    return at >= 0;
+  });
+}
+
+/** The existing thing a step acts on, whichever part of it the step sets. Null for a step that makes a new thing. */
+function thingOf(step: Step): string | null {
+  switch (step.kind) {
+    case 'set_due_date':
+    case 'set_state':
+    case 'assign':
+    case 'update_issue':
+    case 'add_comment':
+      return `issue:${step.issueId}`;
+    case 'notion_append':
+    case 'notion_update_property':
+      return `page:${step.targetId}`;
+    case 'meeting_update':
+    case 'meeting_cancel':
+      return `meeting:${step.meetingId}`;
+    case 'update_person':
+      return step.personId === null ? null : `person:${step.personId}`;
+    case 'close_poll':
+      return `poll:${step.pollId}`;
+    case 'pin_message':
+    case 'unpin_message':
+      return `message:${step.messageId}`;
+    case 'forget_message':
+      return `message:${step.chatId}:${step.messageId}`;
+    // An invite and a saved fact are made by the press, like a task.
+    case 'linear_invite':
+    case 'save_fact':
+    case 'create_issue':
+    case 'notion_create_page':
+    case 'create_poll':
+    case 'chat_reminder':
+    case 'send_idea':
+    case 'meeting_create':
+      return null;
+  }
+}
+
+/** Whether an invite among `steps` is for the same address, or for the same place, as one of `next`; without one there is nothing to tell apart. */
+function sameInvite(next: readonly Step[], steps: readonly Step[]): boolean {
+  const invites = (of: readonly Step[]): Extract<Step, { kind: 'linear_invite' }>[] => of.flatMap((step) => (step.kind === 'linear_invite' ? [step] : []));
+  return invites(steps).every((old) => invites(next).some((step) => step.email.toLowerCase() === old.email.toLowerCase() || (step.teamId === old.teamId && step.projectId === old.projectId)));
+}
+
+/** Whether `steps` act on existing things only and `next` on none of them: then `next` is a request of its own. */
+function onOtherThings(next: readonly Step[], steps: readonly Step[]): boolean {
+  const things = steps.map(thingOf);
+  return !things.includes(null) && !next.some((step) => things.includes(thingOf(step)));
+}
+
+/** Whether every title of `old` is among those of `next`, each as often. */
+function holdsTitles(next: readonly string[], old: readonly string[]): boolean {
+  const free = next.map(plain);
+  return old.map(plain).every((title) => {
+    const at = free.indexOf(title);
+    if (at >= 0) free.splice(at, 1);
+    return at >= 0;
+  });
+}
+
+/**
+ * Whether `next` is the new version of the card the asker changes. It is when it writes everything that card would,
+ * whatever the words are, but for words that ask for one more and a task of the same title in another team. Else it is
+ * when the words ask for nothing more or new, both hold a kind of action in common, `next` holds no fewer of them, a
+ * card that only changes existing things shares one of them with `next`, and an invite is still for that person or that
+ * place. A word that only joins asks for more when it opens the message, or when `next` lost a title of that card. The
+ * steps the message leaves out do not count.
+ */
+function newVersion(next: ActionPayload, nextTitles: readonly string[], old: ActionPayload, titles: readonly string[], words: string): boolean {
+  const { own, out } = readChange(words, titles);
+  const named = (title: string): number => titles.filter((other) => other.trim() === title.trim()).length;
+  // Of two steps with one title the message does not tell which is left out: then both are looked for, and only their number counts less.
+  const stays = (_: unknown, index: number): boolean => (out.get(titles[index]?.trim() ?? '') ?? 0) < named(titles[index] ?? '');
+  const kept = stepsOf(old).filter(stays);
+  const leftOut = [...out].reduce((sum, [title, times]) => sum + Math.min(times, named(title)), 0);
+  const steps = stepsOf(next);
+  if (kept.length === 0) return false;
+  const adds = ADDS.test(own);
+  if (writesAll(steps, kept, adds)) return true;
+  const joins = OPENS_JOINING.test(own) || (JOINS.test(own) && !holdsTitles(nextTitles, titles.filter(stays)));
+  if (own === '' || adds || joins || ASKS_TO_ADD.test(own) || ASKS_ANEW.test(own) || onOtherThings(steps, kept) || !sameInvite(steps, kept)) return false;
+  const families = new Set(kept.map((step) => familyOf(step.kind)));
+  return steps.some((step) => families.has(familyOf(step.kind))) && steps.length >= stepsOf(old).length - leftOut;
+}
+
+/**
+ * The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. In a turn that `changes` a
+ * card the words are about that one, so they correct no other: beside it only a card the new one writes all of goes.
+ */
+export function correctedCards(waiting: readonly PostedCard[], { payload: next, titles }: NextCard, questionId: number, words: string, changes?: CardChange): PostedCard[] {
   const earlier = waiting.filter((card) => card.questionId !== questionId);
   const same = earlier.flatMap((card) => {
     const covered = covers(next, card.payload);
     return covered === null ? [] : [{ card, named: covered.named }];
   });
   const covered = same.filter(({ named }) => !named).map(({ card }) => card);
+  if (changes !== undefined) return earlier.filter((card) => (card.id === changes.cardId ? newVersion(next, titles, card.payload, changes.titles, words) : covered.includes(card)));
   if (covered.length > 0) return covered;
   const wording = correction(words, next);
   if (wording === null) return [];
   // A title alone does not make two cards one request, so only the last turn that left such a card is meant, and only
   // when it left one. Without a card of that title, words that open as a correction mean the last card of this kind.
-  const lastOnly = (cards: readonly PostedCard[], turn: number | undefined): PostedCard[] => {
+  const lastOnly = (cards: readonly PostedCard[], turn: number | null | undefined): PostedCard[] => {
     const meant = cards.filter((card) => card.questionId === turn);
     return meant.length === 1 ? meant : [];
   };

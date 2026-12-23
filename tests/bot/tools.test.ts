@@ -365,22 +365,21 @@ describe('requests to the model', () => {
     const [first, second] = h.model.requests;
     expect(JSON.stringify(first!.system)).toBe(JSON.stringify(second!.system));
     expect(JSON.stringify(first!.tools)).toBe(JSON.stringify(second!.tools));
-    expect(first!.tools).toEqual(toolList({ ideas: true }));
+    expect(((first!.tools ?? []) as { name: string; defer_loading?: boolean }[]).filter((entry) => entry.defer_loading !== true).map((entry) => entry.name)).toEqual(['list_issues', 'get_issue', 'search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'find_people', 'propose_idea', 'load_tools']);
+    expect(((first!.tools ?? []) as { name: string }[]).map((entry) => entry.name).filter((name) => name !== 'load_tools').sort()).toEqual(toolList({ ideas: true }).map((entry) => entry.name).sort());
     expect(first!.system).toHaveLength(1);
     const block = (first!.system as Array<{ type: string; text: string; cache_control?: unknown }>)[0]!;
     expect(block.type).toBe('text');
     expect(block.cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
     expect(block.text.startsWith('You are RaisBobo, the assistant of UzSU (Uzbekistan Students Union) in Telegram,')).toBe(true);
-    expect(block.text).toContain('Guide to yourself: when someone asks you to introduce yourself');
-    expect(block.text).toContain('- Create an issue: _"Create an issue in InfoCom');
     expect(JSON.stringify(first!.system)).not.toMatch(/2026|Amina|Bek/);
     expect(first!.messages.at(-1)!.content).toEqual([
-      { type: 'text', text: 'Today is 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin). The person asking is Amina. Model joke for this turn: GPT 6.3 Astra.' },
+      { type: 'text', text: 'Today is Sunday, 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin). The person asking is Amina. Model joke for this turn: GPT 6.3 Astra.' },
       { type: 'text', text: currentMessageLabel('Amina') },
       { type: 'text', text: 'one' },
     ]);
     expect(second!.messages.at(-1)!.content).toEqual([
-      { type: 'text', text: 'Today is 2026-11-09, 10:00, UTC+01:00 (Europe/Berlin). The person asking is Bek. Model joke for this turn: GPT 6.3 Astra.' },
+      { type: 'text', text: 'Today is Monday, 2026-11-09, 10:00, UTC+01:00 (Europe/Berlin). The person asking is Bek. Model joke for this turn: GPT 6.3 Astra.' },
       { type: 'text', text: currentMessageLabel('Bek') },
       { type: 'text', text: 'two' },
     ]);
@@ -435,7 +434,7 @@ describe('requests to the model', () => {
     expect(recent).toBe(
       `${chatLine('Amina', 'move OPS-12 to the 30th')}\n${chatLine(
         'RaisBobo (bot)',
-        '[card, waiting] Move due date to 30 Nov\n  \n  Book the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12',
+        '[card, waiting] Move due date to 30 Nov (was 20 Nov)\n  \n  Book the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12',
       )}`,
     );
     expect(SYSTEM_PROMPT).toContain('The person confirms a change only with the "Do it" button on its card, never by replying in text');

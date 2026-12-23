@@ -33,6 +33,7 @@ export const MAX_PICKS: number;
 export const MARK: string;
 export function tagText(kind: PickKind): string;
 export function pickBody(picks: Pick[] | undefined): Pick[] | undefined;
+export function joinPicks(...lists: (Pick[] | undefined)[]): Pick[];
 export function readPicks(value: unknown): Pick[];
 export function answeredPicks<Row extends object>(row: Row, mine: Pick[] | undefined, told: unknown, dropped: unknown): Row & { mentions?: Pick[]; dropped?: number };
 export function chipView(pick: Pick, others?: (string | undefined)[]): { icon: string; name: string; short: string; scope: string };

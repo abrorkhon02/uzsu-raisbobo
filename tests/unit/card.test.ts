@@ -189,3 +189,31 @@ describe('the Open button of a pending card', () => {
     ).toBeNull();
   });
 });
+
+describe('the step line of an existing issue', () => {
+  it('has the title behind the key, escaped, cut and without an address, and only the key when no title was kept', () => {
+    const issue = { issueId: 'i', url: 'https://linear.app/example/issue/OPS-1' };
+    const card = cardText(
+      {
+        kind: 'linear_batch',
+        askerName: 'Amina',
+        steps: [
+          { action: 'update', ...issue, identifier: 'OPS-1', title: 'Tea <b>& kites</b>', stateName: 'Done' },
+          { action: 'comment', ...issue, identifier: 'OPS-2', title: 'Write to bek@example.test', body: 'Sent.' },
+          { action: 'update', ...issue, identifier: 'OPS-3', title: 'y'.repeat(121), stateName: 'Done' },
+          { action: 'update', ...issue, identifier: 'OPS-4', title: '', stateName: 'Done' },
+        ],
+      },
+      'pending',
+    );
+
+    const key = (identifier: string): string => `<a href="https://linear.app/example/issue/OPS-1">${identifier}</a>`;
+    expect(card.split('\n').slice(2)).toEqual([
+      `1. ${key('OPS-1')} Tea &lt;b&gt;&amp; kites&lt;/b&gt;: move to Done`,
+      `2. Comment on ${key('OPS-2')} Write to [redacted email]:`,
+      '<blockquote>Sent.</blockquote>',
+      `3. ${key('OPS-3')} ${'y'.repeat(119)}…: move to Done`,
+      `4. ${key('OPS-4')}: move to Done`,
+    ]);
+  });
+});

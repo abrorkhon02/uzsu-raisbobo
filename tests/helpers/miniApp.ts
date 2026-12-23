@@ -26,6 +26,8 @@ export interface OpenOptions {
   serve?: Record<string, (body: Record<string, unknown>) => Reply | Promise<Reply>>;
   /** sessionStorage, shared between the pages of one Mini App session. */
   storage?: Map<string, string>;
+  /** The path of the page; the answer page finds its answer in it. */
+  pathname?: string;
   startParam?: string;
   /** When this launch of the Mini App was signed. */
   authDate?: string;
@@ -35,6 +37,8 @@ export interface OpenOptions {
   finePointer?: boolean;
   /** A finger: the device can take a new picture. */
   coarsePointer?: boolean;
+  /** The person asked for less motion. */
+  reduced?: boolean;
   /** The height Telegram reports. */
   telegramHeight?: number;
   /** The visual viewport: its height and pinch zoom scale. */
@@ -47,7 +51,7 @@ export interface OpenOptions {
   layout?: (element: FakeElement) => number | undefined;
 }
 
-export type Shell = 'details.html' | 'index.html';
+export type Shell = 'details.html' | 'index.html' | 'answer';
 
 /**
  * Stubs the page's `window` and its frames: the global object, with timers that live no longer than the page. A timer
@@ -87,7 +91,7 @@ export function stubPageWindow(): void {
 
 /** The shell's body as elements of `doc`. Attributes that are properties on a control are set on it as well. */
 function parse(doc: FakeDocument, shell: Shell): void {
-  const source = readFileSync(path.join(CHAT, shell), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+  const source = readFileSync(shell === 'answer' ? path.join(CHAT, '../answer-page/page.html') : path.join(CHAT, shell), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
   const body = /<body>([\s\S]*)<\/body>/.exec(source)?.[1] ?? '';
   const open: FakeElement[] = [doc.body];
   for (const [token, closing, tag, rest, text] of body.matchAll(/<(\/?)([a-zA-Z][\w-]*)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*\/?>|([^<]+)/g)) {
@@ -150,7 +154,12 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
 
   vi.stubGlobal('document', doc);
   stubPageWindow();
-  vi.stubGlobal('location', { hash: '#tgWebAppData=TEST', assign: (url: string) => navigations.push(url), replace: (url: string) => navigations.push(url) });
+  // The answer page calls these on `window`; a test that listens for the chat's own window events keeps its stubs.
+  if (shell === 'answer') {
+    vi.stubGlobal('addEventListener', () => {});
+    vi.stubGlobal('scrollTo', () => {});
+  }
+  vi.stubGlobal('location', { pathname: options.pathname ?? '/', hash: '#tgWebAppData=TEST', assign: (url: string) => navigations.push(url), replace: (url: string) => navigations.push(url) });
   vi.stubGlobal('Telegram', { WebApp: webApp });
   vi.stubGlobal('visualViewport', viewport);
   vi.stubGlobal('sessionStorage', {
@@ -161,7 +170,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   vi.stubGlobal('Element', FakeElement);
   vi.stubGlobal('HTMLElement', FakeElement);
   vi.stubGlobal('HTMLAnchorElement', FakeElement);
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: (query.includes('pointer:fine') && options.finePointer === true) || (query.includes('pointer:coarse') && options.coarsePointer === true), addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: (query.includes('pointer:fine') && options.finePointer === true) || (query.includes('pointer:coarse') && options.coarsePointer === true) || (query.includes('prefers-reduced-motion') && options.reduced === true), addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('getComputedStyle', () => ({ maxHeight: '144px', scrollPaddingTop: '0px', lineHeight: '20px', marginTop: '0px' }));
   vi.stubGlobal('performance', { now: () => Date.now() });
   vi.stubGlobal('navigator', { language: 'en-US', ...options.navigator });
@@ -178,6 +187,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
 
   vi.resetModules();
   if (shell === 'details.html') await import('../../site/chat/assets/details.js');
+  else if (shell === 'answer') await import('../../site/answer-page/page.js');
   else await import('../../site/chat/assets/chat.js');
   await flush();
 

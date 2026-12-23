@@ -28,7 +28,7 @@ describe('the current message of a group turn', () => {
 
     const content = h.model.requests[0]!.messages.at(-1)!.content;
     expect(content).toEqual([
-      { type: 'text', text: 'Today is 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin). The person asking is Amina. Model joke for this turn: GPT 6.3 Astra.' },
+      { type: 'text', text: 'Today is Sunday, 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin). The person asking is Amina. Model joke for this turn: GPT 6.3 Astra.' },
       {
         type: 'text',
         text: `${RECENT_BLOCK}\n[2026-11-08 12:59 Bek] I don't mind`,

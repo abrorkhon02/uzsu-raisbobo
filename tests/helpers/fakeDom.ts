@@ -12,6 +12,7 @@ export interface FakeEvent {
   detail?: number;
   relatedTarget?: unknown;
   pointerType?: string;
+  isPrimary?: boolean;
   clientX?: number;
   clientY?: number;
   timeStamp?: number;
@@ -34,6 +35,9 @@ class Style {
   right = '';
   display = '';
   transform = '';
+  copy(): Style {
+    return Object.assign(new Style(), this, { props: new Map(this.props) });
+  }
   setProperty(name: string, value: string): void {
     this.props.set(name, value);
   }
@@ -68,6 +72,12 @@ export class FakeNode {
     return null;
   }
 
+  get nextElementSibling(): FakeElement | null {
+    const siblings = this.parentNode?.childNodes ?? [];
+    const after = siblings.slice(siblings.indexOf(this) + 1);
+    return (after.find((node) => node.nodeType === 1) as FakeElement | undefined) ?? null;
+  }
+
   get firstElementChild(): FakeElement | null {
     return this.children[0] ?? null;
   }
@@ -87,20 +97,30 @@ export class FakeNode {
   }
   insertBefore<T extends FakeNode>(child: T, ref: FakeNode | null): T {
     if (ref === null) return this.appendChild(child);
-    const at = this.childNodes.indexOf(ref);
-    if (at < 0) return this.appendChild(child);
+    if (!this.childNodes.includes(ref)) return this.appendChild(child);
     if (child.parentNode !== null) child.parentNode.removeChild(child);
     child.parentNode = this as unknown as FakeElement;
-    this.childNodes.splice(at, 0, child);
+    // Read once the child is out: one that stood before `ref` has moved it up by one.
+    this.childNodes.splice(this.childNodes.indexOf(ref), 0, child);
     return child;
   }
   removeChild<T extends FakeNode>(child: T): T {
     const at = this.childNodes.indexOf(child);
     if (at >= 0) {
+      // As in a browser, one that is taken out loses the focus, also when it is put back at once.
+      if (child.nodeType === 1) {
+        const element = child as unknown as FakeElement;
+        if (element.contains(element.ownerDocument.activeElement)) element.ownerDocument.activeElement = element.ownerDocument.body;
+      }
       this.childNodes.splice(at, 1);
       child.parentNode = null;
     }
     return child;
+  }
+  cloneNode(deep = false): FakeNode {
+    const copy = Object.assign(Object.create(Object.getPrototypeOf(this) as object) as FakeNode, this, { parentNode: null, childNodes: [] });
+    if (deep) for (const child of this.childNodes) copy.appendChild(child.cloneNode(true));
+    return copy;
   }
   replaceChildren(...nodes: FakeNode[]): void {
     for (const child of this.childNodes) child.parentNode = null;
@@ -156,6 +176,19 @@ class TokenList {
   }
 }
 
+/** A selector of compounds, each inside the one before it, as `.field input`. */
+function matchesPath(el: FakeElement, sel: string): boolean {
+  const parts = sel.split(/\s+(?![^[]*\])/);
+  if (!matchesCompound(el, parts.pop() ?? '')) return false;
+  let up = el.parentElement;
+  for (const part of parts.reverse()) {
+    while (up !== null && !matchesCompound(up, part)) up = up.parentElement;
+    if (up === null) return false;
+    up = up.parentElement;
+  }
+  return true;
+}
+
 function matchesCompound(el: FakeElement, sel: string): boolean {
   if (sel === '') return false;
   let rest = sel;
@@ -165,7 +198,10 @@ function matchesCompound(el: FakeElement, sel: string): boolean {
     rest = rest.slice(tag.length);
   }
   while (rest.length > 0) {
-    if (rest.startsWith('.')) {
+    if (rest.startsWith(':not(:disabled)')) {
+      if (el.disabled) return false;
+      rest = rest.slice(':not(:disabled)'.length);
+    } else if (rest.startsWith('.')) {
       const match = /^\.([\w-]+)/.exec(rest);
       if (match === null || !el.classList.contains(match[1] ?? '')) return false;
       rest = rest.slice(match[0].length);
@@ -192,6 +228,10 @@ export class FakeElement extends FakeNode {
   readonly attrs = new Map<string, string>();
   readonly dataset: Record<string, string> = {};
   readonly style = new Style();
+  /** Whether it stands in the page, under its body. */
+  get isConnected(): boolean {
+    return this.ownerDocument.body.contains(this);
+  }
   classList: TokenList;
   readonly listeners = new Map<string, Listener[]>();
   /** The list's content height follows what is mounted, when a test says how. */
@@ -222,14 +262,13 @@ export class FakeElement extends FakeNode {
     this.drawn = value;
   }
   value = '';
-  private off = false;
+  /** As in a browser: the property and the attribute are one, and a control that is disabled loses the focus. */
   get disabled(): boolean {
-    return this.off;
+    return this.hasAttribute('disabled');
   }
-  /** As in a browser: a control that is disabled loses the focus. */
   set disabled(value: boolean) {
-    this.off = value;
-    if (value && this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body;
+    if (value) this.setAttribute('disabled', '');
+    else this.removeAttribute('disabled');
   }
   /** As in a browser: the attribute when it is there, else 0 for a control and -1 for anything else. */
   get tabIndex(): number {
@@ -247,8 +286,20 @@ export class FakeElement extends FakeNode {
     this.tagName = tagName;
     this.classList = new TokenList(this);
   }
+  /** As in a browser: the copy has its own attributes, data, style and classes, and no listeners. */
+  override cloneNode(deep = false): FakeNode {
+    const copy = super.cloneNode(deep) as FakeElement;
+    return Object.assign(copy, { attrs: new Map(this.attrs), dataset: { ...this.dataset }, style: this.style.copy(), classList: new TokenList(copy), listeners: new Map() });
+  }
   get id(): string {
     return this.attrs.get('id') ?? '';
+  }
+  /** As in a browser: the attribute, which a copy keeps. */
+  get placeholder(): string {
+    return this.attrs.get('placeholder') ?? '';
+  }
+  set placeholder(value: string) {
+    this.setAttribute('placeholder', value);
   }
   get className(): string {
     return this.attrs.get('class') ?? '';
@@ -265,6 +316,7 @@ export class FakeElement extends FakeNode {
   }
   setAttribute(name: string, value: string): void {
     this.attrs.set(name, String(value));
+    if (name === 'disabled' && this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body;
     if (name.startsWith('data-')) {
       const key = name.slice(5).replace(/-([a-z])/g, (_all, letter: string) => letter.toUpperCase());
       this.dataset[key] = String(value);
@@ -323,7 +375,7 @@ export class FakeElement extends FakeNode {
     return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
   }
   matches(selector: string): boolean {
-    return selector.split(',').some((part) => matchesCompound(this, part.trim()));
+    return selector.split(',').some((part) => matchesPath(this, part.trim()));
   }
   closest(selector: string): FakeElement | null {
     if (this.matches(selector)) return this;

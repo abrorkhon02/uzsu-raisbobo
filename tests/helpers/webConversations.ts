@@ -2,7 +2,7 @@ import { request as httpRequest } from 'node:http';
 import { afterAll, afterEach, expect } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import type { Transcriber } from '../../src/model/transcribe';
-import type { AnswerPage, Conversation, ConversationId } from '../../src/store/types';
+import type { AnswerPage, Conversation, ConversationId, StoredSource } from '../../src/store/types';
 import { send, type Raw } from './answerPageWeb';
 import { post, signed, startChatServer, type ChatServerOptions, type Started } from './chatWeb';
 import { text } from './fakeModel';
@@ -75,11 +75,11 @@ export const open = ({ h, port }: Started, pageId: string, userId = AMINA): Prom
   send(port, 'POST', `/api/answers/${pageId}`, JSON.stringify({ initData: signed(h, userId) }), { 'content-type': 'application/json' });
 
 /** A model answer long enough for a page of its own. */
-export const long = (words: string): ReturnType<typeof text> => text(`${words}\n---details---\n${Array.from({ length: 24 }, (_, i) => `- Note ${i}: padding that keeps the details long`).join('\n')}`);
+export const long = (words: string): ReturnType<typeof text> => text(`${words}\n---details---\n${Array.from({ length: 40 }, (_, i) => `- Note ${i}: padding that keeps the details long`).join('\n')}`);
 
 export interface Answered {
   question: { id: number };
-  answer: { id: number; markdown: string; pageId?: string } | null;
+  answer: { id: number; markdown: string; whole?: string; pageId?: string } | null;
   notice?: string;
   conversation?: { id: string; kind: string; title: string };
 }
@@ -142,9 +142,9 @@ export async function chat(h: Harness, id: string, userId: number, title: string
 }
 
 /** A question of 31 minutes ago and its answer a minute later. */
-export async function exchange(h: Harness, conversationId: ConversationId, id: number, words: string, userId = AMINA, answer: { rank?: 'exec' | 'officer' | 'member'; card?: boolean; pageId?: string } = {}): Promise<void> {
+export async function exchange(h: Harness, conversationId: ConversationId, id: number, words: string, userId = AMINA, answer: { rank?: 'exec' | 'officer' | 'member'; card?: boolean; pageId?: string; sourceChatIds?: number[]; originChatId?: number; sources?: StoredSource[]; text?: string } = {}): Promise<void> {
   const at = (minutes: number): Date => new Date(h.now.value.getTime() - minutes * 60_000);
-  const { rank = 'exec', card = false, pageId } = answer;
+  const { rank = 'exec', card = false, pageId, text: said = `${words} answer`, ...drawn } = answer;
   const row = { chatId: userId, conversationId, threadId: null, chatTitle: null };
   await h.rawStore.recordChatMessage({ ...row, messageId: id, senderId: userId, senderName: 'Someone', date: at(31), text: `${words} question` });
   await h.rawStore.recordChatMessage({
@@ -153,8 +153,8 @@ export async function exchange(h: Harness, conversationId: ConversationId, id: n
     senderId: null,
     senderName: 'RaisBobo',
     date: at(30),
-    text: `${words} answer`,
-    answer: { replyTo: id, askerId: userId, tier: rank === 'exec' ? 'exec' : 'member', rank, card, ...(pageId === undefined ? {} : { pageId }) },
+    text: said,
+    answer: { replyTo: id, askerId: userId, tier: rank === 'exec' ? 'exec' : 'member', rank, card, ...(pageId === undefined ? {} : { pageId }), ...drawn },
   });
 }
 

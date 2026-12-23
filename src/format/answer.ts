@@ -26,20 +26,22 @@ export function capDetails(text: string, max: number): string {
   const at = room.lastIndexOf('\n');
   // A spoiler cut mid-line would lose its closing bars and show its text, so it goes whole.
   if (at <= 0) return /^\s*\|\|(?!\|)/.test(text) ? '…' : `${truncate(text, max).slice(0, -1).trimEnd()}…`;
-  const kept = room.slice(0, at).trimEnd();
-  // A last line that is a spoiler stays intact: the ellipsis goes on a line of its own.
-  if (/\|\|\s*$/.test(kept)) return `${kept}\n…`;
-  // A cut inside a fenced block closes the fence first, so the ellipsis stays outside the pre.
+  return markCut(room.slice(0, at).trimEnd());
+}
+
+/**
+ * A text whose end was cut off, marked with an ellipsis. After a spoiler or a closing fence the ellipsis takes a line of
+ * its own, since on theirs it would undo them. A code block the cut left open is closed first.
+ */
+export function markCut(kept: string): string {
+  const lines = kept.split('\n');
+  const last = lines.at(-1)!;
   if (hasOpenFence(kept)) {
-    const lastBreak = kept.lastIndexOf('\n');
     // An opening fence as the last kept line would become an empty pre, so it goes with the cut.
-    if (isOpeningFence(kept.slice(lastBreak + 1))) {
-      const withoutFence = kept.slice(0, Math.max(lastBreak, 0)).trimEnd();
-      return `${withoutFence}…`;
-    }
-    return `${kept}\n\`\`\`\n…`;
+    const before = lines.slice(0, -1).join('\n').trimEnd();
+    return isOpeningFence(last) && !hasOpenFence(before) ? markCut(before) : `${kept}\n\`\`\`\n…`;
   }
-  return `${kept}…`;
+  return /\|\|\s*$/.test(last) || isClosingFence(last) ? `${kept}\n…` : `${kept}…`;
 }
 
 /** A fenced block's opening and closing line indices; an unclosed fence ends on the last line. */
@@ -109,6 +111,9 @@ export function parseAnswer(text: string, tier: AnswerTier, cap: number = MAX_DE
   return { summary, details: rest.length === 0 ? null : capDetails(rest, cap) };
 }
 
+/** An answer in one text: its summary, then its details. */
+export const wholeText = ({ summary, details }: AnswerParts): string => (details === null ? summary : `${summary}\n\n${details}`);
+
 /** A page the answer drew on. */
 export interface AnswerSource {
   title: string;
@@ -119,9 +124,14 @@ export interface AnswerSource {
   workspace?: string;
   /** A web search result; listed only under a text that shows no link (`listedSources`). */
   web?: true;
+  /** Where the answer cites it, as offsets in the answer's text (`citations.ts`); absent without a mark. */
+  marks?: readonly number[];
 }
 
+/** The most sources under a Telegram message, and of an answer that names none. */
 export const MAX_SOURCES = 3;
+/** The most sources of one kind an answer holds, and the most the Mini App shows. */
+export const MAX_APP_SOURCES = 8;
 /** Longest source button label. */
 export const MAX_SOURCE_BUTTON_CHARS = 30;
 
@@ -192,19 +202,24 @@ export class SourceCollector {
   }
 
   /**
-   * The sources of the answer, knowledge pages first, each kind at most MAX_SOURCES. `used` holds the page ids and
-   * addresses the answer named, a bare host standing for one address of its site (`siteAddress`); a list that names none
-   * of the given sources counts as no list. Without a list the pages given unasked are left out.
+   * The sources of the answer, knowledge pages first. `marked` holds the addresses its marks name, in the order of the
+   * text, and `used` the page ids and addresses of its list, a bare host standing for one address of its site
+   * (`siteAddress`). A source in either counts, the marked ones first, each kind at most MAX_APP_SOURCES. Without a mark a
+   * list that names none of the given sources counts as no list, and without a list each kind holds at most MAX_SOURCES
+   * and the pages given unasked are left out.
    */
-  sources(used?: readonly string[]): AnswerSource[] {
+  sources(used?: readonly string[], marked: readonly string[] = []): AnswerSource[] {
     const pages = new Map([...this.opened, ...this.hits, ...this.offered]);
     const web = new Map([...this.web, ...this.cited]);
-    if (used !== undefined) {
-      const wanted = new Set(used.map((ref) => sourceKey((BARE_HOST.test(ref) ? siteAddress(ref, [this.cited.keys(), web.keys()]) : null) ?? ref)));
-      const named = [...pages.values(), ...web.values()].filter(({ url, pageId }) => wanted.has(sourceKey(url)) || (pageId !== undefined && wanted.has(sourceKey(pageId))));
-      if (named.length > 0 || used.length === 0) return capped(named.filter((source) => source.web !== true), named.filter((source) => source.web === true));
+    const cited = new Set(marked);
+    if (used !== undefined || cited.size > 0) {
+      const wanted = new Set((used ?? []).map((ref) => sourceKey((BARE_HOST.test(ref) ? siteAddress(ref, [this.cited.keys(), web.keys()]) : null) ?? ref)));
+      const all = [...pages.values(), ...web.values()];
+      const listed = all.filter(({ url, pageId }) => !cited.has(url) && (wanted.has(sourceKey(url)) || (pageId !== undefined && wanted.has(sourceKey(pageId)))));
+      const named = [...[...cited].flatMap((url) => pages.get(url) ?? web.get(url) ?? []), ...listed];
+      if (named.length > 0 || used?.length === 0) return capped(named.filter((source) => source.web !== true), named.filter((source) => source.web === true), MAX_APP_SOURCES);
     }
-    return capped([...(this.opened.size > 0 ? this.opened : this.hits).values()], [...this.cited.values()]);
+    return capped([...(this.opened.size > 0 ? this.opened : this.hits).values()], [...this.cited.values()], MAX_SOURCES);
   }
 
   /** The addresses the answer points to, for the link rule (`LinkPolicy.pointedUrls`): those it named, then those it cites. */
@@ -218,7 +233,7 @@ export class SourceCollector {
 /** A host written alone, as the answer may name a web result. */
 const BARE_HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
 
-const capped = (pages: readonly AnswerSource[], web: readonly AnswerSource[]): AnswerSource[] => [...pages.slice(0, MAX_SOURCES), ...web.slice(0, MAX_SOURCES)];
+const capped = (pages: readonly AnswerSource[], web: readonly AnswerSource[], max: number): AnswerSource[] => [...pages.slice(0, max), ...web.slice(0, max)];
 
 /** A page id or an address as the model may write it: a page id with or without its dashes, an address with or without its last slash. */
 const sourceKey = (ref: string): string => (/^[0-9a-f-]{32,36}$/i.test(ref) ? ref.replaceAll('-', '').toLowerCase() : ref.replace(/\/$/, ''));
@@ -233,11 +248,18 @@ export interface SourceButton {
  * How a source is named wherever sources are listed: a Notion page by its title, with the DE/UK prefix when present, and
  * anything else by its host first, since a web page chooses its own title and could call itself one of ours.
  */
-export function sourceLabel({ title, url, pageId, workspace }: AnswerSource): string {
-  const name = title.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim();
-  const host = new URL(url).hostname.replace(/^www\./, '');
-  if (pageId === undefined) return name === '' ? host : `${host}: ${name}`;
-  return `${workspace === undefined ? '' : `${workspace} · `}${name || host}`;
+export function sourceLabel(source: AnswerSource): string {
+  const title = sourceTitle(source);
+  const host = siteOf(source);
+  return source.pageId !== undefined || title === host ? title : `${host}: ${title}`;
+}
+
+const siteOf = ({ url }: AnswerSource): string => new URL(url).hostname.replace(/^www\./, '');
+
+/** The title of a source alone, for a place that shows its site beside it; the site where it has none. */
+export function sourceTitle(source: AnswerSource): string {
+  const name = source.title.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim();
+  return `${source.pageId === undefined || source.workspace === undefined ? '' : `${source.workspace} · `}${name || siteOf(source)}`;
 }
 
 /**

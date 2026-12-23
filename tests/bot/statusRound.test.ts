@@ -301,8 +301,8 @@ describe('reply to a status ask', () => {
       [
         '2 Linear changes',
         '',
-        '1. OPS-12: move to Done',
-        '2. OPS-13: move to In Review, move due date to 13 Nov',
+        '1. OPS-12 Book the hall for the winter meetup: move to Done (was Todo)',
+        '2. OPS-13 Order tea for the meetup: move to In Review (was In Progress), move due date to 13 Nov (was 10 Nov)',
       ].join('\n'),
     );
     expect(cards[0]!.buttons.map((button) => button.text)).toEqual(['✅ Do it', 'Cancel']);
@@ -424,7 +424,6 @@ describe('status round access', () => {
     expect(allowed.is_error).toBeUndefined();
     const result = JSON.parse(allowed.content) as RoundResult;
     expect(result.asked.map((entry) => [entry.name, entry.topic, entry.issues])).toEqual([['Amina', 'Operations', ['OPS-12']]]);
-    expect(JSON.stringify(target.model.requests[0]!.system)).toContain('Status rounds:');
     const toolNames = ((target.model.requests[0]!.tools ?? []) as { name?: string }[]).map((entry) => entry.name);
     expect(toolNames).toEqual(expect.arrayContaining(['status_round', 'status_round_report']));
   });
@@ -530,6 +529,21 @@ describe('answered mark after admission', () => {
 });
 
 describe('status reply scope', () => {
+  it('has the status and Linear change tools loaded with their rules, whatever the words of the reply are', async () => {
+    await seedAsk(h, { messageId: 500, personTelegramId: TG.amina.id, issueIdentifiers: ['OPS-12'] });
+    const before = h.model.requests.length;
+    h.model.script(text('Noted.'));
+
+    await h.send(replyToBotInTopic(TG.amina, GROUP_ID, OPS_TOPIC, 500, 'all good, finished yesterday'));
+
+    const [, loads, given, rules] = h.model.requests[before]!.messages;
+    expect((loads!.content as { input: unknown }[]).map((block) => block.input)).toEqual([{ group: 'linear_changes' }, { group: 'status' }]);
+    expect(JSON.stringify(given)).toContain('{"type":"tool_reference","tool_name":"linear_batch"}');
+    expect(JSON.stringify(given)).toContain('{"type":"tool_reference","tool_name":"status_round"}');
+    expect(rules!.role).toBe('system');
+    expect(rules!.content).toContain('Status rounds: status_round asks people about their Linear issues');
+  });
+
   it('shows an officer only the asked issues of their own teams', async () => {
     const { target } = await officerHarness();
     await seedAsk(target, { messageId: 500, personTelegramId: OFFICER.id, issueIdentifiers: ['OPS-12', 'IT-7'] });
@@ -560,12 +574,12 @@ describe('status reply scope', () => {
     await target.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: OFFICER.id, source: 'card', now: target.now.value });
     await seedAsk(target, { messageId: 500, personTelegramId: OFFICER.id, issueIdentifiers: ['OPS-12'] });
     target.model.script(text('Noted.'));
-    await target.send(replyToBotInTopic(OFFICER, GROUP_ID, OPS_TOPIC, 500, 'OPS-12 is done.'));
+    await target.send(replyToBotInTopic(OFFICER, GROUP_ID, OPS_TOPIC, 500, 'OPS-12 is done, your status round can close.'));
 
     expect(target.model.requests).toHaveLength(1);
     expect(statusBlockOf(target, 0)).toBeUndefined();
     expect(JSON.stringify(target.model.requests[0]!.messages)).not.toContain('Status ask reply');
-    expect(JSON.stringify(target.model.requests[0]!.system)).not.toContain('Status rounds:');
+    expect(JSON.stringify(target.model.requests[0]!)).not.toContain('Status rounds:');
     expect((await target.rawStore.listStatusAsksSince(GROUP_ID, new Date(0)))[0]!.answeredAt).not.toBeNull();
   });
 });

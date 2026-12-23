@@ -118,7 +118,7 @@ describe('action row: a question sent from the chat', () => {
 
     await answer(server, { status: 500, body: null });
 
-    expect(list(page).querySelector('.retry')).not.toBeNull();
+    expect(list(page).querySelector('[data-action="retry"]')).not.toBeNull();
     expect(rowUnder(page)).toEqual(['2']);
   });
 

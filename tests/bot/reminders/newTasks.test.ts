@@ -4,6 +4,7 @@ import {
   DEPARTMENTS_CONFIG,
   GROUP,
   LINEAR_IDS,
+  loseNextAnswer,
   makeIssue,
   personOf,
   press,
@@ -94,7 +95,8 @@ describe('the first poll', () => {
     // Her Linear account appears together with a task she already has: it is recorded silently, not announced.
     h.linear.addUser({ id: LINEAR_IDS.dilnoza, name: 'Dilnoza Saidova', email: 'dilnoza@example.org' });
     h.linear.setIssue(makeIssue({ id: 'd1', identifier: 'FIN-1', assigneeId: LINEAR_IDS.dilnoza }));
-    h.now.value = new Date(h.now.value.getTime() + 5 * 60 * 1000);
+    // The list of Linear users is read again after ten minutes.
+    h.now.value = new Date(h.now.value.getTime() + 10 * 60 * 1000);
     await h.app.newTasks.run();
     expect(h.tg.textsIn(GROUP.chatId, GROUP.financeTopic)).toEqual([]);
     expect((await h.store.findPersonByEmail('dilnoza@example.org'))!.seededAt).not.toBeNull();
@@ -115,7 +117,7 @@ describe('the first poll', () => {
 });
 
 describe('a new assignment', () => {
-  it('is posted in the department topic with the mention, the task, its team, its due date, the task buttons and an Open in Linear button, silently', async () => {
+  it('is posted in the department topic with the mention, the task, its team, its due date, the task buttons, Open in Linear and Open Rais, silently', async () => {
     await seeded();
     assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners', dueDate: '2026-11-03', url: 'https://linear.app/example/issue/OPS-9' });
 
@@ -132,6 +134,7 @@ describe('a new assignment', () => {
       { text: '💤 Tomorrow', data: `z:${qid('new1')}` },
       { text: '🔕 Stop for this task', data: `m:${qid('new1')}` },
       { text: 'Open in Linear', url: 'https://linear.app/example/issue/OPS-9' },
+      { text: 'Open Rais', url: 'https://t.me/raisbobo_test_bot' },
     ]);
   });
 
@@ -237,7 +240,7 @@ describe('a new assignment', () => {
     expect(ops()).toEqual([]);
   });
 
-  it('announces nothing for an assignee who is in no department or not in people.json', async () => {
+  it('reaches nobody for an assignee without the bot and without a department, or not in people.json, and counts the first', async () => {
     const partial = await createHarness({
       departments: { ...DEPARTMENTS_CONFIG, departments: DEPARTMENTS_CONFIG.departments.filter((d) => d.key === 'finance') },
     });
@@ -248,28 +251,27 @@ describe('a new assignment', () => {
 
     const summary = await partial.app.newTasks.run();
 
-    expect(summary).toMatchObject({ people: 1, noDepartment: 2, announced: 0 });
+    expect(summary).toMatchObject({ people: 3, unreached: 1, announced: 0, posted: 0, failures: 0 });
     expect(partial.tg.callsOf('sendMessage')).toEqual([]);
-    expect(partial.linear.callsOf('listAssignedOpenIssues').map(([id]) => id)).not.toContain(LINEAR_IDS.amina);
   });
 
-  it('tries again at the next poll when the message could not be sent', async () => {
+  it('tries again at the next poll when Telegram refused the message', async () => {
     await seeded();
     assign({ id: 'new1', identifier: 'OPS-9' });
-    h.tg.failNext('sendMessage', 500, 'Internal Server Error');
-    expect(await h.app.newTasks.run()).toMatchObject({ announced: 0, failures: 1 });
+    h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long');
+    expect(await h.app.newTasks.run()).toMatchObject({ posted: 0, failures: 1 });
     expect(ops()).toEqual([]);
-    expect(await h.app.newTasks.run()).toMatchObject({ announced: 1, failures: 0 });
+    expect(await h.app.newTasks.run()).toMatchObject({ posted: 1, failures: 0 });
     expect(ops()).toHaveLength(1);
   });
 
-  it('does not ask again every poll when the bot may not post (403)', async () => {
+  it('does not ask again every poll when the bot may not post in the group (403)', async () => {
     await seeded();
     assign({ id: 'new1', identifier: 'OPS-9' });
-    h.tg.failNext('sendMessage', 403, 'Forbidden: bot was kicked from the supergroup chat');
+    h.tg.failNext('sendMessage', 403, 'Forbidden: bot was kicked from the supergroup chat', GROUP.chatId);
     await h.app.newTasks.run();
     await h.app.newTasks.run();
-    expect(h.tg.calls.filter((c) => c.method === 'sendMessage')).toHaveLength(1);
+    expect(h.tg.calls.filter((c) => c.method === 'sendMessage' && c.payload.chat_id === GROUP.chatId)).toHaveLength(1);
   });
 
   it('skips a person whose tasks cannot be read and goes on with the others', async () => {
@@ -277,7 +279,7 @@ describe('a new assignment', () => {
     assign({ id: 'a1', identifier: 'OPS-1' });
     assign({ id: 'b1', identifier: 'OPS-2' }, LINEAR_IDS.bek);
     h.linear.failNext('listAssignedOpenIssues');
-    expect(await h.app.newTasks.run()).toMatchObject({ failures: 1, announced: 1 });
+    expect(await h.app.newTasks.run()).toMatchObject({ failures: 1, posted: 1 });
     expect(mentioning('Amina')).toEqual([]);
     expect(mentioning('Bekzod')).toHaveLength(1);
   });
@@ -412,5 +414,21 @@ describe('the buttons of a new-task notice', () => {
     h.tg.reset();
     await h.app.reminders.run();
     expect(ops().filter((t) => t.includes('OPS-9'))).toEqual([]);
+  });
+});
+
+describe('a notice that may already have arrived', () => {
+  it('is never sent again when the connection reset', async () => {
+    h = await createHarness({ started: [TG.amina] });
+    await seeded();
+    assign({ id: 'new1', identifier: 'OPS-9' });
+    loseNextAnswer(h, TG.amina.id, 'reset');
+
+    await h.app.newTasks.run();
+    await h.app.newTasks.run();
+    await h.app.newTasks.run();
+
+    expect(h.tg.textsTo(TG.amina.id)).toHaveLength(1);
+    expect(ops()).toEqual([]);
   });
 });

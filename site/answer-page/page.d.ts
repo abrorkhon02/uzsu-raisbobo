@@ -18,11 +18,11 @@ export interface MountElement extends MountNode {
 }
 
 /** The Markdown as a tree: a lead section, then one card per h1, h2 or bold-only paragraph. */
-export function parse(markdown: string): PageNode[];
+export function parse(markdown: string, cited?: { sources?: Array<{ title: string; url: string; ours?: true }>; marks?: Array<{ at: number; n: number }> }): PageNode[];
 
 /** The tree of the answer screen: the title, the date, the cards and the footer saying how long the answer is kept. */
 export function answerTree(
-  answer: { question: string; createdAt: string; removeAt: string; markdown: string; sources?: Array<{ title: string; url: string }> },
+  answer: { question: string; createdAt: string; removeAt: string; markdown: string; sources?: Array<{ title: string; url: string; ours?: true }>; marks?: Array<{ at: number; n: number }> },
   locale: string | undefined,
   timeZone?: string,
 ): PageNode[];
@@ -45,6 +45,7 @@ export function submitFollowUp(
   value: string,
   hash: string,
   replace?: (url: string) => void,
+  quote?: { start: number; end: number },
 ): 'sent' | 'empty' | 'refused';
 
 /** Where the follow-up composer leaves the question for the chat, in sessionStorage only. */
@@ -53,7 +54,7 @@ export const FOLLOWUP_KEY: string;
 export const FROM_CHAT_KEY: string;
 
 /** The trimmed follow-up entry for one page, or null when the field is empty, over the limit or the page id is malformed. */
-export function followUpEntry(pageId: string, value: string): { pageId: string; text: string } | null;
+export function followUpEntry(pageId: string, value: string, quote?: { start: number; end: number }): { pageId: string; text: string; quote?: { start: number; end: number } } | null;
 
 /** Builds the DOM for a tree; a tag or attribute outside the allowlist throws. */
 export function mount(doc: MountDocument, node: PageNode): MountNode;

@@ -133,7 +133,7 @@ export function errorSummary(error: unknown): ErrorSummary {
   return summary;
 }
 
-/** Logs an error by class, code and status only. */
-export function logError(logger: Logger, error: unknown, event: string): void {
-  logger.error({ err: errorSummary(error) }, event);
+/** Logs an error by class, code and status only; `fields` holds names and codes, never a message or a value. */
+export function logError(logger: Logger, error: unknown, event: string, fields: { tool?: string; reason?: string } = {}): void {
+  logger.error({ err: errorSummary(error), ...fields }, event);
 }

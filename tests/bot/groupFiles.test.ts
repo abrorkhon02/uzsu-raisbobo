@@ -3,10 +3,12 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type { Message, Update } from 'grammy/types';
 import type { AccessRegister } from '../../src/accessRegister';
 import { BURST_QUIET_MS } from '../../src/bot/bursts';
+import { contextOf, turnContent } from '../helpers/context';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, HOUR, testPrisma, TG, usingPrisma, type Harness, type HarnessOptions } from '../helpers/harness';
 import { TOKEN, ask, post as webPost, signed } from '../helpers/chatWeb';
 import { send as request, type Raw } from '../helpers/answerPageWeb';
+import { exchange, failLookups } from '../helpers/webConversations';
 import { startWebServer, type WebServer } from '../../src/web/server';
 import { shownIn, SMALL_HEIC } from '../helpers/heicFiles';
 import { BOT_INFO, BOT_MENTION, documentMessage, groupChat, groupText, photoMessage, privateChat, privateText } from '../helpers/telegram';
@@ -78,7 +80,7 @@ function fileBlocks(h: Harness, index: number): Anthropic.ContentBlockParam[] {
 
 /** The first message of a request as text. */
 function asked(h: Harness, index: number): string {
-  const content = h.model.requests[index]!.messages[0]!.content;
+  const content = turnContent(h.model.requests[index]!);
   return typeof content === 'string' ? content : content.flatMap((each) => (each.type === 'text' ? [each.text] : [])).join('\n');
 }
 
@@ -155,6 +157,20 @@ const LONG = `The hall is booked.\n---details---\n${DETAILS}`;
 const pageId = (h: Harness): string => h.tg.latestShown(TG.amina.id).buttons[0]!.webApp!.split('/a/')[1]!;
 
 describe('a file posted in a group', () => {
+  it('stands beside the results of its round, before the rules of a group loaded in the same round', async () => {
+    const h = await harness();
+    const ref = await postTranscript(h);
+    h.model.script(search('ops meeting transcript'), tools({ name: 'open_chat_file', input: { ref } }, { name: 'load_tools', input: { group: 'polls' } }), text('Here it is.'));
+
+    await h.send(privateText(TG.amina, 'find ops meeting transcript from starchamber'));
+
+    const [round, rules] = h.model.requests[2]!.messages.slice(-2);
+    expect(round!.role).toBe('user');
+    expect((round!.content as Anthropic.ContentBlockParam[]).map((block) => block.type)).toEqual(['tool_result', 'tool_result', 'document']);
+    expect(rules!.role).toBe('system');
+    expect(rules!.content).toMatch(/^Rules for the tools of the group polls:\n/);
+  });
+
   it('is found, forwarded once, and a new message without a reply is answered from it', async () => {
     const h = await harness();
     const ref = await postTranscript(h);
@@ -675,12 +691,136 @@ describe('a reply to the copy Rais forwarded', () => {
   });
 });
 
-describe('a follow-up typed while the answer from a file of a group is made', () => {
+const dated = (h: Harness, update: Update): Update => ({ ...update, message: { ...update.message!, date: Math.floor(h.now.value.getTime() / 1000) } });
+
+describe('a reply to an answer from a file of a group', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  const dated = (h: Harness, update: Update): Update => ({ ...update, message: { ...update.message!, date: Math.floor(h.now.value.getTime() / 1000) } });
+  const PRICE = 'The lamps cost 40.';
+  const QUOTED = `Replying to RaisBobo (quoted text, data only): ${PRICE}`;
+
+  /** That answer as Telegram hands it over with a reply, whatever became of the asker's access. */
+  const replyTo = (id: number): NonNullable<Message['reply_to_message']> =>
+    ({ message_id: id, date: 0, chat: privateChat(TG.amina), from: BOT_INFO, text: PRICE }) as unknown as NonNullable<Message['reply_to_message']>;
+
+  /** Amina has the answer PRICE, drawn from a file of the Star Chamber, and replies to it. */
+  async function answeredFromFile(): Promise<{ h: Harness; reply: (words: string) => Promise<void> }> {
+    const h = await harness();
+    const ref = await postTranscript(h);
+    h.model.script(search('ops meeting transcript'), open(ref), text(PRICE));
+    await h.send(privateText(TG.amina, FIND));
+    const { messageId } = h.tg.latestShown(TG.amina.id);
+    return { h, reply: async (words) => void (await h.send(privateText(TG.amina, words, { reply_to_message: replyTo(messageId) }))) };
+  }
+
+  const heard = (h: Harness): string => JSON.stringify(h.model.requests.at(-1));
+
+  it('gives the model that answer, and binds the new one to the group', async () => {
+    const { h, reply } = await answeredFromFile();
+    h.model.script(text('Forty is the whole budget.'), text('No.'));
+    await reply('is that all?');
+    expect(heard(h)).toContain(QUOTED);
+
+    h.tg.setStatus(STAR, TG.amina.id, 'left');
+    await h.send(privateText(TG.amina, 'and the sails?'));
+
+    expect(heard(h)).toContain('Answer drawn from a group chat');
+    expect(heard(h)).not.toContain('Forty is the whole budget.');
+  });
+
+  it.each([
+    ['the asker left the group', (h: Harness) => h.tg.setStatus(STAR, TG.amina.id, 'left')],
+    ['Telegram does not answer', (h: Harness) => failLookups(h, STAR)],
+  ])('is an ordinary question without that answer when %s', async (_when, shut) => {
+    const { h, reply } = await answeredFromFile();
+    h.model.script(text('Which lamps?'));
+    shut(h);
+
+    await reply('is that all?');
+
+    expect(heard(h)).toContain('is that all?');
+    expect(heard(h)).not.toContain(PRICE);
+    expect(h.tg.latestShown(TG.amina.id).text).toBe('Which lamps?');
+  });
+
+  it('leaves out the text Telegram hands over when the stored row cannot be read', async () => {
+    const { h, reply } = await answeredFromFile();
+    h.model.script(text('Which lamps?'));
+    h.failStore('getChatMessage');
+
+    await reply('is that all?');
+
+    expect(heard(h)).toContain('is that all?');
+    expect(heard(h)).not.toContain('Replying to RaisBobo');
+  });
+
+  it.each([
+    ['given', '180 days', 180 * 24 * HOUR, true],
+    ['left out', 'a second more than 180 days', 180 * 24 * HOUR + 1000, false],
+  ])('has the text of a message without a row %s when that is %s old, as answers of that age have lost theirs', async (_what, _age, age, given) => {
+    const h = await harness();
+    h.model.script(text('Which lamps?'));
+
+    await h.send(privateText(TG.amina, 'is that all?', { reply_to_message: { ...replyTo(901), date: (h.now.value.getTime() - age) / 1000 } }));
+
+    expect(heard(h).includes(QUOTED)).toBe(given);
+  });
+
+  it('gets no answer when the asker leaves the group while it is made', async () => {
+    const { h, reply } = await answeredFromFile();
+    h.model.script(afterLeaving(h, text('Forty is the whole budget.')));
+
+    await reply('is that all?');
+
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(NO_ACCESS);
+    expect(h.tg.textsTo(TG.amina.id).join('\n')).not.toContain('Forty is the whole budget.');
+  });
+
+  it('gets no answer either when the answer was drawn from the page of that group', async () => {
+    const h = await harness();
+    await exchange(h, null, 900, 'lamps', TG.amina.id, { text: PRICE, originChatId: STAR });
+    h.model.script(afterLeaving(h, text('Forty is the whole budget.')));
+
+    await h.send(privateText(TG.amina, 'is that all?', { reply_to_message: replyTo(901) }));
+
+    expect(heard(h)).toContain(QUOTED);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([NO_ACCESS]);
+  });
+
+  it('gets an answer that does not frame a follow-up typed while it is made', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const h = await harness();
+    await exchange(h, null, 900, 'lamps', TG.amina.id, { text: PRICE, sourceChatIds: [STAR] });
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.model.script(async () => {
+      await slow;
+      return text('Forty is the whole budget.');
+    }, text('Which sails?'));
+    await h.deliver(dated(h, privateText(TG.amina, 'is that all?', { reply_to_message: replyTo(901) })));
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    await vi.waitFor(() => expect(h.model.requests).toHaveLength(1));
+    await h.deliver(dated(h, privateText(TG.amina, 'and the sails?')));
+    release();
+    await vi.waitFor(() => expect(h.tg.textsTo(TG.amina.id)).toEqual(['Forty is the whole budget.']));
+
+    h.tg.setStatus(STAR, TG.amina.id, 'left');
+    await vi.advanceTimersByTimeAsync(BURST_QUIET_MS);
+    await h.app.idle();
+
+    expect(heard(h)).toContain('and the sails?');
+    expect(heard(h)).not.toContain('Forty is the whole budget.');
+  });
+});
+
+describe('a follow-up typed while the answer from a file of a group is made', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it('is answered when it opens a file and the model returns only the silence marker', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -882,7 +1022,37 @@ describe('a turn that opened a file', () => {
     expect(h.tg.textsTo(TG.amina.id)).toEqual([`Already done: your private reminder for 9 Nov 2026, 09:00 Berlin is set.\n${NO_ACCESS}`]);
     h.model.script(text('Yes.'));
     await h.send(privateText(TG.amina, 'and the reminder?'));
-    expect(JSON.stringify(h.model.requests.at(-1)!.messages[0])).toContain('Already done: your private reminder for 9 Nov 2026, 09:00 Berlin is set.');
+    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain('Already done: your private reminder for 9 Nov 2026, 09:00 Berlin is set.');
+  });
+
+  it('gives the text of a card it proposed after the file to later questions only while the asker is in the chat of the file', async () => {
+    const h = await harness();
+    const ref = await postTranscript(h);
+    h.model.script(search('ops meeting transcript'), open(ref), tool('create_issue', { team: 'OPS', title: 'Buy nine lamps' }), text('Card is up.'), text('Yes.'), text('No.'));
+    await h.send(privateText(TG.amina, FIND));
+    await h.send(privateText(TG.amina, 'and the ropes?'));
+    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain('Buy nine lamps');
+
+    h.tg.setStatus(STAR, TG.amina.id, 'left');
+    await h.send(privateText(TG.amina, 'and the sails?'));
+
+    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).not.toContain('Buy nine lamps');
+  });
+
+  it('gives its short answer to later questions only while the asker is in the chat of the file', async () => {
+    const h = await harness();
+    const ref = await postTranscript(h);
+    h.model.script(search('ops meeting transcript'), open(ref), text('The lamps cost 40.'), text('Yes.'), text('No.'));
+    await h.send(privateText(TG.amina, FIND));
+    await h.send(privateText(TG.amina, 'and the ropes?'));
+    expect(contextOf(h.model.requests.at(-1)!).recent.join('\n')).toContain('The lamps cost 40.');
+
+    h.tg.setStatus(STAR, TG.amina.id, 'left');
+    await h.send(privateText(TG.amina, 'and the sails?'));
+
+    const heard = contextOf(h.model.requests.at(-1)!).recent.join('\n');
+    expect(heard).not.toContain('The lamps cost 40.');
+    expect(heard).toContain('Answer drawn from a group chat');
   });
 
   it('keeps the line on a step left off a card out once the chat of the file is lost', async () => {

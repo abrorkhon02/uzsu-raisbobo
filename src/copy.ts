@@ -267,6 +267,9 @@ export const cardStatus = {
   unconfirmed: '⚠️ Not confirmed, it may already be in Linear. Check before asking again.',
 } as const;
 
+/** Why a single action is not done when it was possibly made, whatever its kind. */
+export const MAY_BE_DONE = '⚠️ Not confirmed, it may be done already. Check before asking again.';
+
 /** The status line of an officer's Linear card refused at the press, before any change. */
 export const linearStatus = {
   /** A repeated new issue or comment that was found in Linear instead of made again. */
@@ -300,6 +303,10 @@ export const inviteStatus = {
 export const updateIssuesStatus = {
   interrupted: 'Interrupted: some of these changes may already be in Linear, check them:',
   notChanged: 'Not changed:',
+  /** `notChanged` for one step told apart from the others. */
+  notRun: 'Not changed.',
+  /** Leads the names of the steps the asker left out at the press. */
+  leftOut: 'Left out:',
   /** The first line of one page of a resolved linear_batch card that has several. */
   page: (page: number, pages: number): string => `Page ${page} of ${pages}`,
   /** The line of a long card while its steps run. */

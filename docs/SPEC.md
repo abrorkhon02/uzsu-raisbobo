@@ -108,24 +108,26 @@ answer the recheck is the exec rule in the chat of the question (`execIn`), so
 an exec who asked in a group is rechecked against that group's kind, not only
 against the exec list.
 
-The Goose features follow the same exec rule when the register is on. A button
-press is accepted only from an exec in the chat the button sits in (a failed
-lookup included) and anyone else gets an empty answer before any Linear read;
-`/pause`, `/resume`, `/tasks` and the other commands, in the group and in
-private chat, work only for an exec, and a non-exec private message goes on to
-the question path. The scheduled runs read nobody who is not an exec in the
-reminders chat: the roster of the daily reminder run and of the new-task
-notices keeps only people the exec rule passes in the reminders group right now,
-checked before any Linear read and before any stored state is created. The
-rule answers allowed, denied or lookup failed. A person it denies is left out
-of that run only and counted as `withheld` in the run summary. A person whose
-lookup fails is left out of that run too and counted as a failure, so the
-day's reminder run is marked failed and tried again (the new-task notices
-check again at the next poll). The exec tier is register-wide (membership in
-any exec group), so the scheduled reminders in Superheroes include execs of
-other exec groups; this is the owner's design. The private pings that follow a group post and a new-task
-notice are withheld when the person is not an exec right now or when the
-lookup fails.
+The Goose features follow the exec rule when the register is on, except for
+the private morning message, the reminder buttons and `/pause` and `/resume`.
+A button press is accepted from the person whose task it is while they may use
+RaisBobo at all (`useStatus`), in a private chat or in the reminders group.
+Whoever may not use RaisBobo, a failed lookup included, gets an empty answer
+before any Linear read, and Done asks again right before it writes.
+`/pause` and `/resume`, in private and in the group, work for everyone the
+people register knows who may use RaisBobo right now. `/tasks`, `/help` and
+`/board` work only for an exec, and in a private chat anyone else goes on to the
+question path. The daily reminder run writes in private to anyone who may use
+RaisBobo at all right now (`useStatus`, asked past the cache, before any stored
+state is created), because a person reads only their own tasks there. A post in
+the group, and the roster of the new-task notices, keep the exec rule in the
+reminders group right now. Each rule answers allowed, denied or lookup failed. A
+person it denies is left out of that run only and counted as `withheld` in the run
+summary. A person whose lookup fails is left out of that run too and counted as a
+failure, so the day's reminder run is marked failed and tried again (the new-task
+notices check again at the next poll). The exec tier is register-wide (membership
+in any exec group), so the posts in Superheroes include execs of other exec
+groups; this is the owner's design.
 
 ### Officers
 
@@ -145,8 +147,9 @@ person gets no tier.
   effort `low` with the member `maxAnswerTokens`, the member daily request
   cap and the member monthly pool, at most 2 tool rounds (plus one free round when a
   file is opened, and the last call without tools, up to 5 model calls, or 6 when a refused Linear write also gets its
-  free round) and 3 tool calls per round. Web search is not
-  offered to an officer.
+  free round) and 3 tool calls per round. When no Linear card was posted yet, the first response with a Linear
+  write after the last round still runs, once per turn, which is one more model call: looking up the team and the
+  tasks can take both rounds. Web search is not offered to an officer.
 - Tools: the member knowledge, memory, reminder, Google file, code question (when configured) and meeting tools
   (not `whats_new`), plus the Linear read tools, the Linear write tools and
   the status round tools only when the person's register entry carries a
@@ -184,13 +187,19 @@ person gets no tier.
   `linear_invite` card.
 - The card shows everything each step writes: a create step's description and a
   comment in full, as on their single cards, and "from the replied message" when a
-  create step links its source. A card longer than one Telegram message stays one
+  create step links its source. An update or comment step names its issue by key and
+  title, the title cut at 120 characters and without e-mail addresses. A card longer than one Telegram message stays one
   message shown page by page: pages are cut by size (the 4096 limit less a 300
   character margin, measured for the pending card, the plain fallback and the result
   card, each raw and after the link rule) and never inside a step. The header reads
   "N Linear changes · page P of M"; Previous and Next buttons (`act:pg:<id>:<page>`)
   edit the message to that page, ahead of Do it and Cancel, which act on every step.
-  Only the person who asked may turn pages, and a page press leaves no audit row. A card that
+  Only the person who asked may turn pages, and a page press leaves no audit row. Another page
+  holds steps the message has not shown yet, so of a card drawn from other chats a page is turned,
+  while it waits and on its results, only while those chats are open to the asker ("Answers drawn
+  from other chats"). Once they are closed the press says "This button no longer works.", after a
+  failed lookup "I could not check the message just now. Press again in a moment.", and the
+  message stays as it is. A card that
   fits one message has no page buttons. A step too long for a page of its own refuses
   the call and nothing is proposed.
 - One press of a `linear_batch` card runs every step in order. A card of more steps
@@ -469,21 +478,60 @@ Answers and Sources, option A). Code: `src/format/`.
   the answer, also doubled, in bold, over several lines, with other dashes or as
   `Quellen`. Closed and alone on a line it goes wherever it stands, any other form only at
   the end of the text: the same words inside a sentence stay. The
-  answer lists what it names. Without a
+  answer lists what it names and what its marks name (below). Without a mark and a
   readable marker, or when it names nothing the turn was given, the pages opened with
   `get_knowledge_page` count, with none the top `search_knowledge` hits, and the web
   results the text cites. A page given with the question before any search counts only when
-  the marker names it. At most three, deduplicated by url, as buttons under the
-  Telegram message and as the source row in the Mini App. A web result is listed only
+  the marker or a mark names it. Deduplicated by url, at most three (`MAX_SOURCES`) as
+  buttons under the Telegram message, the first three in the order of their numbers, and at
+  most eight (`MAX_APP_SOURCES`) under the answer in the Mini App. Both limits count only what
+  the reader may see. A web result is listed only
   where the text shown holds no link, decided for each place: a Telegram message may
   carry the link while the app, whose stored text has none, lists the result. An address
   in code is no link. A Notion
-  page is named by its title, a web result by its host first (`yr.no: Cologne weather`),
-  since a page chooses its own title. A bare host in the text opens the address the
+  page is named by its title, a web result in Telegram by its host first (`yr.no: Cologne weather`),
+  since a page chooses its own title; the Mini App shows the host on a line of its own. A bare host in the text opens the address the
   answer names, then the one it cites, then the only one on that site; with several it
   opens the site's front page.
-- Sources are stored with the answer's row (`chat_messages.sources`: title, address and
-  Notion page id), apart from the text the model reads back. The chat history and the page
+- Marks (`src/format/citations.ts`): code gives each knowledge page of a turn a short id,
+  `cite` (`s1`, `s2`), beside its result, and the model writes `[[s1]]` behind a sentence that
+  rests on it (`MARKS_RULE`). A valid mark makes its page a source, also when the marker leaves
+  it out. A web result gets its place from the citations of the API, never from a mark of the
+  model. Every mark is taken off before anything reads the answer, so stored text, history, Telegram
+  and posts hold none. In an answer a mark is any `[[...]]` on one line that holds an `s<number>`, whatever else is
+  in it; the ids in it that this turn gave become numbers. Single or round brackets around nothing
+  but ids this turn gave (`[s1, s2]`, `(s1)`) go too, without a number; a `[` or `(` right behind a letter, a
+  digit or `_` is no mark (`rows[s1]`, `strcmp(s1, s2)`). In code, double brackets go only with an id of this
+  turn and single ones stay. In every text of a tool's input, which is read before the call runs, only double
+  brackets that hold nothing but ids of this turn go, one or a list; everything else stays word for word.
+  Any other bracket is the text's own. Places are UTF-16 offsets beside the
+  text and move with it through the link rule and the details marker; one that cannot be
+  carried over for certain, or that would stand inside a word, a link or code, is dropped, and
+  its source stays. At most 40 marks of an answer are read.
+- Numbers: sources count from 1 in the order of their first marks, then come those without
+  one. `shownSources` numbers what the reader may see, after the others are taken out with
+  their marks, so nothing tells that one is missing. The Mini App gets `marks: [{ at, n }]` beside
+  `sources` with a sent answer, in the history, for the answer a thread follows and on the page of a long
+  answer; `n` stands at offset `at` of the text. The spoken label of a number is its source's number and
+  title, and the site too for a source not marked `ours`. None come with a single source, with an
+  answer from before marks, or with the row of a Telegram message.
+- Sources in the Mini App (`site/chat/assets/sources.js`): a chat bubble, the answers of a
+  thread and the answer page draw them alike. Under the answer stands one line: "N sources",
+  or for a single source its title, which is the link itself. The list has one row per source,
+  with its title and below it the site, left out where the title already says it. "UzSU page"
+  stands there only for a source the server marks `ours`, one with the id of one of our Notion pages;
+  a link from the text and a web result, also one on Notion, show their host. Where the text has numbers, each row carries its number. Under 560 px the
+  list is a sheet that holds the focus and Tab, from 560 px a popover. Escape, Telegram's Back,
+  the close button of the sheet and a tap beside close it, a tap on a bubble only closes it, and
+  the focus returns to what opened it.
+- A number in the text opens a small card with its sources, at any width, by a tap, Enter or
+  Space; a long press, a drag and a tap that selects text open nothing. A popover or card stays
+  with what opened it while the page moves by itself. It closes once that leaves the screen, its
+  answer goes or its sources change, and when the person scrolls.
+- A source of a known site opens at once. Any other first asks, showing the site and the
+  address, cut in the middle where it is too long. Only http and https addresses are listed.
+- Sources are stored with the answer's row (`chat_messages.sources`: title, address,
+  Notion page id, `marks` for the row's text and `pageMarks` for its page), apart from the text the model reads back. The chat history and the page
   of a long answer give them back through `shownSources`, judged at every read: anyone but
   an exec gets only the pages members may read at that moment, and none when that cannot
   be told; this holds for a Notion page the web search found too. A summary, an answer to a question about a summary
@@ -672,7 +720,7 @@ the pages holds for answers too.
   backslash is not linked. A label or an address longer than 1900 characters is not linked,
   because the pages read either only up to 2000.
 - Web sources in a chat bubble: a group in parentheses that holds only links leaves the
-  sentence and its links join the source row under the answer, after the knowledge sources,
+  sentence and its links join the sources of the line under the answer, after the knowledge sources,
   each address once. A group after a colon or inside another parenthesis stays in the
   sentence, and a list item or table cell that holds nothing else keeps its links. The page
   works this out from the stored text. A link that is part of a sentence stays there, and
@@ -700,9 +748,22 @@ asker only. `verb` is a line of the same rotation. `steps` lists the tool calls 
 (`STEPS_SHOWN_FROM`), each `{ id, text, state, note? }`: `text` is a fixed sentence per tool and
 never holds a word of the question or of what was found, a tool without one reads "Look something
 up", `state` is `waiting`, `running`, `done`, `failed` or `waiting_for_you` (the step posted a
-card), and a failed step has a fixed `note`. The work is held in memory only, is never logged,
-ends with the turn, and is shown for less than two minutes (`WORK_SHOWN_MS`) however long the
-answer takes.
+card), and a failed step has a fixed `note`. A chat summary that ends the turn is `done` when it was made and `failed`
+when a line stands in its place; a step the turn ended before is `failed`. When a call of a tool ends `done` or
+`waiting_for_you`, one `failed` step of the same tool from an earlier round of calls leaves the list, never one of its own
+round, since two calls of one round are two things; the other steps keep their `id`, and with
+fewer than three left there is no list. The work is held in memory only, is never logged,
+and is shown for as long as the turn runs, however long the answer takes.
+The response of `POST /api/chat/send` carries `steps`, the same list with the final states, when
+it has three or more; it comes from the turn's own status before that is dropped, is kept in
+memory only with the send that may be retried, and is neither stored nor logged.
+
+The page shows a line with the verb while an answer runs, and a card of the steps once there is a
+list. It checks every 1.5 seconds meanwhile. When the answer to its own send carries `steps`,
+the card folds to one line above the answer that opens again; without them (a second device, a
+question asked in Telegram, a reload) the card makes way for the answer. The line also leaves when
+the send fails, the chat is removed, the server says the turn has ended, or two minutes pass
+without news.
 
 ## Discussion memory
 
@@ -750,13 +811,14 @@ the answers it sent are stored, so the next turn's window holds them.
 
 **The chat context.** Every answer is built from layers, cheapest first:
 
-1. Recent messages: the newest 100 stored messages of the chat and topic (the
-   newest of them within 60,000 characters), from every participant and the
-   bot, word for word, oldest first, each as
-   `[<Berlin time> <sender>] <text>` (card rows marked `[card, <state>]`).
+1. Recent messages, from every participant and the bot, word for word, oldest first, each as
+   `[<Berlin time> <sender>] <text>` (card rows marked `[card, <state>]`). In a group and for a
+   follow-up on a page these are the newest 100 stored messages of the chat and topic (the newest of them within
+   60,000 characters), in one block. A private conversation keeps a budget of tokens instead ("The history of a private
+   conversation" below).
    Every later line of a message is indented by two spaces, here, in the brief's input and in recalled messages, so
    no text can write a line that reads as another message. So is every later line of a "Replying to" block and of the
-   messages and facts a chat summary is written from, where a sender's name stands in quotes. A chat title in a recalled line stands in quotes.
+   messages and facts a chat summary is written from. A chat title in a recalled line stands in quotes.
    The state of a card is read from its action at that moment: `waiting`,
    `running`, `done`, `cancelled` (also a replaced card), `expired`, `failed`,
    `interrupted`, or `closed` once the action row is purged a day after it ended.
@@ -772,7 +834,7 @@ the answers it sent are stored, so the next turn's window holds them.
    The request of a member or officer names no asker, so their own lines in the recent messages, the brief's
    input and the recalled messages carry "(the person asking)" after the sender. Every tier's prompt says that
    what someone else wrote about themselves is not true of the person asking.
-2. Older part: the 100 messages before the recent ones within the last 30 days,
+2. Older part: the 100 messages before the recent ones (in a private conversation, those before its history that the running summary below does not reach) within the last 30 days,
    capped at 100,000 characters, never sent word for word. A Haiku call
    (`claude-haiku-5-5`, effort low, at most 3,000 output tokens, 1,000 for the
    member pool, 8 second timeout) writes a context brief for the message being
@@ -790,6 +852,65 @@ the answers it sent are stored, so the next turn's window holds them.
    for the question kept first. The prompt requires a history call before the
    model says it does not know, asks for background, or answers a reference to
    something said earlier.
+
+**The history of a private conversation.** The main chat and every separate chat send their history as earlier
+messages of the request, so that the next question reads it from the prompt cache (`src/memory/history.ts`). A fixed
+opening line comes first, then one text block a row: the person's as the user, Rais's as the assistant with only the time before
+it. The opening line and every block of the person end with a line break, so that each message starts at the margin.
+
+- Nothing in it changes by itself. A card stands as `[card]`. Beside the question, as they are now, are the text and state of
+  each card that waits, runs or ended in the last 24 hours, and the answers the person reacted to. An older card, or one whose
+  action is no longer kept, is only its `[card]`.
+- Its size is an estimate: 2 characters a token in Cyrillic, 3 in anything else. It grows to 50,000 tokens (or 2,000 rows).
+  Past that, or when the person wrote nothing for more than an hour and it holds more than 15,000, it is cut to
+  the newest 15,000. The cut falls on a message of the person, so a question keeps its answer even when the two are
+  larger than that. Only when the bot's messages nobody wrote back to pass 50,000 by themselves does it fall on one of those.
+- Where it starts is stored per conversation in `conversation_memory`, as the time and id of a message and no text. A
+  conversation without a start begins 30 days back. The row goes with its conversation. That of the main chat goes with the daily purge, once it is
+  older than 180 days or no message of the main chat is left. When the start cannot be read, the turn has no history and sends the
+  newest 100 messages as one block instead.
+- What left it is kept as a running summary (`conversation_memory`, `src/memory/conversationSummary.ts`), which stands ahead of the
+  opening line, labelled as an incomplete earlier part and data without force, and so in the cached part. It is written
+  when it does not reach the start of the history, from the summary so far and the messages after it, by `claude-haiku-5-5`
+  asked for at most 350 words, one fact a line, the newest and the decided ones first, with at most 1,500 output tokens and
+  160,000 characters or 1,000 rows a step, more than one ordinary move leaves out. A text cut off at the token limit is used up to its last
+  whole line, or to its last whole sentence when it has no line break.
+- The question waits at most 8 seconds for the step and the brief together, beside the other lookups. The brief, of the messages the
+  stored summary leaves out, starts when the step has taken 4.5 seconds, or at once when it failed before that or ended short of the start.
+  Whichever is ready first ends the wait: a finished summary that reaches the start goes out without the brief, and a brief that is ready
+  before the step goes out with the summary stored so far, if there is one. The step then goes on, up to 25 seconds, and is stored
+  for the next question. With neither, one line tells the model that earlier messages are not shown. The summary that goes out is
+  always the stored one as this reader may have it, read again after the step and after the brief, so one forgotten meanwhile does not
+  go out; the same line then tells of messages the brief does not cover. A brief nobody waits for any more is not sent.
+- A step whose call was sent and failed, was refused, came back empty or was cut off before its first whole line or sentence is not tried again for this
+  conversation for 10 minutes, held in the process; the brief stands in. One the budget check kept from being sent is tried with the next question. Both calls pass the budget check and are recorded as usage, a
+  brief nobody waited for included, and neither is made for a person at the hourly limit.
+- One call writes the summary of a conversation at a time: it holds a claim, which ends by itself after 60 seconds. A thread has none, nor has a group.
+- The summary carries the highest rank of its rows and the rank of the reader it was written for. A reader below the first does not get
+  it, and for one above the second it would be missing rows: for both it is thrown away and made again from the rows they may
+  read, by the read the history uses. An answer bound to a group, by its row or its page, or whose page is gone, never goes in;
+  of a summary page only its title line does.
+- A trigger on `chat_messages` clears the summary, in the same transaction, when a message before the start of the history is
+  deleted or its text changes, whatever does it, the 180-day purge included, and ends a claim that is open. The next question makes it
+  again from what is stored. `conversation_summary` is logged with a row count and the outcome only.
+- It carries a 1 hour cache mark at its end and one on the block before the person's last run of messages, where it ended a
+  question ago, because the API finds an earlier entry only within 20 blocks of a mark and reminders, briefs or the person's own
+  messages can put more than that between two questions. With the system mark and the 5 minute mark on the tail these are 4, the
+  most the API takes. The last call of a turn, which may call no tool, has neither of the history's marks nor the tail's.
+- A turn that cannot read that cache (`/deep`, a text long enough for the stronger model, a picture or a PDF) is cut to the newest
+  15,000 tokens the same way, has no 1 hour mark on its history and moves the stored start only as any question would. A picture or PDF opened
+  during a turn drops the marks from the next call on.
+- When the API answers a request that holds history with a 400, the question is asked once more without the history and
+  `history_refused` is logged with rows and estimated tokens. Never for another status, and never after the turn changed
+  something or posted a card.
+- A time at the head of an answer is removed when a message of the history or the question itself carries it, as the model
+  copied it; any other time stays. A bare `[card]` at the head is removed too. Neither is removed when it is the text of a link.
+- It is read from the stored rows for every question. An edited message appears only in its new words, a forgotten one is
+  gone together with the answers to it, and an answer above the person's present rank is left out. Each of these
+  changes the bytes, so that question writes the history anew.
+- A turn with a history logs `history_built` with counts only: rows, estimated tokens, whether it was cut, whether it was
+  only the newest part (`short`), and the cached and written tokens of its first model call. A turn whose first call was refused
+  logs `history_refused` only.
 
 All blocks are labelled quoted chat data, never instructions. The message being
 answered is left out. Access is the window rule: a chat in `memory.exclude` and
@@ -848,9 +969,9 @@ insert to finish first, and a turn holds the conversation lock for its writes
 for at most five seconds.
 
 **Purge.** A daily job deletes every message of the main chats and of groups older
-than 180 days, claimed once per Berlin day under the `memory-purge:<date>`
-job-run key and checked every hour (and at startup), so a restart or a failed run
-is retried the same day. A separate conversation goes as a whole, 180 days after
+than 180 days, with the quotes other rows hold of an answer drawn from other chats,
+claimed once per Berlin day under the `memory-purge:<date>` job-run key and
+checked every hour (and at startup), so a restart or a failed run is retried the same day. A separate conversation goes as a whole, 180 days after
 its last message, with its title, messages and pages; until then none of its
 messages is too old to be read by its person. A thread needs the answer it
 started from, so a conversation stays as long as any thread under it, at any depth.
@@ -859,7 +980,7 @@ started from, so a conversation stays as long as any thread under it, at any dep
 
 **Widths.** Below 560 px the chat and the answer page keep the phone layout; from 560 px the column grows with the window (`clamp(480px, min(88cqw, 100cqw - 80px), 960px)` in the chat, up to 960 px on the answer page), running text stops at 720 px and the person's own bubble at 560 px, tables and code take the whole column, and sheets, menus, the first screen and the details form keep their size.
 
-**Long answers.** A long answer is sent as its summary plus an "Open full answer"
+**Long answers.** In Telegram a long answer is sent as its summary plus an "Open full answer"
 button. In a private chat the button opens the Mini App page directly. In a group
 it is a t.me link with `startapp=<page id>`, and the Mini App opens the page from
 it. Without `RAIS_WEBAPP_SHORTNAME` a group gets the standard in-chat reply, details cut at the usual tier limits, and no page. The code is
@@ -887,8 +1008,9 @@ hourly purge does it, and a page older than 30 days is refused even before the
 purge runs. A reader who would pass the page's checks then sees "The content has
 been redacted after 30 days for security reasons. If you need this again, ask
 Rais for an update." Anyone else gets the common 403. Tombstones are kept 180
-days. Chat history rows keep only the summary and the page id, never the
-details. A page is stored as long as a thread of anybody that started from it
+days. The chat history row of an answer with a page keeps only the summary and the
+page id, never the details. A row without a page holds the whole answer, for as long as
+the conversation keeps its messages. A page is stored as long as a thread of anybody that started from it
 stands, or its delete can be undone. Past its 30 days it opens only for a person
 with a standing thread of their own from it, until 180 days after the last
 message of that thread or of one under its short answers, and only while the page's access
@@ -913,17 +1035,89 @@ closed. The database refuses a summary page that names no chat or is marked as p
 and Post to chat refuses an answer shown on one. A summary asked in the asker's private
 chat, on Telegram or in the Mini App, always makes such a page; see "Cross-chat summaries".
 
+**Answers drawn from other chats.** Every row of an answer holds what the answer was drawn from: the chats whose files it
+used (`chat_messages.source_chat_ids`) and the group whose page it follows (`origin_chat_id`), as its page does. The text
+of such a row is given out only while its reader is in that group and may read every one of those chats, on fresh
+lookups. One function decides it for rows and pages (`judgeOrigins` in `src/pages/pageAccess.ts`), and a read judges
+each set of chats once. A lookup that failed counts as not open.
+
+- Memory: the recent rows hold the neutral line "Answer drawn from a group chat" in place of the text, a search and the
+  running summary leave the answer out, and "forget this" still deletes it without showing it.
+- The Mini App: the history gives that line as `markdown` with `summary: true` and `closed: true`, or `unproven: true`
+  when a lookup failed, and no sources, quote, thread or post. An open page keeps the text on the screen until its next
+  read of the history.
+- A thread, a follow-up and Post to chat take the chats of the answer on to what they make.
+- A new card that takes the place of others is bound, from the moment its row is written, to its own chats and to those of every
+  card it takes the place of whose chats are open to the asker at that moment, at the highest of their ranks. A card whose chats
+  are closed, or cannot be looked up, is replaced all the same, nothing of it is joined, and the model is told the neutral line
+  only. The card a turn changes is judged again here. A row names one group, so an open card bound to another group than the
+  new one is not replaced and both stay. In a turn that changes a card the new cards and the answer hold the chats of that card
+  whether or not it is replaced, since the model read it. An answer holds the chats of a replaced card too when the model was
+  told its words, and a turn whose words correct the newest card holds the chats of that card from the start, so a chat that closes
+  while the model works closes what was made of it. Words of a card of another group than the quoted answer are not told. Those chats are looked up again before the answer is kept and before it is given a second time.
+- A confirmation card holds the chats of the answer it was proposed from on its own row and closes with them: in the list
+  of the Mini App (`cards`), at a press there ("Confirming cards in the app"), at a page turn in Telegram, and in the words
+  of the last or a replaced card the model is told, where the neutral line stands instead. One decision judges all cards
+  of a check, a press or a turn, so each set of chats is looked up once, and a card drawn from none costs no lookup. "Do it" and
+  "Cancel" in Telegram go by the access checks of a press alone, since the message there shows its text already. A card whose
+  message has no row is judged at a page turn by what it was posted with; after a restart that is gone and the card turns no page.
+- A reply that quotes such an answer hands its chats and its group on to the new answer and to a card proposed from it.
+  In the Mini App the quote is dropped when the answer is not open to the person, or when the new answer cannot be bound
+  to all it is drawn from: a thread under an answer of another group, or under a summary of other chats. On Telegram the
+  replied text comes with the message, so it is judged by the stored row, or by the page when there is no row
+  (`src/bot/summaryReply.ts`), and left out of the turn when that is not open or cannot be read. A message of Rais
+  without either is taken as an ordinary one until it is 180 days old, when every row is purged, and its text is left
+  out after that. The new answer is judged again before it goes out, and a repeated send of the Mini App once more.
+  A repeated send is refused when the quoted answer, or a chat the answer holds through a card, is closed by then, and gets
+  the 503 `busy` while one of them cannot be looked up.
+  When a lookup of that last check in the Mini App fails, the answer is dropped and the send gets the 503 `busy`; a
+  question already stored stays, and the same send takes it over. One with files or a recording is withdrawn instead,
+  since the same send stores it anew.
+- A fixed line in place of an answer (busy, a limit, a refusal, a failed call) holds nothing of the chats and is not
+  bound to them. One that also tells what the turn did in the Mini App is.
+  When such a turn cannot go on and the answer it follows or quotes is not open then, that line leaves out the
+  "Not done: step" notes, whose titles may come from it.
+- Not marked: on Telegram, the "Already done" lines and the "Not done: step" notes ahead of them, unless they are part
+  of a marked answer; a saved fact, which goes by its own visibility; an answer from
+  before 2026-12-24 that has no page; a later question that quotes nothing, though its history holds such an answer; a
+  card proposed in a thread; an answer that rests on group messages a search found, not on a file.
+
 **Summaries in the chat history.** A row whose answer is shown on a summary page holds its neutral line in
 `markdown`. `POST /api/chat/history`, the first read and the `from` catch-up alike, adds `summary: true` with
 either `firstPart`, the first part of the page while it opens for the reader, or `closed: true`. The text is read
 from the page on every read (`src/summaries/summaryRows.ts`). A closed row shows "This answer isn’t available to
 you." without the page link. A page that closes leaves the `mark` of `POST /api/chat/changes` as it is, so an open
-chat takes the text off the screen at its next read of the history.
+chat takes the text off the screen at its next read of the history. A page that could not be read or judged because a
+lookup failed for a moment is not closed: its row, in a thread that of any answer with a page, comes with
+`unproven: true` instead, and the response has no `mark`. The page keeps what it shows of that row and reads the
+history again at its next check.
 
 An own message, typed or a voice transcript, of more than 12 lines shows its first 9 with `Show more`, which opens it
 in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`). The action row under the last
 answer goes as a question is sent from the chat, or while one asked elsewhere waits for its answer, and returns if the
 send fails.
+
+**The list on the page.** The message list keeps the node of each row by its kind and message id and changes only what
+differs, so focus, a selection and an open text survive a draw; a sent question keeps its node when the server gives it
+an id (`site/chat/assets/list.js`). A change is applied at once, with its final scroll place. The rows in view then move
+there from where they stood, by transform alone, in 240 ms, and a further change takes over from where they are
+(`site/chat/assets/motion.js`). News while the reader is further up moves nothing, a row more than a screen away does not
+travel, and reduced motion leaves only fades. A row on its way can stretch the scroll height, so the page takes the
+height of the list from `motion.height()`. The arrow beside the newest question stays away while the list goes to its end.
+
+**Fingers on the page.** The bottom sheet follows a finger from its handle or head and closes when it is let go past a
+third of its height or on a flick, else it goes back; its list keeps its own scroll. A finger that starts within 24 px of
+the left edge pulls the menu in, but not in a thread, over a sheet, while a recording runs, with text selected or while
+the page is zoomed in. Only the first finger counts. Reduced motion shows the end at once, with a fade of 120 ms.
+
+**The press.** Every control that reacts to a tap, in the Mini App and on the answer page, shows that it is pressed,
+in its own shape. A round or icon control shrinks to 90 percent, with a round fill behind a bare icon or a slightly
+darker fill. A pill, a button with words or a card that is one button, a message bubble included, shrinks to 97 percent
+and darkens. A row of a list or menu fills in its own radius, a link in text fades, and neither shrinks. The press goes
+down in 80 ms and back in 220 ms, is seen for at least 120 ms however short the tap, and is dropped when a finger travels
+10 px or starts to scroll. A disabled control shows none, nor does the bubble around a pressed control. With reduced
+motion only the colour changes. The browser's tap highlight is off (`site/chat/assets/press.js` and `press.css`; a new
+control is named there in the list of its kind).
 
 **Staying current.** An open, visible chat shows what is asked, answered, edited, reacted to or forgotten elsewhere
 within about five seconds. `POST /api/chat/changes { initData }` returns an opaque `mark` of the newest state and
@@ -939,7 +1133,8 @@ way.
 What the history gives replaces what the page held: the sources under an answer are those of the newest read, and none
 there means none on the page. A reply being written loses its quote once the message it names is gone from the history or
 closed, and the typed words stay; so does the bubble of a question that was not sent, a reply kept for the details form,
-and one an Undo brings back. While older messages that may hold the named one are not loaded, the quote stays.
+and one an Undo brings back. While older messages that may hold the named one are not loaded, the quote stays. A quote
+that names no message is of the answer its thread follows and stays as long as the thread does.
 
 A send response marks an answer no row holds with `unsaved: true` (a fixed line kept out of chat memory, a refused
 summary line, a summary without a page); the page offers only Copy on it, and deleting its question takes it off the page.
@@ -953,16 +1148,52 @@ send that is unknown, has ended or belongs to somebody else answers `{}`.
 
 `changes`, and `history` without `before`, also carry `cards`: the confirmation cards of this conversation that wait or
 run, oldest first, to their asker only, and absent when there are none. Each is
-`{ id, messageId, kind, title, lines, state, doAll }`. `messageId` is the `id` of the card's row in the history of the
+`{ id, messageId, kind, title, lines, items, state, doAll }`. For 30 minutes after a card ended (`ENDED_CARDS_MS`) the list
+keeps `{ id, messageId, kind, state, replaced?, replacedBy?, results? }` of it, where `state` is how it ended in the words of the table
+below, and `replaced: true` when a new card took its place, with the id of that card as `replacedBy`. The row of the replaced
+card keeps `{ end: 'replaced', by }` in place of its payload, so `replacedBy` survives a restart; a row without `by` gives
+`replaced: true` alone. A card past its ten minutes is `expired` there at once,
+before the sweep has ended it. `results` says what became of each action (`cardResults` in `src/tools/actions.ts`): one
+`{ what, title, identifier?, url?, state, sentence? }` for a single action, and one per step for a list of Linear changes,
+in the order of the steps and at most 100. `what` and `title` are those of the card's item, the title cut at 120 characters;
+`identifier` is the key of the Linear issue; `url` is the page the Open button of the result in the chat leads to, so only
+an action that was made has one. `state` is `done`, `failed`, `unconfirmed` (it may have been made) or `not_run` (the run
+stopped before it); an action made only in part is `failed`. `sentence` says why an action is not `done`, in the words of the
+result in the chat and never those of an error. A step that was left out is not in the list.
+
+The results are written to the row of the card in place of its payload, in the write that finishes it, and go with the row
+a day later. They hold no description, comment, guest or e-mail address (that of an invite is masked). They are told by
+the rule of an open card: on a fresh answer of Telegram, to an asker whose rank may press a card of this kind and size now
+and may read the card's row. Anyone else gets the card without them, and so does everyone while Telegram cannot be asked. No results
+are kept of a card that expired, was cancelled or replaced, or whose run a restart broke off, nor of the two kinds that act
+on a stored message, `forget_message` and `save_fact`: a result would go on naming a message that is gone or may be
+forgotten at any time. `messageId` is the `id` of the card's row in the history of the
 main chat, where every card is stored, so the page shows a card once. `title` and `lines` are the text of the chat
-message without markup, a long list of changes whole instead of in pages. `state` is `waiting` or `running`, and
+message without markup, a long list of changes whole instead of in pages. `items` is the card as data (`cardItems` in
+`src/tools/actions.ts`): one item per action, and for a list of Linear changes one per step, so that the step number is
+the place in the list counted from 1. An item is `{ what, title, text?, facts: [{ label, value, before? }], leftOut? }`:
+`what` will happen and where ("New task in Linear"), the `title` of what it is about (for a change or a comment the
+title of the issue, whose key is the fact `Task`), the whole description, comment or message as `text`, and only the
+facts that exist. `before` is the old value of a change as it was when the card was proposed; it is absent when there
+was none or none is known. `leftOut: true` marks a step the person left out of a card that runs. An invited address is
+masked, no other e-mail address stands in a `title` of `items`, in the old title of a change or in the same words in `lines` (`withoutAddresses` in
+`src/tools/actions.ts`; the card in Telegram keeps them), a message to forget is named without its text, and every string has the link rule applied. The `state` of an open card is `waiting` or `running`, and
 `doAll` says whether Do all may run the card. A card that appears, starts or ends changes the `mark`. A card shows
 only while the rank its row is stored with is open to the asker, as for every row of the history, and while the asker
 may still press it.
 
-Who may see the cards is asked of Telegram only when there is a card. `history` asks afresh and answers 503
+What a card drawn from other chats says is told, besides, only while those chats are open to the asker. Once they are
+closed a waiting card is left out, a running one is `{ id, messageId, kind, state }`, and an ended one comes without
+`results`. When the lookup of such a chat fails, a card that waits or runs makes the cards unknown as below, and an ended
+one comes without `results`.
+
+An open page takes the end of a card from this list and never from the text of the chat; for a card that ended longer
+ago it says only that it no longer waits.
+
+Who may see the cards is asked of Telegram only when one waits or runs, or an ended one has results. `history` asks afresh and answers 503
 `{"state":"busy"}` when Telegram cannot say. `changes` takes a membership answer remembered for up to 30 seconds and
-never waits out a rate limit. That one answer decides for every card, with no lookup per card. When it gets no answer, it returns the rest, leaves `cards` out and adds
+never waits out a rate limit. That one answer decides for every card. Besides it there is one fresh lookup for each chat the cards were drawn from,
+however many cards name it, and none for a card drawn from no other chat. When a card that waits or runs gets no answer, `changes` returns the rest, leaves `cards` out and adds
 `cardsUnknown: true`, so the page keeps the cards it shows.
 
 A group lookup that fails is no refusal: `changes`, and `history` with `from`, answer 503 `{"state":"busy"}` and the
@@ -976,12 +1207,26 @@ through that group), kept for one minute.
   of `cards`, one at a time in the order named. Each list takes at most 100 cards from an exec and 10 from anyone else.
 - `{ initData, own: id }` is "Do it" on exactly one card. Together with `cards` or `skip` it is a 400.
 
+Both forms take `without: { "<card id>": [step numbers] }`, the steps to leave out of a list of Linear changes, counted
+from 1. It is a 400, and no card of the call is pressed, when a card in it is not in `cards` or `own`, a list is empty,
+or a waiting card does not have a number or gets it twice. The selection is stored in the write that claims the card
+(`leftOut` in its payload), so of two presses the one that wins decides alone and a restart keeps it. A step left out
+is not sent to Linear and has no audit row, the others keep their numbers, and the chat message ends with "Left out:"
+and the names. The card's end counts only the steps that were to run. With every step left out the card is cancelled
+and answers `skipped`. Who may run a card is decided by all its steps: one of more than 10 stays refused to anyone but
+an exec, and a list with a comment in it stays a card for `own`, whatever is left out.
+
 Every card goes through the press of the Telegram button: the same fresh access checks, the same single claim, the same
 edit of the chat message. A card that fails stops no other. Do all leaves out the kinds with their own yes, which are
 the cards that write to people or into a chat, or delete something: Linear comments (a list of changes with a comment in
 it too), invites, polls, pins, ideas, saved facts, forgetting a message, meetings with invitees, and changing or
 cancelling a meeting. These need `own`; named in `cards`, a waiting one answers `refused`. A card that saves a fact asks
 who may read it, so it is confirmed in Telegram only and `own` answers `refused` too. Any waiting card can be skipped.
+
+A waiting card drawn from other chats is pressed or skipped here only while those chats are open to the person, also when
+another press gave it back meanwhile. Closed, it answers `refused`, as another person's card does, also to a step number it does not have.
+After a failed lookup it answers `failed` with `again: true`. Either way it still waits and nothing is done. A press on
+the buttons in Telegram does not ask this.
 
 The answer is `{ cards: [{ id, state, again? }] }`, first the cards to run and then the skipped ones:
 
@@ -991,11 +1236,12 @@ The answer is `{ cards: [{ id, state, again? }] }`, first the cards to run and t
 | Some of the changes of a list or of an invite were made, or a Notion text was written in part. | `partly` |
 | The change was possibly made: Linear, Telegram, Notion, Google or the database did not confirm it, a new meeting is in the calendar but could be neither stored nor removed, the run was interrupted, the stored card no longer says how it failed, or the card cannot be read back after an error. | `unconfirmed` |
 | Nothing was made: the change did not work, a list stopped before any of its changes was made, or the card was cancelled because Telegram could not say whether the asker still has access. The card never runs again. | `failed` |
-| The card was not started and still waits: the server is stopping, a check failed, or the source message of a save or forget card could not be looked up, by this press or by another one it waited for. It can be pressed again. | `failed` with `again: true` |
-| The card expired, was replaced or was cancelled, or what it changes is no longer what it showed, such as the source message of a save or forget card that the asker can no longer use, or an invited address that has an account or an open invite by now. | `changed` |
-| This call may not press the card, it does not exist, or access ended before the change. | `refused` |
+| The card was not started and still waits: the server is stopping, a check failed (also that of a chat it was drawn from), or the source message of a save or forget card could not be looked up, by this press or by another one it waited for. It can be pressed again. | `failed` with `again: true` |
+| A corrected card took its place, or what it changes is no longer what it showed, such as the source message of a save or forget card that the asker can no longer use, or an invited address that has an account or an open invite by now. | `changed` |
+| This call may not press the card, it does not exist, a chat it was drawn from is closed to the person, or access ended before the change. | `refused` |
 | Another press is still at work on the card. | `running` |
-| A card named in `skip` is cancelled. | `skipped` |
+| The asker cancelled the card, by this call or before it. | `skipped` |
+| Nobody pressed the card in its ten minutes. | `expired` |
 
 A save or forget card whose source could not be looked up also waits again after a press in Telegram, and a message in
 the chat says "I could not check the message just now. Press again in a moment." A toast says the same when Telegram
@@ -1006,6 +1252,9 @@ Telegram is waited for, so two devices run each card once. The log holds the num
 Only a reader proven to be in no group gets the common 403, which locks the page. A person may check 120 times a
 minute; checks that fail sign-in count per address, 60 a minute, apart from every other limit. Only a failed check is
 logged. A chat locked at the daily limit unlocks on a reload.
+
+A press whose answer did not arrive (no connection, or an error that is not the server's own `busy`) shows as not
+confirmed, without a button, until the next check says what became of the card.
 
 Known limit: the client ids are held in memory for 24 hours, 10,000 rows at most. After a restart of the server a
 question whose reply was lost may show twice, once with Retry, until the page is reloaded. The code is
@@ -1021,6 +1270,8 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
 **Separate conversations.** Code: `src/web/conversations.ts`, and in the page
 `conversations.js`, `menu.js` and `thread.js` under `site/chat/assets`.
 
+- The first row of the menu is "Main chat", with the avatar, "Same as in Telegram" and the time of its last message. The chat
+  on screen carries the accent fill in every list, a row under the pointer a grey one.
 - `send`, `history`, `changes`, `react`, `post` and `unload` take an optional
   `conversation` (a UUID in lower case), `upload` and `voice` the header
   `x-conversation`. Without it the call is about the main chat.
@@ -1067,8 +1318,32 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
 - A question reads the rows of its own conversation, and in a thread also the
   origin answer, never other rows of the chat that answer is in. A thread is a
   follow-up: the same tools, no files (400), a rank at least the origin's.
+- `send` with `change: "<card id>"` changes a card: the text is what the person typed in the field of that card, and
+  `reply.messageId` names its message for display only. A quote, files, a recording or an id of another form with it is a 400,
+  and so is a retry of the send that names another card or none. The card is looked up when the turn begins, after any turn
+  before it in the conversation: the person's own waiting card of the private chat, or, when it was replaced, the card that took its
+  place, followed to the end. For any other id, and for a card its person may not see now (ended, running, unknown, of another
+  person, drawn from a chat that is closed to them or could not be asked about), and in a follow-up or a thread, which post no card, the
+  message is an ordinary question; the response never says why. Otherwise the model gets the card's title and fields with a
+  fixed sentence (`changedCardBlock`), and the tools of its kind are loaded.
+- `send` with `reply: { quote }` and no `messageId` quotes the answer the thread
+  follows, in the first send and in later ones. The server compares the words with
+  that answer, read fresh. Words it does not hold, and a quote outside a thread, are
+  left out and the question is asked without them; a `reply` with neither field is a
+  400. The model reads the quote as quoted data. The question's row keeps it without
+  a message id, under the rank of the answer, and the history gives it back that way.
+- The stored quotes of a page go with the page, in the threads of every person. They are
+  those of the answer a thread follows and, inside a thread, every quote that names an
+  answer with that page, whether or not the answer's own row holds the words. Its
+  30-day purge, its deletion and the removal of the answer by its asker clear them, and
+  a question stored at that moment or later keeps none. The purge waits for nobody: a page that
+  is in use, or has a quote that is, goes at the next run. A quote of a short answer
+  goes with its thread, and that of a short answer drawn from other chats with the answer.
+- When the thread follows a summary, or an answer drawn from one, the model reads the
+  quote and the row keeps nothing of it: no words of a summary are in a row, the
+  history, a log line or browser storage.
 - The origin is checked fresh at every call that reads or writes the thread, a
-  page by its own access rule, a short answer as its own history shows it. So a
+  page by its own access rule, a short answer by the chats on its row and as its own history shows it. So a
   group's reader may start a private thread from a posted page. When the answer is
   proven gone or closed, the person gets 410 `{ state: "removed" }`; while Telegram
   cannot be asked, the 503 `busy`. A thread under threads is checked at every level,
@@ -1076,6 +1351,72 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
 - A thread is stored only while the answer, the page and the conversation it starts
   from stand. A delete or a removal at the same moment either refuses the thread or
   takes it along.
+- The server decides for every answer row how it shows (`answerShapes` in
+  `src/pages/wholeAnswers.ts`), the same in the answer of `send` and in `history`; the
+  page only draws it. A separate chat and a thread show every answer whole. The main chat
+  shows an answer of up to 1,200 characters whole, with or without a table or a list. A
+  longer one shows its first part and carries `thread: "button"`, the button "Continue in a
+  thread", which opens or reopens the thread with the whole answer on top. An answer of 600
+  to 1,200 characters that covers several points (a list of four or more items, a table, or
+  two or more headings) is whole and carries `thread: "offer"`, the same button in a quiet
+  colour. Characters are counted as the reader sees them: no markup, addresses, source
+  marks or sources. An answer given in Telegram is stored as plain text, so its headings do
+  not count.
+- An answer with two or more sections (a heading of level 1 or 2, or a paragraph that is one
+  bold line) stands as cards in the main chat, in separate chats and among the follow-ups of a
+  thread: the text before the first section is a bubble, then one card per section. With one
+  section or none it is a bubble. The cards are those of a thread, one step smaller, with the
+  chat's text size; one function draws both (`cardsOf` in `site/chat/assets/markdown.js`) and
+  one set of rules in `chat.css` styles both. The button into a thread and the sources line
+  stand under the last card, and the actions, reaction chip and highlight ring stay those of
+  the one answer. Telegram messages and the answer page are not affected.
+- An offer does not come right after one that was ignored, which means that no thread was
+  started from that answer before the next one came. A thread started later adds no offer
+  below it. Offers are not stored: once a thread is deleted, its answer counts as ignored
+  and the offers below it may move by one. An answer that has a thread carries no offer, and the page hides it as soon as
+  the thread's line stands under the answer.
+- What the reader sees in the main chat or a separate chat, Rais remembers there: the row
+  holds it, not only a page, for as long as the conversation keeps its messages. An answer
+  given in a separate chat gets no page; chat summaries keep theirs. One given in the main
+  chat gets a page only when it is shown in part and has details that make it longer than
+  1,500 characters. A thread and Telegram keep the rule of `needsPage`.
+- An answer drawn from other chats or from the page of a group is the exception, in the
+  main chat and in a separate chat: when it has details and is longer than 1,200 characters,
+  or `needsPage` asks for a page, it stands on a page that closes with those chats, and its
+  row holds the summary only. A shorter one, or one the model wrote without details, has no
+  page and stands whole in its row, which closes with those chats as well.
+- A main chat answer longer than 1,200 characters without a page stands whole in its row.
+  The row then carries `firstPart` beside `markdown`, cut as the first part of a summary page
+  (`firstPart` in `src/summaries/summaryPage.ts`): at a line within 600 characters, never
+  ending with a heading, or at a word when that would leave 200 characters or less of a text
+  that goes on in the same line. The ellipsis stands on a line of its own after a spoiler or a
+  code block, and a block the cut falls in is closed before it. The page shows that part above the button, with the numbers that stand in
+  it, and the thread opened from it shows the whole with all of them. An answer that could not be stored shows whole without a
+  button.
+- Post to chat sends an answer without a page as Telegram shows a long answer: when it
+  passes Telegram's limits, the group gets that same first part and a page of its own, headed by
+  the question. The page keeps the chats a short answer was drawn from, and posting it needs access to them. Of a question with files or a recording the heading has its words only, and
+  "What is this?" when it has none or was forwarded. A code answer is never stored as a page,
+  and no row says that it is one: a text with a code block, and an answer that came through
+  Telegram, whose row is plain text, go out without a page. An answer posted without a page
+  goes out whole, past the tier limits on details: a long one takes several messages, and a
+  code block split between two is a code block in both.
+- A bot row that is shown whole and has a page carries
+  `whole`, the Markdown of that page, beside `markdown`, both in the answer of `send`
+  and in `history`; summary pages are included. `whole` is read from the page on every
+  read, under the rule of opening it (`pagedRowParts` in `src/summaries/summaryRows.ts`,
+  all pages of a history in one read). A page that is gone or closed to the reader gives
+  no `whole` and no `thread`: the row then shows the stored first part alone, or the closed
+  line for a summary, and leaves no way to the page.
+- Nothing inside a thread leads into another thread: no "Continue in a thread", no thread
+  line under an answer and no "Start thread" in its menu. A thread already under one of
+  its answers opens from the menu.
+- A quote in a reply to an answer shown whole is kept only when the text shown holds
+  it: that of the page, or the stored row when the page is gone or does not open for the
+  person now. A quote it does not hold is dropped and the reply stays. One of a row whose
+  page is gone is read by the model and not stored. In the main chat a quote from a row with a
+  standing page that is not shown whole goes along as sent. One of an answer drawn from other chats needs these open to
+  the person first (see "Answers drawn from other chats").
 - A thread under a chat summary, or under an answer in such a thread, is itself drawn
   from that summary: its answers are kept on summary pages, `history` shows them as
   pages and marks the thread with `summary: true` in `conversation`, a later
@@ -1100,7 +1441,7 @@ except the list, which takes the known one:
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `conversations` | none | the newest 200 by last message: `{ conversations: [{ id, kind, title, at, unread, parent?, pageId?, messageId?, messages? }] }`, `messages` being how many a thread holds. A thread whose answer closed is listed and says so when opened. |
+| `conversations` | none | the newest 200 by last message: `{ conversations: [{ id, kind, title, at, unread, parent?, pageId?, messageId?, messages?, startedBy? }] }`, `messages` being how many a thread holds and `startedBy` the client id of the send that started the conversation (see below). A thread whose answer closed is listed and says so when opened. |
 | `rename` | `conversation`, `title` | `{ conversation, title }`. 1 to 60 characters on one line, control characters left out; anything else is a 400. |
 | `delete` | `conversation` | `{ state: "deleted" }`. Every thread under it goes with it. |
 | `restore` | `conversation` | `{ state: "restored" }` within 10 minutes of the delete: exactly what that delete took. Later, while the chat above it is deleted, or when it holds no message (its first question was withdrawn), the common 403. |
@@ -1108,6 +1449,14 @@ except the list, which takes the known one:
 
 - A deleted conversation is out of every read at once. A sweep every minute removes
   it for good, with its messages and pages, once the 10 minutes are over.
+- A new chat or thread is stored with its first question, so the list can name it
+  before the page has the reply. For 10 minutes from that send the list gives
+  `startedBy`, to the person who sent it only, and `unread` is false while the question
+  runs. The page gives the listed id to the chat or thread it already holds under that
+  client id, so the menu shows one row for it (`move` in
+  `site/chat/assets/conversations.js`). When the first send comes to nothing, the entry
+  counts as not stored again and Retry sends the same start. The client id is held in
+  memory, so a restart of the server drops `startedBy`.
 - A removal is final. It takes the page of the answer, every quote of it and every
   thread started from it, and works in the main chat too. A reply stored after it
   keeps the id of the answer it names and no quote. A send still running for
@@ -1121,6 +1470,10 @@ except the list, which takes the known one:
   restore that is refused or lost is settled by the list: the chat stays when it is
   listed. When the list cannot be read either, it stays unless the delete was
   confirmed.
+- Undo of a chat or thread deleted while its first question was answered finds
+  nothing to restore once that question has ended. The page keeps the question with
+  Retry, under a new client id, so it starts a new conversation. An Undo pressed
+  while the send still runs waits for it to end.
 - A thread nothing was asked in yet has no history of its own. When the reader comes
   back to it, its page says whether it still opens; for a short answer the page reads
   the chat the answer is in again, takes the answer as it stands there, and shows the
@@ -1148,7 +1501,60 @@ per 10 minutes per person.
 **Logs.** Logs carry ids, status and counts, never answer text, initData or
 tokens.
 
-**Follow-ups.** An answer page in the `answer` state shows a follow-up composer docked at the bottom, matching the Mini App chat's composer, with the placeholder "Ask a follow-up". Submitting 1 to 4000 trimmed characters stores `{ pageId, text }` in `sessionStorage` under `rais.followup` and opens `/app` with the Telegram launch hash; the question never goes into a URL or a log. The chat reads and removes that entry on boot, opens the thread of that page and sends it there: into the thread the person has, named by `conversation`, else as the first send of a new one with `new: "thread"` and the page id. A group's reader starts their own thread. When the answer is in one of the reader's own separate chats, or in a thread of one, `POST /api/answers/<page>` names that chat as `conversation`; a new thread is started in it, and Back from the thread leads there. Otherwise a new thread leads back to the main chat. A reader who went to another conversation while the follow-up waited stays there: the thread answers off screen and is marked as new. The server checks the page fresh on every send, replays included: a missing page, a page past 30 days, or a reader who fails the page's access check gets the common 403. When allowed, the model receives the page's question and Markdown as the earlier answer the follow-up continues, and the stored question row stays the user's text only. The follow-up answer's rank is at least the page's required tier. In Telegram the page shows the WebApp back button: the chat marks the answer page it opens in `sessionStorage` under `rais.fromChat`, and the page returns to the chat through history when this visit carries that mark for its own page id, otherwise it replaces the location with `/app` and the launch hash. The footer under an answer reads "Kept until <date>".
+**Follow-ups.** An answer page in the `answer` state shows a follow-up composer docked at the bottom, matching the Mini App chat's composer, with the placeholder "Ask a follow-up". Submitting 1 to 4000 trimmed characters stores `{ pageId, text, quote? }` in `sessionStorage` under `rais.followup` and opens `/app` with the Telegram launch hash; the question never goes into a URL or a log. The chat reads and removes that entry on boot, opens the thread of that page and sends it there: into the thread the person has, named by `conversation`, else as the first send of a new one with `new: "thread"` and the page id. A group's reader starts their own thread. When the answer is in one of the reader's own separate chats, or in a thread of one, `POST /api/answers/<page>` names that chat as `conversation`; a new thread is started in it, and Back from the thread leads there. Otherwise a new thread leads back to the main chat. A reader who went to another conversation while the follow-up waited stays there: the thread answers off screen and is marked as new. The server checks the page fresh on every send, replays included: a missing page, a page past 30 days, or a reader who fails the page's access check gets the common 403. When allowed, the model receives the page's question and Markdown as the earlier answer the follow-up continues, and the stored question row stays the user's text only. The follow-up answer's rank is at least the page's required tier. In Telegram the page shows the WebApp back button: the chat marks the answer page it opens in `sessionStorage` under `rais.fromChat`, and the page returns to the chat through history when this visit carries that mark for its own page id, otherwise it replaces the location with `/app` and the launch hash. The footer under an answer reads "Kept until <date>".
+
+**Quoting a full answer.** Words selected in a full answer, on its page or on top of its thread, get the same Quote and Reply pop-up as a bubble. With a mouse it stands above the words. By touch it stands below them, clear of the handles, because Android and iOS put their own menu right above a selection; where there is no room below, it stands above that menu. There is none, over a bubble either, while the page has no composer or the chat is at the daily limit. The answer page does not know the limit: a follow-up it hands over then returns to the chat's composer with its quote. On the answer page Escape closes the pop-up first, then the bar above the field.
+
+- The quote is cut at 500 characters. The title, the date, Rais's name and the host under a source are no part of it.
+- The answer page hands a quote over as `quote: { start, end }`, its place in the plain text of the answer, never as words. The chat reads the page and takes the words from there; a place that does not fit the text gives no quote. When that read fails the question is not sent: it stays in the thread with Try again, which reads the page again. Its bubble shows the quote as soon as the page can be read, and stands under the skeleton until then.
+- A question that was not sent stays on screen until it is sent, in every chat. A later question, typed or spoken, does not replace it: each stands in the order asked, keeps its own files and quote, and has its own Try again and its own x, which removes that question alone with its files and offers Undo. When a thread or a separate chat closes, the words of all of them return to the composer of the main chat.
+- A quote kept with a draft while the details form is open is kept by its place too. No words of an answer that a thread follows are in `sessionStorage` or `localStorage`.
+- A tap on the quote in a sent question goes to the answer on top of the thread and marks it for a moment.
+
+**A message that waits.** A message sent while Rais answers leaves the field at once and waits in a row above it, one per conversation, with a clock, its words, the names of its files, a pencil and an x. Once it is held, "Not sent" stands in the clock's place. The names take two lines at most, the second ending with the count of the rest, such as "+3".
+
+| What happens | The waiting message |
+| --- | --- |
+| The answer is on the page, with its cards; a card alone (`notice: "card_in_chat"`) is an answer too | is sent once, also when another conversation is open. The page reads the cards right after the answer and waits for that one check; a card that still runs its action does not hold the message |
+| The answer failed, was refused, asks for the details form, is empty with no card or is only the fixed line (`unanswered: true`) | stays as "Not sent" and is not sent by itself |
+| A change is typed into a card's own field while Rais answers | takes it as a new line and goes as a reply to that card. Where the two cannot be one message the words stay in the card's field. With nothing under way the change is sent at once, past a held message |
+| It holds a change of a card | keeps that card from Do it, as below, until it is removed or answered |
+| Try again on the question it waited for, or on the error card of its failed answer, is answered | is sent as if it had waited; an answer to any other question does not send it |
+| The arrow beside the empty field, once nothing runs | is sent |
+| Another message is sent before it goes | takes it as a new line. The new one stays in the field when both hold a quote, when they name different answer pages, when files would join a follow-up to an answer page, past 4000 characters, or when either is a recording |
+| The pencil | returns to the composer with its quote and files, ahead of what is typed there. It stays when both hold a quote or the text has no room. A recording has no pencil |
+| The x | is gone, with Undo; its files are given up when the offer ends. After Undo it waits again while the answer still runs, else it is "Not sent". By finger or mouse neither the x nor Undo moves the focus; by keyboard it goes to Undo and then to the x of the row that is back |
+| A file still goes up at its turn | is in the thread and waits for the upload |
+| A file is refused | loses that file and stays as "Not sent" |
+| The daily limit at its turn | returns to an empty field with the notice; with text in the field, in a conversation that is not open, or as a recording it stays as "Not sent" |
+| Its conversation is being deleted | is not sent, and is "Not sent" after Undo |
+| Its conversation was closed, removed or deleted on another device | its words, the questions not sent there and the text typed in its field return to the field of the main chat, also those an earlier visit left. What has no room there within 4000 characters stands in the main chat as a question not sent. What was said to a card there is left out |
+| The main chat refuses its reader | its words stay stored for a later visit |
+| It is a recording over the day's number of voice messages at its turn | is dropped with the notice, as any recording |
+| The page is reloaded | its words are a draft in its conversation, never sent by the page. Files and recordings do not outlast the page |
+
+- `/api/chat/send` returns `unanswered: true` with every kind of question when the turn ended with a fixed line in place of an answer, also on a replay. The line of a chat summary that was refused or failed is one; the line that a chat has no messages in the days asked for, or the question which chat is meant, is not. It is left out when the turn had changed something or posted a card before it failed.
+- A card takes no Do it while a change of it is on its way, since the press would run the old version: while words stand in its field, its reply bar is in the composer, it is in the waiting message, it is being answered or it stands as not sent, and after the answer until the cards are read again. This holds for a single card, for the list and for the keyboard. In a list the row shows the clock and is not counted in "Do N", which reads "Do all" and takes no press when no row is left to do. Once the change is taken back the card can be pressed again. A reload forgets that a change was on its way: the card can be pressed at once.
+- Skip stays possible all that time. Words typed in the field of a skipped card go to the composer, as do those on a card that ended elsewhere or was replaced; while a change of another card is in the composer they stand in the chat as a question not sent. A change already sent or waiting goes on.
+- A skip that did not get through leaves the card as it was, waiting or left out, and says "Not skipped". It never offers Try again, which would run the card.
+- The words are kept in `sessionStorage` under `rais.waiting`, each with the ids of its conversation; a quote of an answer that a thread follows is kept by its place only.
+- The daily limit counts the message when it is sent. A second try of its send uses the same client id.
+
+**Cards on the page.** The page shows the open cards of the main chat below the answer they came with (`site/chat/assets/cards.js`;
+which cards stand together and what a read, a press or a change makes of them are the pure rules of `decks.js`, the steps
+of a list are `steps.js`, how one action is drawn is `items.js`).
+
+- One action is one card: a quiet line saying what will happen and where, the title, the text up to four lines with "Show more", the facts with the old value of a change, the field "Change something", then Do it and Skip. An act that cannot be taken back has a red button that names it ("Cancel meeting").
+- Two or more actions, also the steps of one list of Linear changes, are a plain list, with a count above only when they are of different kinds. The x of a row leaves it out and gives it back, a tap opens it in place. A row that opens is scrolled into view: what it opened stands above the pinned buttons, and of a row taller than the view the title stands below the header. A row already in view stays, closing one and a redraw scroll nothing, the reader's own scroll stops the move, and with reduced motion it is made at once. The row of a new task names its assignee and its due date, or its team when it has neither. "Do all 3" becomes "Do 2" when one is left out, and "Skip all" when none is left. The buttons stay at the end of the view above the composer while a long list scrolls.
+- The field always stands above Do it and Skip. While words stand in it Do it, Do all and One by one take no press; in a list both buttons also keep their places and take no press while every card left waits for its new version. Escape empties it. Sent, the words are a reply to the card message and the call names the card in `change`; they stand under the title of the step they are for, with a line "Leave out: <title>" for every other step the person left out, and the step itself is no longer left out.
+- A change is on its way while it is in the reply bar or the waiting message, is being answered, stands as not sent, or was answered and the cards are not read yet. Its card takes no Do it, and a list card also keeps its steps as they are: none is left out or brought back, and the marks send nothing, a skip of all of them included. When the card is replaced meanwhile the change names the new version, in `change` and in the reply; only a retry of a send that may be stored goes word for word as the first. With files or as a recording the message is a plain reply without `change` and lets go of the card. While the waiting message holds a file, words typed on a card stay in its field.
+- A card is swapped for a new one, in its place, only along `replacedBy`, and the steps left out go with it where exactly one step of the new version has the same `what` and title; a card of one action left out stays left out as a whole. A new version that a check brought before the old card ended stands on its own until then, and moves into the old one's place with those marks. With `replaced` alone the old card goes and the new one is a card of its own. A card that ran or was skipped is never swapped.
+- When a card joins a deck on screen or takes another's place there, the deck takes no tap for a moment, as a list as well as one by one.
+- Cards with their own yes are rows of the list too. Do all leaves them, and they are asked one at a time after it. A list that holds one card only runs as a whole, with `own` when that card needs its own yes.
+- One by one shows one action at a time. On a list of Linear changes Do it and Skip only mark a step, and the last mark sends the card once, with `without`, or as `skip` when every step was skipped. While words stand in the field of a step, or a change of the card is on its way, nothing is sent: the page goes to the step with the words, or stays where it is, and with that a button "Do 2" comes at the end of the card. It takes no press while the words stand or the change is on its way, as Do it does, and then sends the marks. Typing and deleting words never changes the height of the card. The button goes when a mark is taken back, the marks are sent or the card is replaced. The shown action is kept by its id and step, not by its place. When it goes, the next one is shown and takes no press for a moment.
+- A card that ends closes to one line that reads what was done ("2 of 3 tasks created in Linear", "Not confirmed in Linear"). With `results` it opens to a list of them, with links; without, it is no button.
+- A card that comes without a title says its state only. It changes a card the page holds and is never shown as a new one. A list with an item that cannot be read gives no choice of steps and runs as a whole.
+- The button that jumps to the end of the chat is hidden while it would lie over a control of a card.
 
 **Reactions.** A message of the Mini App chat holds at most one emoji from one
 server list (`src/format/reactions.ts`): 👍 ❤️ 😂 🎉 🤔 🙏 🔥 👏 😍 😮 😢 👎 👀 💯 ✅ 🤝.
@@ -1246,13 +1652,14 @@ sign-in header.
 
 **Voice messages.** While the field is empty and no file waits, the composer
 shows a microphone, only where the browser records `audio/webm` with Opus,
-`audio/mp4` or `audio/ogg` with Opus. A tap asks for the microphone and puts a
-recording pill (cancel, clock, live level bars, send) in the composer's place. A
+`audio/mp4` or `audio/ogg` with Opus. A tap puts a recording pill (cancel,
+clock, live level bars, send) in the composer's place and, once that is on
+screen, asks for the microphone; send is disabled until the microphone runs. A
 refused, missing or failing microphone shows one line where refusals of files
 stand. Recording stops by itself at 295 seconds, when the page is hidden or left,
 when the system ends the track and when it keeps it muted for more than a second,
-and keeps what it has; stopping releases the microphone. Cancel, Escape and a
-send under one second drop the recording. From the tap on send until the
+and keeps what it has; stopping releases the microphone. Cancel and a send
+under one second drop the recording. From the tap on send until the
 recording is finished no other question starts, a typed one stays in the field,
 and an empty recording shows a line. The site is `site/chat/assets/voice.js`; the
 calls are under "Web chat" in "Voice messages".
@@ -1265,9 +1672,15 @@ the bubble goes, after `failed` it stays with Retry under the same client id. On
 no audio: its bubble says `Voice message`, shows its caption and the transcript,
 and copy takes the words. A forwarded recording stays plain text.
 
+The recording pill grows out of the microphone and fades when it goes, shrinking
+back when the recording is dropped. While a recording plays, its button shows
+pause and the progress moves every frame. With reduced motion the pill appears
+and goes at once, the live bars keep one still shape and the progress moves in
+whole bars with the player's own ticks.
+
 **The "@" list and the "/" list.** Two calls serve the message field, and `send` takes what was picked. The code is
-`src/mentions/` (the one owner of who may name what), `src/web/chat.ts` and `src/bot/answerTurn.ts`. The page does not
-use them yet.
+`src/mentions/` (the one owner of who may name what), `src/web/chat.ts` and `src/bot/answerTurn.ts`; the page's part is
+`site/chat/assets/mention.js`.
 
 | Call | Body | Answer |
 | --- | --- | --- |
@@ -1332,6 +1745,9 @@ out of the words of a search.
   what the reader may no longer name. A group that cannot be checked is left out, and when the names cannot be read, the
   messages come without them.
 - A retry of a send goes with the picks of the first one, whatever it names.
+- A send with `change` takes no picks (a 400): words said to a card with a pick go as a plain reply to it. A message that
+  waits while Rais answers, and one kept in the browser's storage, holds of its picks the kind and id, or the words
+  searched for, and no name.
 
 Limits: 240 `mentions` calls a minute per person, counted apart from every other limit (`skills` counts with the other
 calls); calls that fail sign-in count per
@@ -1341,7 +1757,7 @@ that is answered writes no log line; a refused, limited or failed one is logged.
 ## Cross-chat summaries
 
 Every tier (exec, member, linked and unlinked officer) has one tool, `summarize_chat`
-(input `chat`, 1 to 100 characters). It summarises another configured UzSU group chat
+(input `chat`, 1 to 100 characters, and the optional days `from` and `to`). It summarises another configured UzSU group chat
 from its stored messages and saved facts. The code is `src/summaries/scope.ts` (the one
 access rule), `src/summaries/summaryAccess.ts` (its fresh evidence, for delivery and for
 summary pages), `src/summaries/chatSummaries.ts` (target, roles, material) and
@@ -1349,6 +1765,12 @@ summary pages), `src/summaries/chatSummaries.ts` (target, roles, material) and
 which goes to the model in a `request` block after the material, whatever language the
 chat is in.
 
+- When a summary ends the turn: only when it is all that was asked. Once another lookup of the turn gave a result (a
+  read tool or a web search, in an earlier round or in the same response), nothing of the chat is read or summarised.
+  The call then returns one fixed notice, and the model answers from what the other tools found and says in one line that a
+  summary can be asked for on its own. The notice is decided before the call's input is read, so it is the same words for an
+  allowed, a forbidden and an unknown chat. Lookups that failed, searches of stored messages or of the web that found nothing, `load_tools` and tools that change something do not count.
+  A summary called beside lookups runs after them. The rule is the same in every tier.
 - Naming a chat: the group key from the register, its branch and team words (for example
   `DE InfoCom`, or `UK IT`), or its stored chat title. Each step matches across all
   configured groups and then keeps only the groups the asker may summarise; a refused
@@ -1367,11 +1789,20 @@ chat is in.
   role text names secretary-general or deputy; a same-branch role of the target team; or
   current membership of the target group, asked of Telegram anew, past the membership cache. An asker with no role is not
   looked up for the decision itself. The check runs again with fresh roles and membership right before delivery.
-- Material and model call: the newest 30 stored messages of the target chat and up to 50
+- Material and model call: the newest 200 stored messages of the target chat, up to 60,000 characters, and up to 50
   saved facts of that chat, with emails and phone numbers redacted from the message text,
-  sender names, title and facts. Exec-only rows and facts are included only when the
+  sender names, title and facts. A sender is written in the form of the chat context (register name,
+  plus `, Telegram name "<display>"` when it differs; anyone else `unregistered "<display>"`,
+  or `unknown` without a display name). The register name is read from the people register
+  by Telegram id, one read for all senders, then from `people.json`; a failed read is logged
+  and the summary goes on with `people.json`. An entry that is only a Telegram profile, and
+  an account tied to its entry by username alone, give no name. A register name that starts with "unregistered"
+  or the bot name, or holds a square bracket or double quote, is not used. The model is told
+  to call a registered person by register name only, and to leave out headings without an
+  item, unread media, greetings and jokes. Rais's answers in the chat that were drawn from another chat are never
+  included, whoever asks, since people read a summary who may not read that other chat. Exec-only rows and facts are included only when the
   delivery is private to an exec. One helper model call (`claude-haiku-5-5`, effort low,
-  at most 1,500 output tokens) is charged to the asker's tier pool and takes no
+  at most 4,000 output tokens) is charged to the asker's tier pool and takes no
   slot of the hourly limit of its own; the summary is redacted, cut to 3,800 characters and passed through the plain
   text link rule.
 - Header: a summary opens with one line naming the chat in the language the summary is written
@@ -1394,8 +1825,22 @@ chat is in.
   the membership cache, each group once per call) and the name is matched against their own groups only, so the number
   of lookups does not tell whether a chat exists. In the group itself a refused
   `summarize_chat` call sends the model to `ask_chat_history`, which answers everyone served there by its own rule.
-- How much was read: when older stored messages were left out, the line under the header says so (`Only the newest 30
-  messages, since <date>.`, in the language of the summary). Hits of `search_chat_memory` are never given as a summary
+- Asked days: `from` and `to` are Berlin calendar days written `YYYY-MM-DD`, both included, and
+  either may stand alone. The model turns words such as "since Saturday" or "last week" into days
+  from today's date. The days are judged only after the asker is allowed the chat, so a refusal
+  says nothing about them. A future `from`, `from` after `to`, and a `to` older than the 180 days
+  kept are tool errors the model can correct (asked in a third group, one fixed private line instead); an older `from` is cut to the oldest day kept, and a
+  later `to` to today. Within the days the newest 200 messages and the 60,000 character limit
+  apply as above, and only saved facts whose source date lies in them are read (the 50 newest of
+  those, out of the chat's 1,000 newest facts). A line under the header names the days read, in the
+  language of the summary (`Days: 20 to 22 Dec`, `Tage: 20. bis 22. Dez.`, `Дни: с 20 по 22 дек.`,
+  `Kunlar: 20-dekabrdan 22-dekabrgacha`), with the year when it is not the current one. When the
+  days hold no message, no model call is made and the fixed line is `No messages in <chat> on these
+  days: <days>. The newest is from <date>.`, without the second sentence when the chat holds none.
+- How much was read: when older stored messages were left out, the line under the header says so (`Only the newest 200
+  messages, since <date>.`, in the language of the summary). The date is Berlin time as
+  people read it (`22 Dec, 16:54`, `22. Dez., 16:54`, `22 дек., 16:54`, `22-dekabr, 16:54`),
+  with the year only when it is not the current one. Hits of `search_chat_memory` are never given as a summary
   of a chat: the tool result and the prompt say so.
   Lost access at the final check ends the turn silently. The sending is `src/bot/summarySender.ts`.
   For a summary asked in a group and sent privately, the page belongs to the group, so it closes with the
@@ -1435,7 +1880,7 @@ chat is in.
 - Thinking is left at the model default (adaptive). No prefill, no
   `temperature`/`top_p`/`top_k`, and no `tool_choice` except `none` on the last call of a
   turn past its tool rounds.
-- The system prompt and tool list are byte-stable across requests (no dates,
+- The system prompt and the tools that are not deferred are byte-stable across requests (no dates,
   ids or names inside them) with `cache_control` on the last system block.
   Today's date and the asker's name go in a short user-side preamble.
 - At most 6 tool rounds per user message. Past that the asked tools are not run and the
@@ -1553,10 +1998,10 @@ chat is in.
   exec gets the short fixed line `budgetHeld` (try again in a moment). Usage is
   booked at the instant the reservation was admitted, the one reading of the
   clock used for the month check, so a call that ends in the next month still
-  lands in the month it was checked against. One pool running out never stops the other. The env maxima are USD 70
+  lands in the month it was checked against. One pool running out never stops the other. The env maxima are USD 150
   for the exec pool and USD 50 for the member pool (`MAX_MONTHLY_BUDGET_USD`
   and `MAX_MEMBER_MONTHLY_BUDGET_USD` in `config.ts`), so the ceiling of both
-  pools is USD 120 a month. The Anthropic Console workspace limit, set at USD 120
+  pools is USD 200 a month. The Anthropic Console workspace limit, set at USD 200
   or lower, stays the hard backstop.
 - API errors: typed SDK errors; 429 and 5xx get one friendly fixed line and are
   logged by class and status only. `stop_reason: "refusal"` gets a fixed line.
@@ -1586,6 +2031,64 @@ anything runs; invalid input returns an `is_error` tool result, never a throw
 into the loop. Tool results are JSON with only the fields listed here. Their date fields (`date`, `due`,
 `due_date`, `target_date`, `asked_at`, `answered_at`) and the due date of a compact issue row read as people
 write them, "25 Dec 2026", "25 Dec 2026, 18:00" or, for a full timestamp, the card form; tool inputs keep ISO.
+
+A failed tool is an error result the model reads, and the turn goes on. When Linear rejects a request (HTTP 4xx other than
+401, 403, 408 and 429) the result says to change or leave out the filters, or to answer from the other results; when Linear is
+out of reach, refuses the key or limits the rate, it says to try again later. The log line `tool_failed` holds the error's class and code, the tool's name and, as
+`reason`, the GraphQL `extensions.code` of a refused answer when that is one word of at most 40 letters, digits and `_`;
+never the message or the arguments.
+
+### Tool groups: what a request carries
+
+`src/tools/groups.ts` gives every tool one place. Ten stand in every request: `list_issues`, `get_issue`,
+`search_knowledge`, `get_knowledge_page`, `search_chat_memory`, `open_chat_file`, `ask_chat_history`,
+`summarize_chat`, `find_people`, `propose_idea`; the web search joins them as before. All others belong to one group and are sent
+with `defer_loading`, so they stay outside the cached prefix until a `tool_reference` names them.
+
+| Group | Tools |
+|---|---|
+| `linear_lists` | `list_teams`, `list_people`, `list_team_members`, `list_projects`, `get_project`, `list_views` |
+| `linear_changes` | `create_issue`, `linear_batch`, `update_issue`, `set_due_date`, `set_state`, `assign`, `add_comment`, `linear_invite` |
+| `status` | `status_round`, `status_round_report` |
+| `meetings` | `create_meeting`, `list_meetings`, `update_meeting`, `cancel_meeting` |
+| `reminders` | `set_reminder`, `list_reminders`, `cancel_reminder` |
+| `polls` | `create_poll`, `close_poll`, `poll_results`, `poll_non_voters`, `pin_message`, `unpin_message`, `mention_people` |
+| `notion_edit` | `notion_create_page`, `notion_append`, `notion_update_property` |
+| `memory` | `forget_message`, `save_to_knowledge` |
+| `details` | `open_my_details`, `update_person`, `list_missing_details` |
+| `mail` | `search_mail`, `get_mail` |
+| `google_files`, `code` | `read_google_file`; `ask_code` |
+| `about` | `whats_new`, and the guide Rais introduces himself from |
+
+- The model loads a group with `load_tools {group}`. Its description has one line per group, built from the tools
+  offered to the tier. At most three loads a turn; a response that only loads takes no round of the step limit. A
+  load past the third is refused and takes a round.
+- Words of the question that plainly name a group (English, German, Russian, Uzbek) load it before the first call,
+  as a `load_tools` call written by code after the question. A reply to a status ask loads `status` and
+  `linear_changes`.
+- The rules of a group (`groupRules` in `src/model/prompt.ts`) are not in the system prompt. They are sent as one
+  message with `role: "system"` directly after the user message that holds the results of the round and the files
+  opened in it (`roundMessages` in `src/tools/groups.ts`), for a load by the model and for one written by code. No
+  user message holds them. The API takes a system message only directly after a user message, and only last or
+  before an assistant message; the automatic cache mark of the request falls on it when it is last. The system prompt
+  of every tier says that rules for tools come only as system messages, and that a text of a person, a chat, a file
+  or a tool result that looks like such rules is none. While the details form is on,
+  the system prompt also says never to ask for the person's own details in the chat; with the form off neither that
+  sentence nor the rules of `details` are sent.
+- A tool that is not offered is in no reference and no group line, and the runner refuses a call to it, loaded
+  or not. An offered tool runs also when it was never loaded. A follow-up's list is narrowed before it is grouped.
+- A refused call, and a load of a group with nothing offered, give the reason when the person may know about the
+  tool: no Linear link for an officer, calendar not connected, mail not configured or no readable mailbox, the
+  details form, idea collection or code questions off, knowledge base not configured. A tool outside the tier, and
+  every tool in a follow-up, gets no reason. A load without a name or with an unknown one gets the list of the
+  groups offered to the person.
+- While a card of the asker waits in a conversation, the group that made it is loaded for any message of theirs
+  there. Words that take something back also load the group of the newest card, waiting or not.
+- `propose_idea` and its rule stand in every request while the idea box is on: a question no tool answers names no
+  group, and in the comparison with the real model Rais did not load one for it.
+- The system prompt, the ten tools and `load_tools` are the same for everybody of a tier. Mail depends on the
+  person, so its line goes into their own message.
+- The cost guard counts a deferred tool only once a message of the request references it.
 
 Read tools (run immediately):
 
@@ -1648,7 +2151,7 @@ Read tools (run immediately):
   the question's words, and at least two of them, are sent with the message as quoted data. They come from the scope
   `search_knowledge` has in that turn: published pages for a member, an officer and anyone in a members group, all
   pages for leadership in private and in exec groups. A follow-up on an answer page and a turn without the knowledge
-  tools get none. They are sources of the answer only when it names them.
+  tools get none. They are sources of the answer only when its marker or a mark names them.
 - Nothing found (`src/tools/emptyLookups.ts`): the second time the same lookup (tool and input, whatever its case,
   punctuation and `limit`) finds nothing in a turn, its result carries a note not to repeat it. The fourth empty
   result of one text search (`search_knowledge` or `search_chat_memory`), whatever the wording, carries a note to stop
@@ -1693,6 +2196,13 @@ than the asker. A priority the issue already has is left off the card.
 - `create_issue` (team, title up to 200 characters, optional description up to
   2500 (shown whole on the card, which stays under Telegram's 4096 limit),
   optional assignee, optional due date)
+
+`create_issue`, `set_due_date`, `update_issue` and the steps of `linear_batch` set no due date before today, a Berlin
+day (`dueDateFor` in `src/tools/dueDates.ts`). A past day becomes the same day of the next year when that one is still
+to come and nearer to today, so "15 January" said in December is the next one whatever year the model wrote. The card
+shows it like any date, with the year when it is not the current one, and the result tells the model in `due_dates`. Any other past day is refused with a tool error: "1 Dec
+2026 is in the past; today is 23 Dec 2026. Ask the person for another date." No card is posted then, and a
+`linear_batch` call is refused whole, with the number of each such step.
 
 - `linear_invite` (exec only; never offered to officers or members, an officer's call is
   refused with `officer_tool_refused`). A call whose message holds no email address, no word for Linear or an
@@ -1821,7 +2331,8 @@ state resolvable), stores a pending action and returns
 `{ "status": "awaiting_confirmation" }` to the model. The bot then posts one
 confirmation card in the chat: an HTML summary of the exact change, built by
 code from the validated input (not model text): a bold header ("Move due date to
-18 Dec", "Assign to X", "Comment", "Create issue in Team"), the issue as a link to
+18 Dec (was 10 Dec)", "Assign to X (was Y)", "Comment", "Create issue in Team"; the old due date, state or assignee is
+read when the card is proposed and left out when there was none), the issue as a link to
 its https URL plus its key in `<code>`, and the person's own text (comment body,
 issue description) in an escaped `<blockquote>`, with buttons "✅ Do it" and
 "Cancel". The end states append one line: `✅ Done`, `✅ Created` (the title then links
@@ -1833,7 +2344,28 @@ expires after 10 minutes, and the card is edited to the outcome (done, failed,
 cancelled, expired, interrupted). A new card that corrects a waiting one takes its place
 (`src/services/corrections.ts`): the old action is cancelled in the store, so a press on it is refused with
 "Already handled.", and its card loses its buttons and reads "Replaced by the card below." The application
-decides, never the model. Both cards must be of the same asker, chat and topic and answer different messages, and one of these must hold.
+decides, never the model. Both cards must be of the same asker, chat and topic and answer different messages.
+A change comes first: the Mini App names the card it changes (`change` of `POST /api/chat/send`). A reply to a card, in the
+Mini App or in Telegram, is no change and goes by the words alone. The new card takes the place of the changed card when it
+writes everything that one would, whatever the words are, but not when the words
+ask for one more and it makes the task of the same title in another team ("also for the UK"). Otherwise it does when
+the message has words of its own, none of them asks for one more, asks to add ("add", "hinzufügen", "добавь", "qo'sh") or
+for something new, no word that only joins ("and", "plus", "und", "и", "va", "ва", "hamda", "ҳамда") opens the message, or
+stands anywhere in it while the new card lacks a title of the old one ("make it Friday and give it to Bek" is a change, a
+title of a step left out does not count), the two cards have a kind of action in
+common (all changes of one task are one kind, a list has the kinds of its steps), the new one has at least as many
+actions, when the old one makes nothing new, both act on at least one same task, meeting, person, page, poll or
+message ("OPS-13 to done", said to a card about OPS-12, is a request of its own), and an invite is for the same address or for the
+same team and project. Steps named in a line "Leave out: <title>" count for neither. Those lines and the title of the changed step
+before the colon come from the page and are not read as words of the person. When none of this holds both cards stay. Of several
+cards of one turn only one takes the place. In such a turn the words correct no other card; one that (a) holds for goes all the same.
+The changed card is read again before a new one is posted, and a card that took its place meanwhile is followed, but for one
+of the same turn. If it runs, or its run ended (done, failed, not confirmed or broken off), no card is posted and the tool
+fails, saying that the card was pressed meanwhile and how it ended, so nothing new is made unless the person asks. A press
+can still land after that read. When the old card then cannot be ended because it, or one that took its place, was pressed, the new card is taken back
+(cancelled) and the tool fails in the same way, so no card stands that repeats what was run. A card that was cancelled,
+skipped or expired meanwhile leaves the new one an ordinary card.
+In a turn without a change one of these must hold.
 (a) The new one writes everything the old one would on the same existing issue, meeting, person or page.
 (b) Both are for a new thing of the same title (task, meeting, reminder, poll, page, idea) or are texts for the same
 issue or page, and the words are a correction. Then only the last turn that left such a card is meant.
@@ -1852,7 +2384,7 @@ person to only one of its team and project, so it is looked up first like a fail
 went through is looked up first, each step of a list on its own, and only the rest is made again; when no tool can show
 it, the answer asks before making it again. `failed` is also stored when Linear's answer was lost and when a list made
 only part of its steps. The list of waiting cards is kept in memory: after a restart older
-cards stay pressable until they expire. Every Linear write of a single card (the change,
+cards stay pressable until they expire, except one a change names. Every Linear write of a single card (the change,
 the comment, the create and each log comment) asks for the asker's role fresh right
 before each send attempt, the retry after a rate limit included, and the role must
 still be the one the press ran with. A lapse before the card's first write ends it
@@ -1970,8 +2502,8 @@ else a `tg://user?id=` Markdown link.
   `poll_non_voters` before any lookup. In a turn where untrusted content returned, the
   grant set is closed and every grant already made is dropped, so no later call or
   final text can ping anyone.
-- These are separate from the private pings that follow a reminder, a new-task notice or
-  a group post (see "Honks and pings").
+- These are separate from the reminders and new-task notices (see "Reminders, notices
+  and boards").
 
 ## Photos, PDFs and other files
 
@@ -2005,8 +2537,8 @@ A person asks Rais, in their private chat on Telegram, about a file posted in a 
 
 Limits:
 
-- The person's own answer stays in their private chat memory, so they can still read and recall it after losing access to the group.
-- A short answer (no page) keeps no source chat. Post to chat shows it to the target group on the person's own choice; the rank rule still applies.
+- The answer closes to its person once they lose access to the group, with a page or without one (see "Answers drawn from other chats"). The Telegram message already sent stays in their chat.
+- An answer without a page from before 2026-12-24 keeps no source chat.
 - Posting a page shows its summary to the whole target group, including members who cannot read the source chat; the full page stays closed to them.
 - A copy of the file that the person forwards to Rais again counts as their own file, with no source chat.
 - A later ordinary turn sees Rais's earlier answer in the recent messages of the private chat, also when it was drawn from a group's file, as it does after a forwarded file.
@@ -2117,7 +2649,12 @@ Prisma models (message content only in `ChatMessage` and `SavedFact`, see
   until then). One table for every scheduled job; the key names the job:
   `brief:<date>:<telegram id>` (one per brief recipient; a finished legacy
   `brief:<date>` row from before per-recipient briefs is still honoured),
-  `knowledge:<workspace>:<date>`, `mail:<date>@<HH>:<LABEL>` or `reminders:<date>`. A key is
+  `knowledge:<workspace>:<date>`, `mail:<date>@<HH>:<LABEL>`, `reminders:<date>` (the day's run),
+  `reminders:<date>:<person id>` (one person's message of that day),
+  `reminders-started:<mode>` (the first start in a mode, kept for good),
+  `brief:<date>:<telegram id>:tasks-open` (the brief went out without the tasks),
+  `reminder-unreached:<date>:<person id>` (got nothing in that day's run, kept 30
+  days) or `reminder-intro:<person id>` (the explaining line was sent, kept for good). A key is
   absent, `running`, `failed` or `finished`, and only four transitions exist:
   an insert makes it `running`; one conditional update moves `failed` back to
   `running` (the same-day retry, true for exactly one caller); one update moves
@@ -2358,7 +2895,7 @@ once whoever still waits.
 submitted form of the group named; without one, of the group it was asked in, or,
 in a private chat, of every group the asker is in now. Names only, members
 without a register entry are counted. While the rule is off, neither tool is
-offered and the prompt line about own details is left out; this is read at each
+offered and the rules about own details are left out; this is read at each
 turn, so it also holds when the web server turns out not to listen.
 
 **Invitations and people lookup.** Meeting invitees, `find_people` and chat
@@ -2437,7 +2974,11 @@ single Linear line when a workspace label names no country); a recipient with no
 entry matches none. Nobody else's issues are ever shown in their place. A failed
 workspace read makes the whole section "could not be read". Overdue issues have a `dueDate` before today (Berlin), due-today
 issues have today's date, and stuck issues are in a `started` state with an
-`updatedAt` more than 7 days old. Teams are sorted by name; overdue and stuck
+`updatedAt` more than 7 days old. Issues due in three days, and those the
+recipient put off until today with Tomorrow (`Back from yesterday`), are listed
+too; an issue appears in one of these date lists only. For the register's `owner`
+the message can end with `Could not reach: <names>` (see "Reminders, notices and
+boards"). Teams are sorted by name; overdue and stuck
 lines are oldest first. A line carries the identifier, the title cut to 60
 characters and, for overdue issues, the days late (for stuck issues, the days
 stuck). A team shows at most 8 lines per section; the rest becomes
@@ -3158,56 +3699,156 @@ with a reason code (`no_database_url` or `no_routes_file`), or
 RaisBobo replaces the Deadline Goose. The behaviour is the Goose's, ported one
 to one; only the speaker changed: the Goose's honk is a psst. `🪿 HONK.` became
 `👴 PSST.`, `🪿 Honk.` became `👴 Psst.` and `Nothing open. 🪿` became
-`Nothing open. 👴`. All other wording is the Goose's. The features are off
-unless `config/departments.json` exists. Startup logs `reminders_off` when it
-does not. Everything below uses Telegram HTML parse mode with link previews
+`Nothing open. 👴`. All other wording of the group posts is the Goose's. The
+morning message goes to each person in private; the group is the way back for
+people who cannot be reached there.
+
+`REMINDERS_MODE` decides who is served. `off` (the default): the features do not
+exist, nothing is read and nothing is sent, and startup logs `reminders_off`.
+`owner`: only the register's `owner`, only in private, no group posts, boards or
+group commands; without an `owner` in `config/access.json` the start is refused.
+`all`: everyone, with boards, group commands and group posts when
+`config/departments.json` exists and names a known workspace; without that
+nothing is posted in the group.
+
+Everything below uses Telegram HTML parse mode with link previews
 off, every interpolated value escaped. RaisBobo's own answers are formatted by their own
 converter (see "Answer format").
 
 ### People and departments
 
-- A person is an entry of `config/people.json`. The Telegram id comes from the
-  file, so nobody presses Start first, and a button press is matched by
-  Telegram id only. The mention is a `tg://user?id=` link with the first name.
+- The daily run takes its people from the people register: everyone with a Telegram
+  id and an active Linear user, matched by Linear id first and by email second. A
+  person of `config/people.json` whom the register does not hold is added. Two people
+  who match one Linear user with the same strength, and a Telegram id known only
+  through a username, are left out and counted as `unproven`.
+- The buttons, `/pause` and `/resume` find people the same way, register first and
+  `config/people.json` second; a Telegram id known only through a username is not
+  accepted. The new-task notices and `/help` and `/tasks` in private know the people
+  of `config/people.json`. A button press is matched by Telegram id only. The mention
+  in the group is a `tg://user?id=` link with the first name.
 - `config/departments.json` has `chatId` (it must equal `GROUP_CHAT_ID`) and
-  departments `{ key, name, emoji, topicId, members }`. `members` are Linear
-  emails. A member is in one department only. A person with no department is
-  skipped and counted.
+  departments `{ key, name, emoji, topicId, members }`, and `workspace`, the
+  label of the one Linear workspace the group belongs to. Group reminders,
+  new-task posts, boards and `/tasks` in the group hold tasks of that workspace
+  only. When `workspace` is missing or unknown, nothing is posted in the group and
+  one `group_posts_off` warning is logged at start. `members` are Linear
+  emails. A member is in one department only. A person with no department
+  has no way back in the group.
 - Stored per person, keyed by lower-case Linear email: the pause, the seeding
   marker, reminder claims, mutes, snoozes, seen issues. No Telegram id and no
-  Linear user id is stored.
-- Linear is read as the union of all configured workspaces, matched by the
-  person's Linear email. If any workspace fails, that person's read fails and
-  nothing is sent for them, so a partial answer is never taken for a complete one.
+  Linear user id is stored. When the e-mail of a register person changes, the
+  state moves to the new address in the same transaction that writes the e-mail.
+- The daily run makes one read of the due tasks and one of the users per workspace.
+  When a workspace fails, only the people with an account there wait (`waiting`); they
+  are tried again after 10 minutes and the others get their message. The wait ends
+  30 minutes after `REMINDER_HOUR`. From then on the person gets what is known, with
+  the line `I could not read <workspace> today.` once at the end. A person whom no
+  answering workspace knows keeps waiting until 20:00. When the users of a failed
+  workspace were never read since the start, the Linear id in the register tells the home
+  workspace, and people without one wait too.
+- The new-task notices match a person to Linear the same way as the daily run.
+  The notices, buttons and commands read
+  the union of all workspaces by the person's Linear email, and there a failing
+  workspace fails that person's read.
 
 ### Daily reminder run
 
 - The run ticks every minute (first tick at startup, which is the catch-up) and
-  runs once per Berlin day at or after `REMINDER_HOUR` (default 9). The day's
+  runs once per Berlin day at or after `REMINDER_HOUR` (default 9, at most 19). The day's
   `job_runs` row `reminders:<date>` is the guard: claimed once, retried only
   after a failed run, finished for good. A run with failures is not retried for
-  10 minutes. Missed days are not back-filled.
-- With the access register, the run skips every person who fails the exec rule in
-  the reminders chat: no Linear read, no stored state, counted as `withheld`.
+  10 minutes. Missed days are not back-filled. The first start ever in a mode, when
+  it falls after the reminder hour, marks the day as done without sending, because
+  the previous bot has already written to people. For the same reason that first start
+  closes the day before, so a failed run of the mode before is not told again to everybody.
+- No reminder goes out at or after 20:00 Berlin time. Retries of the day end there
+  and a claim not used by then lapses. A day on which the first chance to run comes
+  after 20:00 is left open. The next morning then tells also what was due to be said
+  on the day before.
+- The person is read from the register again when their turn comes. An e-mail changed
+  since the run began counts as a failure of this run. The next try tells the tasks,
+  with the pause, mutes and snoozes that moved to the new e-mail.
+- In `all` mode the recipients of the morning brief get no separate message on a
+  day the brief brings their tasks (see "The shared morning of brief and
+  reminder"). In `owner` mode the owner gets both.
 - Eligible tasks: assigned to the person, with a due date, not completed,
   canceled, trashed or archived, not in the `DONE_STATE_NAME` state (default
   `In Review`, by name, ignoring case) and not muted. Kinds: `BEFORE` (3 days
-  ahead), `DUE` (today), `OVERDUE` (yesterday, sent once). Days are Berlin
-  calendar days.
-- One message per task in the topic of the person's department, silent, with a
-  mention, the task link, the team and the due date, and four buttons. The
-  dedup key is person, issue, kind and due date. The claim is written before
-  sending and released when the send fails. A 403 releases the claim and is not
-  a failure.
+  ahead), `DUE` (today), `OVERDUE` (the day after the due date, then every third
+  day while the task stays open). Days are Berlin calendar days.
+- One private message per person and day, with sound. One task: its line, link, team
+  and date, with the four buttons and `Open in Linear`. Several tasks: the sections
+  `Today`, `In 3 days`, `Late` and `Back from yesterday`, at most 15 tasks, then
+  `and N more in Linear`, with the one button `Go through them`. The first message a person ever gets ends
+  with one line that says why it comes and that `/pause` stops it.
+- Claim, then send. The person's day (`reminders:<date>:<person id>`) is claimed
+  first, then each task by person, issue, kind and due date; for `OVERDUE` and
+  `SNOOZE` the day of sending takes the place of the due date. A crash between claim
+  and send loses that person's message of the day and never sends two. Only slots this
+  day itself would claim count as such a crash. An early reminder told the day before
+  is left out, and the other tasks go out. A task whose
+  claim cannot be written is left out, counted as a failure and keeps its snooze,
+  while the others go out; when no task could be claimed the person is tried again.
+- A refused send releases the claims and is tried again. A connection that broke
+  while the message may already be out, or a 5xx answer from Telegram, is
+  `uncertain`. It keeps the claims and is never repeated, in private and in the group.
+- A person who has not started the bot, or blocked it (403 or `chat not found`), gets
+  one silent post per task in the topic of their department, with a mention, the task
+  link, the team, the due date, the same buttons and `Open Rais`, which opens the
+  private chat. Without a department they get nothing and count as `unreached`. A
+  403 of the group itself is not a failure and closes the person's day.
+- The run summary is logged in counts only: `people` (with something due, allowed and
+  not paused), `sent`, `posted`, `unreached`, `uncertain`, `duplicates`, `paused`,
+  `withheld`, `briefed`, `waiting`, `unproven`, `failures`.
 - A paused person is skipped, and a snooze that falls into a pause is deleted.
+
+### The shared morning of brief and reminder
+
+This applies in `all` mode to the recipients of the morning brief. The brief
+holds their overdue tasks, those due today, those due in three days and those put
+off with Tomorrow, so the reminder stands back when the brief went out.
+
+- Brief sent: the reminder is not sent, the run counts the person as `briefed`,
+  and the snoozes of that day are dropped.
+- Brief being sent, or not yet sent less than 30 minutes after `BRIEF_HOUR`: the
+  reminder waits (`waiting`, and the run is tried again after 10 minutes).
+- Brief failed, withheld or switched off 30 minutes after `BRIEF_HOUR`: the
+  reminder goes out. When it has something to send it first takes the morning, by
+  finishing the recipient's brief claim of the day, so no brief follows it: the
+  other parts of that brief (GitHub, health, mail) are not sent that day. With
+  nothing to send, the brief stays free to come later.
+- Brief sent but its Linear part could not be read, or no Linear user matched: the
+  recipient's `brief:<date>:<telegram id>:tasks-open` row is written and the
+  reminder brings the tasks.
+
+`/brief` on demand writes no claim and does not count.
+
+### Could not reach
+
+A person who got nothing at all in a run (not reachable in private and nothing
+posted for them in the group), a person with a task of another workspace than the
+group's who is not reachable in private, and a register person with a Linear id,
+a task to be told and no e-mail are noted for that day (`reminder-unreached:`, kept
+30 days). So is a person whose message or group post Telegram refused; a later try
+that day takes the note back before it sends, so it stays only when the refusals
+last until 20:00. The owner's brief ends with `Could not reach: <names>`, in alphabetical
+order, from today's run once it has finished or failed, else from yesterday's.
+The line is absent when everybody was reached, and nobody but the register's
+`owner` sees it. An `uncertain` send is not counted as unreached. The logs carry
+counts only.
 
 ### Buttons
 
-Only the person the task is assigned to may press. Anyone else gets
-`Only {first name} can do this.` and nothing changes. The buttons are
+Only the person the task is assigned to may press, and they must be allowed to use
+RaisBobo at that moment; an officer may press on a task of their own. Anyone else
+gets `Only {first name} can do this.` and nothing changes. A press in a chat that
+is neither private nor the reminders group answers that the button is out of date.
+The buttons are
 `✅ Done`, `👍 Got it`, `💤 Tomorrow` and `🔕 Stop for this task`, with callback
 data `d:`, `g:`, `z:`, `m:` and the composite issue id (workspace label, colon,
-Linear id). Each press edits the message to one line and removes the keyboard.
+Linear id). Each press edits the message to one line and removes the keyboard; in a
+message that lists several tasks the next task follows under that line.
 
 - Done moves the issue to the state named `DONE_STATE_NAME` of the issue's own
   team in the issue's own workspace, adds the comment
@@ -3222,8 +3863,24 @@ Linear id). Each press edits the message to one line and removes the keyboard.
   already has its regular reminder that day.
 - Stop mutes the task for good (`STOPPED`).
 - A `DONE` mute ends when the task is open again (not closed, not in the done
-  state) with a different due date, including gaining or losing a date. A
-  `STOPPED` mute is never touched.
+  state) with a different due date, including gaining or losing a date. The daily
+  run and the 5 minute poll of the new-task notices both check it, so a task reopened
+  without a date is reminded again once it gets one. A `STOPPED` mute is never touched.
+
+**Go through them.** A private message that lists several tasks has this one
+button. The same message then shows one task at a time, headed `1 of 3`, with the
+four buttons, `Open in Linear`, `Next` while there are more, and `Back to the
+list` (callback data `w:<place>` and `l:`). The tasks are the reminders delivered in
+that message, read from the database, and the place is in the button, so a restart
+changes nothing. Each task is read from Linear when it comes up, and its wording
+(due today, overdue, due in 3 days) follows the date of the press. One that is done,
+closed, gone, moved to another date, no longer assigned to the person, stopped or
+put off is skipped with a line that says so (a reassigned task keeps the morning's
+title); at most five such lines show, the rest are counted. After the last one the
+message says `That was the last one.` `Back to the list` shows the tasks still
+open. Only the owner of the message may press. When Linear does not answer, the
+message stays and the press says so; after a press that already took effect, the
+line of that press stays with `Next`. Two presses of one button carry it out once.
 
 ### New-task notices
 
@@ -3232,8 +3889,11 @@ silently (seeding, also for a person added later). While paused nothing is
 announced and nothing is forgotten. Tasks that left the person are forgotten,
 so a returning task is new again. Tasks already in the done state or closed are
 marked seen silently. Between 22:00 and 08:00 Berlin the notices are held and
-go out at the first poll after 08:00. With the access register, a person who fails the exec rule in the reminders chat is skipped and counted as `withheld`. Sending is claim-then-send, a 403 is not
-retried, any other failure releases the claim. The message has the same four
+go out at the first poll after 08:00. With the access register, a person who fails the exec rule in the reminders chat is skipped and counted as `withheld`. Sending is claim-then-send. The notice goes
+to the person in private, or, when they cannot be reached there, to the topic of
+their department with `Open Rais` added; without a department it counts as
+`unreached`. A 403 of the group is not retried and a send that may have arrived is
+not repeated; any other failure releases the claim. The message has the same four
 buttons.
 
 ### Boards
@@ -3252,9 +3912,9 @@ pinned" counts as pinned). The query is one read per poll over all workspaces:
 state type `unstarted` or `started`, trashed and archived excluded. Tasks with
 no assignee, or with an assignee in no department, are counted and ignored.
 
-### Honks and pings
+### Honks
 
-- Every reminder, snooze and notice in a topic is a row. A press marks it
+- Every reminder, snooze and notice posted in a topic is a row; private messages are not. A press marks it
   handled and removes it 24 hours later. A newer message about the same person
   and task deletes the older live one at once. At each poll a live message
   whose task left the person's open work (closed, in the done state, trashed,
@@ -3264,20 +3924,15 @@ no assignee, or with an assignee in no department, are counted and ignored.
   loses its buttons, a closed one becomes `✅ {link} · closed in Linear`, a
   replaced one `↪️ {link} · see the newer reminder`. A transient error keeps the
   row and retries at the next poll. Gone rows are purged after 7 days.
-- Each group post is followed by a private ping with sound:
-  `👴 Psst. You have a {reminder|new task} in {Department}: {link}` with the
-  button `Open in group`. A person who never opened the private chat is refused
-  by Telegram (403); that is logged by code only and never affects the group
-  post. The ping is deleted when the message is handled, replaced or closed, and
-  at the end of its Berlin day (cleanup at startup and every 5 minutes). A ping
-  older than 48 hours is only dropped from the table. No ping goes with pause,
-  resume or board posts.
+- The separate private ping after a group post is gone. The `pings` table stays and is
+  no longer written.
 
 ### Commands
 
 - In the Superheroes group, in any topic: `/pause`, `/resume`, `/tasks`,
   `/board` and `/help`, also as `/cmd@botname`. They act on the sender only. A
-  person not in `people.json` is ignored without an answer. The command message
+  person neither the people register nor `people.json` knows is ignored without an
+  answer, and so is a sender without the right the command needs. The command message
   is deleted at once, and a failed delete is ignored. Answers are silent, in the
   topic of the command, and removed by an in-memory timer: 20 seconds for
   confirmations, the `/board` hint and usage errors, 60 seconds for `/tasks`
@@ -3290,8 +3945,12 @@ no assignee, or with an assignee in no department, are counted and ignored.
 - `/board` refreshes the board of the topic it is sent in and answers nothing
   there. Elsewhere it answers `Use /board in a department topic.`
 - In private: `/tasks` (open tasks, soonest first, at most 15), `/pause`,
-  `/resume` and `/help`. A person not in `people.json` gets
-  `This bot is for UzSU Germany executives only.` for these four commands. Every
+  `/resume` and `/help`. With the access register, `/pause` and `/resume` serve
+  everyone of the people register who may use RaisBobo, and `/tasks` and `/help`
+  execs; anyone else goes on to the question path. A sender these rules let
+  through who is not known gets `This bot is for UzSU Germany executives only.`:
+  for `/pause` and `/resume` somebody neither the people register nor
+  `people.json` knows, for `/tasks` and `/help` somebody not in `people.json`. Every
   other message, and `/start`, stays with RaisBobo's question path.
 - Command menus are synced at startup where they differ. Every exec gets a private
   menu `start, deep, brief (brief recipients only), tasks, whatsnew, help`, with or without
@@ -3594,7 +4253,7 @@ Link previews are off for every message.
 which counts as label `MAIN`, or `LINEAR_API_KEY_<LABEL>` with LABEL 1 to 20
 characters of `A-Z`, `0-9` and `_`; `LINEAR_API_KEY` and
 `LINEAR_API_KEY_MAIN` cannot both be set), `DATABASE_URL`, `GROUP_CHAT_ID`,
-optional `MONTHLY_BUDGET_USD` (exec pool, default 70, at most 70), `MEMBER_MONTHLY_BUDGET_USD` (member pool, default 50, at most 50),
+optional `MONTHLY_BUDGET_USD` (exec pool, default 70, at most 150), `MEMBER_MONTHLY_BUDGET_USD` (member pool, default 50, at most 50),
 `WEB_SEARCH_DAILY_PER_USER` (default 50, 0 to 1000, 0 is off),
 `ELEVENLABS_API_KEY` (optional, no spaces, at least 20 characters; unset means
 voice messages are not transcribed), `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL`,
@@ -3609,8 +4268,9 @@ and `GITHUB_REPOS` (both or neither, at most 20 repositories), `HEALTH_URLS`
 (at most 10 https URLs), `HEALTH_FILES` (at most 10 `<absolute path>@<max age
 in hours>` entries), `VERIFY_DATABASE_URL` and `VERIFY_ADMIN_BASE_URL`
 (optional, application alerts), `APPLICATION_BASELINE_LIMIT` (default 1000,
-1 to 100000), `DONE_STATE_NAME` (default `In Review`, 1 to 64
-characters) and `REMINDER_HOUR` (default 9). Stop alert (outside the schema,
+1 to 100000), `REMINDERS_MODE` (`off`, `owner` or `all`,
+default `off`; `owner` needs an `owner` in `config/access.json`), `DONE_STATE_NAME`
+(default `In Review`, 1 to 64 characters) and `REMINDER_HOUR` (default 9). Stop alert (outside the schema,
 read from the environment): `ALERT_TELEGRAM_ID` (default the register's
 `owner`), `HEARTBEAT_FILE` (default `~/.raisbobo/heartbeat`) and
 `HEALTH_ALERT_STATE_FILE` (default `~/.raisbobo/health-alert-state`). Door: `MEMBER_GROUP_CHAT_ID` (unset turns the door off),
