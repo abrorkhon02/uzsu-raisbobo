@@ -7,7 +7,7 @@ import { toast } from '../../src/copy';
 import { IDEA_PROMPT } from '../../src/model/prompt';
 import { escapeHtml, visibleLength } from '../../src/text';
 import { createHarness, GROUP_ID, makeStore, START_TIME, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { text, tool, tools } from '../helpers/fakeModel';
+import { text, tool } from '../helpers/fakeModel';
 import { callback, privateText, user } from '../helpers/telegram';
 import type { Update } from 'grammy/types';
 import type { Store } from '../../src/store/types';
