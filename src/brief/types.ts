@@ -42,6 +42,8 @@ export interface BriefCountrySummary {
   country: BriefCountry;
   overdueCount: number;
   dueTodayCount: number;
+  dueSoonCount: number;
+  snoozedCount: number;
   stuckCount: number;
   /** The workspace page in Linear; null when no issue link is https. */
   url: string | null;
@@ -52,6 +54,11 @@ export interface BriefLinearSection {
   overdueCount: number;
   dueToday: BriefTeamGroup[];
   dueTodayCount: number;
+  dueSoon: BriefTeamGroup[];
+  dueSoonCount: number;
+  /** Put off until today with the Tomorrow button, and not listed as overdue or due. */
+  snoozed: BriefTeamGroup[];
+  snoozedCount: number;
   stuck: BriefTeamGroup[];
   stuckCount: number;
   /** The workspace page in Linear; null when no issue was read. */
@@ -99,12 +106,15 @@ export interface BriefData {
   health: HealthLine[] | null;
   /** Absent or null when mail is off, or when no mailbox names the recipient. */
   mail?: BriefMailSection | null;
+  /** For the owner only: the people the last reminder run could not reach at all. */
+  unreached?: readonly string[];
 }
 
 /** Numbers only: these go into the log line, never names or ids. */
 export interface BriefCounts {
   overdue: number;
   dueToday: number;
+  dueSoon: number;
   stuck: number;
   pulls: number;
   failingCi: number;
@@ -129,6 +139,8 @@ export interface BriefLink {
 export interface BriefResult {
   message: BriefMessage;
   counts: BriefCounts;
+  /** Whether the recipient's own tasks were read; when not, the reminder brings them. */
+  tasksRead: boolean;
 }
 
 /** Builds the brief text on demand. */

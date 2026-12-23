@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NewReminder, PersonRecord } from '../../src/reminders/types';
 import { PrismaStore } from '../../src/store/prismaStore';
+import { describeEmailChange } from '../helpers/emailChange';
 import { testPrisma, truncateAll } from '../helpers/harness';
 
 const prisma = testPrisma();
@@ -85,6 +86,24 @@ describe('reminders', () => {
     const results = await Promise.all(Array.from({ length: 8 }, () => store.claimReminder(reminder(owner.id))));
     expect(results.filter((r) => r !== null)).toHaveLength(1);
     expect(await prisma.sentReminder.count()).toBe(1);
+  });
+
+  it('lists the reminders of one message of one person in the order of their ids', async () => {
+    const owner = await person('a@example.org');
+    const other = await person('b@example.org');
+    const sent = async (personId: string, id: string, issueId: string, chatId: number, messageId: number): Promise<void> => {
+      await store.claimReminder(reminder(personId, { id, issueId, chatId }));
+      await store.markReminderSent(id, messageId, new Date('2026-10-28T08:00:00Z'));
+    };
+    const id = (place: number): string => `00000000-0000-4000-8000-00000000000${place}`;
+    await sent(owner.id, id(3), 'issue-b', 7001, 900);
+    await sent(owner.id, id(1), 'issue-c', 7001, 900);
+    await sent(owner.id, id(2), 'issue-a', 7001, 900);
+    await sent(owner.id, id(4), 'other-message', 7001, 901);
+    await sent(owner.id, id(5), 'other-chat', 7002, 900);
+    await sent(other.id, id(6), 'other-person', 7001, 900);
+
+    expect((await store.listMessageReminders(owner.id, 7001, 900)).map((row) => row.issueId)).toEqual(['issue-c', 'issue-a', 'issue-b']);
   });
 
   it('keys a reminder by person, issue, kind and due date', async () => {
@@ -334,30 +353,6 @@ describe('honks', () => {
   });
 });
 
-describe('pings', () => {
-  const ping = (over: Partial<Parameters<typeof store.recordPing>[0]> = {}) => ({
-    groupChatId: -1001000000300,
-    groupMessageId: 50,
-    chatId: 7001,
-    messageId: 900,
-    sentAt: new Date('2026-10-28T08:00:00.000Z'),
-    ...over,
-  });
-
-  it('records the ping of a group message, replaces it, hands it out once and lists the old ones', async () => {
-    await store.recordPing(ping());
-    await store.recordPing(ping({ messageId: 901 }));
-    await store.recordPing(ping({ groupMessageId: 51, messageId: 902, sentAt: new Date('2026-10-29T08:00:00.000Z') }));
-
-    expect((await store.listPingsSentBefore(new Date('2026-10-29T00:00:00.000Z'))).map((p) => p.messageId)).toEqual([901]);
-    expect((await store.listPingsSentBefore(new Date('2026-10-30T00:00:00.000Z'))).map((p) => p.messageId)).toEqual([901, 902]);
-    expect(await store.takePing(-1001000000300, 50)).toEqual(ping({ messageId: 901 }));
-    expect(await store.takePing(-1001000000300, 50)).toBeNull();
-    expect(await store.takePing(-1001000000300, 99)).toBeNull();
-    expect(await prisma.ping.count()).toBe(1);
-  });
-});
-
 describe('pauses', () => {
   it('stores the end of a pause and clears it once, optionally only when it is still the expected instant', async () => {
     const owner = await person();
@@ -373,6 +368,43 @@ describe('pauses', () => {
     await store.setPause(owner.id, until);
     expect(await store.clearPause(owner.id)).toBe(true);
     expect((await store.findPersonByEmail(owner.email))?.pausedUntil).toBeNull();
+  });
+});
+
+describeEmailChange(() => Promise.resolve(store));
+
+describe('a changed e-mail and a reminder claimed at the same moment', () => {
+  /** Resolves once `count` queries on this database wait for a lock. */
+  async function waiting(count: number): Promise<void> {
+    await expect
+      .poll(async () => (await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS "n" FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`)[0]!.n, { timeout: 10_000 })
+      .toBe(count);
+  }
+
+  it('both come through: the move is made and the slot is held once', async () => {
+    const now = new Date('2026-10-28T10:00:00.000Z');
+    const entry = (await store.insertRegisterPerson({ name: 'Nilufar Example', telegramId: 7301, email: 'old@example.org', source: 'card', now }))!;
+    const old = await person('old@example.org');
+    const kept = await person('new@example.org');
+    await store.claimReminder(reminder(old.id));
+    await store.scheduleSnooze(old.id, 'issue-2', '2026-10-29');
+    const actionId = randomUUID();
+    await store.createPending({ id: actionId, telegramUserId: 5, chatId: -1001000000300, kind: 'update_person', payload: {}, createdAt: now, expiresAt: new Date(now.getTime() + 600_000) });
+    await store.claimPending(actionId, now);
+
+    // The row lock on the snooze holds the move halfway, with its own locks taken.
+    let change: Promise<unknown> = Promise.resolve();
+    let claim: Promise<unknown> = Promise.resolve();
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 AS "one" FROM "snoozes" WHERE "person_id" = ${old.id}::uuid FOR UPDATE`;
+      change = store.applyRegisterChange({ actionId, personId: entry.id, before: { email: 'old@example.org' }, after: { email: 'new@example.org' }, updatedBy: 5, now, stateKeptFor: [] }).catch((error: unknown) => error);
+      await waiting(1);
+      claim = store.claimReminder(reminder(kept.id)).catch((error: unknown) => error);
+      await waiting(2);
+    }, { timeout: 20_000 });
+
+    expect(await Promise.all([change, claim])).toEqual(['done', null]);
+    expect(await prisma.sentReminder.findMany({ select: { personId: true, issueId: true } })).toEqual([{ personId: kept.id, issueId: 'issue-1' }]);
   });
 });
 

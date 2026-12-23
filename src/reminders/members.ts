@@ -18,21 +18,15 @@ import type { PersonRecord } from './types';
  */
 export type ExecGate = (userId: number, chatId: number, options?: { replay?: boolean; fresh?: boolean }) => Promise<AccessStatus>;
 
-/** A person of config/people.json with their stored reminder state. */
+/** A person with their stored reminder state. */
 export interface Member {
   person: PersonRecord;
   entry: Person;
 }
 
-/** A people-file entry with its stored state, created on first use and keyed by the Linear email. */
+/** An entry with its stored state, created on first use and keyed by the Linear email. */
 export async function memberOf(store: Store, entry: Person): Promise<Member> {
   return { person: await store.ensurePerson(entry.linearEmail), entry };
-}
-
-/** The person with this Linear email as a member, or null when the people file does not list them. */
-export async function memberByEmail(store: Store, people: People, email: string): Promise<Member | null> {
-  const entry = people.byEmail(email);
-  return entry ? memberOf(store, entry) : null;
 }
 
 /**
