@@ -186,6 +186,22 @@ describe('email addresses', () => {
     expect(filtered('Mail a@b.com or ask @mallory', 'ask @alice')).toBe(`Mail <code>a@b.com</code> or ask @${ZWJ}mallory`);
   });
 
+  it('stay as written beside quotes, a colon, a dash, an ellipsis and an ending', () => {
+    const text = '\u201Ca@b.com\u201D a@b.com: yes, a@b.com\u2014or Bob, a@b.com\u2026 a@b.com\u2019ga';
+    expect(filterPlainLinks(text, policy())).toBe(text);
+    expect(filterLinks('\u201Ea@b.com\u201C', policy())).toBe('\u201E<code>a@b.com</code>\u201C');
+  });
+
+  it('keep an underscore that starts the name', () => {
+    expect(filterLinks('Mail _anna@example.com now', policy())).toBe('Mail <code>_anna@example.com</code> now');
+  });
+
+  it('stay inert when a port, a path or another host follows', () => {
+    expect(filterPlainLinks('a@evil.com:8080 a@evil.com/x a@evil.com\u2014evil.org/x user:pw@evil.com', policy())).toBe(
+      'a[@]evil[.]com[:]8080 a[@]evil[.]com/x a[@]evil[.]com\u2014evil[.]org/x user[:]pw[@]evil[.]com',
+    );
+  });
+
   it('stay as written in plain text, also in bold marks and before a question mark', () => {
     expect(filterPlainLinks('Mail a@b.com or evil.com@gmail.com. Is it **c@d.org** or e@f.net?', policy())).toBe('Mail a@b.com or evil.com@gmail.com. Is it **c@d.org** or e@f.net?');
   });
@@ -308,6 +324,16 @@ describe('an answer cut into several messages', () => {
 describe('readableEmails', () => {
   it('writes an address copied from an older message normally again', () => {
     expect(readableEmails('Yes: anna.maria[@]example[.]com. Or **bob[@]mail[.]example[.]org**?')).toBe('Yes: anna.maria@example.com. Or **bob@mail.example.org**?');
+  });
+
+  it('does so beside quotes, commas, a colon and a question mark', () => {
+    expect(readableEmails('\u201Canna[@]example[.]com\u201D, bob[@]example[.]com: she knows, _cy[@]example[.]com_ or dan[@]example[.]com?')).toBe(
+      '\u201Canna@example.com\u201D, bob@example.com: she knows, _cy@example.com_ or dan@example.com?',
+    );
+  });
+
+  it('writes a mail link as its label and address', () => {
+    expect(readableEmails('[Anna](mailto:anna@example.com) or [bob@example.com](mailto:bob@example.com?subject=Hi)')).toBe('Anna (anna@example.com) or bob@example.com');
   });
 
   it('does so in an answer the pages show', () => {

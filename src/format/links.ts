@@ -32,8 +32,8 @@ import { escapeAttribute, escapeText } from './html';
  * stays only for an id of the same set: the one link scheme besides
  * web links this rule keeps.
  *
- * A plain email address that Telegram's own detector reads as an email and as
- * nothing wider is shown in a code span, where Telegram makes no link.
+ * A plain email address always stays as written, in a code span where one can
+ * stand, so that Telegram makes no link of it.
  *
  * The rule works on the visible text, as Telegram reads it: entities decoded,
  * formatting tags ignored, and the invisible characters Telegram drops before
@@ -630,25 +630,35 @@ const EMAIL = /^(?:[a-z0-9_-]{0,26}[.+]){0,10}[a-z0-9_-]{0,34}[a-z0-9_]@(?:(?:[a
 // address starts right after one of them, or at the start of the text.
 const EMAIL_BEFORE = /^[ \n()[\]{}<>"'`«»]$/;
 
-// Emphasis marks around an address and the punctuation that ends a sentence, with nothing of the address after them.
-const EMAIL_LEAD = /^[*_~]+/;
-const EMAIL_TAIL = /[.?!\u2026*_~]+$/;
+// Emphasis marks and opening quotes before an address, and the marks and punctuation that end a sentence after it.
+const EMAIL_LEAD = /^[*_~\u201C\u201E\u2018\u2014\u2013]+/;
+const EMAIL_TAIL = /(?<![.:?!*_~])[.:?!*_~]+$/;
+
+/** Where the one plain email address of a text stands, with nothing but marks, quotes and closing punctuation around it; null for any other text. */
+function emailWithin(text: string): [from: number, to: number] | null {
+  const tail = EMAIL_TAIL.exec(text);
+  const end = tail?.index ?? text.length;
+  const lead = EMAIL_LEAD.exec(text)?.[0] ?? '';
+  // An underscore that no other one closes belongs to the name before the @.
+  const from = tail?.[0].includes('_') === true ? lead.length : lead.replace(/_+$/, '').length;
+  return EMAIL.test(text.slice(from, end)) ? [from, end] : null;
+}
 
 /**
- * The range of the address when a piece is one plain email address, optionally
- * in emphasis marks or followed by a sentence's closing punctuation, that Telegram
- * reads as that address and nothing wider; null otherwise. The piece ends at a delimiter, none of
- * which Telegram reads as part of a host, port or path, so a `:`, `/`, `?`, `#`
- * or any other character after the address keeps the piece out.
+ * The range of the address when a piece is one plain email address (`emailWithin`) and nothing Telegram could read on to
+ * as a part of it follows; null otherwise. The piece ends at a delimiter, none of which Telegram reads as part of a host,
+ * port or path, or at general punctuation (a closing quote, a dash, an ellipsis): behind that one, up to the next
+ * delimiter, nothing may stand that belongs to an address.
  */
 function plainEmail(text: string, piece: Piece): [from: number, to: number] | null {
   if (piece.at > 0 && !EMAIL_BEFORE.test(text[piece.at - 1]!)) return null;
-  // Telegram may read on past any character that is no delimiter.
-  const after = text[piece.at + piece.text.length];
-  if (after !== undefined && !DELIMITER.test(after)) return null;
-  const lead = EMAIL_LEAD.exec(piece.text)?.[0].length ?? 0;
-  const address = piece.text.slice(lead).replace(EMAIL_TAIL, '');
-  return EMAIL.test(address) ? [piece.at + lead, piece.at + lead + address.length] : null;
+  const range = emailWithin(piece.text);
+  if (range === null) return null;
+  const end = piece.at + piece.text.length;
+  let next = end;
+  while (next < text.length && !DELIMITER.test(text[next]!)) next += 1;
+  if (next > end && (!PUNCTUATION.test(text[end]!) || /[./:?#@&=%]/.test(text.slice(end, next).replace(EMAIL_TAIL, '')))) return null;
+  return [piece.at + range[0], piece.at + range[1]];
 }
 
 /** A character of a refused link as shown: dots and colons inert inside the address, every @ inert. */
@@ -1267,15 +1277,20 @@ export function filterMarkdownLinks(markdown: string, policy: LinkPolicy): strin
   return out + plain(last, text.length);
 }
 
-/** An address as this rule used to write it (`anna[@]example[.]com`), alone between spaces, brackets or marks. */
-const INERT_EMAIL = /(?<![^\s()<>{}"'`*_«»])[\w+-]+(?:(?:\[\.\]|\.)[\w+-]+)*\[@\][\w-]+(?:(?:\[\.\]|\.)[\w-]+)+(?![\w/:?#[@-])/g;
+/** An address as this rule used to write it (`anna[@]example[.]com`), alone between spaces, brackets, quotes or marks. */
+const INERT_EMAIL =
+  /(?<![^\s()<>{}"'`*_«»,;\u201C\u201E\u2018])[\w+-]{1,64}(?:(?:\[\.\]|\.)[\w+-]{1,64}){0,10}\[@\][\w-]{1,64}(?:(?:\[\.\]|\.)[\w-]{1,64}){1,10}(?![\w/#[@-]|[:?][^\s()<>"'*_.,!\u201D\u2019])/g;
 
-/** An answer with the email addresses the model copied from older messages in that form written normally again. */
+const MAIL_LINK = /\[([^[\]\n]{1,200})\]\(mailto:([^()\s?]{3,254})(?:\?[^()\s]{0,2000})?\)/gi;
+
+/** Model text with its email addresses written normally: those copied from older messages in the inert form, and mail links, which no surface shows. */
 export function readableEmails(text: string): string {
-  return text.replace(INERT_EMAIL, (shown) => {
-    const address = shown.replaceAll('[@]', '@').replaceAll('[.]', '.');
-    return EMAIL.test(address) ? address : shown;
-  });
+  return text
+    .replace(INERT_EMAIL, (shown) => {
+      const written = shown.replaceAll('[@]', '@').replaceAll('[.]', '.');
+      return emailWithin(written) === null ? shown : written;
+    })
+    .replace(MAIL_LINK, (link, label: string, address: string) => (!EMAIL.test(address) ? link : label.includes(address) ? label : `${label} (${address})`));
 }
 
 /**

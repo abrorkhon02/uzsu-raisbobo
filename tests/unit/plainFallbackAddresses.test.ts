@@ -49,9 +49,9 @@ describe('the plain fallback of a refused HTML message', () => {
     expect(calls.at(-1)!.text).toBe('a@b.com');
   });
 
-  it('writes every address normally in a model answer, one copied in the older form too, and in its plain text', async () => {
+  it('writes every address normally in a model answer and in its plain text', async () => {
     const { calls, api } = refusingApi();
-    await sendAnswer(api, { tier: 'exec', links: { telegram: NO_TARGETS, asker: '' } }, 'Write to **a@b.com** or c[@]d[.]org.');
+    await sendAnswer(api, { tier: 'exec', links: { telegram: NO_TARGETS, asker: '' } }, 'Write to **a@b.com** or c@d.org.');
     expect(calls.map((call) => call.text)).toEqual(['Write to <code>a@b.com</code> or <code>c@d.org</code>.', 'Write to a@b.com or c@d.org.']);
   });
 });

@@ -5,7 +5,7 @@ import { parseAnswer, sourceButtons, type AnswerSource, type AnswerTier } from '
 import { DETAILS_TITLE, OPEN_FULL_ANSWER_BUTTON } from '../copy';
 import { escapeText, expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
 import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT } from '../text';
-import { filterLinks, filterPlainLinks, readableEmails, withinEntityLimit, type LinkPolicy } from './links';
+import { filterLinks, filterPlainLinks, withinEntityLimit, type LinkPolicy } from './links';
 import { listedSources, type MemberPage } from './sources';
 import { splitHtml } from './split';
 
@@ -160,7 +160,7 @@ export interface OutputScreen {
 export function renderAnswer(render: AnswerRender, text: string, sources: readonly AnswerSource[]): RenderedAnswer {
   const { tier, links } = render;
   const paged = render.screen === undefined ? (render.paged ?? null) : null;
-  const { summary, details } = paged === null ? parseAnswer(readableEmails(text), tier, render.posted === true ? Infinity : undefined) : { summary: paged.summary, details: null };
+  const { summary, details } = paged === null ? parseAnswer(text, tier, render.posted === true ? Infinity : undefined) : { summary: paged.summary, details: null };
   const pieceRule = (piece: string): string => filterPlainLinks(piece, links);
   // The hosts of vouched addresses become links only in what goes out: the text recorded for the model shows them inert.
   const linked = (part: string): string => filterLinks(part, links);

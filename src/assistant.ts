@@ -16,7 +16,7 @@ import { tokenCounts, usageCost, webSearchRequests } from './model/cost';
 import { fileBlock, type AttachedFile } from './model/files';
 import { parseAnswer, SourceCollector, type AnswerSource } from './format/answer';
 import { DETAILS_MARKER } from './format/html';
-import { normalizeTurnUrl } from './format/links';
+import { normalizeTurnUrl, readableEmails } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { Citations, markedSources, movedMarks, type MarkedText } from './format/citations';
 import { takeSources } from './format/sources';
@@ -897,7 +897,8 @@ export class Assistant {
       // The marker goes on every turn, before anything reads the answer; only a web chat turn keeps the reaction.
       const marked = takeReaction(history === undefined ? answerText(response.content, citations) : withoutCopiedMark(answerText(response.content, citations), new Set([...history.times, berlinDateTime(turn.at)])));
       const sourced = takeSources(marked.text);
-      cited = citations.read(sourced.text);
+      // Before the marks are read, so that their places are those of the text every surface shows.
+      cited = citations.read(readableEmails(sourced.text));
       const text = cited.text;
       used = citations.resolved(sourced.used);
       reaction = turn.reactions === true ? marked.reaction : undefined;
@@ -1480,7 +1481,7 @@ export class Assistant {
 
   /** The delivered summary text: one plain first line naming the chat in the summary's language, a line naming the days when days were asked, a line on how much was read when older messages were left out, then the summary, through the link filter. */
   private summaryText(title: string, summary: string, { messages, partial, from }: SummaryMaterial, range?: SummaryRange): string {
-    const body = withoutOwnHeading(summary, title);
+    const body = withoutOwnHeading(readableEmails(summary), title);
     const language = languageOf(body);
     const extent = partial && from !== undefined ? `\n${summaryExtent(messages, spokenDateTime(from, this.options.clock(), language), language)}` : '';
     const days = range === undefined ? '' : `\n${summaryDays(spokenDays(range.first, range.last, this.options.clock(), language), language)}`;

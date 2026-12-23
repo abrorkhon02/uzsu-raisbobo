@@ -411,6 +411,17 @@ describe('numbers in a long answer', () => {
     expect(answer.marks).toEqual([{ at: 11, n: 1 }, { at: END, n: 2 }]);
   });
 
+  it('stay behind their words when addresses in the older form are written normally, in Telegram and on the page', async () => {
+    const { h, port } = await start();
+    h.model.script(readAll, text(`Write to anna[@]example[.]com [[s2]].\n---details---\n${DETAILS}\n\nOr to bob[@]example[.]com [[s3]].${ALL}`));
+    await h.send(privateText(TG.member, 'what now?'));
+
+    expect(h.tg.messagesTo(TG.member.id).at(-1)!.payload.text).toBe('Write to <code>anna@example.com</code>.');
+    const opened = await openedPage(h, port, TG.member.id, (await reloaded(h, port, TG.member.id)).pageId!);
+    expect(opened.markdown).toBe(`Write to anna@example.com.\n\n${DETAILS}\n\nOr to bob@example.com.`);
+    expect(opened.marks!.map(({ at }) => opened.markdown.slice(at - 12, at))).toEqual(['@example.com', '@example.com']);
+  });
+
   it('are none in Telegram and in the row of its message, and stand on the page', async () => {
     const { h, port } = await start();
     h.model.script(readAll, text(LONG));
