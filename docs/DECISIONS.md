@@ -937,3 +937,10 @@ Decision: a press on a quote or a reply marks the quoted words, or the one card 
 Why: owner, 2026-12-24, "a whole msg is accented instead of the actual quote".
 Status: built 2026-12-24.
 Overrules: the mark on the whole message.
+
+### D-128 2026-12-24 Facts about people and accounts the task and feedback features rest on
+
+Decision: the shared account @uzsu_germany belongs to the executives and counts like a bot in the member check. The Deadline Goose is obsolete, Rais has taken over its reminders. The Finance and Cooperation executive post is vacant until a successor is named, its reminders wait until then.
+Why: owner, 2026-12-24, "Only us, that's our own exec acc", "Goose is obsolete now, right?", "Madina is out of fincoop exec position".
+Status: in force. The successor is open.
+Overrules: the Finance and Cooperation holder on the Notion structure page, which is corrected once the successor is decided.
