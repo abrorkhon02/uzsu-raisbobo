@@ -4,12 +4,12 @@
 
 import { feedbackWords } from './common.js?v=98a0073fd3a5';
 import './press.js?v=0d2309d2454c';
-import { linkOf, openLink } from './links.js?v=52288b8c5115';
-import { cards, mount as mountTree } from './markdown.js?v=1dfb22f56072';
+import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
+import { cards, mount as mountTree } from './markdown.js?v=eb104f593706';
 import { FOLLOWUP_KEY, followUpEntry, keyShaped, takeFromChat } from './handoff.js?v=a2e088128397';
 import { pageHold } from './layers.js?v=25f450368393';
-import { sourceLayers, sourceRow } from './sources.js?v=ed479fa147f0';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=777fabfb504c';
+import { sourceLayers, sourceRow } from './sources.js?v=e4e1e1d716b6';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=1dc253674eca';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=a2e088128397';
 
@@ -216,8 +216,9 @@ function boot() {
   const fromChat = takeFromChat(storage, id);
   let holdPage = () => {};
   const sources = sourceLayers({ host: document.body, webApp, changed: () => holdPage() });
-  // Telegram's Back closes the sources first, then leaves the page.
+  // Telegram's Back closes the question about a link first, then the sources, then leaves the page.
   startTelegram(webApp, () => {
+    if (linkQuestion.isOpen()) return linkQuestion.close();
     if (sources.isOpen()) return sources.close();
     backToChat({
       fromChat,
@@ -226,7 +227,8 @@ function boot() {
       replace: (url) => location.replace(url),
     });
   });
-  holdPage = pageHold({ sheet: sources.stops, menu: () => null, behindBoth: [app, composer], behindSheet: [] });
+  holdPage = pageHold({ sheet: () => linkQuestion.stops() ?? sources.stops(), menu: () => null, behindBoth: [app, composer], behindSheet: [] });
+  linkQuestion.watch(() => holdPage());
   const skeleton = Array.from(app.childNodes, (child) => child.cloneNode(true));
 
   const autosize = () => {
@@ -375,9 +377,10 @@ function boot() {
     field?.focus();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || event.isComposing || (!sources.isOpen() && !pop.isOpen() && quoted === null)) return;
+    if (event.key !== 'Escape' || event.isComposing || (!linkQuestion.isOpen() && !sources.isOpen() && !pop.isOpen() && quoted === null)) return;
     event.preventDefault();
-    if (sources.isOpen()) sources.close();
+    if (linkQuestion.isOpen()) linkQuestion.close();
+    else if (sources.isOpen()) sources.close();
     else if (pop.isOpen()) pop.take();
     else quote(null);
   });

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { filterMarkdownLinks, turnLinkSet, unaskedPolicy } from '../../src/format/links';
 import { FakeElement, fire } from '../helpers/fakeDom';
+import { answerButton, lines, question } from '../helpers/linkQuestion';
 import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
 
 // The chat page opened on stored answers, as on every reload: the source row is made from the stored text alone.
@@ -131,12 +132,12 @@ describe('web sources in a chat bubble', () => {
   it('opens a source outside the Mini App through Telegram, after a yes for an unknown site', async () => {
     const page = await open(ANSWER);
     const openLink = vi.fn();
-    const showPopup = vi.fn((_params: unknown, answer: (button: string) => void) => answer('open'));
-    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { openLink, showPopup });
+    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { openLink });
 
     await page.click(page.find('a', page.find('.src')));
+    expect(openLink).not.toHaveBeenCalled();
+    await page.click(answerButton(page.doc.body, 'Open'));
 
-    expect(showPopup).toHaveBeenCalledOnce();
     expect(openLink.mock.calls).toEqual([[WMO]]);
     expect(page.navigations).toEqual([]);
   });
@@ -195,20 +196,18 @@ async function chat(rows: Stored[] = [answer(2, TEXT, CITED)], thread: Stored[] 
     },
   });
   const openLink = vi.fn();
-  const showPopup = vi.fn((_params: { message: string }, pick: (button: string) => void) => pick('open'));
   const button = { shown: false };
   const webApp = (globalThis as unknown as { Telegram: { WebApp: { BackButton: object } } }).Telegram.WebApp;
-  Object.assign(webApp, { openLink, showPopup });
+  Object.assign(webApp, { openLink });
   Object.assign(webApp.BackButton, { show: () => (button.shown = true), hide: () => (button.shown = false) });
-  return Object.assign(page, { server, openLink, showPopup, button });
+  return Object.assign(page, { server, openLink, button });
 }
 
 async function answerPage(extra: Record<string, unknown> = {}) {
   const page = await openPage('answer', { pathname: `/a/${PAGE}`, replies: { [`/api/answers/${PAGE}`]: [ok({ ...pageReply, ...extra })] } });
   const openLink = vi.fn();
-  const showPopup = vi.fn((_params: { message: string }, pick: (button: string) => void) => pick('open'));
-  Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { openLink, showPopup });
-  return Object.assign(page, { openLink, showPopup });
+  Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { openLink });
+  return Object.assign(page, { openLink });
 }
 
 const widen = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(min-width: 560px)', addEventListener() {}, removeEventListener() {} }));
@@ -846,6 +845,20 @@ describe('a popover while the page moves', () => {
     expect(isOpen(page)).toBe(false);
   });
 
+  it('stays while the person scrolls inside the question over it', async () => {
+    const page = await chat();
+    layout({ current: { top: 300, bottom: 320 } });
+    await press(page, numbers(bubble(page))[1]!);
+    await press(page, dialog(page)!.querySelector('a')!);
+    const ask = question(page.doc.body)!;
+
+    fire(ask, 'wheel');
+    fire(ask, 'scroll');
+    await flush();
+
+    expect(isOpen(page)).toBe(true);
+  });
+
   it('stays when the page scrolls by itself', async () => {
     const { page } = await opened();
 
@@ -870,41 +883,59 @@ describe('opening a source', () => {
 
     await press1(page, 'Budget');
 
-    expect(page.showPopup).not.toHaveBeenCalled();
+    expect(question(page.doc.body)).toBeNull();
     expect(page.openLink.mock.calls).toEqual([[BUDGET.url]]);
     expect(isOpen(page)).toBe(false);
   });
 
-  it('asks before an unknown site with its whole address', async () => {
-    const url = 'https://example.org/hall/plan?floor=2&room=B';
-    const page = await chat([answer(2, TEXT, { sources: [GUIDE, { title: 'Hall plan', url }] })]);
-    page.showPopup.mockImplementation((_params, pick) => pick('cancel'));
+  const PLAN_URL = 'https://example.org/hall/plan?floor=2&room=B';
+  const listOfPlan = async (): Promise<{ page: Awaited<ReturnType<typeof chat>>; plan: () => FakeElement }> => {
+    const page = await chat([answer(2, TEXT, { sources: [GUIDE, { title: 'Hall plan', url: PLAN_URL }] })]);
+    await press(page, lineOf(bubble(page)));
+    const plan = (): FakeElement => dialog(page)!.querySelectorAll('a')[1]!;
+    plan().focus();
+    await press(page, plan());
+    return { page, plan };
+  };
 
-    await press1(page, 'Hall plan');
+  it.each<[string, (page: Page) => Promise<void>]>([
+    ['Cancel', (page) => press(page, answerButton(page.doc.body, 'Cancel'))],
+    ['a tap beside it', (page) => press(page, page.find('.lq-scrim'))],
+    ['Escape', escape],
+    ['Telegram’s Back', (page) => page.back()],
+  ])('asks before an unknown site over its list, which %s leaves open', async (_name, leave) => {
+    const { page, plan } = await listOfPlan();
+    expect(lines(question(page.doc.body))).toEqual(['example.org', PLAN_URL, 'Rais hasn’t checked this site.']);
 
-    expect(page.showPopup.mock.calls[0]![0].message).toBe(`example.org\n${url}\n\nRais hasn't checked this site.`);
+    await leave(page);
+
+    expect([question(page.doc.body), isOpen(page)]).toEqual([null, true]);
+    expect(page.doc.activeElement).toBe(plan());
     expect(page.openLink).not.toHaveBeenCalled();
   });
 
-  it('asks from a row of a number card too, and opens after a yes', async () => {
+  it('asks from a row of a number card too, and opens and closes the list after a yes', async () => {
     const page = await chat();
 
     await press(page, numbers(bubble(page))[1]!);
     await press(page, dialog(page)!.querySelector('a')!);
+    await press(page, answerButton(page.doc.body, 'Open'));
 
-    expect(page.showPopup).toHaveBeenCalledOnce();
     expect(page.openLink.mock.calls).toEqual([[HALL.url]]);
+    expect(isOpen(page)).toBe(false);
   });
 
-  it('asks on the answer page as well', async () => {
+  it('asks on the answer page as well, where Back closes the question before the list', async () => {
     const page = await answerPage();
-    page.showPopup.mockImplementation((_params, pick) => pick('cancel'));
 
     await press(page, lineOf(page.byId('app')));
     await press(page, dialog(page)!.querySelectorAll('a')[1]!);
+    expect(question(page.doc.body)).not.toBeNull();
+    await page.back();
 
-    expect(page.showPopup).toHaveBeenCalledOnce();
+    expect([question(page.doc.body), isOpen(page)]).toEqual([null, true]);
     expect(page.openLink).not.toHaveBeenCalled();
+    expect(page.navigations).toEqual([]);
   });
 
   it('lists only http and https addresses as links, in the chat and on the answer page', async () => {

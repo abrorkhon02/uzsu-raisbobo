@@ -2,50 +2,25 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KNOWN_SITES as SERVER_SITES, filterMarkdownLinks, knownSite as serverKnowsSite } from '../../src/format/links';
 import { KNOWN_SITES as PAGE_SITES, knownSite as pageKnowsSite } from '../../site/chat/assets/links.js';
 import { FakeDocument, FakeElement, fire } from '../helpers/fakeDom';
+import { answerButton, lines, question } from '../helpers/linkQuestion';
 import { flush, openPage, stubPageWindow } from '../helpers/miniApp';
 
-// Web links on the Mini App pages: which open at once, which ask first through Telegram's pop-up, and which are no links.
+// Web links on the Mini App pages: which open at once, which ask first, and which are no links.
 
 const KNOWN = 'https://www.notion.so/Travel-abc123';
 const UNKNOWN = 'https://worldweather.wmo.int/en/city.html?cityId=57';
-const NOTICE = "Rais hasn't checked this site.";
-const BUTTONS = [{ id: 'open', type: 'default', text: 'Open' }, { id: 'copy', type: 'default', text: 'Copy link' }, { type: 'cancel' }];
-const QUESTION = {
-  title: 'Open this link?',
-  message: `worldweather.wmo.int\nhttps://worldweather.wmo.int/en/city.html?cityId=57\n\n${NOTICE}`,
-  buttons: BUTTONS,
-};
+const NOTICE = 'Rais hasn’t checked this site.';
+const QUESTION = ['worldweather.wmo.int', 'https://worldweather.wmo.int/en/city.html?cityId=57', NOTICE];
 
-interface Question {
-  title: string;
-  message: string;
-  buttons: unknown[];
-}
-
-/** Telegram's part: the links it was told to open and the pop-ups shown. As in Telegram, a second pop-up is refused while one is open. */
+/** Telegram's part: the links it was told to open, outside and inside Telegram. */
 function telegram(webApp: object) {
   const opened: string[] = [];
-  const asked: Question[] = [];
-  let answer: ((button: string | null) => void) | null = null;
+  const inTelegram: string[] = [];
   Object.assign(webApp, {
     openLink: (url: string) => void opened.push(url),
-    showPopup: (params: Question, callback: (button: string | null) => void) => {
-      if (answer !== null) throw new Error('WebAppPopupOpened');
-      asked.push(params);
-      answer = callback;
-    },
+    openTelegramLink: (url: string) => void inTelegram.push(url),
   });
-  return {
-    opened,
-    asked,
-    async press(button: string | null): Promise<void> {
-      if (answer === null) throw new Error('no pop-up is open');
-      const reply = answer;
-      answer = null;
-      reply(button);
-      await flush();
-    },
-  };
+  return { opened, inTelegram };
 }
 
 async function openChat(markdown: string, extra: Record<string, unknown> = {}, navigator: Record<string, unknown> = {}) {
@@ -53,7 +28,9 @@ async function openChat(markdown: string, extra: Record<string, unknown> = {}, n
   const page = await openPage('index.html', { replies: { '/api/chat/history': [{ status: 200, body: { rows } }] }, navigator });
   const webApp = (globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp;
   const links = (): FakeElement[] => page.find('.ai').querySelectorAll('a');
-  return { ...page, webApp, telegram: telegram(webApp), links, anchor: (): FakeElement => page.find('a', page.find('.ai')) };
+  const asked = (): string[] | null => lines(question(page.doc.body));
+  const choose = (words: 'Open' | 'Copy link' | 'Cancel') => tap(answerButton(page.doc.body, words));
+  return { ...page, webApp, telegram: telegram(webApp), asked, choose, links, anchor: (): FakeElement => page.find('a', page.find('.ai')) };
 }
 
 /** The answer page booted on one stored answer. */
@@ -76,7 +53,9 @@ async function openAnswer(markdown: string, sources: Array<{ title: string; url:
   await import('../../site/answer-page/page.js');
   await flush();
   const links = (): FakeElement[] => app.querySelectorAll('a');
-  return { telegram: asTelegram, links };
+  const asked = (): string[] | null => lines(question(doc.body));
+  const choose = (words: 'Open' | 'Copy link' | 'Cancel') => tap(answerButton(doc.body, words));
+  return { telegram: asTelegram, asked, choose, links };
 }
 
 const attributes = (link: FakeElement) => Object.fromEntries(link.attrs);
@@ -92,6 +71,8 @@ async function press(element: FakeElement, key: string): Promise<void> {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -102,7 +83,7 @@ describe('a link in a chat answer', () => {
     await tap(chat.anchor());
 
     expect(chat.telegram.opened).toEqual(['https://www.notion.so/Travel-abc123']);
-    expect(chat.telegram.asked).toEqual([]);
+    expect(chat.asked()).toBeNull();
   });
 
   it('asks before an unknown site, naming its whole host, and opens it only on Open', async () => {
@@ -110,35 +91,79 @@ describe('a link in a chat answer', () => {
 
     await tap(chat.anchor());
 
-    expect(chat.telegram.asked).toEqual([QUESTION]);
+    expect(chat.asked()).toEqual(QUESTION);
+    expect(chat.doc.activeElement.textContent).toBe('Cancel');
     expect(chat.telegram.opened).toEqual([]);
 
-    await chat.telegram.press('open');
+    await chat.choose('Open');
 
     expect(chat.telegram.opened).toEqual(['https://worldweather.wmo.int/en/city.html?cityId=57']);
+    expect(chat.asked()).toBeNull();
   });
 
-  it('copies the address on Copy link and opens nothing', async () => {
+  it('copies the address on Copy link, says so for two seconds and leaves the question open', async () => {
     const copied: string[] = [];
     const chat = await openChat(`See [the forecast](${UNKNOWN}).`, {}, { clipboard: { writeText: (text: string) => Promise.resolve(void copied.push(text)) } });
-
     await tap(chat.anchor());
-    await chat.telegram.press('copy');
+    const heard = (): string[] => question(chat.doc.body)!.querySelectorAll('[role="alert"]').map((node) => node.textContent);
+    const mark = (): string | null => answerButton(chat.doc.body, 'Copy link').querySelector('use')!.getAttribute('href');
+    vi.useFakeTimers();
+
+    await chat.choose('Copy link');
 
     expect(copied).toEqual(['https://worldweather.wmo.int/en/city.html?cityId=57']);
+    expect([heard(), mark()]).toEqual([['Link copied'], '#i-check']);
     expect(chat.telegram.opened).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect([heard(), mark(), chat.asked()]).toEqual([[], '#i-copy', QUESTION]);
+  });
+
+  it.each<[string, (chat: Awaited<ReturnType<typeof openChat>>) => Promise<void>]>([
+    ['Cancel', (chat) => chat.choose('Cancel')],
+    ['a tap beside it', (chat) => tap(chat.find('.lq-scrim'))],
+    ['Escape', (chat) => press(chat.doc.activeElement, 'Escape')],
+    ['Telegram’s Back', (chat) => chat.back()],
+  ])('opens nothing on %s and gives the focus back to the link', async (_name, leave) => {
+    const chat = await openChat(`See [the forecast](${UNKNOWN}).`);
+    chat.anchor().focus();
+    await tap(chat.anchor());
+
+    await leave(chat);
+
+    expect(chat.asked()).toBeNull();
+    expect(chat.doc.activeElement).toBe(chat.anchor());
+    expect(chat.telegram.opened).toEqual([]);
+  });
+
+  it('keeps Tab inside the question', async () => {
+    const chat = await openChat(`See [the forecast](${UNKNOWN}).`);
+    await tap(chat.anchor());
+
+    const reached: string[] = [];
+    for (let step = 0; step < 4; step += 1) {
+      await press(chat.doc.activeElement, 'Tab');
+      reached.push(chat.doc.activeElement.textContent);
+    }
+
+    expect(reached).toEqual(['Open', 'Copy link', 'Cancel', 'Open']);
   });
 
   it.each([
-    ['Cancel', ''],
-    ['closing the question', null],
-  ])('opens nothing on %s', async (_name, button) => {
+    ['ios', true, 'lq lq-sheet', ['Open', 'Copy link', 'Cancel']],
+    ['android', true, 'lq lq-sheet', ['Open', 'Copy link', 'Cancel']],
+    ['tdesktop', false, 'lq lq-box', ['Copy link', 'Cancel', 'Open']],
+    ['weba', false, 'lq lq-box', ['Copy link', 'Cancel', 'Open']],
+  ])('is a sheet or a dialog as the Telegram client is: %s', async (platform, narrow, form, buttons) => {
     const chat = await openChat(`See [the forecast](${UNKNOWN}).`);
+    Object.assign(chat.webApp, { platform });
+    // The width of the window has no say.
+    vi.stubGlobal('matchMedia', () => ({ matches: !narrow, addEventListener() {}, removeEventListener() {} }));
 
     await tap(chat.anchor());
-    await chat.telegram.press(button);
 
-    expect(chat.telegram.opened).toEqual([]);
+    expect([question(chat.doc.body)!.className, question(chat.doc.body)!.querySelectorAll('button').map((button) => button.textContent)]).toEqual([form, buttons]);
   });
 
   it('asks when Enter is pressed on a focused unknown link', async () => {
@@ -146,7 +171,7 @@ describe('a link in a chat answer', () => {
 
     await press(chat.anchor(), 'Enter');
 
-    expect(chat.telegram.asked).toEqual([QUESTION]);
+    expect(chat.asked()).toEqual(QUESTION);
     expect(chat.telegram.opened).toEqual([]);
   });
 
@@ -155,7 +180,39 @@ describe('a link in a chat answer', () => {
 
     await press(chat.anchor(), 'a');
 
-    expect(chat.telegram.asked).toEqual([]);
+    expect(chat.asked()).toBeNull();
+  });
+
+  it.each([
+    ['a known site over http, with a tag', 'http://studentsunion.uz/join', ['studentsunion.uz', 'Unencrypted', 'http://studentsunion.uz/join', NOTICE]],
+    ['a known site on another port', 'https://studentsunion.uz:8443/join', ['studentsunion.uz', 'https://studentsunion.uz:8443/join', NOTICE]],
+    ['a look-alike name, only as the browser goes by it', 'https://xn--studentsunon-bpk.uz/login', ['xn--studentsunon-bpk.uz', 'https://xn--studentsunon-bpk.uz/login', NOTICE]],
+    ['an umlaut name, in both forms', 'https://xn--mnchen-3ya.example/', ['xn--mnchen-3ya.example', 'münchen.example', 'https://xn--mnchen-3ya.example/', NOTICE]],
+  ])('writes out %s', async (_name, address, said) => {
+    const chat = await openChat(`See [it](${address}).`);
+
+    await tap(chat.anchor());
+
+    expect(chat.asked()).toEqual(said);
+  });
+
+  it('cuts the middle of a long address, never its site, and shows all of it on a press', async () => {
+    // Forty characters to a line of 20 px.
+    vi.spyOn(FakeElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: FakeElement) {
+      return Math.ceil(this.textContent.length / 40) * 20;
+    });
+    const address = `https://shop.example.de/${'a'.repeat(200)}/the-end`;
+    const chat = await openChat(`See [it](${address}).`);
+    await tap(chat.anchor());
+    const more = question(chat.doc.body)!.querySelector('button.lq-addr')!;
+    const shown = (): string => more.querySelector('.lq-at')!.textContent;
+
+    expect(shown()).toBe(`https://shop.example.de/${'a'.repeat(19)}…${'a'.repeat(28)}/the-end`);
+    expect(more.querySelector('.vh')!.textContent).toBe(address);
+
+    await tap(more);
+
+    expect(shown()).toBe(address);
   });
 
   it('gives an unknown site no href, so nothing gets past the question, and a known site its href', async () => {
@@ -168,8 +225,6 @@ describe('a link in a chat answer', () => {
   });
 
   it.each([
-    ['a known site over http', 'http://studentsunion.uz/join', 'studentsunion.uz'],
-    ['a known site on another port', 'https://studentsunion.uz:8443/join', 'studentsunion.uz:8443'],
     ['Google Sites', 'https://sites.google.com/view/x', 'sites.google.com'],
     ['the Google redirect', 'https://www.google.com/url?q=https://example.com', 'www.google.com'],
     ['the Google AMP path', 'https://google.com/amp/s/example.com', 'google.com'],
@@ -188,8 +243,8 @@ describe('a link in a chat answer', () => {
 
     await tap(chat.anchor());
 
-    expect(chat.telegram.asked.map((question) => question.message.split('\n')[0])).toEqual([host]);
-    expect(chat.telegram.opened).toEqual([]);
+    expect(chat.asked()?.[0]).toBe(host);
+    expect([...chat.telegram.opened, ...chat.telegram.inTelegram]).toEqual([]);
   });
 
   it.each(['https://t.me/c/1000000100/5', 'https://t.me/c/1000000100/7/5'])('opens a message of a Telegram group at once: %s', async (address) => {
@@ -197,8 +252,8 @@ describe('a link in a chat answer', () => {
 
     await tap(chat.anchor());
 
-    expect(chat.telegram.opened).toEqual([address]);
-    expect(chat.telegram.asked).toEqual([]);
+    expect(chat.telegram.inTelegram).toEqual([address]);
+    expect(chat.asked()).toBeNull();
   });
 
   it('asks before a bot whose address the server left as code and the page shows as a link', async () => {
@@ -207,8 +262,8 @@ describe('a link in a chat answer', () => {
 
     await tap(chat.anchor());
 
-    expect(chat.telegram.asked.map((question) => question.message)).toEqual([`t.me\nhttps://t.me/evil_bot?start=x\n\n${NOTICE}`]);
-    expect(chat.telegram.opened).toEqual([]);
+    expect(chat.asked()).toEqual(['t.me', 'https://t.me/evil_bot?start=x', NOTICE]);
+    expect([...chat.telegram.opened, ...chat.telegram.inTelegram]).toEqual([]);
   });
 
   it.each([
@@ -223,98 +278,36 @@ describe('a link in a chat answer', () => {
     expect(chat.find('.ai').textContent).toContain(address);
   });
 
-  it.each([
-    ['Yes', true, ['https://worldweather.wmo.int/en/city.html?cityId=57']],
-    ['No', false, []],
-  ])('asks with the browser’s confirm where Telegram has no pop-up, and %s decides', async (_name, yes, opened) => {
+  it('takes the second half of a double tap for no answer', async () => {
+    vi.useFakeTimers();
     const chat = await openChat(`See [the forecast](${UNKNOWN}).`);
-    Object.assign(chat.webApp, { showPopup: undefined });
-    const asked: string[] = [];
-    vi.stubGlobal('confirm', (text: string) => {
-      asked.push(text);
-      return yes;
-    });
-
     await tap(chat.anchor());
 
-    expect(asked).toEqual([`Open this link?\n\nworldweather.wmo.int\nhttps://worldweather.wmo.int/en/city.html?cityId=57\n\n${NOTICE}`]);
-    expect(chat.telegram.opened).toEqual(opened);
-  });
+    fire(answerButton(chat.doc.body, 'Open'), 'click', { detail: 1 });
+    await vi.advanceTimersByTimeAsync(300);
 
-  it('asks with the browser’s confirm in a Telegram app too old for the pop-up', async () => {
-    const chat = await openChat(`See [the forecast](${UNKNOWN}).`);
-    Object.assign(chat.webApp, { isVersionAtLeast: (version: string) => Number(version) <= 6.1 });
-    const asked: string[] = [];
-    vi.stubGlobal('confirm', (text: string) => {
-      asked.push(text);
-      return false;
-    });
-
-    await tap(chat.anchor());
-
-    expect(asked).toHaveLength(1);
-    expect(chat.telegram.asked).toEqual([]);
-  });
-
-  it('opens nothing on a second press while the question is open, and still answers the first', async () => {
-    const chat = await openChat(`See [the forecast](${UNKNOWN}).`);
-
-    await tap(chat.anchor());
-    await tap(chat.anchor());
-
-    expect(chat.telegram.asked).toEqual([QUESTION]);
     expect(chat.telegram.opened).toEqual([]);
+    expect(lines(question(chat.doc.body))).toEqual(QUESTION);
 
-    await chat.telegram.press('open');
+    await vi.advanceTimersByTimeAsync(200);
+    fire(answerButton(chat.doc.body, 'Open'), 'click', { detail: 1 });
+    await flush();
 
     expect(chat.telegram.opened).toEqual(['https://worldweather.wmo.int/en/city.html?cityId=57']);
   });
-});
 
-describe('a long address in the question', () => {
-  const HOST = 'shop.example.de';
-  const ask = async (address: string): Promise<string> => {
-    const chat = await openChat(`See [it](${address}).`);
+  it('asks once for a second press while the question stands', async () => {
+    const chat = await openChat(`See [the forecast](${UNKNOWN}).`);
+
     await tap(chat.anchor());
-    return chat.telegram.asked[0]!.message;
-  };
+    await tap(chat.anchor());
 
-  it('stands whole when the message is exactly 256 characters', async () => {
-    const address = `https://${HOST}/${'a'.repeat(184)}`;
+    expect(chat.doc.body.querySelectorAll('.lq')).toHaveLength(1);
+    expect(chat.telegram.opened).toEqual([]);
 
-    const message = await ask(address);
+    await chat.choose('Open');
 
-    expect(message).toBe(`shop.example.de\nhttps://shop.example.de/${'a'.repeat(184)}\n\n${NOTICE}`);
-    expect(message).toHaveLength(256);
-  });
-
-  it('is cut in the middle from one character more, with the host whole', async () => {
-    const message = await ask(`https://${HOST}/${'a'.repeat(185)}`);
-
-    expect(message).toBe(`shop.example.de\nhttps://shop.example.de/${'a'.repeat(92)}…${'a'.repeat(91)}\n\n${NOTICE}`);
-    expect(message).toHaveLength(256);
-  });
-
-  it('keeps the start and the end of a very long address', async () => {
-    const message = await ask(`https://${HOST}/${'a'.repeat(400)}/the-end`);
-
-    expect(message).toBe(`shop.example.de\nhttps://shop.example.de/${'a'.repeat(92)}…${'a'.repeat(83)}/the-end\n\n${NOTICE}`);
-    expect(message).toHaveLength(256);
-  });
-
-  /** A host of exactly `length` characters, 225 or less. */
-  const hostOfLength = (length: number): string => `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(length - 186)}.de`;
-
-  it('is left out where a very long host takes the room, and the host and the notice stay', async () => {
-    const host = hostOfLength(224);
-
-    expect(await ask(`https://${host}/${'x'.repeat(100)}`)).toBe(`${host}\n\n${NOTICE}`);
-  });
-
-  it('gives way with the notice to a host that fills the message', async () => {
-    const host = hostOfLength(225);
-
-    expect(await ask(`https://${host}/${'x'.repeat(100)}`)).toBe(host);
+    expect(chat.telegram.opened).toEqual(['https://worldweather.wmo.int/en/city.html?cityId=57']);
   });
 });
 
@@ -333,7 +326,7 @@ describe('source rows under a chat answer', () => {
 
     expect(chat.links().map((link) => link.getAttribute('href'))).toEqual(['https://www.notion.so/Travel-abc123', null]);
     expect(chat.telegram.opened).toEqual(['https://www.notion.so/Travel-abc123']);
-    expect(chat.telegram.asked).toEqual([QUESTION]);
+    expect(chat.asked()).toEqual(QUESTION);
   });
 });
 
@@ -346,9 +339,9 @@ describe('the answer page', () => {
     await tap(forecast!);
 
     expect(page.telegram.opened).toEqual(['https://www.notion.so/Travel-abc123']);
-    expect(page.telegram.asked).toEqual([QUESTION]);
+    expect(page.asked()).toEqual(QUESTION);
 
-    await page.telegram.press('open');
+    await page.choose('Open');
 
     expect(page.telegram.opened).toEqual(['https://www.notion.so/Travel-abc123', 'https://worldweather.wmo.int/en/city.html?cityId=57']);
   });
@@ -360,7 +353,7 @@ describe('the answer page', () => {
     await tap(source!);
 
     expect(source!.getAttribute('href')).toBeNull();
-    expect(page.telegram.asked).toEqual([QUESTION]);
+    expect(page.asked()).toEqual(QUESTION);
     expect(page.telegram.opened).toEqual([]);
   });
 
@@ -369,7 +362,7 @@ describe('the answer page', () => {
 
     await press(page.links()[0]!, 'Enter');
 
-    expect(page.telegram.asked).toEqual([QUESTION]);
+    expect(page.asked()).toEqual(QUESTION);
   });
 });
 
