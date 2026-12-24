@@ -16,18 +16,19 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=22ceab49f190';
 import { longTexts } from './fold.js?v=3541a342c526';
-import { messageJump, takePlace } from './launchPlace.js?v=f13635a3d24a';
+import { messageJump, takePlace, takeSettings } from './launchPlace.js?v=eef684142286';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=24bfc3cf2dbc';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=995120dec11e';
-import { settingsPage } from './settings.js?v=e26cb411d84e';
+import { settingsPage } from './settings.js?v=d260f87c588a';
+import { tasksPage } from './tasks.js?v=ed20f5660853';
 import { remindersPage, routinesPage } from './routines.js?v=6240b646e73e';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=69b1e8f5ee38';
 import { briefBlocks, isBrief } from './brief.js?v=29707cfe84fb';
-import { feedbackForm } from './feedbackForm.js?v=b3f3434aa91f';
-import { feedbackCases } from './feedbackCases.js?v=9b238d761fe9';
+import { feedbackForm } from './feedbackForm.js?v=16e5c3330f2e';
+import { feedbackCases } from './feedbackCases.js?v=78376c91d424';
 import { chatCalls, conversationStore } from './conversations.js?v=37f1e707b3f2';
 import { threadViews } from './thread.js?v=64caf53bdcb5';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=26d1da3d237c';
@@ -2386,7 +2387,8 @@ const mayStore = (held, words) => held?.state.unstored !== true && keyShaped(wor
 function keepDraft(storage, draft, held) {
   try {
     // What is written for the feedback form is never stored, and neither is an access key.
-    if (feedbackWords(draft.text) !== null || !mayStore(held, draft.text)) return void storage?.removeItem(DRAFT_KEY);
+    // Without words nothing is restored, and the details form would take the entry for a message that waits.
+    if (draft.text === '' || feedbackWords(draft.text) !== null || !mayStore(held, draft.text)) return void storage?.removeItem(DRAFT_KEY);
     storage?.setItem(DRAFT_KEY, JSON.stringify({ ...draft, reply: storedBar(draft.reply) }));
   } catch {
     // Storage refuses: the message stays in this page only.
@@ -2489,6 +2491,7 @@ function boot() {
   const toForm = handed?.feedback === true;
   let followUp = toForm ? null : handed;
   const named = takePlace(location, globalThis.history);
+  const toSettings = takeSettings(location, globalThis.history);
   const target = launchTarget(globalThis.Telegram?.WebApp ?? null, location.hash, storage);
   if (target !== null && handed === null) {
     location.replace(target);
@@ -4268,9 +4271,9 @@ function boot() {
     return { ...whereOf(item), ...(item.main || item.id !== null || start === undefined ? {} : { start }) };
   };
   /** Leaves for the details form; what is written here is kept for the chat loaded after it. */
-  const toDetails = () => {
+  const toDetails = ({ fromSettings = false } = {}) => {
     keepDraft(storage, { text: text.value, mentions: pickBody(mention.picks()), reply: chat.state.reply, pageId: chat.state.draftPage, ...homeOf(entry) }, chat);
-    location.assign(`${DETAILS_PATH}${location.hash}`);
+    location.assign(`${DETAILS_PATH}${fromSettings ? '?from=settings' : ''}${location.hash}`);
   };
   /** What a main chat that refuses its reader holds unsent, for a later visit: its field and its questions do not show. */
   const lockedIn = (item) => {
@@ -4384,6 +4387,7 @@ function boot() {
       store.all().forEach(seek);
       noteOpen();
       menu?.draw();
+      settings.draw();
       redrawLines();
     });
   /** Notes when a conversation was last written to, and marks one answered while it is not on screen. */
@@ -4529,9 +4533,11 @@ function boot() {
     reduced,
     feedback: () => store.feedback() === true,
     plans: () => mayPlan,
+    tasks: () => myTasks,
     go: (name, row) => {
+      if (name === 'tasks') return myTasks.open();
       if (name === 'memory') return notes.open(row);
-      if (name === 'details') return toDetails();
+      if (name === 'details') return toDetails({ fromSettings: true });
       if (name === 'cases') return cases.open({ from: row });
       if (name === 'feedback') return feedback.open({ from: row });
       // The morning brief is the first of the routines.
@@ -4560,6 +4566,22 @@ function boot() {
     holdPage?.();
     syncBack?.();
   };
+
+  const myTasks = tasksPage({
+    root,
+    behind: underPages,
+    home,
+    api: calls,
+    reduced,
+    follow: (url) => void openLink(webApp, url),
+    changed: () => settings.draw(),
+    opened: () => {
+      closeSmall();
+      clear(myTasks);
+    },
+    moved: () => pageMoved(),
+    focusElse: elseTo(toMenuButton),
+  });
 
   /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */
   const notes = memoryPage({
@@ -4652,7 +4674,7 @@ function boot() {
     focusElse: elseTo(toMenuButton),
   });
   /** The full pages over the chat, the upper first: Escape and Telegram's Back go through them in this order. */
-  const fullPages = [feedback, cases, notes, routines, reminders, settings];
+  const fullPages = [feedback, cases, notes, routines, reminders, myTasks, settings];
   const pageOpen = () => fullPages.some((page) => page.isOpen());
   /**
    * Opening one page closes the others, but for Settings, which stays underneath until the way leads out of it. False
@@ -4772,7 +4794,11 @@ function boot() {
     chat.closePicker();
     chat.closeMenu();
   };
-  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, keepingPlace: reading.across });
+  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: () => {
+      refreshList();
+      // The person's row in the menu leads to Settings.
+      if (personOf(webApp) !== null) settings.ahead();
+    }, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, keepingPlace: reading.across });
 
   const sourcesLayer = sourceLayers({
     host: root,
@@ -5468,6 +5494,7 @@ function boot() {
   webApp?.onEvent?.('activated', refreshList);
   store.main.chat.freeRoom();
   // Opened last, so that nothing the launch still shows closes it.
+  if (toSettings) settings.open(null, { still: true });
   if (launchedFor(MEMORY_PARAM, webApp, storage)) notes.open(null);
   if (store.feedback() !== false && launchedFor(CASES_PARAM, webApp, storage)) cases.open({ from: null });
 }

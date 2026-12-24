@@ -78,6 +78,14 @@ export const question = ({ titleId, head, text, stay: [stayAction, stayLabel], g
 
 export const FADE = { transform: 'none', opacity: 0 };
 
+/** A day as the server says it, `YYYY-MM-DD`, with its year only when that is not this one. */
+export function dayOf(day) {
+  const date = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return '';
+  const year = date.getUTCFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' };
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', ...year }).format(date);
+}
+
 /** How the layers of the pages come and go; `behind` is what a page slides over. */
 export function movement({ behind, reduced }) {
   /** Shows or hides a layer; an interrupted move turns round from where it stands. */

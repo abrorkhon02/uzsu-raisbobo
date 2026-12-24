@@ -4,9 +4,7 @@
 // or a text node.
 
 import { el, icon, keepsOpen, keepsVertical } from './common.js?v=98a0073fd3a5';
-import {
-  button, caller, countryName, FADE, field, HOLDS_KEY, kindOf, LIMIT, line, make, movement, NOT_SENT, pageHead, question, TOO_LONG,
-} from './feedbackShared.js?v=b652448ab28e';
+import { FADE, HOLDS_KEY, LIMIT, NOT_SENT, TOO_LONG, button, caller, countryName, dayOf, field, kindOf, line, make, movement, pageHead, question } from './feedbackShared.js?v=9c915ac8c0db';
 
 /** Where a case stands, in the words and icons its sender reads. */
 const STATES = {
@@ -27,14 +25,6 @@ const NOT_WITHDRAWN = 'Not withdrawn. Try again.';
 const NO_CASES = 'Couldn’t load cases';
 const NO_CASE = 'Couldn’t load the case';
 const GONE = 'No such case';
-
-/** A day as the server says it, `YYYY-MM-DD`, with its year only when that is not this one. */
-function dayOf(day) {
-  const date = new Date(`${day}T00:00:00Z`);
-  if (Number.isNaN(date.getTime())) return '';
-  const year = date.getUTCFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' };
-  return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', ...year }).format(date);
-}
 
 /** A state's icon in its circle; the states that say work was done carry the accent. */
 const tile = (name, size) => el('span', { class: name === 'clock' || name === 'done' ? 'fbdot on' : 'fbdot', 'aria-hidden': 'true' }, icon(name, size));

@@ -28,6 +28,8 @@ export interface OpenOptions {
   storage?: Map<string, string>;
   /** The path of the page; the answer page finds its answer in it. */
   pathname?: string;
+  /** The query of the page's address, with its question mark. */
+  search?: string;
   startParam?: string;
   /** When this launch of the Mini App was signed. */
   authDate?: string;
@@ -164,7 +166,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
     vi.stubGlobal('addEventListener', () => {});
     vi.stubGlobal('scrollTo', () => {});
   }
-  vi.stubGlobal('location', { pathname: options.pathname ?? '/', hash: '#tgWebAppData=TEST', assign: (url: string) => navigations.push(url), replace: (url: string) => navigations.push(url) });
+  vi.stubGlobal('location', { pathname: options.pathname ?? '/', search: options.search ?? '', hash: '#tgWebAppData=TEST', assign: (url: string) => navigations.push(url), replace: (url: string) => navigations.push(url) });
   vi.stubGlobal('Telegram', { WebApp: webApp });
   vi.stubGlobal('visualViewport', viewport);
   vi.stubGlobal('sessionStorage', {

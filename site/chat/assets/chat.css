@@ -1297,7 +1297,7 @@ button.cmdtag:active{transform:scale(.97)}
 .atpanel .atfoot .opt>.to{display:grid;margin-left:auto}
 
 /* Settings: rows in groups, each with its state at the end. */
-.stpage .mbody{padding-right:max(14px,calc((100% - 640px)/2));padding-left:max(14px,calc((100% - 640px)/2))}
+.stpage .mbody,.tkpage .mbody{padding-right:max(14px,calc((100% - 640px)/2));padding-left:max(14px,calc((100% - 640px)/2))}
 .ui .sthead{margin:16px 6px 6px;color:var(--muted);font:600 13px/18px var(--sans)}
 .ui .sthead:first-child{margin-top:0}
 .stcard{overflow:hidden;border-radius:16px;background:var(--card)}
@@ -1313,6 +1313,18 @@ button.cmdtag:active{transform:scale(.97)}
 .strow>svg{flex:none;margin-left:-6px;color:var(--muted)}
 .stbar{width:96px;height:10px;border-radius:5px;background:color-mix(in srgb,var(--text) 14%,var(--card))}
 @media (hover:hover) and (pointer:fine){.ui button.strow:hover{background:var(--hover)}}
+
+/* My tasks: a card for each task, its title on two lines at most. */
+.tklist{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2)}
+.ui .tkrow{display:flex;align-items:center;gap:var(--s3);width:100%;min-width:0;padding:var(--s3) 14px;border:0;border-radius:16px;background:var(--card);color:var(--text);text-align:left;cursor:pointer}
+.tktext{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0}
+.tkname{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;font:500 16px/22px var(--sans)}
+.tkline{display:flex;min-width:0;color:var(--muted);font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
+.tkteam{overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap}
+.tkdue{flex:none;white-space:pre}
+.tkline.warn{color:var(--danger)}
+.tkrow>svg{flex:none;color:var(--muted)}
+.tkmore{margin:var(--s3) 6px 0;color:var(--muted);font:400 13px/18px var(--sans)}
 /* The person's row at the foot of the menu, which opens Settings */
 .merow{display:flex;align-items:center;gap:10px;flex:none;width:100%;height:56px;margin:var(--s1) 0 var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);text-align:left;cursor:pointer}
 .merow .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:var(--you);color:var(--you-ink);font:600 13px/18px var(--sans)}

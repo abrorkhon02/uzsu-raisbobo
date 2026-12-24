@@ -147,6 +147,15 @@ function boot() {
   }
   applyTheme(webApp);
 
+  // Opened from Settings, the form has a way back to it. Otherwise a Back button left over from the chat goes.
+  const toSettings = () => location.replace(`/app?open=settings${location.hash}`);
+  const fromSettings = new globalThis.URLSearchParams(location.search).get('from') === 'settings';
+  if (fromSettings) {
+    header.append(mount(document, el('button', { class: 'mback', type: 'button', 'data-action': 'settings' }, icon('back'), el('span', null, 'Settings'))));
+    webApp?.BackButton?.onClick?.(toSettings);
+    webApp?.BackButton?.show?.();
+  } else webApp?.BackButton?.hide?.();
+
   const call = caller(webApp?.initData ?? '');
   const details = createDetails({ api: { get: () => call('/api/details/get', {}), save: (values) => call('/api/details/save', values) }, draftWaiting: hasDraft });
 
@@ -312,6 +321,7 @@ function boot() {
   page.addEventListener('click', (event) => {
     const action = event.target.closest('[data-action]')?.dataset.action;
     if (action === 'close') closeApp();
+    else if (action === 'settings') toSettings();
     else if (action === 'chat') location.replace(`/app${location.hash}`);
     else if (action === 'reload') void details.load();
   });

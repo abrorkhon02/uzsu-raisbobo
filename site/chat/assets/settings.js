@@ -2,13 +2,13 @@
 // opens lies on top of this one, which stays underneath. It holds counts and states only, stored and logged nowhere.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { movement } from './feedbackShared.js?v=b652448ab28e';
+import { movement } from './feedbackShared.js?v=9c915ac8c0db';
 import { mount } from './markdown.js?v=4a4feb8aeece';
 import { whenOf } from './routines.js?v=6240b646e73e';
 
-/** Each group with its rows as [name, glyph, label]. */
+/** Each group with its rows as [name, glyph, label]; the first is a card of its own without a heading. */
 const GROUPS = [
-  // My tasks stands above the groups.
+  [null, [['tasks', 'tasks', 'My tasks']]],
   ['Runs by itself', [['brief', 'sun', 'Morning brief'], ['routines', 'clock', 'Routines'], ['reminders', 'bell', 'Reminders']]],
   ['About you', [['memory', 'page', 'Memory'], ['details', 'person', 'My details']]],
   // Skills and What Rais can do come first here.
@@ -23,6 +23,12 @@ const VALUES = {
   memory: ({ notes }) => (notes.enabled ? `${notes.count} ${notes.count === 1 ? 'note' : 'notes'}` : 'Off'),
 };
 
+/** The late tasks when there are any, else the open ones; nothing while the answer is not there or Linear is silent. */
+const tasksValue = (answer) => {
+  if (answer?.state !== 'ok') return '';
+  return answer.late > 0 ? `${answer.late} late` : String(answer.open);
+};
+
 const rowTree = ([name, glyph, label], waiting) => {
   const tile = el('span', { class: 'rtile', 'aria-hidden': 'true' }, ...(waiting ? [] : [icon(glyph, 18, '2')]));
   if (waiting) return el('span', { class: 'strow stwait', 'aria-hidden': 'true' }, tile, el('span', { class: 'stbar' }));
@@ -31,10 +37,11 @@ const rowTree = ([name, glyph, label], waiting) => {
 
 /**
  * `api.routine('settings')` is the call; `behind` what the page slides over; `feedback()` whether feedback is on;
- * `plans()` what the server last said of this person planning routines, null while it has not; `go(name, row)` opens
- * the page of a row. `opened`, `moved` and `focusElse` are as for the other pages.
+ * `plans()` what the server last said of this person planning routines, null while it has not; `tasks()` the My tasks
+ * page, which holds what its row says; `go(name, row)` opens the page of a row. `opened`, `moved` and `focusElse` are
+ * as for the other pages.
  */
-export function settingsPage({ root, behind, api, reduced, feedback, plans, go, opened, moved, focusElse }) {
+export function settingsPage({ root, behind, api, reduced, feedback, plans, tasks, go, opened, moved, focusElse }) {
   const make = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
   const page = make(el('section', { class: 'rtpage stpage', 'aria-labelledby': 'sttitle' }));
@@ -52,6 +59,8 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
   /** The last answer, shown at once on the next opening while it is read anew. */
   let kept = null;
   let reads = 0;
+  /** The read of `settings` under way. */
+  let pending = null;
   /** What is drawn: rows are only built anew when others stand there, so that the pressed one stays the same node. */
   let shape = '';
   let opener = null;
@@ -62,6 +71,7 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
 
   /** 'row', 'wait' while it is not known whether this person has it, or null. */
   const standing = (name) => {
+    if (name === 'tasks') return tasks().answer()?.state === 'none' ? null : 'row';
     if (name === 'cases' || name === 'feedback') return feedback() ? 'row' : null;
     if (name !== 'brief' && name !== 'routines') return 'row';
     if (kept !== null) return kept[name] === undefined ? null : 'row';
@@ -75,7 +85,7 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
       if (shown.length === 0) return [];
       const waits = shown.some(([, as]) => as === 'wait');
       return [
-        el('h3', { class: 'sthead' }, head),
+        ...(head === null ? [] : [el('h3', { class: 'sthead' }, head)]),
         el('div', { class: waits ? 'stcard mloading' : 'stcard', ...(waits ? { 'aria-busy': 'true' } : {}) }, ...shown.map(([row, as]) => rowTree(row, as === 'wait'))),
       ];
     });
@@ -91,20 +101,38 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
       body.scrollTop = top;
       if (held !== null) (rowOf(held) ?? title).focus({ preventScroll: true });
     }
-    for (const row of body.querySelectorAll('[data-action="st-open"]')) row.querySelector('.stval').textContent = kept === null ? '' : (VALUES[row.dataset.id]?.(kept) ?? '');
+    for (const row of body.querySelectorAll('[data-action="st-open"]')) row.querySelector('.stval').textContent = valueOf(row.dataset.id);
   };
 
-  const load = async () => {
+  const valueOf = (name) => {
+    if (name === 'tasks') return tasksValue(tasks().answer());
+    return kept === null ? '' : (VALUES[name]?.(kept) ?? '');
+  };
+
+  /** `join` waits for a read already under way instead of asking again. */
+  const load = ({ join = false } = {}) => {
+    if (join && pending !== null) return pending;
     reads += 1;
     const turn = reads;
-    const reply = await api.routine('settings', {});
-    if (turn !== reads) return;
-    if (reply.status === 200 && typeof reply.body?.reminders === 'number') kept = reply.body;
-    else state.failed = true;
-    draw();
+    pending = api.routine('settings', {}).then((reply) => {
+      if (turn !== reads) return;
+      pending = null;
+      if (reply.status === 200 && typeof reply.body?.reminders === 'number') kept = reply.body;
+      else state.failed = true;
+      draw();
+    });
+    return pending;
   };
 
-  const open = (from = null) => {
+  /** Reads what has no answer yet, so that the first opening does not show rows that go away. */
+  const ahead = () => {
+    if (state.open) return;
+    if (kept === null) void load({ join: true });
+    if (tasks().answer() === null) void tasks().read();
+  };
+
+  /** `still` shows the page at once, for a launch that names it. */
+  const open = (from = null, { still = false } = {}) => {
     if (state.open) return;
     opened();
     // Opened by a typed command, the focus goes back to the field only with a mouse: a phone would bring its keyboard up.
@@ -113,10 +141,12 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     pressed = null;
     draw();
     body.scrollTop = 0;
-    slide(page, true);
+    if (still) Object.assign(page, { hidden: false, inert: false });
+    else slide(page, true);
     moved();
     title.focus({ preventScroll: true });
-    void load();
+    void load({ join: true });
+    void tasks().read();
   };
 
   const close = ({ refocus = true } = {}) => {
@@ -145,6 +175,9 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     open,
     close,
     isOpen: () => state.open,
+    ahead,
+    /** For what a row says that arrives from elsewhere. */
+    draw,
     /** A page lies on top, and this one takes no part; once it has gone, what it may have changed is read again. */
     cover: (covered) => {
       if (!state.open || covered === state.covered) return;

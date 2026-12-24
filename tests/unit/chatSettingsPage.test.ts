@@ -3,18 +3,36 @@ import { fire } from '../helpers/fakeDom';
 import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
 // The Settings page: the real page opens it from the person's row in the menu or by /settings, and the pages of its
-// rows on top of it.
+// rows on top of it, My tasks and the details form among them.
 
 const ok = (body: unknown = {}): Reply => ({ status: 200, body });
 const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
 const EXEC = { brief: { on: true, days: EVERY_DAY, time: '09:00' }, routines: 2, reminders: 3, notes: { enabled: true, count: 4 }, skills: 3 };
 const MEMBER = { reminders: 1, notes: { enabled: false, count: 0 }, skills: 1 };
+const link = (id: string) => `https://linear.app/uzsu/issue/UZ-${id}`;
+const task = (id: string, title: string, team: string, due: string | null, group: string) => ({ title, team, due, url: link(id), group });
+const TASKS = {
+  state: 'ok',
+  open: 5,
+  late: 2,
+  tasks: [
+    task('1', 'Book the room', 'Superheroes', '2026-12-22', 'late'),
+    task('2', 'Send the budget', 'Superheroes', '2025-12-23', 'late'),
+    task('3', 'Write the <b>invitation</b>', 'Superheroes', '2026-12-27', 'week'),
+    task('4', 'Call the venue', 'Executive Circle', '2027-01-08', 'later'),
+    task('5', 'Collect photos', 'Superheroes', null, 'none'),
+  ],
+  more: 3,
+};
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 type Serve = NonNullable<OpenOptions['serve']>;
 
-const chat = (serve: Serve = {}, feedback = true) =>
+const chat = (serve: Serve = {}, feedback = true, options: OpenOptions = {}) =>
   openPage('index.html', {
     reduced: true,
     finePointer: true,
@@ -26,11 +44,13 @@ const chat = (serve: Serve = {}, feedback = true) =>
       '/api/chat/conversations': () => ok({ conversations: [], feedback }),
       '/api/chat/skills': () => ok({ skills: [] }),
       '/api/chat/settings': () => ok(EXEC),
+      '/api/chat/tasks': () => ok(TASKS),
       '/api/chat/routines': () => ok({ routines: [], mayPlan: true }),
       '/api/chat/reminders': () => ok({ reminders: [] }),
       '/api/chat/notes': () => ok({ enabled: true, notes: [] }),
       ...serve,
     },
+    ...options,
   });
 
 const fromMenu = async (page: Page): Promise<Page> => {
@@ -61,6 +81,16 @@ const isOpen = (page: Page, selector: string): boolean => {
   return found !== null && !found.hidden && !found.inert;
 };
 const backName = (page: Page, selector: string): string => page.find('.mback', page.find(selector)).textContent;
+/** The My tasks page, top to bottom: each heading, each task with its line, and the line after them. A late line has a mark. */
+const listed = (page: Page): string[] =>
+  page
+    .find('.tkpage')
+    .querySelectorAll('.sthead, .tkrow, .tkmore, .mcenter p, .mcenter button, .rempty p')
+    .map((node) => {
+      if (!node.classList.contains('tkrow')) return node.classList.contains('sthead') ? `# ${node.textContent}` : node.textContent;
+      const line = page.find('.tkline', node);
+      return `${page.find('.tkname', node).textContent} | ${line.textContent}${line.classList.contains('warn') ? ' !' : ''}`;
+    });
 
 describe('the Settings page', () => {
   it('shows the rows everybody has at once and the others with the answer, from the name in the menu', async () => {
@@ -76,8 +106,8 @@ describe('the Settings page', () => {
 
     expect({ menuRow, before, after: shown(page) }).toEqual({
       menuRow: 'LLenaSettings',
-      before: ['# Runs by itself', 'waiting', 'waiting', 'Reminders', '# About you', 'Memory', 'My details', '# More', 'My feedback', 'Give feedback'],
-      after: ['# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# About you', 'Memory: 4 notes', 'My details', '# More', 'My feedback', 'Give feedback'],
+      before: ['My tasks: 2 late', '# Runs by itself', 'waiting', 'waiting', 'Reminders', '# About you', 'Memory', 'My details', '# More', 'My feedback', 'Give feedback'],
+      after: ['My tasks: 2 late', '# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# About you', 'Memory: 4 notes', 'My details', '# More', 'My feedback', 'Give feedback'],
     });
   });
 
@@ -86,13 +116,14 @@ describe('the Settings page', () => {
 
     await command(page, '/settings');
 
-    expect([isOpen(page, '.stpage'), shown(page)]).toEqual([true, ['# Runs by itself', 'Reminders: 1', '# About you', 'Memory: Off', 'My details']]);
+    expect([isOpen(page, '.stpage'), shown(page)]).toEqual([true, ['My tasks: 2 late', '# Runs by itself', 'Reminders: 1', '# About you', 'Memory: Off', 'My details']]);
   });
 
   it('goes back one step to Settings by the button, Telegram’s Back and Escape, and names it', async () => {
     const page = await fromMenu(await chat());
     const steps: unknown[] = [];
     const ways = [
+      ['tasks', '.tkpage', () => page.click(page.find('[data-action="tk-back"]'))],
       ['memory', '.mempage', () => page.click(page.find('[data-action="mem-back"]'))],
       ['reminders', '.rmpage', () => page.back()],
       ['cases', '.fbmine', async () => (fire(page.doc.activeElement, 'keydown', { key: 'Escape' }), flush())],
@@ -109,6 +140,7 @@ describe('the Settings page', () => {
 
     expect([steps, isOpen(page, '.stpage')]).toEqual([
       [
+        ['tasks', 'Settings', true, false, false, true],
         ['memory', 'Settings', true, false, false, true],
         ['reminders', 'Settings', true, false, false, true],
         ['cases', 'Settings', true, false, false, true],
@@ -189,6 +221,114 @@ describe('the Settings page', () => {
     reminders = 2;
     await page.back();
 
-    expect(shown(page)[3]).toBe('Reminders: 2');
+    expect(shown(page)[4]).toBe('Reminders: 2');
+  });
+
+  it('says on My tasks how many are late, else how many are open, and nothing while Linear is silent', async () => {
+    let held = (_reply: Reply): void => {};
+    let answer = new Promise<Reply>((resolve) => (held = resolve));
+    const page = await chat({ '/api/chat/tasks': () => answer });
+    await fromMenu(page);
+    const value = () => page.find('.stval', row(page, 'tasks')).textContent;
+    const values = [value()];
+    const reopened = async (body: unknown) => {
+      answer = Promise.resolve(ok(body));
+      await page.back();
+      await fromMenu(page);
+      values.push(value());
+    };
+
+    held(ok(TASKS));
+    await flush();
+    values.push(value());
+    await reopened({ ...TASKS, late: 0 });
+    await reopened({ state: 'down' });
+
+    expect(values).toEqual(['', '2 late', '5', '']);
+  });
+
+  it('has no My tasks row for somebody who is nobody in Linear', async () => {
+    const page = await fromMenu(await chat({ '/api/chat/tasks': () => ok({ state: 'none' }) }, false));
+
+    expect(shown(page)).toEqual(['# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# About you', 'Memory: 4 notes', 'My details']);
+  });
+
+  it('lists the tasks under when each is due, with the team, the day and how many more Linear holds', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
+    const page = await fromMenu(await chat());
+
+    await page.click(row(page, 'tasks'));
+
+    expect(listed(page)).toEqual([
+      '# Late',
+      'Book the room | Superheroes · 22 Dec !',
+      'Send the budget | Superheroes · 23 Dec 2025 !',
+      '# This week',
+      'Write the <b>invitation</b> | Superheroes · 27 Dec',
+      '# Later',
+      'Call the venue | Executive Circle · 8 Jan 2027',
+      '# No date',
+      'Collect photos | Superheroes',
+      '3 more in Linear',
+    ]);
+  });
+
+  it('opens the tapped task at Linear’s own link', async () => {
+    const page = await fromMenu(await chat());
+    const opened: string[] = [];
+    (globalThis as unknown as { Telegram: { WebApp: { openLink: (url: string) => void } } }).Telegram.WebApp.openLink = (url) => opened.push(url);
+    await page.click(row(page, 'tasks'));
+
+    await page.click(page.find('.tkpage').querySelectorAll('.tkrow')[2]!);
+
+    expect(opened).toEqual(['https://linear.app/uzsu/issue/UZ-3']);
+  });
+
+  it('says that Linear did not answer, and reads anew on Try again', async () => {
+    let answer: unknown = { state: 'down' };
+    const page = await fromMenu(await chat({ '/api/chat/tasks': () => ok(answer) }));
+    await page.click(row(page, 'tasks'));
+    const silent = listed(page);
+
+    answer = { state: 'ok', open: 0, late: 0, tasks: [], more: 0 };
+    await page.click(page.find('[data-action="tk-retry"]'));
+
+    expect([silent, listed(page)]).toEqual([['Linear did not answer', 'Try again'], ['No open tasks']]);
+  });
+
+  it('goes to My details and back from it to Settings, keeping nothing of an empty field', async () => {
+    const from = await fromMenu(await chat());
+    await from.click(row(from, 'details'));
+
+    const form = await openPage('details.html', { search: '?from=settings', replies: { '/api/details/get': [ok({ name: 'Lena', email: 'lena@example.org', position: 'Volunteer', saved: true })] } });
+    const way = form.find('.mback').textContent;
+    await form.click(form.find('.mback'));
+    await form.back();
+
+    const addresses: string[] = [];
+    vi.stubGlobal('history', { state: null, replaceState: (_state: unknown, _title: string, url: string) => addresses.push(url) });
+    const again = await chat({}, true, { search: '?open=settings' });
+
+    expect({ there: from.navigations, kept: from.storage.has('rais.draft'), way, back: form.navigations, shown: isOpen(again, '.stpage'), addresses }).toEqual({
+      there: ['/app/details?from=settings#tgWebAppData=TEST'],
+      kept: false,
+      way: 'Settings',
+      back: ['/app?open=settings#tgWebAppData=TEST', '/app?open=settings#tgWebAppData=TEST'],
+      shown: true,
+      addresses: ['/#tgWebAppData=TEST'],
+    });
+  });
+
+  it('has a member’s rows ready when the menu opens, so that no row waits and goes', async () => {
+    const held: Array<() => void> = [];
+    const later = (body: unknown) => () => new Promise<Reply>((resolve) => held.push(() => resolve(ok(body))));
+    const page = await chat({ '/api/chat/settings': later(MEMBER), '/api/chat/tasks': later({ state: 'none' }) }, false);
+    await page.click(page.byId('menubtn'));
+    for (const answer of held.splice(0)) answer();
+    await flush();
+
+    await page.click(page.find('.merow'));
+
+    expect(shown(page)).toEqual(['# Runs by itself', 'Reminders: 1', '# About you', 'Memory: Off', 'My details']);
   });
 });
