@@ -43,6 +43,8 @@ import { findRecipient } from './reminders/directory';
 import { LinearUsers } from './reminders/dueReads';
 import { snoozedForToday, unreachedNames } from './reminders/morningBrief';
 import { PrismaCaseStore } from './feedback/caseStore';
+import { PrismaRecapStore } from './recaps/recapStore';
+import { RECAP_TICK_MS } from './recaps/service';
 import { loadFeedback } from './feedback/circles';
 import { FEEDBACK_TICK_MS } from './feedback/delivery';
 import { PrismaStore } from './store/prismaStore';
@@ -126,6 +128,7 @@ async function main(): Promise<void> {
   const app = createApp({
     ideasOwner,
     ...(feedbackConfig === null ? {} : { feedback: { config: feedbackConfig, openStore: (circles) => new PrismaCaseStore(prisma, circles, systemClock) } }),
+    recaps: new PrismaRecapStore(prisma),
     token: env.BOT_TOKEN,
     store,
     logger,
@@ -346,7 +349,9 @@ async function main(): Promise<void> {
     runChatReminderTick({ store, api: app.bot.api, logger, clock: systemClock, linkTargets: app.linkTargets }),
     { runNow: true },
   );
-  const { feedback } = app;
+  const { feedback, recaps } = app;
+  // No tick at the start: a word written while the bot was down must first be read, or a recap above it would be edited.
+  const stopRecaps = recaps === null ? null : scheduleEvery(logger, 'app_recaps', RECAP_TICK_MS, () => recaps.tick());
   const stopFeedback = feedback === null ? null : scheduleEvery(logger, 'feedback', FEEDBACK_TICK_MS, () => feedback.tick(), { runNow: true });
   const stopIdeasDigest =
     ideasOwner === null
@@ -414,6 +419,7 @@ async function main(): Promise<void> {
     stopPoll();
     stopChatReminders();
     stopFeedback?.();
+    stopRecaps?.();
     stopIdeasDigest();
     stopConversationSweep();
     stopPagesPurge();

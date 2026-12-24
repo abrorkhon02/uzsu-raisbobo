@@ -852,3 +852,11 @@ export function whatsNewPageFromCallback(data: string, notes: readonly PatchNote
 /** The buttons of a card that offers to send an idea to the developer. */
 export const IDEA_SEND_BUTTON = '📮 Send to the developer';
 export const IDEA_LATER_BUTTON = 'Not now';
+
+/** The message in the private chat about what was asked in the Mini App. */
+export const recapCopy = {
+  open: 'Open chat',
+  mainChat: 'Main chat',
+  deleted: 'Deleted in the app',
+  moreChats: (count: number): string => `and ${count} more ${count === 1 ? 'chat' : 'chats'}`,
+};

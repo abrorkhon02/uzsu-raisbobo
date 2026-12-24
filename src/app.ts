@@ -11,6 +11,9 @@ import { DEV_MESSAGE_READ_DAYS, devMessagesComposer } from './devMessages';
 import type { FeedbackDesk } from './feedback/desk';
 import { feedbackService, type FeedbackOptions } from './feedback/service';
 import { ideasComposer } from './ideas';
+import type { PrismaRecapStore } from './recaps/recapStore';
+import { AppRecaps } from './recaps/service';
+import { ContextBrief } from './memory/contextBrief';
 import { calendarComposer } from './calendar/commands';
 import * as calendarCopy from './calendar/copy';
 import type { CalendarSettings } from './calendar/config';
@@ -168,6 +171,8 @@ export interface AppOptions {
   ideasOwner?: number | null;
   /** Feedback cases; absent without config/feedback.json, and then nothing of them exists. */
   feedback?: FeedbackOptions;
+  /** The recaps of what was asked in the Mini App; they exist only with this and `pages`. */
+  recaps?: PrismaRecapStore;
   /** Answer pages: the public host and the Mini App short name; absent when the pages are off. */
   pages?: { origin: string; shortName?: string };
   /** False switches the details form's rule, note, greeting and tools off; the pages stay. */
@@ -203,6 +208,8 @@ export interface App {
   door: DoorService | null;
   /** Sends the cards and the news feedback cases owe; its tick runs each minute. `desk` serves its pages in the Mini App. Null while feedback is off. */
   feedback: { tick(): Promise<void>; desk: FeedbackDesk } | null;
+  /** Sends the recaps of the Mini App that are due; its tick runs each minute. Null while they are off. */
+  recaps: AppRecaps | null;
   /** Our own Telegram chats for the link rule, without the bot's username. */
   linkTargets: TelegramTargets;
   /** The Google Calendar connection; null when the calendar is off. main.ts serves its web routes. */
@@ -509,6 +516,23 @@ export function createApp(options: AppOptions): App {
 
   const mentions = new Mentions({ store: options.store, access, ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}) });
   const lock = new KeyedLock();
+  const recaps =
+    options.recaps === undefined || options.pages === undefined
+      ? null
+      : new AppRecaps({
+          api: bot.api, store: options.recaps, lock, origin: options.pages.origin, clock, logger, background,
+          words: {
+            access,
+            memory,
+            brief: new ContextBrief({ model: options.model, spend, logger, ...(options.briefTimeoutMs === undefined ? {} : { timeoutMs: options.briefTimeoutMs }) }),
+            links: () => unaskedPolicy(withBotUsername(linkTargets, botUsername())),
+          },
+        });
+  if (recaps !== null) {
+    bot.api.config.use(recaps.onSent);
+    // Ahead of every handler: some keep a message to themselves.
+    bot.use(recaps.onWritten);
+  }
   const doorOptions = options.door;
   const doorService = doorOptions
     ? new DoorService({
@@ -621,6 +645,7 @@ export function createApp(options: AppOptions): App {
 
   const shutdown = async (): Promise<void> => {
     stopping = true;
+    const recapsStopped = recaps?.stop();
     await bot.stop().catch((error: unknown) => logError(logger, error, 'bot_stop_failed'));
     // A burst still waiting for its quiet time is answered now, not lost.
     messages.flushBursts();
@@ -628,6 +653,7 @@ export function createApp(options: AppOptions): App {
     await idle();
     await sweeping;
     await reminders?.idle();
+    await recapsStopped;
   };
 
   const recover = async (): Promise<void> => {
@@ -636,7 +662,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, linkTargets, calendar, google, details,
+    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
     answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }
