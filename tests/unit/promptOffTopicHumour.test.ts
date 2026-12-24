@@ -20,4 +20,11 @@ describe('off-topic humour', () => {
       expect(prompt).not.toContain('Every answer carries a little humour');
     }
   });
+
+  it('offers Linear as the target of a joke to nobody, and shows no joke about it', () => {
+    for (const prompt of [SYSTEM_PROMPT, MEMBER_PROMPT]) {
+      expect(prompt).toContain('never joke about Linear');
+      expect(prompt).not.toMatch(/yourself or Linear|deadlines, Linear and yourself|Linear backlog|Linear is waiting/);
+    }
+  });
 });

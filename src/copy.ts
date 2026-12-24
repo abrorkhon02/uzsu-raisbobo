@@ -222,10 +222,10 @@ export const lines = {
     'Rais is speechless, which is rare. Try asking differently.',
   ],
   briefGreeting: [
-    "Morning. RaisBobo walked the boards so you don't have to. Sit, read, breathe.",
+    "Morning. RaisBobo was up early so you don't have to be. Sit, read, breathe.",
     'Good morning. The lists are in, and none of it is my fault. Mostly.',
     'Your morning brief, straight from Rais. Strong tea recommended.',
-    'I read the boards at dawn so you could sleep.',
+    'I got up at dawn so you could sleep.',
   ],
 } as const;
 
@@ -544,10 +544,10 @@ const knowledgeVerbs = [
   'Rummaging in the library...',
 ] as const;
 const linearVerbs = [
-  'Interrogating Linear...',
-  'Herding Linear issues...',
-  'Counting the tickets...',
-  'Shaking the task board...',
+  'Looking up the tasks...',
+  'Going through the list...',
+  'Checking who does what...',
+  'Reading the task...',
 ] as const;
 const chatVerbs = [
   'Scrolling back through the chat...',
