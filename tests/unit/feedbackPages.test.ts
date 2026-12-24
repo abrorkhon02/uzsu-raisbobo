@@ -318,6 +318,21 @@ describe('the feedback pages', () => {
     expect([page.byId('text').value, page.find('.fbkeyf').value]).toEqual([left, key]);
   });
 
+  it('leaves no access key in the thread when the field has no room for the words beside it', async () => {
+    const message = `what about ${KEY}`;
+    let answer: (reply: Reply) => void = () => {};
+    const page = await open({}, { '/api/chat/send': () => new Promise<Reply>((resolve) => (answer = resolve)) });
+    await sendText(page, message);
+    page.byId('text').value = 'm'.repeat(3996);
+
+    answer(refusedFor(message, KEY));
+    await flush();
+
+    expect(page.find('.fbkeyf').value).toBe('K7QM-2XPA-9RTD-4HWE');
+    expect(said(page, '#msgs')).toContain('what about');
+    expect(said(page, '#msgs')).not.toContain('K7QM');
+  });
+
   /** Telegram's own ways out as the page holds them, last call first. */
   const telegramHolds = (): { closing: boolean; swipes: boolean } => {
     const held = { closing: false, swipes: true };

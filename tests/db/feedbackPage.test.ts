@@ -216,6 +216,7 @@ it('a case opens, takes details and is withdrawn by its key or by the reference 
   expect(await ask(TG.hidden, typed, 'send')).toEqual(REFUSED);
   const beside = `Open from 10am till 12pm, my key is ${String(key).replaceAll('-', ' ')} or ABCD`;
   expect(await ask(TG.dilnoza, { clientId: REQUEST, text: beside }, 'send')).toEqual([200, { state: 'access_key', keys: [[36, 55]] }]);
+  expect(await ask(TG.dilnoza, { clientId: REQUEST, text: `code-${String(key)} please` }, 'send')).toEqual([200, { state: 'access_key', keys: [[5, 24]] }]);
   expect(await ask(TG.dilnoza, { op: 'check', text: beside })).toEqual([200, { holds: true }]);
   expect(await ask(TG.dilnoza, { op: 'check', text: 'Is the boat open from 10am till 12pm?' })).toEqual([200, { holds: false }]);
   expect(await prisma.chatMessage.count()).toBe(0);

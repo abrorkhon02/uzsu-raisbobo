@@ -333,7 +333,7 @@ APPLICATION_BASELINE_LIMIT=1000
 
 ### Feedback
 
-Feedback is on while `config/feedback.json` exists (server-only, mode 600; `config/feedback.example.json` shows the format, SPEC "Feedback" the rules). Do not create the file before the Mini App stage with its own form for feedback is live: until then `/feedback` and access keys typed in the Mini App reach the model and chat memory.
+Feedback is on while `config/feedback.json` exists (server-only, mode 600; `config/feedback.example.json` shows the format, SPEC "Feedback" the rules). Move the file out of `config/` and restart before going back to a version without the feedback pages of the Mini App (D-111): there `/feedback` and access keys typed in the Mini App reach the model and chat memory.
 
 ### Google Calendar connection
 

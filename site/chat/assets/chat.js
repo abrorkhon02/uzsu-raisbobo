@@ -919,7 +919,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       const { key, rest } = taken === 'access_key' && voice === undefined ? cutKeys(text, body.keys) : { key: '', rest: '' };
       if (rest === '') set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, tray: [...files, ...state.tray], ...on });
       else {
-        set({ pending: { ...state.pending, text: rest } });
+        // The bubble loses the key too, since it stays in the thread when the field has no room for the words.
+        set({ rows: state.rows.map((row) => (row.id === localId ? { ...row, markdown: rest } : row)), pending: { ...state.pending, text: rest } });
         // The words may still hold a key where the server could not tell.
         withdraw({ back: files, draftPage: pageId ?? state.draftPage, ...on, unstored: true });
       }

@@ -85,12 +85,12 @@ export function keysIn(text: string, stored: ReadonlySet<string>): string[] {
   return [...new Map([...written, ...known].map((key) => [hashKey(key) ?? key, key])).values()].slice(0, KEYS_MAX);
 }
 
-/** Where the keys of a text stand, in order and none over another: as `keysIn` tells them, each as its start and end. */
+/** Where the keys of a text stand, in order and none over another, each as its start and end. One known to belong to a case wins over a look-alike across it. */
 export function placesIn(text: string, stored: ReadonlySet<string>): Place[] {
   const written = [...text.matchAll(AS_WRITTEN)].map(({ 0: key, index }): Place => [index, index + key.length]);
   const known = candidatesIn(text).flatMap(({ hash, start, end }): Place[] => (stored.has(hash) ? [[start, end]] : []));
   const places: Place[] = [];
-  for (const [start, end] of [...written, ...known]) if (places.every(([from, to]) => end <= from || start >= to)) places.push([start, end]);
+  for (const [start, end] of [...known, ...written]) if (places.every(([from, to]) => end <= from || start >= to)) places.push([start, end]);
   return places.toSorted(([a], [b]) => a - b);
 }
 
