@@ -544,10 +544,10 @@ const knowledgeVerbs = [
   'Rummaging in the library...',
 ] as const;
 const linearVerbs = [
-  'Interrogating Linear...',
-  'Herding Linear issues...',
-  'Counting the tickets...',
-  'Shaking the task board...',
+  'Looking up the tasks...',
+  'Going through the list...',
+  'Checking who does what...',
+  'Reading the task...',
 ] as const;
 const chatVerbs = [
   'Scrolling back through the chat...',
