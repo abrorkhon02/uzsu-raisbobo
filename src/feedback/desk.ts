@@ -3,6 +3,7 @@ import type { RegisterPerson, Store } from '../store/types';
 import { ROUTE_LABELS } from './copy';
 import type { DailyLimit } from './dailyLimit';
 import type { FeedbackDelivery } from './delivery';
+import { codeOf } from './errorCode';
 import { candidateHashes, keysIn } from './keys';
 import { asWritten, concerned, NAME_MIN, peopleNamed, type Concerned, type Leaders } from './people';
 import { routeOf, type CaseCountry, type CaseFacts, type Circles, type Readers, type Routing } from './routes';
@@ -67,11 +68,25 @@ export class FeedbackDesk {
     return route === 'confidential' && subjects.length > 0 ? [ROUTE_LABELS.confidential, ROUTE_LABELS.star] : [ROUTE_LABELS[route]];
   }
 
-  /** Whether one of these texts, which readers would read, holds the access key of a case. */
+  /** Those of these digests that are the access key of a case. A look that fails counts each of them as one, so that no text that may hold a key is kept. */
+  async storedKeys(hashes: readonly string[]): Promise<readonly string[]> {
+    if (hashes.length === 0) return [];
+    try {
+      return await this.options.cases.storedKeys(hashes);
+    } catch (error) {
+      this.options.logger.error({ event: 'feedback_lookup_failed', code: codeOf(error) }, 'feedback step failed');
+      return hashes;
+    }
+  }
+
+  /** The access keys these texts hold. */
+  async keysOf(texts: readonly string[]): Promise<string[]> {
+    const stored = new Set(await this.storedKeys(candidateHashes(texts)));
+    return texts.flatMap((text) => keysIn(text, stored));
+  }
+
   async holdsKey(texts: readonly string[]): Promise<boolean> {
-    const hashes = candidateHashes(texts);
-    const stored = new Set(hashes.length === 0 ? [] : await this.options.cases.storedKeys(hashes));
-    return texts.some((text) => keysIn(text, stored).length > 0);
+    return (await this.keysOf(texts)).length > 0;
   }
 
   /** Stores a case and sends it to its readers. One that is not stored does not count for the limit of the day. */

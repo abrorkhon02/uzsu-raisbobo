@@ -106,11 +106,11 @@ describe('a message is to feedback', () => {
     expect(belongingOf(said(written.join(' ')), BOT_INFO, stored)).toEqual(key(...written.slice(0, 20)));
   });
 
-  it('asked of the store only for what may be a key, at most 20 of them, and those with a digit first', () => {
+  it('asked of the store only for what may be a key, at most 100 of them, and those with a digit first', () => {
     expect(askedOf(said('Lunch at noon'), BOT_INFO)).toEqual({ hashes: [], card: null });
-    const words = [...'ABCDEFGHJKMNPQRSTVWXYZ'].map((letter) => letter.repeat(16)).join(' ');
+    const words = [...'ABCDE'].flatMap((first) => [...'ABCDEFGHJKMNPQRSTVWXYZ'].map((letter) => `${first}${letter.repeat(15)}`)).join(' ');
     expect(askedOf(said(`${words} 4K2P 7XQ1 AAAA Z09B`), BOT_INFO).hashes[0]).toBe(hashKey('4K2P7XQ1AAAAZ09B'));
-    expect(askedOf(said(words), BOT_INFO).hashes).toHaveLength(20);
+    expect(askedOf(said(words), BOT_INFO).hashes).toHaveLength(100);
   });
 });
 

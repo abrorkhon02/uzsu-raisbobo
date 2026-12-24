@@ -76,6 +76,7 @@ export const caseLines = {
 export const boardLines = {
   open: (count: number): string => `📋 Open cases (${count})`,
   none: 'No open cases.',
+  unread: 'The list cannot be shown right now.',
   more: (count: number): string => `and ${count} more`,
   age: (days: number): string => (days <= 0 ? 'today' : days === 1 ? '1 day' : `${days} days`),
   anonymous: 'anonymous',
@@ -111,7 +112,7 @@ export const feedbackCopy = {
   ask: 'Write your feedback in one message.',
   askPerson: 'Who is it about? Write the name.',
   inPrivate: 'Feedback goes in our private chat. Write /feedback there.',
-  inTelegram: 'Write /feedback in our Telegram chat.',
+  inApp: 'Open Feedback from the plus menu.',
   textOnly: 'Send it as text.',
   asText: 'Write it as text after /feedback.',
   offered: 'To send this as feedback, write /feedback with the text.',

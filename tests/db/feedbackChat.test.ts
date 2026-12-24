@@ -3,9 +3,10 @@ import { fallbackRegister, type AccessRegister } from '../../src/accessRegister'
 import { PrismaCaseStore } from '../../src/feedback/caseStore';
 import { parseFeedback } from '../../src/feedback/circles';
 import type { NewCase, Sender } from '../../src/feedback/types';
+import type { Transcriber } from '../../src/model/transcribe';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MINUTE, PEOPLE, START_TIME, testPrisma, TG, type Harness } from '../helpers/harness';
-import { bot, BOT_INFO, callback, groupChat, groupText, photoMessage, plainText, privateChat, privateText, topicText, type ApiCall, type Extra, type ShownMessage } from '../helpers/telegram';
+import { bot, BOT_INFO, BOT_MENTION, callback, groupChat, groupText, photoMessage, plainText, privateChat, privateText, topicText, voiceMessage, type ApiCall, type Extra, type ShownMessage } from '../helpers/telegram';
 
 // Feedback from the message in the private chat to the cards of its readers, what they do with it and what its sender reads: the real bot, register and tables.
 
@@ -31,11 +32,12 @@ const withGroups: AccessRegister = { ...base, groups: [...base.groups, ...[STAR,
 let cases: PrismaCaseStore;
 
 /** `before`: the bot starts again on the chats and tables of an earlier one. */
-async function world(settings = config, { register, before }: { register?: AccessRegister; before?: Harness } = {}): Promise<Harness> {
+async function world(settings = config, { register, before, transcribe }: { register?: AccessRegister; before?: Harness; transcribe?: Transcriber } = {}): Promise<Harness> {
   const now = before?.now ?? { value: START_TIME };
   const h = await createHarness({
     clock: now,
     ...(register === undefined ? {} : { register }),
+    ...(transcribe === undefined ? {} : { transcribe }),
     ...(before === undefined ? {} : { store: before.rawStore, world: before.tg.world }),
     feedback: { config: settings, openStore: (circles) => (cases = new PrismaCaseStore(prisma, circles, () => now.value)) },
   });
@@ -409,6 +411,31 @@ describe('what belongs to feedback', () => {
     await h.send(privateText(TG.dilnoza, 'The boat is open from 10am till 12pm'));
     expect(h.model.requests).toHaveLength(1);
     expect(await chatRows()).toContain('The boat is open from 10am till 12pm');
+  });
+
+  it('a spoken key opens its case in private alone, and the words are neither kept nor shown to the model, also when the store cannot tell', async () => {
+    let said = 'The boat is open from 10am till 12pm';
+    const h = await world(config, { register: withGroups, transcribe: () => Promise.resolve({ text: said, seconds: 5 }) });
+    h.tg.addFile('v1', Buffer.from('OggS spoken words'));
+    const speaks = (chat: ReturnType<typeof privateChat>, caption?: string) => h.send(voiceMessage(TG.bek, chat, { id: 'v1', duration: 5 }, caption));
+    await prisma.$executeRawUnsafe('ALTER TABLE "feedback_cases" RENAME COLUMN "access_key_hash" TO "renamed_by_test"');
+    try {
+      await speaks(privateChat(TG.bek));
+    } finally {
+      await prisma.$executeRawUnsafe('ALTER TABLE "feedback_cases" RENAME COLUMN "renamed_by_test" TO "access_key_hash"');
+    }
+    expect(sentTo(h, TG.bek.id)).toEqual(['The case did not open. Send the key again.']);
+
+    await h.send(privateText(TG.bek, `/feedback ${WORDS}`));
+    await h.press(TG.bek, card(h, TG.bek.id), '⬜️ Anonymous');
+    await h.press(TG.bek, card(h, TG.bek.id), 'Send');
+    said = `My key is ${shows(h, TG.bek.id).split('\n').at(1)!.replaceAll('-', ', ')}.`;
+    await speaks(privateChat(TG.bek));
+    expect(sentTo(h, TG.bek.id).slice(-2)).toEqual([expect.stringContaining('Anonymous, 8 Nov 2026'), 'Your message holds more than the key, so I left it. Delete it when you no longer need it.']);
+    await speaks(groupChat(GROUP_ID), `${BOT_MENTION} hear this`);
+    expect(h.tg.messagesTo(GROUP_ID)).toEqual([]);
+    expect(await chatRows()).toEqual(['[voice message]', '[voice message]', `${BOT_MENTION} hear this\n[voice message]`]);
+    expect(h.model.requests).toHaveLength(0);
   });
 
   it('answers a reply to any of its messages with one line, and neither keeps it nor shows it to the model', async () => {
@@ -1246,6 +1273,23 @@ describe('the board of open cases', () => {
     expect(plainText(board(h, STAR).text)).toBe('No open cases.\n\nClosed in the last 30 days: ✅ 0 · ❌ 1 · ↩️ 0');
   });
 
+  it('says that it cannot be shown while its group cannot be read, with and without cases alike, and a group without one gets none', async () => {
+    const h = await inGroups();
+    const ref = await stored({});
+    const gone = await stored({ kind: 'PERSON' });
+    await at(h, '2026-11-08T14:00');
+    await prisma.feedbackCase.delete({ where: { reference: gone } });
+    await stored({ country: 'UK' });
+    for (const chat of [DE_TEAM, DE_CLOSED, UK_TEAM]) h.tg.memberCounts.set(chat, 9);
+    await at(h, '2026-11-08T14:10');
+    expect([DE_TEAM, DE_CLOSED].map((chat) => board(h, chat).text)).toEqual(['The list cannot be shown right now.', 'The list cannot be shown right now.']);
+    expect(h.tg.messagesTo(UK_TEAM)).toEqual([]);
+
+    h.tg.memberCounts.set(DE_TEAM, 3);
+    await at(h, '2026-11-08T14:20');
+    expect(board(h, DE_TEAM).text).toContain(ref);
+  });
+
   it('is the same message after a restart, and one new message when it is gone', async () => {
     const first = await inGroups();
     await stored({});
@@ -1281,6 +1325,8 @@ describe('the board of open cases', () => {
 describe('the reminder of a case nobody touches', () => {
   const reminders = (h: Harness, chatId: number): ApiCall[] => othersTo(h, chatId).filter(({ payload }) => String(payload.text).startsWith('⏳'));
 
+  const arrived = (h: Harness): unknown[] => reminders(h, DE_TEAM).filter(({ failed }) => !failed).map(({ payload }) => payload.text);
+
   it('comes once under the card after 3 days, in the daytime, and again only after the next 3 days without a reader', async () => {
     const h = await inGroups();
     const ref = await stored({});
@@ -1304,6 +1350,22 @@ describe('the reminder of a case nobody touches', () => {
     expect(reminders(h, DE_TEAM)).toHaveLength(1);
     await at(h, '2026-11-16T19:59');
     expect(reminders(h, DE_TEAM).slice(1).map(({ payload }) => payload.text)).toEqual([`⏳ Case ${ref} has been waiting for 4 days.`]);
+  });
+
+  it('that Telegram refused for too many messages comes 10 minutes later, and one that may have arrived never again', async () => {
+    const h = await inGroups();
+    const ref = await stored({});
+    await at(h, '2026-11-08T14:00');
+    h.tg.failNext('sendMessage', 429, 'Too Many Requests', DE_TEAM);
+    for (const time of ['09:00', '09:09']) await at(h, `2026-11-11T${time}`);
+    expect(arrived(h)).toEqual([]);
+    await at(h, '2026-11-11T09:10');
+    expect(arrived(h)).toEqual([`⏳ Case ${ref} has been waiting for 3 days.`]);
+
+    await cases.note({ telegramId: TG.bek.id, name: 'Bek Testova' }, ref, 'Asked the board');
+    h.tg.failNext('sendMessage', 502, 'Bad Gateway', DE_TEAM);
+    for (const time of ['2026-11-14T09:00', '2026-11-14T09:10', '2026-11-15T12:00']) await at(h, time);
+    expect(arrived(h)).toHaveLength(1);
   });
 
   it('reaches the other readers, in their group or in private, but no group a person concerned has joined', async () => {

@@ -79,6 +79,7 @@ const ABOUT_A_CASE = [
   new RegExp(`^\\S+ ${patternOf((reference) => caseLines.waiting(reference, 3)).replace(/^\S+ /, '').replace(' 3 ', ' \\d+ ')}$`),
   // The board of a group, and a line of it quoted elsewhere.
   new RegExp(`^${boardLines.closedTitle} `, 'm'),
+  new RegExp(`^${patternOf(() => boardLines.unread)}$`),
   new RegExp(`^${REFERENCE} · \\S+ ${KINDS} · `, 'm'),
   // The card of a draft.
   new RegExp(`${HEAD}\\nConcerns: `),

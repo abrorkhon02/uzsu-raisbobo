@@ -59,14 +59,25 @@ export interface ProposingTurn {
 
 export interface FeedbackChatOptions {
   api: Pick<Api, 'sendMessage' | 'editMessageText' | 'deleteMessage'>;
-  cases: Pick<CaseStore, 'storedKeys' | 'isCard'>;
-  desk: Pick<FeedbackDesk, 'countryOf' | 'matches' | 'concerned' | 'written' | 'routing' | 'readerNames' | 'submit'>;
+  cases: Pick<CaseStore, 'isCard'>;
+  desk: Pick<FeedbackDesk, 'storedKeys' | 'keysOf' | 'countryOf' | 'matches' | 'concerned' | 'written' | 'routing' | 'readerNames' | 'submit'>;
   /** What a reader does with a sent case. */
   readers: Pick<FeedbackReaders, 'press' | 'answer' | 'refuseKey'>;
   /** What its sender does with it. */
   senders: Pick<FeedbackSenders, 'press' | 'mine' | 'open' | 'add'>;
   clock: Clock;
   logger: Logger;
+}
+
+/** The chat each update came through; empty while feedback is off. */
+const cameThrough = new WeakMap<BotContext, FeedbackChat>();
+
+/**
+ * Whether the words of a recording belong to feedback, since they hold an access key; then the key is answered here and
+ * nothing of the words may be kept or reach the model. `replied`: the message answers the recording and does not carry it.
+ */
+export async function tookSpoken(ctx: BotContext, message: Message, transcript: string, replied: boolean): Promise<boolean> {
+  return (await cameThrough.get(ctx)?.spoken(message, transcript, replied)) ?? false;
 }
 
 export class FeedbackChat {
@@ -85,6 +96,7 @@ export class FeedbackChat {
   /** Stands ahead of the recorder: what it takes never reaches chat memory, a summary or the model. */
   composer(): MiddlewareFn<BotContext> {
     return async (ctx, next) => {
+      cameThrough.set(ctx, this);
       const data = ctx.callbackQuery?.data;
       if (data?.startsWith('fb:') === true) return this.press(ctx, data);
       if (data?.startsWith('fc:') === true) return this.options.readers.press(ctx, data);
@@ -126,7 +138,7 @@ export class FeedbackChat {
     this.typed.set(turn.from, typed.filter((message) => !words.includes(message)));
     const from = words[0]?.from;
     // A case takes typed text only, so a caption or a voice message beside it is not left out in silence.
-    if (from === undefined || words.length < turn.messageIds.length) return { state: 'line', text: turn.inTelegram ? copy.asText : copy.inTelegram };
+    if (from === undefined || words.length < turn.messageIds.length) return { state: 'line', text: turn.inTelegram ? copy.asText : copy.inApp };
     const open = this.drafts.get(turn.from);
     if (open !== undefined) {
       // It may stand far above, or be gone from the chat.
@@ -150,13 +162,23 @@ export class FeedbackChat {
     return { state: 'posted' };
   }
 
+  /** Answers a spoken key as a typed one: in private it opens its case, and in a group nothing is said. */
+  async spoken(message: Message, transcript: string, replied: boolean): Promise<boolean> {
+    const keys = await this.options.desk.keysOf([transcript]);
+    if (keys.length === 0) return false;
+    const { id, type } = message.chat;
+    this.take(id, [message.message_id]);
+    if (type === 'private') await (replied ? this.say(id, readerLines.useButtons) : this.options.senders.open(message, keys));
+    return true;
+  }
+
   /** A look that fails counts as a hit, so that nothing of the message is kept. */
   private async storedOf(message: Message, me: BotContext['me']): Promise<Stored> {
     const { hashes, card } = askedOf(message, me);
     if (hashes.length === 0 && card === null) return NOTHING_STORED;
-    const { cases } = this.options;
+    const { cases, desk } = this.options;
     try {
-      const [keys, isCard] = await Promise.all([hashes.length === 0 ? [] : cases.storedKeys(hashes), card !== null && cases.isCard(card.chatId, card.messageId)]);
+      const [keys, isCard] = await Promise.all([desk.storedKeys(hashes), card !== null && cases.isCard(card.chatId, card.messageId)]);
       return { keys: new Set(keys), card: isCard };
     } catch (error) {
       this.failed('feedback_lookup_failed', error);

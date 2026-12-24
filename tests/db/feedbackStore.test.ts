@@ -85,20 +85,21 @@ it('a case is not sent when somebody would read it whom the sender was not shown
 
 describe('a person the case is about', () => {
   it('cannot open it, list it or act on it, also when added to the readers after it was sent', async () => {
-    const { reference } = await sent();
+    const { id, reference } = await sent();
+    await deliverAll(id);
     members.closed!.push(UMAR);
     const umar = { telegramId: UMAR, name: 'Umar' };
 
     expect(await store.open(UMAR, reference)).toEqual({ state: 'not_found' });
-    expect(await store.openCases('confidential', { readerId: UMAR })).toEqual([]);
-    expect(await store.openCases('confidential', { chatId: DE_CLOSED })).toEqual([]);
+    expect(await store.boardOf(DE_CLOSED)).toEqual({ open: [], closed: { IMPLEMENTED: 0, DECLINED: 0, WITHDRAWN: 0 } });
     expect(await store.move(umar, reference, 'DECLINED', 'Not true')).toEqual({ state: 'not_found' });
     expect(await store.reply(umar, reference, 'Who wrote this?')).toEqual({ state: 'not_found' });
     expect(await store.note(umar, reference, 'Seen')).toEqual({ state: 'not_found' });
     expect(await store.open(UMAR, 'UZ-0000')).toEqual({ state: 'not_found' });
 
     expect(await store.open(BEK.telegramId, reference)).toMatchObject({ state: 'done', case: { status: 'RECEIVED', events: [] } });
-    expect(await store.openCases('confidential', { readerId: BEK.telegramId })).toMatchObject([{ reference }]);
+    members.closed!.pop();
+    expect(await store.boardOf(DE_CLOSED)).toMatchObject({ open: [{ reference, status: 'RECEIVED' }] });
   });
 
   it('gets no later message about it in a group they joined; the other readers get it in private, and with none left the case says so', async () => {
@@ -275,12 +276,34 @@ it('a detail added while the card is on its way still reaches its readers', asyn
 
 it('a case takes ten details on one Berlin day', async () => {
   const { reference } = await sent();
-  const add = () => store.addDetails({ telegramId: SENDER.telegramId, reference }, 'More');
-  for (let count = 0; count < 9; count += 1) await add();
-  expect(await add()).toMatchObject({ state: 'done' });
-  expect(await add()).toEqual({ state: 'limit' });
+  const add = (text: string) => store.addDetails({ telegramId: SENDER.telegramId, reference }, text);
+  for (let count = 1; count < 10; count += 1) await add(`More ${count}`);
+  expect(await add('More 10')).toMatchObject({ state: 'done' });
+  expect(await add('More 11')).toEqual({ state: 'limit' });
   now = new Date('2026-12-23T23:00:00.000Z');
-  expect(await add()).toMatchObject({ state: 'done' });
+  expect(await add('More 11')).toMatchObject({ state: 'done' });
+});
+
+it('details sent twice are stored, told and counted once, until a reader answered or the day is over', async () => {
+  const { id, reference } = await sent();
+  await deliverAll(id);
+  const add = (text: string) => store.addDetails({ telegramId: SENDER.telegramId, reference }, text);
+  const texts = async () => (await prisma.feedbackEvent.findMany({ orderBy: { seq: 'asc' } })).map((event) => event.text);
+  for (let count = 1; count < 10; count += 1) await add(`More ${count}`);
+  const notices = await prisma.feedbackNotice.count();
+  // The sender learns nothing of the note.
+  await store.note(BEK, reference, 'Asked Umar');
+  expect(await add(' More 9 ')).toMatchObject({ state: 'done', case: { reference, events: Array.from({ length: 9 }, (_, index) => ({ text: `More ${index + 1}` })) } });
+  expect(await prisma.feedbackNotice.count()).toBe(notices);
+  expect(await add('More 1')).toMatchObject({ state: 'done' });
+  expect(await add('More 1')).toMatchObject({ state: 'done' });
+  expect((await texts()).slice(8)).toEqual(['More 9', 'Asked Umar', 'More 1']);
+
+  now = new Date('2026-12-24T10:00:00.000Z');
+  await add('More 1');
+  await store.reply(BEK, reference, 'Is there more?');
+  await add('More 1');
+  expect((await texts()).slice(10)).toEqual(['More 1', 'More 1', 'Is there more?', 'More 1']);
 });
 
 describe('two at once', () => {

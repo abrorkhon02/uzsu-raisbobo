@@ -293,13 +293,15 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   const { calls: fieldCalls, picksNow, rowPicks } = mentionCalls({ answer });
-  const notes = noteCalls({ answer, now, mayChange: (userId) => mayNote(userId, now().getTime()) });
+  const holdsKey = async (texts: readonly string[]): Promise<boolean> => (await deps.feedback?.holdsKey(texts)) ?? false;
+  const notes = noteCalls({ answer, now, holdsKey, mayChange: (userId) => mayNote(userId, now().getTime()) });
   const feedback = deps.feedback === undefined ? null : feedbackCalls({ answer, desk: deps.feedback, now, mayCall: (userId) => mayFeedback(userId, now().getTime()) });
   const calls = conversationCalls({
     answer,
     conversations,
     now,
     feedback: feedback !== null,
+    holdsKey,
     removed: (userId, messageIds) => {
       for (const messageId of messageIds) {
         const entry = replays.get(`${userId}:${origins.get(`${userId}:${messageId}`)?.clientId}`);
@@ -408,9 +410,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   /**
    * The question of a send, or the outcome that ends it before any turn. A new question comes back at once and not as a
    * promise: the caller must record its turn before a second send of the same client id can look for it. `waitsIn` is
-   * the conversation its files and its recording were sent for, `runsIn` the one its turn runs in.
+   * the conversation its files were sent for, `runsIn` the one its turn runs in, and `spoken` what was heard for a spoken
+   * send, null when that is gone.
    */
-  const askedBy = (userId: number, waitsIn: ConversationId, runsIn: ConversationId, clientId: string, current: ReplayEntry | undefined, typed: string, fileIds: string[], voice: boolean): Asked | ChatOutcome | Promise<Asked | ChatOutcome> => {
+  const askedBy = (userId: number, waitsIn: ConversationId, runsIn: ConversationId, current: ReplayEntry | undefined, typed: string, fileIds: string[], spoken: ReturnType<HeldVoices['heard']> | undefined): Asked | ChatOutcome | Promise<Asked | ChatOutcome> => {
     /** `otherwise`, unless the person holds no tier: then the refusal. */
     const unlessRefused = async <T>(otherwise: T): Promise<T | ChatOutcome> => ((await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : otherwise);
     // A replay is checked at entry like a new send, before it waits on the turn it repeats.
@@ -419,10 +422,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (crowded(userId, runsIn)) return unlessRefused<ChatOutcome>({ kind: 'busy', crowded: true });
     const held = waiting.hold(userId, waitsIn, fileIds);
     if (held === null) return unlessRefused<ChatOutcome>({ kind: 'files_gone' });
-    if (!voice) return { text: typed, claim: current?.claim ?? { counted: false }, held };
-    const heard = voices.heard(userId, waitsIn, clientId);
-    if (heard === null) return unlessRefused<ChatOutcome>({ kind: 'voice_gone' });
-    return { text: heard.transcript, claim: current?.claim ?? heard.claim, held };
+    if (spoken === undefined) return { text: typed, claim: current?.claim ?? { counted: false }, held };
+    if (spoken === null) return unlessRefused<ChatOutcome>({ kind: 'voice_gone' });
+    return { text: spoken.transcript, claim: current?.claim ?? spoken.claim, held };
   };
 
   /** Seen up to the last message date `row` was read with. A mark that fails costs neither the answer nor the history. */
@@ -455,7 +457,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const target: OpenConversation | NewConversationTarget | ChatOutcome = starts ? await conversations.begin(userId, clientId, body, decision) : await conversations.open(userId, body.conversation, decision);
     if ('kind' in target) return target;
     // An access key would join its anonymous case to the person who writes it here: nothing of the message is kept or read by the model.
-    if (deps.feedback !== undefined && (await deps.feedback.holdsKey([typed]))) {
+    // The turn asks with the transcript looked at here, and never with one that is heard after it.
+    const waitsIn = starts ? null : target.id;
+    const spoken = voice ? voices.heard(userId, waitsIn, clientId) : undefined;
+    if (await holdsKey([spoken?.transcript ?? typed])) {
+      if (voice) voices.letGo(userId, clientId);
       return (await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : { kind: 'ok', body: { state: 'access_key' } };
     }
     const { id: conversationId, origin } = target;
@@ -498,7 +504,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
     if (current?.removed === true) return { kind: 'refused' };
     const picks = current?.picks ?? sentPicks;
-    const found = askedBy(userId, starts ? null : conversationId, conversationId, clientId, current, typed, fileIds, voice);
+    const found = askedBy(userId, waitsIn, conversationId, current, typed, fileIds, spoken);
     const asked = found instanceof Promise ? await found : found;
     if ('kind' in asked) return asked;
     const { replayed } = asked;

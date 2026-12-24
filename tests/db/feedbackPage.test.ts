@@ -2,10 +2,12 @@ import { afterAll, afterEach, expect, it } from 'vitest';
 import { fallbackRegister, type AccessRegister } from '../../src/accessRegister';
 import { PrismaCaseStore } from '../../src/feedback/caseStore';
 import { parseFeedback } from '../../src/feedback/circles';
+import type { Transcriber } from '../../src/model/transcribe';
 import { startWebServer, type WebServer } from '../../src/web/server';
 import { post, signed, TOKEN } from '../helpers/chatWeb';
 import { createHarness, GROUP_ID, MINUTE, PEOPLE, START_TIME, testPrisma, TG, type Harness } from '../helpers/harness';
 import { BOT_INFO, plainText, privateText } from '../helpers/telegram';
+import { chat, OGG, raw, TRIP } from '../helpers/webConversations';
 
 // The feedback call of the Mini App over HTTP, with the real bot, register and tables behind it.
 
@@ -34,16 +36,17 @@ interface World {
   cases: PrismaCaseStore;
   /** What the page asks as `who`: the status and the body of the answer. */
   ask: (who: { id: number }, body: Record<string, unknown>, action?: string) => Promise<[number, Record<string, unknown>]>;
+  port: number;
 }
 const servers: WebServer[] = [];
 afterEach(() => Promise.all(servers.splice(0).map((server) => server.close())));
 afterAll(() => prisma.$disconnect());
 
 /** The stranger is an ordinary member whom the register does not hold. */
-async function world({ on = true } = {}): Promise<World> {
+async function world({ on = true, transcribe }: { on?: boolean; transcribe?: Transcriber } = {}): Promise<World> {
   let cases!: PrismaCaseStore;
   const now = { value: START_TIME };
-  const h = await createHarness({ clock: now, register, ...(on ? { feedback: { config, openStore: (circles) => (cases = new PrismaCaseStore(prisma, circles, () => now.value)) } } : {}) });
+  const h = await createHarness({ clock: now, register, ...(transcribe === undefined ? {} : { transcribe }), ...(on ? { feedback: { config, openStore: (circles) => (cases = new PrismaCaseStore(prisma, circles, () => now.value)) } } : {}) });
   h.tg.setStatus(GROUP_ID, TG.dilnoza.id, 'member');
   h.tg.setStatus(MEMBERS, TG.stranger.id, 'member');
   for (const person of [TG.amina, TG.bek, TG.dilnoza, TG.admin]) await h.rawStore.insertRegisterPerson({ name: `${person.first_name} Testova`, telegramId: person.id, country: 'DE', email: `${person.id}@uzsu.example`, source: 'people', now: START_TIME });
@@ -72,7 +75,7 @@ async function world({ on = true } = {}): Promise<World> {
     await h.app.idle();
     return [answer.status, JSON.parse(answer.body) as Record<string, unknown>];
   };
-  return { h, cases, ask };
+  return { h, cases, ask, port: server.port };
 }
 
 /** The cards in a chat, without the board of its open cases. */
@@ -213,6 +216,62 @@ it('a case opens, takes details and is withdrawn by its key or by the reference 
 
   const shownIn = h.tg.messagesTo(DE_TEAM).map(({ messageId }) => plainText(h.tg.message(DE_TEAM, messageId!).text));
   expect(shownIn.filter((text) => text.startsWith('💬 Feedback · Germany')).map((text) => [text.includes('Twice this month'), text.endsWith('Withdrawn')])).toEqual([[true, false], [false, true]]);
+});
+
+it('an access key that is spoken starts no turn and is stored nowhere, its recording is let go, and a look that fails counts as a key', async () => {
+  let said = 'The boat is open from 10am till 12pm';
+  const { h, ask, port } = await world({ transcribe: () => Promise.resolve({ text: said, seconds: 3 }) });
+  const speak = async (clientId: string) => {
+    expect((await raw({ h, port, clockReads: { count: 0 }, close: () => Promise.resolve() }, 'voice', { 'x-client-id': clientId, 'x-voice-type': 'audio/ogg' }, OGG)).status).toBe(200);
+    return { clientId, voice: true };
+  };
+  const unheard = await speak('client-0001');
+  await prisma.$executeRawUnsafe('ALTER TABLE "feedback_cases" RENAME COLUMN "access_key_hash" TO "renamed_by_test"');
+  try {
+    expect(await ask(TG.amina, unheard, 'send')).toEqual([200, { state: 'access_key' }]);
+  } finally {
+    await prisma.$executeRawUnsafe('ALTER TABLE "feedback_cases" RENAME COLUMN "renamed_by_test" TO "access_key_hash"');
+  }
+  const [, { shown }] = await ask(TG.amina, { op: 'readers', ...FORM });
+  const [, { key }] = await ask(TG.amina, { op: 'send', request: REQUEST, ...FORM, text: WORDS, anonymous: true, shown });
+  said = `My key is ${[...String(key).replaceAll('-', '')].join(', ')}.`;
+  const spoken = await speak('client-0002');
+  expect(await ask(TG.amina, { ...spoken, new: 'chat' }, 'send')).toEqual([200, { state: 'access_key' }]);
+  expect((await ask(TG.amina, { ...spoken, new: 'chat' }, 'send'))[1]).toEqual({ state: 'voice_gone' });
+  expect([await prisma.chatMessage.count(), await prisma.conversation.count()]).toEqual([0, 0]);
+  expect(h.model.requests).toEqual([]);
+});
+
+it('an access key is refused in a note and in the title of a chat, which stay as they were', async () => {
+  const { h, ask } = await world();
+  const [, { shown }] = await ask(TG.amina, { op: 'readers', ...FORM });
+  const [, { key }] = await ask(TG.amina, { op: 'send', request: REQUEST, ...FORM, text: WORDS, anonymous: true, shown });
+  const typed = `Key ${String(key).replaceAll('-', ' ')}`;
+  await prisma.memoryNote.create({ data: { id: REQUEST, userId: TG.amina.id, text: 'Likes rowing', notedAt: START_TIME, createdAt: START_TIME } });
+  await chat(h, TRIP, TG.amina.id, 'Harbour trip');
+  expect(await ask(TG.amina, { id: REQUEST, version: 1, text: typed }, 'noteedit')).toEqual([422, { state: 'note_refused', reason: 'secret' }]);
+  expect(await ask(TG.amina, { conversation: TRIP, title: typed }, 'rename')).toEqual(REFUSED);
+  expect((await prisma.memoryNote.findFirstOrThrow()).text).toBe('Likes rowing');
+  expect((await prisma.conversation.findFirstOrThrow()).title).toBe('Harbour trip');
+});
+
+it('a person has 60 looks, searches and changes in 10 minutes, all counted together, and nobody else is held up', async () => {
+  const { h, ask } = await world();
+  const calls = [{ op: 'case', key: 'AAAA-AAAA-AAAA-AAA2' }, { op: 'people', name: 'Nobody' }, { op: 'details', reference: 'UZ-0000', text: 'More' }, { op: 'withdraw', reference: 'UZ-0000' }];
+  const start = h.now.value.getTime();
+  const over = [429, { state: 'rate_limited', notice: 'limit' }];
+  for (let count = 0; count < 60; count += 1) {
+    // The server also counts the calls of one address in a minute.
+    h.now.value = new Date(start + (count < 30 ? 0 : MINUTE));
+    expect((await ask(TG.dilnoza, calls[count % 4]!))[0]).toBe(200);
+  }
+  h.now.value = new Date(start + 2 * MINUTE);
+  for (const call of calls) expect(await ask(TG.dilnoza, call)).toEqual(over);
+  expect((await ask(TG.bek, calls[0]!))[0]).toBe(200);
+  h.now.value = new Date(start + 10 * MINUTE - 1);
+  expect(await ask(TG.dilnoza, calls[0]!)).toEqual(over);
+  h.now.value = new Date(start + 10 * MINUTE);
+  expect((await ask(TG.dilnoza, calls[0]!))[0]).toBe(200);
 });
 
 it('a person without a tier, and everybody while feedback is off, gets the one refusal, and the menu learns only that it is on', async () => {

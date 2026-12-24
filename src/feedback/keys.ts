@@ -15,15 +15,22 @@ export const isReference = (text: string): boolean => IS_REFERENCE.test(text);
 /** Names a case; not a secret, and says nothing about when it was sent. */
 export const newReference = (): string => `UZ-${random(4)}`;
 
-/** The key of an anonymous case, as its sender writes it down. */
-export const newKey = (): string => random(KEY_LENGTH).match(/.{4}/g)!.join('-');
+/** The key of an anonymous case, as its sender writes it down. It always has a digit, which tells it from words. */
+export function newKey(): string {
+  const key = random(KEY_LENGTH);
+  return /[0-9]/.test(key) ? key.match(/.{4}/g)!.join('-') : newKey();
+}
 
 /** What may stand between the parts of a key, once somebody has typed or copied it: spaces, line breaks and dashes of every kind. */
 const SEPARATORS = /[\s\u200B\u2060\u2212\p{Pd}]+/gu;
 const PART = /[0-9A-Z]+/gi;
 const PARTS_MAX = 4;
-/** The most candidates of one message that are looked up, and the most keys of one that are opened. */
-const CANDIDATES_MAX = 20;
+/** What a transcript also puts between the parts of a spoken key, which may be spelled letter by letter. */
+const SPOKEN_SEPARATORS = /[,.;:]+/g;
+/** The most candidates of one message that are looked up. */
+const CANDIDATES_MAX = 100;
+/** The most keys of one message that are opened. */
+const KEYS_MAX = 20;
 
 /** As Rais writes it, also with misread letters. Nothing else looks like this, so it needs no look into the store. */
 const AS_WRITTEN = /\b[0-9A-Z]{4}(?:-[0-9A-Z]{4}){3}\b/gi;
@@ -36,15 +43,22 @@ interface Candidate {
   end: number;
 }
 
-/** The 16 characters that may be a key, wherever they stand: ordinary words add up to 16 too, so only the store can tell. */
+/**
+ * The 16 characters that may be a key, wherever they stand: ordinary words add up to 16 too, so only the store can tell.
+ * In more than four parts, or with punctuation between them, they need a digit, or nearly every sentence would be looked up.
+ */
 function candidatesIn(text: string): Candidate[] {
   const parts = [...text.matchAll(PART)].map(({ 0: part, index }) => ({ part, start: index, end: index + part.length }));
   return parts.flatMap((_, first) => {
     let key = '';
-    for (const [at, { part, start, end }] of parts.slice(first, first + PARTS_MAX).entries()) {
-      if (at > 0 && text.slice(parts[first + at - 1]!.end, start).replace(SEPARATORS, '') !== '') return [];
+    let spoken = false;
+    for (const [at, { part, start, end }] of parts.slice(first, first + KEY_LENGTH).entries()) {
+      const between = at === 0 ? '' : text.slice(parts[first + at - 1]!.end, start).replace(SEPARATORS, '');
+      if (between.replace(SPOKEN_SEPARATORS, '') !== '') return [];
+      spoken ||= at >= PARTS_MAX || between !== '';
       key += part;
       if (key.length < KEY_LENGTH) continue;
+      if (spoken && !/[0-9]/.test(key)) return [];
       const hash = hashKey(key);
       return hash === null ? [] : [{ key, hash, start: parts[first]!.start, end }];
     }
@@ -52,7 +66,7 @@ function candidatesIn(text: string): Candidate[] {
   });
 }
 
-/** The digests to look up for these texts. Nearly every key has a digit, so past the limit words alone are left out first. */
+/** The digests to look up for these texts. A key has a digit, so past the limit words alone are left out first. */
 export function candidateHashes(texts: readonly string[]): string[] {
   const candidates = texts.flatMap(candidatesIn);
   const withDigit = ({ key }: { key: string }): boolean => /[0-9]/.test(key);
@@ -64,7 +78,7 @@ export function candidateHashes(texts: readonly string[]): string[] {
 export function keysIn(text: string, stored: ReadonlySet<string>): string[] {
   const written = [...text.matchAll(AS_WRITTEN)].map(([key]) => key);
   const known = candidatesIn(text).flatMap(({ key, hash }) => (stored.has(hash) ? [key] : []));
-  return [...new Map([...written, ...known].map((key) => [hashKey(key) ?? key, key])).values()].slice(0, CANDIDATES_MAX);
+  return [...new Map([...written, ...known].map((key) => [hashKey(key) ?? key, key])).values()].slice(0, KEYS_MAX);
 }
 
 /** Whether a text is nothing but these keys, with spaces, separators and punctuation around them. */

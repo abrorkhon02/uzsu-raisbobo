@@ -125,8 +125,11 @@ export class PrismaCaseStore implements CaseStore {
     const details = readText(text, SENDER_TEXT_MAX);
     if (typeof details !== 'string') return details;
     return this.asSender<TextProblem | 'closed' | 'limit'>(proof, async (tx, row) => {
-      if (isClosed(statusOf(row))) return { state: 'closed' };
       const day = today(this.clock()).getTime();
+      // Notes are passed over, so that nothing tells the sender there are any.
+      const newest = row.events.findLast(({ kind }) => kind === 'SENDER_ADDITION' || kind === 'PUBLIC_REPLY');
+      if (newest?.kind === 'SENDER_ADDITION' && newest.text === details && newest.occurredOn.getTime() === day) return { state: 'done', case: toSenderCase(row) };
+      if (isClosed(statusOf(row))) return { state: 'closed' };
       if (row.events.filter((event) => event.kind === 'SENDER_ADDITION' && event.occurredOn.getTime() === day).length >= DETAILS_PER_DAY) return { state: 'limit' };
       return { state: 'done', case: toSenderCase(await this.append(tx, row, { kind: 'SENDER_ADDITION', text: details })) };
     });
@@ -160,20 +163,9 @@ export class PrismaCaseStore implements CaseStore {
     return this.write(reader, reference, 'NOTE', text);
   }
 
-  async openCases(route: Route, viewer: { readerId: number } | { chatId: number }): Promise<ReaderCase[]> {
+  async boardOf(chatId: number): Promise<Board | null> {
     const circles = await this.circles();
-    const rows = await this.transaction((tx) =>
-      tx.feedbackCase.findMany({ where: { route, status: { in: OPEN_STATUSES } }, include: FULL, orderBy: [{ submittedOn: 'asc' }, { reference: 'asc' }] }),
-    );
-    return rows
-      .filter((row) => {
-        const routing = routingOf(row, circles);
-        return 'readerId' in viewer ? mayRead(viewer.readerId, routing) : mayStandIn(viewer.chatId, routing);
-      })
-      .map(toReaderCase);
-  }
-
-  async boardOf(chatId: number): Promise<Board> {
+    if (membersUnread(chatId, circles)) return null;
     const since = new Date(`${addDays(berlinDate(this.clock()), 1 - CLOSED_DAYS)}T00:00:00.000Z`);
     const card = { chatId: BigInt(chatId), messageId: { not: null } };
     const rows = await this.transaction((tx) =>
@@ -184,9 +176,6 @@ export class PrismaCaseStore implements CaseStore {
       }),
     );
     const board: Board = { open: [], closed: { IMPLEMENTED: 0, DECLINED: 0, WITHDRAWN: 0 } };
-    // Without a case nobody has to be asked who is in the group.
-    if (rows.length === 0) return board;
-    const circles = await this.circles();
     for (const row of rows.filter((found) => mayStandIn(chatId, routingOf(found, circles)))) {
       const status = statusOf(row);
       if (isClosed(status)) {
@@ -422,6 +411,10 @@ const mayRead = (person: number, routing: Routing): routing is Readers => routin
 
 /** Whether a line that names the case may stand in this group. */
 const mayStandIn = (chatId: number, routing: Routing): boolean => routing.state === 'ok' && routing.groups.some((group) => group.chatId === chatId);
+
+/** Whether nobody can tell now who is in this group. */
+const membersUnread = (chatId: number, { starChamber, countries }: Circles): boolean =>
+  [starChamber, ...Object.values(countries).flatMap(({ team, confidential }) => [team, confidential])].some((circle) => circle?.place?.chatId === chatId && circle.members === null);
 
 /** Whether the place of a card may have the case. */
 const mayHave = ({ kind, chatId }: { kind: string; chatId: bigint }, routing: Routing): boolean =>

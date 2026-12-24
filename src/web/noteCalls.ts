@@ -8,6 +8,8 @@ export interface NoteCallDeps {
   now: () => Date;
   /** Counts one change by this person; false over the limit. */
   mayChange: (userId: number) => boolean;
+  /** Whether one of these texts holds the access key of a case. */
+  holdsKey: (texts: readonly string[]) => Promise<boolean>;
 }
 
 export type NoteAction = 'notes' | 'noteedit' | 'notedelete' | 'noterestore' | 'notesclear' | 'noteswitch' | 'noteundo';
@@ -31,7 +33,7 @@ function shownNote({ id, text, at, version, source }: Note): Record<string, unkn
  * The calls of the Memory page and of the arrow under an answer. Each acts on the notes of the signed-in person only and
  * answers every other id, a malformed one included, with the one refusal. All of them work while the notes are off.
  */
-export function noteCalls({ answer, now, mayChange }: NoteCallDeps): Record<NoteAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
+export function noteCalls({ answer, now, mayChange, holdsKey }: NoteCallDeps): Record<NoteAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
   const { access, store } = answer;
 
   const changing = (userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> => admitted(access, userId, () => (mayChange(userId) ? work() : Promise.resolve({ kind: 'limited' })));
@@ -55,6 +57,7 @@ export function noteCalls({ answer, now, mayChange }: NoteCallDeps): Record<Note
       return changing(userId, async () => {
         if (!isId(id)) return REFUSED;
         if ('problem' in read) return { kind: 'note_refused', reason: read.problem };
+        if (await holdsKey([read.text])) return { kind: 'note_refused', reason: 'secret' };
         const saved = await store.notes.edit(userId, id, version, read.text, now());
         if (saved === 'gone') return REFUSED;
         return { kind: 'ok', body: saved === 'changed' ? { state: 'changed' } : { state: 'saved', note: shownNote(saved) } };

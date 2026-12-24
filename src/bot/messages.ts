@@ -9,6 +9,7 @@ import { berlinDate, type Clock } from '../clock';
 import { assistantHelp, line, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, MAX_TURN_BYTES, type AttachedFile } from '../model/files';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
+import { tookSpoken } from '../feedback/chat';
 import { sendHtmlPart } from '../format/deliver';
 import { askerLinkSet, withBotUsername, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { placedMarks } from '../format/citations';
@@ -1293,7 +1294,8 @@ function nothingAsked(turn: Turn, typed: string): boolean {
  * download and kept once claimed, as for a text turn. A replied-to recording
  * that cannot be used is dropped and the turn goes on as text, unless there is
  * no text to go on with. The line is not stored. The text of a recording sent
- * in a message is kept in chat memory beside its marker, like a typed message.
+ * in a message is kept in chat memory beside its marker, like a typed message; one
+ * that holds an access key ends the turn with null, kept nowhere.
  */
 async function readVoices(
   turn: Turn,
@@ -1328,6 +1330,8 @@ async function readVoices(
       await sender(turn, false)(heard.line);
       return null;
     }
+    // An access key would join its anonymous case to whoever speaks it: the turn ends, and nothing of the words is kept.
+    if (await tookSpoken(item.ctx, item.message, heard.transcript, item.candidate.replied === true)) return null;
     if (item.candidate.replied !== true) {
       const caption = item.words.length > 0 ? item.words : undefined;
       const kept =

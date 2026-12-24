@@ -96,6 +96,8 @@ class HeldSends {
     const drop = (): void => {
       if (this.held.get(request) === entry) this.held.delete(request);
     };
+    // Frees the memory of the key when no later send does.
+    setTimeout(drop, HELD_MS).unref();
     entry.outcome.then((outcome) => {
       if (outcome.kind !== 'ok' || (outcome.body as Body).state !== 'sent') drop();
     }, drop);

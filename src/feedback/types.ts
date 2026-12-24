@@ -188,6 +188,7 @@ export interface CaseStore {
   ofSender(proof: SenderProof): Promise<SenderResult>;
   /** The named cases of a person, newest first. */
   casesOf(telegramId: number): Promise<CaseSummary[]>;
+  /** Details sent again after a lost answer are stored once: the text of the newest entry, when the sender wrote it today, changes nothing and is `done`. */
   addDetails(proof: SenderProof, text: string): Promise<SenderResult<TextProblem | 'closed' | 'limit'>>;
   withdraw(proof: SenderProof): Promise<SenderResult<'closed'>>;
 
@@ -199,10 +200,11 @@ export interface CaseStore {
   reply(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem | 'closed'>>;
   /** The sender never sees it. Refused as a reply is. */
   note(reader: Reader, reference: string, text: string): Promise<ReaderResult<TextProblem | 'closed'>>;
-  /** The open cases of a route, oldest first, that this person may read or that may be named in this group. */
-  openCases(route: Route, viewer: { readerId: number } | { chatId: number }): Promise<ReaderCase[]>;
-  /** The cases with a card in this group that may be named there now; one that may not be is not counted either. */
-  boardOf(chatId: number): Promise<Board>;
+  /**
+   * The cases with a card in this group that may be named there now; one that may not be is not counted either. Null while
+   * the members of the group cannot be read, whether it has cases or not.
+   */
+  boardOf(chatId: number): Promise<Board | null>;
 
   /** Those of these digests that are the access key of a case. */
   storedKeys(hashes: readonly string[]): Promise<string[]>;

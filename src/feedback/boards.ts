@@ -66,7 +66,7 @@ export class FeedbackBoards {
     const text = boardText(board, chatId, today);
     if (this.shown.get(chatId) === text) return;
     // The first board comes with the first case it can show.
-    if (board.open.length === 0 && Object.values(board.closed).every((count) => count === 0) && (await store.getBoard(key)) === null) return;
+    if ((board === null || (board.open.length === 0 && Object.values(board.closed).every((count) => count === 0))) && (await store.getBoard(key)) === null) return;
     const contentHash = createHash('sha256').update(text).digest('hex');
     // Stored with the day alone: the time of the last change can be that of an anonymous case.
     await syncPinnedBoard({ api, store }, { key, chatId, topicId, text, contentHash }, berlinDayStart(today));
@@ -74,7 +74,9 @@ export class FeedbackBoards {
   }
 }
 
-function boardText({ open, closed }: Board, chatId: number, today: IsoDate): string {
+function boardText(board: Board | null, chatId: number, today: IsoDate): string {
+  if (board === null) return boardLines.unread;
+  const { open, closed } = board;
   const line = ({ reference, kind, status, submittedOn, author, messageId, threadId }: BoardCase): string => {
     const url = groupMessageUrl(chatId, threadId, messageId);
     const by = author === null ? boardLines.anonymous : escapeHtml(truncate(singleLine(author), AUTHOR_MAX));
