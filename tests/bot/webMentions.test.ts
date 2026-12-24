@@ -234,6 +234,19 @@ describe('the "/" list call', () => {
     expect(outcome(await call(await world(), 'skills', {}, MEMBER))).toEqual([
       200,
       {
+        examples: [
+          { group: 'uzsu', example: 'What is UzSU?' },
+          { group: 'uzsu', example: 'How do I register in Berlin?' },
+          { group: 'uzsu', example: 'How do I plan an event?' },
+          { group: 'uzsu', example: 'How do I create a task?' },
+          { group: 'uzsu', example: "What's new?" },
+          { group: 'knowledge', example: 'Who handles sponsorship in UK?' },
+          { group: 'knowledge', example: 'What does the onboarding page say?' },
+          { group: 'memory', example: 'What did we decide on the venue?' },
+          { group: 'memory', example: 'What happened in DE InfoCom?' },
+          { group: 'memory', example: 'Forget this.' },
+          { group: 'reminders', example: 'Remind me Friday at 18:00.' },
+        ],
         skills: [
           { id: 'search', name: 'search', title: 'Search UzSU documents', line: 'Search UzSU documents', start: 'Search the UzSU documents for ', hint: 'topic' },
           { id: 'reminder', name: 'remind', title: 'Set a reminder', line: 'Set a reminder', start: 'Remind me to ', hint: 'what and when' },

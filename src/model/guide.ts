@@ -147,15 +147,15 @@ const MEMBER_HISTORY_TOOLS: readonly string[] = ['ask_chat_history', 'summarize_
 /** The four Linear people, project and view reads share one guide line, to keep the introduction inside one message. */
 const LINEAR_PEOPLE_TOOLS: readonly string[] = ['list_team_members', 'list_projects', 'get_project', 'list_views'];
 
-/** The guide lines of a tier, one per offered tool; a tool with no line throws. */
-export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
+/** The guide lines of the offered tool names; a tool with no line throws. */
+function linesOf(tier: GuideTier, names: readonly string[], notion: boolean): GuideLine[] {
   const lines: GuideLine[] = [];
-  for (const name of offeredToolNames(tier, config)) {
+  for (const name of names) {
     // The model calls it unprompted; the introduction does not list it.
     if (name === 'propose_idea' || name === 'propose_feedback' || name === 'open_my_details' || name === 'list_missing_details') continue;
     // The introduction is at the length of one message.
     if (name === 'open_chat_file' || ROUTINE_TOOL_NAMES.has(name)) continue;
-    if (name === 'search_knowledge' && !config.notion) {
+    if (name === 'search_knowledge' && !notion) {
       lines.push(SAVED_FACTS_LINE);
       continue;
     }
@@ -178,6 +178,23 @@ export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
     lines.push(entry);
   }
   return lines;
+}
+
+/** The guide lines of a tier, one per offered tool; a tool with no line throws. */
+export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
+  return linesOf(tier, offeredToolNames(tier, config), config.notion);
+}
+
+/** One example of what Rais can do, under the section it belongs to. */
+export interface GuideExample {
+  group: GuideGroup;
+  example: string;
+}
+
+/** The examples of the abilities a tier has with the tools offered now, in sections and in display order. */
+export function guideExamples(tier: GuideTier, offered: ReadonlySet<string>): GuideExample[] {
+  const abilities = [...baseAbilities(tier), ...linesOf(tier, [...offered], offered.has('get_knowledge_page'))];
+  return sections(tier, abilities).flatMap((section) => section.lines.map((line) => ({ group: section.group, example: line.example })));
 }
 
 const EXEC_BASE: GuideLine = { group: 'uzsu', ability: 'How UzSU works, from the fact sheet', example: 'How does UzSU work?' };

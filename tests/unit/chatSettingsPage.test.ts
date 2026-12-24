@@ -189,7 +189,7 @@ describe('the Settings page', () => {
     expect([isOpen(page, '.rmpage'), isOpen(page, '.stpage'), page.byId('text').value, page.doc.activeElement === page.byId('text')]).toEqual([false, false, 'Remind me every ', true]);
   });
 
-  it('takes no file dropped on it into the chat underneath', async () => {
+  it('takes no file dropped on the pages over the chat, and takes one once they are gone', async () => {
     vi.stubGlobal(
       'XMLHttpRequest',
       class {
@@ -200,17 +200,28 @@ describe('the Settings page', () => {
         abort() {}
       },
     );
-    const page = await fromMenu(await chat());
+    const page = await chat();
     const drop = async (): Promise<string[]> => {
       fire(page.byId('msgs'), 'drop', { dataTransfer: { types: ['Files'], files: [{ name: 'report.pdf', type: 'application/pdf', size: 10 }] }, preventDefault: () => {} } as never);
       await flush();
       return page.byId('composer').querySelectorAll('.file-n').map((node) => node.textContent);
     };
 
-    const over = await drop();
+    const over: Record<string, string[]> = {};
+    for (const name of ['memory', 'reminders'] as const) {
+      await command(page, `/${name}`);
+      over[name] = await drop();
+      await page.back();
+    }
+    await command(page, '/settings');
+    over.settings = await drop();
+    await page.click(row(page, 'tasks'));
+    over.tasks = await drop();
+    await page.back();
+    over.settingsWithTasks = await drop();
     await page.back();
 
-    expect([over, await drop()]).toEqual([[], ['report.pdf']]);
+    expect([over, await drop()]).toEqual([{ memory: [], reminders: [], settings: [], tasks: [], settingsWithTasks: [] }, ['report.pdf']]);
   });
 
   it('reads the state again once a page on top has gone', async () => {

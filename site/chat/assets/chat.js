@@ -5,7 +5,7 @@
 import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
 import { cut, TEXT_MAX } from './formSheet.js?v=a7de14ccfc00';
-import { skillSheet } from './skillSheet.js?v=ac3d6325328a';
+import { skillSheet } from './skillSheet.js?v=07a139cd8f6a';
 import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=4a4feb8aeece';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
@@ -22,25 +22,25 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=24bfc3cf2dbc';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=995120dec11e';
-import { settingsPage } from './settings.js?v=d260f87c588a';
+import { settingsPage } from './settings.js?v=5adf666d9f1c';
 import { tasksPage } from './tasks.js?v=ed20f5660853';
-import { remindersPage, routinesPage } from './routines.js?v=6240b646e73e';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=69b1e8f5ee38';
+import { remindersPage, routinesPage } from './routines.js?v=81f18df06898';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=1fda4b508c92';
 import { briefBlocks, isBrief } from './brief.js?v=29707cfe84fb';
 import { feedbackForm } from './feedbackForm.js?v=16e5c3330f2e';
 import { feedbackCases } from './feedbackCases.js?v=78376c91d424';
 import { chatCalls, conversationStore } from './conversations.js?v=37f1e707b3f2';
 import { threadViews } from './thread.js?v=64caf53bdcb5';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=26d1da3d237c';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=746fbc7cb914';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
 import { DELETE_FAILED, navigation } from './menu.js?v=6d529ac6d4cc';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=c93610c956bb';
-import { cardsView } from './cards.js?v=403589fb79ae';
+import { cardsView } from './cards.js?v=d34f8efce61b';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=1f37af9ad8cf';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=c7042c486b3d';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=486159180e58';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=98d03dfcea7f';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
@@ -2913,7 +2913,7 @@ function boot() {
       reminders.cover(routineForm.isOpen());
       syncBack?.();
     },
-    saved: () => routines.reread(),
+    saved: (id) => routines.reread(id),
   });
   /** The chat a recording was made in, which is where it goes. */
   let recordingFor = null;
@@ -2974,10 +2974,7 @@ function boot() {
     chat.state.sheet === null &&
     !unnamed() &&
     // A page covers the chat: a file pasted or dropped there is not for it.
-    !settings.isOpen() &&
-    !feedback.isOpen() &&
-    !cases.isOpen() &&
-    !routines.isOpen() &&
+    !pageOpen() &&
     // A recording in a new conversation becomes its first question.
     !(!entry.main && entry.id === null && recorder.active());
   /**
@@ -3043,6 +3040,7 @@ function boot() {
           editRoutine: (card) =>
             routineForm.open(card.routine, {
               card: card.id,
+              back: () => view.refocus(card.id),
               done: () => {
                 view.formSaved(card.id);
                 own.savedCard(card.id);

@@ -256,8 +256,10 @@ function listPage(spec, { root, behind, home, reduced, toast, write, opened, mov
 
   /** Back to the row the sheet was opened from. */
   const refocus = () => (control('rt-open', pressed) ?? title).focus({ preventScroll: true });
-  const reread = () => {
-    if (state.open) void load({ quiet: true });
+  const reread = async (id) => {
+    if (!state.open) return;
+    await load({ quiet: true });
+    if (typeof id === 'string' && state.open) (control('rt-open', id) ?? title).focus({ preventScroll: true });
   };
 
   page.addEventListener('click', (event) => {
@@ -375,7 +377,10 @@ export function remindersPage({ api, sheet, gone, ...options }) {
               };
               const offer = {
                 words: 'Reminder deleted',
-                undo: restore,
+                undo: (byKey) => {
+                  restore();
+                  if (byKey) refocus();
+                },
                 commit: async (keepalive) => {
                   const reply = await api.routine('reminder_delete', { id: item.id }, keepalive);
                   if (reply.status !== 200) {

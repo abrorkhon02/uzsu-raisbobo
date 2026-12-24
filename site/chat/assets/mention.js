@@ -236,15 +236,16 @@ export const PAGE_COMMANDS = [
   { name: 'memory', also: ['my-memory'], line: 'What Rais remembers' },
   { name: 'chat', also: ['new-chat'], line: 'New chat' },
   { name: 'routines', also: ['my-routines'], line: 'What runs by itself' },
+  { name: 'reminders', line: 'Your reminders' },
   { name: 'settings', line: 'Settings' },
   { name: 'skills', also: ['my-skills', 'my_skills', 'commands'], line: 'Everything Rais can do' },
 ];
 
-/** The page's own commands in the "/" list, of those in `open`. Routines has its place under the list, and `/skills` is the list itself. */
+/** The page's own commands in the "/" list, of those in `open`. Routines and Reminders have their place under the list, and `/skills` is the list itself. */
 export function pageItems(open, q) {
   const wanted = typedName(q);
   return PAGE_COMMANDS.filter(({ name, also = [], line }) => {
-    if (!open.includes(name) || name === 'routines' || (name === 'skills' && wanted === '')) return false;
+    if (!open.includes(name) || name === 'routines' || name === 'reminders' || (name === 'skills' && wanted === '')) return false;
     return wanted === '' || [name, ...also].some((word) => word.startsWith(wanted)) || ` ${typedName(line)}`.includes(` ${wanted}`);
   }).map(({ name, line }) => ({ type: 'page', page: name, name: `/${name}`, meta: line, group: 'Built in' }));
 }
@@ -729,22 +730,26 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       if (skills === null) void loadSkills();
       if (skills.list === null && !skills.failed && !skills.slow) return closePanel();
       const open = pages();
-      const found = [...(skills.list === null ? [] : skillItems(skills.list, st.q)), ...pageItems(open, st.q)];
+      const builtIn = skills.list === null ? [] : skillItems(skills.list, st.q);
+      // The Reminders page takes the place of the built-in skill that asks for the reminders.
+      const found = [...builtIn.filter((row) => !(open.includes('reminders') && row.skill.name === 'reminders')), ...pageItems(open, st.q)];
       const spaced = /\s/.test(st.q);
       // A known command with its words behind it, and ordinary text that starts with a slash, are left alone.
       const first = typedName(st.q.split(/\s/, 1)[0]);
       if (spaced && skills.list?.some((skill) => skill.name === first)) return closePanel();
       if (spaced && found.length === 0 && (skills.list !== null || skills.failed)) return closePanel();
       const list = exactFirst(found, st.q);
-      const routines = pageCommand(open, `/${typedName(st.q).trim()}`) === 'routines';
+      const exactPage = pageCommand(open, `/${typedName(st.q).trim()}`);
+      const routines = exactPage === 'routines';
+      const reminders = exactPage === 'reminders';
       if (open.includes('routines') && (routines || 'routines'.startsWith(typedName(st.q)))) list.push({ type: 'routines', name: 'Routines' });
       // Its typed name belongs to the built-in skill that asks for the reminders, so the line under the list opens the page.
       if (open.includes('reminders') && 'reminders'.startsWith(typedName(st.q))) list.push({ type: 'reminders', name: 'Reminders' });
-      if (skills.list !== null && (st.q === '' || found.length === 0)) {
+      if (skills.list !== null && (st.q === '' || (found.length === 0 && exactPage === null))) {
         list.push({ type: 'new', name: 'New skill', seed: found.length === 0 && SKILL_NAME.test(typedName(st.q)) ? { name: st.q } : {} });
       }
-      // Routines has no row of its own name, so the line under the list is the marked one when that is typed.
-      if (routines && active === null && !touch() && !skills.failed) active = list.findIndex((row) => row.type === 'routines');
+      // Routines and Reminders have no row of their own name, so the line under the list is the marked one when that is typed.
+      if ((routines || reminders) && active === null && !touch() && !skills.failed) active = list.findIndex((row) => row.type === (routines ? 'routines' : 'reminders'));
       return drawPanel({ type: 'slash', label: 'Commands', q: st.q, list, failed: skills.failed, empty: skills.list === null && !skills.failed ? null : 'No match' });
     }
     skills = null;

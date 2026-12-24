@@ -12,7 +12,7 @@ export type BuiltInName = (typeof BUILT_IN_NAMES)[number];
 /** The commands the Mini App answers itself by opening a page or its list (`PAGE_COMMANDS` in `site/chat/assets/mention.js`), other spellings included. */
 export const CASES_NAMES: ReadonlySet<string> = new Set(['cases', 'my-cases', 'mycases', 'my_cases']);
 export const LIST_NAMES: ReadonlySet<string> = new Set(['skills', 'my-skills', 'my_skills', 'commands']);
-const PAGE_NAMES = [...CASES_NAMES, ...LIST_NAMES, 'memory', 'my-memory', 'chat', 'new-chat', 'routines', 'my-routines'];
+const PAGE_NAMES = [...CASES_NAMES, ...LIST_NAMES, 'memory', 'my-memory', 'chat', 'new-chat', 'routines', 'my-routines', 'settings'];
 
 const TAKEN: ReadonlySet<string> = new Set([...BUILT_IN_NAMES, ...BOT_COMMANDS, ...PAGE_NAMES]);
 

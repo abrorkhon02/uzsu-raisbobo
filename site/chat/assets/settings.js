@@ -4,7 +4,7 @@
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { movement } from './feedbackShared.js?v=9c915ac8c0db';
 import { mount } from './markdown.js?v=4a4feb8aeece';
-import { whenOf } from './routines.js?v=6240b646e73e';
+import { whenOf } from './routines.js?v=81f18df06898';
 
 /** Each group with its rows as [name, glyph, label]; the first is a card of its own without a heading. */
 const GROUPS = [

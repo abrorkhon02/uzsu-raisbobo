@@ -406,6 +406,17 @@ describe('the card of a routine', () => {
     expect(sent(page, 'confirm')).toEqual([{ skip: [CARD] }]);
     expect(await line(page)).toBe('Closed');
   });
+
+  it('gives the focus back to Edit of the card when the form behind it closes', async () => {
+    const page = await withCard(LATE);
+    await press(page, 'Edit');
+    const edit = () => page.find('.kard').querySelector('.edit')!;
+
+    await page.click(page.find('.sheet.routine [aria-label="Close"]'));
+    await settle();
+
+    expect([sheet(page), page.doc.activeElement === edit()]).toEqual([null, true]);
+  });
 });
 
 describe('a delete on either page', () => {
@@ -425,10 +436,52 @@ describe('a delete on either page', () => {
 
     expect([focused[0] === 'Undo', focused[1] === 'Undo']).toEqual([true, false]);
   });
+
+  it.each([
+    ['Routines', '.sk-trash', 'o1'],
+    ['Reminders', '.rs-del', 'r1'],
+  ] as const)('of the %s gives the focus back to the restored row after Undo by key', async (name, bin, id) => {
+    let listed = [LATE];
+    const routines = {
+      '/api/chat/routines': () => ok({ routines: listed, mayPlan: true }),
+      '/api/chat/routine_delete': () => ((listed = []), ok({ state: 'ok', routine: LATE })),
+      '/api/chat/routine_restore': () => ((listed = [LATE]), ok({ state: 'ok', routine: LATE })),
+    };
+    const page = name === 'Routines' ? await openRoutines([LATE], routines) : await openReminders([HOURS]);
+    await tapRow(page, id);
+    fire(page.find(bin), 'click', { detail: 0 });
+    await flush();
+
+    fire(page.find('[data-nav="undo"]', page.byId('toastw')), 'click', { detail: 0 });
+    await flush();
+    await settle();
+
+    const root = name === 'Routines' ? routinesPage(page) : remindersPage(page);
+    expect(page.doc.activeElement === page.find(`[data-action="rt-open"][data-id="${id}"]`, root)).toBe(true);
+  });
 });
 
 describe('the Reminders page', () => {
   const once = (own: Record<string, unknown>) => ({ id: 'r2', text: 'Call Jena', repeat: 'none', next: '2026-12-24T23:30:00.000Z', at: '2026-12-24T23:30:00.000Z', on: true, ...own });
+
+  it('opens for /reminders typed, with one marked line and no new skill', async () => {
+    const skill = { id: 'reminders', name: 'reminders', title: 'My reminders', line: 'Your reminders', run: 'What are my reminders?' };
+    const page = await chat({ '/api/chat/skills': () => ok({ skills: [skill] }), '/api/chat/reminders': () => ok({ reminders: [HOURS] }) });
+    const text = field(page);
+    text.focus();
+    fire(text, 'focusin');
+    text.value = '/reminders';
+    text.setSelectionRange(10, 10);
+    fire(text, 'input');
+    await flush();
+    const rows = [...listRows(page)].map((row) => row.textContent);
+    const marked = [...page.byId('composer').querySelectorAll('.atfoot [aria-selected="true"]')].map((row) => row.textContent);
+
+    fire(text, 'keydown', { key: 'Enter' });
+    await flush();
+
+    expect([rows, marked, remindersPage(page).hidden, sent(page, 'send')]).toEqual([['Reminders'], ['Reminders'], false, []]);
+  });
 
   it('opens from the "/" list and shows the reminders with the days and times of Berlin', async () => {
     const page = await openReminders([HOURS, once({})]);
