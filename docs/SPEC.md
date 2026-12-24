@@ -1987,6 +1987,12 @@ address holds ids only.
 - A question an action card answered is told as what was asked, never with what the card holds. Cards that wait get no line:
   a card lives ten minutes, so none waits by then.
 
+**Where the button leads.** The page takes both ids out of its address at once, so a reload or Back does not go there again.
+The place goes before the chat an earlier visit left open, and behind what a `start_param` asks for. Up to ten older pages are read
+for the message, which is then shown and marked like the target of a quote. Scrolling, writing or going elsewhere meanwhile ends
+the search. A message that is gone leaves the chat at its end, a chat that is gone or not the person's opens the main chat, both
+without a word.
+
 **Title only.** A chat is named by its title alone when all that may be told of it is a chat summary, drawn from other chats, or bound to
 a group. The model is given nothing of such a question or its answer. What is above the person's rank, or not
 proven open to them, is left out altogether; access is checked fresh before the words are made and again after a model

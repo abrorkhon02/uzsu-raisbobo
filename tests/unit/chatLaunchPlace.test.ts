@@ -157,15 +157,19 @@ describe('an address that names a message', () => {
     expect([olderReads(page), lit(page), moved(page)]).toEqual([10, found, found.length > 0]);
   });
 
-  it('opens the main chat at its end, without a word, for a thread that was removed', async () => {
+  it.each<[string, Reply]>([
+    ['that is not the person\'s or is gone', { status: 403, body: { state: 'not_available' } }],
+    ['that was removed while the page opened', { status: 410, body: { state: 'removed' } }],
+  ])('opens the main chat at its end, without a word, for a thread %s', async (_name, refusal) => {
     const server = world({}, []);
     const { history } = server;
-    server.history = (body) => (body.conversation === SEATS ? { status: 410, body: { state: 'removed' } } : history(body));
+    server.history = (body) => (body.conversation === SEATS ? refusal : history(body));
 
     const page = await open(server, at(-2, SEATS));
 
     expect([shown(page), lit(page), moved(page), notices(page)]).toEqual([MAIN, [], false, [null, true]]);
     expect([...page.storage]).toEqual([]);
+    expect(page.requests.filter(({ path, body }) => path === HISTORY && (body as { conversation?: string }).conversation === SEATS)).toHaveLength(1);
   });
 
   it('opens the main chat at its end for a conversation id of another shape', async () => {
@@ -178,7 +182,7 @@ describe('an address that names a message', () => {
   it.each(['-9007199254740992', '7'])('opens the chat at its end for the message "%s" and reads no older page for it', async (message) => {
     const page = await open(world({ [BUDGET]: rowsTo(60) }), at(message, BUDGET));
 
-    expect([olderReads(page), lit(page), moved(page)]).toEqual([0, [], false]);
+    expect([olderReads(page), lit(page), moved(page), shown(page).at(-1)]).toEqual([0, [], false, 'Message 60']);
   });
 
   it('takes the place out of the address and leaves the launch data and what else stands there', async () => {
