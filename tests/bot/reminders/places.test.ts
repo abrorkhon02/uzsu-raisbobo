@@ -306,7 +306,8 @@ describe('the settings form for one group', () => {
 
 describe('the team of a new task set in a leadership group', () => {
   it('is the board of the exec group of the same country, and of no other chat', () => {
-    const config = parseDepartments(SETTINGS);
+    const itTeam = { chatId: -1001000000900, boards: [{ workspace: 'UK_IT', team: 'UKIT' }], topic: { key: 'uk-it-team', name: 'UK IT', topicId: 5 } };
+    const config = parseDepartments({ ...SETTINGS, groups: [itTeam, ...SETTINGS.groups] });
     expect([STAR_CHAMBER, SUPREME_COUNCIL, UK_EXEC, DE_EXEC, TG.amina.id].map((chat) => homeTeam(config, chat))).toEqual(['UK_EXEC:UZC', 'DE_IT:UZSP', null, null, null]);
   });
 
