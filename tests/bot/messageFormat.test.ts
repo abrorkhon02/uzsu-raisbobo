@@ -13,7 +13,7 @@ afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const CARD = { markdown: 'brief', urls: new Set<string>() };
+const CARD = { markdown: 'brief' };
 const COUNTS = { overdue: 1, dueToday: 0, dueSoon: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 };
 const BUSY_DETAILS =
   '<blockquote expandable><b>Operations · Germany</b>\n<i>Overdue</i>\n• <a href="https://linear.app/uzsu/issue/DEOP-151">DEOP-151</a> Catering quote · Odil · 2 d late</blockquote>';
@@ -308,26 +308,28 @@ describe('the private command menus', () => {
     expect(written).toBe(true);
     expect(h.tg.commands.all_private_chats).toEqual([
       { command: 'start', description: 'Meet RaisBobo' },
+      { command: 'skills', description: 'Everything Rais can do' },
       { command: 'whatsnew', description: 'What is new in Rais' },
     ]);
     expect(h.tg.commands.all_group_chats).toEqual([{ command: 'whatsnew', description: 'What is new in Rais' }]);
-    expect(h.tg.commands[`chat:${TG.amina.id}`]!.map((c) => c.command)).toEqual(['start', 'deep', 'brief', 'tasks', 'whatsnew', 'help']);
-    expect(h.tg.commands[`chat:${TG.bek.id}`]!.map((c) => c.command)).toEqual(['start', 'deep', 'tasks', 'whatsnew', 'help']);
+    expect(h.tg.commands[`chat:${TG.amina.id}`]!.map((c) => c.command)).toEqual(['start', 'deep', 'brief', 'tasks', 'skills', 'whatsnew', 'help']);
+    expect(h.tg.commands[`chat:${TG.bek.id}`]!.map((c) => c.command)).toEqual(['start', 'deep', 'tasks', 'skills', 'whatsnew', 'help']);
     expect(h.tg.commands[`chat:${TG.amina.id}`]).toEqual([
       { command: 'start', description: 'Meet RaisBobo' },
       { command: 'deep', description: 'Think harder, slower' },
       { command: 'brief', description: 'Morning brief now' },
       { command: 'tasks', description: 'Your open tasks' },
+      { command: 'skills', description: 'Everything Rais can do' },
       { command: 'whatsnew', description: 'What is new in Rais' },
       { command: 'help', description: 'What I can do' },
     ]);
     expect(await syncPrivateMenus(h.app.bot.api, createLogger('silent'), { exec: [TG.amina.id, TG.bek.id], brief: [TG.amina.id], reminders: true })).toBe(false);
-    expect(memberMenu).toHaveLength(2);
-    expect(execMenu(false, true)).toHaveLength(5);
+    expect(memberMenu).toHaveLength(3);
+    expect(execMenu(false, true)).toHaveLength(6);
   });
 
   it('leaves /tasks out of the exec menu when reminders are not configured', () => {
-    expect(execMenu(true, false).map((c) => c.command)).toEqual(['start', 'deep', 'brief', 'whatsnew', 'help']);
+    expect(execMenu(true, false).map((c) => c.command)).toEqual(['start', 'deep', 'brief', 'skills', 'whatsnew', 'help']);
   });
 
   it('logs an exec chat it cannot set and goes on with the rest', async () => {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { SKILLS_MAX, type OwnSkill, type SkillStore, type SkillWords } from './types';
+import { SKILLS_MAX, type OwnSkill, type SchedulePlan, type SkillStore, type SkillWords } from './types';
 
 /** The skills in Postgres. A save holds the person's lock, so the limit and the names hold under parallel saves. */
 export class PrismaSkillStore implements SkillStore {
@@ -16,12 +16,7 @@ export class PrismaSkillStore implements SkillStore {
   }
 
   create(userId: number, { name, text }: SkillWords, now: Date): Promise<OwnSkill | 'taken' | 'full'> {
-    return this.locked(userId, async (tx) => {
-      const own = await ownSkills(tx, userId);
-      if (own.some((skill) => skill.name === name)) return 'taken';
-      if (own.length >= SKILLS_MAX) return 'full';
-      return insertSkill(tx, userId, { name, text }, now);
-    });
+    return this.locked(userId, (tx) => addSkill(tx, userId, { name, text }, now));
   }
 
   update(userId: number, id: string, { name, text }: SkillWords, now: Date): Promise<OwnSkill | 'taken' | 'gone'> {
@@ -34,8 +29,13 @@ export class PrismaSkillStore implements SkillStore {
     });
   }
 
-  delete(userId: number, id: string): Promise<boolean> {
-    return this.locked(userId, async (tx) => (await tx.$executeRaw`DELETE FROM "skills" WHERE "id" = ${id}::uuid AND "user_id" = ${BigInt(userId)}`) > 0);
+  delete(userId: number, id: string): Promise<{ schedule: SchedulePlan | null } | null> {
+    return this.locked(userId, async (tx) => {
+      const [schedule = null] = await tx.$queryRaw<SchedulePlan[]>`
+        SELECT "days", "minute_of_day" AS "minuteOfDay", "enabled" AS "on" FROM "skill_schedules" WHERE "skill_id" = ${id}::uuid AND "user_id" = ${BigInt(userId)}`;
+      const count = await tx.$executeRaw`DELETE FROM "skills" WHERE "id" = ${id}::uuid AND "user_id" = ${BigInt(userId)}`;
+      return count > 0 ? { schedule } : null;
+    });
   }
 
   private locked<T>(userId: number, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
@@ -49,6 +49,14 @@ export function withSkillsLock<T>(prisma: PrismaClient, userId: number, work: (t
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('skills', ${BigInt(userId)}))`;
     return work(tx);
   });
+}
+
+/** Saves a new skill where its name and the limit allow it; the caller holds the person's lock. */
+export async function addSkill(tx: Prisma.TransactionClient, userId: number, words: SkillWords, now: Date): Promise<OwnSkill | 'taken' | 'full'> {
+  const own = await ownSkills(tx, userId);
+  if (own.some((skill) => skill.name === words.name)) return 'taken';
+  if (own.length >= SKILLS_MAX) return 'full';
+  return insertSkill(tx, userId, words, now);
 }
 
 export async function insertSkill(tx: Prisma.TransactionClient, userId: number, { name, text }: SkillWords, now: Date): Promise<OwnSkill> {

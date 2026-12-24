@@ -10,7 +10,18 @@ const LONDON = 'Europe/London';
 const ROWS = 8;
 const SPECIAL = /[\\`*_[\]>#~|]/g;
 
-const plain = (value: string): string => singleLine(value).replace(SPECIAL, '\\$&');
+/** Whether every bracket has its partner; the page ends the label of a link at one that has none, escaped or not. */
+function paired(value: string): boolean {
+  let open = 0;
+  for (const mark of value.replace(/[^[\]]/g, '')) if ((open += mark === '[' ? 1 : -1) < 0) return false;
+  return open === 0;
+}
+
+/** Text from outside that stays text: no markup, and an address in it is no link, which the word joiner takes care of. */
+function plain(value: string): string {
+  const line = singleLine(value);
+  return (paired(line) ? line : line.replaceAll('[', '\uFF3B').replaceAll(']', '\uFF3D')).replace(SPECIAL, '\\$&').replace(/https?:(?=\/\/)/g, '$&\u2060');
+}
 const days = (count: number): string => `${count} ${count === 1 ? 'day' : 'days'}`;
 
 /** "10:00" where the reader is: London for the UK, Berlin for everyone else. */
@@ -23,12 +34,9 @@ export function meetingTime(meeting: BriefMeeting, uk: boolean): string {
  * detail in italics, which the page puts to the left and the right. Every value from outside is escaped.
  */
 export function briefCard(data: BriefData, now: Date): BriefCard {
-  const urls = new Set<string>();
   const linked = (title: string, address: string | null): string => {
     const url = address === null ? null : safeUrl(address);
-    if (url === null || /[()\s]/.test(url)) return plain(title);
-    urls.add(url);
-    return `[${plain(title)}](${url})`;
+    return url === null || /[()\s]/.test(url) ? plain(title) : `[${plain(title)}](${url})`;
   };
   const row = (title: string, address: string | null, detail?: string): string => `- ${linked(title, address)}${detail === undefined ? '' : ` *${plain(detail)}*`}`;
   const section = (name: string, rows: readonly string[], more = 0): string[] => {
@@ -62,8 +70,11 @@ export function briefCard(data: BriefData, now: Date): BriefCard {
   const date = new Intl.DateTimeFormat('en-GB', { timeZone: today?.uk === true ? LONDON : TIME_ZONE, weekday: 'long', day: 'numeric', month: 'long' });
   const parts = Object.fromEntries(date.formatToParts(now).map(({ type, value }) => [type, value]));
   const head = `### ${parts.weekday}, ${parts.day} ${parts.month}`;
-  return { markdown: [head, ...(sections.length === 0 ? [briefText.card.nothing] : sections)].join('\n\n'), urls };
+  return { markdown: [head, ...(sections.length === 0 ? [briefText.card.nothing] : sections)].join('\n\n') };
 }
+
+/** Whether an answer reads like the brief, which its reader gets whole however busy the day is. */
+export const isBriefCard = (markdown: string): boolean => /^### [A-Z][a-z]+day, \d{1,2} [A-Z][a-z]+(?:\n|$)/.test(markdown);
 
 /** What is not a task: services that need a look, and what could not be read. */
 function notes({ linear, today, github, health, mail, unreached = [] }: BriefData): string[] {

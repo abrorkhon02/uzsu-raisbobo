@@ -123,6 +123,13 @@ describe('a named case', () => {
     expect(JSON.stringify(await prisma.chatMessage.findMany({ select: { text: true } }))).not.toContain(WORDS);
   });
 
+  it.each(['/cases', '/my-cases', `/cases@${BOT_INFO.username}`])('is found by %s in the private chat, without a model call', async (typed) => {
+    const h = await world();
+    await h.send(privateText(TG.dilnoza, typed));
+    expect(sentTo(h, TG.dilnoza.id)).toEqual(['Your sent feedback is in the app: press +, then My cases.']);
+    expect(h.model.requests).toEqual([]);
+  });
+
   it('about a member of the group sends the group nothing and the other members a private message each', async () => {
     const h = await world();
     await h.send(privateText(TG.dilnoza, `/feedback ${WORDS}`));

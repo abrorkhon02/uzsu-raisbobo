@@ -63,7 +63,7 @@ describe('the brief as the app shows it', () => {
     const title = 'Fix *all* [here](https://bad.example) `now` #1';
 
     expect(briefCard(data({ linear: linear({ dueToday: [group(line(1, title))] }) }), NOW).markdown).toContain(
-      `- [Fix \\*all\\* \\[here\\](https://bad.example) \\\`now\\\` \\#1](${url(1)})`,
+      `- [Fix \\*all\\* \\[here\\](https:\u2060//bad.example) \\\`now\\\` \\#1](${url(1)})`,
     );
   });
 

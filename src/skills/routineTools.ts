@@ -3,8 +3,9 @@ import { berlinDateTime } from '../clock';
 import { inOwnPrivateChat } from '../notes/noteTools';
 import type { Store } from '../store/types';
 import { ROUTINE_DAYS, ROUTINE_TOOL_NAMES, SCHEDULED_TOOLS, FOLLOW_UP_TOOLS, type ToolInput } from '../tools/definitions';
+import { singleLine } from '../text';
 import type { ToolContext } from '../tools/runner';
-import { clockTime, dayAndTime, everyDays, nextRun } from './due';
+import { clockTime, dayAndTime, everyDays, minuteOf, nextRun } from './due';
 import { BUILT_IN_NAMES, skillName } from './names';
 import { SCHEDULES_MAX, SKILLS_MAX, type ScheduleSet, type SkillSchedule } from './types';
 
@@ -29,7 +30,8 @@ export type RoutineCall =
   | { name: 'list_routines'; input: ToolInput<'list_routines'> }
   | { name: 'stop_routine'; input: ToolInput<'stop_routine'> };
 
-export type RoutineOutcome = { refused: string } | { result: object; changed?: string };
+/** `kept`: the line the answer shows of a skill the call saved, so that its person sees what was kept. */
+export type RoutineOutcome = { refused: string } | { result: object; changed?: string; kept?: string };
 
 const refused = (why: string): RoutineOutcome => ({ refused: `${why} Nothing was changed.` });
 
@@ -58,14 +60,14 @@ export async function runRoutineTool({ store, clock }: { store: Pick<Store, 'sch
     return { result: { status: 'stopped', name, skill: 'stays, and still answers when it is sent' }, changed: `/${name} no longer runs by itself` };
   }
   const days = ROUTINE_DAYS.flatMap((day, index) => (input.days.includes(day) ? [index + 1] : []));
-  const [hour, minute] = input.time.split(':').map(Number) as [number, number];
-  const minuteOfDay = hour * 60 + minute;
+  const minuteOfDay = minuteOf(input.time)!;
   const set = await store.schedules.set(userId, { name, days, minuteOfDay, dueAt: nextRun(days, minuteOfDay, now), ...(input.text === undefined ? {} : { text: input.text }) }, now);
   if (set.state !== 'set') return refused(NOT_SET[set.state]);
   const { schedule, saved } = set;
   return {
     result: { status: 'set', ...shown(schedule), saved_as_new_skill: saved, arrives: 'in their private chat with you on Telegram, and in the main chat of the app' },
     changed: `${saved ? `the skill /${name} is saved and` : `/${name}`} runs ${everyDays(days)} at ${clockTime(minuteOfDay)}, next on ${dayAndTime(schedule.dueAt, minuteOfDay)}`,
+    ...(saved ? { kept: `New skill /${name}: "${singleLine(input.text!)}"` } : {}),
   };
 }
 

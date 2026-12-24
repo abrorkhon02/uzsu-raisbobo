@@ -17,6 +17,7 @@ const NEWEST_NOTE_HTML = [
   '• Your skills are only yours. They work in the Mini App and in your private chat with Rais.',
   '• Executives and leadership can say &quot;run /monday every Monday at 9&quot; and the answer arrives by itself, up to three skills each.',
   '• Type / and open Routines to see what comes by itself: the daily brief, your skills and your reminders. Switch each on or off there.',
+  '• Send /skills to see everything Rais can do for you, and /cases to see the feedback you sent.',
   '• The daily brief now starts with your meetings of the day, and in the Mini App it is a card you can read at a glance.</blockquote>',
 ].join('\n');
 

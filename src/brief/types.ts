@@ -155,10 +155,9 @@ export interface BriefLink {
   url: string;
 }
 
-/** The brief as the app shows it, with the addresses it links. */
+/** The brief as the app shows it. */
 export interface BriefCard {
   markdown: string;
-  urls: ReadonlySet<string>;
 }
 
 export interface BriefResult {

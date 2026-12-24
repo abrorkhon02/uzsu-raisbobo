@@ -5,9 +5,10 @@ import type { ShownPick } from '../mentions/mentions';
 import { isMentionKind } from '../mentions/picks';
 import { skillsOf } from '../mentions/skills';
 import type { AnswerRank, ChatContextRow, MentionPick } from '../store/types';
+import { clockTime, minuteOf, nextRun } from '../skills/due';
 import { skillName } from '../skills/names';
 import { skillsOfRows, type SkillRef } from '../skills/resolve';
-import { SKILL_TEXT_MAX } from '../skills/types';
+import { SKILL_TEXT_MAX, type SchedulePlan } from '../skills/types';
 import type { ChatOutcome } from './chat';
 import { admitted, isId } from './noteCalls';
 
@@ -46,9 +47,22 @@ export async function fieldList({ access, logger }: Pick<AnswerTurnDeps, 'access
   }
 }
 
+/** A schedule as the page holds it between a deletion and its undo. */
+const shownPlan = ({ days, minuteOfDay, on }: SchedulePlan): object => ({ days, time: clockTime(minuteOfDay), on });
+
+/** The schedule the page sent back; null for anything else. */
+function readPlan(value: unknown): SchedulePlan | null {
+  const { days, time, on } = (value ?? {}) as Record<string, unknown>;
+  const minuteOfDay = typeof time === 'string' ? minuteOf(time) : null;
+  if (!Array.isArray(days) || minuteOfDay === null || typeof on !== 'boolean') return null;
+  const valid = days.length > 0 && new Set(days).size === days.length && days.every((day) => Number.isInteger(day) && day >= 1 && day <= 7);
+  return valid ? { days: (days as number[]).toSorted((a, b) => a - b), minuteOfDay, on } : null;
+}
+
 /** The lists of the message field, "@" and "/", the skills a person writes, and the stored picks and skills of the questions a reader is shown. */
 export function mentionCalls({ answer, mayChange, holdsKey }: MentionCallDeps): MentionCalls {
-  const changing = (userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> => admitted(answer.access, userId, () => (mayChange(userId) ? work() : Promise.resolve({ kind: 'limited' })));
+  const changing = (userId: number, work: (rank: AnswerRank) => Promise<ChatOutcome>): Promise<ChatOutcome> =>
+    admitted(answer.access, userId, (rank) => (mayChange(userId) ? work(rank) : Promise.resolve({ kind: 'limited' })));
 
   /** Stored picks as this reader sees them now, a list for each question; a failed read costs the picks, never the messages. */
   const picksNow: MentionCalls['picksNow'] = async (userId, rank, stored) => {
@@ -81,26 +95,36 @@ export function mentionCalls({ answer, mayChange, holdsKey }: MentionCallDeps): 
           return { kind: 'ok', count: list.length, body: { skills: list } };
         }),
 
-      /** Saves a skill of the person, a new one or, by its id, one they have. */
-      async skill_save(userId, { id, name, text }) {
+      /** Saves a skill of the person, a new one or, by its id, one they have. The undo of a deletion brings its schedule along. */
+      async skill_save(userId, { id, name, text, schedule }) {
         if ((id !== undefined && !isId(id)) || typeof name !== 'string' || typeof text !== 'string') return { kind: 'bad_request' };
+        const plan = schedule === undefined ? undefined : readPlan(schedule);
+        if (plan === null || (plan !== undefined && id !== undefined)) return { kind: 'bad_request' };
         const named = skillName(name);
         const sentence = text.trim();
         if (named === null || sentence === '' || sentence.includes('\0') || [...sentence].length > SKILL_TEXT_MAX) return { kind: 'bad_request' };
-        return changing(userId, async () => {
+        return changing(userId, async (rank) => {
           if (named === 'taken') return { kind: 'ok', body: { state: 'taken' } };
           // It would join its anonymous case to the person who keeps it.
           if (await holdsKey([named.name, sentence])) return { kind: 'bad_request' };
           const words = { name: named.name, text: sentence };
           const now = answer.clock();
+          // Only leadership has skills that run by themselves: for anyone else the skill comes back alone.
+          if (plan !== undefined && rank === 'exec') {
+            const back = await answer.store.schedules.create(userId, words, { ...plan, dueAt: nextRun(plan.days, plan.minuteOfDay, now) }, now);
+            return { kind: 'ok', body: typeof back === 'string' ? { state: back } : { state: 'ok', skill: back.skill, schedule: shownPlan(back.schedule) } };
+          }
           const saved = id === undefined ? await answer.store.skills.create(userId, words, now) : await answer.store.skills.update(userId, id, words, now);
-          return { kind: 'ok', body: typeof saved === 'string' ? { state: saved } : { state: 'ok', skill: saved } };
+          return { kind: 'ok', body: typeof saved === 'string' ? { state: saved } : { state: 'ok', skill: saved, ...(plan === undefined ? {} : { schedule: null }) } };
         });
       },
 
       async skill_delete(userId, { id }) {
         if (!isId(id)) return { kind: 'bad_request' };
-        return changing(userId, async () => ({ kind: 'ok', body: { state: (await answer.store.skills.delete(userId, id)) ? 'ok' : 'gone' } }));
+        return changing(userId, async () => {
+          const deleted = await answer.store.skills.delete(userId, id);
+          return { kind: 'ok', body: deleted === null ? { state: 'gone' } : { state: 'ok', schedule: deleted.schedule === null ? null : shownPlan(deleted.schedule) } };
+        });
       },
     },
 

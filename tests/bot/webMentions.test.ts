@@ -227,7 +227,7 @@ describe('the "/" list call', () => {
   const ids = async (server: Started, userId: number): Promise<string[]> => (JSON.parse((await call(server, 'skills', {}, userId)).body) as { skills: { id: string }[] }).skills.map((skill) => skill.id);
 
   it('gives an exec without a leading role the exec skills but no chat summary', async () => {
-    expect(await ids(await world(), AMINA)).toEqual(['tasks', 'reminder', 'person', 'issue', 'news']);
+    expect(await ids(await world(), AMINA)).toEqual(['tasks', 'search', 'reminder', 'reminders', 'person', 'issue', 'projects', 'idea', 'news']);
   });
 
   it('gives a member only what a member may ask for, ready to send or to finish', async () => {
@@ -235,7 +235,10 @@ describe('the "/" list call', () => {
       200,
       {
         skills: [
+          { id: 'search', name: 'search', title: 'Search UzSU documents', line: 'Search UzSU documents', start: 'Search the UzSU documents for ', hint: 'topic' },
           { id: 'reminder', name: 'remind', title: 'Set a reminder', line: 'Set a reminder', start: 'Remind me to ', hint: 'what and when' },
+          { id: 'reminders', name: 'reminders', title: 'My reminders', line: 'Your reminders', run: 'What are my reminders?' },
+          { id: 'idea', name: 'idea', title: 'Suggest an idea for Rais', line: 'Idea for Rais', start: 'I have an idea for Rais: ', hint: 'your idea' },
           { id: 'news', name: 'new', title: "What's new", line: "What's new", run: "What's new?" },
         ],
       },
@@ -565,7 +568,7 @@ describe('a skill', () => {
     expect(await save(server, { name: 'issue', text: 'Again' })).toEqual({ state: 'taken' });
     expect((await call(server, 'skill_save', { name: 'two words', text: 'Again' })).status).toBe(400);
     expect(await save(server, { id, name: 'week', text: 'The week' })).toEqual({ state: 'ok', skill: { id, name: 'week', text: 'The week' } });
-    expect(outcome(await call(server, 'skill_delete', { id }))).toEqual([200, { state: 'ok' }]);
+    expect(outcome(await call(server, 'skill_delete', { id }))).toEqual([200, { state: 'ok', schedule: null }]);
     expect(await list()).toMatchObject({ id: 'tasks' });
     expect(server.h.logs.join('')).not.toMatch(/monday|List what changed|The week/);
   });
@@ -595,7 +598,7 @@ describe('a skill', () => {
     expect(await questions(server)).toEqual([{ markdown: '/monday only UK', skill: { id, name: 'monday' } }]);
   });
 
-  it('runs on Haiku for an exec however long it is, and /issue on the normal model', async () => {
+  it('runs on Haiku for an exec however long it is, a built-in one too', async () => {
     const server = await start({ defaultModel: SONNET });
     await monday(server, 'long '.repeat(190));
     server.h.model.script(text('One.'), text('Two.'), text('Three.'));
@@ -604,7 +607,7 @@ describe('a skill', () => {
     answered(await ask(server, '/tasks', { clientId: 'client-0002' }));
     answered(await ask(server, '/issue book the hall', { clientId: 'client-0003' }));
 
-    expect(modelsOf(server)).toEqual([HAIKU, HAIKU, SONNET]);
+    expect(modelsOf(server)).toEqual([HAIKU, HAIKU, HAIKU]);
     expect(asked(server).slice(1)).toEqual(['What are my open tasks?', 'Create a Linear issue: book the hall']);
   });
 
@@ -649,7 +652,7 @@ describe('a skill', () => {
       build: () =>
         Promise.resolve({
           message: { summary: 'For Telegram', details: [], linearUrl: null },
-          card: { markdown: `### Monday, 2 November\n\n#### Late\n- [Fix it](${url}) *3 days*`, urls: new Set([url]) },
+          card: { markdown: `### Monday, 2 November\n\n#### Late\n- [Fix it](${url}) *3 days*` },
           counts: { overdue: 0, dueToday: 0, dueSoon: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 },
           tasksRead: true,
         }),

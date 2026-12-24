@@ -525,6 +525,14 @@ describe('the feedback pages', () => {
     expect([arrived.find('.fbpage').hidden, arrived.find('.fbta').value]).toEqual([false, '']);
   });
 
+  it.each(['/cases', '/my-cases', '/My_Cases'])('opens My cases for %s and sends nothing', async (typed) => {
+    const page = await open({ cases: () => ok({ cases: [] }) });
+
+    await sendText(page, typed);
+
+    expect([calls(page, 'cases').length, page.byId('text').value, page.requests.filter(({ path }) => path === '/api/chat/send')]).toEqual([1, '', []]);
+  });
+
   it('keeps Feedback and My cases in the plus menu past the daily limit', async () => {
     const page = await open({}, { '/api/chat/history': () => ok({ rows: [], mark: 'm', answering: false, limit: true }) });
     const shut = (action: string): boolean => page.find(`[data-action="${action}"]`).disabled;

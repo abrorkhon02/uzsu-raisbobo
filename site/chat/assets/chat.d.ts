@@ -239,6 +239,8 @@ export interface ChatState {
   reply: ChatReplyDraft | null;
   menu: number | string | null;
   highlight: number | string | null;
+  /** What of that message is marked: the number of a card, words the page marks itself, or null for all of it. */
+  highlightPart: number | 'words' | null;
   /** Set when a send was answered with "the details form comes first": the text that was not sent. */
   form: { text: string; mentions?: NamedPick[] } | null;
   /** The reactions set since the rows were read, by message id; null for one taken off. */
@@ -343,7 +345,7 @@ export interface ChatController {
   toggleMoreReactions(): void;
   closePicker(): void;
   react(id: number | string, emoji: string): Promise<void>;
-  jumpTo(id: number | string): void;
+  jumpTo(id: number | string, part?: number | 'words' | null): void;
   clearHighlight(): void;
   openSheet(id: number | string): Promise<void>;
   retryTargets(): Promise<void>;

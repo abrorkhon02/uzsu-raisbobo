@@ -1950,11 +1950,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(structuredClone(found));
   }
 
-  switchPrivateReminder(userId: number, id: string, dueAt: Date | null): Promise<boolean> {
+  async switchPrivateReminder(userId: number, id: string, dueAt: Date | null, limit: number): Promise<'ok' | 'gone' | 'full'> {
     const r = this.chatReminders.get(id);
-    if (r === undefined || r.chatId !== userId || r.createdBy !== userId || r.status !== (dueAt === null ? 'active' : 'off')) return Promise.resolve(false);
+    if (r === undefined || r.chatId !== userId || r.createdBy !== userId || r.status !== (dueAt === null ? 'active' : 'off')) return 'gone';
+    if (dueAt !== null && (await this.countActiveChatReminders({ chatId: userId })) >= limit) return 'full';
     Object.assign(r, { claimedAt: null, ...(dueAt === null ? { status: 'off' } : { status: 'active', dueAt, attempts: 0 }) });
-    return Promise.resolve(true);
+    return 'ok';
   }
 
   purgeChatReminders(before: Date): Promise<number> {

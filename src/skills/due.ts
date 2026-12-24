@@ -31,6 +31,12 @@ export function clockTime(minuteOfDay: number): string {
   return `${two(Math.floor(minuteOfDay / 60))}:${two(minuteOfDay % 60)}`;
 }
 
+/** The minutes after midnight of "09:00"; null for anything but a time written HH:MM. */
+export function minuteOf(time: string): number | null {
+  const [, hour, minute] = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time) ?? [];
+  return hour === undefined ? null : Number(hour) * 60 + Number(minute);
+}
+
 /** "every day", "every Monday", "every Monday, Wednesday and Friday". */
 export function everyDays(days: readonly number[]): string {
   if (days.length === 7) return 'every day';

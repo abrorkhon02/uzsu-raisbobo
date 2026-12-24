@@ -83,7 +83,7 @@ export const REACTION_RULE = `You may react to the person's message below with o
 /** `record: false` keeps a fixed line out of chat memory; `changed: true` says the turn left a change or a card behind, so the same question is not to be asked again. `tells` holds the lines on changes of a model answer, for the case that the answer is refused at delivery. `code: true` marks the answer of `ask_code`, delivered under its output guard; `fixed` says it is a fixed line of the code, not an answer. */
 export type Reply =
   | { kind: 'fixed'; text: string; record?: false; changed?: true }
-  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; pointedUrls?: readonly (readonly string[])[]; reaction?: Reaction; code?: true; fixed?: true; changed?: true; alreadyDone?: string; tells?: string }
+  | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; pointedUrls?: readonly (readonly string[])[]; reaction?: Reaction; code?: true; card?: true; fixed?: true; changed?: true; alreadyDone?: string; tells?: string }
   | SummaryReply
   | SummaryLine;
 

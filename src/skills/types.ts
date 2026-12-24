@@ -22,8 +22,8 @@ export interface SkillStore {
   /** `taken`: another skill of the person has the name. `full`: the person keeps `SKILLS_MAX` already. */
   create(userId: number, words: SkillWords, now: Date): Promise<OwnSkill | 'taken' | 'full'>;
   update(userId: number, id: string, words: SkillWords, now: Date): Promise<OwnSkill | 'taken' | 'gone'>;
-  /** False when the person has no such skill. */
-  delete(userId: number, id: string): Promise<boolean>;
+  /** Deletes the skill and its schedule, and says when it ran; null when the person has no such skill. */
+  delete(userId: number, id: string): Promise<{ schedule: SchedulePlan | null } | null>;
 }
 
 /** The skills of one person that may run by themselves at once. */
@@ -49,6 +49,13 @@ export interface SkillSchedule {
   attempts: number;
 }
 
+/** When a skill runs, apart from any date: what a deletion gives back, and what brings the schedule back. */
+export interface SchedulePlan {
+  days: readonly number[];
+  minuteOfDay: number;
+  on: boolean;
+}
+
 export interface ScheduleWords {
   name: string;
   days: readonly number[];
@@ -67,8 +74,6 @@ export interface ScheduleOutcome {
   failures: number;
   /** Absent leaves the schedule on. */
   off?: 'failed' | 'silent';
-  /** Set when an answer went out. */
-  ranAt?: Date;
 }
 
 /** The schedules of the skills, and each person's switch of the morning brief. */
@@ -77,6 +82,8 @@ export interface ScheduleStore {
   list(userId: number): Promise<SkillSchedule[]>;
   /** Sets or changes the schedule of the person's own skill and switches it on: all of it or nothing. */
   set(userId: number, words: ScheduleWords, now: Date): Promise<ScheduleSet>;
+  /** Saves a new skill together with its schedule, all of it or nothing. The schedule is off when `SCHEDULES_MAX` others are on. */
+  create(userId: number, words: SkillWords, plan: SchedulePlan & { dueAt: Date }, now: Date): Promise<{ skill: OwnSkill; schedule: SchedulePlan } | 'taken' | 'full'>;
   /** Switches the person's own schedule on, with its next date, or off with null. */
   switch(userId: number, skillId: string, dueAt: Date | null, now: Date): Promise<'ok' | 'gone' | 'full'>;
   /** Atomically claims up to `limit` schedules due at `now`, soonest first; a claim younger than `SCHEDULE_CLAIM_LEASE_MS` keeps every other tick away. */

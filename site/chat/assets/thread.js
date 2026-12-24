@@ -7,7 +7,7 @@ import { cutTitle } from './conversations.js?v=7606390cef50';
 import { byAge } from './sync.js?v=8e579a0b582b';
 import { cards } from './markdown.js?v=4a4feb8aeece';
 import { sourceRow } from './sources.js?v=194a698bdcdb';
-import { answerText } from './quote.js?v=b90d7892ee35';
+import { answerText } from './quote.js?v=ad405fbf16d1';
 import { appear, CALM_MS, CURVE, farewell } from './motion.js?v=22ceab49f190';
 
 const IN_MS = 320;

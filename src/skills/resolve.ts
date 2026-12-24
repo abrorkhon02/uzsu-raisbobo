@@ -22,8 +22,6 @@ export interface ResolvedSkill {
   skill: SkillRef;
   /** What the model is asked: the saved sentence, then the extra words. */
   asked: string;
-  /** Asked of DEFAULT_MODEL, whatever this person's normal model is. */
-  onDefaultModel: boolean;
   /** Set for /brief, which no model answers. */
   brief?: BriefProvider;
 }
@@ -39,15 +37,15 @@ export async function resolveSkill(deps: SkillDeps, reader: Reader, text: string
   const builtIn = builtInNamed(name);
   if (builtIn === undefined) {
     const own = await deps.store.skills.byName(reader.userId, name);
-    return own === null ? undefined : { skill: { id: own.id, name }, asked: rest === '' ? own.text : `${own.text} ${rest}`, onDefaultModel: true };
+    return own === null ? undefined : { skill: { id: own.id, name }, asked: rest === '' ? own.text : `${own.text} ${rest}` };
   }
   const skill = { id: builtIn.skill.id, name };
   if (builtIn.tool === null) {
     const brief = briefOf(deps, reader);
-    return brief === undefined ? undefined : { skill, asked: text, onDefaultModel: true, brief };
+    return brief === undefined ? undefined : { skill, asked: text, brief };
   }
   if (!(await deps.assistant.toolNames(reader)).has(builtIn.tool)) return undefined;
-  return { skill, asked: commandQuestion(builtIn.skill, rest), onDefaultModel: builtIn.normalModel !== true };
+  return { skill, asked: commandQuestion(builtIn.skill, rest) };
 }
 
 /** The skill each question of these rows names, by message id, judged by the person's skills of now. */

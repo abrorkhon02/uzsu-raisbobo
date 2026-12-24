@@ -238,7 +238,7 @@ describe('every way of asking waits for the form', () => {
       build: () =>
         Promise.resolve({
           message: { summary: 'The brief of the day.', details: [], linearUrl: null },
-          card: { markdown: 'brief', urls: new Set() },
+          card: { markdown: 'brief' },
           counts: { overdue: 0, dueToday: 0, dueSoon: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 },
           tasksRead: true,
         }),

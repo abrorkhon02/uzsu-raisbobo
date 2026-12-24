@@ -1456,8 +1456,11 @@ export interface Store extends ReminderStore {
   countActiveChatReminders(scope: { chatId: number } | { createdBy: number }): Promise<number>;
   /** The person's own private reminders that may still come: the active ones, and those they switched off. Soonest first. */
   privateReminders(userId: number): Promise<ChatReminder[]>;
-  /** Switches one of them off with null, or on again, due at `dueAt`. False when the person has no such reminder in the other state. */
-  switchPrivateReminder(userId: number, id: string, dueAt: Date | null): Promise<boolean>;
+  /**
+   * Switches one of them off with null, or on again, due at `dueAt`. `gone`: the person has no such reminder in the other
+   * state. `full`: their private chat has `limit` active ones already, also when several are switched on at once.
+   */
+  switchPrivateReminder(userId: number, id: string, dueAt: Date | null, limit: number): Promise<'ok' | 'gone' | 'full'>;
   /**
    * Deletes finished (sent, canceled, missed) reminders created before the date, and with them those switched off whose
    * only time was before it; returns the count.

@@ -31,7 +31,7 @@ export const wentOut = (result: DeliveryResult): boolean => result.acknowledged.
 export async function sendScheduledAnswer(
   deps: Pick<AnswerTurnDeps, 'store' | 'memory' | 'logger' | 'clock' | 'pages' | 'memberPage' | 'linkTargets' | 'botUsername'>,
   run: ScheduledRun,
-  { reply, links, userId, question, bound }: { reply: Extract<Reply, { kind: 'model' | 'summary' }>; links: LinkPolicy; userId: number; question: { id: number; text: string }; bound: BoundTo },
+  { reply, links, userId, question, bound }: { reply: Exclude<Reply, { kind: 'fixed' }>; links: LinkPolicy; userId: number; question: { id: number; text: string }; bound: BoundTo },
 ): Promise<{ id: number; text: string } | null> {
   const { pages } = deps;
   const botUsername = deps.botUsername?.();
@@ -49,6 +49,17 @@ export async function sendScheduledAnswer(
           question: question.text,
           link: (id) => pageLink({ origin: pages.origin, shortName: pages.shortName, botUsername, id, isPrivate: true }),
         };
+  // It says there was nothing to sum up, or asks which chat is meant: sent as it is, and like everywhere without a row.
+  if (reply.kind === 'summary_line') {
+    const { text, targetIds } = reply;
+    return first(
+      await run.deliver(
+        targetIds.length === 0
+          ? { audience: { kind: 'private', userId, rank: 'exec' }, payload: { kind: 'text', text } }
+          : { audience: { kind: 'summary', askerId: userId, originId: userId, targetIds, rank: 'exec' }, payload: { kind: 'summary', text } },
+      ),
+    );
+  }
   const keep = { tier: 'exec', rank: 'exec', row } as const;
   if (reply.kind === 'summary') {
     const policy = unaskedPolicy(withBotUsername(deps.linkTargets, botUsername));

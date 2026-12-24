@@ -148,8 +148,8 @@ export function askOf(value, caret, tag = null) {
     return at < 0 || caret < end ? null : { type: 'in', kind: tag, at, q: value.slice(end, caret).trim() };
   }
   const before = value.slice(0, caret);
-  // The command that opens the feedback form is not the start of a skill: Enter sends it at once.
-  if (feedbackWords(value) !== null) return null;
+  // Words for the feedback form are not the start of a skill.
+  if (feedbackWords(value) !== null && !/^\/feedback$/i.test(value)) return null;
   const slash = /^\/([^\n]*)$/.exec(before);
   if (slash !== null) return { type: 'slash', at: 0, q: slash[1] };
   const mention = mentionAt(before);
@@ -227,6 +227,32 @@ export function skillItems(skills, q) {
       const own = skill.title === undefined;
       return { type: 'skill', skill, own, name: `/${skill.name}`, meta: (own ? skill.text : skill.line) ?? '', group: own ? 'Yours' : 'Built in' };
     });
+}
+
+/** The commands the page answers itself by opening a page or the list: nothing of them is sent. The server keeps their names, `also` included, from skills. */
+const PAGE_COMMANDS = [
+  { name: 'feedback', line: 'Give feedback' },
+  { name: 'cases', also: ['my-cases', 'my_cases', 'mycases'], line: 'Your sent feedback' },
+  { name: 'memory', also: ['my-memory'], line: 'What Rais remembers' },
+  { name: 'chat', also: ['new-chat'], line: 'New chat' },
+  { name: 'routines', also: ['my-routines'], line: 'What runs by itself' },
+  { name: 'skills', also: ['my-skills', 'my_skills', 'commands'], line: 'Everything Rais can do' },
+];
+
+/** The page's own commands in the "/" list, of those in `open`. Routines has its place under the list, and `/skills` is the list itself. */
+export function pageItems(open, q) {
+  const wanted = typedName(q);
+  return PAGE_COMMANDS.filter(({ name, also = [], line }) => {
+    if (!open.includes(name) || name === 'routines' || (name === 'skills' && wanted === '')) return false;
+    return wanted === '' || [name, ...also].some((word) => word.startsWith(wanted)) || ` ${typedName(line)}`.includes(` ${wanted}`);
+  }).map(({ name, line }) => ({ type: 'page', page: name, name: `/${name}`, meta: line, group: 'Built in' }));
+}
+
+/** The page command a text is, of those in `open`; null for any other text, one with words behind the command included. */
+export function pageCommand(open, value) {
+  const typed = /^\s*\/(\S+)\s*$/.exec(value)?.[1];
+  const found = typed === undefined ? undefined : PAGE_COMMANDS.find(({ name, also = [] }) => [name, ...also].includes(typedName(typed)));
+  return found !== undefined && open.includes(found.name) ? found.name : null;
 }
 
 /** The "/name" a message begins with, followed by nothing or a space; null where it begins otherwise. */
@@ -318,10 +344,10 @@ function commandGrid(list, q) {
 /**
  * The lists and chips of the composer. `closed()` says that no list may show now; `run(text)` sends a skill's message as
  * it is; `changed()` hears a change of the field or the chips that the page did not type; `question(id)` is a row of the
- * chat on screen; `openRoutines()` for the Routines page; `openSkill(seed)` is asked for the sheet of a skill: an own one with its id, name and text, or a new
+ * chat on screen; `pages()` names the page commands open now and `openPage(name)` answers one; `openSkill(seed)` is asked for the sheet of a skill: an own one with its id, name and text, or a new
  * one, with the name typed when no skill matched it.
  */
-export function mentionBox({ root, composer, pill, text, attach, msgs, calls, say, closed, run, changed, question, webApp, closeMenu, layers, openSkill, openRoutines, skillsRead }) {
+export function mentionBox({ root, composer, pill, text, attach, msgs, calls, say, closed, run, changed, question, webApp, closeMenu, layers, openSkill, pages, openPage, skillsRead }) {
   let picks = [];
   let tag = null;
   /** The skill whose `start` was put into the field, while the field still begins with it. */
@@ -687,14 +713,15 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       forget();
       if (skills === null) void loadSkills();
       if (skills.list === null && !skills.failed && !skills.slow) return closePanel();
-      const found = skills.list === null ? [] : skillItems(skills.list, st.q);
+      const open = pages();
+      const found = [...(skills.list === null ? [] : skillItems(skills.list, st.q)), ...pageItems(open, st.q)];
       const spaced = /\s/.test(st.q);
       // A known command with its words behind it, and ordinary text that starts with a slash, are left alone.
       const first = typedName(st.q.split(/\s/, 1)[0]);
       if (spaced && skills.list?.some((skill) => skill.name === first)) return closePanel();
       if (spaced && found.length === 0 && (skills.list !== null || skills.failed)) return closePanel();
       const list = [...found];
-      if ('routines'.startsWith(st.q.toLowerCase())) list.push({ type: 'routines', name: 'Routines' });
+      if (open.includes('routines') && 'routines'.startsWith(typedName(st.q))) list.push({ type: 'routines', name: 'Routines' });
       if (skills.list !== null && (st.q === '' || found.length === 0)) {
         list.push({ type: 'new', name: 'New skill', seed: found.length === 0 && SKILL_NAME.test(typedName(st.q)) ? { name: st.q } : {} });
       }
@@ -798,6 +825,14 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     toSheet({ id, name, text: sentence });
   };
 
+  /** Answers a command of the page: the field is emptied for it, and `/skills` becomes the "/" that shows the whole list. */
+  const toPage = (name) => {
+    if (name === 'skills') put('/', 1);
+    else put(text.value.slice(text.selectionStart), 0);
+    change();
+    if (name !== 'skills') openPage(name);
+  };
+
   const choose = (at) => {
     const row = items[at];
     if (row === undefined || stale) return;
@@ -815,11 +850,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       return tagAt(before, row.kind, rest);
     }
     if (row.type === 'new') return toSheet(row.seed);
-    if (row.type === 'routines') {
-      put(text.value.slice(text.selectionStart), 0);
-      change();
-      return openRoutines();
-    }
+    if (row.type === 'routines' || row.type === 'page') return toPage(row.page ?? 'routines');
     const { skill } = row;
     if (row.own) {
       // The loaded list stays: it knows the name now in the field, which closes the list.
@@ -830,7 +861,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     skills = null;
     if (typeof skill.run === 'string') {
       // Held in the field while another send is under way.
-      const value = run(skill.run) ? '' : skill.run;
+      const value = run(`/${skill.name}`) ? '' : `/${skill.name}`;
       put(value, value.length);
       return change();
     }
@@ -1020,7 +1051,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       }
       const enter = event.key === 'Enter' && !event.shiftKey;
       // Half a name is not a message: until the first rows or the skills are there, Enter waits with them.
-      if (enter && (pending || (skills !== null && skills.list === null && !skills.failed))) return take();
+      if (enter && pageCommand(pages(), text.value) === null && (pending || (skills !== null && skills.list === null && !skills.failed))) return take();
       if (panel === null) return;
       if (broken && !(active >= 0)) {
         if (enter) {
@@ -1168,6 +1199,12 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       stem = null;
       drawChips();
       update();
+    },
+    /** Answers the page command that is all the field holds; false when it holds anything else. */
+    command: () => {
+      const name = pageCommand(pages(), text.value);
+      if (name !== null) toPage(name);
+      return name !== null;
     },
     /** Takes the tag out of the field, before its text is sent or kept. */
     settle: () => {

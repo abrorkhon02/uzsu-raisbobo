@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { insertSkill, ownSkills, withSkillsLock } from './prismaSkillStore';
-import { SCHEDULE_CLAIM_LEASE_MS, SCHEDULES_MAX, SKILLS_MAX, type ScheduleOutcome, type ScheduleSet, type ScheduleStore, type ScheduleWords, type SkillSchedule } from './types';
+import { addSkill, insertSkill, ownSkills, withSkillsLock } from './prismaSkillStore';
+import { SCHEDULE_CLAIM_LEASE_MS, SCHEDULES_MAX, SKILLS_MAX, type OwnSkill, type SchedulePlan, type ScheduleOutcome, type ScheduleSet, type ScheduleStore, type ScheduleWords, type SkillSchedule, type SkillWords } from './types';
 
 interface Row {
   skill_id: string;
@@ -35,13 +35,19 @@ export class PrismaScheduleStore implements ScheduleStore {
       if (found === undefined && skills.length >= SKILLS_MAX) return { state: 'skills_full' };
       if (await isFull(tx, userId, found?.id)) return { state: 'full' };
       const skill = found ?? (await insertSkill(tx, userId, { name, text: text! }, now));
-      await tx.$executeRaw`
-        INSERT INTO "skill_schedules" ("skill_id", "user_id", "days", "minute_of_day", "due_at", "created_at", "updated_at")
-        VALUES (${skill.id}::uuid, ${BigInt(userId)}, ${[...days]}::smallint[], ${minuteOfDay}, ${dueAt}, ${now}, ${now})
-        ON CONFLICT ("skill_id") DO UPDATE SET "days" = EXCLUDED."days", "minute_of_day" = EXCLUDED."minute_of_day", "due_at" = EXCLUDED."due_at",
-          "enabled" = true, "paused" = NULL, "failures" = 0, "attempts" = 0, "claimed_at" = NULL, "updated_at" = EXCLUDED."updated_at"`;
+      await writeSchedule(tx, userId, skill.id, { days, minuteOfDay, dueAt, on: true }, now);
       const schedule = (await schedulesOf(tx, userId)).find(({ skillId }) => skillId === skill.id)!;
       return { state: 'set', schedule, saved: found === undefined };
+    });
+  }
+
+  create(userId: number, words: SkillWords, { days, minuteOfDay, on, dueAt }: SchedulePlan & { dueAt: Date }, now: Date): Promise<{ skill: OwnSkill; schedule: SchedulePlan } | 'taken' | 'full'> {
+    return withSkillsLock(this.prisma, userId, async (tx) => {
+      const skill = await addSkill(tx, userId, words, now);
+      if (typeof skill === 'string') return skill;
+      const schedule = { days, minuteOfDay, on: on && !(await isFull(tx, userId, skill.id)) };
+      await writeSchedule(tx, userId, skill.id, { ...schedule, dueAt }, now);
+      return { skill, schedule };
     });
   }
 
@@ -79,11 +85,10 @@ export class PrismaScheduleStore implements ScheduleStore {
     return (await this.prisma.$executeRaw`UPDATE "skill_schedules" SET "due_at" = ${dueAt}, "attempts" = 0 WHERE ${held(skillId, claimedAt)}`) > 0;
   }
 
-  async settle(skillId: string, claimedAt: Date, { dueAt, failures, off, ranAt }: ScheduleOutcome): Promise<boolean> {
-    const ran = ranAt === undefined ? Prisma.empty : Prisma.sql`, "last_run_at" = ${ranAt}`;
+  async settle(skillId: string, claimedAt: Date, { dueAt, failures, off }: ScheduleOutcome): Promise<boolean> {
     const count = await this.prisma.$executeRaw`
       UPDATE "skill_schedules" SET "due_at" = ${dueAt}, "failures" = ${failures}, "enabled" = ${off === undefined}, "paused" = ${off === 'failed' ? 'failed' : null},
-        "attempts" = 0, "claimed_at" = NULL ${ran}
+        "attempts" = 0, "claimed_at" = NULL
       WHERE ${held(skillId, claimedAt)}`;
     return count > 0;
   }
@@ -105,6 +110,12 @@ const held = (skillId: string, claimedAt: Date): Prisma.Sql => Prisma.sql`"skill
 
 const schedulesOf = async (db: Prisma.TransactionClient, userId: number): Promise<SkillSchedule[]> =>
   (await db.$queryRaw<Row[]>`SELECT ${COLUMNS} FROM "skill_schedules" t JOIN "skills" s ON s."id" = t."skill_id" WHERE t."user_id" = ${BigInt(userId)} ORDER BY s."name"`).map(toSchedule);
+
+const writeSchedule = (tx: Prisma.TransactionClient, userId: number, skillId: string, { days, minuteOfDay, dueAt, on }: SchedulePlan & { dueAt: Date }, now: Date): Promise<number> => tx.$executeRaw`
+  INSERT INTO "skill_schedules" ("skill_id", "user_id", "days", "minute_of_day", "due_at", "enabled", "created_at", "updated_at")
+  VALUES (${skillId}::uuid, ${BigInt(userId)}, ${[...days]}::smallint[], ${minuteOfDay}, ${dueAt}, ${on}, ${now}, ${now})
+  ON CONFLICT ("skill_id") DO UPDATE SET "days" = EXCLUDED."days", "minute_of_day" = EXCLUDED."minute_of_day", "due_at" = EXCLUDED."due_at",
+    "enabled" = EXCLUDED."enabled", "paused" = NULL, "failures" = 0, "attempts" = 0, "claimed_at" = NULL, "updated_at" = EXCLUDED."updated_at"`;
 
 const isFull = async (tx: Prisma.TransactionClient, userId: number, skillId: string | undefined): Promise<boolean> =>
   (await schedulesOf(tx, userId)).filter((schedule) => schedule.enabled && schedule.skillId !== skillId).length >= SCHEDULES_MAX;

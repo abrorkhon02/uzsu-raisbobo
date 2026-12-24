@@ -14,7 +14,6 @@ CREATE TABLE "skill_schedules" (
   "paused" VARCHAR(8),
   "claimed_at" TIMESTAMPTZ(3),
   "attempts" SMALLINT NOT NULL DEFAULT 0,
-  "last_run_at" TIMESTAMPTZ(3),
   "created_at" TIMESTAMPTZ(3) NOT NULL,
   "updated_at" TIMESTAMPTZ(3) NOT NULL,
   CONSTRAINT "skill_schedules_pkey" PRIMARY KEY ("skill_id"),

@@ -321,6 +321,13 @@ html[data-scheme="dark"] .qpop{--accent:#2f2f2f;--on-accent:#ededed;box-shadow:0
 .hl{animation:hlflash 1.8s ease-out both;box-shadow:0 0 0 2px var(--accent)}
 @keyframes hlflash{0%,55%{box-shadow:0 0 0 2px var(--accent),0 0 0 6px color-mix(in srgb,var(--accent) 28%,transparent)}100%{box-shadow:0 0 0 2px transparent,0 0 0 6px transparent}}
 
+/* The quoted words a jump goes back to */
+@property --quoted{syntax:"<color>";inherits:true;initial-value:transparent}
+.words{animation:quoted 1.8s ease-out both}
+@keyframes quoted{0%,55%{--quoted:color-mix(in srgb,var(--accent) 42%,transparent)}100%{--quoted:transparent}}
+::highlight(quoted){background-color:var(--quoted)}
+@media (prefers-reduced-motion:reduce){.words{animation:none;--quoted:color-mix(in srgb,var(--accent) 42%,transparent)}}
+
 /* Scroll to latest: a round arrow to the left of the newest user bubble */
 .mrow{position:relative;align-self:flex-end;display:flex;justify-content:flex-end;width:fit-content;max-width:80%}
 .mrow>.me{max-width:100%}
@@ -1181,7 +1188,9 @@ button.cmdtag:active{transform:scale(.97)}
 .ui[data-side="closed"]>.mempage .mhead{grid-template-columns:192px minmax(0,1fr) 192px}
 .ui[data-side="closed"]>.mempage .mback{margin-left:96px}
 .mhead{flex:none;display:grid;grid-template-columns:96px minmax(0,1fr) 96px;align-items:center;height:56px;padding:6px 8px}
-.mhead h2{margin:0;text-align:center;font:600 17px/22px var(--sans);outline:0}
+.mhead h2{margin:0;text-align:center;font:600 17px/22px var(--sans)}
+/* Focused by the page alone, for a screen reader, when a page opens */
+.ui .mhead h2:focus-visible{outline:0}
 .mempage.scrolled .mhead{box-shadow:0 1px 0 var(--line)}
 .ui .mback{justify-self:start;display:inline-flex;align-items:center;height:44px;padding:0 10px 0 2px;border:0;border-radius:12px;background:none;color:var(--ink);font:500 15px/20px var(--sans);cursor:pointer}
 .mmore{position:relative;justify-self:end;display:grid;place-items:center;width:36px;height:36px;margin-right:4px;padding:0;border:0;border-radius:50%;background:var(--box);color:var(--muted);cursor:pointer}
@@ -1251,7 +1260,6 @@ button.cmdtag:active{transform:scale(.97)}
 .ui[data-side="closed"]>.rtpage .mback{margin-left:96px}
 .rtpage.scrolled .mhead{box-shadow:0 1px 0 var(--line)}
 /* The title is focused when the page comes in and is no control, so it draws no ring. */
-.ui .rtpage .mhead h2:focus-visible{outline:0}
 .rtpage .dg{margin:0;padding:20px 4px var(--s2);color:var(--muted);font:600 13px/18px var(--sans)}
 .rlist{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2)}
 .rrow{display:flex;align-items:center;min-width:0;border-radius:16px;background:var(--card)}
@@ -1345,6 +1353,7 @@ button.cmdtag:active{transform:scale(.97)}
 .fbpick h2{margin:0;padding:var(--s2) var(--s3);font:600 17px/24px var(--sans)}
 .fbscroll,.fbpick>.fbgroup{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
 .fbopt{display:grid;grid-template-columns:minmax(0,1fr) 24px;align-items:center;gap:var(--s2);width:100%;min-height:52px;padding:8px var(--s3);border:0;border-radius:14px;background:none;text-align:left;cursor:pointer;font:500 17px/22px var(--sans)}
+.fbopt+.fbopt{margin-top:var(--s2)}
 .fbopt.ico{grid-template-columns:24px minmax(0,1fr) 24px;column-gap:var(--s3)}
 .fbo{display:block;min-width:0;overflow-wrap:anywhere}
 .fbo>.fbsub{display:block;color:var(--muted);font:400 13px/18px var(--sans)}

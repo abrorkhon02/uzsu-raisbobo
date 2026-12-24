@@ -41,8 +41,7 @@ export function routineCalls({ answer, mayChange }: RoutineCallDeps): Record<Rou
     if ((reminder.status === 'active') === on) return 'ok';
     const due = !on ? null : reminder.dueAt > now ? reminder.dueAt : nextReminderDue(reminder.dueAt, reminder.repeat, now);
     if (on && due === null) return 'gone';
-    if (on && (await store.countActiveChatReminders({ chatId: userId })) >= (rank === 'exec' ? MAX_PERSONAL_REMINDERS : MAX_MEMBER_REMINDERS)) return 'full';
-    return (await store.switchPrivateReminder(userId, id, due)) ? 'ok' : 'gone';
+    return store.switchPrivateReminder(userId, id, due, rank === 'exec' ? MAX_PERSONAL_REMINDERS : MAX_MEMBER_REMINDERS);
   }
 
   return {

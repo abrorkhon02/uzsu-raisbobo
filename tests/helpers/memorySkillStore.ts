@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { SKILLS_MAX, type OwnSkill, type SkillStore, type SkillWords } from '../../src/skills/types';
+import { SKILLS_MAX, type OwnSkill, type SchedulePlan, type SkillSchedule, type SkillStore, type SkillWords } from '../../src/skills/types';
 
 /** The skills in memory, for whole turns; the limit under parallel saves is tested in tests/db. */
 export class MemorySkillStore implements SkillStore {
   private readonly rows = new Map<number, OwnSkill[]>();
+  /** By skill: a schedule goes with its skill. */
+  readonly schedules = new Map<string, SkillSchedule>();
 
   private of(userId: number): OwnSkill[] {
     return this.rows.get(userId) ?? [];
@@ -35,9 +37,12 @@ export class MemorySkillStore implements SkillStore {
     return Promise.resolve(skill);
   }
 
-  delete(userId: number, id: string): Promise<boolean> {
+  delete(userId: number, id: string): Promise<{ schedule: SchedulePlan | null } | null> {
     const own = this.of(userId);
+    if (!own.some((skill) => skill.id === id)) return Promise.resolve(null);
+    const schedule = this.schedules.get(id);
     this.rows.set(userId, own.filter((skill) => skill.id !== id));
-    return Promise.resolve(own.some((skill) => skill.id === id));
+    this.schedules.delete(id);
+    return Promise.resolve({ schedule: schedule === undefined ? null : { days: schedule.days, minuteOfDay: schedule.minuteOfDay, on: schedule.enabled } });
   }
 }

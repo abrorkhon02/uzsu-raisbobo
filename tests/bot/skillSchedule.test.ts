@@ -198,3 +198,28 @@ describe('the schedule of another person', () => {
     expect(await scheduleOf(server)).toEqual([{ name: 'monday', enabled: true, paused: false, dueAt: MONDAY_9 }]);
   });
 });
+
+describe('/skills in the private chat', () => {
+  it('lists the own skills first and then what the rank opens, without a model call', async () => {
+    const server = await start();
+    await skillOf(server);
+
+    await server.h.send(privateText(TG.amina, '/skills'));
+
+    expect(sentTo(server)).toEqual([
+      "<b>Yours</b>\n/monday: List what changed in every country this week\n\n<b>Built in</b>\n/tasks: Your open tasks\n/search: Search UzSU documents\n/remind: Set a reminder\n/reminders: Your reminders\n/find: Find a person\n/issue: New Linear task\n/projects: Linear projects\n/idea: Idea for Rais\n/new: What's new",
+    ]);
+    expect(server.h.model.requests).toEqual([]);
+  });
+
+  it('shows a member no Linear and no people', async () => {
+    const server = await start();
+    server.h.tg.setStatus(GROUP_ID, TG.stranger.id, 'member');
+
+    await server.h.send(privateText(TG.stranger, '/skills'));
+
+    expect(sentTo(server, TG.stranger.id)).toEqual([
+      "<b>Built in</b>\n/search: Search UzSU documents\n/remind: Set a reminder\n/reminders: Your reminders\n/idea: Idea for Rais\n/new: What's new",
+    ]);
+  });
+});

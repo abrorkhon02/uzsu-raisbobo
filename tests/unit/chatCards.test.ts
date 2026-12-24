@@ -48,7 +48,7 @@ describe('an answer of sections in the chat', () => {
     expect(row(page, 4).querySelectorAll('.card')).toHaveLength(0);
   });
 
-  it('jumps back to the answer from a quote made in its second card', async () => {
+  it('marks only the second card on a jump back to a quote made in it', async () => {
     const page = await open([question, answer(TWO)], ok({ question: { id: 3, at: AT }, answer: { id: 4, role: 'rais', at: AT, markdown: 'The staff one.' } }));
 
     const second = row(page).querySelectorAll('.card')[1]!;
@@ -57,11 +57,11 @@ describe('an answer of sections in the chat', () => {
     await page.type(page.byId('text'), 'Which register?');
     await page.click(page.byId('go'));
     const quoted = page.find('[data-action="quote-jump"]', page.byId('msgs'));
-    const before = row(page).classList.contains('hl');
     await page.click(quoted);
 
     expect(quoted.textContent).toBe('Raison the register');
-    expect([before, row(page).classList.contains('hl')]).toEqual([false, true]);
+    expect(row(page).classList.contains('hl')).toBe(false);
+    expect(row(page).querySelectorAll('.hl').map((node) => node.textContent)).toEqual(['👥PeopleLook up peoplePing people on the register']);
   });
 
   it('keeps the button of a cut answer under its last card', async () => {

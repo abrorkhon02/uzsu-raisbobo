@@ -25,7 +25,7 @@ export interface ScheduleTickDeps {
   delivery: Pick<AnswerDelivery, 'deliver'>;
 }
 
-type Outcome = 'sent' | 'skipped_overdue' | 'retry' | 'failed' | 'paused' | 'paused_chat_unreachable' | 'off_no_access' | 'dropped';
+type Outcome = 'sent' | 'skipped_overdue' | 'skipped_access_unknown' | 'retry' | 'failed' | 'paused' | 'paused_chat_unreachable' | 'off_no_access' | 'dropped';
 
 /** One tick: runs what is due, a few at once. A run put off waits for the next tick, and with it whatever is still due. */
 export async function runScheduleTick(deps: ScheduleTickDeps): Promise<Outcome[]> {
@@ -59,7 +59,7 @@ async function runOne(deps: ScheduleTickDeps, schedule: SkillSchedule, claimedAt
   const { skillId, userId, name, days, minuteOfDay, failures } = schedule;
   const now = clock();
   const next = nextRun(days, minuteOfDay, now);
-  const settle = (outcome: { failures: number; off?: 'failed' | 'silent'; ranAt?: Date }): Promise<boolean> => store.schedules.settle(skillId, claimedAt, { dueAt: next, ...outcome });
+  const settle = (outcome: { failures: number; off?: 'failed' | 'silent' }): Promise<boolean> => store.schedules.settle(skillId, claimedAt, { dueAt: next, ...outcome });
   const say = (text: string): Promise<DeliveryResult> => delivery.deliver({ audience: { kind: 'private', userId, rank: 'exec' }, payload: { kind: 'text', text } });
 
   const failed = async (): Promise<Outcome> => {
@@ -73,15 +73,17 @@ async function runOne(deps: ScheduleTickDeps, schedule: SkillSchedule, claimedAt
     await store.schedules.release(skillId, claimedAt);
     return 'retry';
   };
-  /** The person's access, read from Telegram now: a lookup that failed proves nothing and switches nothing off. */
+  /** The person's access, read from Telegram now: null when the lookup failed. */
   const tierNow = () => access.provenTier(userId, { fresh: true });
+  /** A failed lookup proves nothing: it neither counts against the skill nor switches it off, and nobody unproven is written to. */
+  const accessUnknown = async (): Promise<Outcome> => ((await settle({ failures })) ? 'skipped_access_unknown' : 'dropped');
   const offWithoutAccess = async (): Promise<Outcome> => ((await settle({ failures, off: 'silent' })) ? 'off_no_access' : 'dropped');
 
   if (now.getTime() - schedule.dueAt.getTime() > SCHEDULE_OVERDUE_MS) return (await settle({ failures })) ? 'skipped_overdue' : 'dropped';
   // More claims than attempts: the runs before this one ended with the process.
   if (schedule.attempts > SCHEDULE_MAX_ATTEMPTS) return failed();
   const tier = await tierNow();
-  if (tier === null) return again();
+  if (tier === null) return schedule.attempts >= SCHEDULE_MAX_ATTEMPTS ? accessUnknown() : again();
   if (tier.kind !== 'exec') return offWithoutAccess();
 
   let sent: DeliveryResult | undefined;
@@ -102,16 +104,16 @@ async function runOne(deps: ScheduleTickDeps, schedule: SkillSchedule, claimedAt
   });
   if (dropped) return 'dropped';
   if (sent !== undefined && wentOut(sent)) {
-    await settle({ failures: 0, ranAt: clock() });
+    await settle({ failures: 0 });
     return 'sent';
   }
   if (sent?.state === 'failed' && chatUnreachable(sent.error)) return (await settle({ failures, off: 'failed' })) ? 'paused_chat_unreachable' : 'dropped';
-  if (sent?.state === 'refused' || result.kind === 'refused') {
+  if (sent?.state === 'refused' || result.kind === 'refused' || result.kind === 'busy') {
     const left = await tierNow();
+    if (left === null && (sent !== undefined || schedule.attempts >= SCHEDULE_MAX_ATTEMPTS)) return accessUnknown();
     if (left !== null && left.kind !== 'exec') return offWithoutAccess();
-    // The skill was renamed meanwhile, or a lookup failed: the next tick reads both again. Once the date is over it stays over.
-    return sent === undefined ? again() : failed();
   }
-  if (result.kind === 'busy' || result.kind === 'failed') return again();
-  return failed();
+  if (result.kind === 'failed') logError(answer.logger, result.error, 'skill_schedule_failed');
+  // Nothing was handed over (the model is down, a limit, a skill renamed meanwhile), so the date is not over yet.
+  return sent === undefined ? again() : failed();
 }

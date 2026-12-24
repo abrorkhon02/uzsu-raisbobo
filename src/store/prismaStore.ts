@@ -1680,12 +1680,20 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return rows.map(toReminder);
   }
 
-  async switchPrivateReminder(userId: number, id: string, dueAt: Date | null): Promise<boolean> {
+  switchPrivateReminder(userId: number, id: string, dueAt: Date | null, limit: number): Promise<'ok' | 'gone' | 'full'> {
+    const user = BigInt(userId);
     const change = dueAt === null ? Prisma.sql`"status" = 'off'` : Prisma.sql`"status" = 'active', "due_at" = ${dueAt}, "attempts" = 0`;
-    const count = await this.prisma.$executeRaw`
-      UPDATE "chat_reminders" SET ${change}, "claimed_at" = NULL
-      WHERE "id" = ${id}::uuid AND "chat_id" = ${BigInt(userId)} AND "created_by" = ${BigInt(userId)} AND "status" = ${dueAt === null ? 'active' : 'off'}`;
-    return count > 0;
+    const mine = Prisma.sql`"id" = ${id}::uuid AND "chat_id" = ${user} AND "created_by" = ${user} AND "status" = ${dueAt === null ? 'active' : 'off'}`;
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('private_reminders', ${user}))`;
+      if (dueAt !== null) {
+        const [found] = await tx.$queryRaw<{ active: bigint }[]>`
+          SELECT (SELECT count(*) FROM "chat_reminders" WHERE "chat_id" = ${user} AND "status" = 'active') AS "active" FROM "chat_reminders" WHERE ${mine}`;
+        if (found === undefined) return 'gone';
+        if (Number(found.active) >= limit) return 'full';
+      }
+      return (await tx.$executeRaw`UPDATE "chat_reminders" SET ${change}, "claimed_at" = NULL WHERE ${mine}`) > 0 ? 'ok' : 'gone';
+    });
   }
 
   purgeChatReminders(before: Date): Promise<number> {

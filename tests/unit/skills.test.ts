@@ -19,20 +19,24 @@ describe('the "/" list', () => {
     expect(await skillsOf(rig, EXEC, names(toolList({ calendar: true })))).toEqual([
       { id: 'tasks', name: 'tasks', title: 'My tasks', line: 'Your open tasks', run: 'What are my open tasks?' },
       { id: 'summary', name: 'summary', title: 'Summarize a chat', line: 'Sum up a chat', start: 'Summarize ', pick: 'group' },
+      { id: 'search', name: 'search', title: 'Search UzSU documents', line: 'Search UzSU documents', start: 'Search the UzSU documents for ', hint: 'topic' },
       { id: 'meeting', name: 'meeting', title: 'Schedule a meeting', line: 'Plan a meeting', start: 'Schedule a meeting with ', hint: 'who and when' },
+      { id: 'meetings', name: 'meetings', title: 'Coming meetings', line: 'Coming meetings', run: 'What meetings are coming up?' },
       { id: 'reminder', name: 'remind', title: 'Set a reminder', line: 'Set a reminder', start: 'Remind me to ', hint: 'what and when' },
+      { id: 'reminders', name: 'reminders', title: 'My reminders', line: 'Your reminders', run: 'What are my reminders?' },
       { id: 'person', name: 'find', title: 'Find a person', line: 'Find a person', start: 'Who is ', hint: 'name' },
       { id: 'issue', name: 'issue', title: 'Create a Linear issue', line: 'New Linear task', start: 'Create a Linear issue: ', hint: 'what needs doing' },
+      { id: 'projects', name: 'projects', title: 'Linear projects', line: 'Linear projects', run: 'Which Linear projects are there?' },
       { id: 'news', name: 'new', title: "What's new", line: "What's new", run: "What's new?" },
     ]);
   });
 
   it('offers a member no people, no Linear and no meeting while the calendar is off', async () => {
-    expect(await ids(new MentionRig(), MEMBER, names(memberToolList()))).toEqual(['reminder', 'news']);
+    expect(await ids(new MentionRig(), MEMBER, names(memberToolList()))).toEqual(['search', 'reminder', 'reminders', 'news']);
   });
 
   it('offers a linked officer the Linear skills, and still no people', async () => {
-    expect(await ids(new MentionRig(), OFFICER, names(officerToolList({ calendar: true })))).toEqual(['tasks', 'meeting', 'reminder', 'issue']);
+    expect(await ids(new MentionRig(), OFFICER, names(officerToolList({ calendar: true })))).toEqual(['tasks', 'search', 'meeting', 'meetings', 'reminder', 'reminders', 'issue', 'projects']);
   });
 
   it('offers a summary only to someone whose role opens a group', async () => {

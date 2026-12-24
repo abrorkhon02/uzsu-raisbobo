@@ -621,6 +621,7 @@ export function createApp(options: AppOptions): App {
     linkTargets,
     ...(memberPage ? { memberPage } : {}),
     ...(options.pages ? { pages: options.pages } : {}),
+    feedback: feedback !== null,
     work,
   });
   bot.use(messages.composer);

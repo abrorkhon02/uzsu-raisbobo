@@ -9,7 +9,7 @@ import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=4a4feb8aeece';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
 import { sourceLayers, sourceRow } from './sources.js?v=194a698bdcdb';
-import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=b90d7892ee35';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=ad405fbf16d1';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=9dbb219c69f9';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
@@ -26,8 +26,8 @@ import { briefBlocks, isBrief } from './brief.js?v=3020f5fcfa04';
 import { feedbackForm } from './feedbackForm.js?v=73e95e7a8326';
 import { feedbackCases } from './feedbackCases.js?v=b84480887256';
 import { chatCalls, conversationStore } from './conversations.js?v=7606390cef50';
-import { threadViews } from './thread.js?v=00deec7c6370';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=8b4fece63c3b';
+import { threadViews } from './thread.js?v=913f58feda55';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=d14d4b507d6a';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
 import { DELETE_FAILED, navigation } from './menu.js?v=1c2dbf7d55b4';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
@@ -36,17 +36,18 @@ import { cardsView } from './cards.js?v=83f9006d51a6';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=eec51312d81e';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=2dddd4d4c275';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
-export { quoteOf } from './quote.js?v=b90d7892ee35';
+export { quoteOf } from './quote.js?v=ad405fbf16d1';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
 const DETAILS_PATH = '/app/details';
 const DETAILS_PARAM = 'details';
 const MEMORY_PARAM = 'memory';
+const CASES_PARAM = 'cases';
 const FOLLOW_UP = 'Ask a follow-up';
 const RETRY_MS = 4000;
 const MAX_RETRY_MS = 60000;
@@ -257,6 +258,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     reply: null,
     menu: null,
     highlight: null,
+    highlightPart: null,
     form: null,
     unstored: false,
     reactions: {},
@@ -1082,6 +1084,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       menu: null,
       picker: null,
       highlight: null,
+      highlightPart: null,
     }, 'end');
     return { followUp, reply };
   };
@@ -1420,13 +1423,14 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     await deliverReaction(row.id, job);
   };
 
-  const jumpTo = (id) => {
+  /** Marks a message: as one, its card number `part`, or nothing of its own where the `'words'` in it are marked. */
+  const jumpTo = (id, part = null) => {
     const row = rowOf(id);
     if (row === undefined) return;
-    set({ highlight: row.id, menu: null });
+    set({ highlight: row.id, highlightPart: part, menu: null });
   };
 
-  const clearHighlight = () => state.highlight !== null && set({ highlight: null });
+  const clearHighlight = () => state.highlight !== null && set({ highlight: null, highlightPart: null });
 
   const fetchTargets = async (answerId) => {
     const { status, body } = await api.targets();
@@ -1965,7 +1969,12 @@ function answerBubble(row, state, withRow, options) {
   });
   // The tables of a card are laid out as in a thread; those of a bubble scroll sideways.
   const wide = !deck && blocks.some(isTable);
+  const lit = state.highlight === row.id;
   const children = deck ? blocks.map((node) => (node.attrs.class === 'rais' ? { ...node, children: node.children.map(namedTable) } : node)) : blocks.map(namedTable);
+  if (lit && typeof state.highlightPart === 'number') {
+    const part = children.filter((node) => /\b(rais|card)\b/.test(node.attrs?.class ?? ''))[state.highlightPart];
+    if (part !== undefined) children[children.indexOf(part)] = { ...part, attrs: { ...part.attrs, class: `${part.attrs.class} hl` } };
+  }
   const line = sourceRow(lineSources(row, taken));
   if (line !== null) children.push(line);
   // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
@@ -1975,7 +1984,7 @@ function answerBubble(row, state, withRow, options) {
   if (deck) classes.push('deck');
   if (brief) classes.push('brief');
   if (wide) classes.push('wide');
-  if (state.highlight === row.id) classes.push('hl');
+  if (lit && state.highlightPart === null) classes.push('hl');
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(selectable ? { 'data-action': 'select', tabindex: '0' } : {}) }, ...children);
 }
 
@@ -2445,10 +2454,10 @@ function bezierEase(curve) {
   };
 }
 
-/** Whether this launch asks for Memory, once per launch as for a page. */
-function opensMemory(webApp, storage) {
-  if (webApp?.initDataUnsafe?.start_param !== MEMORY_PARAM || storage === undefined) return false;
-  const launch = `${MEMORY_PARAM}@${webApp.initDataUnsafe.auth_date}`;
+/** Whether this launch asks for the page `param` names, once per launch as for an answer page. */
+function launchedFor(param, webApp, storage) {
+  if (webApp?.initDataUnsafe?.start_param !== param || storage === undefined) return false;
+  const launch = `${param}@${webApp.initDataUnsafe.auth_date}`;
   try {
     if (storage.getItem(STARTED_KEY) === launch) return false;
     storage.setItem(STARTED_KEY, launch);
@@ -2835,7 +2844,8 @@ function boot() {
     closeMenu: () => plusMenu.close(),
     layers: () => syncBack?.(),
     openSkill: (seed) => skill.open(seed),
-    openRoutines: () => routines.open(),
+    pages: () => pageNames(),
+    openPage: (name) => openPage(name),
     // The commands in the sent messages and in the waiting one turn into buttons where the skill is the person's own.
     skillsRead: () => {
       if (chat?.state.phase !== 'ready') return;
@@ -3606,10 +3616,9 @@ function boot() {
   };
 
   /** Scrolls a message into the clear area below the header: tall ones align to the top, short ones centre there. */
-  const jumpToRow = (target) => {
+  const jumpToRow = (target, rect = target.getBoundingClientRect()) => {
     const still = landing || reduced();
     const box = msgs.getBoundingClientRect();
-    const rect = target.getBoundingClientRect();
     const top = rect.top - motion.shift(target) - box.top + msgs.scrollTop;
     const foot = 16;
     const free = msgs.clientHeight - CLEAR - foot;
@@ -3620,11 +3629,32 @@ function boot() {
     msgs.scrollTo({ top: to, behavior: still ? 'auto' : 'smooth' });
   };
 
+  let wordsLit = 0;
+  /** Marks the quoted words in a message, for as long as a message jumped to. */
+  const lightWords = (host, range) => {
+    window.clearTimeout(wordsLit);
+    for (const node of msgs.querySelectorAll('.words')) node.classList.remove('words');
+    // Read so that a second jump starts the mark over.
+    void host.offsetWidth;
+    host.classList.add('words');
+    globalThis.CSS.highlights.set('quoted', new globalThis.Highlight(range));
+    wordsLit = window.setTimeout(() => {
+      globalThis.CSS.highlights.delete('quoted');
+      host.classList.remove('words');
+    }, 1800);
+  };
+
   let answerLit = 0;
-  /** Shows the answer the thread follows, marked for as long as a message jumped to. */
-  const jumpToAnswer = () => {
+  /** Shows what a question quotes of the answer the thread follows, marked for as long as a message jumped to. */
+  const jumpToAnswer = (quote) => {
     const answer = msgs.querySelector('.ans');
     if (answer === null) return;
+    const found = quotedIn(answer, quote, false);
+    if (found?.range !== undefined) {
+      jumpToRow(answer, found.range.getBoundingClientRect());
+      lightWords(answer, found.range);
+      return;
+    }
     jumpToRow(answer);
     window.clearTimeout(answerLit);
     answer.classList.remove('hl');
@@ -3632,6 +3662,19 @@ function boot() {
     void answer.offsetWidth;
     answer.classList.add('hl');
     answerLit = window.setTimeout(() => answer.classList.remove('hl'), 1800);
+  };
+
+  /** Shows what a question quotes of a message of this chat. */
+  const jumpToQuote = (id, quote) => {
+    const row = chat.state.rows.find((item) => String(item.id) === id);
+    const host = [...msgs.querySelectorAll('.ai[data-id]')].find((node) => node.dataset.id === id);
+    const found = row === undefined || host === undefined ? null : quotedIn(host, quote, quote === quoteOf(plainTextOf(row.markdown)));
+    // A second jump to the same message changes nothing by itself, so the highlight starts over.
+    chat.clearHighlight();
+    chat.jumpTo(id, found === null ? null : (found.card ?? 'words'));
+    if (found?.range === undefined) return;
+    jumpToRow(host, found.range.getBoundingClientRect());
+    lightWords(host, found.range);
   };
 
   /** Whether the field of this page has been drawn: what it starts with just shows. */
@@ -4107,8 +4150,9 @@ function boot() {
       if (hlScrolled !== state.highlight) {
         hlScrolled = state.highlight;
         const targetEl = [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].find((node) => node.dataset.id === String(state.highlight));
-        if (targetEl instanceof globalThis.HTMLElement) {
-          jumpToRow(targetEl);
+        // Quoted words bring themselves into view.
+        if (targetEl instanceof globalThis.HTMLElement && state.highlightPart !== 'words') {
+          jumpToRow(targetEl, (targetEl.querySelector('.hl') ?? targetEl).getBoundingClientRect());
         }
       }
       if (hlTimer === 0) {
@@ -4745,7 +4789,22 @@ function boot() {
   waitSlot.addEventListener('mousedown', (event) => {
     if (event.target.closest?.('[data-action="waiting-remove"]')) event.preventDefault();
   });
+  /** The page commands that lead somewhere now: feedback where it is on, what a thread has no place for outside it. */
+  const pageNames = () => [
+    ...(store.feedback() === true ? ['feedback', 'cases'] : []),
+    'memory',
+    ...(threads.isThread(entry) ? [] : ['chat', 'routines']),
+    'skills',
+  ];
+  const openPage = (name) => {
+    if (name === 'feedback') return feedback.open({ from: text });
+    if (name === 'cases') return cases.open({ from: text });
+    if (name === 'memory') return pages.open(text);
+    if (name === 'routines') return routines.open();
+    return fresh();
+  };
   const submit = () => {
+    if (mention.command()) return;
     // The command opens the form with the words after it, and nothing of it is sent, queued or kept.
     const words = feedbackWords(text.value);
     if (words !== null && store.feedback() !== false) {
@@ -5043,11 +5102,8 @@ function boot() {
     } else if (action === 'cancel-reply') {
       chat.cancelReply();
       text.focus();
-    } else if (action === 'quote-jump') {
-      // A second jump to the same message changes nothing by itself, so the highlight starts over.
-      chat.clearHighlight();
-      chat.jumpTo(id);
-    } else if (action === 'answer-jump') jumpToAnswer();
+    } else if (action === 'quote-jump') jumpToQuote(id, target.querySelector('.q-t').textContent);
+    else if (action === 'answer-jump') jumpToAnswer(target.querySelector('.q-t').textContent);
     else if (action === 'quote-sel' || action === 'reply-sel') {
       const picked = selPop.take();
       if (picked === null) return;
@@ -5295,7 +5351,8 @@ function boot() {
   webApp?.onEvent?.('activated', refreshList);
   store.main.chat.freeRoom();
   // Opened last, so that nothing the launch still shows closes it.
-  if (opensMemory(webApp, storage)) notes.open(null);
+  if (launchedFor(MEMORY_PARAM, webApp, storage)) notes.open(null);
+  if (store.feedback() !== false && launchedFor(CASES_PARAM, webApp, storage)) cases.open({ from: null });
 }
 
 if (typeof document !== 'undefined' && document.getElementById('root') !== null) boot();

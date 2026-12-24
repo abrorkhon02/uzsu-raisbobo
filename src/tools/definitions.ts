@@ -1475,7 +1475,7 @@ export const ROUTINE_TOOLS: Anthropic.Tool[] = [
         name: { type: 'string', description: 'The name of the skill without the slash. For a new one a short name of your own, one word, in the language of the person.' },
         days: { type: 'array', items: { type: 'string', enum: [...ROUTINE_DAYS] }, description: 'The weekdays; all seven for every day.' },
         time: { type: 'string', description: 'Berlin time, HH:MM.' },
-        text: { type: 'string', maxLength: SKILL_TEXT_MAX, description: 'Only for a new skill: what you are asked each time, as the person would type it, without the days and the time.' },
+        text: { type: 'string', maxLength: SKILL_TEXT_MAX, description: 'Only for a new skill: what you are asked each time, quoted word for word from what the person wrote to you, as one run of their words without the days and the time. A text in other words is refused.' },
       },
       required: ['name', 'days', 'time'],
     },

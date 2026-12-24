@@ -365,12 +365,12 @@ async function skillIn(deps: AnswerTurnDeps, { userId, text, voice, change, foll
   return skill?.brief !== undefined && followUp !== undefined ? undefined : skill;
 }
 
-/** The brief as the answer of a turn: its links are its own, as those of an answer are its tools'. */
+/** The brief as the answer of a turn. */
 async function briefReply({ logger }: Pick<AnswerTurnDeps, 'logger'>, brief: NonNullable<ResolvedSkill['brief']>, userId: number, live: LiveStatusHandle): Promise<Reply> {
   try {
     const { card, counts } = await brief.build(userId);
     logger.info({ event: 'brief_sent', ...counts }, 'morning brief sent');
-    return { kind: 'model', text: card.markdown, sources: [], turnUrls: card.urls };
+    return { kind: 'model', text: card.markdown, sources: [], turnUrls: new Set(), card: true };
   } finally {
     await live.stop();
   }
@@ -531,7 +531,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       : path.tier === 'exec'
         ? await askAssistant(deps, {
             tier: 'exec',
-            question: { text: asked, deep: false, onDefaultModel: skill?.onDefaultModel === true, ...(input.scheduled === undefined ? { reactions: true as const } : {}), files: attached, ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, conversationId, chat, turn: facts } },
+            question: { text: asked, deep: false, onDefaultModel: skill !== undefined, ...(input.scheduled === undefined ? { reactions: true as const } : {}), files: attached, ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, conversationId, chat, turn: facts } },
             live,
           })
         : await askAssistant(deps, {
@@ -670,11 +670,12 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   if (input.scheduled !== undefined) {
     const asked = { id: questionId, text: input.text };
     const answer =
-      fixedLine || (reply.kind !== 'model' && reply.kind !== 'summary')
+      fixedLine || reply.kind === 'fixed'
         ? null
         : await sendScheduledAnswer(deps, input.scheduled, { reply, links: linksOf(deps, input, reply.kind === 'model' ? reply : { turnUrls: new Set<string>() }, facts, answerTier), userId, question: asked, bound: joinOrigins(facts.quoted) });
-    // Nothing came of it, so the chat shows no question either; a question that stood there before is the person's.
-    if (answer === null && !takenOver) await withdraw(deps, input, questionId);
+    // Nothing came of it, or only a line that gets no row, so the chat shows no question either; a question that stood
+    // there before is the person's.
+    if ((answer === null || reply.kind === 'summary_line') && !takenOver) await withdraw(deps, input, questionId);
     return { kind: 'answered', question, answer: answer === null ? null : { id: answer.id, at: clock(), markdown: answer.text, sources: [] }, rank };
   }
   const keep = { tier: answerTier, rank, ...(fixedLine ? {} : joinOrigins(input.followUp, facts.quoted)), row: { chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
@@ -800,6 +801,8 @@ async function modelAnswer(
   facts: TurnFacts,
   keep: Omit<KeepInput, 'page'>,
 ): Promise<{ shown: Omit<AnswerTurnAnswer, 'id' | 'at'>; kept: KeptAnswer }> {
+  // The brief is built by code from fresh reads: every link and every escape in it is its own, and it stays whole.
+  if (reply.card === true) return { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) };
   const { tier } = keep;
   const policy = linksOf(deps, input, reply, facts, tier);
   const filtered = filterMarkdownLinks(reply.text, policy);

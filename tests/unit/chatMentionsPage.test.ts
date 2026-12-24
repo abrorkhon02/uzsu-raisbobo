@@ -316,7 +316,7 @@ describe('a search in the "@" list', () => {
 describe('Enter in the message field', () => {
   it.each([
     ['an "@" search', '@fer', ['Ferry timetable', 'Search for “fer”']],
-    ['the skills', '/', ['/remind', '/summary', 'Routines', 'New skill']],
+    ['the skills', '/', ['/remind', '/summary', '/memory', '/chat', 'Routines', 'New skill']],
   ])('sends nothing while the first answer to %s is on its way', async (_, typed, offer) => {
     const answers: Array<() => void> = [];
     const held = (reply: (body: Record<string, unknown>) => Reply) => (body: Record<string, unknown>) => (body.query === '' ? reply(body) : new Promise<Reply>((resolve) => answers.push(() => resolve(reply(body)))));
@@ -402,9 +402,21 @@ describe('the "/" list', () => {
       ['/monday', 'Write my update from monday to friday.', 'Edit /monday'],
       ['/remind', 'Set a reminder', ''],
       ['/summary', 'Sum up a chat', ''],
+      ['/memory', 'What Rais remembers', ''],
+      ['/chat', 'New chat', ''],
       ['Routines', '', ''],
       ['New skill', '', ''],
     ]);
+  });
+
+  it('shows everything when /skills is sent, and sends nothing', async () => {
+    const page = await server(withOwn).open({ finePointer: true });
+    await typeOn(page, '/skills');
+
+    await enter(page);
+    await flush();
+
+    expect([rows(page), sends(page)]).toEqual([['/monday', '/remind', '/summary', '/memory', '/chat', 'Routines', 'New skill'], []]);
   });
 
   it('narrows by the start of a name and by a word of the sentence, the title or the line', async () => {
@@ -417,7 +429,7 @@ describe('the "/" list', () => {
       offered.push(rows(page));
     }
 
-    expect(offered).toEqual([['/monday'], ['/monday'], ['/summary'], ['/summary']]);
+    expect(offered).toEqual([['/monday'], ['/monday'], ['/summary', '/chat'], ['/summary']]);
   });
 
   it('puts an own skill into the field as its command, closes, and sends what is typed', async () => {
