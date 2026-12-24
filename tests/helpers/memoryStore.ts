@@ -1958,6 +1958,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return 'ok';
   }
 
+  async cancelPrivateReminder(userId: number, id: string): Promise<boolean> {
+    if (!(await this.privateReminders(userId)).some((r) => r.id === id)) return false;
+    Object.assign(this.chatReminders.get(id)!, { status: 'canceled', claimedAt: null });
+    return true;
+  }
+
   purgeChatReminders(before: Date): Promise<number> {
     let purged = 0;
     for (const [id, r] of this.chatReminders) {

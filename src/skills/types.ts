@@ -77,7 +77,8 @@ export interface ScheduleWords {
 /** `unknown`: no such skill, and no text. `exists`: the name has a skill already, so the text would change it. `full`: `ROUTINES_MAX` others are on. `kept_full`: `ROUTINES_KEPT_MAX` are kept. */
 export type ScheduleSet = { state: 'set'; routine: Routine; saved: boolean } | { state: 'unknown' | 'exists' | 'skills_full' | 'full' | 'kept_full' };
 
-export type NewRoutine = SchedulePlan & { dueAt: Date } & ({ title: string; text: string } | { skillId: string });
+/** `id` brings a deleted routine back under the id it had. */
+export type NewRoutine = SchedulePlan & { dueAt: Date } & ({ id?: string; title: string; text: string } | { skillId: string });
 
 /** A change by the person. Title and text are for a routine with its own text. */
 export interface RoutineChange {
@@ -113,7 +114,8 @@ export interface RoutineStore {
   createWithSkill(userId: number, words: SkillWords, plan: SchedulePlan & { dueAt: Date }, now: Date): Promise<{ skill: OwnSkill; schedule: SchedulePlan | null } | 'taken' | 'full'>;
   /**
    * Saves a new routine. With `ROUTINES_MAX` others on, one to be on is refused as `full` or saved switched off. `gone`: no
-   * such skill. A skill that has a routine already keeps it as it is, and that one comes back.
+   * such skill, or the id is somebody else's. A skill that has a routine already, and an id the person's own one has, keep
+   * it as it is, and that one comes back.
    */
   create(userId: number, routine: NewRoutine, whenFull: 'refuse' | 'off', now: Date): Promise<Routine | 'full' | 'kept_full' | 'gone'>;
   /** Changes a routine and leaves it on or off; a run under way ends without an answer. Words for the routine of a skill are `gone`. */

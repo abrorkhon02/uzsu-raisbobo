@@ -354,8 +354,13 @@ describe('PrismaStore routines', () => {
 
     const changed = { id, userId: BIG_USER, title: 'Bye', text: 'Say bye', skill: null, days: [2, 4], minuteOfDay: 600, dueAt: new Date('2026-11-08T12:01:00.000Z'), enabled: true, quiet: true, paused: false, failures: 0, claimedAt: null, attempts: 0 };
     expect(await store.routines.change(BIG_USER, id, change, T0)).toEqual(changed);
+    // An undo gives the id along: nobody takes a routine over by it, and its own person brings it back once.
+    const again = { id, title: 'Bye', text: 'Say bye', days: [2, 4], minuteOfDay: 600, dueAt: change.dueAt, on: true, quiet: true };
+    expect(await store.routines.create(other, { ...again, text: 'Mine now' }, 'off', T0)).toBe('gone');
     expect(await store.routines.delete(BIG_USER, id)).toEqual(changed);
     expect(await store.routines.list(BIG_USER)).toEqual([]);
+    expect([await store.routines.create(BIG_USER, again, 'off', T0), await store.routines.create(BIG_USER, again, 'off', T0)]).toEqual([changed, changed]);
+    expect([await store.routines.list(BIG_USER), await store.routines.list(other)]).toEqual([[changed], []]);
   });
 
   it('the migration copies the schedule of a skill with its days, time and state', async () => {
@@ -423,6 +428,18 @@ describe('PrismaStore routines', () => {
     );
 
     expect((await Promise.all(pressed)).toSorted()).toEqual(['full', 'full', 'ok', 'ok']);
+  });
+
+  it('deletes a private reminder of its own person alone, one that is switched off too', async () => {
+    const add = async (text: string): Promise<string> => (await store.createChatReminder({ chatId: BIG_USER, threadId: null, createdBy: BIG_USER, createdByTier: 'exec', text, dueAt: T0, repeat: 'none', createdAt: T0 })).id;
+    const [on, off] = [await add('Call the hall'), await add('Call the printer')];
+    await store.switchPrivateReminder(BIG_USER, off, null, 2);
+
+    expect([await store.cancelPrivateReminder(BIG_USER + 1, on), await store.cancelPrivateReminder(BIG_USER + 1, off)]).toEqual([false, false]);
+    expect(await store.privateReminders(BIG_USER)).toHaveLength(2);
+
+    expect([await store.cancelPrivateReminder(BIG_USER, on), await store.cancelPrivateReminder(BIG_USER, off), await store.cancelPrivateReminder(BIG_USER, off)]).toEqual([true, true, false]);
+    expect(await store.privateReminders(BIG_USER)).toEqual([]);
   });
 
   it('gives a due routine to one of two ticks that claim at once, and again when 10 minutes have passed', async () => {

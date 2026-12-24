@@ -1461,6 +1461,8 @@ export interface Store extends ReminderStore {
    * state. `full`: their private chat has `limit` active ones already, also when several are switched on at once.
    */
   switchPrivateReminder(userId: number, id: string, dueAt: Date | null, limit: number): Promise<'ok' | 'gone' | 'full'>;
+  /** Cancels one of them for good, also one switched off; false when the person has no such reminder. */
+  cancelPrivateReminder(userId: number, id: string): Promise<boolean>;
   /**
    * Deletes finished (sent, canceled, missed) reminders created before the date, and with them those switched off whose
    * only time was before it; returns the count.

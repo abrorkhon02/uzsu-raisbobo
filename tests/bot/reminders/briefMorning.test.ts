@@ -210,6 +210,57 @@ describe('a brief that does not come', () => {
   });
 });
 
+describe("a brief at the person's own days and time", () => {
+  const YESTERDAY = new Date('2026-10-27T12:00:00.000Z');
+  const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
+  const berlin = (time: string): Date => new Date(`${TODAY}T${time}:00.000+01:00`);
+
+  it('later than the reminders lets the reminder come at its hour, once, and then comes with the same tasks', async () => {
+    const h = await morning();
+    await h.store.routines.setBriefPlan(TG.amina.id, { days: EVERY_DAY, minuteOfDay: 11 * 60 }, YESTERDAY);
+    expect(await briefTick(h)).toBe(false);
+
+    h.now.value = NINE;
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ briefed: 0, waiting: 0, sent: 1, failures: 0 });
+    h.now.value = berlin('11:00');
+    expect(await briefTick(h)).toBe(true);
+    await h.app.reminders.runIfDue();
+
+    expect(toAmina(h)).toHaveLength(2);
+    expect(toAmina(h)[0]).toContain(REMINDER);
+    expect(toAmina(h)[1]).toContain('OPS-1 Book the hall');
+  });
+
+  it('on other weekdays lets the reminder come at its hour, and no brief follows', async () => {
+    const h = await morning();
+    await h.store.routines.setBriefPlan(TG.amina.id, { days: [1, 2], minuteOfDay: 9 * 60 }, YESTERDAY);
+
+    h.now.value = NINE;
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ briefed: 0, waiting: 0, sent: 1 });
+    expect(await briefTick(h)).toBe(false);
+
+    expect(toAmina(h)).toHaveLength(1);
+    expect(toAmina(h)[0]).toContain(REMINDER);
+  });
+
+  it('30 minutes after the reminder hour still brings the tasks alone, and a minute later no longer', async () => {
+    const h = await morning();
+    await h.store.routines.setBriefPlan(TG.amina.id, { days: EVERY_DAY, minuteOfDay: 9 * 60 + 30 }, YESTERDAY);
+    h.now.value = NINE;
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ waiting: 1, sent: 0 });
+    h.now.value = berlin('09:30');
+    expect(await briefTick(h)).toBe(true);
+    h.now.value = berlin('09:40');
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ briefed: 1, sent: 0 });
+    expect(toAmina(h)).toHaveLength(1);
+
+    const later = await morning();
+    await later.store.routines.setBriefPlan(TG.amina.id, { days: EVERY_DAY, minuteOfDay: 9 * 60 + 31 }, YESTERDAY);
+    later.now.value = NINE;
+    expect(await later.app.reminders.runIfDue()).toMatchObject({ waiting: 0, sent: 1 });
+  });
+});
+
 describe('a brief whose reader is matched in Linear', () => {
   it('nowhere leaves the reminder to come', async () => {
     const h = await morning();

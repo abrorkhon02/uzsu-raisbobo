@@ -24,6 +24,8 @@ export interface Started {
 export interface ChatServerOptions extends Pick<HarnessOptions, 'calendar' | 'notion' | 'knowledgeIndex' | 'notionSources' | 'defaultModel' | 'brief'> {
   register: AccessRegister;
   webSearchDailyPerUser?: number;
+  /** BRIEF_HOUR; absent, the pages show no brief. */
+  briefHour?: number;
   /** The Notion pages; the knowledge tools are on with them. */
   knowledgeIndex?: KnowledgeIndex;
   /** Absent, nobody can be heard. */
@@ -77,7 +79,7 @@ export async function startChatServer(options: ChatServerOptions): Promise<Start
     ...(options.pages === true ? { pages: { store: h.app.answerDeps.store, access: h.app.access, reads: h.app.answerDeps.memory, botToken: TOKEN, now } } : {}),
     ...(options.chat === false
       ? {}
-      : { chat: { answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery, botToken: TOKEN, now } }),
+      : { chat: { answer: { ...h.app.answerDeps, ...(options.briefHour === undefined ? {} : { briefHour: options.briefHour }), botUsername: () => h.app.bot.botInfo.username }, delivery, botToken: TOKEN, now } }),
   });
   return { h, port: server.port, clockReads, close: () => server.close() };
 }

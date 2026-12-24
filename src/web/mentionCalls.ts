@@ -5,7 +5,7 @@ import type { ShownPick } from '../mentions/mentions';
 import { isMentionKind } from '../mentions/picks';
 import { skillsOf } from '../mentions/skills';
 import type { AnswerRank, ChatContextRow, MentionPick } from '../store/types';
-import { clockTime, minuteOf, nextRun } from '../skills/due';
+import { clockTime, nextRun, readTimes } from '../skills/due';
 import { skillName } from '../skills/names';
 import { skillsOfRows, type SkillRef } from '../skills/resolve';
 import { SKILL_TEXT_MAX, type SchedulePlan } from '../skills/types';
@@ -53,10 +53,8 @@ const shownPlan = ({ days, minuteOfDay, on, quiet }: SchedulePlan): object => ({
 /** The schedule the page sent back; null for anything else. */
 function readPlan(value: unknown): SchedulePlan | null {
   const { days, time, on, quiet = false } = (value ?? {}) as Record<string, unknown>;
-  const minuteOfDay = typeof time === 'string' ? minuteOf(time) : null;
-  if (!Array.isArray(days) || minuteOfDay === null || typeof on !== 'boolean' || typeof quiet !== 'boolean') return null;
-  const valid = days.length > 0 && new Set(days).size === days.length && days.every((day) => Number.isInteger(day) && day >= 1 && day <= 7);
-  return valid ? { days: (days as number[]).toSorted((a, b) => a - b), minuteOfDay, on, quiet } : null;
+  const times = readTimes(days, time);
+  return times === null || typeof on !== 'boolean' || typeof quiet !== 'boolean' ? null : { ...times, on, quiet };
 }
 
 /** The lists of the message field, "@" and "/", the skills a person writes, and the stored picks and skills of the questions a reader is shown. */

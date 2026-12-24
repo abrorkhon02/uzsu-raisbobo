@@ -9,18 +9,25 @@ const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Satur
 /** 1 Monday to 7 Sunday. */
 const isoWeekday = (date: string): number => ((new Date(date).getUTCDay() + 6) % 7) + 1;
 
-/**
- * The first of these weekdays at this Berlin wall-clock time after `after`, by the rule of `addBerlinDays`: a time the
- * clocks skip comes an hour later that day, one they repeat comes once.
- */
-export function nextRun(days: readonly number[], minuteOfDay: number, after: Date): Date {
+/** Every weekday, 1 Monday to 7 Sunday. */
+export const EVERY_DAY: readonly number[] = [1, 2, 3, 4, 5, 6, 7];
+
+export const runsOn = (days: readonly number[], date: string): boolean => days.includes(isoWeekday(date));
+
+/** This Berlin wall-clock time on a date, by the rule of `addBerlinDays`: a time the clocks skip comes an hour later that day, one they repeat comes once. */
+export function runOn(date: string, minuteOfDay: number): Date {
   const wallClock = new Date(berlinDayStart(PLAIN_DAY).getTime() + minuteOfDay * 60 * 1000);
+  return addBerlinDays(wallClock, (Date.parse(date) - Date.parse(PLAIN_DAY)) / DAY_MS);
+}
+
+/** The first of these weekdays at this Berlin wall-clock time after `after`. */
+export function nextRun(days: readonly number[], minuteOfDay: number, after: Date): Date {
   const today = berlinDate(after);
   // The eighth day is needed when the one weekday is today and its time has passed.
   for (let ahead = 0; ahead <= 7; ahead += 1) {
     const date = addDays(today, ahead);
-    if (!days.includes(isoWeekday(date))) continue;
-    const at = addBerlinDays(wallClock, (Date.parse(date) - Date.parse(PLAIN_DAY)) / DAY_MS);
+    if (!runsOn(days, date)) continue;
+    const at = runOn(date, minuteOfDay);
     if (at > after) return at;
   }
   throw new Error('a schedule needs a weekday');
@@ -35,6 +42,14 @@ export function clockTime(minuteOfDay: number): string {
 export function minuteOf(time: string): number | null {
   const [, hour, minute] = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time) ?? [];
   return hour === undefined ? null : Number(hour) * 60 + Number(minute);
+}
+
+/** The weekdays and the time a page sends, [1, 3] and "09:00"; null for anything else. */
+export function readTimes(days: unknown, time: unknown): { days: number[]; minuteOfDay: number } | null {
+  const minuteOfDay = typeof time === 'string' ? minuteOf(time) : null;
+  if (!Array.isArray(days) || minuteOfDay === null) return null;
+  const valid = days.length > 0 && new Set(days).size === days.length && days.every((day) => Number.isInteger(day) && day >= 1 && day <= 7);
+  return valid ? { days: (days as number[]).toSorted((a, b) => a - b), minuteOfDay } : null;
 }
 
 /** "every day", "every Monday", "every Monday, Wednesday and Friday". */

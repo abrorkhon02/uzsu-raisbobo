@@ -1696,6 +1696,13 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     });
   }
 
+  async cancelPrivateReminder(userId: number, id: string): Promise<boolean> {
+    const count = await this.prisma.$executeRaw`
+      UPDATE "chat_reminders" SET "status" = 'canceled', "claimed_at" = NULL
+      WHERE "id" = ${id}::uuid AND "chat_id" = ${BigInt(userId)} AND "created_by" = ${BigInt(userId)} AND "status" IN ('active', 'off')`;
+    return count > 0;
+  }
+
   purgeChatReminders(before: Date): Promise<number> {
     return this.prisma.$executeRaw`
       DELETE FROM "chat_reminders"

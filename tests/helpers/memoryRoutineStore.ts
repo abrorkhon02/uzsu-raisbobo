@@ -59,7 +59,7 @@ export class MemoryRoutineStore implements RoutineStore {
   private insert(userId: number, routine: NewRoutine, skill: OwnSkill | null): Routine {
     const { days, minuteOfDay, dueAt, on, quiet } = routine;
     const asks = 'skillId' in routine ? { title: null, text: null, skill: { id: skill!.id, name: skill!.name } } : { title: routine.title, text: routine.text, skill: null };
-    const row: Routine = { ...asks, id: skill?.id ?? randomUUID(), userId, days, minuteOfDay, dueAt, enabled: on, quiet, ...FRESH };
+    const row: Routine = { ...asks, id: skill?.id ?? ('text' in routine ? routine.id : undefined) ?? randomUUID(), userId, days, minuteOfDay, dueAt, enabled: on, quiet, ...FRESH };
     this.rows.set(row.id, row);
     return { ...row };
   }
@@ -93,6 +93,9 @@ export class MemoryRoutineStore implements RoutineStore {
       if (skill === null) return 'gone';
       const standing = this.rows.get(skill.id);
       if (standing !== undefined) return this.shown(standing);
+    } else if (routine.id !== undefined) {
+      const standing = this.rows.get(routine.id);
+      if (standing !== undefined) return standing.userId === userId ? this.shown(standing) : 'gone';
     }
     if (this.kept(userId).length >= ROUTINES_KEPT_MAX) return 'kept_full';
     const full = routine.on && this.full(userId);

@@ -88,12 +88,15 @@ export class PrismaRoutineStore implements RoutineStore {
         if (!(await ownSkills(tx, userId)).some(({ id }) => id === routine.skillId)) return 'gone';
         const standing = ofSkill(kept, routine.skillId);
         if (standing !== undefined) return standing;
+      } else if (routine.id !== undefined) {
+        const standing = byId(kept, routine.id);
+        if (standing !== undefined) return standing;
       }
       if (kept.length >= ROUTINES_KEPT_MAX) return 'kept_full';
       const full = routine.on && isFull(kept);
       if (full && whenFull === 'refuse') return 'full';
       const id = await insertRoutine(tx, userId, { ...routine, on: routine.on && !full }, now);
-      return byId(await routinesOf(tx, userId), id)!;
+      return byId(await routinesOf(tx, userId), id) ?? 'gone';
     });
   }
 
@@ -200,10 +203,11 @@ const isFull = (routines: readonly Routine[], except?: string): boolean => routi
 /** The routine of a skill has the id of its skill, as those of the migration do; so it keeps its id over a deletion and its undo. */
 async function insertRoutine(tx: Prisma.TransactionClient, userId: number, routine: NewRoutine, now: Date): Promise<string> {
   const { days, minuteOfDay, dueAt, on, quiet } = routine;
-  const { id, title, text, skillId } = 'skillId' in routine ? { id: routine.skillId, title: null, text: null, skillId: routine.skillId } : { id: randomUUID(), title: routine.title, text: routine.text, skillId: null };
+  const { id, title, text, skillId } = 'skillId' in routine ? { id: routine.skillId, title: null, text: null, skillId: routine.skillId } : { id: routine.id ?? randomUUID(), title: routine.title, text: routine.text, skillId: null };
   await tx.$executeRaw`
     INSERT INTO "routines" ("id", "user_id", "title", "text", "skill_id", "days", "minute_of_day", "due_at", "enabled", "quiet", "created_at", "updated_at")
-    VALUES (${id}::uuid, ${BigInt(userId)}, ${title}, ${text}, ${skillId}::uuid, ${[...days]}::smallint[], ${minuteOfDay}, ${dueAt}, ${on}, ${quiet}, ${now}, ${now})`;
+    VALUES (${id}::uuid, ${BigInt(userId)}, ${title}, ${text}, ${skillId}::uuid, ${[...days]}::smallint[], ${minuteOfDay}, ${dueAt}, ${on}, ${quiet}, ${now}, ${now})
+    ON CONFLICT ("id") DO NOTHING`;
   return id;
 }
 

@@ -111,7 +111,7 @@ export interface ReminderServiceOptions {
   owner?: number;
   /** In `all` mode these people have the morning brief instead, on every day it brings their tasks. */
   briefRecipients: readonly number[];
-  /** The Berlin hour of the morning brief. */
+  /** The Berlin hour of the morning brief for whoever set no time of their own. */
   briefHour: number;
   /** The groups that show tasks; without any nothing is posted. */
   departments: DepartmentsConfig;
@@ -145,7 +145,7 @@ interface PersonDay {
   /** Yesterday's run ended with something left to do. */
   yesterdayOpen: boolean;
   /** `message`: the run writes to the person. Else only the posts are its work: the brief brought the tasks, or may still. */
-  morning: 'message' | 'briefed' | 'waiting';
+  morning: 'message' | 'instead' | 'briefed' | 'waiting';
 }
 
 /** What claiming one person's tasks came to. */
@@ -356,12 +356,13 @@ export class ReminderService {
     return this.options.mode === 'all' && this.options.briefRecipients.includes(telegramId);
   }
 
-  /** Whether this run writes to the person, or the morning brief does. */
+  /** Whether this run writes to the person, `instead` of a brief that did not go out or by itself, or the morning brief does. */
   private async morning({ entry }: Recipient, now: Date, summary: RunSummary): Promise<PersonDay['morning']> {
     if (!this.hasBrief(entry.telegramId)) return 'message';
-    const { store, briefHour } = this.options;
-    const morning = await morningOf(store, entry.telegramId, now, briefHour);
-    if (morning === 'reminder') return 'message';
+    const { store, briefHour, reminderHour } = this.options;
+    const morning = await morningOf(store, entry.telegramId, now, { brief: briefHour, reminder: reminderHour });
+    if (morning === 'beside') return 'message';
+    if (morning === 'instead') return 'instead';
     if (morning === 'wait') {
       // A failure keeps the run open, so the next attempt asks again.
       summary.waiting += 1;
@@ -452,7 +453,7 @@ export class ReminderService {
     if (tasks.some(({ issue }) => lacksDepartment(departments, issue))) summary.unplaced += 1;
     const ordered = inMessageOrder(tasks);
     const posted = await this.postTasks({ person, entry }, ordered, today, summary);
-    if (morning !== 'message') {
+    if (morning === 'briefed' || morning === 'waiting') {
       // The brief showed the tasks put off until today, so they are over.
       if (morning === 'briefed') for (const { issueId } of snoozed) await store.deleteSnooze(person.id, issueId);
       return;
@@ -468,7 +469,7 @@ export class ReminderService {
     let claimed: Claimed;
     let delivery: Delivery;
     try {
-      if (this.hasBrief(entry.telegramId) && !(await takeOver(store, entry.telegramId, now))) {
+      if (morning === 'instead' && !(await takeOver(store, entry.telegramId, now))) {
         summary.waiting += 1;
         summary.failures += 1;
         await store.failJobRun(key);
