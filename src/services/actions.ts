@@ -1296,16 +1296,28 @@ export class ActionService {
     return { identifier: null, nextAt: saved };
   }
 
+  /** The waiting routine card of the person's private chat of this id, or the newer one in its place. */
+  private async waitingRoutineCard(telegramUserId: number, cardId: string): Promise<{ row: PendingAction; asked: RoutinePayload } | null> {
+    const row = await this.newestVersion(telegramUserId, cardId);
+    if (row === null || row.chatId !== telegramUserId || row.state !== 'pending') return null;
+    const asked = parsePayload(row.payload);
+    return asked?.kind === 'save_routine' ? { row, asked } : null;
+  }
+
+  /** What the card says whose form is being saved, null when it no longer waits. */
+  async routineCard(telegramUserId: number, cardId: string): Promise<RoutinePayload | null> {
+    return (await this.waitingRoutineCard(telegramUserId, cardId))?.asked ?? null;
+  }
+
   /**
    * Ends a waiting routine card of the person's private chat as saved, with what the form opened from it has just stored;
    * `after` tells the chat. A card about anything else, or one that no longer waits, is left as it is.
    */
   async endSavedCard(telegramUserId: number, cardId: string, saved: SavedRoutine): Promise<{ after?: () => Promise<void> }> {
     const { store, clock, logger } = this.options;
-    const row = await this.newestVersion(telegramUserId, cardId);
-    if (row === null || row.chatId !== telegramUserId || row.state !== 'pending') return {};
-    const asked = parsePayload(row.payload);
-    if (asked?.kind !== 'save_routine') return {};
+    const waiting = await this.waitingRoutineCard(telegramUserId, cardId);
+    if (waiting === null) return {};
+    const { row, asked } = waiting;
     const { days, minuteOfDay, quiet, title, text } = saved;
     const about = asked.of === 'own' ? saved.id === (asked.routineId ?? cardId) : asked.of === 'skill' ? saved.id === asked.skill.id : saved.id === 'brief';
     if (!about) return {};

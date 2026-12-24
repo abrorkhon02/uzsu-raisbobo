@@ -5,6 +5,7 @@ import { briefOf } from '../mentions/skills';
 import type { SavedRoutine } from '../services/actions';
 import { briefState, setBrief, type BriefState } from '../skills/briefRoutine';
 import { clockTime, nextRun, readTimes } from '../skills/due';
+import { overtaken } from '../skills/saveRoutine';
 import { ROUTINE_TEXT_MAX, ROUTINE_TITLE_MAX, ROUTINES_KEPT_MAX, ROUTINES_MAX, type NewRoutine, type Routine } from '../skills/types';
 import type { AnswerRank } from '../store/types';
 import { MAX_MEMBER_REMINDERS, MAX_PERSONAL_REMINDERS } from '../tools/definitions';
@@ -17,10 +18,10 @@ export interface RoutineCallDeps {
   mayChange: (userId: number) => boolean;
   /** Whether one of these texts holds the access key of a case. */
   holdsKey: (texts: readonly string[]) => Promise<boolean>;
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'assistant' | 'logger' | 'clock' | 'brief' | 'briefRecipients' | 'briefHour' | 'endSavedCard'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'assistant' | 'logger' | 'clock' | 'brief' | 'briefRecipients' | 'briefHour' | 'routineCard' | 'endSavedCard'>;
 }
 
-const ROUTINE_ACTIONS = ['routines', 'routine_create', 'routine_change', 'routine_delete', 'routine_restore', 'routine_switch', 'reminders', 'reminder_switch', 'reminder_delete'] as const;
+export const ROUTINE_ACTIONS = ['routines', 'routine_create', 'routine_change', 'routine_delete', 'routine_restore', 'routine_switch', 'reminders', 'reminder_switch', 'reminder_delete'] as const;
 export type RoutineAction = (typeof ROUTINE_ACTIONS)[number];
 export const isRoutineAction = (action: string): action is RoutineAction => (ROUTINE_ACTIONS as readonly string[]).includes(action);
 
@@ -99,6 +100,11 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
 
   async function changeBrief(userId: number, hour: number | undefined, times: { days: readonly number[]; minuteOfDay: number; on?: true }, card: string | undefined): Promise<ChatOutcome> {
     if (hour === undefined) return stated('gone');
+    const asked = card === undefined ? null : await answer.routineCard(userId, card);
+    if (asked?.before !== undefined) {
+      const current = await briefState(store, userId, hour, clock());
+      if (overtaken({ days: [...current.days], minuteOfDay: current.minuteOfDay, quiet: false }, { days: [...times.days], minuteOfDay: times.minuteOfDay, quiet: false }, asked.before)) return stated('changed');
+    }
     const brief = await setBrief(store, userId, hour, times, clock());
     if (brief.next !== null) await endCard(userId, card, { id: BRIEF, title: null, text: null, days: brief.days, minuteOfDay: brief.minuteOfDay, quiet: false, dueAt: brief.next });
     return stated('ok', { routine: shownBrief(brief) });
@@ -106,7 +112,14 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
 
   /** Brings a routine the person has to what a form says, `text` for one with their own words; one that is like that already stays untouched. */
   async function bring(userId: number, routine: Routine, { text, card, ...plan }: { days: readonly number[]; minuteOfDay: number; quiet?: boolean; on?: true; text?: string | undefined; card: string | undefined }): Promise<ChatOutcome> {
-    const words = text === undefined || text === routine.text ? {} : { words: { title: await answer.assistant.routineTitle(text, userId), text } };
+    const waiting = card === undefined ? null : await answer.routineCard(userId, card);
+    const asked = waiting !== null && (routine.skill === null ? waiting.routineId === routine.id : waiting.skill?.id === routine.skill.id) ? waiting : null;
+    if (asked?.before !== undefined) {
+      const said = ({ days, minuteOfDay, quiet }: Pick<Routine, 'days' | 'minuteOfDay' | 'quiet'>, own: string | null) => ({ days, minuteOfDay, quiet, ...(routine.skill === null ? { title: routine.title, text: own } : {}) });
+      if (overtaken(said(routine, routine.text), said({ ...plan, days: [...plan.days], quiet: plan.quiet ?? routine.quiet }, text ?? routine.text), asked.before)) return stated('changed');
+    }
+    const title = text === undefined ? routine.title : asked?.text === text && asked.of === 'own' ? asked.title : text === routine.text ? routine.title : await answer.assistant.routineTitle(text, userId);
+    const words = text === undefined || title === null || (text === routine.text && title === routine.title) ? {} : { words: { title, text } };
     const now = clock();
     const changed = await store.routines.change(userId, routine.id, { ...plan, ...words, dueAt: nextRun(plan.days, plan.minuteOfDay, now) }, now);
     if (typeof changed === 'string') return stated(changed);
@@ -154,7 +167,8 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
         // Asked before the title is written, which costs a model call; the store decides.
         if (kept.length >= ROUTINES_KEPT_MAX) return stated('kept_full');
         if (kept.filter(({ enabled }) => enabled).length >= ROUTINES_MAX) return stated('full');
-        const asks = typeof asked === 'string' ? { title: await answer.assistant.routineTitle(asked, userId), text: asked, ...(id === undefined ? {} : { id }) } : asked;
+        const from = card === undefined || typeof asked !== 'string' ? null : await answer.routineCard(userId, card);
+        const asks = typeof asked === 'string' ? { title: from?.of === 'own' && from.text === asked ? from.title : await answer.assistant.routineTitle(asked, userId), text: asked, ...(id === undefined ? {} : { id }) } : asked;
         const now = clock();
         const made = await store.routines.create(userId, { ...asks, ...plan, dueAt: nextRun(times.days, times.minuteOfDay, now) }, 'refuse', now);
         // An id of the person's own that is taken by somebody else is not told apart from a malformed one.
@@ -201,9 +215,11 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
       });
     },
 
-    async routine_switch(userId, { id, on, kind }) {
-      // A page loaded before the release switches a reminder by this call: `gone` would tell the person that it is deleted.
+    async routine_switch(userId, { id: named, on, kind }) {
+      // A page loaded before the release of the routines (2026-12-24) switches a reminder by this call, `gone` would tell the person
+      // that it is deleted, and names the brief by its kind alone.
       if (kind === 'reminder') return BAD;
+      const id = kind === BRIEF ? BRIEF : named;
       if (typeof on !== 'boolean' || (id !== BRIEF && !isId(id))) return BAD;
       return changingOwn(userId, async (rank) => {
         if (id === BRIEF) {

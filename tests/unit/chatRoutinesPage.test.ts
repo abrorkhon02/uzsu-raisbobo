@@ -294,6 +294,16 @@ describe('the form of a routine', () => {
     expect(sent(page, 'routine_change')).toEqual([{ id: 'o1', text: 'List what is late', days: [1, 2, 3, 4, 5], time: '17:30', quiet: false }]);
   });
 
+  it('closes the form and says so when the routine was changed elsewhere after its card was made', async () => {
+    const page = await openRoutines([BRIEF], { '/api/chat/routine_change': () => ok({ state: 'changed' }) });
+    await tapRow(page, 'brief');
+    await page.click(day(page, 6));
+
+    await save(page);
+
+    expect([toast(page).includes('Changed in the meantime'), page.doc.body.querySelector('.sheet.routine')]).toEqual([true, null]);
+  });
+
   it('changes the brief by days and time alone, with nothing to write or delete', async () => {
     const page = await openRoutines([BRIEF], { '/api/chat/routine_change': () => ok({ state: 'ok', routine: BRIEF }) });
     await tapRow(page, 'brief');

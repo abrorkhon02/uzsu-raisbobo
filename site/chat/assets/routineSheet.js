@@ -5,6 +5,7 @@ import { cut, dictation, glyph, make, sheetFrame, stateOf, TEXT_MAX } from './fo
 
 export const FULL = 'Five routines can run at once';
 export const GONE = 'Already deleted';
+export const CHANGED = 'Changed in the meantime';
 const KEPT = '20 routines is the limit';
 const FAILED = 'That did not work. Try again.';
 
@@ -95,10 +96,10 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
     }
     if (view !== mine) return;
     busy(false);
-    if (state === 'gone') {
+    if (state === 'gone' || state === 'changed') {
       shut({ keep: false });
       saved();
-      toast.tell(GONE);
+      toast.tell(state === 'gone' ? GONE : CHANGED);
       return;
     }
     tell({ full: FULL, kept_full: KEPT }[state] ?? FAILED);

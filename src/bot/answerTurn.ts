@@ -19,6 +19,7 @@ import { samePicks } from '../mentions/picks';
 import type { Person } from '../people';
 import { resolveSkill, type ResolvedSkill } from '../skills/resolve';
 import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, MentionPick, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
+import type { RoutinePayload } from '../tools/actions';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import { sendScheduledAnswer, type ScheduledRun } from './scheduledAnswer';
 import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, type FileRefusal, type UploadedFile } from './attachments';
@@ -60,6 +61,8 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 
   openCards: ActionService['openCards'];
   /** `ActionService.cardUnderChange`. */
   cardUnderChange: ActionService['cardUnderChange'];
+  /** `ActionService.routineCard`. */
+  routineCard: (userId: number, cardId: string) => Promise<RoutinePayload | null>;
   /** `ActionService.endSavedCard`. The chat is told after the call has its answer; shutdown waits for that. */
   endSavedCard: (userId: number, cardId: string, saved: SavedRoutine) => Promise<void>;
 };

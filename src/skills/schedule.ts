@@ -97,10 +97,10 @@ async function run(deps: RoutineRunnerDeps, ending: Ending, state: Run, routine:
     outcome = await runOne(deps, ending, state, routine, routine.claimedAt!);
   } catch (error) {
     // The claim stays and runs out: whatever failed here is a store that could not be reached.
-    logError(logger, error, 'skill_schedule_failed');
+    logError(logger, error, 'routine_failed');
     outcome = 'retry';
   }
-  logger.info({ event: 'skill_schedule', outcome, attempts: routine.attempts, failures: routine.failures }, 'routine');
+  logger.info({ event: 'routine_run', outcome, attempts: routine.attempts, failures: routine.failures }, 'routine');
   return outcome;
 }
 
@@ -179,7 +179,7 @@ async function runOne(deps: RoutineRunnerDeps, ending: Ending, state: Run, routi
     if (left === null && (sent !== undefined || routine.attempts >= SCHEDULE_MAX_ATTEMPTS)) return accessUnknown();
     if (left !== null && left.kind !== 'exec') return offWithoutAccess();
   }
-  if (result.kind === 'failed') logError(answer.logger, result.error, 'skill_schedule_failed');
+  if (result.kind === 'failed') logError(answer.logger, result.error, 'routine_failed');
   // Nothing was handed over (the model is down, a limit, a skill renamed meanwhile), so the date is not over yet.
   return sent === undefined ? again() : failed();
 }

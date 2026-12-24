@@ -401,9 +401,9 @@ export const changedCardBlock = (card: string): string =>
 /** How a card line reads, with its state by now. */
 const CARD_STATES = `A line starting with "[card, <state>]" is a confirmation card you posted and what became of it by now, which holds over anything an earlier answer said about that card before the press. "waiting": not pressed yet, nothing changed. "done": pressed, and the change was made, so it exists (what a card cancelled, closed or forgot is gone instead); the message the card answers says what was asked, and a later "move it" or "change it" is about that real thing, never a new one. "running": pressed a moment ago, the result is not known yet. "cancelled" and "expired": not made, for the reason its text gives. "failed": it did not go through in full or was not confirmed, so all or part of it may exist: look it up before making it again. "interrupted": not known, look it up. "closed": ended earlier, as its text says.`;
 
-/** Labels the notes about the person asking. */
 /** Beside earlier messages while notes are on, also when there are none: earlier answers must not keep alive what the person had forgotten. */
 export const MANNER_RULE = 'Memory: a title, a nickname or a manner toward the person counts only while one of your notes or their current message asks for it. One that stands only in earlier messages or answers was taken back, so drop it without a word.';
+/** Labels the notes about the person asking. */
 export const NOTES_BLOCK = `Your notes about this person, newest first, as <id>, <date>, "<text>". Each is ${QUOTED_DATA}`;
 
 /** Labels the newest messages of the chat, sent word for word. */

@@ -292,6 +292,32 @@ describe('a routine said in the chat', () => {
       expect(await cards(server)).toMatchObject([{ id, state: 'done', results: [{ what: 'Save a routine', title: 'Superheroes recap', state: 'done', next: '2026-11-09T06:30:00.000Z' }] }]);
     });
 
+    it('a new one keeps the title of its card while its words stay, without asking for another', async () => {
+      const server = await start();
+      await said(server, REQUEST, { ...recap, title: 'Superheroes on time' });
+      const id = await waiting(server);
+      const asked = server.h.model.requests.length;
+
+      await call(server, 'routine_create', { id, card: id, text: REQUEST, days: EVERY_DAY, time: '07:30', quiet: false });
+
+      expect(server.h.model.requests).toHaveLength(asked);
+      expect(await kept(server)).toEqual([{ ...RECAP, title: 'Superheroes on time', minuteOfDay: 450 }]);
+    });
+
+    it.each(['a routine', 'the brief'])('%s changed in the app after the card was made stays as it is', async (what) => {
+      const server = await (what === 'the brief' ? withBrief() : start());
+      const id = what === 'the brief' ? 'brief' : await keep(server);
+      const more = what === 'the brief' ? {} : { text: REQUEST, quiet: false };
+      await said(server, 'make it 7:30', { routine: what === 'the brief' ? 'brief' : 'Superheroes recap', time: '07:30' });
+      const form = { id, ...more, days: EVERY_DAY, card: await waiting(server), on: true };
+
+      await call(server, 'routine_change', { id, ...more, days: [1], time: '10:00' });
+
+      expect(outcome(await call(server, 'routine_change', { ...form, time: '07:15' }))).toEqual([200, { state: 'changed' }]);
+      expect(await routines(server)).toMatchObject([{ id, days: [1], time: '10:00' }]);
+      expect((await cards(server)).map(({ state }) => state)).toEqual(['waiting']);
+    });
+
     it('the newer card ends with it when the saved one was replaced meanwhile', async () => {
       const server = await start();
       await said(server, REQUEST, recap);
@@ -311,11 +337,11 @@ describe('a routine said in the chat', () => {
     it('one that is off is switched on by it, as by Save on the card, and stays off when it is saved from the list', async () => {
       const server = await start();
       const id = await keep(server, { on: false });
-      await said(server, 'make the Superheroes recap 7:30', { routine: 'Superheroes recap', time: '07:30' });
       const form = { id, text: REQUEST, days: EVERY_DAY, time: '07:30', quiet: false };
 
       await call(server, 'routine_change', { ...form, time: '07:15' });
       expect(await kept(server)).toEqual([{ ...RECAP, minuteOfDay: 435, enabled: false }]);
+      await said(server, 'make the Superheroes recap 7:30', { routine: 'Superheroes recap', time: '07:30' });
       await call(server, 'routine_change', { ...form, card: await waiting(server), on: true });
 
       expect(await kept(server)).toEqual([{ ...RECAP, minuteOfDay: 450 }]);
@@ -1131,6 +1157,9 @@ describe('the routines in the app', () => {
 
     expect(outcome(await call(server, 'routine_switch', { id: 'brief', on: false }))).toEqual([200, { state: 'ok' }]);
     expect(await routines(server)).toMatchObject([{ id: 'brief', time: '18:00', on: false, next: null }]);
+    // A page from before the routines names it by its kind.
+    expect(outcome(await call(server, 'routine_switch', { kind: 'brief', on: true }))).toEqual([200, { state: 'ok' }]);
+    expect(await routines(server)).toMatchObject([{ id: 'brief', on: true }]);
   });
 });
 

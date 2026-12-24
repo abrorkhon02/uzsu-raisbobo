@@ -358,7 +358,7 @@ async function main(): Promise<void> {
     { runNow: true },
   );
   const routines = routineRunner({ answer: { ...app.answerDeps, botUsername: () => (app.bot.isInited() ? app.bot.botInfo.username : undefined) }, delivery: app.delivery });
-  const stopRoutineTicks = scheduleEvery(logger, 'skill_schedules', SCHEDULE_TICK_MS, () => routines.tick(), { runNow: true });
+  const stopRoutineTicks = scheduleEvery(logger, 'routines', SCHEDULE_TICK_MS, () => routines.tick(), { runNow: true });
   const { feedback, recaps } = app;
   // No tick at the start: a word written while the bot was down must first be read, or a recap above it would be edited.
   const stopRecaps = recaps === null ? null : scheduleEvery(logger, 'app_recaps', RECAP_TICK_MS, () => recaps.tick());

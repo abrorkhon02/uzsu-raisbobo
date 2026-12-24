@@ -20,6 +20,9 @@ type Setting = Times & { title?: string | null; text?: string | null };
 const same = (a: Setting, b: Setting): boolean => a.days.join() === b.days.join() && a.minuteOfDay === b.minuteOfDay && a.quiet === b.quiet && a.title === b.title && a.text === b.text;
 const timesOf = ({ days, minuteOfDay, quiet }: Times): Times => ({ days, minuteOfDay, quiet });
 
+/** Whether the routine was changed in the app after the card was made, to something else than what is wanted now: that change stays. */
+export const overtaken = (current: Setting, wanted: Setting, before: Setting | undefined): boolean => !same(current, wanted) && (before === undefined || !same(current, before));
+
 /**
  * Stores what a pressed card says and switches it on: when it runs next, or why nothing was saved. `id` is the one a new
  * routine gets, so that the same press makes it once. What was changed in the app after the card was made stays as it is.
@@ -27,7 +30,6 @@ const timesOf = ({ days, minuteOfDay, quiet }: Times): Times => ({ days, minuteO
 export async function saveRoutine({ store, clock, brief }: RoutineDeps, userId: number, payload: RoutinePayload, id: string): Promise<Date | RoutineNote> {
   const times = timesOf(payload);
   const now = clock();
-  const overtaken = (current: Setting, wanted: Setting, before: Setting | undefined): boolean => !same(current, wanted) && (before === undefined || !same(current, before));
   if (payload.of === 'brief') {
     if (brief?.gets(userId) !== true) return 'no_brief';
     const state = await briefState(store, userId, brief.hour, now);

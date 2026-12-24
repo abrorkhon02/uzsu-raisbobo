@@ -69,6 +69,7 @@ describe('a question in the private chat', () => {
     await ask(h, 'when shall we talk?');
     // Behind the preamble.
     expect(blocks(h)[1]!.split('\n').slice(1)).toEqual([`${row!.id.slice(0, 8)}, 2026-11-08, "No calls before 10"`]);
+    expect(blocks(h)[2]).toContain('a nickname or a manner toward the person counts only while one of your notes or their current message asks for it');
   });
 
   it('replaces the note whose short id is given', async () => {
@@ -337,10 +338,13 @@ describe('who sees the notes', () => {
     const h = await harness();
     await keep(h, 'No calls before 10');
     await h.rawStore.notes.setEnabled(AMINA, false);
-    h.model.script(text('At 11.'));
+    h.model.script(text('At 11.'), text('At 12 then.'));
 
     await ask(h, 'when shall we talk?');
+    await ask(h, 'and later?');
 
+    expect(sent(h)).toContain('At 11.');
+    expect(sent(h)).not.toContain('a nickname or a manner toward the person');
     expect(sent(h)).toContain('this person switched your notes about them off');
     expect(sent(h)).not.toContain('No calls before 10');
     expect(offered(h)).toEqual([]);

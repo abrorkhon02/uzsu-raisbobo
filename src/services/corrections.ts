@@ -131,9 +131,14 @@ const JOINS = new RegExp(JOINING, 'iu');
 const OPENS_JOINING = new RegExp(`^[^\\p{L}\\p{N}]*${JOINING}`, 'iu');
 /** Wording that takes something out of a list: "remove Oyatullo", "without the badges". The Uzbek ending "siz" is "without" after a name, and "you" after a verb ("qilasiz"). */
 const TAKES_OUT = new RegExp(
-  word("remove|delete|drop|without|except|exclude|leave out|take out|(?:leave|take) \\p{L}+ out|entfern\\p{L}*|streich\\p{L}*|lösch\\p{L}*|ohne|außer|убер\\p{L}*|удал\\p{L}*|без|кроме|olib tashla\\p{L}*|o[ʻʼ'‘’`]?chir\\p{L}*|[\\p{L}ʻʼ'‘’`]+(?<![ay])siz|олиб ташла\\p{L}*|ўчир\\p{L}*|\\p{L}+(?<![аяй])сиз"),
+  word("remove|delete|drop|without|except|exclude|leave out|take out|(?:leave|take) \\p{L}+ out|entfern\\p{L}*|streich\\p{L}*|lösch\\p{L}*|ohne|außer|убер\\p{L}*|удал\\p{L}*|без|кроме|olib tashla\\p{L}*|o[ʻʼ'‘’`]?chir\\p{L}*|[\\p{L}ʻʼ'‘’`]+(?<![ay]|yap|[iu]b|[gkq]an)siz|олиб ташла\\p{L}*|ўчир\\p{L}*|\\p{L}+(?<![аяй]|яп|[иу]б|[гкқ]ан)сиз"),
   'iu',
 );
+/** "Madinasiz", without Madina: after a or y the ending alone could be a verb's, so the name has to be one on the card. */
+const saysWithout = (words: string, name: string | null | undefined): boolean => {
+  const said = plain(words).split(' ');
+  return plain(name ?? '').split(' ').some((part) => part !== '' && (said.includes(`${part}siz`) || said.includes(`${part}сиз`)));
+};
 /** Shortest title word that tells what a message is about. */
 const SUBJECT_LETTERS = 3;
 /** Two words that start with this many equal letters are one word in another form ("flyer", "flyers"). */
@@ -196,20 +201,26 @@ function covers(next: ActionPayload, old: ActionPayload): { named: boolean } | n
   return all ? { named: before.named } : null;
 }
 
-/** Whether `next` is the list of new tasks `old` with some of them left out: each of its tasks is there, for the same person on the same board and day. */
-function leavesOut(next: ActionPayload, old: ActionPayload): boolean {
+/**
+ * Whether `next` is the list of new tasks `old` with some of them left out: each of its tasks is there, for the same person on the same board. Words that
+ * ask for one more thing mean the same list only when the day and the text are the same too: else it is a second one.
+ */
+function leavesOut(next: ActionPayload, old: ActionPayload, words: string): boolean {
+  const whole = ADDS.test(words);
   const tasks = (payload: ActionPayload): string[] | null => {
     const steps = stepsOf(payload);
-    return steps.every((step) => step.kind === 'create_issue') ? steps.map((step) => JSON.stringify([plain(step.title), step.teamId, step.assigneeId, step.dueDate, step.description])) : null;
+    return steps.every((step) => step.kind === 'create_issue') ? steps.map((step) => JSON.stringify([plain(step.title), step.teamId, step.assigneeId, ...(whole ? [step.dueDate, step.description] : [])])) : null;
   };
   const left = tasks(old);
   const kept = tasks(next);
   if (left === null || kept === null || kept.length >= left.length) return false;
-  return kept.every((task) => {
+  const out = [...stepsOf(old)];
+  const shorter = kept.every((task) => {
     const at = left.indexOf(task);
-    if (at >= 0) left.splice(at, 1);
+    if (at >= 0) [left, out].forEach((list) => list.splice(at, 1));
     return at >= 0;
   });
+  return shorter && (TAKES_OUT.test(words) || out.some((step) => step.kind === 'create_issue' && saysWithout(words, step.assigneeName)));
 }
 
 /** Whether both cards set one and the same part, on whatever target; cards without parts always do. A new state for one task does not correct a due date of another. */
@@ -360,7 +371,7 @@ function newVersion(next: ActionPayload, nextTitles: readonly string[], old: Act
   if (old.kind === 'save_routine' && next.kind === 'save_routine') return !onOtherThings(steps, kept);
   const adds = ADDS.test(own);
   if (writesAll(steps, kept, adds)) return true;
-  if (TAKES_OUT.test(own) && leavesOut(next, old)) return true;
+  if (leavesOut(next, old, own)) return true;
   const joins = OPENS_JOINING.test(own) || (JOINS.test(own) && !holdsTitles(nextTitles, titles.filter(stays)));
   if (own === '' || adds || joins || ASKS_TO_ADD.test(own) || ASKS_ANEW.test(own) || onOtherThings(steps, kept) || !sameInvite(steps, kept)) return false;
   const families = new Set(kept.map((step) => familyOf(step.kind)));
@@ -380,10 +391,8 @@ export function correctedCards(waiting: readonly PostedCard[], { payload: next, 
   const covered = same.filter(({ named }) => !named).map(({ card }) => card);
   if (changes !== undefined) return earlier.filter((card) => (card.id === changes.cardId ? newVersion(next, titles, card.payload, changes.titles, words) : covered.includes(card)));
   if (covered.length > 0) return covered;
-  if (TAKES_OUT.test(words)) {
-    const longer = earlier.findLast((card) => leavesOut(next, card.payload));
-    if (longer !== undefined) return [longer];
-  }
+  const longer = earlier.findLast((card) => leavesOut(next, card.payload, words));
+  if (longer !== undefined) return [longer];
   const wording = correction(words, next);
   if (wording === null) return [];
   // A title alone does not make two cards one request, so only the last turn that left such a card is meant, and only

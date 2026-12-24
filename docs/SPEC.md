@@ -2027,7 +2027,7 @@ has the id `brief`, no title, text or skill, and is never paused or quiet. Chang
 | --- | --- | --- |
 | `routines` | none | `{ routines, mayPlan }`, the brief first for who gets one, then the others by name. Below exec the list is empty and `mayPlan` is false. |
 | `routine_create` | `text` (1 to 1,000) or `skill` (the id of an own skill), `days`, `time`, `quiet?`, `id?` (a UUID the page keeps for one new routine), `card?` | `{ state: "ok", routine }`, `full`, `kept_full` or `gone` (not a skill of theirs). A known `id`, or a skill that has a routine, brings that one to what is sent and switches it on, so a Save sent twice makes one. Both `text` and `skill`, or an `id` of somebody else, is a 400; below exec a 403. |
-| `routine_change` | `id` or `brief`, `days`, `time`, `quiet?`, `text?`, `on?` (true from the form of a card), `card?` | `{ state: "ok", routine }`, `gone` or `full`. What is the same already stays untouched; at the same time of day a run that is due still comes, with the new words, while its weekday stays among the days. `text` for a skill routine, and `text` or `quiet` for the brief, is a 400. |
+| `routine_change` | `id` or `brief`, `days`, `time`, `quiet?`, `text?`, `on?` (true from the form of a card), `card?` | `{ state: "ok", routine }`, `gone`, `full` or `changed` (only with `card`). What is the same already stays untouched; at the same time of day a run that is due still comes, with the new words, while its weekday stays among the days. `text` for a skill routine, and `text` or `quiet` for the brief, is a 400. |
 | `routine_delete` | `id` | `{ state: "ok", routine }` or `gone`. The skill stays. The brief cannot be deleted. |
 | `routine_restore` | `routine`, as `routine_delete` gave it | `{ state: "ok", routine }` (off when five others are on), `kept_full` or `gone`. |
 | `routine_switch` | `id` or `brief`, `on` | `{ state }`: `ok`, `gone` or `full`. A reminder is not switched here, a 400. |
@@ -2036,7 +2036,9 @@ has the id `brief`, no title, text or skill, and is never paused or quiet. Chang
 | `reminder_delete` | `id` | `{ state }`: `ok` or `gone`. |
 
 `card` names the waiting card whose form was saved: once the routine is stored, that card ends as saved, in the app and in
-Telegram. A newer card that took its place ends in its stead. When the save is refused it keeps waiting.
+Telegram. A newer card that took its place ends in its stead. When the save is refused
+it keeps waiting. A new title is written only when the words differ from those of the card. `changed` is the answer when the
+routine was changed after the card was made: that change stays, as with Save on the card.
 
 The page keeps one `id` for a new routine until it is saved or its words are emptied. When the answer to a save was lost,
 other words typed over the old ones without emptying the field therefore change that first routine.

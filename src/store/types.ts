@@ -980,7 +980,7 @@ export interface Store extends ReminderStore {
   readonly notes: NoteStore;
   /** The skills people wrote. */
   readonly skills: SkillStore;
-  /** When skills run by themselves. */
+  /** The work Rais does at a set time. */
   readonly routines: RoutineStore;
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
