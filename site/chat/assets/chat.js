@@ -12,29 +12,29 @@ import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
 import { sourceLayers, sourceRow } from './sources.js?v=194a698bdcdb';
 import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=16021a93e540';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
-import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=9dbb219c69f9';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uuid } from './files.js?v=451ddda1ff90';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=22ceab49f190';
 import { longTexts } from './fold.js?v=3541a342c526';
 import { messageJump, takePlace } from './launchPlace.js?v=f13635a3d24a';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
-import { attachMenu, trayDrawing } from './attach.js?v=c7b529e0ee93';
+import { attachMenu, trayDrawing } from './attach.js?v=24bfc3cf2dbc';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=00a5fd78781e';
 import { remindersPage, routinesPage } from './routines.js?v=9b4fb6fa4afd';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=bd4c49103756';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=8ecd42ccc121';
 import { briefBlocks, isBrief } from './brief.js?v=29707cfe84fb';
 import { feedbackForm } from './feedbackForm.js?v=3ab1a4a117e3';
 import { feedbackCases } from './feedbackCases.js?v=b84480887256';
-import { chatCalls, conversationStore } from './conversations.js?v=7b660c62a5b0';
-import { threadViews } from './thread.js?v=6e41eb375e98';
+import { chatCalls, conversationStore } from './conversations.js?v=37f1e707b3f2';
+import { threadViews } from './thread.js?v=64caf53bdcb5';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=118122c169c8';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=fa99f55cfaeb';
+import { DELETE_FAILED, navigation } from './menu.js?v=d8f49c79d5f4';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=c93610c956bb';
-import { cardsView } from './cards.js?v=3c3b5b45c56d';
+import { cardsView } from './cards.js?v=8a9f0c2393b3';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=1f37af9ad8cf';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=c7042c486b3d';
@@ -590,6 +590,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   };
   const pickStep = (id, step, choice) => changeCard(id, (item) => chooseStep(item, step, choice));
   const leave = (id, step) => changeCard(id, (item) => leaveCard(item, step));
+  /** The form of a card was saved: the server ended the card with it. */
+  const savedCard = (id) => changeCard(id, (item) => ({ ...item, state: 'done' }));
   const seeCard = (id) => changeCard(id, (item) => ({ ...item, seen: true }));
   /** The bar of a message about a card. `said` are its words, which mean nothing in another chat. */
   const cardBar = (item, said) => ({ ...replying(''), messageId: item.messageId, card: item.id, said });
@@ -1531,6 +1533,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     send,
     press,
     leaveCard: leave,
+    savedCard,
     chooseStep: pickStep,
     seeCard,
     changeRequest,
@@ -3037,7 +3040,7 @@ function boot() {
               card: card.id,
               done: () => {
                 view.formSaved(card.id);
-                patchCards(own.state);
+                own.savedCard(card.id);
                 watch.hurry();
               },
             }),

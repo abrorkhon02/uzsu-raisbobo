@@ -689,7 +689,7 @@ export class Assistant {
     if (facts !== undefined && corrected !== null) facts.quoted = joinOrigins(facts.quoted, corrected.origins);
     // Undefined outside a private conversation, and once the API refused the request it was in.
     let history = built;
-    const lookups: Lookups = { historyCalls: 0, gaveResult: false, summaryHeld: false, searchFailed: false };
+    const lookups: Lookups = { historyCalls: 0, gaveResult: false, summaryHeld: false, searchFailed: false, badCalls: [], repaired: 0 };
     const pages = await this.pagesFor(turn);
     const citations = new Citations();
     const groups = new TurnGroups(turn.tools, turn.groupRules, (name) => this.options.tools.whyNotOffered(name, turn.context));
@@ -954,7 +954,7 @@ export class Assistant {
       const text = cited.text;
       // Silence hides everything from the person, so it takes a look-up, none that failed or was left out, and no answer held back. Anything else is a failed run.
       if (turn.context.turn?.quiet === true && told !== sourced.text.trim() && !/[\p{L}\p{N}]/u.test(text)) {
-        const whole = firstAnswer === undefined && (lookedUp || searchedInTurn) && failedTools === 0 && !lookups.searchFailed && !lookups.summaryHeld;
+        const whole = firstAnswer === undefined && (lookedUp || searchedInTurn) && failedTools === lookups.repaired && !lookups.searchFailed && !lookups.summaryHeld;
         logger.info({ event: 'nothing_new', whole, failed_tools: failedTools, rounds }, 'a quiet run found nothing to tell');
         return whole ? { kind: 'fixed', text: '', nothingNew: true } : noOther('failed');
       }
@@ -1119,6 +1119,7 @@ export class Assistant {
     // Read per call: a file opened by one call limits the calls after it.
     const toolContext = (): ToolContext => ({ ...turn.context, offers, ...(turn.files.length === 0 && !searched ? {} : { fileTurn, files: turn.files }) });
     const askedCode = new Map<number, ToolOutcome>();
+    const badCalls: string[] = [];
     for (const [index, call] of calls.entries()) {
       // The round's cap admits calls by position first; an ask_code past it gets the limit notice below like any call.
       if (call.name !== 'ask_code' || (turn.maxCallsPerRound !== undefined && index >= turn.maxCallsPerRound)) continue;
@@ -1190,6 +1191,11 @@ export class Assistant {
       if (outcome.changed !== undefined) changed.push(outcome.changed);
       if (!outcome.isError && outcome.empty !== true && LOOKUP_TOOLS.has(call.name)) lookups.gaveResult = true;
       if (!outcome.isError) sources.note(call.name, outcome.content, call.input);
+      if (outcome.badCall === true) badCalls.push(call.name);
+      else if (!outcome.isError && lookups.badCalls.includes(call.name)) {
+        lookups.badCalls.splice(lookups.badCalls.indexOf(call.name), 1);
+        lookups.repaired += 1;
+      }
       // Only the structured addresses a tool opted in; never anything read from its text.
       if (!outcome.isError) for (const url of outcome.links ?? []) addTurnUrl(turnUrls, url);
       // A tool name is model output; only names of real tools reach the log.
@@ -1202,6 +1208,8 @@ export class Assistant {
         ...(outcome.isError ? { is_error: true } : {}),
       };
     }
+    // Only a later round answers a wrong call; a good one beside it asked for something else.
+    lookups.badCalls.push(...badCalls);
     return results;
   }
 
@@ -1600,6 +1608,9 @@ interface Lookups {
   gaveResult: boolean;
   /** Whether a summary was not made for that reason: the answer says so, beside a card too. */
   summaryHeld: boolean;
+  /** Tools called wrongly in earlier rounds and not since called well, and how many wrong calls a later one repaired. */
+  badCalls: string[];
+  repaired: number;
   /** Whether a web search ended in an error. */
   searchFailed: boolean;
 }

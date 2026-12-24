@@ -322,6 +322,7 @@ export interface ChatController {
   placeOf(reply: ChatReplyRef | undefined): { start: number; end: number } | undefined;
   press(ids: string[], how: 'own' | 'cards' | 'skip'): Promise<void>;
   leaveCard(id: string, step?: number): void;
+  savedCard(id: string): void;
   chooseStep(id: string, step: number, choice: 'go' | 'out' | 'back'): void;
   seeCard(id: string): void;
   changeRequest(id: string, text: string, step?: number): boolean;

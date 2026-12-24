@@ -1509,7 +1509,7 @@ button.cmdtag:active{transform:scale(.97)}
 .rs-time input{min-width:0;height:44px;padding:0;border:0;background:none;color:var(--text);text-align:right;font:700 16px/24px var(--sans);font-variant-numeric:tabular-nums}
 .rs-time input::-webkit-calendar-picker-indicator{display:none}
 .rs-quiet{cursor:pointer}
-.rs-skill{justify-content:flex-start;margin-bottom:var(--s3);font-weight:600;overflow-wrap:anywhere}
+.sheet.routine .rs-skill{justify-content:flex-start;margin-bottom:var(--s3);font-weight:600;overflow-wrap:anywhere}
 .sheet.routine .sk-line{margin-top:0}
 .sheet.routine .sk-save[aria-busy]{position:relative;color:transparent}
 .sheet.routine .sk-save[aria-busy]::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;border:2px solid var(--on-accent);border-right-color:transparent;animation:turn .8s linear infinite}

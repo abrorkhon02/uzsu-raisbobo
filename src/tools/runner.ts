@@ -115,6 +115,8 @@ export interface ToolOutcome {
   isError: boolean;
   /** A search of stored messages that found none. */
   empty?: true;
+  /** The call itself was wrong, so nothing was looked up; the model can repair it. */
+  badCall?: true;
   /**
    * Addresses in the result that Rais built or the API returned as structured fields (an issue's url, a page's url, a
    * Meet link): the turn's answer may link them. Each tool opts in by naming its fields; never taken from text a person wrote.
@@ -877,7 +879,7 @@ export class ToolRunner {
       return fail(PING_TURN_REFUSAL);
     }
     const parsed = inputSchemas[name].safeParse(input ?? {});
-    if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
+    if (!parsed.success) return { ...fail(`invalid input: ${parsed.error.issues.map((i) => i.message).join('; ')}`), badCall: true };
     // The assistant answers ask_chat_history and summarize_chat inside the turn, where their model calls are counted and paid for.
     if (name === 'ask_chat_history') return fail('Chat history is not available here.');
     if (name === 'summarize_chat') return fail('Chat summaries are not available here.');
@@ -911,7 +913,7 @@ export class ToolRunner {
       if (WRITE_TOOLS.has(name)) return await this.propose(name, parsed.data, context);
       return await this.read(name, parsed.data, context);
     } catch (error) {
-      if (error instanceof ToolInputError) return fail(error.message);
+      if (error instanceof ToolInputError) return { ...fail(error.message), badCall: true };
       if (error instanceof MailError) {
         this.options.logger.error(
           { event: 'mail_tool_failed', label: error.label, err: { name: error.errorClass } },

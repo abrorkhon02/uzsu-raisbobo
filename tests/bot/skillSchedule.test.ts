@@ -539,6 +539,8 @@ describe('a routine that speaks only when it matters', () => {
     ['nothing was looked up', 'retry', [text(NOTHING)]],
     ['a web search failed', 'retry', [searched({ type: 'web_search_tool_result_error', error_code: 'unavailable' })]],
     ['a web search worked', 'silent', [searched([])]],
+    ['a wrong call was put right in the next round', 'silent', [tool('list_issues', { assignee: 5 }), tool('list_issues', { assignee: 'me' }), text(NOTHING)]],
+    ['a wrong call was never put right', 'retry', [tools({ name: 'list_issues', input: { assignee: 5 } }, { name: 'list_issues', input: { assignee: 'me' } }), text(NOTHING)]],
     ['a chat summary was left out beside another look-up', 'retry', [tools({ name: 'list_issues', input: { assignee: 'me' } }, { name: 'summarize_chat', input: { chat: 'DE InfoCom' } }), text('Bek paints on Friday.'), text(NOTHING)]],
   ])('when it has nothing to tell and %s ends as %s', async (_what, end, steps) => {
     const server = await withQuietChats();
