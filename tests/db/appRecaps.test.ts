@@ -78,7 +78,7 @@ async function later(h: Harness, ms: number): Promise<void> {
 const recaps = (h: Harness): ApiCall[] => h.tg.messagesTo(AMINA).filter(({ payload }) => JSON.stringify(payload.reply_markup ?? null).includes('Open chat'));
 const said = (h: Harness): unknown[] => recaps(h).map(({ payload }) => payload.text);
 /** What the model was asked for the words of a recap. */
-const wordCalls = (h: Harness) => h.model.requests.filter(({ system }) => typeof system === 'string' && system.startsWith('You write a short recap'));
+const wordCalls = (h: Harness) => h.model.requests.filter(({ system }) => typeof system === 'string' && system.startsWith('You write the summary of a conversation'));
 /** The Telegram messages the bot deleted in the private chat, tries that failed included. */
 const deletions = (h: Harness): unknown[] => h.tg.calls.filter(({ method, payload }) => method === 'deleteMessage' && payload.chat_id === AMINA).map(({ payload }) => payload.message_id);
 const messageIds = (h: Harness): unknown[] => recaps(h).map(({ messageId }) => messageId);
@@ -104,7 +104,7 @@ describe('the recap of a sitting in the app', () => {
     await later(h, MINUTE);
 
     expect(recaps(h).map(({ payload }) => payload)).toEqual([
-      { ...HTML, chat_id: AMINA, text: '<b>Main chat</b>\nAnd who steers?', disable_notification: true, reply_markup: buttons(`https://rais.example.org/app?message=${FIRST_QUESTION}`) },
+      { ...HTML, chat_id: AMINA, text: '<b>Summary of your conversation in the app</b>\nAnd who steers?', disable_notification: true, reply_markup: buttons(`https://rais.example.org/app?message=${FIRST_QUESTION}`) },
     ]);
   });
 
@@ -147,7 +147,7 @@ describe('the recap of a sitting in the app', () => {
 
     expect(recaps(h)).toHaveLength(1);
     expect(edits(h).map(({ payload }) => payload)).toEqual([
-      { chat_id: AMINA, message_id: recaps(h)[0]!.messageId, text: '<b>Main chat</b>\nAnd who steers?', ...HTML, reply_markup: buttons(`https://rais.example.org/app?message=${FIRST_QUESTION}`) },
+      { chat_id: AMINA, message_id: recaps(h)[0]!.messageId, text: '<b>Summary of your conversation in the app</b>\nAnd who steers?', ...HTML, reply_markup: buttons(`https://rais.example.org/app?message=${FIRST_QUESTION}`) },
     ]);
 
     await ask(h, 'Who brings the oars?');
@@ -167,7 +167,7 @@ describe('the recap of a sitting in the app', () => {
     await later(h, 15 * MINUTE);
 
     // The new one tells the new sitting alone.
-    expect(said(h)).toEqual(['<b>Main chat</b>\nOn Sunday.', '<b>Main chat</b>\nBek does.']);
+    expect(said(h)).toEqual(['<b>Summary of your conversation in the app</b>\nWhen is the regatta?', '<b>Summary of your conversation in the app</b>\nAnd who steers?']);
   });
 
   it.each<[string, (h: Harness) => unknown]>([
@@ -186,11 +186,10 @@ describe('the recap of a sitting in the app', () => {
     });
     await later(h, 15 * MINUTE);
 
-    expect(wordCalls(h)).toHaveLength(1);
     expect(edits(h)).toEqual([]);
     expect(recaps(h).map(({ payload }) => [payload.text, payload.reply_markup])).toEqual([
-      ['<b>Main chat</b>\nOn Sunday.', buttons(`https://rais.example.org/app?message=${FIRST_QUESTION}`)],
-      ['<b>Main chat</b>\nBek does.', buttons(`https://rais.example.org/app?message=${SECOND_QUESTION}`)],
+      ['<b>Summary of your conversation in the app</b>\nWhen is the regatta?', buttons(`https://rais.example.org/app?message=${FIRST_QUESTION}`)],
+      ['<b>Summary of your conversation in the app</b>\nAnd who steers?', buttons(`https://rais.example.org/app?message=${SECOND_QUESTION}`)],
     ]);
   });
 
@@ -240,17 +239,17 @@ describe('the recap of a sitting in the app', () => {
       return text('1: The regatta is on Sunday.');
     });
     await later(h, 15 * MINUTE);
-    expect(said(h)).toEqual(['<b>Main chat</b>\nThe regatta is on Sunday.']);
+    expect(said(h)).toEqual(['<b>Summary of your conversation in the app</b>\nThe regatta is on Sunday.']);
     await ask(h, 'Who brings the oars?', null, [text('Dilnoza does.')]);
     await later(h, 15 * MINUTE);
 
     expect(edits(h)).toEqual([]);
-    expect(said(h)).toEqual(['<b>Main chat</b>\nThe regatta is on Sunday.', '<b>Main chat</b>\nDilnoza does.']);
+    expect(said(h)).toEqual(['<b>Summary of your conversation in the app</b>\nThe regatta is on Sunday.', '<b>Summary of your conversation in the app</b>\nWho brings the oars?']);
   });
 
   it.each<[string, boolean, string[]]>([
-    ['joins the recap before it', false, ['<b>Main chat</b>\nOn Sunday.', '<b>Boats</b>\nThe red one.\n<b>Main chat</b>\nOn Sunday.']],
-    ['is told alone when that recap is sealed', true, ['<b>Main chat</b>\nOn Sunday.', '<b>Boats</b>\nThe red one.']],
+    ['joins the recap before it', false, ['<b>Summary of your conversation in the app</b>\nWhen is the regatta?', '<b>Summary of your conversation in the app</b>\n\n<b>Boats</b>\nThe red one.\n\n<b>Main chat</b>\nOn Sunday.']],
+    ['is told alone when that recap is sealed', true, ['<b>Summary of your conversation in the app</b>\nWhen is the regatta?', '<b>Summary of your conversation in the app</b>\nWhich boat?']],
   ])('of a question asked before the last recap and answered after it %s', async (_title, sealed, texts) => {
     const h = await world();
     await chat(h, CHAT, 'Boats');
@@ -303,7 +302,7 @@ describe('the recap of a sitting in the app', () => {
     });
     await later(h, 15 * MINUTE);
 
-    expect(await atEnd).toEqual([['<b>Main chat</b>\nThe regatta is on Sunday.'], [1]]);
+    expect(await atEnd).toEqual([['<b>Summary of your conversation in the app</b>\nThe regatta is on Sunday.'], [1]]);
     expect((await prisma.appRecap.findMany()).map(({ userId, state, messageId }) => [Number(userId), state, messageId])).toEqual([[AMINA, 'sent', messageIds(h)[0]]]);
   });
 
@@ -324,6 +323,7 @@ describe('the recap of a sitting in the app', () => {
     const h = await world();
     await ask(h);
     h.logs.length = 0;
+    h.model.script(text('1: The regatta is on Sunday.'));
     h.tg.notStarted.add(AMINA);
     await later(h, 15 * MINUTE);
     h.tg.notStarted.delete(AMINA);
@@ -393,18 +393,17 @@ describe('the words of a recap', () => {
     h.model.script(text('1: Two halls are free, the small one costs 300.\n2: Three open tasks this week, none late.'));
     await later(h, 15 * MINUTE);
 
-    expect(said(h)).toEqual(['<b>Venue for the spring fair</b>\nTwo halls are free, the small one costs 300.\n<b>Main chat</b>\nThree open tasks this week, none late.']);
+    expect(said(h)).toEqual(['<b>Summary of your conversation in the app</b>\n\n<b>Venue for the spring fair</b>\nTwo halls are free, the small one costs 300.\n\n<b>Main chat</b>\nThree open tasks this week, none late.']);
     expect(wordCalls(h)).toHaveLength(1);
   });
 
-  it('of one short question are the first sentence of its answer, without a call', async () => {
+  it('stand under the heading alone for one chat, and one that runs too long ends with a whole sentence', async () => {
     const h = await world();
-    await ask(h, 'When is the regatta?', null, [text('The regatta is on Sunday. Boats leave at nine.')]);
-    const calls = h.model.requests.length;
+    await ask(h);
+    h.model.script(text(`1: The regatta is on Sunday. Your boat leaves at nine. ${'Oars and flags '.repeat(40)}are ready.`));
     await later(h, 15 * MINUTE);
 
-    expect(said(h)).toEqual(['<b>Main chat</b>\nThe regatta is on Sunday.']);
-    expect(h.model.requests).toHaveLength(calls);
+    expect(said(h)).toEqual(['<b>Summary of your conversation in the app</b>\nThe regatta is on Sunday. Your boat leaves at nine.']);
   });
 
   it('name three chats and count the others', async () => {
@@ -417,7 +416,7 @@ describe('the words of a recap', () => {
     h.model.script(text('1: Third.\n2: Fourth.\n3: Fifth.'));
     await later(h, 15 * MINUTE);
 
-    expect(said(h)).toEqual(['<b>Topic 3</b>\nThird.\n<b>Topic 4</b>\nFourth.\n<b>Topic 5</b>\nFifth.\nand 2 more chats']);
+    expect(said(h)).toEqual(['<b>Summary of your conversation in the app</b>\n\n<b>Topic 3</b>\nThird.\n\n<b>Topic 4</b>\nFourth.\n\n<b>Topic 5</b>\nFifth.\n\nand 2 more chats']);
   });
 
   it('name the three chats used last when a sitting joins, and only what is deleted in those takes the message away', async () => {
@@ -436,7 +435,7 @@ describe('the words of a recap', () => {
     h.model.script(text('1: First again.\n2: Third.\n3: Fourth.'));
     await later(h, 15 * MINUTE);
 
-    expect(edits(h).map(({ payload }) => payload.text)).toEqual(['<b>Topic 1</b>\nFirst again.\n<b>Topic 3</b>\nThird.\n<b>Topic 4</b>\nFourth.\nand 1 more chat']);
+    expect(edits(h).map(({ payload }) => payload.text)).toEqual(['<b>Summary of your conversation in the app</b>\n\n<b>Topic 1</b>\nFirst again.\n\n<b>Topic 3</b>\nThird.\n\n<b>Topic 4</b>\nFourth.\n\nand 1 more chat']);
 
     await remove(h, SECOND_QUESTION, topic(2));
     await later(h, MINUTE);
@@ -465,7 +464,7 @@ describe('the words of a recap', () => {
     h.model.script(text('1: The regatta is on Sunday.'));
     await later(h, 15 * MINUTE);
 
-    expect(said(h)).toEqual(['<b>Main chat</b>\nThe regatta is on Sunday.']);
+    expect(said(h)).toEqual(['<b>Summary of your conversation in the app</b>\nThe regatta is on Sunday.']);
     expect(wordCalls(h).map(({ messages }) => messages[0]!.content)).toEqual([
       '<chats>\n[{"chat":1,"exchanges":[{"question":"When is the regatta?","answer":"On Sunday."},{"question":"And who steers?","answer":"On Sunday."}]}]\n</chats>',
     ]);
@@ -485,7 +484,7 @@ describe('the words of a recap', () => {
     await breakIt(h);
     await later(h, 15 * MINUTE);
 
-    expect(said(h)).toEqual([`<b>Main chat</b>\nWho brings ${'oars and '.repeat(12)}…`]);
+    expect(said(h)).toEqual([`<b>Summary of your conversation in the app</b>\nWho brings ${'oars and '.repeat(12)}…`]);
   });
 
   it.each<[string, (h: Harness) => Promise<void>]>([
@@ -515,7 +514,7 @@ describe('the words of a recap', () => {
     h.model.script(text('1: The regatta is on Sunday.'));
     await later(h, 15 * MINUTE);
 
-    expect(said(h)).toEqual(['<b>Board matters</b>\n<b>Main chat</b>\nThe regatta is on Sunday.']);
+    expect(said(h)).toEqual(['<b>Summary of your conversation in the app</b>\n\n<b>Board matters</b>\n\n<b>Main chat</b>\nThe regatta is on Sunday.']);
     expect(wordCalls(h)).toHaveLength(1);
     expect(JSON.stringify(wordCalls(h))).not.toMatch(/treasurer/i);
   });
@@ -544,7 +543,7 @@ describe('the words of a recap', () => {
     await ask(h, 'Why does the treasurer resign?', HALL);
     await bindLastAnswer(h);
     await later(h, 15 * MINUTE);
-    expect(said(h)).toEqual(['<b>Main chat</b>\nOn Sunday.']);
+    expect(said(h)).toEqual(['<b>Summary of your conversation in the app</b>\nWho steers?']);
   });
 
   it('are the question alone where an action card answered it, also when nothing else was asked', async () => {
@@ -552,7 +551,7 @@ describe('the words of a recap', () => {
     await chat(h, HALL, 'Board matters');
     await ask(h, 'Create a task about the fee', HALL, CARD);
     await later(h, 15 * MINUTE);
-    expect(said(h)).toEqual(['<b>Board matters</b>\nCreate a task about the fee']);
+    expect(said(h)).toEqual(['<b>Summary of your conversation in the app</b>\nCreate a task about the fee']);
     expect(wordCalls(h)).toEqual([]);
     expect(recaps(h)[0]!.payload.reply_markup).toEqual(buttons(`https://rais.example.org/app?chat=${HALL}&message=${FIRST_QUESTION}`));
 
@@ -562,7 +561,7 @@ describe('the words of a recap', () => {
     await ask(h, 'Create one for the boats', null, CARD);
     h.model.script(text('1: The regatta is on Sunday, a task for the boats was asked for.'));
     await later(h, 15 * MINUTE);
-    expect(said(h).slice(1)).toEqual(['<b>Main chat</b>\nThe regatta is on Sunday, a task for the boats was asked for.']);
+    expect(said(h).slice(1)).toEqual(['<b>Summary of your conversation in the app</b>\nThe regatta is on Sunday, a task for the boats was asked for.']);
     expect(wordCalls(h).map(({ messages }) => messages[0]!.content)).toEqual([
       '<chats>\n[{"chat":1,"exchanges":[{"question":"When is the regatta?","answer":"On Sunday."},{"question":"Create one for the boats"}]}]\n</chats>',
     ]);
@@ -579,7 +578,7 @@ describe('the words of a recap', () => {
     });
     await later(h, 15 * MINUTE);
 
-    expect(said(h)).toEqual(['<b>Main chat</b>\nWhen is the regatta?']);
+    expect(said(h)).toEqual(['<b>Summary of your conversation in the app</b>\nWhen is the regatta?']);
   });
 
   it('are asked for with every question as quoted data, never among the rules', async () => {
@@ -608,7 +607,7 @@ describe('the words of a recap', () => {
     h.model.script(text('no lines'));
     await later(h, 15 * MINUTE);
 
-    expect(said(h)).toEqual(['<b>Main chat</b>\nIs &lt;b&gt;2 &amp; 3&lt;/b&gt; on evil[.]example/x?']);
+    expect(said(h)).toEqual(['<b>Summary of your conversation in the app</b>\nIs &lt;b&gt;2 &amp; 3&lt;/b&gt; on evil[.]example/x?']);
   });
 });
 
@@ -761,7 +760,7 @@ describe('a recap of something deleted in the app', () => {
     await h.app.bot.api.sendMessage(AMINA, 'Reminder');
     await ask(h, 'And when?', CHAT);
     await later(h, 15 * MINUTE);
-    expect(said(h)[1]).toBe('<b>Why does the treasurer resign?</b>\nOn Sunday.');
+    expect(said(h)[1]).toBe('<b>Summary of your conversation in the app</b>\nAnd when?');
     await remove(h, FIRST_QUESTION, CHAT);
     await later(h, MINUTE);
 

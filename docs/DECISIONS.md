@@ -895,3 +895,10 @@ Decision: all cases of the Toaster, open and closed, are imported into Rais in o
 Why: owner, 2026-12-24, "Toaster, move it fully". Cases that are still open keep their readers, their senders and their keys, so the Toaster does not have to run on for them.
 Status: the import and `/start feedback` are built 2026-12-24. The handover is built in the repository of the Toaster. The move itself is open. The Toaster keeps its own copies until the owner decides on their deletion.
 Overrules: Must 7 of the feedback plan (D-111), by which the Toaster ran on until its open cases were closed.
+
+### D-125 2026-12-24 A recap is a heading and a short summary
+
+Decision: a recap reads "Summary of your conversation in the app", then in one or two sentences what came out and what is still open, written to the person and in the language of the chat. The title of a chat stands there only when the recap covers more than one. Nothing is cut in the middle of a sentence. Every recap with an answer is written by the brief model, also one of a single short question.
+Why: owner, 2026-12-24, after the first recap in real use. It was headed "Main chat", told the conversation again as "the person asked, the assistant said", and broke off in the middle of a word.
+Status: built 2026-12-24.
+Overrules: the form of the recap in #172 (D-115): the chat title as the heading, one line of at most 200 characters, the first sentence of the answer for a short question.

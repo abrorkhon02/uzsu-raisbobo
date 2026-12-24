@@ -3,7 +3,6 @@ import { wordsOfStored } from '../conversationTitle';
 import { recapCopy } from '../copy';
 import { toPlainText } from '../format/html';
 import { filterLinks, readableEmails, type LinkPolicy } from '../format/links';
-import { isTitleLine } from '../format/quotedWords';
 import { rowOrigins, type ChatMemory } from '../memory/chatMemory';
 import { SENTENCE_END, type ContextBrief } from '../memory/contextBrief';
 import { drawnFromChats, newDecision, originsJudge, type OriginsJudge } from '../pages/pageAccess';
@@ -17,13 +16,10 @@ export const MAX_CHATS = 3;
 export const MATERIAL_CHARS = 20_000;
 /** The most characters of one question or one answer among them. */
 const SIDE_CHARS = 2000;
-/** One question and one answer up to these lengths need no model. */
-const SHORT_QUESTION_CHARS = 160;
-const SHORT_ANSWER_CHARS = 400;
 /** The longest question that stands for an answer. */
 const ASKED_CHARS = 120;
-/** The longest line under a title. */
-const LINE_CHARS = 200;
+/** The longest summary of one chat, well above what the model is asked for, so that none ends in the middle. */
+const LINE_CHARS = 500;
 
 export interface RecapTextDeps {
   store: Pick<PrismaRecapStore, 'exchanges'>;
@@ -41,8 +37,6 @@ interface Words {
   question: string;
   /** Null for a question an action card answered: nothing of a card is told. */
   answer: string | null;
-  /** Short enough to be told by the first sentence of its answer. */
-  short: boolean;
 }
 
 /** One chat of a sitting. `words` is empty when it may be named by its title only. */
@@ -76,8 +70,6 @@ export async function recapText(deps: RecapTextDeps, sitting: Sitting): Promise<
   const chats = namedOf(told.chats);
   const answered = chats.filter(hasAnswer);
   if (answered.length === 0) return compose(deps, told, shortQuestion);
-  const all = told.chats.flatMap(({ words }) => words);
-  if (all.length === 1 && all[0]!.short) return compose(deps, told, (chat) => firstSentence(chat.words[0]!.answer!) ?? shortQuestion(chat));
 
   const lines = linesOf(await deps.brief.recap(material(answered), { pool: told.reader === 'exec' ? 'exec' : 'member', userId: sitting.userId }), answered.length);
   const now = await read(deps, sitting);
@@ -139,7 +131,6 @@ async function wordsOf({ questionId, answerIds, cards, askedAt }: Exchange, rows
     at: askedAt.getTime(),
     question: truncate(asked, SIDE_CHARS),
     answer: answer === null ? null : truncate(answer, SIDE_CHARS),
-    short: answer !== null && asked.length <= SHORT_QUESTION_CHARS && answer.length <= SHORT_ANSWER_CHARS && answers.every(({ pageId }) => pageId === undefined),
   };
 }
 
@@ -169,32 +160,36 @@ function linesOf(written: string | null, count: number): string[] | null {
   return words.includes('') ? null : words;
 }
 
-const shownLine = (markdown: string): string => truncate(singleLine(toPlainText(readableEmails(markdown))).replace(/\s*\u2014\s*/g, ', '), LINE_CHARS);
+const shownLine = (markdown: string): string => wholeSentences(singleLine(toPlainText(readableEmails(markdown))).replace(/\s*\u2014\s*/g, ', '));
 
-/** The first sentence of an answer, headings aside; null when it has no words. */
-function firstSentence(markdown: string): string | null {
-  const text = toPlainText(markdown.split('\n').filter((line) => !isTitleLine(line)).join('\n'));
-  const line = text.split('\n').find((each) => /[\p{L}\p{N}]/u.test(each));
-  if (line === undefined) return null;
-  const [end] = line.matchAll(SENTENCE_END);
-  return shownLine((end === undefined ? line : line.slice(0, end.index + end[0].length)).replace(/^\s*(?:[-*•◦]|\d+[.)])\s+/, ''));
+/** A text over the limit ends with its last whole sentence within it; one without such a sentence is left out. */
+function wholeSentences(text: string): string {
+  if (text.length <= LINE_CHARS) return text;
+  const end = [...text.matchAll(SENTENCE_END)].map(({ index, 0: words }) => index + words.length).filter((at) => at <= LINE_CHARS).at(-1);
+  return end === undefined ? '' : text.slice(0, end);
 }
 
-/** The newest question of a chat, shortened; null when the title says it already, as that of a chat with one question does. */
-function shortQuestion({ title, words }: Chat): string | null {
+/** The newest question of a chat, shortened. */
+function shortQuestion({ words }: Chat): string | null {
   const question = words.at(-1)?.question;
   if (question === undefined) return null;
   const line = truncate(singleLine(question), ASKED_CHARS);
-  return line === '' || line.startsWith(title) ? null : line;
+  return line === '' ? null : line;
 }
 
-/** The message: each chat with what `lineOf` says of it, for those that may be told by more than their title. */
+/**
+ * The message: a heading, then what `lineOf` says of the chat. Several chats stand apart, each under its title; one that
+ * may be told by its title only is that title. The button opens the chat, so one told alone is not named.
+ */
 function compose({ links }: RecapTextDeps, { chats }: Told, lineOf: (chat: Chat) => string | null): RecapWords {
   const named = namedOf(chats);
-  const lines = named.flatMap((chat) => {
+  const parts = named.map((chat) => {
     const line = chat.words.length === 0 ? null : lineOf(chat);
-    return [`<b>${escapeHtml(chat.title)}</b>`, ...(line === null ? [] : [escapeHtml(line)])];
+    const title = escapeHtml(chat.title);
+    if (named.length === 1) return line === null ? title : escapeHtml(line);
+    return line === null || line.startsWith(chat.title) ? `<b>${title}</b>` : `<b>${title}</b>\n${escapeHtml(line)}`;
   });
-  if (chats.length > MAX_CHATS) lines.push(recapCopy.moreChats(chats.length - MAX_CHATS));
-  return { html: filterLinks(lines.join('\n'), links()), rowIds: named.flatMap(({ rowIds }) => rowIds) };
+  if (chats.length > MAX_CHATS) parts.push(recapCopy.moreChats(chats.length - MAX_CHATS));
+  const html = [`<b>${recapCopy.heading}</b>`, ...parts].join(named.length === 1 ? '\n' : '\n\n');
+  return { html: filterLinks(html, links()), rowIds: named.flatMap(({ rowIds }) => rowIds) };
 }
