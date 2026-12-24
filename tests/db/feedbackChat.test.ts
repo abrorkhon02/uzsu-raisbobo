@@ -367,7 +367,7 @@ it('an anonymous case leaves its sender in no feedback table, log line or delive
   expect(await prisma.chatMessage.count()).toBe(0);
   expect(h.model.requests).toHaveLength(0);
   expect(h.tg.isDeleted(TG.stranger.id, shown.messageId)).toBe(true);
-  expect(shows(h, TG.stranger.id)).toMatch(/^Sent anonymously\. Your access key, shown only once:\n\S+\nRais cannot write to you about it\. Send the key here to read replies\.$/);
+  expect(shows(h, TG.stranger.id)).toMatch(/^Sent anonymously\. Rais cannot write to you about it\.\nOptional: keep this key to read replies here\. It is shown only once\.\n\S+$/);
 });
 
 describe('what belongs to feedback', () => {
@@ -983,7 +983,7 @@ describe('what its sender does with a sent case', () => {
   it('an anonymous one: opened by the key, which then stands in no message, log or row; after a restart it is asked for again', async () => {
     const h = await inGroups();
     const key = await sendAnonymously(h, TG.stranger);
-    expect(shows(h, TG.stranger.id)).toBe(`Sent anonymously. Your access key, shown only once:\n${key}\nRais cannot write to you about it. Send the key here to read replies.`);
+    expect(shows(h, TG.stranger.id)).toBe(`Sent anonymously. Rais cannot write to you about it.\nOptional: keep this key to read replies here. It is shown only once.\n${key}`);
     const [ref, before] = [await reference(), h.tg.calls.length];
     await cases.reply(BEK, ref, 'We talk to them');
     const typed = privateText(TG.stranger, `\u201C${spaced(key)}\u201D.`);

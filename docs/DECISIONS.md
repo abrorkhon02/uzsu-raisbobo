@@ -956,7 +956,7 @@ Overrules: the form of the recap in #172 (D-115): the chat title as the heading,
 
 Decision: an anonymous report is done when it is sent. The key to read replies stands below as an offer, "Want to read replies? Keep this key.", and closing the page asks nothing.
 Why: owner, 2026-12-24, "as landed as optional thing".
-Status: in work 2026-12-24.
+Status: built 2026-12-24.
 Overrules: the question before closing about a key that was not copied (D-111).
 
 ### D-130 2026-12-24 People for a task come from the register, and a list of cards can be cancelled

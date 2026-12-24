@@ -3,6 +3,7 @@ import { execMenu, groupMenu, memberMenu } from '../../src/commandMenu';
 import type { Reader } from '../../src/mentions/mentions';
 import { skillsOf } from '../../src/mentions/skills';
 import { nextRun } from '../../src/skills/due';
+import { PAGE_COMMANDS } from '../../site/chat/assets/mention.js';
 import { skillName } from '../../src/skills/names';
 import { memberToolList, officerToolList, toolList } from '../../src/tools/definitions';
 import { AT, DE_LEADS, EXEC, MEMBER, MentionRig, OFFICER } from '../helpers/mentions';
@@ -68,6 +69,12 @@ describe('the name of a skill', () => {
     ['Issue', 'taken'],
   ])('reads %j', (typed, name) => {
     expect(skillName(typed)).toEqual(name);
+  });
+
+  it('is taken by every command the Mini App answers itself, other spellings included', () => {
+    const names = PAGE_COMMANDS.flatMap(({ name, also = [] }) => [name, ...also]);
+    expect(names).toEqual(expect.arrayContaining(['feedback', 'my-cases', 'routines', 'commands']));
+    expect(names.filter((name) => skillName(name) !== 'taken')).toEqual([]);
   });
 
   it('is taken by every command of the menus', () => {

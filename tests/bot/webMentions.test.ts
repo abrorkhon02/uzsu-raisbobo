@@ -650,7 +650,7 @@ describe('a skill', () => {
     const url = 'https://linear.app/uzsu/issue/OPS-1';
     // A busy day with titles that look like markup or addresses, longer than an answer may be before it moves to a page.
     const markdown = [
-      '### Monday, 2 November',
+      '### Monday, 2 November\u2060',
       `#### Late\n- [Fix it](${url}) *3 days*\n- [\\[DE\\] Book the room](${url})\n- [Update node.js](${url})\n- [Renew studentsunion.uz mail](${url})\n- [Fix \\*all\\* \\[here\\](https:\u2060//bad.example)](${url})`,
       `#### To review\n${Array.from({ length: 8 }, (_, index) => `- [${'A long title '.repeat(12)}${index}](${url})`).join('\n')}`,
     ].join('\n\n');
@@ -663,16 +663,28 @@ describe('a skill', () => {
           tasksRead: true,
         }),
     };
-    const server = await start({ brief, register: { ...register, brief: [AMINA] } });
+    const server = await start({ brief, pages: true, register: { ...register, brief: [AMINA] } });
     server.h.model.script(text('Ask Amina.'));
     const first = async (userId: number): Promise<unknown> => (JSON.parse((await call(server, 'skills', {}, userId)).body) as { skills: { name: string }[] }).skills[0]!.name;
 
     expect([await first(AMINA), await first(BEK)]).toEqual(['brief', 'tasks']);
     const answer = answered(await ask(server, '/brief')).answer;
     expect([markdown.length > 1500, answer?.markdown, answer?.pageId ?? null]).toEqual([true, markdown, null]);
-    expect((JSON.parse((await call(server, 'history', {})).body) as { rows: { role: string; markdown: string }[] }).rows.at(-1)?.markdown).toBe(markdown);
+    const row = (JSON.parse((await call(server, 'history', {})).body) as { rows: { markdown: string; firstPart?: string; thread?: string }[] }).rows.at(-1)!;
+    expect([row.markdown, row.firstPart, row.thread]).toEqual([markdown, undefined, undefined]);
     expect(server.h.model.requests).toHaveLength(0);
     answered(await ask(server, '/brief', {}, BEK));
     expect(promptOf(server).at(-1)).toBe('/brief');
+  });
+
+  it('a long answer that opens with a date heading folds like any other', async () => {
+    const server = await start();
+    const markdown = `### Monday, 2 November\n\n${Array.from({ length: 30 }, (_, index) => `- Point ${index} of the talk about the hall and the boats`).join('\n')}`;
+    server.h.model.script(text(markdown));
+
+    answered(await ask(server, 'What was said on Monday?'));
+
+    const row = (JSON.parse((await call(server, 'history', {})).body) as { rows: { firstPart?: string; thread?: string }[] }).rows.at(-1)!;
+    expect([row.firstPart?.startsWith('### Monday, 2 November'), row.thread]).toEqual([true, 'button']);
   });
 });

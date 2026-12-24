@@ -73,7 +73,7 @@ describe('a message is to feedback', () => {
     ['an answer to a caption with the command', replyTo({ caption: '/feedback The boats were late' }), reply],
     ['an answer to a draft card', replyTo({ text: plainText(DRAFT) }), reply],
     ['an answer to the line after Send', replyTo({ text: 'Sent. Your case is UZ-4K2P.' }), reply],
-    ['an answer to the line with the access key', replyTo({ text: 'Sent anonymously. Your access key, shown only once:\nAAAA-BBBB\nRais cannot write to you about it. Send the key here to read replies.' }), reply],
+    ['an answer to the line with the access key', replyTo({ text: 'Sent anonymously. Rais cannot write to you about it.\nOptional: keep this key to read replies here. It is shown only once.\nAAAA-BBBB' }), reply],
     ['the key of a case, sent back', said('My key is 4k2p-7XQ1-aaaa-Z09B, was it read?'), key('4k2p7XQ1aaaaZ09B')],
     ['the key of a case while a text is asked for', said('4K2P-7XQ1-AAAA-Z09B'), key('4K2P7XQ1AAAAZ09B'), awaitsText],
     ['an answer to the key of a case', replyTo({ text: '4K2P-7XQ1-AAAA-Z09B' }), reply],

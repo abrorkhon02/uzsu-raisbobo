@@ -4,9 +4,10 @@ import type { Started } from '../helpers/chatWeb';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { GROUP_ID, TG } from '../helpers/harness';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
-import { AMINA, answered, ask, BEK, call, failLookups, outcome, start, uploaded } from '../helpers/webConversations';
+import { AMINA, answered, ask, BEK, call, failLookups, outcome, register, start, uploaded } from '../helpers/webConversations';
 
 /** Every person and skill here is invented. */
+const QUIET = -1001000000500;
 const SENTENCE = 'List what changed in every country this week';
 const ROUTINE_TURN_REFUSAL = 'Not done: skills are scheduled only in the main private chat with Rais or in a chat of the app, and by leadership. Nothing was changed. Tell the person to ask there.';
 const NEW_SKILL_REFUSED = 'Not done: a new skill is saved only from what the person writes themselves, and this turn holds a file, a mail or words of others. Nothing was changed. Tell them to ask for it in a message of its own.';
@@ -54,8 +55,9 @@ describe('scheduling a skill in the chat', () => {
     const server = await start();
     server.h.model.script(tool('schedule_skill', friday), text('Set.'));
 
-    answered(await ask(server, 'Every Friday at 17 sum up the week, call it friday'));
+    const { answer } = answered(await ask(server, 'Every Friday at 17 sum up the week, call it friday'));
 
+    expect(answer?.markdown).toBe('New skill /friday: "Sum up the week"\nSet.');
     expect(await server.h.rawStore.skills.list(AMINA)).toMatchObject([{ name: 'friday', text: 'Sum up the week' }]);
     expect(heardBack(server)).toMatchObject([{ kept: 'New skill /friday: "Sum up the week"' }]);
     expect(await routines(server)).toMatchObject([{ name: 'friday', days: [5], time: '17:00', next: '2026-11-13T16:00:00.000Z', on: true }]);
@@ -161,6 +163,73 @@ describe('a scheduled run', () => {
     expect(await scheduleOf(server)).toEqual([{ name: 'monday', enabled: true, paused: false, dueAt: '2026-11-16T08:00:00.000Z' }]);
   });
 
+  it('is sent by the next tick when the model fails once', async () => {
+    const server = await start();
+    await scheduled(server, MONDAY_9);
+    now(server, MONDAY_9);
+    server.h.model.script(new Error('the model is down'), text('Two things changed.'));
+
+    expect([await tick(server), await tick(server)]).toEqual([['retry'], ['sent']]);
+
+    expect(sentTo(server)).toEqual(['Two things changed.']);
+  });
+
+  it('that has only the line of a quiet chat to say sends it and counts no failure', async () => {
+    const quietGroup = { key: 'de-infocom', chatId: QUIET, country: 'DE', kind: 'exec', branch: 'DE', team: 'infocom' } as const;
+    const server = await start({ register: { ...register, groups: [...register.groups, quietGroup] } });
+    await server.h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: AMINA, source: 'card', now: server.h.now.value });
+    await server.h.rawStore.replaceStructureRoles('DE', [{ name: 'Amina', branch: 'DE', team: 'infocom', role: 'Head of InfoCom', level: 'executive', toConfirm: false }], server.h.now.value, server.h.now.value);
+    await server.h.rawStore.recordChatMessage({ chatId: QUIET, conversationId: null, threadId: null, messageId: 9001, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'DE InfoCom', date: server.h.now.value, text: 'I will paint on Friday.' });
+    await scheduled(server, MONDAY_9);
+    now(server, MONDAY_9);
+    server.h.model.script(tool('summarize_chat', { chat: 'DE InfoCom', from: '2026-11-05', to: '2026-11-06' }));
+
+    expect(await tick(server)).toEqual(['sent']);
+
+    expect(sentTo(server)).toEqual(['No messages in DE InfoCom on these days: 5 to 6 Nov. The newest is from 8 Nov.']);
+    expect((await server.h.rawStore.schedules.list(AMINA)).map(({ failures }) => failures)).toEqual([0]);
+  });
+
+  it('whose process ends right after the send does not answer that date again', async () => {
+    const server = await start();
+    await scheduled(server, MONDAY_9);
+    now(server, MONDAY_9);
+    server.h.model.script(text('Two things changed.'), text('Said again.'));
+    const dying = runScheduleTick({
+      answer: { ...server.h.app.answerDeps, botUsername: () => server.h.app.bot.botInfo.username },
+      delivery: {
+        deliver: async (request) => {
+          await server.h.app.delivery.deliver(request);
+          throw new Error('the process ended');
+        },
+      },
+    });
+    expect(await dying).toEqual(['retry']);
+
+    // Past the lease of the claim the dead run left behind.
+    now(server, new Date(Date.parse(MONDAY_9) + HOUR).toISOString());
+
+    expect(await tick(server)).toEqual([]);
+    expect(sentTo(server)).toEqual(['Two things changed.']);
+  });
+
+  it.each([
+    ['switched off', (server: Started, id: string) => server.h.rawStore.schedules.switch(AMINA, id, null, server.h.now.value)],
+    ['deleted', (server: Started, id: string) => server.h.rawStore.skills.delete(AMINA, id)],
+  ])('of a skill %s while it runs sends nothing', async (_what, end) => {
+    const server = await start();
+    const id = await scheduled(server, MONDAY_9);
+    now(server, MONDAY_9);
+    server.h.model.script(async () => {
+      await end(server, id);
+      return text('Two things changed.');
+    });
+
+    expect(await tick(server)).toEqual(['dropped']);
+
+    expect(sentTo(server)).toEqual([]);
+  });
+
   it('is paused after three failed dates in a row, saying after the first two when it comes next', async () => {
     const server = await start();
     await scheduled(server, MONDAY_9);
@@ -251,6 +320,22 @@ describe('the schedule of another person', () => {
   });
 });
 
+describe('a one-time reminder switched on after its time', () => {
+  it('is called passed, not deleted, and stays listed as off', async () => {
+    const server = await start();
+    server.h.model.script(tool('set_reminder', { text: 'Call the hall', due: '2026-11-10T18:00:00+01:00', target: 'me' }), text('Set.'));
+    answered(await ask(server, 'Remind me on Tuesday at 18 to call the hall'));
+    const [reminder] = await server.h.rawStore.privateReminders(AMINA);
+    const { id } = reminder!;
+    expect(outcome(await call(server, 'routine_switch', { kind: 'reminder', id, on: false }))).toEqual([200, { state: 'ok' }]);
+    server.h.now.value = new Date('2026-11-11T08:00:00.000Z');
+
+    expect(outcome(await call(server, 'routine_switch', { kind: 'reminder', id, on: true }))).toEqual([200, { state: 'passed' }]);
+
+    expect((await server.h.rawStore.privateReminders(AMINA)).map(({ status }) => status)).toEqual(['off']);
+  });
+});
+
 describe('/skills in the private chat', () => {
   it('lists the own skills first and then what the rank opens, without a model call', async () => {
     const server = await start();
@@ -262,6 +347,21 @@ describe('/skills in the private chat', () => {
       "<b>Yours</b>\n/monday: List what changed in every country this week\n\n<b>Built in</b>\n/tasks: Your open tasks\n/search: Search UzSU documents\n/remind: Set a reminder\n/reminders: Your reminders\n/find: Find a person\n/issue: New Linear task\n/projects: Linear projects\n/idea: Idea for Rais\n/new: What's new",
     ]);
     expect(server.h.model.requests).toEqual([]);
+  });
+
+  it('lists the rest, without /summary, when a group cannot be checked', async () => {
+    // Her role is in another team, so only her membership of this group could open it.
+    const unchecked = { key: 'de-ops', chatId: QUIET, country: 'DE', kind: 'exec', branch: 'DE', team: 'operations' } as const;
+    const server = await start({ register: { ...register, groups: [...register.groups, unchecked] } });
+    await server.h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: AMINA, source: 'card', now: server.h.now.value });
+    await server.h.rawStore.replaceStructureRoles('DE', [{ name: 'Amina', branch: 'DE', team: 'infocom', role: 'Head of InfoCom', level: 'executive', toConfirm: false }], server.h.now.value, server.h.now.value);
+    failLookups(server.h, QUIET);
+
+    await server.h.send(privateText(TG.amina, '/skills'));
+
+    expect(sentTo(server)).toEqual([
+      "<b>Built in</b>\n/tasks: Your open tasks\n/search: Search UzSU documents\n/remind: Set a reminder\n/reminders: Your reminders\n/find: Find a person\n/issue: New Linear task\n/projects: Linear projects\n/idea: Idea for Rais\n/new: What's new",
+    ]);
   });
 
   it('shows a member no Linear and no people', async () => {

@@ -16,7 +16,8 @@ export interface RoutineCallDeps {
 
 export type RoutineAction = 'routines' | 'routine_switch';
 
-type Switched = 'ok' | 'gone' | 'full';
+/** `passed`: a one-time reminder whose time has gone by. It is still there, and cannot be switched on. */
+type Switched = 'ok' | 'gone' | 'full' | 'passed';
 
 const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
 
@@ -40,7 +41,7 @@ export function routineCalls({ answer, mayChange }: RoutineCallDeps): Record<Rou
     if (reminder === undefined) return 'gone';
     if ((reminder.status === 'active') === on) return 'ok';
     const due = !on ? null : reminder.dueAt > now ? reminder.dueAt : nextReminderDue(reminder.dueAt, reminder.repeat, now);
-    if (on && due === null) return 'gone';
+    if (on && due === null) return 'passed';
     return store.switchPrivateReminder(userId, id, due, rank === 'exec' ? MAX_PERSONAL_REMINDERS : MAX_MEMBER_REMINDERS);
   }
 

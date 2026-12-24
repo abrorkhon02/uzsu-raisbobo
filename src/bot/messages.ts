@@ -1,6 +1,6 @@
 import { Composer, type InlineKeyboard } from 'grammy';
 import type { Message, MessageEntity, UserFromGetMe } from 'grammy/types';
-import { TIER_RANK, type Access, type Tier } from '../access';
+import { MembershipUnknown, TIER_RANK, type Access, type Tier } from '../access';
 import { accessSummary } from '../accessRegister';
 import { MAX_MESSAGE_CHARS, NO_CHANGE, type Assistant, type Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
@@ -1109,7 +1109,12 @@ function fixedCommand(turn: Turn, person: Person | null): (() => string | Promis
 async function skillList({ options, asker }: Turn): Promise<string> {
   const reader = { userId: asker.id, rank: asker.rank };
   const [own, offered] = await Promise.all([options.store.skills.list(asker.id), options.assistant.toolNames(reader)]);
-  return allSkills(own, await skillsOf(options, reader, offered), options.feedback);
+  const builtIn = await skillsOf(options, reader, offered).catch((error: unknown) => {
+    // Whether a chat may be summed up could not be checked: the list comes without that row, not as silence.
+    if (!(error instanceof MembershipUnknown)) throw error;
+    return skillsOf(options, reader, new Set([...offered].filter((tool) => tool !== 'summarize_chat')));
+  });
+  return allSkills(own, builtIn, options.feedback);
 }
 
 /** The skill a message of the private chat runs; none in a group. */

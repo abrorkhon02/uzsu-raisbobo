@@ -44,7 +44,7 @@ describe('the brief as the app shows it', () => {
 
     expect(card.markdown).toBe(
       [
-        '### Thursday, 24 December',
+        '### Thursday, 24 December\u2060',
         '#### Today\n- **10:00** [Crew stand-up](https://meet.google.com/abc-defg-hij)',
         `#### Due today\n- [Confirm the caterer](${url(1)})`,
         `#### Late\n- [Sponsor contract](${url(3)}) *3 days*\n- [Room booking](${url(2)}) *1 day*`,
@@ -81,7 +81,7 @@ describe('the brief as the app shows it', () => {
   });
 
   it('says so when nothing waits, and names what could not be read', () => {
-    expect(briefCard(data(), NOW).markdown).toBe('### Thursday, 24 December\n\nNothing is waiting for you today.');
+    expect(briefCard(data(), NOW).markdown).toBe('### Thursday, 24 December\u2060\n\nNothing is waiting for you today.');
     expect(briefCard(data({ linear: null, today: { meetings: [], complete: false, uk: false } }), NOW).markdown).toMatch(/^#### Also\n- Not every meeting could be checked\n- Linear /m);
   });
 });

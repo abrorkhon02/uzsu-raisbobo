@@ -108,6 +108,6 @@ describe('with REMINDERS_MODE off', () => {
     plain.tg.setStatus(-1001000000777, PLAIN_TG.amina.id, 'member');
     await plain.send(privateText(PLAIN_TG.amina, '/help'));
     expect(plain.model.requests).toHaveLength(0);
-    expect(plain.tg.textsTo(PLAIN_TG.amina.id)).toEqual(['What I can do\nAsk me about UzSU or your Linear tasks, here or with @ in a group. I propose, you confirm.\n\n/deep: think harder, slower\n/tasks: your open tasks\n/whatsnew: what is new in Rais (or a version such as 0.1)\n/help: this message']);
+    expect(plain.tg.textsTo(PLAIN_TG.amina.id)).toEqual(['What I can do\nAsk me about UzSU or your Linear tasks, here or with @ in a group. I propose, you confirm.\n\n/deep: think harder, slower\n/tasks: your open tasks\n/skills: everything you can send\n/whatsnew: what is new in Rais (or a version such as 0.1)\n/help: this message']);
   });
 });

@@ -857,7 +857,7 @@ Feedback goes through Rais (D-111), in `src/feedback/`. It is on while `config/f
 - `/feedback` with the text behind it, or alone; then the next message within 30 minutes is the text. The command as a caption, a text that is too long and a card that could not be made leave that wait open too. Another command, a press on an open card or on a button of a sent case ends it. It is open to everybody who writes to Rais, also to people he does not serve. In a group it is answered with the way to the private chat. `/start feedback` does the same, which Telegram sends when somebody opens a link to Rais with `?start=feedback` and presses Start. So one press starts the chat, without which no news about a case can arrive, and opens the question.
 - The model calls `propose_feedback` when a message itself is feedback, an idea for UzSU or a complaint. It names the kind, the country and the persons. The text is what the person typed in the messages of that turn, never the model's words. The card ends the turn, and the model gets one card for a person on a Berlin day; after that the turn ends with the line that `/feedback` with the text sends it. A photo, a recording or a caption among the messages gets no card, only the way to `/feedback`. A draft card that is open stays, is posted again below, and the person is told to send or cancel it first.
 
-**The draft card.** It shows kind, country, whom the case concerns, "Seen by" and the text. The kind, the country, a person, "Anonymous" and "UzSU Global only" are changed with buttons, and "Send" stands there only while the case has a reader. A name that fits several register entries is asked about, with at most six to choose from. One that fits none can be kept as written and then counts as a person without a known Telegram id, unless one of its words, of three letters or more, begins a word in the name of somebody of UzSU Global, or the name of one of them is not known at that moment: then the case counts as about that person, or it would go to them. Such a case goes to the readers of feedback about UzSU Global, so each of them whose name the written one fits, or whose own name is not known at that moment, counts as concerned too and does not read it. A register entry without a Telegram id, or with one that came from a username, is compared in the same way; the leaders its name may mean then stand in for the person without a known id, so the case has readers. The readers' card shows the name as the sender wrote it, never whom it may mean; with such a name on the card, every name stands there as the sender named it. A nickname or another spelling is not noticed. A card concerns at most five persons. The draft lives in memory only, so a restart closes the card. While Telegram has not confirmed the last change of the card, "Send" draws it again instead of sending.
+**The draft card.** It shows kind, country, whom the case concerns, "Seen by" and the text. The kind, the country, a person, "Anonymous" and "UzSU Global only" are changed with buttons, and "Send" stands there only while the case has a reader. A name that fits several register entries is asked about, with at most six to choose from. One that fits none can be kept as written and then counts as a person without a known Telegram id, unless one of its words, of three letters or more, begins a word in the name of somebody of UzSU Global, or the name of one of them is not known at that moment: then the case counts as about that person, or it would go to them. Such a case goes to the readers of feedback about UzSU Global, so each of them whose name the written one fits, or whose own name is not known at that moment, counts as concerned too and does not read it. A register entry without a Telegram id, or with one that came from a username, is compared in the same way; the leaders its name may mean then stand in for the person without a known id, so the case has readers. The readers' card shows the name as the sender wrote it, never whom it may mean; with such a name on the card, every name stands there as the sender named it. A nickname or another spelling is not noticed. A card concerns at most five persons. The draft lives in memory only, so a restart closes the card. While Telegram has not confirmed the last change of the card, "Send" draws it again instead of sending. An anonymous report is confirmed with "Sent anonymously. Rais cannot write to you about it.", and its access key follows as an extra: "Optional: keep this key to read replies here. It is shown only once." (D-129).
 
 **Who sees names of the register.** Only a person Rais serves, asked of Telegram at the moment of each look; a check that fails counts as no. Anybody else is asked nothing about a name: it is kept as written without a look into the register, so the reply is the same whether the register holds it or not. UzSU Global reads the case, or, when the name may mean one of them, the readers of feedback about UzSU Global. In place of the readers' names that person's card says which group reads it, such as "the Star Chamber".
 
@@ -1911,7 +1911,7 @@ whole bars with the player's own ticks.
 | `skill_save` | `id?`, `name`, `text`, `schedule?` | `{ state: "ok", skill: { id, name, text } }`, `taken`, `full` (20 a person) or `gone` (the skill of that `id` is not there). `schedule` is `{ days, time, on }`, for a new skill only: what `skill_delete` gave back, so that Undo restores it. The answer then carries `schedule` too, with `on: false` when three others run by now, or null below exec. A name or text that cannot be kept, or a text with the access key of a feedback case, is a 400. |
 | `skill_delete` | `id` | `{ state: "ok", schedule }` or `gone`. `schedule` is `{ days, time, on }`, or null when the skill never ran by itself. |
 | `routines` | none | `{ brief, skills, reminders }`. `brief` is `{ on, hour, next }`, or null for who gets none. `skills` holds `{ id, name, days, time, next, on, paused }`, `days` as 1 (Monday) to 7 and `time` in Berlin; empty below exec. `reminders` holds the private ones still to come, `{ id, text, repeat, at, next, on }`. |
-| `routine_switch` | `kind`, `on`, `id?` | `{ state: "ok" }`, `gone` or `full`. `kind` is `brief`, `skill` or `reminder`; all but the brief need an `id`. |
+| `routine_switch` | `kind`, `on`, `id?` | `{ state: "ok" }`, `gone`, `full` or `passed` (a one-time reminder whose time has gone by: it stays, switched off). `kind` is `brief`, `skill` or `reminder`; all but the brief need an `id`. |
 
 - With no word and no kind, `rows` holds up to 3 things the person picked in their last 10 questions with picks and may
   still name, and `kinds` the kinds in which they have anything.
@@ -1960,8 +1960,10 @@ typed behind the name added to it: `/monday only UK`. The code is `src/skills/` 
 **Everything in the "/" list.** The list also holds what the app does without the model: `/feedback`, `/cases`, `/memory`,
 `/chat`, `/routines` and `/skills`. `/cases`, `/my-cases` and spellings like them open the person's own cases, and
 `/skills` shows the whole list. Sent on its own, such a command opens its page and sends no message.
-In the private Telegram chat `/skills` answers with the same list as text, the person's own skills first, and `/cases` says
-where the cases are. Neither calls the model.
+In the private Telegram chat `/skills` answers with the list as text: the person's own skills first, then the built-in
+ones their rank opens and, while feedback is on, `/feedback` and `/cases`. `/memory`, `/chat`, `/routines` and `/skills`
+itself are left out there. When a group cannot be checked and no other one opens a summary, the list comes without
+`/summary`. `/cases` says where the cases are. Neither calls the model. The exec `/help` names `/skills`.
 
 **Skills that run by themselves.** An exec tells Rais in the own private chat, "run /monday every Monday at 9", and it is
 set at once (`schedule_skill`, `list_routines`, `stop_routine` in `src/skills/routineTools.ts`). There is no form for it.
@@ -1986,7 +1988,8 @@ who has switched the morning message off.
 
 **The brief in the app.** `/brief` answers there with Markdown of its own (`src/brief/card.ts`): the date, then Today (the
 meetings of the person, asked for or invited to, that have not ended), Due today, Late, Next 3 days, Stuck, To review and
-Also, at most 8 rows each. The page draws the answer to that skill as a card (`site/chat/assets/brief.js`); after any other
+Also, at most 8 rows each. The date line ends with an invisible word joiner, by which the server knows the card: it stands
+whole in the main chat, while any other answer that opens with a date heading folds like the rest. The page draws the answer to that skill as a card (`site/chat/assets/brief.js`); after any other
 question the same text is an ordinary answer. The Telegram message lists the meetings too.
 
 `skills` lists the built-in ones by the tools the person's next question would be offered:
@@ -1996,10 +1999,17 @@ question the same text is an ordinary answer. The Telegram message lists the mee
 | `/brief` | none, no model | sent as it is; only for the people `/brief` answers in Telegram, and not under an answer |
 | `/tasks` | `list_issues` | sent as it is |
 | `/summary` | `summarize_chat` | needs words, with the list of groups for an exec; only when at least one group is in the person's summary scope |
+| `/search` | `search_knowledge` | needs words |
 | `/meeting` | `create_meeting` | needs words; only while a Google account is connected |
+| `/meetings` | `list_meetings` | sent as it is |
+| `/mail` | `search_mail` | needs words |
 | `/remind` | `set_reminder` | needs words |
+| `/reminders` | `list_reminders` | sent as it is |
 | `/find` | `find_people` | needs words |
 | `/issue` | `create_issue` | needs words |
+| `/projects` | `list_projects` | sent as it is |
+| `/idea` | `propose_idea` | needs words |
+| `/details` | `open_my_details` | sent as it is |
 | `/new` | `whats_new` | sent as it is |
 
 **Picks.** `send` takes `mentions`, at most 5, each `{ kind, id }` or `{ search, kind? }`; a repeated pick (a page and

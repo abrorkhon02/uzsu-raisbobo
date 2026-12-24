@@ -219,7 +219,7 @@ describe('the daily limit', () => {
 });
 
 describe('a question with a quote of the answer above it', () => {
-  it('is drawn from the history with its quote, and a tap on that lights up the answer', async () => {
+  it('is drawn from the history with its quote, and a tap on that boxes the words in the answer', async () => {
     const server = world();
     const page = await openThread(server);
     await ask(page, 'Until when?');
@@ -231,12 +231,13 @@ describe('a question with a quote of the answer above it', () => {
     await vi.advanceTimersByTimeAsync(5000);
     const block = page.find('.qblock', page.find('.me[data-id="502"]', msgs(page)));
     expect(block.querySelector('.q-t')!.textContent).toBe('Nilufar at night');
-    const answer = msgs(page).querySelector('.ans')!;
-    expect(answer.classList.contains('hl')).toBe(false);
+    Object.assign(page.doc, { createRange: () => ({ setStart() {}, setEnd() {}, getClientRects: () => [{ left: 20, top: 120, width: 60, height: 27 }], getBoundingClientRect: () => ({ top: 120, height: 27 }) }) });
+    const boxes = (): number => page.doc.body.querySelectorAll('.quotemarks i').length;
+    expect(boxes()).toBe(0);
 
     await page.click(block);
 
-    expect(answer.classList.contains('hl')).toBe(true);
+    expect([boxes(), msgs(page).querySelector('.ans')!.classList.contains('hl')]).toEqual([1, false]);
   });
 });
 

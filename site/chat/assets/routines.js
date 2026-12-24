@@ -14,6 +14,7 @@ const SHADED = 'brightness(.6)';
 
 const NOT_SAVED = 'Couldn’t save. Try again.';
 const GONE = 'Already deleted';
+const PASSED = 'Its time has passed';
 const FAILED = 'That did not work. Try again.';
 const FULL = { skill: 'Three routines can run at once', reminder: 'Too many reminders are on' };
 
@@ -235,7 +236,7 @@ export function routinesPage({ root, behind, api, reduced, toast, edit, stand, w
     if (latest !== undefined && latest.press !== press) return;
     wanted.delete(key);
     draw();
-    if (answer !== 'ok') toast(answer === 'full' ? (FULL[kind] ?? NOT_SAVED) : answer === 'gone' ? GONE : NOT_SAVED);
+    if (answer !== 'ok') toast({ full: FULL[kind], gone: GONE, passed: PASSED }[answer] ?? NOT_SAVED);
     // What the server holds, also after a call whose answer never came.
     if (state.open) void load({ quiet: true });
   };

@@ -50,6 +50,7 @@ export function wordsOf(value: string): string;
 export function searchRow(words: string, kind: PickKind | null): PickItem;
 export function mentionItems(body: unknown, asked: { q: string; kind: PickKind | null }, picks?: Pick[]): PickItem[];
 export function skillItems(skills: Skill[], q: string): PickItem[];
+export const PAGE_COMMANDS: readonly { name: string; also?: readonly string[]; line: string }[];
 export function pageItems(open: string[], q: string): PickItem[];
 export function pageCommand(open: string[], value: string): string | null;
 

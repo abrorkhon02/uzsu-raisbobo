@@ -10,6 +10,10 @@ const LONDON = 'Europe/London';
 const ROWS = 8;
 const SPECIAL = /[\\`*_[\]>#~|]/g;
 
+/** Ends the date line of a card. It shows nothing, and no other answer opens with it. */
+const CARD_MARK = '\u2060';
+const CARD_HEAD = new RegExp(`^### [^\\n]*${CARD_MARK}(?:\\n|$)`);
+
 /** Whether every bracket has its partner; the page ends the label of a link at one that has none, escaped or not. */
 function paired(value: string): boolean {
   let open = 0;
@@ -69,12 +73,12 @@ export function briefCard(data: BriefData, now: Date): BriefCard {
   ];
   const date = new Intl.DateTimeFormat('en-GB', { timeZone: today?.uk === true ? LONDON : TIME_ZONE, weekday: 'long', day: 'numeric', month: 'long' });
   const parts = Object.fromEntries(date.formatToParts(now).map(({ type, value }) => [type, value]));
-  const head = `### ${parts.weekday}, ${parts.day} ${parts.month}`;
+  const head = `### ${parts.weekday}, ${parts.day} ${parts.month}${CARD_MARK}`;
   return { markdown: [head, ...(sections.length === 0 ? [briefText.card.nothing] : sections)].join('\n\n') };
 }
 
-/** Whether an answer reads like the brief, which its reader gets whole however busy the day is. */
-export const isBriefCard = (markdown: string): boolean => /^### [A-Z][a-z]+day, \d{1,2} [A-Z][a-z]+(?:\n|$)/.test(markdown);
+/** Whether an answer is the brief card, which its reader gets whole however busy the day is. */
+export const isBriefCard = (markdown: string): boolean => CARD_HEAD.test(markdown);
 
 /** What is not a task: services that need a look, and what could not be read. */
 function notes({ linear, today, github, health, mail, unreached = [] }: BriefData): string[] {

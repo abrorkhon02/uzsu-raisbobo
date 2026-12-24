@@ -230,7 +230,7 @@ export function skillItems(skills, q) {
 }
 
 /** The commands the page answers itself by opening a page or the list: nothing of them is sent. The server keeps their names, `also` included, from skills. */
-const PAGE_COMMANDS = [
+export const PAGE_COMMANDS = [
   { name: 'feedback', line: 'Give feedback' },
   { name: 'cases', also: ['my-cases', 'my_cases', 'mycases'], line: 'Your sent feedback' },
   { name: 'memory', also: ['my-memory'], line: 'What Rais remembers' },

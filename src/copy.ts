@@ -464,6 +464,7 @@ export function assistantHelp(withBrief: boolean, withCalendar = false): string 
     ...(withBrief ? ['/brief: the morning brief now'] : []),
     '/tasks: your open tasks',
     ...(withCalendar ? ['/calendar: connect or check the Rais Google account'] : []),
+    '/skills: everything you can send',
     '/whatsnew: what is new in Rais (or a version such as 0.1)',
     '/help: this message',
   ].join('\n');
