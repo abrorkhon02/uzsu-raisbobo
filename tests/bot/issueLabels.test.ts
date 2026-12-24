@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { LinearIssue } from '../../src/linear/types';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { privateText } from '../helpers/telegram';
+import { privateText, confirmLabel } from '../helpers/telegram';
 
 let h: Harness;
 beforeEach(async () => {
@@ -28,7 +28,7 @@ describe('update_issue title', () => {
     expect(cards).toHaveLength(1);
     expect(cards[0]!.text).toBe(`Rename to Upload all media to GDrive\nMove to In Progress (was Todo)\n\n${ISSUE}`);
 
-    await h.press(TG.amina, cards[0]!, '✅ Do it');
+    await h.press(TG.amina, cards[0]!, confirmLabel(cards[0]!));
     const updates = h.linear.mutations.filter((mutation) => mutation.method === 'updateIssue');
     expect(updates).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { title: 'Upload all media to GDrive', stateId: 'ops-progress' }] }]);
   });
@@ -61,7 +61,7 @@ describe('labels', () => {
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     expect(card.text).toContain('Labels: High Prio, design');
 
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
     const created = h.linear.mutations.filter((mutation) => mutation.method === 'createIssue');
     expect(created).toHaveLength(1);
     expect(created[0]!.args[0]).toMatchObject({ teamId: 'team-ops', labelIds: ['label-high-prio', 'label-design'] });
@@ -87,7 +87,7 @@ describe('labels', () => {
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     expect(card.text).toBe(`Add label High Prio\nRemove label Event\n\n${ISSUE}`);
 
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
     const updates = h.linear.mutations.filter((mutation) => mutation.method === 'updateIssue');
     expect(updates).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { addedLabelIds: ['label-high-prio'], removedLabelIds: ['label-event'] }] }]);
   });
@@ -103,7 +103,7 @@ describe('label delta', () => {
     const issue = h.linear.issues.find((candidate) => candidate.identifier === 'OPS-12')!;
     issue.labelIds = [...(issue.labelIds ?? []), 'label-bug'];
     issue.labels = [...(issue.labels ?? []), 'Bug'];
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect(new Set(issue.labelIds)).toEqual(new Set(['label-design', 'label-bug', 'label-high-prio']));
   });
@@ -117,7 +117,7 @@ describe('label delta', () => {
     await h.send(privateText(TG.amina, 'relabel'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     expect(card.text).toBe(`Add label High Prio\n\n${ISSUE}`);
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
     const updates = h.linear.mutations.filter((mutation) => mutation.method === 'updateIssue');
     expect(updates).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { addedLabelIds: ['label-high-prio'] }] }]);
   });
@@ -195,7 +195,7 @@ describe('rename and label change', () => {
     h.model.script(tool('update_issue', { identifier: 'OPS-12', title: 'Hall booked', add_labels: ['high prio'], remove_labels: ['EVENT'] }), text('Done.'));
     await h.send(privateText(TG.amina, 'rename and relabel'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
 
     const comment = h.linear.mutations.find((mutation) => mutation.method === 'addComment')!;
     expect(comment.args[1]).toBe(
@@ -264,7 +264,7 @@ describe('limits', () => {
     await h.press(TG.amina, card, 'Next ›');
     const second = h.tg.message(TG.amina.id, card.messageId);
     expect(second.text.split('\n')[0]).toBe('10 Linear changes · page 2 of 2');
-    expect(second.text.endsWith('priority: Urgent')).toBe(true);
-    expect(second.text).toContain(`10. OPS-2009 ${'y'.repeat(119)}…: rename to`);
+    expect(second.text.endsWith('Priority: Urgent')).toBe(true);
+    expect(second.text).toContain(`10. Change OPS-2009 ${'y'.repeat(119)}…\nRename to`);
   });
 });

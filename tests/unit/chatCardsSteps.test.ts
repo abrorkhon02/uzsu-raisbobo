@@ -203,6 +203,12 @@ describe('one action as a card', () => {
     expect(page.shown().querySelectorAll('.btns button').map((node) => [node.textContent, node.classList.contains('danger')])).toEqual([[name, true], ['Skip', false]]);
   });
 
+  it('says Send on the idea card, which is not red', async () => {
+    const page = await open(world([single({ kind: 'send_idea' })]));
+
+    expect(page.shown().querySelectorAll('.btns button').map((node) => [node.textContent, node.classList.contains('danger')])).toEqual([['Send', false], ['Skip', false]]);
+  });
+
   it('cuts a description to four lines with Show more, and opens it', async () => {
     const page = await open(world([single({ kind: 'create_issue', items: [item('Task', { text: 'A long description' })] })]));
     const cut = textClass(page);

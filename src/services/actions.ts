@@ -546,7 +546,7 @@ export class ActionService {
             .text(CANCEL_BUTTON, callbackData('no', id))
         : payload.kind === 'send_idea'
           ? new InlineKeyboard().text(IDEA_SEND_BUTTON, callbackData('do', id)).text(IDEA_LATER_BUTTON, callbackData('no', id))
-          : pendingKeyboard(id, 0, starts?.length ?? 1);
+          : pendingKeyboard(id, payload, 0, starts?.length ?? 1);
     const issueLink = singleIssueLink(payload);
     if (issueLink !== null) keyboard.row().url(issueLink.label, issueLink.url);
     let postedId: number | null = null;

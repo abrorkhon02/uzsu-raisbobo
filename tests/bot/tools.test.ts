@@ -437,7 +437,7 @@ describe('requests to the model', () => {
         '[card, waiting] Move due date to 30 Nov (was 20 Nov)\n  \n  Book the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12',
       )}`,
     );
-    expect(SYSTEM_PROMPT).toContain('The person confirms a change only with the "Do it" button on its card, never by replying in text');
+    expect(SYSTEM_PROMPT).toContain('The person confirms a change only with the "Do it" button on its card, or "Create 3" or "Do 3" on a card with several changes, never by replying in text');
     expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
   });
 

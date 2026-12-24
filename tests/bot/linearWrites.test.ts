@@ -7,18 +7,17 @@ import { OFFICER_DAILY_LIMIT } from '../../src/tools/runner';
 import { FakeLinear, USERS } from '../helpers/fakeLinear';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, groupText, privateText, type ShownMessage } from '../helpers/telegram';
+import { BOT_MENTION, groupText, privateText, type ShownMessage, confirmLabel } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const DO_IT = '✅ Do it';
 const UNCONFIRMED = 'not confirmed, it may already be in Linear. Check before asking again.';
 const OFFICER = TG.member;
 const OLIM: LinearUser = { id: 'lu-olim', name: 'Olim Linear', email: 'olim@uzsu.example' };
 
-const cardId = (card: ShownMessage): string => parseCallbackData(card.buttons.find((button) => button.text === DO_IT)!.data!)!.id;
+const cardId = (card: ShownMessage): string => parseCallbackData(card.buttons.find((button) => button.text === confirmLabel(card))!.data!)!.id;
 
 /** TG.member is an officer linked to a member of the Operations team. */
 async function officer(): Promise<{ h: Harness; linear: FakeLinear; propose: (name: string, input: unknown) => Promise<ShownMessage> }> {
@@ -57,7 +56,7 @@ describe("an officer's scope is read again right before each write", () => {
     const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
     leaveTeamBeforeUpdateOf(linear, 'issue-OPS-12');
 
-    await h.press(OFFICER, card, DO_IT);
+    await h.press(OFFICER, card, confirmLabel(card));
 
     expect(linear.mutations).toEqual([]);
     expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`OPS-12: ${linearStatus.rejected.team}`);
@@ -74,7 +73,7 @@ describe("an officer's scope is read again right before each write", () => {
     });
     leaveTeamBeforeUpdateOf(linear, 'issue-OPS-13');
 
-    await h.press(OFFICER, card, DO_IT);
+    await h.press(OFFICER, card, confirmLabel(card));
 
     expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue').map((mutation) => mutation.args[0])).toEqual(['issue-OPS-12']);
     expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`OPS-13: ${linearStatus.rejected.team}\nDue date of OPS-12 moved to 30 Nov.`);
@@ -96,7 +95,7 @@ describe("an officer's single card refused right before the send", () => {
     const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
     beforeSend(linear, () => void linear.users.splice(linear.users.findIndex((user) => user.id === OLIM.id), 1));
 
-    await h.press(OFFICER, card, DO_IT);
+    await h.press(OFFICER, card, confirmLabel(card));
 
     expect(linear.mutations).toEqual([]);
     expect(h.tg.message(GROUP_ID, card.messageId).text).toBe('OPS-12: ⚠️ Not changed: your account is no longer linked to Linear.');
@@ -109,7 +108,7 @@ describe("an officer's single card refused right before the send", () => {
     const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
     beforeSend(linear, change);
 
-    await h.press(OFFICER, card, DO_IT);
+    await h.press(OFFICER, card, confirmLabel(card));
 
     expect(linear.mutations).toEqual([]);
     expect(h.tg.message(GROUP_ID, card.messageId).text).toBe('OPS-12: ⚠️ Not changed: daily limit of 20 Linear changes reached.');
@@ -122,7 +121,7 @@ describe("an officer's single card refused right before the send", () => {
       linear.members['team-ops'] = ['lu-olim'];
     });
 
-    await h.press(OFFICER, card, DO_IT);
+    await h.press(OFFICER, card, confirmLabel(card));
 
     expect(linear.mutations).toEqual([]);
     expect(h.tg.message(GROUP_ID, card.messageId).text).toBe("OPS-13: ⚠️ Not changed: the new assignee is not a member of the issue's team.");
@@ -146,7 +145,7 @@ describe('the audit row is there before the card is edited', () => {
     h.linear.loseNextAnswer = true;
     const seen = rowsAtEdits(h);
 
-    await h.press(TG.amina, h.tg.cardsIn(TG.amina.id)[0]!, DO_IT);
+    await h.press(TG.amina, h.tg.cardsIn(TG.amina.id)[0]!, confirmLabel(h.tg.cardsIn(TG.amina.id)[0]!));
 
     expect(seen).toEqual([['unconfirmed']]);
   });
@@ -173,7 +172,7 @@ describe('a write whose answer was lost', () => {
     const card = await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
     linear.updateIssue = () => Promise.reject(new LinearError('Linear could not be reached', 'NETWORK', { mayHaveWritten: true }));
 
-    await h.press(OFFICER, card, DO_IT);
+    await h.press(OFFICER, card, confirmLabel(card));
 
     expect(h.tg.message(GROUP_ID, card.messageId).text).toBe(`OPS-12: ⚠️ Not confirmed, it may already be in Linear. Check before asking again.`);
     expect((await h.actionLog()).at(-1)).toEqual({ telegramUserId: OFFICER.id, kind: 'set_due_date', linearIdentifier: 'OPS-12', outcome: 'unconfirmed' });
@@ -191,7 +190,7 @@ describe('a write whose answer was lost', () => {
     linear.updateIssue = () => Promise.reject(new LinearError('Linear could not be reached', 'NETWORK', { mayHaveWritten: true }));
     h.failStore('logAction');
 
-    await h.press(OFFICER, card, DO_IT);
+    await h.press(OFFICER, card, confirmLabel(card));
 
     await propose('set_due_date', { identifier: 'OPS-12', due_date: '2026-12-01' });
     expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_DAILY_LIMIT }) });
@@ -208,7 +207,7 @@ describe('a new issue or comment asked for again', () => {
     h.model.script(tool(name, input), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'please'));
     const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
     return h.tg.message(TG.amina.id, card.messageId).text;
   }
 
@@ -415,7 +414,7 @@ describe('crash recovery', () => {
     h.model.script(tool(name, input), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'please'));
     const card = h.tg.cardsIn(TG.amina.id).at(-1)!;
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
     return h.tg.message(TG.amina.id, card.messageId).text;
   }
 
@@ -554,7 +553,7 @@ describe('audit rows name their card and step', () => {
     h.linear.updateIssue = (issueId, change, authorize) =>
       issueId === 'issue-OPS-13' ? Promise.reject(new LinearError('Linear could not be reached', 'NETWORK', { mayHaveWritten: true })) : update(issueId, change, authorize);
 
-    await h.press(TG.amina, shown, DO_IT);
+    await h.press(TG.amina, shown, confirmLabel(shown));
 
     expect(await h.auditIds()).toEqual([
       { actionId: id, step: 1, writeId: null, outcome: 'done' },
@@ -578,7 +577,7 @@ describe('steps that did not go through are never out of sight', () => {
       return create(issue, authorize);
     };
 
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
 
     const first = h.tg.message(TG.amina.id, card.messageId);
     expect(first.text.split('\n').slice(0, 3)).toEqual(['Page 1 of 2', `Task 28: ${UNCONFIRMED}`, 'Created OPS-101: Task 1.']);
@@ -609,7 +608,7 @@ describe('steps that did not go through are never out of sight', () => {
       return outcome;
     };
 
-    await h.press(OFFICER, card, DO_IT);
+    await h.press(OFFICER, card, confirmLabel(card));
 
     const first = h.tg.message(GROUP_ID, card.messageId);
     const starts = (page: ShownMessage): string[] => page.text.split('\n').map((line) => line.split(' x')[0]!);

@@ -300,12 +300,13 @@ describe('reply to a status ask', () => {
     expect(cards[0]!.text).toBe(
       [
         '2 Linear changes',
-        '',
-        '1. OPS-12 Book the hall for the winter meetup: move to Done (was Todo)',
-        '2. OPS-13 Order tea for the meetup: move to In Review (was In Progress), move due date to 13 Nov (was 10 Nov)',
+        '1. Change OPS-12 Book the hall for the winter meetup',
+        'Move to Done (was Todo)',
+        '2. Change OPS-13 Order tea for the meetup',
+        'Move to In Review (was In Progress) · Move due date to 13 Nov (was 10 Nov)',
       ].join('\n'),
     );
-    expect(cards[0]!.buttons.map((button) => button.text)).toEqual(['✅ Do it', 'Cancel']);
+    expect(cards[0]!.buttons.map((button) => button.text)).toEqual(['✅ Do 2', 'Cancel']);
 
     const asks = await h.rawStore.listStatusAsksSince(GROUP_ID, new Date(0));
     expect(asks[0]!.answeredAt).not.toBeNull();

@@ -6,7 +6,7 @@ import { parseCallbackData } from '../../src/services/actions';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { text, tool } from '../helpers/fakeModel';
 import { FakeLinear, USERS } from '../helpers/fakeLinear';
-import { BOT_MENTION, callback, groupChat, groupText, privateText } from '../helpers/telegram';
+import { BOT_MENTION, callback, groupChat, groupText, privateText, confirmLabel } from '../helpers/telegram';
 
 let h: Harness;
 beforeEach(async () => {
@@ -16,7 +16,6 @@ afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const DO_IT = '✅ Do it';
 const NAMES = ['Ana', 'Bek', 'Cem', 'Dina', 'Eli', 'Fay', 'Gus'] as const;
 
 /** Adds an issue to the fake Operations team so a test can use its own identifier. */
@@ -56,21 +55,28 @@ describe('linear_batch for an exec', () => {
     const card = cards[0]!;
     expect(card.text).toBe(
       [
-        '7 Linear changes',
-        '',
-        '1. Create in Operations: Homework for Ana, due 22 Dec',
-        '2. Create in Operations: Homework for Bek, due 22 Dec',
-        '3. Create in Operations: Homework for Cem, due 22 Dec',
-        '4. Create in Operations: Homework for Dina, due 22 Dec',
-        '5. Create in Operations: Homework for Eli, due 22 Dec',
-        '6. Create in Operations: Homework for Fay, due 22 Dec',
-        '7. Create in Operations: Homework for Gus, due 22 Dec',
+        '7 new tasks',
+        'Operations',
+        '1. Homework for Ana',
+        'Tue 22 Dec',
+        '2. Homework for Bek',
+        'Tue 22 Dec',
+        '3. Homework for Cem',
+        'Tue 22 Dec',
+        '4. Homework for Dina',
+        'Tue 22 Dec',
+        '5. Homework for Eli',
+        'Tue 22 Dec',
+        '6. Homework for Fay',
+        'Tue 22 Dec',
+        '7. Homework for Gus',
+        'Tue 22 Dec',
       ].join('\n'),
     );
-    expect(card.buttons.map((button) => button.text)).toEqual([DO_IT, 'Cancel']);
+    expect(card.buttons.map((button) => button.text)).toEqual(['✅ Create 7', 'Cancel']);
     expect(h.linear.mutations).toEqual([]);
 
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect(createdTitles(h)).toEqual(NAMES.map((name) => `Homework for ${name}`));
     const shown = h.tg.message(TG.amina.id, card.messageId);
@@ -95,10 +101,30 @@ describe('linear_batch for an exec', () => {
 
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     expect(card.text).toBe(
-      ['3 Linear changes', '', '1. Create in Operations: Print posters', '2. OPS-12 Book the hall for the winter meetup: move due date to 22 Nov (was 20 Nov)', '3. Comment on OPS-13 Order tea for the meetup (assigned to Bek):', 'Tea is ordered.'].join('\n'),
+      [
+        '3 Linear changes',
+        '1. Create Print posters',
+        'no date · Operations',
+        '2. Change OPS-12 Book the hall for the winter meetup',
+        'Move due date to 22 Nov (was 20 Nov)',
+        '3. Comment on OPS-13 Order tea for the meetup (assigned to Bek)',
+        'Tea is ordered.',
+      ].join('\n'),
     );
+    expect(card.html).toBe(
+      [
+        '3 Linear changes',
+        '1. Create <b>Print posters</b>',
+        'no date · Operations',
+        '2. Change <a href="https://linear.app/example/issue/OPS-12">OPS-12</a> <b>Book the hall for the winter meetup</b>',
+        'Move due date to 22 Nov (was 20 Nov)',
+        '3. Comment on <a href="https://linear.app/example/issue/OPS-13">OPS-13</a> <b>Order tea for the meetup</b> (assigned to Bek)',
+        '<blockquote expandable>Tea is ordered.</blockquote>',
+      ].join('\n'),
+    );
+    expect(card.buttons.map((button) => button.text)).toEqual(['✅ Do 3', 'Cancel']);
 
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect(h.linear.mutations).toEqual([
       { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Print posters', description: 'Requested by Amina through RaisBobo.' }] },
@@ -127,7 +153,7 @@ describe('linear_batch for an exec', () => {
 
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     expect(card.text).toBe(
-      ['2 Linear changes', '', '1. Create in Operations: Homework for Bek, Bek', '2. Create in Operations: Homework for Amina, Amina'].join('\n'),
+      ['2 new tasks', 'Operations', '1. Homework for Bek', 'Bek · no date', '2. Homework for Amina', 'Amina · no date'].join('\n'),
     );
     expect(h.tg.textsTo(TG.amina.id)[1]).toBe('Not done: create "Homework for Zorro": no team "Space"');
     expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toMatchObject({
@@ -142,8 +168,8 @@ describe('linear_batch for an exec', () => {
     await h.send(privateText(TG.amina, 'Homework for three.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
 
-    await h.press(TG.amina, card, DO_IT);
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect(createdTitles(h)).toEqual(['Homework for Ana', 'Homework for Bek', 'Homework for Cem']);
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Created OPS-101: Homework for Ana.\nCreated OPS-102: Homework for Bek.\nCreated OPS-103: Homework for Cem.');
@@ -163,7 +189,7 @@ describe('linear_batch for an exec', () => {
       return create(input);
     };
 
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect(createdTitles(h)).toEqual(['Homework for Ana', 'Homework for Bek']);
     const shown = h.tg.message(TG.amina.id, card.messageId);
@@ -199,11 +225,11 @@ describe('linear_batch for an exec', () => {
     expect(card.text).toBe(
       [
         '2 Linear changes',
-        '',
-        '1. Create in Operations: Print posters, from the replied message',
+        '1. Create Print posters',
+        'no date · Operations · from the replied message',
         'A3, colour.',
         'Fifty copies & a proof first.',
-        '2. Comment on OPS-13 Order tea for the meetup (assigned to Bek):',
+        '2. Comment on OPS-13 Order tea for the meetup (assigned to Bek)',
         comment,
       ].join('\n'),
     );
@@ -312,7 +338,7 @@ describe('linear_batch for an officer', () => {
     await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} please`));
     const card = target.tg.cardsIn(GROUP_ID)[0]!;
 
-    await target.press(officer, card, DO_IT);
+    await target.press(officer, card, confirmLabel(card));
 
     expect(linear.mutations.filter((mutation) => mutation.method === 'createIssue').map((mutation) => (mutation.args[0] as { title: string }).title)).toEqual(['First', 'Second']);
     expect(target.tg.message(GROUP_ID, card.messageId).text).toBe('Created OPS-101: First.\nCreated OPS-102: Second.\nNot changed: Third');
@@ -357,10 +383,10 @@ describe('linear_batch card limit by tier', () => {
 
     const cards = h.tg.cardsIn(TG.amina.id);
     expect(cards).toHaveLength(1);
-    expect(cards[0]!.text.startsWith('100 Linear changes')).toBe(true);
+    expect(cards[0]!.text.startsWith('100 new tasks')).toBe(true);
     expect(h.tg.textsTo(TG.amina.id)[1]).toBe('20 more changes are not on this card; send them in your next message.');
 
-    await h.press(TG.amina, cards[0]!, DO_IT);
+    await h.press(TG.amina, cards[0]!, confirmLabel(cards[0]!));
 
     expect(createdTitles(h)).toEqual(Array.from({ length: 100 }, (_, index) => `Task ${index + 1}`));
   });
@@ -441,12 +467,12 @@ describe('linear_batch card limit by tier', () => {
     await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} please`));
 
     const card = target.tg.cardsIn(GROUP_ID)[0]!;
-    expect(card.text.startsWith('10 Linear changes\n\n1. Create in Operations: Task 1\n')).toBe(true);
-    expect(card.text.endsWith('10. Create in Operations: Task 10')).toBe(true);
-    expect(card.buttons.map((button) => button.text)).toEqual([DO_IT, 'Cancel']);
+    expect(card.text.startsWith('10 new tasks\nOperations\n1. Task 1\nno date\n')).toBe(true);
+    expect(card.text.endsWith('10. Task 10\nno date')).toBe(true);
+    expect(card.buttons.map((button) => button.text)).toEqual(['✅ Create 10', 'Cancel']);
     expect(target.tg.textsTo(GROUP_ID).at(-1)).toBe('90 more changes are not on this card; send them in your next message.');
 
-    await target.press(officer, card, DO_IT);
+    await target.press(officer, card, confirmLabel(card));
 
     expect(linear.mutations.filter((mutation) => mutation.method === 'createIssue').map((mutation) => (mutation.args[0] as { title: string }).title)).toEqual(
       Array.from({ length: 10 }, (_, index) => `Task ${index + 1}`),
@@ -458,8 +484,8 @@ describe('linear_batch card limit by tier', () => {
     await h.send(privateText(TG.amina, 'Ten tasks.'));
 
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
-    expect(card.text.split('\n')[0]).toBe('10 Linear changes');
-    expect(card.buttons.map((button) => button.text)).toEqual([DO_IT, 'Cancel']);
+    expect(card.text.split('\n')[0]).toBe('10 new tasks');
+    expect(card.buttons.map((button) => button.text)).toEqual(['✅ Create 10', 'Cancel']);
   });
 });
 
@@ -469,8 +495,8 @@ describe('linear_batch card pages', () => {
     await h.send(privateText(TG.amina, 'Thirty tasks.'));
 
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
-    expect(card.text.split('\n')[0]).toBe('30 Linear changes · page 1 of 2');
-    expect(card.buttons.map((button) => button.text)).toEqual(['Next ›', DO_IT, 'Cancel']);
+    expect(card.text.split('\n')[0]).toBe('30 new tasks · page 1 of 2');
+    expect(card.buttons.map((button) => button.text)).toEqual(['Next ›', '✅ Create 30', 'Cancel']);
     const first = stepNumbers(card.text);
     expect(first[0]).toBe(1);
     expect(first.length).toBeLessThan(30);
@@ -478,13 +504,13 @@ describe('linear_batch card pages', () => {
     await h.press(TG.amina, card, 'Next ›');
 
     const second = h.tg.message(TG.amina.id, card.messageId);
-    expect(second.text.split('\n')[0]).toBe('30 Linear changes · page 2 of 2');
+    expect(second.text.split('\n')[0]).toBe('30 new tasks · page 2 of 2');
     expect(stepNumbers(second.text)).toEqual(Array.from({ length: 30 - first.length }, (_, index) => first.length + index + 1));
     expect(second.text).toContain(DETAIL);
-    expect(second.buttons.map((button) => button.text)).toEqual(['‹ Previous', DO_IT, 'Cancel']);
+    expect(second.buttons.map((button) => button.text)).toEqual(['‹ Previous', '✅ Create 30', 'Cancel']);
     expect(h.linear.mutations).toEqual([]);
 
-    await h.press(TG.amina, second, DO_IT);
+    await h.press(TG.amina, second, confirmLabel(second));
 
     expect(createdTitles(h)).toEqual(Array.from({ length: 30 }, (_, index) => `Task ${index + 1}`));
     const done = h.tg.message(TG.amina.id, card.messageId);
@@ -504,7 +530,7 @@ describe('linear_batch card pages', () => {
     await h.send(privateText(TG.amina, 'Thirty tasks.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
 
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect((await h.rawStore.getChatMessage(TG.amina.id, null, card.messageId))?.text).toContain('Created OPS-101');
   });
@@ -538,7 +564,7 @@ describe('linear_batch card pages', () => {
       return create(input);
     };
 
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect(createdTitles(h)).toEqual(Array.from({ length: 47 }, (_, index) => `Task ${index + 1}`));
     const log = await h.actionLog();
@@ -551,7 +577,7 @@ describe('linear_batch card pages', () => {
     expect(shown).toContain('Task 47: ⚠️ Linear did not confirm. Check the issue before retrying.');
     expect(shown).toContain('Not changed: Task 48, Task 49');
     expect(shown.endsWith('Task 59, Task 60')).toBe(true);
-    const id = parseCallbackData(card.buttons.find((button) => button.text === DO_IT)!.data!)!.id;
+    const id = parseCallbackData(card.buttons.find((button) => button.text === confirmLabel(card))!.data!)!.id;
     const row = await h.store.getPending(id);
     expect(row?.state).toBe('interrupted');
     expect(JSON.stringify(row?.payload)).not.toContain(DETAIL);
@@ -567,7 +593,7 @@ describe('linear_batch card pages', () => {
       return create(input);
     };
 
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
 
     const edits = h.tg
       .callsOf('editMessageText')
@@ -587,7 +613,7 @@ describe('linear_batch card pages', () => {
     await h.send(callback(TG.bek, TG.amina.id, next.data!, card.messageId));
 
     expect(h.tg.toasts.at(-1)).toBe(toast.notYours);
-    expect(h.tg.message(TG.amina.id, card.messageId).text.split('\n')[0]).toBe('30 Linear changes · page 1 of 2');
+    expect(h.tg.message(TG.amina.id, card.messageId).text.split('\n')[0]).toBe('30 new tasks · page 1 of 2');
     expect(await h.actionLog()).toEqual([]);
   });
 });
@@ -610,17 +636,17 @@ describe('linear_batch access at the press', () => {
     h.model.script(tool('linear_batch', { steps: tasks(30) }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'Thirty tasks.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
-    expect(card.text.startsWith('30 Linear changes')).toBe(true);
+    expect(card.text.startsWith('30 new tasks')).toBe(true);
     // The bot restarts with a register that no longer lists Amina as an exec; she is still in the exec group, so an officer.
     const linear = new FakeLinear({ users: USERS, members: { 'team-ops': ['lu-amina'] } });
     const after = await createHarness({ register: execGroupRegister([TG.bek.id]), store: h.rawStore, clock: h.now, world: h.tg.world, linearClient: linear });
     await after.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: TG.amina.id, linearId: 'lu-amina', source: 'card', now: after.now.value });
 
-    await after.press(TG.amina, card, DO_IT);
+    await after.press(TG.amina, card, confirmLabel(card));
 
     expect(linear.mutations).toEqual([]);
     expect(after.tg.message(TG.amina.id, card.messageId).text).toBe('Cancelled.');
-    const id = parseCallbackData(card.buttons.find((button) => button.text === DO_IT)!.data!)!.id;
+    const id = parseCallbackData(card.buttons.find((button) => button.text === confirmLabel(card))!.data!)!.id;
     expect((await after.store.getPending(id))?.state).toBe('cancelled');
     expect(await after.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'linear_batch', linearIdentifier: null, outcome: 'cancelled' }]);
   });
@@ -635,7 +661,7 @@ describe('linear_batch access at the press', () => {
     await after.press(TG.amina, card, 'Next ›');
 
     expect(after.tg.toasts.at(-1)).toBe(toast.stale);
-    expect(after.tg.message(TG.amina.id, card.messageId).text.split('\n')[0]).toBe('30 Linear changes · page 1 of 2');
+    expect(after.tg.message(TG.amina.id, card.messageId).text.split('\n')[0]).toBe('30 new tasks · page 1 of 2');
   });
 
   it('stops before the write of the next step when the exec loses access while that step reads its issue', async () => {
@@ -659,7 +685,7 @@ describe('linear_batch access at the press', () => {
       return read(issueId);
     };
 
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect(h.linear.mutations.filter((mutation) => mutation.method === 'updateIssue').map((mutation) => mutation.args[0])).toEqual(['issue-OPS-12']);
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Due date of OPS-12 moved to 30 Nov.\nNot changed: OPS-13, OPS-14');
@@ -690,9 +716,9 @@ describe('linear_batch step whose answer was lost', () => {
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     loseAnswerOf('Second');
 
-    const doData = card.buttons.find((button) => button.text === DO_IT)!.data!;
+    const doData = card.buttons.find((button) => button.text === confirmLabel(card))!.data!;
 
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect(createdTitles(h)).toEqual(['First', 'Second']);
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(
@@ -717,7 +743,7 @@ describe('linear_batch step whose answer was lost', () => {
       throw new LinearError('issueCreate was not successful', 'REJECTED');
     };
 
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(
       ['Second: ⚠️ Linear did not confirm. Check the issue before retrying.', 'Created OPS-101: First.', 'Not changed: Third'].join('\n'),
@@ -731,9 +757,9 @@ describe('linear_batch result pages stored with the finished row', () => {
     await h.send(privateText(TG.amina, 'Thirty tasks.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
 
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
 
-    const id = parseCallbackData(card.buttons.find((button) => button.text === DO_IT)!.data!)!.id;
+    const id = parseCallbackData(card.buttons.find((button) => button.text === confirmLabel(card))!.data!)!.id;
     const row = await h.store.getPending(id);
     expect(row?.state).toBe('done');
     expect(row?.payload).toMatchObject({ kind: 'batch_result' });
@@ -746,9 +772,9 @@ describe('linear_batch result pages stored with the finished row', () => {
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     h.failStore('finishWithResult');
 
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
 
-    const id = parseCallbackData(card.buttons.find((button) => button.text === DO_IT)!.data!)!.id;
+    const id = parseCallbackData(card.buttons.find((button) => button.text === confirmLabel(card))!.data!)!.id;
     expect(await h.store.getPending(id)).toMatchObject({ state: 'done', payload: {} });
     const shown = h.tg.message(TG.amina.id, card.messageId);
     expect(shown.text.split('\n').slice(0, 2)).toEqual(['Page 1 of 2', 'Created OPS-101: Task 1.']);
@@ -767,12 +793,12 @@ describe('linear_batch result pages stored with the finished row', () => {
     };
     h.failStore('finishWithResult');
 
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
 
     const shown = h.tg.message(TG.amina.id, card.messageId);
     const lines = shown.text.split('\n');
     expect(lines[0]).toBe('Page 1 of 2');
-    expect(lines.filter((line) => line.startsWith('Created ')).length).toBe(25);
+    expect(lines.filter((line) => line.startsWith('Created ')).length).toBe(27);
     expect(lines[1]).toBe('Task 28: not confirmed, it may already be in Linear. Check before asking again.');
     expect(shown.text.length).toBeLessThanOrEqual(4096);
   });
@@ -783,7 +809,7 @@ describe('linear_batch result pages stored with the finished row', () => {
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     h.tg.markGone(card.chatId, card.messageId);
 
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
 
     const resent = h.tg.cardsIn(TG.amina.id).at(-1)!;
     expect(resent.messageId).not.toBe(card.messageId);
@@ -802,7 +828,7 @@ describe('linear_batch pages after the asker lost the exec tier', () => {
     h.model.script(tool('linear_batch', { steps: tasks(30, DETAIL) }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'Thirty tasks.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
     const done = h.tg.message(TG.amina.id, card.messageId);
     expect(done.text.split('\n')[0]).toBe('Page 1 of 2');
     const linear = new FakeLinear({ users: USERS, members: { 'team-ops': ['lu-amina'] } });
@@ -823,7 +849,7 @@ describe('linear_batch pages after the asker lost the exec tier', () => {
     await h.press(TG.amina, card, 'Next ›');
 
     expect(h.tg.toasts.at(-1)).toBe(toast.expired);
-    expect(h.tg.message(TG.amina.id, card.messageId).text.split('\n')[0]).toBe('30 Linear changes · page 1 of 2');
+    expect(h.tg.message(TG.amina.id, card.messageId).text.split('\n')[0]).toBe('30 new tasks · page 1 of 2');
   });
 });
 
@@ -846,7 +872,7 @@ describe('who a task is given to', () => {
     h.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters', assignee: person, no_due_date: true }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'a task please'));
 
-    await h.press(TG.amina, h.tg.cardsIn(TG.amina.id)[0]!, DO_IT);
+    await h.press(TG.amina, h.tg.cardsIn(TG.amina.id)[0]!, confirmLabel(h.tg.cardsIn(TG.amina.id)[0]!));
 
     expect(h.linear.mutations[0]).toMatchObject({ method: 'createIssue', args: [{ assigneeId }] });
   });
@@ -888,7 +914,7 @@ describe('who a task is given to', () => {
 
     await h.send(privateText(TG.amina, 'two tasks'));
 
-    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['2 Linear changes\n\n1. Create in Operations: Order badges, Bek\n2. Create in Operations: Order tea, nobody assigned']);
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['2 new tasks\nOperations\n1. Order badges\nBek · no date\n2. Order tea\nnobody assigned · no date']);
   });
 
   it('never takes the account of a namesake with another surname', async () => {
@@ -938,7 +964,7 @@ describe('who a task is given to', () => {
       expect(card).toBeUndefined();
       return;
     }
-    await h.press(TG.amina, card!, DO_IT);
+    await h.press(TG.amina, card!, confirmLabel(card!));
     const { args } = h.linear.mutations[0]!;
     expect(`${/Assign to (.*?)(?: \(|\n)/.exec(`${card!.text}\n`)![1]!.toLowerCase()} ${(args[1] as { assigneeId: string }).assigneeId.slice(3)}`).toBe(given);
   });
@@ -953,14 +979,20 @@ describe('who a task is given to', () => {
 
     expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([
       [
-        '6 Linear changes',
-        '',
-        '1. Create in Operations: Desk 1, Zarina Yusupova',
-        '2. Create in Operations: Desk 2, Otabek Rahimov',
-        '3. Create in Operations: Desk 3, Madina Saidova',
-        '4. Create in Operations: Desk 4, Jasur Tursunov',
-        '5. Create in Operations: Desk 5, Nilufar Ergasheva',
-        '6. Create in Operations: Desk 6, Timur Aliyev',
+        '6 new tasks',
+        'Operations',
+        '1. Desk 1',
+        'Zarina Yusupova · no date',
+        '2. Desk 2',
+        'Otabek Rahimov · no date',
+        '3. Desk 3',
+        'Madina Saidova · no date',
+        '4. Desk 4',
+        'Jasur Tursunov · no date',
+        '5. Desk 5',
+        'Nilufar Ergasheva · no date',
+        '6. Desk 6',
+        'Timur Aliyev · no date',
       ].join('\n'),
     ]);
   });
@@ -1003,5 +1035,111 @@ describe('who a task is given to', () => {
 
     expect(toolError()).toBe('Only a few changes could be resolved, so no card was posted. Not done: change OPS-999 and comment on OPS-999: no issue OPS-999 in Linear');
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+});
+
+describe('the Telegram card of several new tasks', () => {
+  const task = { action: 'create', team: 'OPS', title: 'Fill in the feedback page', description: 'Open the page and write two lines.', due_date: '2026-12-27', priority: 'high' };
+
+  /** Puts people into Linear and proposes one card of these steps; returns the card. */
+  async function proposed(people: readonly string[], steps: readonly object[]) {
+    for (const [index, name] of people.entries()) h.linear.users.push({ id: `lu-card-${index}`, name, email: `card${index}@uzsu.example` });
+    h.model.script(tool('linear_batch', { steps }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'these tasks please'));
+    return h.tg.cardsIn(TG.amina.id)[0]!;
+  }
+
+  it('shows the same new task for five people once, with their names, and counts five on the button', async () => {
+    const people = ['Nodira', 'Farrux', 'Laylo', 'Sardor', 'Kamila'];
+
+    const card = await proposed(people, people.map((assignee) => ({ ...task, assignee })));
+
+    expect(card.html).toBe(
+      [
+        'New task for 5 people',
+        '<b>Fill in the feedback page</b>',
+        'Operations · due Sun 27 Dec · priority High',
+        'Nodira, Farrux, Laylo, Sardor, Kamila',
+        '<blockquote expandable>Open the page and write two lines.</blockquote>',
+      ].join('\n'),
+    );
+    expect(card.buttons.map((button) => button.text)).toEqual(['✅ Create 5', 'Cancel']);
+
+    await h.press(TG.amina, card, '✅ Create 5');
+
+    expect(createdTitles(h)).toHaveLength(5);
+  });
+
+  it('counts the named people in the heading, says how many tasks have nobody, and counts every task on the button', async () => {
+    const people = ['Nodira', 'Farrux', 'Laylo', 'Sardor'];
+
+    const card = await proposed(people, [...people.map((assignee) => ({ ...task, assignee })), task]);
+
+    expect(card.html).toBe(
+      [
+        'New task for 4 people',
+        '<b>Fill in the feedback page</b>',
+        'Operations · due Sun 27 Dec · priority High',
+        'Nodira, Farrux, Laylo, Sardor',
+        '⚠️ 1 task has nobody assigned',
+        '<blockquote expandable>Open the page and write two lines.</blockquote>',
+      ].join('\n'),
+    );
+    expect(card.buttons.map((button) => button.text)).toEqual(['✅ Create 5', 'Cancel']);
+  });
+
+  it('numbers different new tasks with owner and day under each title, the shared team once', async () => {
+    const card = await proposed(
+      ['Nodira', 'Farrux'],
+      [
+        { action: 'create', team: 'OPS', title: 'Book the room', assignee: 'Nodira', due_date: '2026-12-25', description: 'Room 2 on the ground floor.' },
+        { action: 'create', team: 'OPS', title: 'Print the badges', assignee: 'Farrux', no_due_date: true },
+        { action: 'create', team: 'OPS', title: 'Buy the tea', due_date: '2027-01-02', priority: 'urgent' },
+      ],
+    );
+
+    expect(card.html).toBe(
+      [
+        '3 new tasks',
+        'Operations',
+        '1. <b>Book the room</b>',
+        'Nodira · Fri 25 Dec',
+        '<blockquote expandable>Room 2 on the ground floor.</blockquote>',
+        '2. <b>Print the badges</b>',
+        'Farrux · no date',
+        '3. <b>Buy the tea</b>',
+        'nobody assigned · Sat 2 Jan 2027 · priority Urgent',
+      ].join('\n'),
+    );
+    expect(card.buttons.map((button) => button.text)).toEqual(['✅ Create 3', 'Cancel']);
+  });
+
+  it('numbers the same task instead of merging it when one person has it twice', async () => {
+    const card = await proposed(['Nodira'], [{ ...task, assignee: 'Nodira' }, { ...task, assignee: 'Nodira' }]);
+
+    expect(card.text.split('\n').slice(0, 3)).toEqual(['2 new tasks', 'Operations · priority High', '1. Fill in the feedback page']);
+  });
+
+  it('says "1 new task" and "Create 1" when only one step is left on the card', async () => {
+    const card = await proposed([], [{ action: 'create', team: 'OPS', title: 'Book the room' }, { action: 'create', team: 'Space', title: 'Fly a kite' }]);
+
+    expect(card.html).toBe(['1 new task', 'Operations', '1. <b>Book the room</b>', 'no date'].join('\n'));
+    expect(card.buttons.map((button) => button.text)).toEqual(['✅ Create 1', 'Cancel']);
+  });
+
+  it('keeps the one task for forty people on every page, with the counts of the whole card', async () => {
+    const people = ['Nodira', 'Farrux', 'Laylo', 'Sardor', 'Kamila', 'Jahon', 'Malika', 'Temur'].flatMap((first) => ['Aliyeva', 'Karimov', 'Saidova', 'Tursunov', 'Yusupov'].map((last) => `${first} ${last}`));
+    const title = 'Collect the signed forms from every circle member and file them in the shared folder before the meeting starts';
+
+    const card = await proposed(people, people.map((assignee) => ({ action: 'create', team: 'OPS', title, assignee, no_due_date: true })));
+    await h.press(TG.amina, card, 'Next ›');
+    const second = h.tg.message(TG.amina.id, card.messageId);
+
+    const [first, last] = [card.text.split('\n'), second.text.split('\n')];
+    expect(first.slice(0, 3)).toEqual(['New task for 40 people · page 1 of 2', title, 'Operations · no date']);
+    expect(last.slice(0, 3)).toEqual(['New task for 40 people · page 2 of 2', title, 'Operations · no date']);
+    expect(`${first[3]!}, ${last[3]!}`).toBe(people.join(', '));
+    expect(card.buttons.map((button) => button.text)).toEqual(['Next ›', '✅ Create 40', 'Cancel']);
+    expect(second.buttons.map((button) => button.text)).toEqual(['‹ Previous', '✅ Create 40', 'Cancel']);
   });
 });

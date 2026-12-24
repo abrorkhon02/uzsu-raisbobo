@@ -14,6 +14,9 @@ import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES } from './model/transcribe';
 // `Pick`. Jokes land on situations and on RaisBobo himself, never on a person.
 
 export const DO_IT_BUTTON = '✅ Do it';
+/** The confirm button of a list of new tasks, and of a list that also changes or comments: the number of steps the press runs. */
+export const createButton = (steps: number): string => `✅ Create ${steps}`;
+export const doButton = (steps: number): string => `✅ Do ${steps}`;
 export const CANCEL_BUTTON = 'Cancel';
 export const SAVE_FOR_EXECS_BUTTON = 'Leadership only';
 export const SAVE_FOR_MEMBERS_BUTTON = 'Members too';
@@ -79,7 +82,7 @@ export const stranger = {
 
 export const lines = {
   start: [
-    '<b>Assalomu alaykum.</b> Ask me about UzSU or your Linear tasks. I propose, you press <b>Do it</b>.',
+    '<b>Assalomu alaykum.</b> Ask me about UzSU or your Linear tasks. I propose, you confirm.',
   ],
   memberStart: [
     "<b>Assalomu alaykum.</b> I'm Rais, the elder of UzSU. Ask me about UzSU, short questions get short answers.",
@@ -443,7 +446,7 @@ export const forgetStatus = {
 export function assistantHelp(withBrief: boolean, withCalendar = false): string {
   return [
     '<b>What I can do</b>',
-    'Ask me about UzSU or your Linear tasks, here or with @ in a group. I propose, you press <b>Do it</b>.',
+    'Ask me about UzSU or your Linear tasks, here or with @ in a group. I propose, you confirm.',
     '',
     '/deep: think harder, slower',
     ...(withBrief ? ['/brief: the morning brief now'] : []),
@@ -850,7 +853,7 @@ export function whatsNewPageFromCallback(data: string, notes: readonly PatchNote
 }
 
 /** The buttons of a card that offers to send an idea to the developer. */
-export const IDEA_SEND_BUTTON = '📮 Send to the developer';
+export const IDEA_SEND_BUTTON = 'Send';
 export const IDEA_LATER_BUTTON = 'Not now';
 
 /** The message in the private chat about what was asked in the Mini App. */

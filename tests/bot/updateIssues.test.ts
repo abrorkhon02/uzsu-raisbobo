@@ -10,7 +10,7 @@ import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harn
 import { contextOf } from '../helpers/context';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { FakeLinear, STATES, USERS } from '../helpers/fakeLinear';
-import { BOT_MENTION, callback, groupText, privateText } from '../helpers/telegram';
+import { BOT_MENTION, callback, groupText, privateText, confirmLabel } from '../helpers/telegram';
 
 let h: Harness;
 beforeEach(async () => {
@@ -65,16 +65,18 @@ describe('linear_batch', () => {
     expect(card.text).toBe(
       [
         '3 Linear changes',
-        '',
-        '1. UZSP-112 Finish the report: move to Done (was Todo)',
-        '2. UZSP-91 Book the hall: move due date to 22 Nov (was 10 Nov)',
-        '3. UZSP-92 Send the invites: move due date to 22 Nov (was 15 Nov)',
+        '1. Change UZSP-112 Finish the report',
+        'Move to Done (was Todo)',
+        '2. Change UZSP-91 Book the hall',
+        'Move due date to 22 Nov (was 10 Nov)',
+        '3. Change UZSP-92 Send the invites',
+        'Move due date to 22 Nov (was 15 Nov)',
       ].join('\n'),
     );
-    expect(card.buttons.map((button) => button.text)).toEqual(['✅ Do it', 'Cancel']);
+    expect(card.buttons.map((button) => button.text)).toEqual(['✅ Do 3', 'Cancel']);
     expect(h.linear.mutations).toEqual([]);
 
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-UZSP-112', { stateId: 'ops-done' }] },
@@ -157,7 +159,7 @@ describe('linear_batch', () => {
     await h.send(privateText(TG.amina, 'The three changes.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
 
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-UZSP-112', { stateId: 'ops-done' }] },
@@ -189,7 +191,7 @@ describe('linear_batch', () => {
     await h.send(privateText(TG.amina, 'Move all six to the 22nd.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
 
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
 
     const shown = h.tg.message(TG.amina.id, card.messageId);
     expect(shown.text.split('\n')).toHaveLength(6);
@@ -250,13 +252,14 @@ describe('linear_batch', () => {
     expect(card.text).toBe(
       [
         '2 Linear changes',
-        '',
-        '1. UZSP-112 Finish the report: assign to Bek (was Amina)',
-        '2. UZSP-91 Book the hall: priority: Medium → High',
+        '1. Change UZSP-112 Finish the report',
+        'Assign to Bek (was Amina)',
+        '2. Change UZSP-91 Book the hall',
+        'Priority: Medium → High',
       ].join('\n'),
     );
 
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect(h.linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-UZSP-112', { assigneeId: 'lu-bek' }] },
@@ -288,9 +291,9 @@ describe('linear_batch', () => {
 
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     expect(card.text.split('\n')[0]).toBe('10 Linear changes · page 1 of 2');
-    expect(card.buttons.map((button) => button.text)).toEqual(['Next ›', '✅ Do it', 'Cancel']);
+    expect(card.buttons.map((button) => button.text)).toEqual(['Next ›', '✅ Do 10', 'Cancel']);
 
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
 
     const first = h.tg.message(TG.amina.id, card.messageId);
     expect(first.text.split('\n')[0]).toBe('Page 1 of 2');
@@ -469,7 +472,7 @@ describe('linear_batch for an officer', () => {
 
     const cards = target.tg.cardsIn(GROUP_ID);
     expect(cards).toHaveLength(1);
-    expect(cards[0]!.text).toBe('1 Linear change\n\n1. OPS-12 Book the hall for the winter meetup (assigned to Amina): move to Done (was Todo)');
+    expect(cards[0]!.text).toBe('1 Linear change\n1. Change OPS-12 Book the hall for the winter meetup (assigned to Amina)\nMove to Done (was Todo)');
     expect(JSON.parse(target.model.toolResults(1)[0]!.content as string)).toMatchObject({
       status: 'awaiting_confirmation',
       not_on_card: ['Not done: change IT-7: no issue IT-7 in Linear'],
@@ -535,7 +538,7 @@ describe('linear_batch for an officer', () => {
     // One more change elsewhere takes the day to 19 before the press: only the first item still fits.
     await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'add_comment', linearIdentifier: 'OPS-13', outcome: 'done' });
 
-    await target.press(OFFICER, card, '✅ Do it');
+    await target.press(OFFICER, card, confirmLabel(card));
 
     expect(linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
@@ -574,7 +577,7 @@ describe('linear_batch for an officer', () => {
     // Membership in IT is gone before the press.
     linear.members['team-it'] = ['lu-bek', 'lu-bot'];
 
-    await target.press(OFFICER, card, '✅ Do it');
+    await target.press(OFFICER, card, confirmLabel(card));
 
     expect(linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
@@ -659,10 +662,10 @@ describe('linear_batch for an officer', () => {
     });
 
     const card = target.tg.cardsIn(GROUP_ID)[0]!;
-    expect(card.html).toContain('</a> Book the hall for the winter meetup (assigned to Amina): move to A &amp; &lt;b&gt;B&lt;/b&gt;');
-    expect(card.html).toContain('</a> Order tea for the meetup (assigned to Bek): assign to A &lt;B&gt; &amp; Co');
-    expect(card.text).toContain('OPS-12 Book the hall for the winter meetup (assigned to Amina): move to A & <b>B</b>');
-    expect(card.text).toContain('OPS-13 Order tea for the meetup (assigned to Bek): assign to A <B> & Co');
+    expect(card.html).toContain('</a> <b>Book the hall for the winter meetup</b> (assigned to Amina)\nMove to A &amp; &lt;b&gt;B&lt;/b&gt;');
+    expect(card.html).toContain('</a> <b>Order tea for the meetup</b> (assigned to Bek)\nAssign to A &lt;B&gt; &amp; Co');
+    expect(card.text).toContain('OPS-12 Book the hall for the winter meetup (assigned to Amina)\nMove to A & <b>B</b>');
+    expect(card.text).toContain('OPS-13 Order tea for the meetup (assigned to Bek)\nAssign to A <B> & Co');
   });
 
   it('stops the remaining items when an officer audit row cannot be written, keeping the result already obtained', async () => {
@@ -686,7 +689,7 @@ describe('linear_batch for an officer', () => {
     }
     target.failStore('logAction', 1);
 
-    await target.press(OFFICER, card, '✅ Do it');
+    await target.press(OFFICER, card, confirmLabel(card));
 
     expect(linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
@@ -722,7 +725,7 @@ describe('linear_batch for an officer', () => {
       reads += 1;
       if (reads === 2) throw new Error('store down');
     });
-    await target.press(OFFICER, card, '✅ Do it');
+    await target.press(OFFICER, card, confirmLabel(card));
     target.onStore('getPending', null);
     expect(await target.store.getPending(id)).toMatchObject({ state: 'running' });
 
@@ -748,7 +751,7 @@ describe('linear_batch for an officer', () => {
     target.failStore('finishWithResult', 1);
     target.failStore('interruptPending', 1);
     target.failStore('clearPayload', 1);
-    await target.press(OFFICER, card, '✅ Do it');
+    await target.press(OFFICER, card, confirmLabel(card));
     expect(linear.mutations.filter((m) => m.method === 'updateIssue')).toEqual([{ method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] }]);
     expect(await target.store.getPending(id)).toMatchObject({ state: 'running' });
 
@@ -785,7 +788,7 @@ describe('linear_batch for an officer', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     });
 
-    await Promise.all([target.press(OFFICER, multi, '✅ Do it'), target.press(OFFICER, single, '✅ Do it')]);
+    await Promise.all([target.press(OFFICER, multi, confirmLabel(multi)), target.press(OFFICER, single, confirmLabel(single))]);
 
     expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toHaveLength(1);
   });
@@ -809,7 +812,7 @@ describe('linear_batch for an officer', () => {
     });
     const card = target.tg.cardsIn(GROUP_ID)[0]!;
 
-    await target.press(OFFICER, card, '✅ Do it');
+    await target.press(OFFICER, card, confirmLabel(card));
 
     expect(linear.mutations).toEqual([
       // The log comment after the change is a write too: the officer was revoked by then, so it is not sent.
@@ -841,7 +844,7 @@ describe('linear_batch for an officer', () => {
 
     const cards = target.tg.cardsIn(GROUP_ID);
     expect(cards).toHaveLength(1);
-    expect(cards[0]!.text).toBe('1 Linear change\n\n1. OPS-12 Book the hall for the winter meetup (assigned to Amina): move due date to 30 Nov (was 20 Nov)');
+    expect(cards[0]!.text).toBe('1 Linear change\n1. Change OPS-12 Book the hall for the winter meetup (assigned to Amina)\nMove due date to 30 Nov (was 20 Nov)');
     expect(JSON.parse(target.model.toolResults(3)[0]!.content as string)).toMatchObject({ not_on_card: ['Not done: change IT-7: no issue IT-7 in Linear'] });
     expect(JSON.stringify(target.tg.messagesTo(GROUP_ID))).not.toContain('Renew the domain');
     expect(JSON.stringify(target.model.toolResults(3))).not.toContain('Renew the domain');
@@ -869,9 +872,9 @@ describe('linear_batch for an officer', () => {
       await gate;
     });
 
-    const first = target.press(OFFICER, cards[0]!, '✅ Do it');
+    const first = target.press(OFFICER, cards[0]!, confirmLabel(cards[0]!));
     await firstInLock;
-    const second = target.press(OFFICER, cards[1]!, '✅ Do it');
+    const second = target.press(OFFICER, cards[1]!, confirmLabel(cards[1]!));
     await new Promise((resolve) => setTimeout(resolve, 20));
     target.onStore('countChanges', null);
     release();
@@ -899,7 +902,7 @@ describe('linear_batch for an officer', () => {
       return read(issueId);
     };
 
-    await target.press(OFFICER, card, '✅ Do it');
+    await target.press(OFFICER, card, confirmLabel(card));
 
     expect(linear.mutations).toEqual([]);
     expect(target.tg.message(GROUP_ID, card.messageId)).toEqual(card);
@@ -1056,12 +1059,12 @@ describe('linear_batch for an officer', () => {
     const [first, second] = target.tg.cardsIn(GROUP_ID) as [ReturnType<typeof target.tg.cardsIn>[number], ReturnType<typeof target.tg.cardsIn>[number]];
     target.failStore('logAction', 1);
 
-    await target.press(OFFICER, first, '✅ Do it');
+    await target.press(OFFICER, first, confirmLabel(first));
     expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },
     ]);
 
-    await target.press(OFFICER, second, '✅ Do it');
+    await target.press(OFFICER, second, confirmLabel(second));
     expect(linear.mutations.filter((mutation) => mutation.method === 'updateIssue')).toHaveLength(1);
     expect(target.tg.message(GROUP_ID, second.messageId).text).toBe(`OPS-13: ${linearStatus.rejected.limit}`);
 
@@ -1088,7 +1091,7 @@ describe('linear_batch for an officer', () => {
     await target.rawStore.logAction({ at: target.now.value, telegramUserId: OFFICER.id, kind: 'set_state', linearIdentifier: 'OPS-14', outcome: 'done' });
     target.failStore('logAction', 1);
 
-    await target.press(OFFICER, card, '✅ Do it');
+    await target.press(OFFICER, card, confirmLabel(card));
 
     expect(linear.mutations).toEqual([
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-30' }] },

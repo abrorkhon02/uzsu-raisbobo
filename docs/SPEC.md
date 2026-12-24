@@ -191,14 +191,34 @@ person gets no tier.
   in the tool result only, never in the reply. An invite is never a step; it keeps its own
   `linear_invite` card.
 - The card shows everything each step writes: a create step's description and a
-  comment in full, as on their single cards, and "from the replied message" when a
+  comment in full, and "from the replied message" when a
   create step links its source. An update or comment step names its issue by key and
-  title, the title cut at 120 characters and without e-mail addresses. A card longer than one Telegram message stays one
+  title, the title cut at 120 characters and without e-mail addresses.
+- In Telegram the card says once what its steps share, under a heading that is not bold,
+  and folds each description and comment into an expandable quote. A task names its
+  team without the workspace key, unless another team on the card has the same name.
+  Due days carry their weekday ("Sun 27 Dec"), and a task without one says "no date".
+  - The same new task for several people (at least two steps, all creates, equal in
+    everything but the owner, somebody named and nobody twice) is headed "New task for
+    N people", counting the named ones, then the title in bold, one line with team, day
+    and the rest, the names, "⚠️ N task has nobody assigned" when a step has no owner,
+    and the description.
+  - Other new tasks are headed "N new tasks" and numbered, each title in bold with a
+    line "Owner · day" below it. A team, priority, label or replied-message source that
+    all of them share stands once under the heading, otherwise on the line of the task.
+    On a list that gives owners a task without one says "nobody assigned".
+  - A list that also changes or comments is headed "N Linear changes" and numbered the
+    same way, each step starting with "Create", "Change" or "Comment on". The team of a
+    new task then stands on its own line.
+  - The layout and the counts are taken from every step, so each page reads the same way.
+  - The confirm button reads "Create N" when every step is a create and "Do N"
+    otherwise, N being all steps of the card. A single card keeps "Do it".
+  The app lists one line per step, as "Create in Team: title, owner, due day". A card longer than one Telegram message stays one
   message shown page by page: pages are cut by size (the 4096 limit less a 300
   character margin, measured for the pending card, the plain fallback and the result
   card, each raw and after the link rule) and never inside a step. The header reads
-  "N Linear changes · page P of M"; Previous and Next buttons (`act:pg:<id>:<page>`)
-  edit the message to that page, ahead of Do it and Cancel, which act on every step.
+  heading followed by "· page P of M"; Previous and Next buttons (`act:pg:<id>:<page>`)
+  edit the message to that page, ahead of the confirm button and Cancel, which act on every step.
   Only the person who asked may turn pages, and a page press leaves no audit row. Another page
   holds steps the message has not shown yet, so of a card drawn from other chats a page is turned,
   while it waits and on its results, only while those chats are open to the asker ("Answers drawn
@@ -560,7 +580,7 @@ Answers and Sources, option A). Code: `src/format/`.
 
 Code never cuts or rewrites an answer for naming a card. When no card was posted in the turn, none waits in the
 chat's recent messages, and the answer names Rais's own card, the answer goes back to the model once with a note.
-Naming it means the quoted button "Do it", or "card", "Karte", "карточка" or "karta" with confirming or pressing in
+Naming it means a quoted button ("Do it", "Create 3", "Do 3"), or "card", "Karte", "карточка" or "karta" with confirming or pressing in
 one sentence. The note says that no card was posted in this turn, asks for the fitting tool when the person asked
 for something that needs a card, and asks for the same answer again when it is not about a card of Rais (a residence
 card, or how the cards work). The second answer goes out as it is. When it is empty or its call fails, the first
@@ -3034,8 +3054,11 @@ reader. With no owner the tool, its prompt rule and the buttons are absent.
   question. The asker is the person of the turn, never a model
   input. At most 3 proposals per person per Berlin day, counted atomically
   before the card is posted; a fourth is refused with no card.
-- Card: posted in the asker's chat with two buttons, "📮 Send to the
-  developer" and "Not now". Only the asker may press it; anyone else with a
+- Words: the title and summary are the person's own wish in their language,
+  one or two short sentences saying what they want, and what for if they said
+  it. They never say "the user", "the bot" or "tool", or what Rais cannot do.
+- Card: posted in the asker's chat with two buttons, "Send" and "Not now"; in
+  the app its button says "Send" too. Only the asker may press it; anyone else with a
   tier gets the not-yours toast and an audit row. Every card press is checked
   the same way: first, that the presser holds a tier of Rais in the card's chat
   (for a non-exec in a group the chat must be a configured one, with no Telegram

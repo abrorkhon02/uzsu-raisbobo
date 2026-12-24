@@ -21,7 +21,7 @@ const OWNER = TG.amina;
 const OTHER_MEMBER = user(8002, 'Other', 'other_member');
 const OFFICER = user(8003, 'Officer', 'officer_one');
 const OTHER_OFFICER = user(8004, 'Second', 'officer_two');
-const DO_IT = '📮 Send to the developer';
+const DO_IT = 'Send';
 const CANCEL = 'Not now';
 
 const REGISTER: AccessRegister = {
