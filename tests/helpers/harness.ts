@@ -70,7 +70,11 @@ export function usingPrisma(): boolean {
 export function testPrisma(): PrismaClient {
   const url = process.env.TEST_DATABASE_URL;
   if (!url) throw new Error('TEST_DATABASE_URL is required for database tests');
-  sharedPrisma ??= new PrismaClient({ datasourceUrl: url, log: [] });
+  // Tests hold up to ten calls at a lock at once. Without a number the pool follows the processors of the machine, and
+  // on a small one the calls wait for a connection instead.
+  const address = new URL(url);
+  address.searchParams.set('connection_limit', '15');
+  sharedPrisma ??= new PrismaClient({ datasourceUrl: address.toString(), log: [] });
   return sharedPrisma;
 }
 
