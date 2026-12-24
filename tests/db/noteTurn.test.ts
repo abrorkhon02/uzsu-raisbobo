@@ -547,6 +547,9 @@ describe('the calls of the app', () => {
 
     const { id } = await prisma.memoryNote.findFirstOrThrow();
     expect(await call(AMINA, 'notes')).toEqual({ status: 200, body: { enabled: true, notes: [{ id, text: 'No calls before 10', at: '2026-11-08T12:00:00.000Z', version: 1, source: { conversation: null, title: null } }] } });
+    // The row of the Settings page.
+    expect(await call(AMINA, 'settings')).toMatchObject({ body: { notes: { enabled: true, count: 1 } } });
+    expect(await call(BEK, 'settings')).toMatchObject({ body: { notes: { enabled: false, count: 0 } } });
   });
 
   it.each(CALLS)('%s refuses a launch signed with another key', async (action) => {

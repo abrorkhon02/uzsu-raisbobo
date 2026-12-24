@@ -205,6 +205,7 @@ describe('REMINDERS_MODE', () => {
       knowledge: null,
       model: new ScriptedModel(),
       linear,
+      doneStateName: 'In Review',
       clock: () => NINE_BERLIN,
       botInfo: BOT_INFO,
       transport: tg.transformer,

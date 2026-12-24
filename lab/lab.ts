@@ -139,6 +139,7 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
     // The execs of the real bot are answered by this one; everybody else gets the cheap one in both.
     defaultModel: STRONG_MODEL,
     linear,
+    doneStateName: 'In Review',
     code: { source: labCode(now), repos: [...LAB_REPOS] },
     brief,
     register,

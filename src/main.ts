@@ -133,6 +133,8 @@ async function main(): Promise<void> {
   const feedbackConfig = loadFeedback();
   const app = createApp({
     briefHour: env.BRIEF_HOUR,
+    linearUsers,
+    doneStateName: env.DONE_STATE_NAME,
     ideasOwner,
     ...(feedbackConfig === null ? {} : { feedback: { config: feedbackConfig, openStore: (circles) => new PrismaCaseStore(prisma, circles, systemClock) } }),
     recaps: new PrismaRecapStore(prisma),

@@ -2056,6 +2056,22 @@ field.
 A switched off reminder has the status `off` in `chat_reminders`; the brief's switch is `memory_settings.brief`. `/brief`
 still answers who has switched the morning message off.
 
+**The calls of the Settings page.** Both are POST with `initData`, for every tier, checked fresh. They read nothing else of
+the body, so they answer about the signed-in person only, and each may be made 60 times in ten minutes. The code is
+`src/web/settingsCalls.ts`.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, notes: { enabled, count }, skills }`. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
+| `tasks` | none | `{ state: "ok", open, late, tasks: [{ title, team, due, url, group }], more }`, `{ state: "none" }` or `{ state: "down" }`. |
+
+`tasks` finds the person as the reminders do (`findRecipient`): an id that only a username ties to an entry is nobody. It
+lists the open tasks assigned to them in every workspace, without those in the `DONE_STATE_NAME` state, soonest first and
+those without a date last. `group` is `late` (due before today in Berlin), `week` (today and the six days after it), `later`
+or `none` (no date). `open` and `late` count all of them, `tasks` holds the first 50 and `more` is the number left out. `url`
+is Linear's own. `none` is a person nobody knows in Linear; `down` means that a workspace or the register did not answer, and
+then no task is listed. The log line has the number of open tasks only.
+
 **The brief in the app.** `/brief` answers there with Markdown of its own (`src/brief/card.ts`): the date, then Today (the
 meetings of the person, asked for or invited to, that have not ended), Due today, Late, Next 3 days, Stuck, To review and
 Also, at most 8 rows each. The date line ends with an invisible word joiner, by which the server knows the card: it stands

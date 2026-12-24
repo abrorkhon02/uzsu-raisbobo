@@ -39,6 +39,7 @@ import { noteLines, type ShownNoteLine } from '../notes/shown';
 import type { NoteTextProblem } from '../notes/text';
 import type { ShownNoteChange } from '../notes/types';
 import { noteCalls, type NoteAction } from './noteCalls';
+import { isSettingsAction, settingsCalls, type SettingsAction } from './settingsCalls';
 import { shownAnswers, type ShownAnswer } from './shownAnswers';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
 
@@ -55,7 +56,7 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | ConversationAction | NoteAction;
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | SettingsAction | ConversationAction | NoteAction;
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, a note whose text breaks a rule, or a malformed request. */
 /** Nothing can be decided or run now. `crowded`: the person has RUNNING_MAX turns running already. */
@@ -93,6 +94,8 @@ export const VOICE_LIMIT = 30;
 export const SKILL_LIMIT = 60;
 /** Changes one person may make to the notes about them on the page within LIMIT_WINDOW_MS. */
 export const NOTE_LIMIT = 60;
+/** Times one person may open the Settings page, and as many the tasks, within LIMIT_WINDOW_MS. */
+export const SETTINGS_LIMIT = 60;
 /** Searches for a person, looks with an access key and changes of cases one person may make on the feedback pages within LIMIT_WINDOW_MS. */
 export const FEEDBACK_LIMIT = 60;
 /** Conversations of one person, the main chat included, in which a turn may run at once. */
@@ -257,6 +260,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const mayVoice = perPerson(VOICE_LIMIT);
   const mayNote = perPerson(NOTE_LIMIT);
   const maySkill = perPerson(SKILL_LIMIT);
+  const maySettings = { settings: perPerson(SETTINGS_LIMIT), tasks: perPerson(SETTINGS_LIMIT) };
   const mayFeedback = perPerson(FEEDBACK_LIMIT);
   const conversations = new Conversations(answer, now);
   const waiting = new WaitingFiles(() => now().getTime());
@@ -301,6 +305,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const { calls: fieldCalls, picksNow, rowPicks, rowSkills } = mentionCalls({ answer, holdsKey, mayChange: (userId) => maySkill(userId, now().getTime()) });
   const routines = routineCalls({ answer, holdsKey, mayChange: (userId) => maySkill(userId, now().getTime()) });
   const notes = noteCalls({ answer, now, holdsKey, mayChange: (userId) => mayNote(userId, now().getTime()) });
+  const settings = settingsCalls({ answer, mayCall: (action, userId) => maySettings[action](userId, now().getTime()) });
   const feedback = deps.feedback === undefined ? null : feedbackCalls({ answer, desk: deps.feedback, now, mayCall: (userId) => mayFeedback(userId, now().getTime()) });
   const calls = conversationCalls({
     answer,
@@ -1038,6 +1043,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'targets') return targets(userId);
       if (action === 'mentions' || action === 'skills' || action === 'skill_save' || action === 'skill_delete') return fieldCalls[action](userId, body);
       if (isRoutineAction(action)) return routines[action](userId, body);
+      if (isSettingsAction(action)) return settings[action](userId);
       if (isNoteAction(action)) return notes[action](userId, body);
       return calls[action](userId, body);
     },
