@@ -59,6 +59,22 @@ describe('a card that corrects a waiting one', () => {
     expect(await teamOf(h, 'Zilola Karimova')).toEqual(['InfoCom']);
   });
 
+  it.each([
+    ['I dont like it, remove Oyat', 0],
+    ['also remove Oyat', 0],
+    ['Oyatsiz qiling', 0],
+    ['the same for Laylo and Farrux', 2],
+  ])('a list of new tasks that comes back shorter: "%s" leaves %i buttons on the longer one', async (words, buttons) => {
+    const h = await createHarness();
+    for (const name of ['Laylo', 'Farrux', 'Oyat']) h.linear.users.push({ id: `lu-${name}`, name, email: `${name.toLowerCase()}@uzsu.example` });
+    const listed = (names: readonly string[]) => ({ steps: names.map((assignee) => ({ action: 'create', team: 'OPS', title: 'Test task', assignee })) });
+    await propose(h, 'a test task for Laylo, Farrux and Oyat', 'linear_batch', listed(['Laylo', 'Farrux', 'Oyat']));
+
+    await propose(h, words, 'linear_batch', listed(['Laylo', 'Farrux']));
+
+    expect(shown(h).map((card) => card.buttons)).toEqual([buttons, 2]);
+  });
+
   it('replaces a card for another target when the next message is worded as a correction', async () => {
     const h = await createHarness();
     await propose(h, 'move OPS-12 to the 30th', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });

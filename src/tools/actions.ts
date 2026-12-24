@@ -747,16 +747,21 @@ function extraFacts(step: CreateStep): string[] {
 const teamOf = ({ teamName, teamWorkspace, teamNameShared }: CreateStep): string =>
   teamNameShared && teamWorkspace ? `${shown(teamWorkspace, 32)}: ${shown(teamName)}` : shown(teamName);
 
-/** Everything two new tasks must share to read as one task for several people. */
+/** Everything two new tasks must share to read as one task for several people; the board may differ. */
 const taskKey = (step: CreateStep): string =>
-  JSON.stringify([step.title, step.teamId, step.description, step.dueDate, step.priority ?? 0, [...(step.labelIds ?? [])].sort(), step.sourceUrl ?? null]);
+  JSON.stringify([step.title, step.description, step.dueDate, step.priority ?? 0, [...(step.labelIds ?? [])].sort(), step.sourceUrl ?? null]);
+
+const onOneBoard = (steps: readonly CreateStep[]): boolean => steps.every((step) => step.teamId === steps[0]!.teamId);
 
 /** Whether a list is the same new task for different people: all but the owner equal, somebody named and nobody twice. */
 function isOneTaskForPeople(steps: readonly BatchStep[]): steps is CreateStep[] {
   if (steps.length < 2 || !steps.every(isCreate)) return false;
   const owners = steps.flatMap((step) => (step.assigneeId === null ? [] : [step.assigneeId]));
   const key = taskKey(steps[0]!);
-  return owners.length > 0 && new Set(owners).size === owners.length && steps.every((step) => taskKey(step) === key);
+  if (owners.length === 0 || new Set(owners).size !== owners.length || !steps.every((step) => taskKey(step) === key)) return false;
+  // One person has an account of their own in each workspace, so across boards the names tell people apart.
+  const names = steps.flatMap((step) => (step.assigneeName === null ? [] : [step.assigneeName]));
+  return onOneBoard(steps) || new Set(names).size === names.length;
 }
 
 const folded = (text: string): string => expandableQuote(escapeHtml(textBlock(text)));
@@ -802,12 +807,18 @@ function listCardParts(payload: BatchPayload, today: string | undefined, page: B
     const task = steps[0]!;
     const named = steps.filter((step) => step.assigneeName !== null).length;
     const nobody = steps.length - named;
-    const names = steps.slice(from, page?.to).flatMap((step) => (step.assigneeName === null ? [] : [shown(step.assigneeName)]));
+    const namesOf = (of: readonly CreateStep[]): string => of.flatMap((step) => (step.assigneeName === null ? [] : [shown(step.assigneeName)])).join(', ');
+    const onPage = steps.slice(from, page?.to);
+    const together = onOneBoard(steps);
+    const boards = [...new Set(onPage.map((step) => step.teamId))].map((board) => onPage.filter((step) => step.teamId === board));
+    const people = together
+      ? [namesOf(onPage)].filter((names) => names !== '').map(escapeHtml)
+      : ['', ...boards.map((of) => `<b>${escapeHtml(teamOf(of[0]!))}:</b> ${escapeHtml(namesOf(of) || 'nobody assigned')}`)];
     const due = task.dueDate === null ? 'no date' : `due ${taskDay(task.dueDate, today)}`;
     return card(`New task for ${named} ${named === 1 ? 'person' : 'people'}`, [
       `<b>${escapeHtml(shown(task.title, MAX_TITLE_ON_CARD))}</b>`,
-      escapeHtml([teamOf(task), due, ...extraFacts(task)].join(' · ')),
-      names.length === 0 ? null : escapeHtml(names.join(', ')),
+      escapeHtml([...(together ? [teamOf(task)] : []), due, ...extraFacts(task)].join(' · ')),
+      ...people,
       nobody === 0 ? null : `⚠️ ${nobody} ${nobody === 1 ? 'task has' : 'tasks have'} nobody assigned`,
       task.description ? folded(task.description) : null,
     ]);

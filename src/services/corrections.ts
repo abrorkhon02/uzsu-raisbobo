@@ -129,6 +129,11 @@ const ASKS_TO_ADD = new RegExp(word("add|adding|hinzu\\p{L}*|füg\\p{L}*|ergänz
 const JOINING = word('and|plus|und|и|va|ва|hamda|ҳамда');
 const JOINS = new RegExp(JOINING, 'iu');
 const OPENS_JOINING = new RegExp(`^[^\\p{L}\\p{N}]*${JOINING}`, 'iu');
+/** Wording that takes something out of a list: "remove Oyatullo", "without the badges". */
+const TAKES_OUT = new RegExp(
+  word("remove|delete|drop|without|except|exclude|leave out|take out|entfern\\p{L}*|streich\\p{L}*|lösch\\p{L}*|ohne|außer|убер\\p{L}*|удал\\p{L}*|без|кроме|olib tashla\\p{L}*|o[ʻʼ'‘’`]?chir\\p{L}*|[\\p{L}ʻʼ'‘’`]+siz"),
+  'iu',
+);
 /** Shortest title word that tells what a message is about. */
 const SUBJECT_LETTERS = 3;
 /** Two words that start with this many equal letters are one word in another form ("flyer", "flyers"). */
@@ -167,7 +172,7 @@ function namesSubject(words: string, payload: ActionPayload): boolean {
 }
 
 /** Whether the message may take an earlier request back: then the asker's newest card is named to the model with it. */
-export const takesBack = (words: string): boolean => !ADDS.test(words) && (OPENS_CORRECTION.test(words) || POINTS_BACK.test(words));
+export const takesBack = (words: string): boolean => TAKES_OUT.test(words) || (!ADDS.test(words) && (OPENS_CORRECTION.test(words) || POINTS_BACK.test(words)));
 
 /** Whether the asker's words take an earlier request back; `certain` when the message opens that way. */
 function correction(words: string, next: ActionPayload): 'certain' | 'pointing' | null {
@@ -189,6 +194,22 @@ function covers(next: ActionPayload, old: ActionPayload): { named: boolean } | n
   }
   const all = before.writes.every((write) => after.writes.some((other) => other.target === write.target && write.parts.every((part) => other.parts.includes(part))));
   return all ? { named: before.named } : null;
+}
+
+/** Whether `next` is the list of new tasks `old` with some of them left out: each of its tasks is there, for the same person on the same board. */
+function leavesOut(next: ActionPayload, old: ActionPayload): boolean {
+  const tasks = (payload: ActionPayload): string[] | null => {
+    const steps = stepsOf(payload);
+    return steps.every((step) => step.kind === 'create_issue') ? steps.map((step) => JSON.stringify([plain(step.title), step.teamId, step.assigneeId])) : null;
+  };
+  const left = tasks(old);
+  const kept = tasks(next);
+  if (left === null || kept === null || kept.length >= left.length) return false;
+  return kept.every((task) => {
+    const at = left.indexOf(task);
+    if (at >= 0) left.splice(at, 1);
+    return at >= 0;
+  });
 }
 
 /** Whether both cards set one and the same part, on whatever target; cards without parts always do. A new state for one task does not correct a due date of another. */
@@ -339,6 +360,7 @@ function newVersion(next: ActionPayload, nextTitles: readonly string[], old: Act
   if (old.kind === 'save_routine' && next.kind === 'save_routine') return !onOtherThings(steps, kept);
   const adds = ADDS.test(own);
   if (writesAll(steps, kept, adds)) return true;
+  if (TAKES_OUT.test(own) && leavesOut(next, old)) return true;
   const joins = OPENS_JOINING.test(own) || (JOINS.test(own) && !holdsTitles(nextTitles, titles.filter(stays)));
   if (own === '' || adds || joins || ASKS_TO_ADD.test(own) || ASKS_ANEW.test(own) || onOtherThings(steps, kept) || !sameInvite(steps, kept)) return false;
   const families = new Set(kept.map((step) => familyOf(step.kind)));
@@ -358,6 +380,10 @@ export function correctedCards(waiting: readonly PostedCard[], { payload: next, 
   const covered = same.filter(({ named }) => !named).map(({ card }) => card);
   if (changes !== undefined) return earlier.filter((card) => (card.id === changes.cardId ? newVersion(next, titles, card.payload, changes.titles, words) : covered.includes(card)));
   if (covered.length > 0) return covered;
+  if (TAKES_OUT.test(words)) {
+    const longer = earlier.findLast((card) => leavesOut(next, card.payload));
+    if (longer !== undefined) return [longer];
+  }
   const wording = correction(words, next);
   if (wording === null) return [];
   // A title alone does not make two cards one request, so only the last turn that left such a card is meant, and only
