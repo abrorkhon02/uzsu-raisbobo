@@ -1983,15 +1983,15 @@ sitting is claimed and no further recap is taken away; the next start does both.
 30 seconds), leaves a small gap: a sitting that was claimed is not told, and the id of a message sent a moment before is not
 known, so a deletion in the app does not reach that message.
 
-**What it says.** For each chat its title in bold and one line of at most 200 characters under it, in the order of first use, for at most three chats.
-With more, the three used last are named, so a sitting that is added is always seen; "and 2 more chats" counts the others. The
-button "Open chat" opens the app at the first question of the sitting, for a recap that was added to that of its first sitting; its
-address holds ids only.
-- One short question (up to 160 characters) with one short answer (up to 400, without a page) is told by the first sentence of the
-  answer, without a model call.
-- Otherwise one call of the brief model writes a line for each chat, from at most 20,000 characters, the newest first. When it
-  fails, the budget is spent or it writes another shape, the newest question of each chat stands there, shortened to 120
-  characters.
+**What it says.** The heading "Summary of your conversation in the app", then what came out of the conversation, written to the
+person in the language of the chat. One chat has no title of its own there, since the button opens it. Two or three chats stand apart, in the
+order of first use, each under its title in bold. With more, the three used last are named, so a sitting that is added is always
+seen; "and 2 more chats" counts the others. The button "Open chat" opens the app at the first question of the sitting, for a recap
+that was added to that of its first sitting; its address holds ids only.
+- One call of the brief model writes a line of one or two sentences for each chat, from at most 20,000 characters, the newest
+  first. A line over 500 characters ends with its last whole sentence, or without one with its last whole word. When the call fails,
+  the budget is spent or it writes another shape, "You asked:" and the newest question of each chat stand there, shortened to
+  120 characters at a word.
 - A question an action card answered is told as what was asked, never with what the card holds. Cards that wait get no line:
   a card lives ten minutes, so none waits by then.
 
