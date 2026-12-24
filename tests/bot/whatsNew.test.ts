@@ -224,7 +224,7 @@ describe('the whats_new tool', () => {
     expect(result.isError).toBe(false);
     expect(result.content).toContain('"version":"0.32","date":"22 Dec 2026"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.34', '0.33', '0.32']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.35', '0.34', '0.33']);
     expect(result.json.notes![0]!.version).toBe(PATCH_NOTES.at(-1)!.version);
     expect(result.json.notes![0]!.date).toBe(formatNoteDate(PATCH_NOTES.at(-1)!.date));
     expect(result.json.notes![0]).toMatchObject({ title: PATCH_NOTES.at(-1)!.title, items: PATCH_NOTES.at(-1)!.items });
@@ -239,7 +239,7 @@ describe('the whats_new tool', () => {
     expect(result.isError).toBe(false);
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(2).map((note) => note.id));
     expect(Object.keys(result.json.notes![0]!).sort()).toEqual(['date', 'id', 'items', 'title', 'version']);
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.34', '0.33']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.35', '0.34']);
   });
 
   it('returns one exact version when asked, with its date, and refuses an unknown version', async () => {

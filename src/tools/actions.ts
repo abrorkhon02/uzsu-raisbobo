@@ -213,7 +213,7 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     teamName: z.string().nullable(),
     projectId: z.string().min(1).nullable(),
     projectName: z.string().nullable(),
-    role: z.enum(['member', 'guest']),
+    role: z.enum(['member', 'guest', 'admin']),
   }),
   z.object({
     kind: z.literal('save_fact'),
@@ -1439,7 +1439,7 @@ export function cardResultText(
   if (state === 'failed' && payload.kind === 'linear_invite' && targets !== undefined && targets.length > 0) {
     const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
     const lines = targets.flatMap((target) => inviteTargetLines(person, target));
-    if (note === 'no_admin') lines.push(inviteStatus.noAdmin(payload.workspace));
+    if (note === 'refused') lines.push(inviteStatus.refused(payload.workspace));
     return lines.join('\n');
   }
   if (state !== 'done') {
@@ -1687,7 +1687,7 @@ function actionSentence(payload: ActionPayload, state: 'failed' | 'unconfirmed',
     const person = escapeHtml(maskedLabel(payload));
     if (note === 'pending' || note === 'existing') return inviteStatus[note](person);
     const missed = (targets ?? []).filter((target) => target.outcome === 'failed' || target.outcome === 'unconfirmed');
-    if (missed.length > 0 && note !== 'no_admin') return missed.map((target) => inviteTargetLines(person, target)[0]!).join(' ');
+    if (missed.length > 0 && note !== 'refused') return missed.map((target) => inviteTargetLines(person, target)[0]!).join(' ');
   }
   // The line of a failure may say to ask again, which would repeat a change that was made.
   if (state === 'unconfirmed' && outcome !== 'unconfirmed') return MAY_BE_DONE;
@@ -1700,7 +1700,7 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
     case 'linear_batch':
       return state === 'failed' && isLinearNote(note) ? linearStatus.rejected[note] : cardStatus[state];
     case 'linear_invite':
-      if (state === 'failed') return note === 'no_admin' ? inviteStatus.noAdmin(payload.workspace) : inviteStatus.failed;
+      if (state === 'failed') return note === 'refused' ? inviteStatus.refused(payload.workspace) : inviteStatus.failed;
       return cardStatus[state];
     case 'save_fact':
       return saveCardStatus(payload.visibility, state);
@@ -1764,7 +1764,7 @@ export type MeetingNote = keyof typeof meetingStatus.rejected | 'not_open' | 'la
  * Why a Linear invite card ended: the key cannot invite, the person was in already and nothing changed, or a new
  * address already had an open invite or an account, so no invite was sent.
  */
-export type InviteNote = 'no_admin' | 'already' | 'pending' | 'existing';
+export type InviteNote = 'refused' | 'already' | 'pending' | 'existing';
 
 /** What the card of a repeated new issue or comment says when it was found in Linear. */
 export type FoundNote = keyof typeof linearStatus.found;

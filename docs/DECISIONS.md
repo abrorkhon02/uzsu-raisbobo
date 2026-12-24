@@ -1047,7 +1047,7 @@ Overrules: Linear as a target for jokes.
 
 Decision: a routine is a request in the person's own words with days and a time. It needs no skill. The daily brief is one of them, with its own days and time per person. Execs may run five at once. "Only when it matters" keeps a routine quiet when there is nothing to tell. In the chat Rais shows a card with Save, Edit and Cancel. Reminders leave the Routines page and get their own, where they can be deleted.
 Why: owner, 2026-12-24, "why is a routine is a reminder?", "we need a proper routines like: 1. Send me morning briefs at 9 AM everyday about my tasks for the day 2. Send me summaries of Superheroes chat everyday what happened the day before", "yes build the routines as drawn, plus only when it matters".
-Status: partial 2026-12-24. Built 2026-12-24: storage, runs, "only when it matters", own days and time of the brief, the app calls, the card in the chat, the pages, the docs. Missing: the full review and the release. Later, not decided: posting a routine to a group, watching a chat, preparing actions, preparation before each meeting, sharing a routine.
+Status: done, live since 2026-12-24. Later, not decided: posting a routine to a group, watching a chat, preparing actions, preparation before each meeting, sharing a routine.
 Overrules: D-122 where it lists reminders under Routines, needs a skill for a schedule, sets a schedule without a card and allows three.
 
 ### D-143 2026-12-24 Tasks of the Supreme Council go to its Planning thread
@@ -1089,7 +1089,7 @@ Overrules: nothing.
 
 Decision: the video of Rais is recorded right after the routines are live.
 Why: owner, 2026-12-24, "can we record the video after that finally? PROMO TIME".
-Status: not started. The audience is open.
+Status: superseded by D-150.
 Overrules: D-124 where the app opening first everywhere comes before the video.
 
 ### D-149 2026-12-24 One Settings page
@@ -1110,5 +1110,18 @@ Overrules: the order in D-148.
 
 Decision: the same new task for people on several boards is one card with a line of names per board. A list that comes back shorter because the person took something out replaces the card it came from. A title or nickname counts only while a note or the current message asks for it.
 Why: owner, 2026-12-24, "we could've formatted it better", "it should've canceled the earlier version of the confirm card here", "I had removed memory of addressing my your highness it still does tho".
-Status: built with the routines, 2026-12-24.
+Status: done, live since 2026-12-24.
 Overrules: D-132 where different boards made a numbered list.
+
+### D-152 2026-12-25 Linear invites as admin on the Free plan
+
+Decision: Rais may invite a new person to a Linear workspace as an admin while that workspace is on the Free plan, where every member is an admin. The card says so. On a paid plan or a trial the person joins as a member, and when Linear does not say the plan nothing is sent.
+Why: owner, 2026-12-25, "yes, it's fine, we've been doing this anyways".
+Rules out: an admin invite on a paid plan, a guest invite on the Free plan.
+Status: built, 2026-12-25.
+
+### D-153 2026-12-25 An Allow button at the refused microphone
+
+Decision: the line "Microphone, Not allowed" takes the whole width and has an Allow button that opens the switch in the bot's Telegram profile. Where Telegram offers no such way, the line stays as it was.
+Why: owner, 2026-12-25, "make it full width if there's an allow button there, so that would be better".
+Status: built, 2026-12-25. Not yet tried on an iPhone.

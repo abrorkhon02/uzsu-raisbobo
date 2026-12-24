@@ -174,8 +174,11 @@ export interface LinearView {
   url: string;
 }
 
-/** The workspace roles an invite may give; guests see only what they are added to. */
-export type InviteRole = 'member' | 'guest';
+/**
+ * The workspace roles an invite may give; guests see only what they are added to. 'admin' is the role of everybody in a
+ * workspace on the Free plan, the only one Linear has there: elsewhere the client sends such an invite as a member's.
+ */
+export type InviteRole = 'member' | 'guest' | 'admin';
 
 export interface WorkspaceInvite {
   email: string;
@@ -282,6 +285,8 @@ export interface LinearClient {
    * No invite is sent when the address already has a pending invite or a user.
    */
   inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome>;
+  /** Whether the workspace of this team or label is on the Free plan, where everybody joins as an admin. Fails when Linear does not say. */
+  onFreePlan(target: Pick<WorkspaceInvite, 'teamId' | 'workspace'>): Promise<boolean>;
   /** Issue mutations: `authorize` is asked right before every send attempt; false, or an error it throws, stops the send. */
   updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void>;
   /**

@@ -340,7 +340,7 @@ describe('linear_invite', () => {
     await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(
-      `Could not add Malika Yusupova (${MALIKA.email}) to team Operations.\nCould not add Malika Yusupova (${MALIKA.email}) to project Winter hall.\n${inviteStatus.noAdmin(null)}`,
+      `Could not add Malika Yusupova (${MALIKA.email}) to team Operations.\nCould not add Malika Yusupova (${MALIKA.email}) to project Winter hall.\n${inviteStatus.refused(null)}`,
     );
     expect(await h.actionLog()).toEqual([
       { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'team:Operations', outcome: 'failed' },
@@ -399,6 +399,20 @@ describe('linear_invite', () => {
     expect(linear.mutations).toEqual([{ method: 'inviteToWorkspace', args: [{ email: NEW_EMAIL, role: 'member' }] }]);
   });
 
+  it('invites as an admin where the workspace is on the Free plan, says so on the card, and offers no guest there', async () => {
+    const { h, linear } = await setup();
+    linear.freePlan = true;
+
+    await say(h, 'execPrivate', `invite ${NEW_EMAIL} to OPS as a guest`, { name: 'linear_invite', input: { person: NEW_EMAIL, team: 'OPS', role: 'guest' } });
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+
+    await say(h, 'execPrivate', `invite ${NEW_EMAIL} to OPS`, { name: 'linear_invite', input: { person: NEW_EMAIL, team: 'OPS' } });
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    expect(card.text).toBe(`Invite to Linear\n\nNewcomer Test (${NEW_EMAIL})\nTeam: Operations\nRole: admin`);
+    await h.press(TG.amina, card, '✅ Do it');
+    expect(linear.mutations).toEqual([{ method: 'inviteToWorkspace', args: [{ email: NEW_EMAIL, role: 'admin', teamId: 'team-ops' }] }]);
+  });
+
   it('refuses a project for a person with no account yet, and a person with an account but no target', async () => {
     const { h, linear } = await setup();
     await say(h, 'execPrivate', `${NEW_EMAIL} to Winter hall, and ${MALIKA.email}`, { name: 'linear_invite', input: { person: NEW_EMAIL, project: 'Winter hall' } }, { name: 'linear_invite', input: { person: MALIKA.email } });
@@ -433,21 +447,21 @@ describe('linear_invite', () => {
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`Malika Yusupova (${MALIKA.email}) is already in team Operations. Nothing changed.`);
   });
 
-  it('shows the fixed line for a key without admin rights and nothing else from Linear', async () => {
+  it('shows the fixed line for a refusal and nothing else from Linear, whose code is in the log', async () => {
     const { h, linear } = await setup();
     await say(h, 'execPrivate', `invite ${NEW_EMAIL} to OPS`, { name: 'linear_invite', input: { person: NEW_EMAIL, team: 'OPS' } });
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
-    linear.failNext = new LinearError('Linear returned GraphQL errors', 'FORBIDDEN');
+    linear.failNext = new LinearError('Linear returned GraphQL errors', 'FORBIDDEN', { reason: 'FORBIDDEN' });
 
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`Newcomer Test (${NEW_EMAIL}): ${inviteStatus.noAdmin(null)}`);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`Newcomer Test (${NEW_EMAIL}): ⚠️ Linear refused this. Nothing changed.`);
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: null, outcome: 'failed' }]);
   });
 
-  it('names the workspace in the no-admin line', () => {
+  it('names the workspace in the line of a refusal', () => {
     const payload: ActionPayload = { kind: 'linear_invite', askerName: 'Amina', email: NEW_EMAIL, userId: null, personLabel: 'n***@example.test', workspace: 'DE', teamId: 'DE:t', teamName: 'Ops', projectId: null, projectName: null, role: 'member' };
-    expect(cardResultText(payload, 'failed', undefined, undefined, 'no_admin')).toBe("n***@example.test: ⚠️ Rais's Linear key in DE cannot invite people. A workspace admin needs to give Rais an admin key.");
+    expect(cardResultText(payload, 'failed', undefined, undefined, 'refused')).toBe("n***@example.test: ⚠️ Linear refused this in DE. Nothing changed.");
   });
 
   it('does not run when the asker lost exec access before the press, and logs no email', async () => {

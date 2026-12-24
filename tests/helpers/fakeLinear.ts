@@ -345,6 +345,13 @@ export class FakeLinear implements LinearClient {
     return { outcome: 'added', dropped: [] };
   }
 
+  /** Set true for a workspace on the Free plan. */
+  freePlan = false;
+
+  onFreePlan(): Promise<boolean> {
+    return Promise.resolve(this.freePlan);
+  }
+
   async inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome> {
     const wanted = invite.email.toLowerCase();
     if (this.users.some((user) => user.email?.toLowerCase() === wanted)) return 'existing';

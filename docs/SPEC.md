@@ -1878,7 +1878,11 @@ shows a microphone, only where the browser records `audio/webm` with Opus,
 clock, live level bars, send) in the composer's place and, once that is on
 screen, asks for the microphone; send is disabled until the microphone runs. A
 refused, missing or failing microphone shows one line where refusals of files
-stand. Recording stops by itself at 295 seconds, when the page is hidden or left,
+stand. Telegram on the iPhone keeps a permission of its own per bot and never asks
+again once it was refused: when it answers `web_app_check_media_access` with a denied
+microphone, the line takes the whole width and has the button `Allow`, which opens
+the bot's profile with the switch (`site/chat/assets/micAccess.js`). Switched on, the
+line goes. Other versions of Telegram do not answer, and the line stands without it. Recording stops by itself at 295 seconds, when the page is hidden or left,
 when the system ends the track and when it keeps it muted for more than a second,
 and keeps what it has; stopping releases the microphone. Cancel and a send
 under one second drop the recording. From the tap on send until the
@@ -2675,9 +2679,15 @@ next message no longer replies to its source; the model then says that without a
   as that name followed by the address in full. The stored payload keeps the address for the press, which runs only after a
   fresh exec check of the asker in the card's chat. A press on an already-satisfied membership
   ends with "<person> is already in <place>. Nothing changed." and no change. A Linear permission
-  refusal ends the card with the fixed line "Rais's Linear key in <workspace> cannot invite
-  people. A workspace admin needs to give Rais an admin key."; no Linear error text reaches the
-  chat. Logs carry the event, the workspace label and whether the person was an existing user,
+  refusal ends the card with the fixed line "Linear refused this in <workspace>. Nothing changed.";
+  no Linear error text reaches the chat, and the log keeps Linear's short error code only.
+
+  On the Free plan everybody in a Linear workspace is an admin, so a new person joins as one there and the card says
+  "Role: admin" (D-152). The plan is read when the card is made and again right before the invite is sent. Only a workspace
+  Linear itself reports without a subscription and without a running trial counts as Free: on any other plan the invite
+  goes out as a member's, also from a card that said admin, and when Linear does not say the plan nothing is sent. A guest
+  invite to a Free workspace is refused with the reason, since the plan has no guests.
+  Logs carry the event, the workspace label and whether the person was an existing user,
   never an address. The card is stored in the chat memory with addresses redacted, and so is
   every later text of the card: the pending edit, the result edit and the fallback result message.
   Invites are private-only (R1): in a group the tool answers "Invites work in a private chat with

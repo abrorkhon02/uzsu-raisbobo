@@ -32,6 +32,12 @@ describe('the composite client routes the people tools by workspace', () => {
     await expect(composite.addTeamMember('UK:team-1', 'email:amina@example.test')).rejects.toMatchObject({ code: 'user_not_in_workspace' });
   });
 
+  it('reads the plan of the workspace the invite is for', async () => {
+    uk.freePlan = true;
+    expect(await Promise.all([composite.onFreePlan({ teamId: 'UK:team-1' }), composite.onFreePlan({ workspace: 'uk' }), composite.onFreePlan({ teamId: 'DE:team-1' })])).toEqual([true, true, false]);
+    await expect(composite.onFreePlan({})).rejects.toMatchObject({ code: 'unknown_workspace' });
+  });
+
   it('invites by the workspace of the team, by label, and refuses an unnamed workspace when there are two', async () => {
     await composite.inviteToWorkspace({ email: 'new@example.test', role: 'member', teamId: 'UK:team-1' });
     await composite.inviteToWorkspace({ email: 'new@example.test', role: 'guest', workspace: 'de' });

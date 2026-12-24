@@ -543,7 +543,9 @@ export class HttpLinearClient implements LinearClient {
   private async inviteLocked(invite: WorkspaceInvite): Promise<InviteOutcome> {
     const known = await this.knownAddress(invite.email);
     if (known !== null) return known;
-    const input: Record<string, unknown> = { email: invite.email, role: invite.role === 'guest' ? 'guest' : 'user' };
+    // The plan is read again here: a workspace that has been upgraded since the card was made gets no new admin.
+    const admin = invite.role === 'admin' && (await this.onFreePlan());
+    const input: Record<string, unknown> = { email: invite.email, role: admin ? 'admin' : invite.role === 'guest' ? 'guest' : 'user' };
     if (invite.teamId !== undefined) input.teamIds = [invite.teamId];
     // The press was authorized before this call waited for the lock; `grant` asks again right before every send.
     try {
@@ -564,6 +566,15 @@ export class HttpLinearClient implements LinearClient {
       throw error;
     }
     return 'invited';
+  }
+
+  async onFreePlan(): Promise<boolean> {
+    const data = await this.request<{ organization?: unknown }>('query WorkspacePlan { organization { subscription { id } trialEndsAt } }', {});
+    const organization = asObject(data.organization);
+    // Only a plain null is the Free plan: a field that is missing says nothing about the plan.
+    if (organization?.subscription === undefined || organization.trialEndsAt === undefined) throw new LinearError('Linear did not say the plan', 'BAD_RESPONSE');
+    const trial = str(organization.trialEndsAt);
+    return organization.subscription === null && (trial === null || Date.parse(trial) <= this.now().getTime());
   }
 
   /** 'existing' when a user (active or not) has the address, 'pending' when an open invite does, else null. */
@@ -821,9 +832,9 @@ export class HttpLinearClient implements LinearClient {
     }
     const codes = (body?.errors ?? []).map((e) => (typeof e.extensions?.code === 'string' ? e.extensions.code : ''));
     if (codes.includes('RATELIMITED')) return { kind: 'rate_limited', waitSeconds: retryAfterSeconds(response) };
+    const reason = codes.find((entry) => SHORT_CODE.test(entry));
     if (!response.ok) {
       const code = response.status === 401 || response.status === 403 ? 'UNAUTHORIZED' : `HTTP_${response.status}`;
-      const reason = codes.find((entry) => SHORT_CODE.test(entry));
       return { kind: 'failed', error: new LinearError(`Linear answered HTTP ${response.status}`, code, reason === undefined ? {} : { reason }) };
     }
     if (body?.errors && body.errors.length > 0) {
@@ -833,7 +844,9 @@ export class HttpLinearClient implements LinearClient {
       const forbidden = codes.includes('FORBIDDEN') || /forbidden|not authori[sz]ed|insufficient permission|admin(istrator)? (access|rights|role|privileges)|requires admin/i.test(firstMessage(body));
       return {
         kind: 'failed',
-        error: new LinearError('Linear returned GraphQL errors', notFound ? 'NOT_FOUND' : forbidden ? 'FORBIDDEN' : (codes[0] || 'GRAPHQL')),
+        error: new LinearError('Linear returned GraphQL errors', notFound ? 'NOT_FOUND' : forbidden ? 'FORBIDDEN' : (codes[0] || 'GRAPHQL'), {
+          ...(reason === undefined ? {} : { reason }),
+        }),
       };
     }
     if (!body || body.data === undefined || body.data === null) {

@@ -4,8 +4,8 @@
 // nothing of it is written to the browser's storage.
 
 import { caller } from './common.js?v=98a0073fd3a5';
-import { uploadRequest } from './files.js?v=451ddda1ff90';
-import { voiceRequest } from './voice.js?v=c93610c956bb';
+import { uploadRequest } from './files.js?v=3f4b201fef75';
+import { voiceRequest } from './voice.js?v=3896d4e1ea03';
 
 const UNLOAD_LIMIT_MS = 5000;
 const CHECK_LIMIT_MS = 20000;

@@ -123,7 +123,7 @@ class AccessLapsed extends Error {
 /** A Linear invite card the press ends without a change: the workspace key is not an admin key. */
 class InviteRejection extends Error {
   constructor(
-    readonly note: 'no_admin',
+    readonly note: 'refused',
     readonly targets?: InviteTargetResult[],
   ) {
     super(`invite card rejected: ${note}`);
@@ -1228,8 +1228,8 @@ export class ActionService {
   }
 
   /**
-   * Runs a confirmed Linear invite. Only an exec runs it (the role was read fresh just before). A key without the
-   * rights for it ends the card with the fixed no-admin line; no Linear error text reaches the chat.
+   * Runs a confirmed Linear invite. Only an exec runs it (the role was read fresh just before). A refusal by
+   * Linear ends the card with one fixed line; no Linear error text reaches the chat.
    */
   private async runInvite(row: PendingAction, payload: Extract<ActionPayload, { kind: 'linear_invite' }>, role: AskerRole, lookups: LookupLog): Promise<ExecutionResult> {
     if (role !== 'exec') throw new Error('a Linear invite is run only for an exec');
@@ -1241,8 +1241,9 @@ export class ActionService {
       const cause = error instanceof InviteTargetsFailed ? error.first : error;
       if (cause instanceof LinearError && cause.code === 'ACCESS_LAPSED') throw new AccessLapsed();
       if (cause instanceof LinearError && (cause.code === 'FORBIDDEN' || cause.code === 'UNAUTHORIZED')) {
-        this.options.logger.info({ event: 'linear_invite_refused', reason: 'no_admin', workspace: payload.workspace }, 'linear invite refused by Linear');
-        throw new InviteRejection('no_admin', error instanceof InviteTargetsFailed ? error.targets : undefined);
+        const { code, reason } = cause;
+        this.options.logger.info({ event: 'linear_invite_refused', reason: 'by_linear', workspace: payload.workspace, code, ...(reason === undefined ? {} : { said: reason }) }, 'linear invite refused by Linear');
+        throw new InviteRejection('refused', error instanceof InviteTargetsFailed ? error.targets : undefined);
       }
       throw error;
     }

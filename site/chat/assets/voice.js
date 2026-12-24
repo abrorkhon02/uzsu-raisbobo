@@ -313,7 +313,7 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
     } catch (error) {
       if (live !== ticket) return;
       close({ shrink: true });
-      refused(micLine(error?.name));
+      refused(micLine(error?.name), error?.name === 'NotAllowedError');
       return;
     }
     // Cancelled, or the chat locked, while the permission question was open.

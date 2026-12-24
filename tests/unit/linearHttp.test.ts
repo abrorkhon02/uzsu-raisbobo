@@ -651,6 +651,36 @@ describe('HttpLinearClient', () => {
     expect(sent).toHaveLength(4);
   });
 
+  it('sends an admin invite only where Linear itself says the plan is Free', async () => {
+    const address = 'new' + '@' + 'example.test';
+    const plan = async (organization: unknown) => {
+      const { linear, sent } = client([
+        json({ data: { users: { nodes: [] } } }),
+        json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+        json({ data: { organization } }),
+        json({ data: { organizationInviteCreate: { success: true } } }),
+      ]);
+      const outcome = await linear.inviteToWorkspace({ email: address, role: 'admin' }).catch((e: unknown) => (e as LinearError).code);
+      return [outcome, (sent[3]?.variables as { input?: { role?: string } } | undefined)?.input?.role];
+    };
+
+    expect([
+      await plan({ subscription: null, trialEndsAt: null }),
+      await plan({ subscription: null, trialEndsAt: '2020-01-01T00:00:00.000Z' }),
+      await plan({ subscription: null, trialEndsAt: '2999-01-01T00:00:00.000Z' }),
+      await plan({ subscription: { id: 's1' }, trialEndsAt: null }),
+      await plan({ trialEndsAt: null }),
+      await plan(null),
+    ]).toEqual([
+      ['invited', 'admin'],
+      ['invited', 'admin'],
+      ['invited', 'user'],
+      ['invited', 'user'],
+      ['BAD_RESPONSE', undefined],
+      ['BAD_RESPONSE', undefined],
+    ]);
+  });
+
   it('reconciles an invite whose answer was lost by the same check, and rethrows when no invite is found', async () => {
     const address = 'new' + '@' + 'example.test';
     const noUser = () => json({ data: { users: { nodes: [] } } });

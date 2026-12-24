@@ -1248,9 +1248,11 @@ export class ToolRunner {
       if (role === 'guest' && asked === 'member') refuse('role_not_typed', INVITE_GUEST_NOT_TYPED);
       if (asked === 'unclear' || (role === 'member' && asked === 'guest')) refuse('role_unclear', INVITE_ROLE_UNCLEAR);
       if (project !== null) refuse('project_needs_user', `${registerName ?? 'That person'} has no Linear account in ${workspace ?? 'that workspace'} yet. Invite them to the team first; a project takes only people who have an account.`);
-      logger.info({ event: 'linear_invite_proposed', workspace, existing: false }, 'linear invite proposed');
+      const free = await linear.onFreePlan({ ...(team === null ? {} : { teamId: team.id }), ...(workspace === null ? {} : { workspace }) });
+      if (free && role === 'guest') refuse('guest_on_free', INVITE_GUEST_ON_FREE);
+      logger.info({ event: 'linear_invite_proposed', workspace, existing: false, admin: free }, 'linear invite proposed');
       await stillExec();
-      return this.post({ ...base, userId: null, personLabel: labelOf(registerName), teamId: team?.id ?? null, teamName: team?.name ?? null, projectId: null, projectName: null }, context);
+      return this.post({ ...base, role: free ? 'admin' : role, userId: null, personLabel: labelOf(registerName), teamId: team?.id ?? null, teamName: team?.name ?? null, projectId: null, projectName: null }, context);
     }
     const name = labelOf(registerName ?? (INVITE_EMAIL.test(user.name.trim()) ? null : user.name));
     if (team === null && project === null) return fail(`${name} already has a Linear account${workspace === null ? '' : ` in ${workspace}`}. Name a team or project to add them to. Nothing was proposed.`);
@@ -3326,6 +3328,7 @@ export const INVITE_IS_REGISTER =
 /** Words that show the asker means Linear, in the languages the bot is written to in. */
 const LINEAR_WORDS = /linear|invit|einlad|\blade\b|taklif|приглас/iu;
 export const INVITE_GUEST_NOT_TYPED = 'A guest invite needs the word guest in the person\'s own message. Nothing was proposed.';
+export const INVITE_GUEST_ON_FREE = 'That Linear workspace is on the Free plan, which has no guests: everybody who joins is an admin. Say so and ask whether to invite the person as an admin. Nothing was proposed.';
 export const INVITE_DESTINATION_UNCLEAR = 'The message names a WORKSPACE:KEY destination but no team was proposed. Ask which team the person should join, written as WORKSPACE:KEY. Nothing was proposed.';
 export const INVITE_ROLE_UNCLEAR = 'Ask whether the person should join as a guest or as a member. Nothing was proposed.';
 /** Words that ask for a guest invite, in the languages the bot is written to in. */
