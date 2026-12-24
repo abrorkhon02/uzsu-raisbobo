@@ -60,7 +60,7 @@ export interface ProposingTurn {
 export interface FeedbackChatOptions {
   api: Pick<Api, 'sendMessage' | 'editMessageText' | 'deleteMessage'>;
   cases: Pick<CaseStore, 'isCard'>;
-  desk: Pick<FeedbackDesk, 'storedKeys' | 'keysOf' | 'countryOf' | 'matches' | 'concerned' | 'written' | 'routing' | 'readerNames' | 'submit'>;
+  desk: Pick<FeedbackDesk, 'storedKeys' | 'keysOf' | 'holdsKey' | 'countryOf' | 'matches' | 'concerned' | 'written' | 'routing' | 'readerNames' | 'submit'>;
   /** What a reader does with a sent case. */
   readers: Pick<FeedbackReaders, 'press' | 'answer' | 'refuseKey'>;
   /** What its sender does with it. */
@@ -92,6 +92,11 @@ export class FeedbackChat {
   private readonly offered = new Map<number, string>();
 
   constructor(private readonly options: FeedbackChatOptions) {}
+
+  /** Whether one of these texts holds the access key of a case. */
+  holdsKey(texts: readonly string[]): Promise<boolean> {
+    return this.options.desk.holdsKey(texts);
+  }
 
   /** Stands ahead of the recorder: what it takes never reaches chat memory, a summary or the model. */
   composer(): MiddlewareFn<BotContext> {

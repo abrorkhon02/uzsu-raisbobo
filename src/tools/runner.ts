@@ -356,6 +356,7 @@ export const SCHEDULED_TURN_REFUSAL = 'Not done: a skill that runs by itself onl
 export const ROUTINE_TURN_REFUSAL = 'Not done: skills are scheduled only in the main private chat with Rais or in a chat of the app, and by leadership. Nothing was changed. Tell the person to ask there.';
 /** What the model hears back when a new skill would rest on words of others: a file, a mail, a found chat message, a forward. */
 export const NEW_SKILL_REFUSED = 'Not done: a new skill is saved only from what the person writes themselves, and this turn holds a file, a mail or words of others. Nothing was changed. Tell them to ask for it in a message of its own.';
+const SKILL_HOLDS_KEY = 'Not saved: a skill holds no access key of a feedback case. Repeat nothing of it.';
 
 /** The tools that let the answer ping people; refused in a turn with a file or search results. */
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
@@ -712,7 +713,7 @@ export interface ToolRunnerOptions {
   /** Whether the idea inbox has an owner; anything but true makes propose_idea refuse before it counts a proposal. */
   ideasInbox?: boolean;
   /** Giving feedback; absent without its settings, and then propose_feedback is refused. */
-  feedback?: Pick<FeedbackChat, 'propose'>;
+  feedback?: Pick<FeedbackChat, 'propose' | 'holdsKey'>;
   /** The button to the asker's own details form; absent while nobody could open the form, and then both details tools are off. */
   details?: Pick<DetailsService, 'open'>;
 }
@@ -1849,6 +1850,7 @@ export class ToolRunner {
       this.options.logger.warn({ event: 'routine_text_refused' }, 'a new skill is refused in this turn');
       throw new ToolInputError(NEW_SKILL_REFUSED);
     }
+    if (call.name === 'schedule_skill' && (await this.options.feedback?.holdsKey([call.input.name, call.input.text ?? '']))) throw new ToolInputError(SKILL_HOLDS_KEY);
     const done = await runRoutineTool(this.options, call, askerOf(context));
     if ('refused' in done) throw new ToolInputError(done.refused);
     return { ...ok(done.result), ...(done.changed === undefined ? {} : { changed: done.changed }) };
