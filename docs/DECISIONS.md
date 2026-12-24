@@ -601,7 +601,7 @@ Overrules: none.
 
 Decision: every web link in the Mini App can be opened. A link to a site that is not known asks first, shows the whole address and says that Rais has not checked it. Nothing loads from the site before the yes. Only http and https addresses are links.
 Why: owner, 2026-12-22, breaking an address into text protects nobody, since people open it anyway.
-Status: design not approved yet, nothing built.
+Status: design approved by the owner on 2026-12-22, built, not released. On a phone the question is a sheet, in Telegram on a desktop a dialog. Copying the link leaves it open.
 Overrules: the rule that an unknown address is not clickable, for the Mini App only. Mail alerts (D-024) stay as they are.
 
 ### D-081 2026-12-22 The Mini App becomes the place to use Rais
@@ -622,7 +622,7 @@ Overrules: none.
 
 Decision: every http or https address in an answer to a person is a link, in Telegram and in the Mini App, also when the asker posts the answer to a group. In the Mini App a site that is not known asks first, and so does every t.me address except a message of a group. In Telegram the label of such a site is followed by its address written out. A label that names another site is replaced. Addresses with a user name or password, other schemes and Telegram links to chats that are not ours stay text. In code an address stands exactly as written. Text nobody asked for (cards, reminders, mail, summaries) keeps the closed rule.
 Why: owner, 2026-12-22, shop links in a web answer came out as broken text, which helped nobody. The remaining risk is that a text planted in a page, mail or document Rais reads puts a harmful address into an answer, and in Telegram one tap opens it without a question from Rais.
-Status: built, not released. The question uses Telegram's own pop-up. The drawn sheet and dialog, approved by the owner on 2026-12-22 (D-080), come next.
+Status: released. The question used Telegram's own pop-up until the drawn sheet and dialog of D-080 replaced it.
 Overrules: the limit of D-080 to the Mini App, and for answers the rule that only trusted sites and addresses the turn found are links. Mail alerts (D-024) stay as they are.
 
 How it is written: every accepted address is its own anchor in Telegram, and Telegram's own link detection does not decide what is a link. Where that detection starts and stops is not documented, so a raw address could be read together with what follows it, such as a handle, a chat of another owner or a second host. An anchor fixes both ends. Where no anchor is possible (the plain fallback, and links past the 100 entities Telegram keeps in one message), an address stays raw only when it stands alone with a sure end and holds no handle or Telegram address, and is inert otherwise. Telegram links most raw addresses itself, not all; one it leaves out is harmless text.
