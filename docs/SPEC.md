@@ -4106,7 +4106,9 @@ converter (see "Answer format").
 - Posts come first, then the private message. Each task with a place is posted
   there, one silent post per task, with a mention, the task link, the team, the
   due date, the four buttons, `Open in Linear` and `Open Rais`, which opens the
-  private chat. A paused person and `owner` mode get no posts. With the access
+  Mini App (the private chat while the app has no short name). Somebody who never
+  allowed Rais to write is asked by Telegram once per device when the chat of the
+  app opens. A paused person and `owner` mode get no posts. With the access
   register a post goes out only for an exec and only in a group of kind `exec`.
 - A task is read again from Linear right before its post, and that answer decides
   the place, the text and whether there is a post: none when the task is closed,

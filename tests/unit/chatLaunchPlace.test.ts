@@ -135,6 +135,27 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
+describe('a reader who never allowed Rais to write', () => {
+  const launch = async (kept: Map<string, string>, server = world()) => {
+    vi.stubGlobal('localStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key) });
+    const asked = vi.fn();
+    await open(server, '', { userId: 7, requestWriteAccess: asked });
+    return asked.mock.calls.length;
+  };
+
+  it('is asked once on this device, when the chat opens', async () => {
+    const kept = new Map<string, string>();
+    expect(await launch(kept)).toBe(1);
+    expect(await launch(kept)).toBe(0);
+  });
+
+  it('is not asked without access to Rais', async () => {
+    const server = world();
+    server.history = () => ({ status: 403, body: null });
+    expect(await launch(new Map(), server)).toBe(0);
+  });
+});
+
 describe('an address that names a message', () => {
   it('goes to a message of the main chat, also when another chat was open before', async () => {
     const page = await open(world(), at(-2), { storage: new Map([['rais.open', `{"conversation":"${BUDGET}"}`]]) });

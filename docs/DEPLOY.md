@@ -426,7 +426,7 @@ The answer pages, the Mini App chat and the details form post their Telegram sig
 
 ### Mini App registration
 
-The answer pages and the chat open as a Telegram Mini App. In BotFather, send `/newapp`, pick the Rais bot, and give: title `Rais`, a one-line description, a 640x360 photo, no GIF, the web app URL `https://rais.studentsunion.uz/app`, and a short name (production uses `rais`). Set the same short name as `RAIS_WEBAPP_SHORTNAME` in the server `.env`, with `RAIS_PAGES_ORIGIN=https://rais.studentsunion.uz`, then restart the bot. Without the short name, a group gets the standard in-chat reply, details cut at the usual tier limits, and no page; private chats still open pages.
+The answer pages and the chat open as a Telegram Mini App. In BotFather, send `/newapp`, pick the Rais bot, and give: title `Rais`, a one-line description, a 640x360 photo, no GIF, the web app URL `https://rais.studentsunion.uz/app`, and a short name (production uses `rais`). Set the same short name as `RAIS_WEBAPP_SHORTNAME` in the server `.env`, with `RAIS_PAGES_ORIGIN=https://rais.studentsunion.uz`, then restart the bot. Without the short name, "Open Rais" under a group task leads to the private chat instead of the app. Also, a group gets the standard in-chat reply, details cut at the usual tier limits, and no page; private chats still open pages.
 
 The details form needs both `RAIS_PAGES_ORIGIN` and `RAIS_WEBAPP_SHORTNAME`; without either, nobody is asked for details, no note or welcome is sent and the two details tools are not offered. Its page is `/app/details`, and nginx needs the `location /api/details/` block above. `RAIS_DETAILS=off` in the server `.env`, then a restart, switches the rule, the note, the welcome and the two tools off without touching the pages; unset or `on` keeps them on, and any other value stops the start. The rule is also off while the web server does not listen (`http_listen_failed`, then `details_off`).
 
@@ -627,7 +627,7 @@ rm /tmp/members.json
 Once, on an evening between 20:00 and 09:00 Berlin, so that no reminder of a waiting case follows the new cards before step 7 is done. SPEC "The move from the Toaster" holds the rules. All commands run on the server from an account with `sudo`, and none of them prints a text, a name, an id, a reference or a key.
 
 Before that evening
-- The release with `import:toaster` runs, and `config/feedback.json` is in place.
+- The release with `import:toaster` runs, and `config/feedback.json` is in place. The Toaster runs its release with the handover, still without `HANDOVER_BOT`.
 - Compare the readers with `config/routing.json` of the Toaster. `countries.DE.team` is the chat and topic of `team`. The members of `countries.DE.confidential` are all in `sensitiveReviewers`. Everybody in `global` is in `globalReviewers`, and also in `sensitiveReviewers` and in the team chat, since UzSU Global reads any case whose group cannot be read. Stop when one of these does not hold.
 - The log of Rais shows no `feedback_members_unread` in the last 20 minutes. Otherwise the cards of that group go to UzSU Global alone.
 
@@ -671,7 +671,12 @@ sudo -u raisbobo -i sh -c 'cd ~/app && npm run -s import:toaster -- ~/toaster.js
 sudo -u raisbobo -i sh -c 'cd ~/app && npm run -s import:toaster -- ~/toaster.json --apply'
 ```
 
-5. Start the Toaster in handover, as its own DEPLOY says.
+5. Start the Toaster in handover. From here on it only leads to Rais. Its own DEPLOY, "Handover to another bot", says what it does.
+
+```sh
+echo 'HANDOVER_BOT=uzsu_raisbobo_bot' | sudo -u feedbackbot tee -a /home/feedbackbot/app-test/.env > /dev/null
+sudo -u feedbackbot -i pm2 start uzsu-feedback-bot
+```
 
 6. Wait for the cards. The tick of each minute sends them. Go on when both numbers are 0. When `cases` stays above 0, the members of a group could not be read (`feedback_members_unread` in the log), and UzSU Global has the cards of that group for now. Repair that before going on. When only `cards` stays above 0, a card could not be sent and the operator is told.
 

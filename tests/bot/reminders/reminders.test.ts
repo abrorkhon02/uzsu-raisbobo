@@ -232,6 +232,16 @@ describe('where reminders are posted', () => {
     ]);
   });
 
+  it('opens the app with Open Rais once the app has a short name', async () => {
+    h = await createHarness({ pages: { origin: 'rais.example.org', shortName: 'rais_app' } });
+    assign({ id: 'i1', identifier: 'OPS-1', dueDate: DUE_TODAY });
+
+    await h.app.reminders.run();
+
+    const [post] = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic);
+    expect(h.tg.message(GROUP.chatId, post!.messageId!).buttons.at(-1)).toEqual({ text: 'Open Rais', url: 'https://t.me/raisbobo_test_bot/rais_app' });
+  });
+
   it('mentions every person by Telegram id with their first name, on a line of their own', async () => {
     assign({ id: 'i1', identifier: 'OPS-1', dueDate: DUE_TODAY });
     h.linear.setIssue(makeIssue({ id: 'b1', identifier: 'OPS-2', dueDate: DUE_TODAY, assigneeId: LINEAR_IDS.bek }));

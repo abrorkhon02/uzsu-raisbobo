@@ -23,7 +23,8 @@ export interface TaskPostsOptions {
   execGate?: ExecGate;
   /** Whether a person is in a chat right now, asked of Telegram past the cache. */
   inChat: (telegramId: number, chatId: number) => Promise<AccessStatus>;
-  botUsername: () => string | undefined;
+  /** Where "Open Rais" leads, once the bot knows its own name. */
+  raisUrl: () => string | undefined;
 }
 
 /** The posts about one task for one person in the place of the task, and the links to them. */

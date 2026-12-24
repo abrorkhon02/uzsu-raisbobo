@@ -865,14 +865,14 @@ Overrules: nothing.
 
 Decision: a new Linear issue asked for in the Star Chamber goes to the UK Executive Circle team, and Rais does not ask for the team. Another team is used when the person names one. The Supreme Council follows the same rule with the Superheroes team. The label "leadership" stays the person's choice; where the reminders are shown follows D-112 as before.
 Why: owner, 2026-12-24. The team is read from `config/departments.json`, so no group is named in the code.
-Status: built 2026-12-24.
+Status: released 2026-12-24 with #173.
 Overrules: nothing.
 
 ### D-117 2026-12-24 Rais signs with the detective, never with the old man
 
 Decision: the emoji of reminders, boards and introductions is 🕵️. The old man face is not used anywhere, and the prompts forbid it.
 Why: owner, 2026-12-24, it did not look right.
-Status: built 2026-12-24.
+Status: released 2026-12-24 with #173.
 Overrules: the emoji of the Goose takeover.
 
 ### D-118 2026-12-24 No morning list per topic
@@ -882,9 +882,16 @@ Why: owner, 2026-12-24.
 Status: decided, nothing to build.
 Overrules: nothing.
 
+### D-119 2026-12-24 "Open Rais" in a group opens the app
+
+Decision: the button under a task in a group opens the Mini App, not the private chat. Without a short name for the app it still opens the chat. The app asks once per device, through Telegram's own question, whether Rais may write, because somebody who never started the bot would get no private reminders.
+Why: owner, 2026-12-24. Telegram allows only links under a group message, and the link of the app opens it in one press.
+Status: built 2026-12-24.
+Overrules: the button to the private chat in D-112.
+
 ### D-120 2026-12-24 The Feedback Toaster moves to Rais with its cases
 
 Decision: all cases of the Toaster, open and closed, are imported into Rais in one evening, and the Toaster then only leads to Rais. The same people read each case as before. An anonymous case keeps its key and gets no sender and no time. What Rais has no field for goes below the text. Nobody is told again of what happened before the move. `/start feedback` opens the question of `/feedback`, so the link from the Toaster takes one press.
 Why: owner, 2026-12-24, "Toaster, move it fully". Cases that are still open keep their readers, their senders and their keys, so the Toaster does not have to run on for them.
-Status: the import and `/start feedback` are built 2026-12-24. The handover of the Toaster and the move itself are open. The Toaster keeps its own copies until the owner decides on their deletion.
+Status: the import and `/start feedback` are built 2026-12-24. The handover is built in the repository of the Toaster. The move itself is open. The Toaster keeps its own copies until the owner decides on their deletion.
 Overrules: Must 7 of the feedback plan (D-111), by which the Toaster ran on until its open cases were closed.
