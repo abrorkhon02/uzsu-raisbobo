@@ -881,3 +881,10 @@ Decision: Rais posts no morning list of due and late tasks in the topics. The pi
 Why: owner, 2026-12-24.
 Status: decided, nothing to build.
 Overrules: nothing.
+
+### D-120 2026-12-24 The Feedback Toaster moves to Rais with its cases
+
+Decision: all cases of the Toaster, open and closed, are imported into Rais in one evening, and the Toaster then only leads to Rais. The same people read each case as before. An anonymous case keeps its key and gets no sender and no time. What Rais has no field for goes below the text. Nobody is told again of what happened before the move. `/start feedback` opens the question of `/feedback`, so the link from the Toaster takes one press.
+Why: owner, 2026-12-24, "Toaster, move it fully". Cases that are still open keep their readers, their senders and their keys, so the Toaster does not have to run on for them.
+Status: the import and `/start feedback` are built 2026-12-24. The handover of the Toaster and the move itself are open. The Toaster keeps its own copies until the owner decides on their deletion.
+Overrules: Must 7 of the feedback plan (D-111), by which the Toaster ran on until its open cases were closed.
