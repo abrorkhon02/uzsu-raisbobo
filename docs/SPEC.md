@@ -893,6 +893,8 @@ Then, always:
 
 **Storage.** `feedback_cases` (with the Telegram ids of the persons concerned, whether one is not known, and their common country, and at most five names as the sender wrote them, for persons whose account is not known; only the readers see these), `feedback_senders`, `feedback_events`, `feedback_copies` and `feedback_notices`.
 
+**The Mini App call.** `POST /api/chat/feedback` serves the form and "My cases", with `op` in the body saying what is asked (`src/web/feedbackCalls.ts`). The tier is checked fresh, and somebody without one gets the one refusal, as does everybody while feedback is off. The rules and the daily limit are those of the private chat, counted together. The readers the page showed come back as a seal, and when the readers of now are not the ones sealed, nothing is stored and the new ones are shown. A send that stored a case gives the same outcome to the same request id for 10 minutes, held in memory without who asked. An anonymous send answers with the key only. A wrong key or reference and one of somebody else get the one answer. The request line says event, action and status only.
+
 ## Discussion memory
 
 RaisBobo keeps the chat messages it receives and the answers it sends, word for
