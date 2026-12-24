@@ -1,9 +1,10 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=6fa58435a820';
-import { kit, rehome } from './draw.js?v=fe8506d033b4';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=1f37af9ad8cf';
+import { kit, rehome } from './draw.js?v=04346e32d293';
 import { iconOf, itemNodes, measure, metaOf, sayOf, shortOf, yesOf } from './items.js?v=4eccf822f3fa';
 import { linkAttributes, webAddress } from './links.js?v=05b81d165018';
+import { berlin, whenOf } from './routines.js?v=4a886682f385';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
 
 /** Taps are ignored while a card is on its way, so a double tap never answers the next one. */
@@ -72,6 +73,8 @@ export function doneLine(items) {
   const results = items.flatMap((item) => (item.state === 'skipped' || item.state === 'left' ? [] : (item.results ?? [])));
   const line = (mark, text) => ({ mark, text, results });
   if (tried.length === 0) {
+    // A routine card is also closed by the form that saved it, so it does not say that nothing changed.
+    if (untouched.length === 0 && items.every((item) => item.kind === 'save_routine')) return line('dropped', 'Closed');
     if (untouched.length === 0) return line('dropped', all.length > 1 ? `${all.length} skipped, nothing changed` : 'Skipped, nothing changed');
     return line('changed', items.length === 1 ? sentenceOf(items[0])[0] : tallyOf(items));
   }
@@ -113,6 +116,9 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   const tools = kit(doc, reduced);
   const { make, words, icon, chev, star, fade, reshape, unfold } = tools;
   const { detail, field } = itemNodes(tools);
+  /** Routine cards saved in the form: each says so for this visit, whatever becomes of its own cancel. */
+  const inForm = new Set();
+  const lineOfDeck = (items) => (items.every((item) => inForm.has(item.id)) ? { mark: 'done', text: 'Routine saved', results: [] } : doneLine(items));
 
   const svg = (name, size = '16', width = '2.4', cls = name) => icon(name, cls, size, width);
   const button = (cls, key, attrs, ...children) => make('button', { type: 'button', class: cls, 'data-key': key, ...attrs }, ...children);
@@ -222,7 +228,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       return [...told, field(key, busy), make('div', { class: 'btns' }, yes, no), ...(stepped(item) ? [button('yes sendmarks', `marks-${key}`, {})] : [])];
     }
     if (isOut(entry)) return [outcome('skipped', 'dropped', 'Left out', '')];
-    if (item.state === 'done' || item.state === 'skipped') return [outcome(item.state, markOf(item.state), item.state === 'done' ? 'Done' : 'Skipped', '')];
+    if (item.state === 'done' || item.state === 'skipped') return [outcome(item.state, markOf(item.state), item.state === 'done' ? 'Done' : item.kind === 'save_routine' ? 'Closed' : 'Skipped', '')];
     const [word, small] = sentenceOf(item);
     if (item.state === 'failed' && item.again === true) return [stood(item, word, small, off(button('yes again1', `again-${key}`, {}, doc.createTextNode('Try again')), item.pending !== undefined))];
     if (item.state === 'failed' && item.asked !== true) return [stood(item, word, small, button('no ask-again', `ask-${key}`, {}, doc.createTextNode('Ask Rais again')))];
@@ -496,7 +502,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   };
   const closed = (record) => {
     const { items } = record.deck;
-    const { mark, text, results } = doneLine(items);
+    const { mark, text, results } = lineOfDeck(items);
     const head = [slot(svg(mark, '16', mark === 'changed' || mark === 'dropped' ? '2' : '2.2')), words('span', { class: 'sum' }, text)];
     const bad = mark === 'failed' || mark === 'alert' ? { 'data-worst': 'failed' } : {};
     if (results.length === 0) record.card.replaceChildren(make('div', { class: 'line', ...bad }, ...head));
@@ -554,7 +560,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   const sayClosed = (record) => {
     const { items } = record.deck;
     const [first] = items;
-    const { text } = doneLine(items);
+    const { text } = lineOfDeck(items);
     // The end of the one card on screen was just read out with its title: the line only repeats it.
     const read = record.told === tallyOf(items) || (items.length === 1 && !TOLD.has(first.state) && record.told === `${first.title}, ${WORDS[first.state]}`);
     if (!read && text !== record.told) say(text);
@@ -619,7 +625,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       record.ran = true;
       record.current = null;
       // A run that closes the deck is read out as its closing line, which says it once.
-      sayEnd(record, closedDeck(deck) ? doneLine(deck.items).text : tallyOf(deck.items));
+      sayEnd(record, closedDeck(deck) ? lineOfDeck(deck.items).text : tallyOf(deck.items));
       settle(record, 900, record.card.contains(doc.activeElement));
     } else if (!ran && ended.length > 0) {
       const item = ended.at(-1);
@@ -864,6 +870,8 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   };
 
   return {
+    /** The form saved what a routine card asked for. */
+    formSaved: (id) => void inForm.add(id),
     /** Fills the row the list `msgs` holds for each deck. `focused` had the focus before the list was drawn again. */
     paint(msgs, decks, focused = null) {
       const keys = new Set(decks.map((deck) => deck.key));

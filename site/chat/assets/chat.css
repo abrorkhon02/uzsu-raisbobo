@@ -439,6 +439,15 @@ html[data-scheme="dark"] .qpop{--accent:#2f2f2f;--on-accent:#ededed;box-shadow:0
 .turn .snd[hidden]{display:none!important}
 .turn .snd span{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--on-accent)}
 .turn .btns{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}
+/* A routine card: its days and time under its words, then Save, Edit and Cancel. */
+.turn .btns.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ui .turn .btns.three button{padding:0 var(--s2)}
+.turn .slide.routine .answer{height:auto;padding-top:14px}
+.turn .when{display:flex;align-items:center;gap:var(--s2);margin-top:10px;font:400 15px/20px var(--sans);font-variant-numeric:tabular-nums}
+.turn .when svg{flex:none}
+.turn .when b{font-weight:600}
+.turn .when s{margin-inline-end:var(--s2);color:var(--muted)}
+.turn .rule{margin-top:var(--s1);color:var(--muted);font:400 13px/18px var(--sans)}
 .ui .turn .yes,.ui .turn .no{position:relative;height:44px;padding:0 var(--s4);border:0;border-radius:22px;font:600 15px/20px var(--sans);cursor:pointer;transition:transform .12s ease-out,opacity .15s ease-out}
 .ui .turn .yes{background:var(--accent);color:var(--on-accent)}
 .ui .turn .no{background:color-mix(in srgb,var(--text) 10%,var(--kard));color:var(--text)}
@@ -1267,7 +1276,6 @@ button.cmdtag:active{transform:scale(.97)}
 .ui[data-side="closed"]>.rtpage .mback{margin-left:96px}
 .rtpage.scrolled .mhead{box-shadow:0 1px 0 var(--line)}
 /* The title is focused when the page comes in and is no control, so it draws no ring. */
-.rtpage .dg{margin:0;padding:20px 4px var(--s2);color:var(--muted);font:600 13px/18px var(--sans)}
 .rlist{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2)}
 .rrow{display:flex;align-items:center;min-width:0;border-radius:16px;background:var(--card)}
 .ui .ropen{display:flex;flex:1;align-items:center;gap:var(--s3);min-width:0;min-height:64px;padding:0 var(--s2) 0 var(--s3);border:0;border-radius:16px;background:none;color:var(--text);text-align:left;cursor:pointer}
@@ -1280,7 +1288,7 @@ button.cmdtag:active{transform:scale(.97)}
 .rrow.off .rname{color:var(--muted)}
 .swbtn{display:grid;place-items:center;flex:none;width:67px;height:64px;padding:0 var(--s2) 0 0;border:0;border-radius:16px;background:none;cursor:pointer}
 .swbtn .sw{display:block}
-.rtpage .rnew{justify-content:flex-start;margin-top:20px}
+.rtpage .rnew{justify-content:flex-start;margin-top:16px}
 .rnew svg{flex:none;color:var(--ink)}
 .rempty{display:grid;align-content:center;justify-items:center;gap:var(--s4);min-height:100%}
 .rempty p{margin:0;color:var(--muted);font:400 15px/22px var(--sans)}
@@ -1485,6 +1493,34 @@ button.cmdtag:active{transform:scale(.97)}
 .sk-save{flex:1;height:44px;padding:0 20px;border:0;border-radius:22px;background:var(--accent);color:var(--on-accent);font:600 15px/20px var(--sans);cursor:pointer}
 .sk-save:disabled:not([aria-busy]){background:var(--card);color:var(--muted);cursor:default}
 .sk-save[aria-busy]{cursor:default}
+/* The sheet of a routine or a reminder. */
+.sheet.routine h2{overflow-wrap:anywhere;text-wrap:balance}
+.sheet.routine .sk-what{margin-bottom:var(--s3)}
+.sheet.routine .sk-what textarea{min-height:84px}
+.rs-ideas{flex:none;display:grid;margin-bottom:14px;transition:opacity .15s ease-out}
+.rs-ideas.gone{opacity:0;visibility:hidden;transition:opacity .15s ease-out,visibility 0s .15s}
+.rs-ideas.closed{display:none}
+.rs-idea{display:flex;align-items:center;gap:var(--s3);min-height:44px;padding:0 6px;border:0;border-radius:12px;background:none;color:var(--text);text-align:left;font:400 15px/20px var(--sans);cursor:pointer}
+.rs-idea svg{flex:none;color:var(--ink)}
+.rs-days{flex:none;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-bottom:10px}
+.rs-day{height:44px;padding:0;border:0;border-radius:14px;background:var(--card);color:var(--muted);font:600 14px/1 var(--sans);cursor:pointer}
+.rs-day[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
+.rs-row{flex:none;display:flex;align-items:center;justify-content:space-between;gap:var(--s3);width:100%;min-height:52px;margin:0 0 var(--s2);padding:0 var(--s4);border:0;border-radius:16px;background:var(--card);color:var(--text);text-align:left;font:400 16px/24px var(--sans)}
+.rs-time input{min-width:0;height:44px;padding:0;border:0;background:none;color:var(--text);text-align:right;font:700 16px/24px var(--sans);font-variant-numeric:tabular-nums}
+.rs-time input::-webkit-calendar-picker-indicator{display:none}
+.rs-quiet{cursor:pointer}
+.rs-skill{justify-content:flex-start;margin-bottom:var(--s3);font-weight:600;overflow-wrap:anywhere}
+.sheet.routine .sk-line{margin-top:0}
+.sheet.routine .sk-save[aria-busy]{position:relative;color:transparent}
+.sheet.routine .sk-save[aria-busy]::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;border:2px solid var(--on-accent);border-right-color:transparent;animation:turn .8s linear infinite}
+.rs-said{margin:0 4px var(--s3);font:400 16px/24px var(--sans);white-space:pre-wrap;overflow-wrap:anywhere}
+.rs-due{display:flex;align-items:center;gap:var(--s2);margin:0 4px var(--s4);color:var(--muted);font:400 14px/20px var(--sans);font-variant-numeric:tabular-nums}
+.rs-due svg{flex:none}
+.rs-del{display:flex;flex:1;align-items:center;justify-content:center;gap:var(--s2);height:44px;border:0;border-radius:22px;background:var(--card);color:var(--danger);font:600 15px/20px var(--sans);cursor:pointer}
+@media (prefers-reduced-motion:reduce){
+  .rs-ideas,.rs-ideas.gone{transition:none}
+  .sheet.routine .sk-save[aria-busy]::after{animation:none}
+}
 @container vp (min-width:720px){
   .sheet.skill{bottom:max(24px,var(--kb));border-radius:24px;box-shadow:0 0 0 1px var(--line),0 24px 48px -16px rgba(0,0,0,.6)}
   .sheet.skill .grab{visibility:hidden}

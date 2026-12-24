@@ -2,9 +2,9 @@
 // row has a switch and opens a sheet. The pages slide over the chat like Memory. Names and texts reach them only as text
 // nodes and labels, and nothing of them is stored or logged. All days and times are Berlin's.
 
-import { el, icon } from './common.js?v=000000000000';
-import { mount } from './markdown.js?v=000000000000';
-import { CALM_MS, CURVE } from './motion.js?v=000000000000';
+import { el, icon } from './common.js?v=98a0073fd3a5';
+import { mount } from './markdown.js?v=4a4feb8aeece';
+import { CALM_MS, CURVE } from './motion.js?v=22ceab49f190';
 
 const IN_MS = 320;
 const OUT_MS = 240;
@@ -98,7 +98,7 @@ function listPage(spec, { root, behind, reduced, toast, write, opened, moved, fo
   title.setAttribute('tabindex', '-1');
   const body = page.querySelector('.mbody');
 
-  const state = { open: false, load: 'loading', data: null };
+  const state = { open: false, load: 'loading', data: null, adds: true };
   /** Switches pressed and not yet answered: what each shows, and which press that was. */
   const wanted = new Map();
   /** Rows whose delete waits for its undo to run out. */
@@ -128,10 +128,11 @@ function listPage(spec, { root, behind, reduced, toast, write, opened, moved, fo
   const newTree = (cls) => button(cls, 'rt-new', [icon('plus', 20, '2'), el('span', null, spec.add)]);
 
   const treesOf = (view, rows) => {
+    const add = (cls) => (state.adds ? [newTree(cls)] : []);
     if (view === 'loading') return [skeleton()];
     if (view === 'failed') return [el('div', { class: 'mcenter' }, el('p', null, spec.failed), button('mb sec', 'rt-retry', ['Try again']))];
-    if (view === 'empty') return [el('div', { class: 'rempty' }, el('p', null, spec.none), newTree('mb sec'))];
-    return [el('div', { class: 'rlist' }, ...rows.map(rowTree)), newTree('swrow rnew')];
+    if (view === 'empty') return [el('div', { class: 'rempty' }, el('p', null, spec.none), ...add('mb sec'))];
+    return [el('div', { class: 'rlist' }, ...rows.map(rowTree)), ...add('swrow rnew')];
   };
 
   const rowsNow = () =>
@@ -166,7 +167,7 @@ function listPage(spec, { root, behind, reduced, toast, write, opened, moved, fo
     const reply = await writes.then(() => spec.read());
     if (mine !== visit || turn !== reads) return;
     const items = reply.status === 200 ? spec.itemsOf(reply.body) : null;
-    if (items !== null) Object.assign(state, { load: 'ready', data: items });
+    if (items !== null) Object.assign(state, { load: 'ready', data: items, adds: spec.adds?.(reply.body) ?? true });
     else if (!quiet || state.load !== 'ready') state.load = 'failed';
     draw();
   };
@@ -313,7 +314,7 @@ const isRoutine = (item) => typeof item?.id === 'string' && typeof item.time ===
  * `tell` and `offer`. `opened()` runs before the page comes in, `moved()` after it opened or closed, `focusElse()` after
  * it left. `sheet` is the routine's form, `fresh` what a new one starts from.
  */
-export function routinesPage({ api, sheet, fresh, full, gone, ...options }) {
+export function routinesPage({ api, sheet, fresh, full, gone, planned, ...options }) {
   return listPage(
     {
       cls: 'rnpage',
@@ -325,6 +326,11 @@ export function routinesPage({ api, sheet, fresh, full, gone, ...options }) {
       gone,
       read: () => api.routine('routines', {}),
       itemsOf: (body) => (Array.isArray(body?.routines) ? body.routines.filter(isRoutine) : null),
+      // Whoever plans no routines gets no way to add one.
+      adds: (body) => {
+        planned?.(body);
+        return body.mayPlan !== false;
+      },
       row: routineRow,
       flip: (id, on) => api.routine('routine_switch', { id, on }),
       press: (item, { refocus }) => sheet().open(item, { bin: item.kind !== 'brief', back: refocus }),

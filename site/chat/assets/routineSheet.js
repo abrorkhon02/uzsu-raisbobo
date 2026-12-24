@@ -1,7 +1,7 @@
 // The form of a routine, new or one the person has, and the sheet of a reminder. Words typed for a new routine and not
 // saved stay for the visit, in memory only. All days and times are Berlin's.
 
-import { cut, dictation, glyph, make, sheetFrame, stateOf, TEXT_MAX } from './formSheet.js?v=000000000000';
+import { cut, dictation, glyph, make, sheetFrame, stateOf, TEXT_MAX } from './formSheet.js?v=a7de14ccfc00';
 
 export const FULL = 'Five routines can run at once';
 export const GONE = 'Already deleted';
@@ -52,6 +52,7 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
     const { save, text, days, time, busy, mic, ideas } = view;
     if (ideas !== null) {
       ideas.classList.toggle('gone', text.value !== '');
+      if (text.value === '') ideas.classList.remove('closed');
       for (const idea of ideas.children) idea.disabled = text.value !== '';
     }
     save.disabled = busy || !(mic?.idle() ?? true) || (text !== null && text.value.trim() === '') || days.size === 0 || time.value === '';
@@ -174,12 +175,13 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
         ? null
         : make('button', { type: 'button', class: 'rs-row rs-quiet', role: 'switch', 'aria-checked': String(seed.quiet === true) }, make('span', {}, 'Only when it matters'), make('span', { class: 'sw', 'aria-hidden': 'true' }));
 
+      const box = text === null ? null : make('div', { class: 'sk-box sk-what' }, text, ...(mic.button === null ? [] : [mic.button]));
       const what = () => {
         if (seed.kind === 'brief') return [];
         if (seed.kind === 'skill') return [make('p', { class: 'sk-lab' }, 'What should Rais do?'), make('p', { class: 'rs-row rs-skill' }, `/${seed.skill.name}`)];
         return [
           make('label', { class: 'sk-lab', for: `${at}-text` }, 'What should Rais do?'),
-          make('div', { class: 'sk-box sk-what' }, text, ...(mic.button === null ? [] : [mic.button])),
+          box,
           ...(ideas === null ? [] : [ideas]),
         ];
       };
@@ -235,6 +237,29 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
         tell('');
         check();
       });
+
+      // The space of the ideas closes once the field is left with words in it, and not before the tap that left it has
+      // landed: what lies under the finger does not move.
+      if (ideas !== null) {
+        let down = false;
+        let left = false;
+        const settle = () => {
+          left = false;
+          if (view?.frame === frame && text.value !== '') ideas.classList.add('closed');
+        };
+        layer.addEventListener('pointerdown', () => (down = true));
+        for (const type of ['pointerup', 'pointercancel']) {
+          layer.addEventListener(type, () => {
+            down = false;
+            if (left) window.setTimeout(settle, 0);
+          });
+        }
+        box.addEventListener('focusout', (event) => {
+          if (box.contains(event.relatedTarget)) return;
+          left = true;
+          if (!down) window.setTimeout(settle, 0);
+        });
+      }
 
       changed();
       // The keyboard comes up only for a routine that has yet to be said.

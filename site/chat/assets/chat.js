@@ -4,8 +4,8 @@
 
 import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
-import { cut, TEXT_MAX } from './formSheet.js?v=000000000000';
-import { skillSheet } from './skillSheet.js?v=5e3d45300097';
+import { cut, TEXT_MAX } from './formSheet.js?v=a7de14ccfc00';
+import { skillSheet } from './skillSheet.js?v=ac3d6325328a';
 import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=4a4feb8aeece';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
@@ -22,23 +22,23 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=00a5fd78781e';
-import { remindersPage, routinesPage } from './routines.js?v=000000000000';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=000000000000';
+import { remindersPage, routinesPage } from './routines.js?v=4a886682f385';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=f8a007b1c281';
 import { briefBlocks, isBrief } from './brief.js?v=29707cfe84fb';
 import { feedbackForm } from './feedbackForm.js?v=3ab1a4a117e3';
 import { feedbackCases } from './feedbackCases.js?v=b84480887256';
-import { chatCalls, conversationStore } from './conversations.js?v=3e65b2960e87';
-import { threadViews } from './thread.js?v=0316baaa10fa';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=1a23a314c616';
+import { chatCalls, conversationStore } from './conversations.js?v=7b660c62a5b0';
+import { threadViews } from './thread.js?v=6e41eb375e98';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=118122c169c8';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=1a9f4b2a180a';
+import { DELETE_FAILED, navigation } from './menu.js?v=fa99f55cfaeb';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=c93610c956bb';
-import { cardsView } from './cards.js?v=2cccf0b08675';
-import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=6fa58435a820';
+import { cardsView } from './cards.js?v=a43d443c11c8';
+import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=1f37af9ad8cf';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=9ff861097eb7';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=c7042c486b3d';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=28a06dd8ac4f';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
@@ -2821,6 +2821,11 @@ function boot() {
     },
     changed: () => syncBack?.(),
   });
+  /** What the server last said of whether this person plans routines; null while it has not. */
+  let mayPlan = null;
+  const planned = (body) => {
+    if (typeof body?.mayPlan === 'boolean') mayPlan = body.mayPlan;
+  };
   const mention = mentionBox({
     root,
     composer,
@@ -2828,7 +2833,14 @@ function boot() {
     text,
     attach,
     msgs,
-    calls,
+    // The "/" list is drawn once it is also known whether it offers the Routines page.
+    calls: {
+      ...calls,
+      skills: async () => {
+        const [reply] = await Promise.all([calls.skills(), mayPlan === null ? calls.routine('routines', {}).then(({ body }) => planned(body)) : null]);
+        return reply;
+      },
+    },
     say,
     webApp,
     closed: () => chat === null || chat.state.phase !== 'ready' || chat.state.limit || chat.state.pending?.uploading === true || recorder.active(),
@@ -3020,6 +3032,14 @@ function boot() {
           typing: own.typeOnCard,
           giveBack: own.keepTyped,
           askAgain: own.askAboutCard,
+          editRoutine: (card) =>
+            routineForm.open(card.routine, {
+              done: () => {
+                view.formSaved(card.id);
+                void own.press([card.id], 'skip');
+                watch.hurry();
+              },
+            }),
         },
       });
       actions.set(chat, view);
@@ -4547,7 +4567,7 @@ function boot() {
       else document.getElementById('menubtn')?.focus({ preventScroll: true });
     },
   });
-  const routines = routinesPage({ ...listed(() => routines), fresh: NEW_ROUTINE, full: ROUTINES_FULL });
+  const routines = routinesPage({ ...listed(() => routines), fresh: NEW_ROUTINE, full: ROUTINES_FULL, planned });
   const reminders = remindersPage(listed(() => reminders));
   const feedback = feedbackForm({
     root,
@@ -4835,7 +4855,7 @@ function boot() {
   const pageNames = () => [
     ...(store.feedback() === true ? ['feedback', 'cases'] : []),
     'memory',
-    ...(threads.isThread(entry) ? [] : ['chat', 'routines', 'reminders']),
+    ...(threads.isThread(entry) ? [] : ['chat', ...(mayPlan === false ? [] : ['routines']), 'reminders']),
     'skills',
   ];
   const openPage = (name) => {

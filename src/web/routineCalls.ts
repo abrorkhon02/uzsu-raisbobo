@@ -105,11 +105,11 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
   return {
     routines: (userId) =>
       fieldList(answer, userId, async (rank) => {
-        if (rank !== 'exec') return { kind: 'ok', count: 0, body: { routines: [] } };
+        if (rank !== 'exec') return { kind: 'ok', count: 0, body: { routines: [], mayPlan: false } };
         const hour = briefHourOf(userId, rank);
         const [brief, own] = await Promise.all([hour === undefined ? [] : shownBrief(userId, hour).then((one) => [one]), store.routines.list(userId)]);
         const routines = [...brief, ...own.map(shown)];
-        return { kind: 'ok', count: routines.length, body: { routines } };
+        return { kind: 'ok', count: routines.length, body: { routines, mayPlan: true } };
       }),
 
     /** A routine with the person's own text, or one for a skill of theirs; a skill that has one gets these times. */

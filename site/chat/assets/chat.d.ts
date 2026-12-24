@@ -158,6 +158,8 @@ export interface ChatCard {
   parts: ChatCardPart[];
   state: 'waiting' | 'running';
   doAll: boolean;
+  /** On a routine card: what the form of the app opens filled with. `id` null is a new one. */
+  routine?: { id: string | null; kind: 'brief' | 'own' | 'skill'; title: string | null; text: string | null; skill: { id: string; name: string } | null; days: number[]; time: string; quiet: boolean };
 }
 
 /** An open card told without its words: it changes the state of a card the page holds and is never shown by itself. */

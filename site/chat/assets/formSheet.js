@@ -1,10 +1,10 @@
 // What the sheets with a form share, those of a skill and of a routine: the frame that comes from the bottom on a phone
 // and stands in the middle of a wide window, the way it leaves, and the microphone that writes into a field.
 
-import { icon, keepsVertical } from './common.js?v=000000000000';
-import { CALM_MS, wayOut } from './motion.js?v=000000000000';
-import { sheetPull } from './sheet.js?v=000000000000';
-import { micLine, openRecording, voiceRefusalLine, voiceType } from './voice.js?v=000000000000';
+import { icon, keepsVertical } from './common.js?v=98a0073fd3a5';
+import { CALM_MS, wayOut } from './motion.js?v=22ceab49f190';
+import { sheetPull } from './sheet.js?v=f55b9ff539bd';
+import { micLine, openRecording, voiceRefusalLine, voiceType } from './voice.js?v=c93610c956bb';
 
 /** What a sentence of a skill or a routine holds at most, in characters. */
 export const TEXT_MAX = 1000;
