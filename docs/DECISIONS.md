@@ -1047,7 +1047,7 @@ Overrules: Linear as a target for jokes.
 
 Decision: a routine is a request in the person's own words with days and a time. It needs no skill. The daily brief is one of them, with its own days and time per person. Execs may run five at once. "Only when it matters" keeps a routine quiet when there is nothing to tell. In the chat Rais shows a card with Save, Edit and Cancel. Reminders leave the Routines page and get their own, where they can be deleted.
 Why: owner, 2026-12-24, "why is a routine is a reminder?", "we need a proper routines like: 1. Send me morning briefs at 9 AM everyday about my tasks for the day 2. Send me summaries of Superheroes chat everyday what happened the day before", "yes build the routines as drawn, plus only when it matters".
-Status: partial 2026-12-24. Built on feat/routines: storage, runs, "only when it matters", own days and time of the brief, the app calls, the card in the chat. Missing: the pages, the full review, the release. Later, not decided: posting a routine to a group, watching a chat, preparing actions, preparation before each meeting, sharing a routine.
+Status: partial 2026-12-24. Built 2026-12-24: storage, runs, "only when it matters", own days and time of the brief, the app calls, the card in the chat, the pages, the docs. Missing: the full review and the release. Later, not decided: posting a routine to a group, watching a chat, preparing actions, preparation before each meeting, sharing a routine.
 Overrules: D-122 where it lists reminders under Routines, needs a skill for a schedule, sets a schedule without a card and allows three.
 
 ### D-143 2026-12-24 Tasks of the Supreme Council go to its Planning thread
