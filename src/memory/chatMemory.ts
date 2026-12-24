@@ -9,7 +9,7 @@ import type { People } from '../people';
 import type { AnswerRank, ChatContextRow, ChatMessageQuery, ChatMessageRecord, ChatRowCursor, ConversationId, ConversationSummary, NewConversation, PrivateRows, PurgedConversations, SavedFact, Store, StoredSource } from '../store/types';
 import { STATUS_ASK_RETENTION_DAYS } from '../statusRoundRules';
 import { singleLine, truncate } from '../text';
-import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, HISTORY_MAX_ROWS, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
+import { BOT_LABEL, BOT_NAME, FILE_MARKER_PATTERN, HISTORY_MAX_ROWS, MEMORY_DAYS, MEMORY_MS, OLDER_MESSAGES, RECENT_MAX_CHARS, RECENT_MESSAGES, SUMMARY_STEP_ROWS, UNDO_MS, WINDOW_DAYS, WINDOW_MAX_CHARS, WINDOW_MS } from './constants';
 import { ConversationSummaries, type RowReader } from './conversationSummary';
 import { cutHistory, estimateTokens, uncachedCut } from './history';
 import { cardMark, contextLine, senderLabel, transcript, type ContextLine } from './lines';
@@ -535,6 +535,11 @@ export class ChatMemory {
     return { rows: newest.filter((row) => row.date.getTime() !== from.date.getTime() || row.messageId >= from.messageId), more };
   }
 
+  /** The rows of one conversation dated `since` or later, for words made of them: oldest first, not judged, and `groupBound` on an answer whose text may not be used. */
+  async dmForSummary(userId: number, conversationId: ConversationId, upTo: Exclude<Tier['kind'], 'none'>, since: Date): Promise<ChatContextRow[]> {
+    return this.dmRows(userId, conversationId, upTo, since, SUMMARY_STEP_ROWS, undefined, true);
+  }
+
   /** The oldest date its person still reads: MEMORY_DAYS back in the main chat, everything in a conversation, which is kept or goes as a whole. */
   private keptSince(conversationId: ConversationId): Date {
     return new Date(conversationId === null ? this.options.clock().getTime() - MEMORY_MS : 0);
@@ -554,6 +559,7 @@ export class ChatMemory {
     since: Date,
     limit: number,
     before?: ChatRowCursor,
+    forSummary = false,
   ): Promise<ChatContextRow[]> {
     const { store, access } = this.options;
     if (this.policy.excluded(userId)) return [];
@@ -569,8 +575,9 @@ export class ChatMemory {
       includeExecRows: rank >= TIER_RANK.exec,
       includeOfficerRows: rank >= TIER_RANK.officer,
       ...(before === undefined ? {} : { before }),
+      ...(forSummary ? { forSummary: true as const } : {}),
     });
-    return rows.reverse();
+    return forSummary ? rows : rows.reverse();
   }
 
   /**

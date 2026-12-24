@@ -855,6 +855,7 @@ export const IDEA_LATER_BUTTON = 'Not now';
 
 /** The message in the private chat about what was asked in the Mini App. */
 export const recapCopy = {
-  asked: 'Asked in the app',
   open: 'Open chat',
+  mainChat: 'Main chat',
+  moreChats: (count: number): string => `and ${count} more ${count === 1 ? 'chat' : 'chats'}`,
 };

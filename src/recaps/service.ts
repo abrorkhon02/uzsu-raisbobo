@@ -1,15 +1,15 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { GrammyError, InlineKeyboard, type Api, type Middleware, type Transformer } from 'grammy';
-import type { Access } from '../access';
 import { privateTurnKey } from '../bot/answerTurn';
 import type { BotContext } from '../bot/context';
 import type { Clock } from '../clock';
 import { recapCopy } from '../copy';
+import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import type { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import { sendFailure } from '../reminders/privateSend';
-import type { ClaimedRecap, PrismaRecapStore, Sitting } from './recapStore';
-import { recapText } from './text';
+import type { ClaimedRecap, OpenRecap, PrismaRecapStore, Sitting } from './recapStore';
+import { recapText, type RecapTextDeps } from './text';
 
 export const RECAP_TICK_MS = 60 * 1000;
 
@@ -23,7 +23,8 @@ const isNotModified = (error: unknown): boolean => editRefused(error, /message i
 export interface RecapsDeps {
   api: Api;
   store: PrismaRecapStore;
-  access: Pick<Access, 'tier'>;
+  /** What the words of a recap are made with. */
+  words: Omit<RecapTextDeps, 'store'>;
   /** The lock every turn of a private chat runs under. */
   lock: KeyedLock;
   /** The public host of the Mini App. */
@@ -85,20 +86,17 @@ export class AppRecaps {
   }
 
   private async deliver(sitting: Sitting, { id, open }: ClaimedRecap): Promise<Outcome> {
-    const { store, access, logger } = this.deps;
-    const { userId } = sitting;
-    const covered = open === null ? sitting : { ...sitting, first: open.first };
+    const { store, words, logger } = this.deps;
+    const wordsOf = (covered: Sitting): Promise<string | null> => recapText({ ...words, store }, covered);
     try {
-      const text = await recapText(covered);
-      if (text === null || (await access.tier(userId, { fresh: true })).kind === 'none') {
+      if (open !== null && (await this.join(id, open, sitting.userId, await wordsOf({ ...sitting, first: open.first })))) return 'edited';
+      // A message of its own tells this sitting alone, so words made for both are made again.
+      const html = await wordsOf(sitting);
+      if (html === null) {
         await store.close(id);
         return 'closed';
       }
-      if (open !== null && (await this.edit(userId, open.messageId, text, covered.first))) {
-        await store.joined(id, open);
-        return 'edited';
-      }
-      await this.send(id, userId, text, covered.first);
+      await this.send(id, sitting.userId, html, sitting.first);
       return 'sent';
     } catch (error) {
       logError(logger, error, 'app_recap_not_delivered');
@@ -108,10 +106,19 @@ export class AppRecaps {
     }
   }
 
+  /** Edits the earlier recap to `html`; false when it may not be edited any more. The words took a while, so that is read again directly before. */
+  private async join(id: string, open: OpenRecap, userId: number, html: string | null): Promise<boolean> {
+    const { store, clock } = this.deps;
+    if (html === null || (await store.openRecap(userId, id, clock()))?.id !== open.id) return false;
+    if (!(await this.edit(userId, open.messageId, html, open.first))) return false;
+    await store.joined(id, open);
+    return true;
+  }
+
   /** False when Telegram no longer has the message. */
-  private async edit(userId: number, messageId: number, text: string, first: Sitting['first']): Promise<boolean> {
+  private async edit(userId: number, messageId: number, html: string, first: Sitting['first']): Promise<boolean> {
     try {
-      await this.deps.api.editMessageText(userId, messageId, text, { reply_markup: this.openChat(first) });
+      await editHtmlMessage(this.deps.api, this.deps.logger, userId, messageId, html, undefined, { reply_markup: this.openChat(first) });
     } catch (error) {
       if (isGone(error)) return false;
       if (!isNotModified(error)) throw error;
@@ -119,9 +126,9 @@ export class AppRecaps {
     return true;
   }
 
-  private async send(id: string, userId: number, text: string, first: Sitting['first']): Promise<void> {
-    const { api, store, clock } = this.deps;
-    const { message_id: messageId } = await this.own.run(true, () => api.sendMessage(userId, text, { disable_notification: true, reply_markup: this.openChat(first) }));
+  private async send(id: string, userId: number, html: string, first: Sitting['first']): Promise<void> {
+    const { api, store, clock, logger } = this.deps;
+    const messageId = await this.own.run(true, () => sendHtmlPart(api, logger, userId, html, { disable_notification: true, reply_markup: this.openChat(first) }));
     await store.sent(id, messageId, clock());
   }
 

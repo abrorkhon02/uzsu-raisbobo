@@ -13,6 +13,7 @@ import { feedbackService, type FeedbackOptions } from './feedback/service';
 import { ideasComposer } from './ideas';
 import type { PrismaRecapStore } from './recaps/recapStore';
 import { AppRecaps } from './recaps/service';
+import { ContextBrief } from './memory/contextBrief';
 import { calendarComposer } from './calendar/commands';
 import * as calendarCopy from './calendar/copy';
 import type { CalendarSettings } from './calendar/config';
@@ -518,7 +519,15 @@ export function createApp(options: AppOptions): App {
   const recaps =
     options.recaps === undefined || options.pages === undefined
       ? null
-      : new AppRecaps({ api: bot.api, store: options.recaps, access, lock, origin: options.pages.origin, clock, logger, background });
+      : new AppRecaps({
+          api: bot.api, store: options.recaps, lock, origin: options.pages.origin, clock, logger, background,
+          words: {
+            access,
+            memory,
+            brief: new ContextBrief({ model: options.model, spend, logger, ...(options.briefTimeoutMs === undefined ? {} : { timeoutMs: options.briefTimeoutMs }) }),
+            links: () => unaskedPolicy(withBotUsername(linkTargets, botUsername())),
+          },
+        });
   if (recaps !== null) {
     bot.api.config.use(recaps.onSent);
     // Ahead of every handler: some keep a message to themselves.
