@@ -1033,8 +1033,15 @@ Overrules: the button texts in D-104 and D-130.
 
 Decision: Rais was shown live to the Superheroes in the app on the evening of 2026-12-24, as a preview. No release runs between the announcement of a preview and the owner's word that it is over.
 Why: the owner announced the preview ("is in 10 mins, live chat app"). The pause of releases was set by the project chat, since a restart would interrupt it.
-Status: in force. The "/" commands wait for the owner's word.
+Status: done. The preview is over, and the "/" commands went live the same evening on the owner's word.
 Overrules: nothing.
+
+### D-141 2026-12-24 Rais makes no jokes about Linear
+
+Decision: Rais never jokes about Linear, tickets or the task board, in any tier and also not by a hint. When a person says that a joke annoys them, he drops its subject. The waiting lines about tasks are plain.
+Why: a member of the team complained in a group, and the owner agreed on 2026-12-24 that it annoys everybody and is to stop. The instructions themselves had named Linear as a target for jokes.
+Status: built 2026-12-24.
+Overrules: Linear as a target for jokes.
 
 ### D-142 2026-12-24 A routine is work Rais does at a set time
 

@@ -102,7 +102,7 @@ describe('the issue classification', () => {
   });
 });
 
-const GREETING = "<b>Morning, Sun 8 Nov.</b> Morning. RaisBobo walked the boards so you don't have to. Sit, read, breathe.";
+const GREETING = "<b>Morning, Sun 8 Nov.</b> Morning. RaisBobo was up early so you don't have to be. Sit, read, breathe.";
 const NO_GITHUB = { configured: false, repos: [] };
 const issueLink = (key: string): string => `<a href="https://linear.app/example/issue/${key}">${key}</a>`;
 

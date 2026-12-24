@@ -461,6 +461,8 @@ describe('a routine that speaks only when it matters', () => {
     expect(await tick(server)).toEqual(['silent']);
 
     expect(sentTo(server)).toEqual([]);
+    // The summary is told of the marker: it is the only one who reads the chat.
+    expect(server.h.model.requests[1]!.system).toContain(NOTHING);
   });
 
   it('tells of a chat that matters beside another look-up, and is never silent about it', async () => {
