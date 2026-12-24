@@ -325,6 +325,29 @@ describe('PrismaStore skill schedules', () => {
     expect(await store.schedules.list(BIG_USER)).toHaveLength(3);
   });
 
+  it('switches on no more private reminders than the limit when several are pressed at once', async () => {
+    const at = new Date(T0.getTime() + 86_400_000);
+    const ids: string[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      const { id } = await store.createChatReminder({ chatId: BIG_USER, threadId: null, createdBy: BIG_USER, createdByTier: 'exec', text: `Call ${index}`, dueAt: at, repeat: 'none', createdAt: T0 });
+      await store.switchPrivateReminder(BIG_USER, id, null, 2);
+      ids.push(id);
+    }
+
+    // The table takes no row until all four wait, so every one that counts before it holds the person's lock sees none on.
+    let pressed: ReturnType<typeof store.switchPrivateReminder>[] = [];
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`LOCK TABLE "chat_reminders" IN SHARE MODE`;
+        pressed = ids.map((id) => store.switchPrivateReminder(BIG_USER, id, at, 2));
+        await vi.waitFor(async () => expect(await waiting()).toHaveLength(4), 5_000);
+      },
+      { timeout: 15_000 },
+    );
+
+    expect((await Promise.all(pressed)).toSorted()).toEqual(['full', 'full', 'ok', 'ok']);
+  });
+
   it('gives a due schedule to one of two ticks that claim at once', async () => {
     await store.schedules.set(BIG_USER, { ...words('monday'), text: 'Say hello' }, T0);
 

@@ -1749,6 +1749,8 @@ of a list are `steps.js`, how one action is drawn is `items.js`).
 - One by one shows one action at a time. On a list of Linear changes Do it and Skip only mark a step, and the last mark sends the card once, with `without`, or as `skip` when every step was skipped. While words stand in the field of a step, or a change of the card is on its way, nothing is sent: the page goes to the step with the words, or stays where it is, and with that a button "Do 2" comes at the end of the card. It takes no press while the words stand or the change is on its way, as Do it does, and then sends the marks. Typing and deleting words never changes the height of the card. The button goes when a mark is taken back, the marks are sent or the card is replaced. The shown action is kept by its id and step, not by its place. When it goes, the next one is shown and takes no press for a moment.
 - A card that ends closes to one line that reads what was done ("2 of 3 tasks created in Linear", "Not confirmed in Linear"). With `results` it opens to a list of them, with links; without, it is no button.
 - A card that comes without a title says its state only. It changes a card the page holds and is never shown as a new one. A list with an item that cannot be read gives no choice of steps and runs as a whole.
+- A press on a quote or a reply goes to its message and lights up the quoted words. A reply to one card lights up that card.
+  Where the browser cannot mark words, the block they stand in lights up.
 - The button that jumps to the end of the chat is hidden while it would lie over a control of a card.
 
 **Reactions.** A message of the Mini App chat holds at most one emoji from one
@@ -1881,8 +1883,8 @@ whole bars with the player's own ticks.
 | --- | --- | --- |
 | `mentions` | `query`, `kind?` | `{ rows: [{ kind, id, name, second?, namesake? }], kinds, search? }`, at most 8 rows and kinds together. `query` is a string of at most 100 characters; `kind` is `person`, `page`, `runbook`, `team` or `group`. Anything else is a 400. |
 | `skills` | none | `{ skills: [...] }`, the person's own first, `{ id, name, text }` by name, then the built-in ones, `{ id, name, title, line, run }` or with `start` in place of `run`: `run` is a message that needs no more words, `start` a text to be finished, with a `hint` of what is missing or the kind of thing to `pick` next. |
-| `skill_save` | `id?`, `name`, `text` | `{ state: "ok", skill: { id, name, text } }`, `taken`, `full` (20 a person) or `gone` (the skill of that `id` is not there). A name or text that cannot be kept, or a text with the access key of a feedback case, is a 400. |
-| `skill_delete` | `id` | `{ state: "ok" }` or `gone`. |
+| `skill_save` | `id?`, `name`, `text`, `schedule?` | `{ state: "ok", skill: { id, name, text } }`, `taken`, `full` (20 a person) or `gone` (the skill of that `id` is not there). `schedule` is `{ days, time, on }`, for a new skill only: what `skill_delete` gave back, so that Undo restores it. The answer then carries `schedule` too, with `on: false` when three others run by now, or null below exec. A name or text that cannot be kept, or a text with the access key of a feedback case, is a 400. |
+| `skill_delete` | `id` | `{ state: "ok", schedule }` or `gone`. `schedule` is `{ days, time, on }`, or null when the skill never ran by itself. |
 | `routines` | none | `{ brief, skills, reminders }`. `brief` is `{ on, hour, next }`, or null for who gets none. `skills` holds `{ id, name, days, time, next, on, paused }`, `days` as 1 (Monday) to 7 and `time` in Berlin; empty below exec. `reminders` holds the private ones still to come, `{ id, text, repeat, at, next, on }`. |
 | `routine_switch` | `kind`, `on`, `id?` | `{ state: "ok" }`, `gone` or `full`. `kind` is `brief`, `skill` or `reminder`; all but the brief need an `id`. |
 
@@ -1927,9 +1929,14 @@ typed behind the name added to it: `/monday only UK`. The code is `src/skills/` 
 - The message is stored as it was typed; only the model reads the sentence. The sentence counts as the person's own words
   and gives no right a typed question would not have. `history` marks such a question with `skill: { id, name }`, judged by
   the person's skills of now. A spoken message and the words that change a card run no skill.
-- A skill is answered by Haiku, for execs too and however long it is. `/meeting`, `/remind` and `/issue` keep the person's
-  usual model (`normalModel`).
+- A skill is answered by Haiku, for execs too and however long it is, the built-in ones included.
 - Saves and deletes share a limit of 60 in the window of the other limits. Logs carry no name and no sentence.
+
+**Everything in the "/" list.** The list also holds what the app does without the model: `/feedback`, `/cases`, `/memory`,
+`/chat`, `/routines` and `/skills`. `/cases`, `/my-cases` and spellings like them open the person's own cases, and
+`/skills` shows the whole list. Sent on its own, such a command opens its page and sends no message.
+In the private Telegram chat `/skills` answers with the same list as text, the person's own skills first, and `/cases` says
+where the cases are. Neither calls the model.
 
 **Skills that run by themselves.** An exec tells Rais in the own private chat, "run /monday every Monday at 9", and it is
 set at once (`schedule_skill`, `list_routines`, `stop_routine` in `src/skills/routineTools.ts`). There is no form for it.
@@ -1940,11 +1947,13 @@ A person has at most 3. The code is `src/skills/schedule.ts` and `src/skills/due
 - A run only looks things up: `SCHEDULED_TOOLS` is the list, `web_search` is on it, and every other tool is refused by the
   runner too. A card, a message to somebody else or a change never comes out of a run.
 - The access of the person is asked of Telegram before each run. Who is no exec any more gets no run, and the schedule goes
-  off without a word. A lookup that failed is tried again and switches nothing off.
+  off without a word. A lookup that failed is tried again, switches nothing off and does not count as a failed date.
 - The date is over before the answer is sent, so an answer never comes twice. A date more than 6 hours past is skipped.
   A run is tried 3 times; then the person is told the next date. After 3 dates in a row without an answer, or when the chat
   cannot be reached, it is paused.
-- Deleting a skill deletes its schedule.
+- Deleting a skill deletes its schedule. Undo saves both again; when three others run by then, it comes back switched off.
+
+A private reminder that is switched on again counts toward the person's limit of private reminders.
 
 The Routines page lists the morning brief, the scheduled skills and the private reminders, each with a switch. A switched
 off reminder has the status `off` in `chat_reminders`; the brief's switch is `memory_settings.brief`. `/brief` still answers

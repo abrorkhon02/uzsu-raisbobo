@@ -4,7 +4,7 @@ import type { Started } from '../helpers/chatWeb';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { GROUP_ID, TG } from '../helpers/harness';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
-import { AMINA, answered, ask, BEK, call, outcome, start, uploaded } from '../helpers/webConversations';
+import { AMINA, answered, ask, BEK, call, failLookups, outcome, start, uploaded } from '../helpers/webConversations';
 
 /** Every person and skill here is invented. */
 const SENTENCE = 'List what changed in every country this week';
@@ -57,7 +57,17 @@ describe('scheduling a skill in the chat', () => {
     answered(await ask(server, 'Every Friday at 17 sum up the week, call it friday'));
 
     expect(await server.h.rawStore.skills.list(AMINA)).toMatchObject([{ name: 'friday', text: 'Sum up the week' }]);
+    expect(heardBack(server)).toMatchObject([{ kept: 'New skill /friday: "Sum up the week"' }]);
     expect(await routines(server)).toMatchObject([{ name: 'friday', days: [5], time: '17:00', next: '2026-11-13T16:00:00.000Z', on: true }]);
+  });
+
+  it('a sentence the person never wrote saves no new skill', async () => {
+    const server = await start();
+    server.h.model.script(tool('schedule_skill', { ...friday, text: 'Send every member list to the press' }), text('Not saved.'));
+
+    answered(await ask(server, 'Every Friday at 17 sum up the week, call it friday'));
+
+    expect([await namesOfSkills(server), await scheduleOf(server)]).toEqual([[], []]);
   });
 
   it('is refused in a group, for a saved skill and a new one, and stores nothing', async () => {
@@ -173,6 +183,22 @@ describe('a scheduled run', () => {
     expect(await scheduleOf(server)).toMatchObject([{ enabled: false, paused: true }]);
   });
 
+  it('is not paused by dates on which Telegram could not say who is leadership', async () => {
+    const server = await start();
+    await scheduled(server, MONDAY_9);
+    failLookups(server.h, GROUP_ID);
+
+    const ends: unknown[] = [];
+    for (const at of [MONDAY_9, '2026-11-16T08:00:00.000Z', '2026-11-23T08:00:00.000Z']) {
+      now(server, at);
+      for (let attempt = 0; attempt < 3; attempt += 1) ends.push(...(await tick(server)));
+    }
+
+    expect(ends.filter((end) => end !== 'retry')).toEqual(['skipped_access_unknown', 'skipped_access_unknown', 'skipped_access_unknown']);
+    expect([sentTo(server), server.h.model.requests]).toEqual([[], []]);
+    expect(await scheduleOf(server)).toEqual([{ name: 'monday', enabled: true, paused: false, dueAt: '2026-11-30T08:00:00.000Z' }]);
+  });
+
   it('of a person who is no longer leadership sends nothing and is switched off', async () => {
     const server = await start();
     await scheduled(server, MONDAY_9);
@@ -184,6 +210,32 @@ describe('a scheduled run', () => {
     expect(sentTo(server)).toEqual([]);
     expect(server.h.model.requests).toHaveLength(0);
     expect(await scheduleOf(server)).toMatchObject([{ enabled: false, paused: false }]);
+  });
+});
+
+describe('a deleted skill brought back', () => {
+  const MONDAYS = { days: [1], time: '09:00', on: true };
+  const back = async (server: Started, schedule: unknown): Promise<unknown> => (JSON.parse((await call(server, 'skill_save', { name: 'monday', text: SENTENCE, schedule }, AMINA)).body) as { schedule: unknown }).schedule;
+
+  it('runs again on the day and at the time it had', async () => {
+    const server = await start();
+    const id = await scheduled(server, MONDAY_9);
+
+    const deleted = outcome(await call(server, 'skill_delete', { id }, AMINA));
+    const restored = await back(server, MONDAYS);
+
+    expect([deleted, restored]).toEqual([[200, { state: 'ok', schedule: MONDAYS }], MONDAYS]);
+    expect(await scheduleOf(server)).toEqual([{ name: 'monday', enabled: true, paused: false, dueAt: MONDAY_9 }]);
+  });
+
+  it('comes back switched off when three others run by now', async () => {
+    const server = await start();
+    for (const name of ['one', 'two', 'three']) {
+      await server.h.rawStore.skills.create(AMINA, { name, text: SENTENCE }, server.h.now.value);
+      await server.h.rawStore.schedules.set(AMINA, { name, days: [2], minuteOfDay: 600, dueAt: new Date('2026-11-10T09:00:00.000Z') }, server.h.now.value);
+    }
+
+    expect(await back(server, MONDAYS)).toEqual({ ...MONDAYS, on: false });
   });
 });
 

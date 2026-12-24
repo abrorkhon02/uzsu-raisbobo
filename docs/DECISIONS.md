@@ -912,9 +912,9 @@ Overrules: nothing.
 
 ### D-123 2026-12-24 Skills run on Haiku
 
-Decision: every skill is answered by Haiku, scheduled runs included. `/meeting`, `/remind` and `/issue` keep the usual model until a comparison shows that Haiku does them as well. Other questions of execs stay on Sonnet while the monthly API credits cover it, and go to Haiku when they end.
+Decision: every skill is answered by Haiku, the built-in ones and scheduled runs included. Other questions of execs stay on Sonnet while the monthly API credits cover it, and go to Haiku when they end.
 Why: owner, 2026-12-24, "ofc use haiku for skills", "the fact that I have 200$ API creds is what allows use to use sonnet instead". Ten daily runs cost about 1 USD a month (estimate).
-Status: built 2026-12-24. The comparison is open.
+Status: built 2026-12-24. A comparison in the lab on invented data gave 14 of 15 good answers each, at 0.022 USD with Haiku and 0.347 USD with Sonnet. Haiku answered two Uzbek requests in English.
 Overrules: nothing.
 
 ### D-124 2026-12-24 Order up to release 0.5
@@ -923,3 +923,17 @@ Decision: the Toaster's cases move first, then skills with the daily brief and R
 Why: owner, 2026-12-24, "I would add them before making the video".
 Status: in progress.
 Overrules: release 0.5 and the video before these features (2026-12-23).
+
+### D-126 2026-12-24 The "/" list shows everything Rais can do
+
+Decision: the "/" list shows every capability the person can use, sending feedback and one's cases included. `/skills` shows the whole list, in the app and in the private Telegram chat. `/cases`, `/my-cases` and spellings like them open one's cases.
+Why: owner, 2026-12-24, "All functionalities of the app must be able to be looked up using /skills", "/cases /my-cases etc should all lead and show cases". Rais recommended `/feedback`, which the list did not suggest, and could not say how a case is checked.
+Status: built 2026-12-24.
+Overrules: nothing.
+
+### D-127 2026-12-24 A jump from a quote marks the quoted words
+
+Decision: a press on a quote or a reply marks the quoted words, or the one card that was replied to, and not the whole message.
+Why: owner, 2026-12-24, "a whole msg is accented instead of the actual quote".
+Status: built 2026-12-24.
+Overrules: the mark on the whole message.

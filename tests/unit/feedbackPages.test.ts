@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fire } from '../helpers/fakeDom';
-import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
+import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
 // The feedback form and "My cases": the real page offers them from the composer and calls the feedback endpoint.
 
@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 /** The chat with feedback switched on; `ops` answers the feedback call by its `op`, `serve` any other path. */
-async function open(ops: Record<string, Answer> = {}, serve: Record<string, Answer> = {}): Promise<Page> {
+async function open(ops: Record<string, Answer> = {}, serve: Record<string, Answer> = {}, launch: Partial<OpenOptions> = {}): Promise<Page> {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => local.get(key) ?? null,
     setItem: (key: string, value: string) => void local.set(key, value),
@@ -39,6 +39,7 @@ async function open(ops: Record<string, Answer> = {}, serve: Record<string, Answ
   });
   const answers: Record<string, Answer> = { start: () => START, readers: () => READERS, ...ops };
   const page = await openPage('index.html', {
+    ...launch,
     navigator: { clipboard: { writeText: (text: string) => Promise.resolve(void clipboard.push(text)) } },
     serve: {
       '/api/chat/history': () => ok({ rows: [], mark: 'm', answering: false }),
@@ -531,6 +532,13 @@ describe('the feedback pages', () => {
     await sendText(page, typed);
 
     expect([calls(page, 'cases').length, page.byId('text').value, page.requests.filter(({ path }) => path === '/api/chat/send')]).toEqual([1, '', []]);
+  });
+
+  it('opens My cases for the start_param cases', async () => {
+    const page = await open({ cases: () => ok({ cases: [] }) }, {}, { startParam: 'cases', authDate: '1773144000' });
+    await flush();
+
+    expect(calls(page, 'cases')).toHaveLength(1);
   });
 
   it('keeps Feedback and My cases in the plus menu past the daily limit', async () => {
