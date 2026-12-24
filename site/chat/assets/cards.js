@@ -291,7 +291,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     // It stands as long as the hold does, so that words typed or deleted never move the field and the buttons over it.
     marks.hidden = !unsent(item) || record.marking;
     marks.disabled = held || !pressable(item);
-    marks.textContent = `Do ${going(item)}`;
+    marks.textContent = `Confirm ${going(item)}`;
   };
 
   const go = (record, to, focus) => {
@@ -391,14 +391,14 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     const typed = typedAny(record);
     // Nothing can be pressed while the only cards left wait for their new version, and the buttons keep their places.
     const held = open === 0 ? listed(before).filter((item) => item.state === 'waiting' && item.changing === 'sent') : [];
-    const one = (cls) => off(button(`${cls} one`, 'one', {}, doc.createTextNode('One by one')), running || skipping || typed || held.length > 0);
+    const one = (cls) => off(button(`${cls} one`, 'one', {}, doc.createTextNode('Check each')), running || skipping || typed || held.length > 0);
     const press = (cls, key, name, text, disabled) => off(button(cls, key, record.run?.by === name || (name === 'cancel' && skipping) ? { 'aria-busy': 'true' } : {}, doc.createTextNode(text)), disabled || running || skipping);
     const gone = listed(before).filter((item) => item.state === 'left');
     const onlyLeft = !running && open === 0 && gone.length > 0 && undecided(before.items).every(allOut);
     const all = entriesOf(listed(deck)).length;
     const doIt = () => {
       const count = running ? record.run.label : held.length > 0 ? entriesOf(held).filter((entry) => !isOut(entry)).length : open;
-      return press(`yes do`, 'do', 'do', count === all && all === entries.length ? `Do all ${count}` : `Do ${count}`, open === 0 || typed);
+      return press(`yes do`, 'do', 'do', count === all && all === entries.length ? 'Confirm all' : `Confirm ${count}`, open === 0 || typed);
     };
     const retry = () => press('yes retry', 'retry', 'retry', 'Try again', typed);
     const nothing = open === 0 && held.length === 0 && !onlyLeft && !running;

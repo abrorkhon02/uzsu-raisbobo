@@ -921,14 +921,14 @@ Overrules: the private card of a new task in D-112.
 
 Decision: what all tasks share stands once at the top, then one line per person or per task. The same task for several people has the heading "New task for 5 people" and the buttons "Create 5" and "Cancel". Different tasks are numbered with person and date. Descriptions are folded, no workspace key and no name in a title, and a task without a person says so. Mixed lists use a verb per line and "Do 3".
 Why: owner, 2026-12-24, "tg card looks terrible", then "yup" to the layout. The same title and description stood there five times.
-Status: in work 2026-12-24.
+Status: built 2026-12-24.
 Overrules: the numbered lines of the `linear_batch` card in Telegram.
 
 ### D-133 2026-12-24 An idea card is the wish of the person
 
 Decision: title and text are written as the person's own wish, in their language, in one or two short sentences. They never name "the user", "the bot" or a tool, nor what Rais cannot do. The button says "Send".
 Why: owner, 2026-12-24, on a card that read like a note to a developer.
-Status: in work 2026-12-24.
+Status: built 2026-12-24.
 Overrules: the neutral summary in English.
 
 ### D-134 2026-12-24 Who reads a feedback case, three changes
@@ -958,3 +958,17 @@ Decision: the people and requests of the lab have the same kinds of gaps as real
 Why: owner, 2026-12-24, "you were doing happy paths only". The lab gave everybody the same name in every list and so missed the bug of D-130.
 Status: partial. Built for tasks for several people. Open: the other conditions, the everyday requests of a team lead and the list in `docs/LAB.md`.
 Overrules: nothing.
+
+### D-138 2026-12-24 Rais may read a feedback case in the group where it is posted
+
+Decision: Rais may read a feedback case when he is asked in the group where the case was posted. These groups are the UK Executive Circle, the Star Chamber, the Superheroes and the Supreme People's Council, and each case stays in its own group. A case that was only sent privately stays closed, with one fixed line. Nothing of a case reaches private chats, other groups, summaries, memory or logs. Keys never reach the model, and Rais never guesses who wrote an anonymous case.
+Why: owner, 2026-12-24, "no allow him to read feedback, that's fine. keep it in the starchamber tho ofc", then "no, exec circle + starchamber, same for germany".
+Status: not started. A plan review and a full review of the access rule come first. The owner sees the wording of the form before the build, and it holds for new cases only.
+Overrules: cases never reach the model.
+
+### D-139 2026-12-24 The buttons of a list in the app say Confirm all, Check each and Cancel
+
+Decision: "Do all 6" becomes "Confirm all", "One by one" becomes "Check each", "Cancel" stays. When something is left out, or a card asks for its own yes, the first button counts, "Confirm 5". A card or an answer that gets the focus from the code shows no blue border. Buttons and fields keep theirs for the keyboard.
+Why: owner, 2026-12-24, on a picture of the list, and on the blue border around "7 skipped, nothing changed".
+Status: built 2026-12-24.
+Overrules: the button texts in D-104 and D-130.
