@@ -1307,6 +1307,7 @@ describe('which cards Do all may run', () => {
     ['notion_append', true, { kind: 'notion_append', ...ASKER, ...TARGET, text: 'Bring kites.' }],
     ['notion_update_property', true, { kind: 'notion_update_property', ...ASKER, ...TARGET, property: 'Status', propertyType: 'status', value: 'Done', before: 'Doing', after: 'Done' }],
     ['chat_reminder', true, { kind: 'chat_reminder', ...ASKER, text: 'Pack the kites', dueAt: '2026-11-09T09:00:00.000Z', repeat: 'none' }],
+    ['save_routine', true, { kind: 'save_routine', ...ASKER, of: 'own', routineId: null, skill: null, title: 'Kite recap', text: 'List the kites', days: [1], minuteOfDay: 540, quiet: false }],
     ['linear_batch without a comment', true, { kind: 'linear_batch', ...ASKER, steps: [DUE_STEP, { action: 'create', ...NEW_ISSUE }] }],
     ['meeting_create without invitees', true, { kind: 'meeting_create', ...ASKER, title: 'Planning', description: null, ...AT, invitees: [] }],
     ['linear_batch with a comment', false, { kind: 'linear_batch', ...ASKER, steps: [DUE_STEP, { action: 'comment', ...ISSUE, body: 'Tea is ordered.' }] }],

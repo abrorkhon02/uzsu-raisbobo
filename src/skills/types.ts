@@ -65,18 +65,6 @@ export interface SchedulePlan {
   quiet: boolean;
 }
 
-export interface ScheduleWords {
-  name: string;
-  days: readonly number[];
-  minuteOfDay: number;
-  dueAt: Date;
-  /** Saves the skill first, for a name nobody has yet. */
-  text?: string;
-}
-
-/** `unknown`: no such skill, and no text. `exists`: the name has a skill already, so the text would change it. `full`: `ROUTINES_MAX` others are on. `kept_full`: `ROUTINES_KEPT_MAX` are kept. */
-export type ScheduleSet = { state: 'set'; routine: Routine; saved: boolean } | { state: 'unknown' | 'exists' | 'skills_full' | 'full' | 'kept_full' };
-
 /** `id` brings a deleted routine back under the id it had. */
 export type NewRoutine = SchedulePlan & { dueAt: Date } & ({ id?: string; title: string; text: string } | { skillId: string });
 
@@ -87,6 +75,8 @@ export interface RoutineChange {
   dueAt: Date;
   quiet?: boolean;
   words?: { title: string; text: string };
+  /** Switches it on as well, or changes nothing when `ROUTINES_MAX` others are on. Absent leaves it on or off. */
+  on?: true;
 }
 
 /** What a finished claim leaves behind. */
@@ -108,8 +98,6 @@ export interface BriefPlan {
 export interface RoutineStore {
   /** The person's routines, on and off, by the name of the skill or the title. */
   list(userId: number): Promise<Routine[]>;
-  /** Sets or changes when the person's own skill runs and switches it on: all of it or nothing. */
-  setSkill(userId: number, words: ScheduleWords, now: Date): Promise<ScheduleSet>;
   /** Saves a new skill together with its routine, all of it or nothing. The routine is off when `ROUTINES_MAX` others are on, and null when `ROUTINES_KEPT_MAX` are kept. */
   createWithSkill(userId: number, words: SkillWords, plan: SchedulePlan & { dueAt: Date }, now: Date): Promise<{ skill: OwnSkill; schedule: SchedulePlan | null } | 'taken' | 'full'>;
   /**
@@ -118,8 +106,8 @@ export interface RoutineStore {
    * it as it is, and that one comes back.
    */
   create(userId: number, routine: NewRoutine, whenFull: 'refuse' | 'off', now: Date): Promise<Routine | 'full' | 'kept_full' | 'gone'>;
-  /** Changes a routine and leaves it on or off; a run under way ends without an answer. Words for the routine of a skill are `gone`. */
-  change(userId: number, id: string, change: RoutineChange, now: Date): Promise<Routine | 'gone'>;
+  /** Changes a routine, all of it or nothing; a run under way ends without an answer. Words for the routine of a skill are `gone`. */
+  change(userId: number, id: string, change: RoutineChange, now: Date): Promise<Routine | 'gone' | 'full'>;
   /** Deletes the routine, never its skill, and gives back what it was. */
   delete(userId: number, id: string): Promise<Routine | null>;
   /** Switches the person's own routine on, with its next date, or off with null. */

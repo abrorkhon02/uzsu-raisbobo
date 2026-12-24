@@ -11,8 +11,6 @@ import {
   type RoutineStore,
   type ScheduleOutcome,
   type SchedulePlan,
-  type ScheduleSet,
-  type ScheduleWords,
   type SkillWords,
 } from '../../src/skills/types';
 import type { MemorySkillStore } from './memorySkillStore';
@@ -64,20 +62,6 @@ export class MemoryRoutineStore implements RoutineStore {
     return { ...row };
   }
 
-  async setSkill(userId: number, { name, days, minuteOfDay, dueAt, text }: ScheduleWords): Promise<ScheduleSet> {
-    const found = await this.skills.byName(userId, name);
-    if (found === null && text === undefined) return { state: 'unknown' };
-    if (found !== null && text !== undefined) return { state: 'exists' };
-    const own = found === null ? undefined : this.rows.get(found.id);
-    if (this.full(userId, own?.id)) return { state: 'full' };
-    if (own === undefined && this.kept(userId).length >= ROUTINES_KEPT_MAX) return { state: 'kept_full' };
-    const skill = found ?? (await this.skills.create(userId, { name, text: text! }));
-    if (typeof skill === 'string') return { state: 'skills_full' };
-    if (own === undefined) return { state: 'set', routine: this.insert(userId, { skillId: skill.id, days, minuteOfDay, dueAt, on: true, quiet: false }, skill), saved: found === null };
-    Object.assign(own, { days, minuteOfDay, dueAt, enabled: true, ...FRESH });
-    return { state: 'set', routine: await this.shown(own), saved: false };
-  }
-
   async createWithSkill(userId: number, words: SkillWords, plan: SchedulePlan & { dueAt: Date }): Promise<{ skill: OwnSkill; schedule: SchedulePlan | null } | 'taken' | 'full'> {
     const skill = await this.skills.create(userId, words);
     if (typeof skill === 'string') return skill;
@@ -103,10 +87,11 @@ export class MemoryRoutineStore implements RoutineStore {
     return this.insert(userId, { ...routine, on: routine.on && !full }, skill);
   }
 
-  async change(userId: number, id: string, { days, minuteOfDay, dueAt, quiet, words }: RoutineChange): Promise<Routine | 'gone'> {
+  async change(userId: number, id: string, { days, minuteOfDay, dueAt, quiet, words, on }: RoutineChange): Promise<Routine | 'gone' | 'full'> {
     const row = this.own(userId, id);
     if (row === undefined || (words !== undefined && row.skill !== null)) return 'gone';
-    Object.assign(row, { days, minuteOfDay, dueAt, quiet: quiet ?? row.quiet, ...words, failures: 0, attempts: 0, claimedAt: null });
+    if (on && !row.enabled && this.full(userId, id)) return 'full';
+    Object.assign(row, { days, minuteOfDay, dueAt, quiet: quiet ?? row.quiet, ...words, failures: 0, attempts: 0, claimedAt: null, ...(on ? { enabled: true, paused: false } : {}) });
     return this.shown(row);
   }
 

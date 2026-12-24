@@ -596,12 +596,13 @@ export class Assistant {
     });
   }
 
-  /** The note on the team of a new task, for execs in a chat that has one. */
+  /** Whether an exec speaks of a routine where none can be set. */
   private asksRoutineElsewhere(context: ToolContext, text: string): boolean {
     const { tier, turn } = context;
     return tier === 'exec' && turn?.followUpContext === undefined && turn?.scheduled !== true && !mayPlanRoutines(context) && groupsNamedIn(turn?.askerText ?? text).includes('routines');
   }
 
+  /** The note on the team of a new task, for execs in a chat that has one. */
   private teamWord(chatId: number): { teamNote?: string } {
     const team = this.options.homeTeam?.(chatId) ?? null;
     return team === null ? {} : { teamNote: teamNote(team) };

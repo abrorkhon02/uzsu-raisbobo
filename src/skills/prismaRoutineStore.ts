@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { addSkill, insertSkill, ownSkills, withSkillsLock } from './prismaSkillStore';
+import { addSkill, ownSkills, withSkillsLock } from './prismaSkillStore';
 import {
   ROUTINE_CLAIM_LEASE_MS,
   ROUTINES_KEPT_MAX,
   ROUTINES_MAX,
-  SKILLS_MAX,
   type BriefPlan,
   type NewRoutine,
   type OwnSkill,
@@ -14,8 +13,6 @@ import {
   type RoutineStore,
   type ScheduleOutcome,
   type SchedulePlan,
-  type ScheduleSet,
-  type ScheduleWords,
   type SkillWords,
 } from './types';
 
@@ -45,28 +42,6 @@ export class PrismaRoutineStore implements RoutineStore {
 
   list(userId: number): Promise<Routine[]> {
     return routinesOf(this.prisma, userId);
-  }
-
-  setSkill(userId: number, { name, days, minuteOfDay, dueAt, text }: ScheduleWords, now: Date): Promise<ScheduleSet> {
-    return withSkillsLock(this.prisma, userId, async (tx) => {
-      const skills = await ownSkills(tx, userId);
-      const found = skills.find((skill) => skill.name === name);
-      if (found === undefined && text === undefined) return { state: 'unknown' };
-      if (found !== undefined && text !== undefined) return { state: 'exists' };
-      if (found === undefined && skills.length >= SKILLS_MAX) return { state: 'skills_full' };
-      const kept = await routinesOf(tx, userId);
-      const own = found === undefined ? undefined : ofSkill(kept, found.id);
-      if (isFull(kept, own?.id)) return { state: 'full' };
-      if (own === undefined && kept.length >= ROUTINES_KEPT_MAX) return { state: 'kept_full' };
-      const skill = found ?? (await insertSkill(tx, userId, { name, text: text! }, now));
-      if (own === undefined) await insertRoutine(tx, userId, { skillId: skill.id, days, minuteOfDay, dueAt, on: true, quiet: false }, now);
-      else {
-        await tx.$executeRaw`
-          UPDATE "routines" SET "days" = ${[...days]}::smallint[], "minute_of_day" = ${minuteOfDay}, "due_at" = ${dueAt}, "enabled" = true, ${FRESH}, "updated_at" = ${now}
-          WHERE ${ownRow(userId, own.id)}`;
-      }
-      return { state: 'set', routine: ofSkill(await routinesOf(tx, userId), skill.id)!, saved: found === undefined };
-    });
   }
 
   createWithSkill(userId: number, words: SkillWords, { days, minuteOfDay, on, quiet, dueAt }: Dated, now: Date): Promise<{ skill: OwnSkill; schedule: SchedulePlan | null } | 'taken' | 'full'> {
@@ -100,14 +75,16 @@ export class PrismaRoutineStore implements RoutineStore {
     });
   }
 
-  change(userId: number, id: string, { days, minuteOfDay, dueAt, quiet, words }: RoutineChange, now: Date): Promise<Routine | 'gone'> {
+  change(userId: number, id: string, { days, minuteOfDay, dueAt, quiet, words, on }: RoutineChange, now: Date): Promise<Routine | 'gone' | 'full'> {
     return withSkillsLock(this.prisma, userId, async (tx) => {
-      const routine = byId(await routinesOf(tx, userId), id);
+      const kept = await routinesOf(tx, userId);
+      const routine = byId(kept, id);
       if (routine === undefined || (words !== undefined && routine.skill !== null)) return 'gone';
+      if (on && !routine.enabled && isFull(kept, id)) return 'full';
       const asks = words === undefined ? Prisma.empty : Prisma.sql`"title" = ${words.title}, "text" = ${words.text},`;
       await tx.$executeRaw`
         UPDATE "routines" SET ${asks} "days" = ${[...days]}::smallint[], "minute_of_day" = ${minuteOfDay}, "due_at" = ${dueAt}, "quiet" = ${quiet ?? routine.quiet},
-          "failures" = 0, "attempts" = 0, "claimed_at" = NULL, "updated_at" = ${now}
+          ${on ? Prisma.sql`"enabled" = true, "paused" = NULL,` : Prisma.empty} "failures" = 0, "attempts" = 0, "claimed_at" = NULL, "updated_at" = ${now}
         WHERE ${ownRow(userId, id)}`;
       return byId(await routinesOf(tx, userId), id)!;
     });

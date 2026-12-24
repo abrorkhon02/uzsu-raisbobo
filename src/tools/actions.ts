@@ -315,8 +315,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     /** What Rais is asked each time, in the person's words: their own text or the sentence of the skill; null for the brief. */
     text: z.string().min(1).max(ROUTINE_TEXT_MAX).nullable(),
     ...routineTimes,
-    /** When the routine ran as the card was posted, for a card that changes one. */
-    before: z.object(routineTimes).optional(),
+    /** What the card changes, as it was when the card was posted; the words of a routine with its own text. */
+    before: z.object({ ...routineTimes, title: z.string().optional(), text: z.string().optional() }).optional(),
     /** The next run as an ISO UTC string, known once the card is saved. */
     nextAt: z.string().optional(),
   }),

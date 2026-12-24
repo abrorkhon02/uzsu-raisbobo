@@ -205,6 +205,7 @@ export interface HarnessOptions {
   notionSources?: readonly KnowledgeSource[];
   pick?: Pick;
   brief?: BriefProvider;
+  briefHour?: number;
   briefTelegramId?: number;
   /** The validated mailbox map and its fake clients; both absent when mail is off. */
   mailboxes?: readonly Mailbox[];
@@ -304,6 +305,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.transcribe ? { transcribe: options.transcribe } : {}),
     pick: options.pick ?? ((variants) => variants[0]!),
     ...(options.brief ? { brief: options.brief } : {}),
+    ...(options.briefHour === undefined ? {} : { briefHour: options.briefHour }),
     ...(options.briefTelegramId !== undefined ? { briefTelegramId: options.briefTelegramId } : {}),
     ...(options.mailboxes ? { mailboxes: options.mailboxes } : {}),
     ...(options.mailClientFor ? { mailClientFor: options.mailClientFor } : {}),

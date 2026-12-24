@@ -302,25 +302,29 @@ describe('PrismaStore skills', () => {
 });
 
 describe('PrismaStore routines', () => {
-  const words = (name: string) => ({ name, days: [1], minuteOfDay: 540, dueAt: T0 });
+  const ofSkill = (skillId: string) => ({ skillId, days: [1], minuteOfDay: 540, dueAt: T0, on: true, quiet: false });
+  const saidSkill = async (name: string): Promise<string> => {
+    const skill = await store.skills.create(BIG_USER, { name, text: 'Say hello' }, T0);
+    if (typeof skill === 'string') throw new Error(skill);
+    return skill.id;
+  };
   const waiting = () => prisma.$queryRaw<unknown[]>`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "wait_event_type" = 'Lock'`;
 
   const written = (title: string) => ({ title, text: 'Say hello', days: [1], minuteOfDay: 540, dueAt: T0, on: true, quiet: false });
 
   it('keeps 5 on of a person when four more are set at once, by a skill or in their own words', async () => {
     for (const title of ['one', 'two', 'three', 'four']) await store.routines.create(BIG_USER, written(title), 'refuse', T0);
-    const names = ['monday', 'tuesday'];
-    for (const name of names) await store.skills.create(BIG_USER, { name, text: 'Say hello' }, T0);
+    const skills = [await saidSkill('monday'), await saidSkill('tuesday')];
 
     // The table takes no row until all four wait, so every one that reads before it holds the person's lock sees only four on.
     let setting: Promise<string>[] = [];
     await prisma.$transaction(
       async (tx) => {
         await tx.$executeRaw`LOCK TABLE "routines" IN SHARE MODE`;
-        setting = names.flatMap((name) => [
-          store.routines.setSkill(BIG_USER, words(name), T0).then(({ state }) => state),
-          store.routines.create(BIG_USER, written(name), 'refuse', T0).then((made) => (typeof made === 'string' ? made : 'set')),
-        ]);
+        setting = skills.flatMap((id) => [ofSkill(id), written('In own words')]).map(async (routine) => {
+          const made = await store.routines.create(BIG_USER, routine, 'refuse', T0);
+          return typeof made === 'string' ? made : 'set';
+        });
         await vi.waitFor(async () => expect(await waiting()).toHaveLength(4), 5_000);
       },
       { timeout: 15_000 },
@@ -330,15 +334,34 @@ describe('PrismaStore routines', () => {
     expect(await store.routines.list(BIG_USER)).toHaveLength(5);
   });
 
+  it('a change that switches a routine on changes nothing with five others on, and does both once one is off', async () => {
+    const made = await store.routines.create(BIG_USER, { ...written('Hello'), on: false }, 'refuse', T0);
+    if (typeof made === 'string') throw new Error(made);
+    const others = [];
+    for (const title of ['one', 'two', 'three', 'four', 'five']) others.push(await store.routines.create(BIG_USER, written(title), 'refuse', T0));
+    const change = { days: [2], minuteOfDay: 600, dueAt: new Date(T0.getTime() + MINUTE), quiet: true, on: true as const };
+    const now = async () => (await store.routines.list(BIG_USER)).find(({ id }) => id === made.id);
+
+    expect(await store.routines.change(BIG_USER, made.id, change, T0)).toBe('full');
+    expect(await now()).toEqual(made);
+
+    const [first] = others;
+    if (first === undefined || typeof first === 'string') throw new Error('not made');
+    await store.routines.switch(BIG_USER, first.id, null, T0);
+    expect(await store.routines.change(BIG_USER, made.id, change, T0)).toMatchObject({ enabled: true, days: [2], minuteOfDay: 600, quiet: true });
+    // One that is on already takes nobody's place.
+    expect(await store.routines.change(BIG_USER, made.id, { ...change, days: [3] }, T0)).toMatchObject({ enabled: true, days: [3] });
+  });
+
   it('keeps 20 of a person, the ones that are off included', async () => {
     for (let index = 0; index < 20; index += 1) {
       expect(await store.routines.create(BIG_USER, { ...written(`Hello ${index}`), on: false }, 'refuse', T0)).toMatchObject({ title: `Hello ${index}`, enabled: false });
     }
 
     expect(await store.routines.create(BIG_USER, { ...written('One more'), on: false }, 'refuse', T0)).toBe('kept_full');
-    expect(await store.routines.setSkill(BIG_USER, { ...words('monday'), text: 'Say hello' }, T0)).toEqual({ state: 'kept_full' });
+    expect(await store.routines.create(BIG_USER, ofSkill(await saidSkill('monday')), 'refuse', T0)).toBe('kept_full');
 
-    expect([(await store.routines.list(BIG_USER)).length, await store.skills.list(BIG_USER)]).toEqual([20, []]);
+    expect(await store.routines.list(BIG_USER)).toHaveLength(20);
   });
 
   it('a routine is gone for another person, and its own person changes and deletes it', async () => {
@@ -443,7 +466,7 @@ describe('PrismaStore routines', () => {
   });
 
   it('gives a due routine to one of two ticks that claim at once, and again when 10 minutes have passed', async () => {
-    await store.routines.setSkill(BIG_USER, { ...words('monday'), text: 'Say hello' }, T0);
+    await store.routines.create(BIG_USER, ofSkill(await saidSkill('monday')), 'refuse', T0);
 
     // The first tick's claim is not committed yet while the second one looks for what is due.
     let second: ReturnType<typeof store.routines.claimDue> | undefined;

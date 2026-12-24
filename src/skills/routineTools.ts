@@ -104,7 +104,7 @@ export async function routineCardOf(deps: RoutineDeps, input: ToolInput<'set_rou
     const { times, on, routine } = current;
     const sameWords = routine === null || routine.skill !== null || (routine.title === card.title && routine.text === card.text);
     if (on && sameWords && times.days.join() === days.join() && times.minuteOfDay === minuteOfDay && times.quiet === card.quiet) return refused('It runs like that already, so there is nothing to save. Say so.');
-    card.before = { ...times, days: [...times.days] };
+    card.before = { ...times, days: [...times.days], ...(routine === null || routine.skill !== null ? {} : { title: routine.title, text: routine.text }) };
   }
   if (card.of !== 'brief') {
     const own = all.filter(({ routine }) => routine !== null);

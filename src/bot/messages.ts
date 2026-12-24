@@ -20,7 +20,7 @@ import { indentLaterLines, type ChatMemory } from '../memory/chatMemory';
 import { FORWARD_MARKER, VOICE_MARKER } from '../memory/constants';
 import type { DetailsService } from '../details/service';
 import type { People, Person } from '../people';
-import { placementOptions, type Placement } from '../services/actions';
+import { placementOptions, type CardUnderChange, type Placement } from '../services/actions';
 import type { LinearClient } from '../linear/types';
 import type { OfficerScopes } from '../linear/officerScope';
 import { pageLink, raisUrl } from '../pages/answerPages';
@@ -72,6 +72,8 @@ export interface MessageHandlerOptions {
   brief?: BriefProvider;
   /** The register's brief recipients: the Telegram ids allowed to ask for the brief with /brief. */
   briefRecipients: readonly number[];
+  /** The card a reply to the question behind its Edit button changes; null for a reply to anything else. */
+  changedByReply: (telegramUserId: number, repliedTo: number) => Promise<CardUnderChange | null>;
   /** The Telegram id of the calendar admin; absent while the calendar is off. /help lists /calendar for this person only. */
   calendarAdmin?: number;
   /** Names the execs in the /access summary. */
@@ -488,6 +490,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       });
       if (!admitted) return;
       await applySummaryReply(turn);
+      if (isPrivate) await applyCardReply(turn);
       if (person !== null) return handle(turn, person);
       return handleMember(turn, turn.asker.id, tier.kind === 'officer');
     });
@@ -858,6 +861,15 @@ async function officerAudience(turn: Turn, askerId: number): Promise<StatusAudie
     logError(turn.options.logger, error, 'status_reply_scope_failed');
     return { kind: 'member' };
   }
+}
+
+/** Makes a reply to the question behind a card's Edit button a change of that card, as one from the page of the app is. */
+async function applyCardReply({ options, facts, asker, ctx }: Turn): Promise<void> {
+  const repliedTo = ctx.message?.reply_to_message?.message_id;
+  const changes = repliedTo === undefined ? null : await options.changedByReply(asker.id, repliedTo);
+  if (changes === null) return;
+  facts.changes = changes;
+  facts.quoted = joinOrigins(facts.quoted, changes.origins);
 }
 
 /**

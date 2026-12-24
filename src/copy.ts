@@ -427,6 +427,7 @@ export const routineStatus = {
   rejected: {
     routines_full: `⚠️ Not saved: ${ROUTINES_MAX} routines are on already. Stop one first.`,
     routines_kept: `⚠️ Not saved: ${ROUTINES_KEPT_MAX} routines are kept already. Delete one in the app first.`,
+    routine_changed: '⚠️ Not saved: it was changed after this card was made. Ask again.',
     routine_gone: '⚠️ Not saved: this routine is gone.',
     routine_key: '⚠️ Not saved: a routine holds no access key of a feedback case.',
     no_brief: '⚠️ Not saved: the morning brief does not come to you.',

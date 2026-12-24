@@ -613,6 +613,10 @@ export function createApp(options: AppOptions): App {
     background,
     ...(options.brief ? { brief: options.brief } : {}),
     briefRecipients: register.brief,
+    changedByReply: async (userId, repliedTo) => {
+      const card = actions.cardOfReply(userId, repliedTo);
+      return card === undefined ? null : actions.cardUnderChange(userId, card);
+    },
     ...(calendarOptions ? { calendarAdmin: calendarOptions.settings.adminTelegramId } : {}),
     people: options.people,
     store: options.store,

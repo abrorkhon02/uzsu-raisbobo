@@ -53,6 +53,7 @@ export async function startChatServer(options: ChatServerOptions): Promise<Start
     ...(options.pages === true ? { pages: PAGES } : {}),
     ...(options.defaultModel === undefined ? {} : { defaultModel: options.defaultModel }),
     ...(options.brief === undefined ? {} : { brief: options.brief }),
+    ...(options.briefHour === undefined ? {} : { briefHour: options.briefHour }),
     ...(options.newcomers === undefined ? {} : { newcomers: options.newcomers }),
     ...(options.calendar === undefined ? {} : { calendar: options.calendar }),
     ...(options.notion === undefined ? {} : { notion: options.notion }),

@@ -59,7 +59,7 @@ export async function addSkill(tx: Prisma.TransactionClient, userId: number, wor
   return insertSkill(tx, userId, words, now);
 }
 
-export async function insertSkill(tx: Prisma.TransactionClient, userId: number, { name, text }: SkillWords, now: Date): Promise<OwnSkill> {
+async function insertSkill(tx: Prisma.TransactionClient, userId: number, { name, text }: SkillWords, now: Date): Promise<OwnSkill> {
   const id = randomUUID();
   await tx.$executeRaw`
     INSERT INTO "skills" ("id", "user_id", "name", "text", "created_at", "updated_at")

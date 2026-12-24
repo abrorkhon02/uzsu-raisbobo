@@ -112,21 +112,29 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
         return { kind: 'ok', count: routines.length, body: { routines } };
       }),
 
-    async routine_create(userId, { text, days, time, quiet = false }) {
+    /** A routine with the person's own text, or one for a skill of theirs; a skill that has one gets these times. */
+    async routine_create(userId, { text, skill, days, time, quiet = false }) {
       const times = readTimes(days, time);
-      const asked = wordsOf(text, ROUTINE_TEXT_MAX);
+      const asked = skill === undefined ? wordsOf(text, ROUTINE_TEXT_MAX) : isId(skill) && text === undefined ? { skillId: skill } : null;
       if (times === null || asked === null || typeof quiet !== 'boolean') return BAD;
       return changing(userId, async (rank) => {
         if (rank !== 'exec') return { kind: 'refused' };
         // It would join its anonymous case to the person who keeps it.
-        if (await holdsKey([asked])) return BAD;
-        // Asked before the title is written, which costs a model call; the store decides.
+        if (typeof asked === 'string' && (await holdsKey([asked]))) return BAD;
         const kept = await store.routines.list(userId);
+        const plan = { ...times, on: true as const, quiet };
+        const standing = typeof asked === 'string' ? undefined : kept.find((each) => each.skill?.id === asked.skillId);
+        if (standing !== undefined) {
+          const now = clock();
+          const changed = await store.routines.change(userId, standing.id, { ...plan, dueAt: nextRun(times.days, times.minuteOfDay, now) }, now);
+          return typeof changed === 'string' ? stated(changed) : stated('ok', { routine: shown(changed) });
+        }
+        // Asked before the title is written, which costs a model call; the store decides.
         if (kept.length >= ROUTINES_KEPT_MAX) return stated('kept_full');
         if (kept.filter(({ enabled }) => enabled).length >= ROUTINES_MAX) return stated('full');
-        const title = await answer.assistant.routineTitle(asked, userId);
+        const asks = typeof asked === 'string' ? { title: await answer.assistant.routineTitle(asked, userId), text: asked } : asked;
         const now = clock();
-        const made = await store.routines.create(userId, { title, text: asked, ...times, on: true, quiet, dueAt: nextRun(times.days, times.minuteOfDay, now) }, 'refuse', now);
+        const made = await store.routines.create(userId, { ...asks, ...plan, dueAt: nextRun(times.days, times.minuteOfDay, now) }, 'refuse', now);
         return typeof made === 'string' ? stated(made) : stated('ok', { routine: shown(made) });
       });
     },
@@ -146,7 +154,7 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
         const words = asked === undefined || asked === routine.text ? undefined : { title: await answer.assistant.routineTitle(asked, userId), text: asked };
         const now = clock();
         const changed = await store.routines.change(userId, id, { ...times, dueAt: nextRun(times.days, times.minuteOfDay, now), ...(quiet === undefined ? {} : { quiet }), ...(words === undefined ? {} : { words }) }, now);
-        return changed === 'gone' ? stated('gone') : stated('ok', { routine: shown(changed) });
+        return typeof changed === 'string' ? stated(changed) : stated('ok', { routine: shown(changed) });
       });
     },
 
