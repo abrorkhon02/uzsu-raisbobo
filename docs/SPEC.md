@@ -1989,8 +1989,9 @@ order of first use, each under its title in bold. With more, the three used last
 seen; "and 2 more chats" counts the others. The button "Open chat" opens the app at the first question of the sitting, for a recap
 that was added to that of its first sitting; its address holds ids only.
 - One call of the brief model writes a line of one or two sentences for each chat, from at most 20,000 characters, the newest
-  first. A line over 500 characters ends with its last whole sentence. When the call fails, the budget is spent or it writes
-  another shape, the newest question of each chat stands there, shortened to 120 characters.
+  first. A line over 500 characters ends with its last whole sentence, or without one with its last whole word. When the call fails,
+  the budget is spent or it writes another shape, "You asked:" and the newest question of each chat stand there, shortened to
+  120 characters at a word.
 - A question an action card answered is told as what was asked, never with what the card holds. Cards that wait get no line:
   a card lives ten minutes, so none waits by then.
 

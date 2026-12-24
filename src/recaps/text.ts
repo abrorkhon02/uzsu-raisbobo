@@ -76,7 +76,7 @@ export async function recapText(deps: RecapTextDeps, sitting: Sitting): Promise<
   if (now === null) return null;
   if (lines === null || JSON.stringify(now.chats) !== JSON.stringify(told.chats)) return compose(deps, now, shortQuestion);
   let next = 0;
-  return compose(deps, now, (chat) => (hasAnswer(chat) ? lines[next++]! : shortQuestion(chat)));
+  return compose(deps, now, (chat, titled) => (hasAnswer(chat) ? lines[next++]! : shortQuestion(chat, titled)));
 }
 
 /** The chats a recap names, those used last, in the order they come in. */
@@ -162,32 +162,40 @@ function linesOf(written: string | null, count: number): string[] | null {
 
 const shownLine = (markdown: string): string => wholeSentences(singleLine(toPlainText(readableEmails(markdown))).replace(/\s*\u2014\s*/g, ', '));
 
-/** A text over the limit ends with its last whole sentence within it; one without such a sentence is left out. */
+/** A text over the limit ends with its last whole sentence within it, or without one with its last whole word. */
 function wholeSentences(text: string): string {
   if (text.length <= LINE_CHARS) return text;
   const end = [...text.matchAll(SENTENCE_END)].map(({ index, 0: words }) => index + words.length).filter((at) => at <= LINE_CHARS).at(-1);
-  return end === undefined ? '' : text.slice(0, end);
+  return end === undefined ? wholeWords(text, LINE_CHARS) : text.slice(0, end);
 }
 
-/** The newest question of a chat, shortened. */
-function shortQuestion({ words }: Chat): string | null {
+/** A text over `max` characters ends with its last whole word within them. */
+function wholeWords(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const space = cut.lastIndexOf(' ');
+  return space > 0 ? `${cut.slice(0, space).trimEnd()}…` : truncate(text, max);
+}
+
+/** The newest question of a chat, shortened; null when the title of the chat already is that question. */
+function shortQuestion({ title, words }: Chat, titled: boolean): string | null {
   const question = words.at(-1)?.question;
   if (question === undefined) return null;
-  const line = truncate(singleLine(question), ASKED_CHARS);
-  return line === '' ? null : line;
+  const line = wholeWords(singleLine(question), ASKED_CHARS);
+  return line === '' || (titled && line.startsWith(title)) ? null : recapCopy.asked(line);
 }
 
 /**
  * The message: a heading, then what `lineOf` says of the chat. Several chats stand apart, each under its title; one that
  * may be told by its title only is that title. The button opens the chat, so one told alone is not named.
  */
-function compose({ links }: RecapTextDeps, { chats }: Told, lineOf: (chat: Chat) => string | null): RecapWords {
+function compose({ links }: RecapTextDeps, { chats }: Told, lineOf: (chat: Chat, titled: boolean) => string | null): RecapWords {
   const named = namedOf(chats);
   const parts = named.map((chat) => {
-    const line = chat.words.length === 0 ? null : lineOf(chat);
+    const line = chat.words.length === 0 ? null : lineOf(chat, named.length > 1);
     const title = escapeHtml(chat.title);
     if (named.length === 1) return line === null ? title : escapeHtml(line);
-    return line === null || line.startsWith(chat.title) ? `<b>${title}</b>` : `<b>${title}</b>\n${escapeHtml(line)}`;
+    return line === null ? `<b>${title}</b>` : `<b>${title}</b>\n${escapeHtml(line)}`;
   });
   if (chats.length > MAX_CHATS) parts.push(recapCopy.moreChats(chats.length - MAX_CHATS));
   const html = [`<b>${recapCopy.heading}</b>`, ...parts].join(named.length === 1 ? '\n' : '\n\n');

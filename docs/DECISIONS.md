@@ -898,7 +898,7 @@ Overrules: Must 7 of the feedback plan (D-111), by which the Toaster ran on unti
 
 ### D-125 2026-12-24 A recap is a heading and a short summary
 
-Decision: a recap reads "Summary of your conversation in the app", then in one or two sentences what came out and what is still open, written to the person and in the language of the chat. The title of a chat stands there only when the recap covers more than one. Nothing is cut in the middle of a sentence. Every recap with an answer is written by the brief model, also one of a single short question.
+Decision: a recap reads "Summary of your conversation in the app", then in one or two sentences what came out and what is still open, written to the person and in the language of the chat. The title of a chat stands there only when the recap covers more than one. A summary is not cut in the middle of a sentence. Without the model the newest question stands there after "You asked:", cut at a word. Every recap with an answer is written by the brief model, also one of a single short question.
 Why: owner, 2026-12-24, after the first recap in real use. It was headed "Main chat", told the conversation again as "the person asked, the assistant said", and broke off in the middle of a word.
 Status: built 2026-12-24.
 Overrules: the form of the recap in #172 (D-115): the chat title as the heading, one line of at most 200 characters, the first sentence of the answer for a short question.
