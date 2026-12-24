@@ -9,7 +9,7 @@ import { cards, mount as mountTree } from './markdown.js?v=4a4feb8aeece';
 import { FOLLOWUP_KEY, followUpEntry, keyShaped, takeFromChat } from './handoff.js?v=a2e088128397';
 import { pageHold } from './layers.js?v=25f450368393';
 import { sourceLayers, sourceRow } from './sources.js?v=194a698bdcdb';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=ad405fbf16d1';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=16021a93e540';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=a2e088128397';
 

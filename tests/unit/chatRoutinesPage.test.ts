@@ -118,6 +118,14 @@ describe('the Routines page', () => {
     expect(toast(page)).toContain('Three routines can run at once');
   });
 
+  it('keeps the page open over a draft when "Daily brief" is pressed, and says why', async () => {
+    const page = await open(lists({ brief: BRIEF }), {}, 'Budget is due');
+
+    await page.click(page.find('[data-action="rt-open"]'));
+
+    expect([page.find('.rtpage').inert, field(page).value, toast(page)]).toEqual([false, 'Budget is due', 'Send or clear your message first']);
+  });
+
   it('"New routine" closes the page and starts the sentence in the empty field', async () => {
     const page = await open(lists());
 

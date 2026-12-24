@@ -99,7 +99,8 @@ export function quoteAt(text, { start, end }) {
 
 /**
  * What a jump back to a quote marks in the message drawn in `host`: `range`, the quoted words; `card`, the one card of
- * several in which they begin, for a reply to the `whole` message; null where the message is marked as one.
+ * several in which they begin, for a reply to the `whole` message or where words cannot be highlighted; null where the
+ * message is marked as one.
  */
 export function quotedIn(host, quote, whole) {
   const want = quote.replace(/\s/g, '');
@@ -114,14 +115,14 @@ export function quotedIn(host, quote, whole) {
   if (at === -1) return null;
   const first = places[at];
   const last = places[at + want.length - 1];
-  if (!whole && globalThis.CSS?.highlights !== undefined) {
+  const parts = [...host.querySelectorAll('.rais, .card')];
+  const card = parts.length > 1 ? parts.findIndex((part) => part.contains(first.node)) : -1;
+  if (!whole && (card === -1 || globalThis.CSS?.highlights !== undefined)) {
     const range = document.createRange();
     range.setStart(first.node, first.from);
     range.setEnd(last.node, last.to);
     return { range };
   }
-  const parts = [...host.querySelectorAll('.rais, .card')];
-  const card = parts.length > 1 ? parts.findIndex((part) => part.contains(first.node)) : -1;
   return card === -1 ? null : { card };
 }
 

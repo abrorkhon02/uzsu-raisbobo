@@ -117,10 +117,10 @@ const skeleton = () =>
 
 /**
  * `api.routine(action, body)` is the call; `behind` what the page slides over; `toast(words)` the app's one toast.
- * `edit(id, still)` opens the sheet of a skill, `stand(name)` puts a command in the field and `write(words)` a sentence
+ * `edit(id, still)` opens the sheet of a skill, `stand(name)` puts a command in the field, `drafted()` says whether a message stands there and `write(words)` a sentence
  * start. `opened()` runs before the page comes in, `moved()` after it opened or closed, `focusElse()` after it left.
  */
-export function routinesPage({ root, behind, api, reduced, toast, edit, stand, write, opened, moved, focusElse }) {
+export function routinesPage({ root, behind, api, reduced, toast, edit, stand, write, drafted, opened, moved, focusElse }) {
   const make = (tree) => mount(document, tree);
   const page = make(el('section', { class: 'rtpage', 'aria-labelledby': 'rttitle' }));
   page.hidden = true;
@@ -243,6 +243,8 @@ export function routinesPage({ root, behind, api, reduced, toast, edit, stand, w
   const press = async (key) => {
     const item = itemOf(key);
     if (item === undefined) return;
+    // The brief goes only into an empty field, so the page stays and says why.
+    if (key === 'brief' && drafted()) return toast('Send or clear your message first');
     if (kindOf(key) !== 'skill') {
       close({ refocus: false });
       return key === 'brief' ? stand('brief') : write(`Change my reminder "${item.text}" `);

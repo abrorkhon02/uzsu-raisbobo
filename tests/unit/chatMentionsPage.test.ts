@@ -429,7 +429,71 @@ describe('the "/" list', () => {
       offered.push(rows(page));
     }
 
-    expect(offered).toEqual([['/monday'], ['/monday'], ['/summary', '/chat'], ['/summary']]);
+    expect(offered).toEqual([['/monday'], ['/monday'], ['/chat', '/summary'], ['/summary']]);
+  });
+
+  /** Own skills whose sentences hold the names of the page's commands and of a built-in skill. */
+  const rival = { id: 's2', name: 'digest', text: 'Sum the feedback and the summary of the week.' };
+  const rivals = {
+    '/api/chat/skills': () => ok({ skills: [rival, ...SKILLS] }),
+    '/api/chat/conversations': () => ok({ conversations: [], feedback: true }),
+    '/api/chat/feedback': () => ok({ country: 'DE', kinds: ['IDEA'], textMax: 100, subjectsMax: 1 }),
+  };
+
+  /** The command of the marked row of the list. */
+  const markedRow = (page: Page) => list(page)!.querySelectorAll('[aria-selected="true"]')[0]?.querySelector('.n')?.textContent;
+
+  it.each([
+    ['/chat', 'the row of its name stands first', {}, ['/chat', '/summary'], '/chat', true],
+    ['/feedback', 'an own skill holds the word', {}, ['/feedback', '/cases', '/digest'], '/feedback', false],
+    ['/routines', 'an own skill holds the word', { '/api/chat/skills': () => ok({ skills: [{ id: 's3', name: 'recap', text: 'Sum the routines of the week.' }] }) }, ['/recap', 'Routines'], 'Routines', true],
+    ['/chat', 'the skills did not load', { '/api/chat/skills': () => ({ status: 500, body: null }) }, ['/chat'], undefined, true],
+  ])('runs %s on Enter when it is typed in full and %s', async (typed, _when, serve, offered, marked, formShut) => {
+    const page = await server({ ...rivals, ...serve }).open({ finePointer: true });
+    await typeOn(page, typed);
+    const shown = [rows(page), markedRow(page)];
+
+    await enter(page);
+
+    expect([...shown, field(page).value, sends(page), page.find('.fbpage').hidden]).toEqual([offered, marked, '', [], formShut]);
+  });
+
+  it('puts the skill of the exact name first, and lets an arrow choose another row over a typed command', async () => {
+    const page = await server(rivals).open({ finePointer: true });
+    await typeOn(page, '/summary');
+    const named = rows(page);
+
+    await page.type(field(page), '/feedback');
+    await flush();
+    // Past /cases, whose line holds the word too.
+    fire(field(page), 'keydown', { key: 'ArrowDown' });
+    fire(field(page), 'keydown', { key: 'ArrowDown' });
+    await enter(page);
+
+    expect([named, field(page).value, page.find('.fbpage').hidden]).toEqual([['/summary', '/digest'], '/digest ', true]);
+  });
+
+  it('keeps the draft behind the caret when the row /skills is taken', async () => {
+    const page = await server(withOwn).open({ finePointer: true });
+    await page.type(field(page), 'Budget is due');
+    field(page).value = '/skBudget is due';
+    field(page).setSelectionRange(3, 3);
+    fire(field(page), 'input');
+    await flush();
+
+    await enter(page);
+
+    expect([field(page).value, field(page).selectionStart, sends(page)]).toEqual(['/Budget is due', 1, []]);
+  });
+
+  it('leaves an empty field after a page command wherever the caret stands in it', async () => {
+    const page = await server(withOwn).open({ finePointer: true });
+    await page.type(field(page), '/memory');
+    field(page).setSelectionRange(0, 0);
+
+    await page.click(page.byId('go'));
+
+    expect([field(page).value, sends(page)]).toEqual(['', []]);
   });
 
   it('puts an own skill into the field as its command, closes, and sends what is typed', async () => {

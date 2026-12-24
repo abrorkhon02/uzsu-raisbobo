@@ -9,7 +9,7 @@ import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=4a4feb8aeece';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
 import { sourceLayers, sourceRow } from './sources.js?v=194a698bdcdb';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=ad405fbf16d1';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=16021a93e540';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=9dbb219c69f9';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
@@ -21,13 +21,13 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=00a5fd78781e';
-import { routinesPage } from './routines.js?v=1e02a36406e7';
+import { routinesPage } from './routines.js?v=28cba5717003';
 import { briefBlocks, isBrief } from './brief.js?v=3020f5fcfa04';
-import { feedbackForm } from './feedbackForm.js?v=73e95e7a8326';
+import { feedbackForm } from './feedbackForm.js?v=1a531b361d74';
 import { feedbackCases } from './feedbackCases.js?v=b84480887256';
 import { chatCalls, conversationStore } from './conversations.js?v=3e65b2960e87';
-import { threadViews } from './thread.js?v=6142a8f9763e';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=4f6499f11dfa';
+import { threadViews } from './thread.js?v=0316baaa10fa';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=1a1fa3369845';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
 import { DELETE_FAILED, navigation } from './menu.js?v=1a9f4b2a180a';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
@@ -36,11 +36,11 @@ import { cardsView } from './cards.js?v=2cccf0b08675';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=6fa58435a820';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=90f304b20f82';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=d5c5158b97bf';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
-export { quoteOf } from './quote.js?v=ad405fbf16d1';
+export { quoteOf } from './quote.js?v=16021a93e540';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -3630,18 +3630,52 @@ function boot() {
   };
 
   let wordsLit = 0;
-  /** Marks the quoted words in a message, for as long as a message jumped to. */
-  const lightWords = (host, range) => {
+  /** The boxes over quoted words, where the browser cannot highlight them. */
+  let wordBoxes = null;
+  const dimWords = () => {
     window.clearTimeout(wordsLit);
     for (const node of msgs.querySelectorAll('.words')) node.classList.remove('words');
-    // Read so that a second jump starts the mark over.
-    void host.offsetWidth;
-    host.classList.add('words');
-    globalThis.CSS.highlights.set('quoted', new globalThis.Highlight(range));
-    wordsLit = window.setTimeout(() => {
-      globalThis.CSS.highlights.delete('quoted');
-      host.classList.remove('words');
-    }, 1800);
+    globalThis.CSS?.highlights?.delete('quoted');
+    wordBoxes?.remove();
+    wordBoxes = null;
+  };
+  /** Boxes over the lines of the range, outside the message, kept on the words as the list moves. */
+  const boxWords = (host, range) => {
+    const layer = document.createElement('div');
+    layer.className = 'quotemarks';
+    stage.appendChild(layer);
+    wordBoxes = layer;
+    let drawn = '';
+    const draw = () => {
+      if (wordBoxes !== layer) return;
+      if (!host.isConnected) return dimWords();
+      const base = layer.getBoundingClientRect();
+      const rects = [...range.getClientRects()].map(({ left, top, width, height }) => [left - base.left, top - base.top, width, height]);
+      if (JSON.stringify(rects) !== drawn) {
+        drawn = JSON.stringify(rects);
+        layer.replaceChildren(
+          ...rects.map(([left, top, width, height]) => {
+            const box = document.createElement('i');
+            Object.assign(box.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+            return box;
+          }),
+        );
+      }
+      window.requestAnimationFrame(draw);
+    };
+    draw();
+  };
+  /** Marks the quoted words in a message, for as long as a message jumped to. */
+  const lightWords = (host, range) => {
+    dimWords();
+    if (globalThis.CSS?.highlights === undefined) boxWords(host, range);
+    else {
+      // Read so that a second jump starts the mark over.
+      void host.offsetWidth;
+      host.classList.add('words');
+      globalThis.CSS.highlights.set('quoted', new globalThis.Highlight(range));
+    }
+    wordsLit = window.setTimeout(dimWords, 1800);
   };
 
   let answerLit = 0;
@@ -4490,6 +4524,7 @@ function boot() {
       mention.stand(name);
       text.focus({ preventScroll: true });
     },
+    drafted: () => text.value.trim() !== '',
     // A sentence start for the empty field; a draft that stands there stays as it is.
     write: (words) => {
       text.focus({ preventScroll: true });

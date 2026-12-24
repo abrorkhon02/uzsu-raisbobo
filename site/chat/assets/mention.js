@@ -255,6 +255,15 @@ export function pageCommand(open, value) {
   return found !== undefined && open.includes(found.name) ? found.name : null;
 }
 
+/** The rows of the "/" list with the one whose exact name was typed first, its group ahead of the other. */
+export function exactFirst(list, q) {
+  const wanted = typedName(q).trim();
+  const exact = list.find((row) => (row.type === 'skill' && row.skill.name === wanted) || (row.type === 'page' && pageCommand([row.page], `/${wanted}`) === row.page));
+  if (exact === undefined) return list;
+  const rest = list.filter((row) => row !== exact);
+  return [exact, ...rest.filter((row) => row.group === exact.group), ...rest.filter((row) => row.group !== exact.group)];
+}
+
 /** The "/name" a message begins with, followed by nothing or a space; null where it begins otherwise. */
 export const commandStart = (text) => /^\/\S+(?=\s|$)/.exec(text)?.[0] ?? null;
 
@@ -328,7 +337,8 @@ function commandGrid(list, q) {
     return { item, node: make('div', { class: 'optrow', role: 'row', 'aria-selected': 'false' }, cell, pencil) };
   });
   const under = (name) => rows.filter(({ item }) => item.group === name).map(({ node }) => node);
-  const groups = ['Yours', 'Built in']
+  // In the order of the list, which the arrows and the marked row follow.
+  const groups = [...new Set(list.map((item) => item.group).filter((group) => group !== undefined))]
     .map((name) => ({ name, held: under(name) }))
     .filter(({ held }) => held.length > 0)
     .map(({ name, held }) => make('div', { role: 'rowgroup', 'aria-label': name }, make('div', { class: 'glabel', 'aria-hidden': 'true' }, name), ...held));
@@ -354,6 +364,10 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   let stem = null;
   let dismissed = null;
   let active = null;
+  /** Whether an arrow has chosen a row since the field last changed. */
+  let arrowed = false;
+  /** The page commands that answer when typed. Routines and New chat do so where no list offers them, as in a thread. */
+  const typable = () => [...pages(), 'chat', 'routines'];
   /** Whether the keyboard stands on the pencil of the marked row. */
   let onPencil = false;
   let items = [];
@@ -720,11 +734,14 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       const first = typedName(st.q.split(/\s/, 1)[0]);
       if (spaced && skills.list?.some((skill) => skill.name === first)) return closePanel();
       if (spaced && found.length === 0 && (skills.list !== null || skills.failed)) return closePanel();
-      const list = [...found];
-      if (open.includes('routines') && 'routines'.startsWith(typedName(st.q))) list.push({ type: 'routines', name: 'Routines' });
+      const list = exactFirst(found, st.q);
+      const routines = pageCommand(open, `/${typedName(st.q).trim()}`) === 'routines';
+      if (open.includes('routines') && (routines || 'routines'.startsWith(typedName(st.q)))) list.push({ type: 'routines', name: 'Routines' });
       if (skills.list !== null && (st.q === '' || found.length === 0)) {
         list.push({ type: 'new', name: 'New skill', seed: found.length === 0 && SKILL_NAME.test(typedName(st.q)) ? { name: st.q } : {} });
       }
+      // Routines has no row of its own name, so the line under the list is the marked one when that is typed.
+      if (routines && active === null && !touch() && !skills.failed) active = list.findIndex((row) => row.type === 'routines');
       return drawPanel({ type: 'slash', label: 'Commands', q: st.q, list, failed: skills.failed, empty: skills.list === null && !skills.failed ? null : 'No match' });
     }
     skills = null;
@@ -770,6 +787,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
 
   const change = () => {
     active = null;
+    arrowed = false;
     changed();
     update();
   };
@@ -825,10 +843,10 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     toSheet({ id, name, text: sentence });
   };
 
-  /** Answers a command of the page: the field is emptied for it, and `/skills` becomes the "/" that shows the whole list. */
-  const toPage = (name) => {
-    if (name === 'skills') put('/', 1);
-    else put(text.value.slice(text.selectionStart), 0);
+  /** Answers a command of the page: `rest` stays in the field, and `/skills` puts the "/" that shows the whole list ahead of it. */
+  const toPage = (name, rest = text.value.slice(text.selectionStart)) => {
+    if (name === 'skills') put(`/${rest}`, 1);
+    else put(rest, 0);
     change();
     if (name !== 'skills') openPage(name);
   };
@@ -1016,6 +1034,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     if (stem !== null && !text.value.startsWith(stem.start.trimEnd())) stem = null;
     if (event.data === '/' || event.data === '@' || askOf(text.value, text.selectionStart, tag)?.at !== dismissed) dismissed = null;
     active = null;
+    arrowed = false;
     closeCard();
     update();
   });
@@ -1050,8 +1069,11 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
         return;
       }
       const enter = event.key === 'Enter' && !event.shiftKey;
+      const typed = pageCommand(typable(), text.value);
+      // On a computer Enter runs a command typed in full, whatever rows the list holds, unless an arrow chose another.
+      if (enter && typed !== null && !arrowed && !onPencil && !touch()) return;
       // Half a name is not a message: until the first rows or the skills are there, Enter waits with them.
-      if (enter && pageCommand(pages(), text.value) === null && (pending || (skills !== null && skills.list === null && !skills.failed))) return take();
+      if (enter && typed === null && (pending || (skills !== null && skills.list === null && !skills.failed))) return take();
       if (panel === null) return;
       if (broken && !(active >= 0)) {
         if (enter) {
@@ -1067,6 +1089,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       if (count > 0 && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
         take();
         const down = event.key === 'ArrowDown';
+        arrowed = true;
         active = active < 0 ? (down ? 0 : count - 1) : (active + (down ? 1 : count - 1)) % count;
         onPencil = false;
         return paintActive();
@@ -1203,8 +1226,9 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     },
     /** Answers the page command that is all the field holds; false when it holds anything else. */
     command: () => {
-      const name = pageCommand(pages(), text.value);
-      if (name !== null) toPage(name);
+      const name = pageCommand(typable(), text.value);
+      // All the field holds is the command, wherever the caret stands in it.
+      if (name !== null) toPage(name, '');
       return name !== null;
     },
     /** Takes the tag out of the field, before its text is sent or kept. */

@@ -484,13 +484,27 @@ describe('chat clicks while the More menu is open', () => {
     expect([menuOpen(env), env.composer.querySelector('.rb-t')?.textContent]).toEqual([false, 'Your line manager approves it.']);
   });
 
-  it('highlights the original and closes the menu on a quote', async () => {
+  it('boxes the quoted words for a while where the browser cannot highlight them, and closes the menu on a quote', async () => {
     const env = await mountWith([...HISTORY, { ...HISTORY[0], id: 3, reply: { messageId: 2, quote: 'line manager' } }, { ...HISTORY[1], id: 4 }]);
     await openMenu(env, 4);
+    const lines = [{ left: 20, top: 120, width: 60, height: 27 }, { left: 0, top: 147, width: 45, height: 27 }];
+    Object.assign(env.doc, { createRange: () => ({ setStart() {}, setEnd() {}, getClientRects: () => lines, getBoundingClientRect: () => ({ top: 120, height: 54 }) }) });
+    const answer = answerOf(env, 2);
+    const drawn = () => env.msgs.parentElement!.querySelectorAll('.quotemarks i').map((box) => {
+      const at = box.style as unknown as Record<'left' | 'top' | 'width' | 'height', string>;
+      return [at.left, at.top, at.width, at.height];
+    });
 
     fire(find(env, '[data-action="quote-jump"]'), 'click');
 
-    expect([menuOpen(env), answerOf(env, 2).classList.contains('hl')]).toEqual([false, true]);
+    expect([menuOpen(env), answer.classList.contains('hl'), answer.querySelectorAll('i').length, drawn()]).toEqual([
+      false,
+      false,
+      0,
+      [['20px', '120px', '60px', '27px'], ['0px', '147px', '45px', '27px']],
+    ]);
+    await vi.advanceTimersByTimeAsync(1800);
+    expect(drawn()).toEqual([]);
   });
 
   it.each([
