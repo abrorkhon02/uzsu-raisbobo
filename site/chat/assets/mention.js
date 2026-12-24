@@ -327,8 +327,8 @@ function commandGrid(list, q) {
     const words =
       item.type === 'new'
         ? [glyph('plus'), make('span', { class: 'n' }, item.name)]
-        : item.type === 'routines'
-          ? [glyph('clock'), make('span', { class: 'n' }, item.name), make('span', { class: 'to' }, glyph('chevron', 16))]
+        : item.type === 'routines' || item.type === 'reminders'
+          ? [glyph(item.type === 'routines' ? 'clock' : 'bell'), make('span', { class: 'n' }, item.name), make('span', { class: 'to' }, glyph('chevron', 16))]
           : [make('span', { class: 'n cm' }, ...command(item.name, q)), make('span', { class: 'd' }, item.meta)];
     const pencil = item.own
       ? make('div', { role: 'gridcell' }, make('button', { type: 'button', class: 'rowbtn', id: `at-e${at}`, 'data-edit': at, tabindex: '-1', 'aria-label': `Edit ${item.name}` }, glyph('edit')))
@@ -342,7 +342,7 @@ function commandGrid(list, q) {
     .map((name) => ({ name, held: under(name) }))
     .filter(({ held }) => held.length > 0)
     .map(({ name, held }) => make('div', { role: 'rowgroup', 'aria-label': name }, make('div', { class: 'glabel', 'aria-hidden': 'true' }, name), ...held));
-  const adds = rows.filter(({ item }) => item.type === 'routines' || item.type === 'new').map(({ node }) => node);
+  const adds = rows.filter(({ item }) => ['routines', 'reminders', 'new'].includes(item.type)).map(({ node }) => node);
   return make(
     'div',
     { role: 'grid', id: 'at-list', 'aria-label': 'Commands' },
@@ -737,6 +737,8 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       const list = exactFirst(found, st.q);
       const routines = pageCommand(open, `/${typedName(st.q).trim()}`) === 'routines';
       if (open.includes('routines') && (routines || 'routines'.startsWith(typedName(st.q)))) list.push({ type: 'routines', name: 'Routines' });
+      // Its typed name belongs to the built-in skill that asks for the reminders, so the line under the list opens the page.
+      if (open.includes('reminders') && 'reminders'.startsWith(typedName(st.q))) list.push({ type: 'reminders', name: 'Reminders' });
       if (skills.list !== null && (st.q === '' || found.length === 0)) {
         list.push({ type: 'new', name: 'New skill', seed: found.length === 0 && SKILL_NAME.test(typedName(st.q)) ? { name: st.q } : {} });
       }
@@ -868,7 +870,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       return tagAt(before, row.kind, rest);
     }
     if (row.type === 'new') return toSheet(row.seed);
-    if (row.type === 'routines' || row.type === 'page') return toPage(row.page ?? 'routines');
+    if (row.type === 'routines' || row.type === 'reminders' || row.type === 'page') return toPage(row.page ?? row.type);
     const { skill } = row;
     if (row.own) {
       // The loaded list stays: it knows the name now in the field, which closes the list.

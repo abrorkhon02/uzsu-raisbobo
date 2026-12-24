@@ -327,7 +327,7 @@ describe('the brief switched off by its recipient', () => {
   it('sends that person nothing on the next tick, and the others still get theirs', async () => {
     const store = new MemoryStore();
     const sent: number[] = [];
-    await store.schedules.setBrief(7001, false);
+    await store.routines.setBriefOn(7001, false);
 
     await runBriefTick({
       store,
@@ -343,5 +343,66 @@ describe('the brief switched off by its recipient', () => {
     });
 
     expect(sent).toEqual([7002]);
+  });
+});
+
+describe("the recipient's own days and time", () => {
+  /** What each tick at these times sent, for a person who set `plan` at `setAt`. */
+  const ticks = async (plan: { days: number[]; minuteOfDay: number }, setAt: string, times: string[]): Promise<boolean[]> => {
+    const { store, state, tick } = setup(new Date(setAt));
+    await store.routines.setBriefPlan(7001, plan, new Date(setAt));
+    const went: boolean[] = [];
+    for (const time of times) {
+      state.now = new Date(time);
+      went.push(await tick());
+    }
+    return went;
+  };
+  const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
+
+  it('bring it on those days from that minute on, and not at BRIEF_HOUR', async () => {
+    // Monday 9 and Tuesday 10 November, for Mondays and Wednesdays at 09:30.
+    const times = ['2026-11-09T07:00:00.000Z', '2026-11-09T08:29:59.000Z', '2026-11-09T08:30:00.000Z', '2026-11-09T08:35:00.000Z', '2026-11-10T08:30:00.000Z', '2026-11-11T08:30:00.000Z'];
+    expect(await ticks({ days: [1, 3], minuteOfDay: 570 }, '2026-11-08T12:00:00.000Z', times)).toEqual([false, false, true, false, false, true]);
+  });
+
+  it("changed after today's brief went out, count from the next day", async () => {
+    const { store, state, sent, tick } = setup(new Date('2026-11-09T07:00:00.000Z'));
+    expect(await tick()).toBe(true);
+
+    await store.routines.setBriefPlan(7001, { days: EVERY_DAY, minuteOfDay: 600 }, new Date('2026-11-09T07:30:00.000Z'));
+    const went: boolean[] = [];
+    for (const time of ['2026-11-09T09:00:00.000Z', '2026-11-10T07:00:00.000Z', '2026-11-10T09:00:00.000Z']) {
+      state.now = new Date(time);
+      went.push(await tick());
+    }
+
+    expect(went).toEqual([false, false, true]);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('set to a time already past today, count from the next day', async () => {
+    expect(await ticks({ days: EVERY_DAY, minuteOfDay: 420 }, '2026-11-09T06:30:00.000Z', ['2026-11-09T06:35:00.000Z', '2026-11-10T06:00:00.000Z'])).toEqual([false, true]);
+  });
+
+  it.each([
+    ['goes out exactly six hours after its time', '2026-11-09T13:00:00.000Z', true],
+    ['is skipped a second later', '2026-11-09T13:00:01.000Z', false],
+  ])('a brief that is late %s', async (_late, at, went) => {
+    expect(await ticks({ days: EVERY_DAY, minuteOfDay: 480 }, '2026-11-08T12:00:00.000Z', [at])).toEqual([went]);
+  });
+
+  it('a brief of 23:58 goes out by the tick after midnight, as the one of its own day', async () => {
+    const { store, state, sent, tick } = setup(new Date('2026-11-09T22:57:00.000Z'));
+    await store.routines.setBriefPlan(7001, { days: EVERY_DAY, minuteOfDay: 23 * 60 + 58 }, new Date('2026-11-09T12:00:00.000Z'));
+    const went: boolean[] = [];
+    for (const time of ['2026-11-09T22:57:00.000Z', '2026-11-09T23:02:00.000Z', '2026-11-09T23:07:00.000Z', '2026-11-10T22:58:00.000Z']) {
+      state.now = new Date(time);
+      went.push(await tick());
+    }
+
+    expect(went).toEqual([false, true, false, true]);
+    expect(sent).toHaveLength(2);
+    expect([...store.jobRuns.keys()]).toEqual(['brief:2026-11-09:7001', 'brief:2026-11-10:7001']);
   });
 });

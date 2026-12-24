@@ -26,7 +26,7 @@ describe('where every tool stands', () => {
       status: ['status_round', 'status_round_report'],
       meetings: ['create_meeting', 'list_meetings', 'update_meeting', 'cancel_meeting'],
       reminders: ['set_reminder', 'list_reminders', 'cancel_reminder'],
-      routines: ['schedule_skill', 'list_routines', 'stop_routine'],
+      routines: ['set_routine', 'list_routines', 'stop_routine'],
       polls: ['mention_people', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message'],
       notion_edit: ['notion_create_page', 'notion_append', 'notion_update_property'],
       memory: ['forget_message', 'save_to_knowledge'],

@@ -1042,3 +1042,73 @@ Decision: Rais never jokes about Linear, tickets or the task board, in any tier 
 Why: a member of the team complained in a group, and the owner agreed on 2026-12-24 that it annoys everybody and is to stop. The instructions themselves had named Linear as a target for jokes.
 Status: built 2026-12-24.
 Overrules: Linear as a target for jokes.
+
+### D-142 2026-12-24 A routine is work Rais does at a set time
+
+Decision: a routine is a request in the person's own words with days and a time. It needs no skill. The daily brief is one of them, with its own days and time per person. Execs may run five at once. "Only when it matters" keeps a routine quiet when there is nothing to tell. In the chat Rais shows a card with Save, Edit and Cancel. Reminders leave the Routines page and get their own, where they can be deleted.
+Why: owner, 2026-12-24, "why is a routine is a reminder?", "we need a proper routines like: 1. Send me morning briefs at 9 AM everyday about my tasks for the day 2. Send me summaries of Superheroes chat everyday what happened the day before", "yes build the routines as drawn, plus only when it matters".
+Status: partial 2026-12-24. Built 2026-12-24: storage, runs, "only when it matters", own days and time of the brief, the app calls, the card in the chat, the pages, the docs. Missing: the full review and the release. Later, not decided: posting a routine to a group, watching a chat, preparing actions, preparation before each meeting, sharing a routine.
+Overrules: D-122 where it lists reminders under Routines, needs a skill for a schedule, sets a schedule without a card and allows three.
+
+### D-143 2026-12-24 Tasks of the Supreme Council go to its Planning thread
+
+Decision: the board, the new tasks and the reminders of the German leadership group stand in its thread "Planning", not in General.
+Why: owner, 2026-12-24, "supreme council send tasks in planning thread plz".
+Status: done 2026-12-24 in the server's `config/departments.json`; the board moved.
+Overrules: D-112 where it names the group without a thread.
+
+### D-144 2026-12-24 The Deadline Goose is removed for good
+
+Decision: the bot left the Superheroes group, its server account, backups and database are deleted, its repository is archived. One last copy of the database and the code is kept on the server. Rais said goodbye in the group.
+Why: owner, 2026-12-24, "yes remove goose for good, keep the last copy", "let raisbobo say bye bye to him".
+Status: done 2026-12-24. The restore of the last copy was tested. The bot in BotFather and its own Linear key are left to the owner.
+Overrules: nothing. It ends the takeover of D-088.
+
+### D-145 2026-12-24 Open tasks without a post are posted once in their group
+
+Decision: open assigned tasks that never had a post in the group of their board get one, silently and without private messages.
+Why: owner, 2026-12-24, "could you backfill all curr tasks once again that weren't sent into groups?"
+Status: done 2026-12-24, 14 posts. A single run, no feature.
+Overrules: the silent start of D-112 for the tasks that were there before.
+
+### D-146 2026-12-24 The two leadership groups are not named in Notion
+
+Decision: the Notion workspaces mention neither the Star Chamber nor the Supreme People's Council.
+Why: owner, 2026-12-24, "find & remove all mentions of Star Chamber or Supreme Ppls Council from notion workspaces".
+Status: done 2026-12-24, 7 mentions on two UK pages removed, none found in the German workspace. Pages that no connected account can open were not checked.
+Overrules: nothing.
+
+### D-147 2026-12-24 Rais changes and removes text in Notion
+
+Decision: Rais finds every mention of something in the Notion workspaces and changes or removes it, with a card that shows the old and the new text before anything changes. Notion can also be updated by hand through the account of UzSU UK.
+Why: owner, 2026-12-24, sent as an idea, "I want to ask Rais to find every mention of something in the Notion workspaces and remove it, with a card to confirm."
+Status: not started. It follows the routines. Today Rais adds a page, adds text at the end and changes one database field, for execs, and no live edit has been made yet.
+Overrules: nothing.
+
+### D-148 2026-12-24 The promo video follows the routines
+
+Decision: the video of Rais is recorded right after the routines are live.
+Why: owner, 2026-12-24, "can we record the video after that finally? PROMO TIME".
+Status: not started. The audience is open.
+Overrules: D-124 where the app opening first everywhere comes before the video.
+
+### D-149 2026-12-24 One Settings page
+
+Decision: a Settings page, opened from the person's name in the menu, holds everything: "My tasks" on top, what runs by itself (morning brief, routines, reminders), what is about the person (memory, details, Google Calendar) and more (skills, what Rais can do, "My feedback", giving feedback). Members see it without the parts for execs. "My cases" becomes "My feedback", and the word "cases" goes from the app.
+Why: owner, 2026-12-24, "host all settings and possibilities here too!", "yes build the settings page as drawn; put my tasks (call tasks not cases everywhere) to up top".
+Status: not started. The drawing is approved.
+Overrules: the Memory page as the only page behind the name.
+
+### D-150 2026-12-24 The video follows the Settings page
+
+Decision: the video, 90 seconds in phone format with calm motion graphics, is made after the Settings page and shows it.
+Why: owner, 2026-12-24, "video after the settings page we'll show it tehre too".
+Status: not started.
+Overrules: the order in D-148.
+
+### D-151 2026-12-24 One task on several boards, and a shorter list
+
+Decision: the same new task for people on several boards is one card with a line of names per board. A list that comes back shorter because the person took something out replaces the card it came from. A title or nickname counts only while a note or the current message asks for it.
+Why: owner, 2026-12-24, "we could've formatted it better", "it should've canceled the earlier version of the confirm card here", "I had removed memory of addressing my your highness it still does tho".
+Status: built with the routines, 2026-12-24.
+Overrules: D-132 where different boards made a numbered list.

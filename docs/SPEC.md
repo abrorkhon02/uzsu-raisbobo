@@ -1625,9 +1625,9 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   answer and an answer shown whole. It stands under the bubble, first from the left; the actions of the
   newest answer follow it on the same line, or below it where the screen is too narrow for both. The
   toolbar of an older answer opens under it. Under an answer shown whole it gives way to the thread line.
-- On a phone, with the composer's keyboard open, the plus menu opens and closes without taking the
-  focus from the field. A press on a person in a sent message takes the focus off it, so their card
-  never comes with the keyboard.
+- The open plus menu has the focus, on a phone too, so no keyboard stands under it. Going one step
+  back (Escape or Telegram's Back) returns the focus to the plus. A press on a person in a sent message
+  takes the focus off the field, so their card never comes with the keyboard.
 - Nothing inside a thread leads into another thread: no "Continue in a thread", no thread
   line under an answer and no "Start thread" in its menu. A thread already under one of
   its answers opens from the menu.
@@ -1908,10 +1908,8 @@ whole bars with the player's own ticks.
 | --- | --- | --- |
 | `mentions` | `query`, `kind?` | `{ rows: [{ kind, id, name, second?, namesake? }], kinds, search? }`, at most 8 rows and kinds together. `query` is a string of at most 100 characters; `kind` is `person`, `page`, `runbook`, `team` or `group`. Anything else is a 400. |
 | `skills` | none | `{ skills: [...] }`, the person's own first, `{ id, name, text }` by name, then the built-in ones, `{ id, name, title, line, run }` or with `start` in place of `run`: `run` is a message that needs no more words, `start` a text to be finished, with a `hint` of what is missing or the kind of thing to `pick` next. |
-| `skill_save` | `id?`, `name`, `text`, `schedule?` | `{ state: "ok", skill: { id, name, text } }`, `taken`, `full` (20 a person) or `gone` (the skill of that `id` is not there). `schedule` is `{ days, time, on }`, for a new skill only: what `skill_delete` gave back, so that Undo restores it. The answer then carries `schedule` too, with `on: false` when three others run by now, or null below exec. A name or text that cannot be kept, or a text with the access key of a feedback case, is a 400. |
-| `skill_delete` | `id` | `{ state: "ok", schedule }` or `gone`. `schedule` is `{ days, time, on }`, or null when the skill never ran by itself. |
-| `routines` | none | `{ brief, skills, reminders }`. `brief` is `{ on, hour, next }`, or null for who gets none. `skills` holds `{ id, name, days, time, next, on, paused }`, `days` as 1 (Monday) to 7 and `time` in Berlin; empty below exec. `reminders` holds the private ones still to come, `{ id, text, repeat, at, next, on }`. |
-| `routine_switch` | `kind`, `on`, `id?` | `{ state: "ok" }`, `gone`, `full` or `passed` (a one-time reminder whose time has gone by: it stays switched off, and the list no longer names it). `kind` is `brief`, `skill` or `reminder`; all but the brief need an `id`. |
+| `skill_save` | `id?`, `name`, `text`, `schedule?` | `{ state: "ok", skill: { id, name, text } }`, `taken`, `full` (20 a person) or `gone` (the skill of that `id` is not there). `schedule` is `{ days, time, on, quiet }`, for a new skill only: what `skill_delete` gave back, so that Undo restores the skill and its routine together. The answer then carries `schedule` too, with `on: false` when five others are on by now, or null below exec and when 20 routines are kept already. A name or text that cannot be kept, or a text with the access key of a feedback case, is a 400. |
+| `skill_delete` | `id` | `{ state: "ok", schedule }` or `gone`. `schedule` is `{ days, time, on, quiet }` of the skill's routine, or null when it had none. |
 
 - With no word and no kind, `rows` holds up to 3 things the person picked in their last 10 questions with picks and may
   still name, and `kinds` the kinds in which they have anything.
@@ -1960,31 +1958,103 @@ typed behind the name added to it: `/monday only UK`. The code is `src/skills/` 
 **Everything in the "/" list.** The list also holds what the app does without the model: `/feedback`, `/cases`, `/memory`,
 `/chat`, `/routines` and `/skills`. `/cases`, `/my-cases` and spellings like them open the person's own cases, and
 `/skills` shows the whole list. Sent on its own, such a command opens its page and sends no message.
+Under the rows of the list stand "Routines" (leadership, outside threads) and "Reminders", which open those two pages.
+`/reminders` itself is the built-in skill that asks for the reminders.
 In the private Telegram chat `/skills` answers with the list as text: the person's own skills first, then the built-in
 ones their rank opens and, while feedback is on, `/feedback` and `/cases`. `/memory`, `/chat`, `/routines` and `/skills`
 itself are left out there. When a group cannot be checked and no other one opens a summary, the list comes without
 `/summary`. `/cases` says where the cases are. Neither calls the model. The exec `/help` names `/skills`.
 
-**Skills that run by themselves.** An exec tells Rais in the own private chat, "run /monday every Monday at 9", and it is
-set at once (`schedule_skill`, `list_routines`, `stop_routine` in `src/skills/routineTools.ts`). There is no form for it.
-A person has at most 3. The code is `src/skills/schedule.ts` and `src/skills/due.ts`.
+**Routines.** A routine is work Rais does by itself for one person at a set time: a request in the person's own words
+under a title, or one of their skills. It needs days of the week and one Berlin time, and its answer goes to the private
+Telegram chat. Only leadership has routines. A person may have 5 on at once and keep 20, on and off; a skill has one at
+most, and deleting the skill deletes it. The morning brief is one of the routines for who gets it, with its own days and
+time (see "Morning brief"), and counts toward neither limit. A reminder is not a routine: it repeats fixed words. The code
+is `src/skills/` (`schedule.ts`, `due.ts`, `routineTools.ts`, `saveRoutine.ts`) and `src/web/routineCalls.ts`.
 
-- A schedule is weekdays and one Berlin time. Every minute the due ones run, three at a time, as the question `/name` of
-  their person in the main chat, on Haiku, and the answer goes to the private Telegram chat.
+*In the chat.* `set_routine`, `list_routines` and `stop_routine` are offered to an exec in their own private chat or a
+chat of the app, never in a thread, a follow-up on an answer page or a run. In a group or a topic of the private chat,
+when the words may ask for a routine, Rais says in one line to ask in the private chat.
+
+- `set_routine` posts a card with Save, Edit and Cancel, and nothing is stored before Save. A day left out means every
+  day and a time left out means 09:00; a change keeps what it does not name. A change, and starting one again, is a card
+  too. `quiet` is "Only when it matters".
+- The call is refused in a turn with a file, a mail or words of others. The text must be words the person typed. A title
+  or text with the access key of a feedback case is refused. The model writes the title; without a usable one it is the
+  first words.
+- No card is posted when it runs like that already, when 5 are on, or for a new one when 20 are kept. A name that fits
+  none or several is asked back with the names there are.
+- The card shows the title (for a skill `/name`, for the brief "Morning brief"), the sentence asked (none for the brief),
+  the line "Daily 8:00" with "(was ...)" for a change, and "Only when it matters", or "Every time" when that is switched
+  off. It expires after 10 minutes like any card.
+- Save checks the exec rank, the access key and both limits again, and that nothing changed it since the card was made.
+  It switches the routine on, and one press makes a new one once. The finished card reads "✅ Superheroes recap: Daily
+  8:00. Next on Fri 25 Dec 2026, 08:00.", or why nothing was saved: "⚠️ Not saved: 5 routines are on already. Stop one
+  first."
+- In Telegram, Edit (`act:ed:<id>`) asks "What should change?" as a forced reply, and the reply in the private chat
+  replaces the card with a new one; "also on Friday" changes the same card. The question is held in memory, so after a
+  restart a reply to it is an ordinary message. In the app, Edit opens the form filled from the card; its Save makes the
+  call and then cancels the card.
+- `stop_routine` switches a routine or the brief off at once, with no card. `list_routines` names them all, the brief
+  included.
+
+*Runs.* Every minute the due ones run, three at a time, as a question of their person in the main chat (the words of the
+routine, or `/name` of its skill), on Haiku.
+
 - A run only looks things up: `SCHEDULED_TOOLS` is the list, `web_search` is on it, and every other tool is refused by the
   runner too. A card, a message to somebody else or a change never comes out of a run.
-- The access of the person is asked of Telegram before each run. Who is no exec any more gets no run, and the schedule goes
+- The access of the person is asked of Telegram before each run. Who is no exec any more gets no run, and the routine goes
   off without a word. A lookup that failed is tried again, switches nothing off and does not count as a failed date.
 - The date is over before the answer is sent, so an answer never comes twice. A date more than 6 hours past is skipped.
-  A run is tried 3 times; then the person is told the next date. After 3 dates in a row without an answer, or when the chat
-  cannot be reached, it is paused.
-- Deleting a skill deletes its schedule. Undo saves both again; when three others run by then, it comes back switched off.
+  A date is tried 3 times, 10 minutes apart; then the person is told the next date. After 3 dates in a row without an
+  answer, or when the chat cannot be reached, the routine is paused.
+- A stop of the process claims nothing more, waits up to 5 s for the runs under way and then up to 5 s for the answers
+  already going out. A run cut off counts as no failure and runs when its claim is over.
+- A change, a switch-off or a deletion ends a run under way without its answer.
 
-A private reminder that is switched on again counts toward the person's limit of private reminders.
+*Only when it matters.* The model answers `[[nothing-new]]` and nothing else when there is nothing the person needs to know
+or do. The marker counts only alone, after a look-up ran and none failed, was left out or was held back: then nothing is
+sent, the question leaves the chat and the run counts as good. With a failed look-up or with none it is a failed run. A
+chat summary judges itself (`QUIET_SUMMARY_RULE`) when the chat was read in full, a chat without messages for those days
+is silence too, and in such a run a summary is made beside other look-ups.
 
-The Routines page lists the morning brief, the scheduled skills and the private reminders, each with a switch. A switched
-off reminder has the status `off` in `chat_reminders`; the brief's switch is `memory_settings.brief`. `/brief` still answers
-who has switched the morning message off.
+*Calls of the app.* All are POST with `initData`. A malformed body, or an access key in a title or text, is a 400. A
+routine is `{ id, kind, title, text, skill, days, time, next, on, paused, quiet }`: `kind` is `brief`, `own` or `skill`,
+`skill` is `{ id, name }` or null, `days` are 1 (Monday) to 7, `time` is Berlin's and `next` is null when off. The brief
+has the id `brief`, no title, text or skill, and is never paused or quiet. Changes share the limit of skill saves.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `routines` | none | `{ routines, mayPlan }`, the brief first for who gets one, then the others by name. Below exec the list is empty and `mayPlan` is false. |
+| `routine_create` | `text` (1 to 1,000) or `skill` (the id of an own skill), `days`, `time`, `quiet?`, `id?` (a UUID the page keeps for one new routine), `card?` | `{ state: "ok", routine }`, `full`, `kept_full` or `gone` (not a skill of theirs). A known `id`, or a skill that has a routine, brings that one to what is sent and switches it on, so a Save sent twice makes one. Both `text` and `skill`, or an `id` of somebody else, is a 400; below exec a 403. |
+| `routine_change` | `id` or `brief`, `days`, `time`, `quiet?`, `text?`, `on?` (true from the form of a card), `card?` | `{ state: "ok", routine }`, `gone`, `full` or `changed` (only with `card`). What is the same already stays untouched; at the same time of day a run that is due still comes, with the new words, while its weekday stays among the days. `text` for a skill routine, and `text` or `quiet` for the brief, is a 400. |
+| `routine_delete` | `id` | `{ state: "ok", routine }` or `gone`. The skill stays. The brief cannot be deleted. |
+| `routine_restore` | `routine`, as `routine_delete` gave it | `{ state: "ok", routine }` (off when five others are on), `kept_full` or `gone`. |
+| `routine_switch` | `id` or `brief`, `on` | `{ state }`: `ok`, `gone` or `full`. A reminder is not switched here, a 400. |
+| `reminders` | none | `{ reminders: [{ id, text, repeat, at, next, on }] }`, the person's private ones, for every tier. |
+| `reminder_switch` | `id`, `on` | `{ state }`: `ok`, `gone`, `full` (the person's limit of private reminders) or `passed` (a one-time reminder whose time has gone by: it stays off, and the list no longer names it). |
+| `reminder_delete` | `id` | `{ state }`: `ok` or `gone`. |
+
+`card` names the waiting card whose form was saved: once the routine is stored, that card ends as saved, in the app and in
+Telegram. A newer card that took its place ends in its stead. When the save is refused
+it keeps waiting. A new title is written only when the words differ from those of the card. `changed` is the answer when the
+routine was changed after the card was made: that change stays, as with Save on the card.
+
+The page keeps one `id` for a new routine until it is saved or its words are emptied. When the answer to a save was lost,
+other words typed over the old ones without emptying the field therefore change that first routine.
+
+A title written by the form is the answer of the default model within 4 s, else the first words; it is written again when
+the text changes.
+
+*Pages.* The Routines page lists the brief and the routines, each with a switch; a paused one says so. A row opens the
+form: "What should Rais do?" (the skill's name for a skill routine, nothing for the brief), the days, the time, "Only when
+it matters" (not for the brief), Save, and a bin with Undo (not for the brief). "New routine" opens the same form empty,
+with three ideas. The Reminders page lists the private reminders, each with a switch; a row shows the whole text and
+Delete, which can be undone until the offer closes, and "New reminder" starts the sentence "Remind me every " in the
+field.
+
+A switched off reminder has the status `off` in `chat_reminders`; the brief's switch is `memory_settings.brief`. `/brief`
+still answers who has switched the morning message off.
 
 **The brief in the app.** `/brief` answers there with Markdown of its own (`src/brief/card.ts`): the date, then Today (the
 meetings of the person, asked for or invited to, that have not ended), Due today, Late, Next 3 days, Stuck, To review and
@@ -2424,6 +2494,7 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
 | `status` | `status_round`, `status_round_report` |
 | `meetings` | `create_meeting`, `list_meetings`, `update_meeting`, `cancel_meeting` |
 | `reminders` | `set_reminder`, `list_reminders`, `cancel_reminder` |
+| `routines` | `set_routine`, `list_routines`, `stop_routine` |
 | `polls` | `create_poll`, `close_poll`, `poll_results`, `poll_non_voters`, `pin_message`, `unpin_message`, `mention_people` |
 | `notion_edit` | `notion_create_page`, `notion_append`, `notion_update_property` |
 | `memory` | `forget_message`, `save_to_knowledge` |
@@ -2911,7 +2982,7 @@ A HEIC photo (`.heic`, `.heif`, or any name when the content is HEIC) is turned 
 - Limits: images up to 5 MiB (the largest photo size within it), HEIC photos up to 20 MiB, PDFs up to 20 MiB (the Bot API download limit) and 30 pages for every tier, any other file up to 20 MiB; all files of one turn together up to 20 MiB, because files go to the model inline as base64 (about +33%) and the Claude API refuses requests over 32 MB. When the turn total is over the limit, a replied-to or forwarded file is dropped first and only the asker's own files are refused. Pages are read from the bytes: the largest `/Count` of a `/Type /Pages` object, else the `/Type /Page` objects, and never from a PDF with compressed object streams (`/ObjStm`). An unknown count is refused for a member with a fixed line (no model call, no cap slot); an exec is held to the size cap, and the spend guard prices it at 100 pages. The count is made once, when the file is prepared. A download is read as a stream and stopped at the limit; redirects are refused. A member who already used the day's cap triggers no download.
 - Over a limit, an unsupported document (addressed only), a failed download or a file the model rejects (HTTP 400 or 413) gets one fixed line, never stored. This holds for the message's own file only: a replied-to or forwarded file that fails any check is dropped and the turn goes on as text, so "forget this" works. When such files are left out (by a check or a turn total), the reply context of the request ends with one data line giving their count, not stored in chat memory; a drop by a turn total logs `file_refused` with reason `turn_total` or `turn_pages` and the count. Over-limit and unsupported files make no model call and, for a member, take nothing from the daily cap; an answered request with a file counts once.
 - File bytes are not stored: they stay in process memory for the request and are sent to Anthropic. Chat memory keeps the caption plus `[photo]`, `[PDF: name]`, `[image: name]`, `[file: name]` (only for an ending that is read, also when that file is refused later), `[GIF]` or `[sticker 😂]` (`[sticker]` without an emoji; so file names and captions), and the answer, which can quote the file's content. Logs carry the kind, format, size, pages, characters and reason only, never a file name, caption or emoji.
-- A turn that carries a file (its own or a replied-to one) refuses `set_reminder`, `cancel_reminder` and `forget_message` at tool dispatch; the model is told to ask for that change in a plain text message. One exception: when every file of the turn is in the message it replies to (not one the sender forwarded), `forget_message` is allowed, so "forget this" works on a document. Read tools and card tools stay available, because the asker presses the card.
+- A turn that carries a file (its own or a replied-to one) refuses `set_reminder`, `cancel_reminder`, `set_routine`, `stop_routine` and `forget_message` at tool dispatch; the model is told to ask for that change in a plain text message. One exception: when every file of the turn is in the message it replies to (not one the sender forwarded), `forget_message` is allowed, so "forget this" works on a document. Read tools and card tools stay available, because the asker presses the card.
 - The spend guard prices an image at a fixed 6,000-token bound and a PDF at 6,000 tokens a page (100 pages when unknown), not by base64 size, and a file read into text at one token a character, which is above what ordinary text takes but is no bound for every script.
 - Cost estimate (Anthropic docs, approximate): an image is about width x height / 750 tokens, at most roughly 1,600 after scaling; a PDF page is about 1,500 to 3,000 text tokens plus about 1,600 for its image. At Sonnet 5.5 input of $2 per million tokens one image is about $0.003 and one 20-page PDF about $0.06 to $0.18; at Haiku 5.5 ($0.10) a 5-page PDF is under $0.002.
 
@@ -3038,6 +3109,9 @@ is kept apart, see "Feedback"):
   Notion's last edit time, the last read time and `public_url` (the web link of
   the page when it is published to the web in Notion, otherwise null). The
   source of the search index.
+- `Routine`: id (that of the skill for a skill's routine), telegram user id, title and text (the person's own words) or a
+  skill id, weekdays, Berlin time, next date, on or off, "only when it matters", failures, pause and claim. The days and
+  time a person set for the morning brief are `brief_days`, `brief_minute` and `brief_set_at` in `memory_settings`.
 - `JobRun`: a claim key (primary key), a status (`running`, `failed` or
   `finished`), the instant it was claimed and the instant it finished (`null`
   until then). One table for every scheduled job; the key names the job:
@@ -3355,7 +3429,7 @@ error class. Never a name, email, position or question text.
 
 ## Morning brief
 
-Once a day, at 08:00 Europe/Berlin (`BRIEF_HOUR`), RaisBobo sends one
+Each day the person chose, at their Berlin time (every day at 08:00, `BRIEF_HOUR`, for whoever set none), RaisBobo sends one
 HTML message to each recipient in the `brief` list of
 `config/access.json` (without the register, to `BRIEF_TELEGRAM_ID`). Each
 recipient has a claim of their own (`brief:<date>:<telegram id>`), so one
@@ -3365,6 +3439,10 @@ data; no model call is made, so the brief costs nothing and no data can steer
 its wording. A recipient can also ask for it at any time with `/brief` in private
 chat; for an exec who is not a recipient it is an ordinary question, and with the
 brief off it gets no answer at all.
+
+Each recipient sets their own days and time, in the chat or on the Routines page, and may switch the brief off. The time
+set is stored with the moment of setting (`brief_days`, `brief_minute`, `brief_set_at` in `memory_settings`): a time that
+had already passed that day when it was set starts on the next chosen day. Saving the same days and time changes nothing.
 
 Linear (all configured workspaces): only the open issues assigned to the
 recipient. The recipient is matched as for `/tasks`: the `linearEmail` of their
@@ -3415,22 +3493,19 @@ summary in an expandable quote, with an
 `Open Linear` URL button when an issue was read. Split with `splitHtml`. Logs carry `brief_sent` with counts, or `brief_failed`
 with the error class.
 
-The job ticks every 5 minutes, the first tick at startup: at or after
-`BRIEF_HOUR`, a finished legacy `brief:<date>` row for today's Berlin date
-means the brief already went out and nobody gets another (a failed read of it
-sends nothing, and the next tick asks again). Otherwise, for each recipient an
-absent `brief:<date>:<telegram id>` claim is inserted as `running`, the
-recipient is checked with the exec rule (with the register on) before the
-brief is built and again just before it is sent, because building takes long
-enough for a removal to land in between; the check before the send asks
-Telegram afresh instead of trusting the one-minute membership cache. Then the
-brief is sent. A recipient the
-rule does not allow at either check, or a failed check, marks the claim `failed`, so the next tick asks again; a failure before
-or during the send marks the claim `failed` too, so a later tick the same day
-retries it; a restart after the hour fills a brief that was missed. Once the send has
-returned, a failing write of the `finished` status only logs
-`brief_finish_failed` and leaves the claim `running`, so no tick can send the
-brief twice. There is no make-up for earlier days.
+The job ticks every 5 minutes, the first tick at startup. For each recipient it takes the date whose brief is due: today
+once the time has come, else yesterday, so that a time just before midnight is served after it. A date more than 6 hours
+past its time is not sent. A finished legacy `brief:<date>` row for that date means the brief already went out and nobody
+gets another (a failed read of it sends nothing, and the next tick asks again). Otherwise an absent
+`brief:<date>:<telegram id>` claim of the date the brief was due on is inserted as `running`. For a recipient who switched
+the brief off the claim is finished without a brief, with the `:tasks-open` row. The recipient is checked with the exec
+rule (with the register on) before the brief is built and again just before it is sent, because building takes long enough
+for a removal to land in between; the check before the send asks Telegram afresh instead of trusting the one-minute
+membership cache. Then the brief is sent. A recipient the rule does not allow at either check, or a failed check, marks
+the claim `failed`, so the next tick asks again; a failure before or during the send marks the claim `failed` too, so a
+later tick retries it within the 6 hours, and a restart fills a brief that was missed. Once the send has returned, a
+failing write of the `finished` status only logs `brief_finish_failed` and leaves the claim `running`, so no tick can send
+the brief twice.
 
 ## Notion knowledge
 
@@ -4271,13 +4346,15 @@ The posts in the groups go out either way.
 
 - Brief sent: the reminder is not sent, the run counts the person as `briefed`,
   and the snoozes of that day are dropped.
-- Brief being sent, or not yet sent less than 30 minutes after `BRIEF_HOUR`: the
-  reminder waits (`waiting`, and the run is tried again after 10 minutes).
-- Brief failed, withheld or switched off 30 minutes after `BRIEF_HOUR`: the
-  reminder goes out. When it has something to send it first takes the morning, by
-  finishing the recipient's brief claim of the day, so no brief follows it: the
-  other parts of that brief (GitHub, health, mail) are not sent that day. With
-  nothing to send, the brief stays free to come later.
+- The person's brief is planned for that day, no later than 30 minutes after `REMINDER_HOUR` (or at `BRIEF_HOUR`,
+  with no time of their own): the brief's time counts. While it is being sent, or not yet sent less than 30 minutes
+  after its time, the reminder waits (`waiting`, and the run is tried again after 10 minutes).
+- Such a brief failed or withheld 30 minutes after its time: the reminder goes out. When it has something to send it
+  first takes the morning, by finishing the recipient's brief claim of the day, so no brief follows it: the other parts
+  of that brief (GitHub, health, mail) are not sent that day. With nothing to send, the brief stays free to come later.
+- Brief switched off, not on that weekday, or set later than 30 minutes after `REMINDER_HOUR`: the reminder goes at its
+  own hour and takes nothing from the brief, so a later brief still comes. Only a task without a due date that was put
+  off until today is told by the reminder alone.
 - Brief sent but its Linear part could not be read, or no Linear user matched: the
   recipient's `brief:<date>:<telegram id>:tasks-open` row is written and the
   reminder brings the tasks.
@@ -4758,7 +4835,7 @@ voice messages are not transcribed), `MODEL_DEFAULT`, `MODEL_STRONG`, `LOG_LEVEL
 `DEBUG` (must be unset; the start is refused when it is set),
 `BRIEF_TELEGRAM_ID` (fallback only: without `config/access.json` it is the one
 brief recipient; with the file present, setting it stops the start),
-`BRIEF_HOUR` (default 8), `NOTION_TOKEN_DE` and `NOTION_TOKEN_UK` (each
+`BRIEF_HOUR` (default 8, for whoever set no time of their own), `NOTION_TOKEN_DE` and `NOTION_TOKEN_UK` (each
 optional, no spaces, at least 20 characters; the legacy `NOTION_TOKEN` means
 `NOTION_TOKEN_DE` and cannot be set together with it),
 `MAIL_WATCH_HOURS` (at most four Berlin hours, default `7,18`), `GITHUB_TOKEN`

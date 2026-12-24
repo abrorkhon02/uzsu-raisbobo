@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
+import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionStatus, ONLY_WHEN_IT_MATTERS, personStatus, pollStatus, reminderStatus, routineStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
 import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { cardDateTime, weekdayDateTime } from '../clock';
@@ -7,6 +7,8 @@ import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type Lin
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
 import { redactEmails } from '../notion/write';
+import { clockTime, shortTimes } from '../skills/due';
+import { ROUTINE_TEXT_MAX, ROUTINE_TITLE_MAX } from '../skills/types';
 import { safeUrl } from '../reminders/html';
 import { expandableQuote, htmlToPlain } from '../format/html';
 import { escapeHtml, singleLine, textBlock } from '../text';
@@ -137,6 +139,29 @@ const createIssueFields = {
   labelNames: labelNameList.optional(),
   writeId,
 };
+
+const routineTimes = {
+  /** ISO weekdays, 1 Monday to 7 Sunday, in order. */
+  days: z.array(z.number().int().min(1).max(7)).min(1).max(7),
+  /** Minutes after midnight on the Berlin wall clock. */
+  minuteOfDay: z.number().int().min(0).max(24 * 60 - 1),
+  quiet: z.boolean(),
+};
+
+/**
+ * What every routine card holds. By what it is `of` it has, besides, `routineId`, the routine it changes, null for a new
+ * one and for the morning brief, which each person has once; `text`, what Rais is asked each time in the person's words,
+ * their own or the sentence of the skill; and `before`, what it changes as that was when the card was posted.
+ */
+const routineFields = {
+  kind: z.literal('save_routine'),
+  askerName: z.string(),
+  title: z.string().min(1).max(ROUTINE_TITLE_MAX),
+  ...routineTimes,
+  /** The next run as an ISO UTC string, known once the card is saved. */
+  nextAt: z.string().optional(),
+};
+const routineText = z.string().min(1).max(ROUTINE_TEXT_MAX);
 
 /** One step of a linear_batch card: a new issue, a change to an existing issue, or a comment on one. */
 const batchStepSchema = z.discriminatedUnion('action', [
@@ -294,6 +319,11 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     dueAt: z.string().min(1),
     repeat: z.enum(REMINDER_REPEATS),
   }),
+  z.discriminatedUnion('of', [
+    z.object({ of: z.literal('own'), ...routineFields, routineId: z.uuid().nullable(), skill: z.null(), text: routineText, before: z.object({ ...routineTimes, title: z.string(), text: z.string() }).optional() }),
+    z.object({ of: z.literal('skill'), ...routineFields, routineId: z.uuid().nullable(), skill: z.object({ id: z.uuid(), name: z.string().min(1) }), text: routineText, before: z.object(routineTimes).optional() }),
+    z.object({ of: z.literal('brief'), ...routineFields, routineId: z.null(), skill: z.null(), text: z.null(), before: z.object(routineTimes).optional() }),
+  ]),
   z.object({
     kind: z.literal('send_idea'),
     title: z.string().min(1).max(MAX_IDEA_TITLE_CHARS),
@@ -490,6 +520,7 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
     case 'pin_message':
     case 'unpin_message':
     case 'chat_reminder':
+    case 'save_routine':
     case 'send_idea':
     case 'meeting_create':
     case 'meeting_update':
@@ -537,6 +568,42 @@ interface CardParts {
   /** A Telegram list card: the header is a plain line the rest follows at once, not a bold one with a blank line. */
   list?: boolean;
 }
+
+export type RoutinePayload = Extract<ActionPayload, { kind: 'save_routine' }>;
+
+/** What a routine card is about: "/monday" for a skill, else the title. */
+const routineName = ({ skill, title }: RoutinePayload): string => (skill === null ? title : `/${skill.name}`);
+
+/** The times of a routine card, each with what it was when the card changes it: "Daily 7:30 (was Daily 8:00)". */
+function routineLines({ days, minuteOfDay, quiet, before }: RoutinePayload): string[] {
+  const times = shortTimes(days, minuteOfDay);
+  const old = before && shortTimes(before.days, before.minuteOfDay);
+  return [`${times}${was(old === times ? undefined : old)}`, ...(quiet ? [ONLY_WHEN_IT_MATTERS] : before?.quiet === true ? ['Every time'] : [])];
+}
+
+/** A routine card as the form of the app takes it, in the shape of the `routines` call. */
+export interface RoutineCard {
+  /** The routine it changes, "brief" for the morning brief; null for a new one. */
+  id: string | null;
+  kind: 'own' | 'skill' | 'brief';
+  title: string | null;
+  text: string | null;
+  skill: { id: string; name: string } | null;
+  days: readonly number[];
+  time: string;
+  quiet: boolean;
+}
+
+export const routineCard = ({ of, routineId, skill, title, text, days, minuteOfDay, quiet }: RoutinePayload): RoutineCard => ({
+  id: of === 'brief' ? 'brief' : routineId,
+  kind: of,
+  title: of === 'own' ? title : null,
+  text: of === 'own' ? text : null,
+  skill,
+  days,
+  time: clockTime(minuteOfDay),
+  quiet,
+});
 
 /** Where a card is read. Only a list of Linear changes is worded differently in the two. */
 type CardSurface = 'telegram' | 'app';
@@ -684,16 +751,21 @@ function extraFacts(step: CreateStep): string[] {
 const teamOf = ({ teamName, teamWorkspace, teamNameShared }: CreateStep): string =>
   teamNameShared && teamWorkspace ? `${shown(teamWorkspace, 32)}: ${shown(teamName)}` : shown(teamName);
 
-/** Everything two new tasks must share to read as one task for several people. */
+/** Everything two new tasks must share to read as one task for several people; the board may differ. */
 const taskKey = (step: CreateStep): string =>
-  JSON.stringify([step.title, step.teamId, step.description, step.dueDate, step.priority ?? 0, [...(step.labelIds ?? [])].sort(), step.sourceUrl ?? null]);
+  JSON.stringify([step.title, step.description, step.dueDate, step.priority ?? 0, [...(step.labelIds ?? [])].sort(), step.sourceUrl ?? null]);
+
+const onOneBoard = (steps: readonly CreateStep[]): boolean => steps.every((step) => step.teamId === steps[0]!.teamId);
 
 /** Whether a list is the same new task for different people: all but the owner equal, somebody named and nobody twice. */
 function isOneTaskForPeople(steps: readonly BatchStep[]): steps is CreateStep[] {
   if (steps.length < 2 || !steps.every(isCreate)) return false;
   const owners = steps.flatMap((step) => (step.assigneeId === null ? [] : [step.assigneeId]));
   const key = taskKey(steps[0]!);
-  return owners.length > 0 && new Set(owners).size === owners.length && steps.every((step) => taskKey(step) === key);
+  if (owners.length === 0 || new Set(owners).size !== owners.length || !steps.every((step) => taskKey(step) === key)) return false;
+  // One person has an account of their own in each workspace, so across boards the names tell people apart.
+  const names = steps.flatMap((step) => (step.assigneeName === null ? [] : [step.assigneeName]));
+  return onOneBoard(steps) || new Set(names).size === names.length;
 }
 
 const folded = (text: string): string => expandableQuote(escapeHtml(textBlock(text)));
@@ -739,12 +811,18 @@ function listCardParts(payload: BatchPayload, today: string | undefined, page: B
     const task = steps[0]!;
     const named = steps.filter((step) => step.assigneeName !== null).length;
     const nobody = steps.length - named;
-    const names = steps.slice(from, page?.to).flatMap((step) => (step.assigneeName === null ? [] : [shown(step.assigneeName)]));
+    const namesOf = (of: readonly CreateStep[]): string => of.flatMap((step) => (step.assigneeName === null ? [] : [shown(step.assigneeName)])).join(', ');
+    const onPage = steps.slice(from, page?.to);
+    const together = onOneBoard(steps);
+    const boards = [...new Set(onPage.map((step) => step.teamId))].map((board) => onPage.filter((step) => step.teamId === board));
+    const people = together
+      ? [namesOf(onPage)].filter((names) => names !== '').map(escapeHtml)
+      : ['', ...boards.map((of) => `<b>${escapeHtml(teamOf(of[0]!))}:</b> ${escapeHtml(namesOf(of) || 'nobody assigned')}`)];
     const due = task.dueDate === null ? 'no date' : `due ${taskDay(task.dueDate, today)}`;
     return card(`New task for ${named} ${named === 1 ? 'person' : 'people'}`, [
       `<b>${escapeHtml(shown(task.title, MAX_TITLE_ON_CARD))}</b>`,
-      escapeHtml([teamOf(task), due, ...extraFacts(task)].join(' · ')),
-      names.length === 0 ? null : escapeHtml(names.join(', ')),
+      escapeHtml([...(together ? [teamOf(task)] : []), due, ...extraFacts(task)].join(' · ')),
+      ...people,
       nobody === 0 ? null : `⚠️ ${nobody} ${nobody === 1 ? 'task has' : 'tasks have'} nobody assigned`,
       task.description ? folded(task.description) : null,
     ]);
@@ -887,6 +965,11 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
         block: null,
       };
     }
+    case 'save_routine': {
+      const lines = routineLines(payload).join('\n');
+      const text = payload.text === null ? null : textBlock(payload.text);
+      return { header: singleLine(routineName(payload)), issue: escapeHtml(text ?? lines), detail: text === null ? null : `\n${escapeHtml(lines)}`, block: null };
+    }
     case 'send_idea':
       return {
         header: 'Send this idea to the developer?',
@@ -963,6 +1046,7 @@ export function runsWithOthers(payload: ActionPayload): boolean {
     case 'notion_append':
     case 'notion_update_property':
     case 'chat_reminder':
+    case 'save_routine':
       return true;
     case 'linear_batch':
       return payload.steps.every((step) => step.action !== 'comment');
@@ -1111,6 +1195,9 @@ function withoutAddresses(payload: ActionPayload): ActionPayload {
       return { ...payload, pollQuestion: payload.pollQuestion && ruled(payload.pollQuestion) };
     case 'chat_reminder':
       return { ...payload, text: ruled(payload.text) };
+    // The person's own words, shown to them alone: they save what they read.
+    case 'save_routine':
+      return payload;
     default:
       return { ...payload, title: ruled(payload.title) };
   }
@@ -1208,6 +1295,18 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
           ...fact('When', Number.isNaN(due.getTime()) ? 'unknown time' : cardDateTime(due)),
           ...fact('Repeats', payload.repeat === 'none' ? null : payload.repeat),
           ...fact('In', (payload.chatTitle == null ? '' : shown(payload.chatTitle)) || 'this chat'),
+        ],
+      };
+    }
+    case 'save_routine': {
+      const { before, quiet } = payload;
+      return {
+        what: before === undefined ? 'Save a routine' : 'Change a routine',
+        title: singleLine(routineName(payload)),
+        ...textOf(payload.text),
+        facts: [
+          ...fact('When', shortTimes(payload.days, payload.minuteOfDay), before && shortTimes(before.days, before.minuteOfDay)),
+          ...(quiet || before?.quiet === true ? fact(ONLY_WHEN_IT_MATTERS, quiet ? 'Yes' : 'No', before && (before.quiet ? 'Yes' : 'No')) : []),
         ],
       };
     }
@@ -1312,6 +1411,8 @@ function resultTarget(payload: ActionPayload): string {
       return payload.pollQuestion === null ? 'Message' : escapeHtml(shown(`Poll: ${payload.pollQuestion}`, MAX_TITLE_ON_CARD));
     case 'chat_reminder':
       return escapeHtml(shown(payload.text, MAX_TITLE_ON_CARD));
+    case 'save_routine':
+      return escapeHtml(shown(routineName(payload), MAX_TITLE_ON_CARD));
     case 'send_idea':
       return escapeHtml(shown(payload.title, MAX_TITLE_ON_CARD));
     case 'meeting_create':
@@ -1395,6 +1496,8 @@ export function cardResultText(
       return pollStatus.done[payload.kind];
     case 'chat_reminder':
       return reminderStatus.done(weekdayDateTime(new Date(payload.dueAt)));
+    case 'save_routine':
+      return routineStatus.done(resultTarget(payload), shortTimes(payload.days, payload.minuteOfDay), routineNext(payload));
     case 'send_idea':
       return ideaStatus.done;
     case 'meeting_create': {
@@ -1562,7 +1665,8 @@ export function cardResults(payload: ActionPayload, run: CardRun, today: string)
   // A change that was made in part is not done, and its sentence says what is missing.
   const state = end === 'done' || end === 'unconfirmed' ? end : 'failed';
   const identifier = payload.kind === 'create_issue' ? created?.identifier : 'identifier' in payload ? payload.identifier : undefined;
-  return [toldResult(items[0]!, state, identifier, cardResultLink(payload, outcome, created)?.url ?? null, state === 'done' ? null : actionSentence(payload, state, outcome, note, targets))];
+  const result = toldResult(items[0]!, state, identifier, cardResultLink(payload, outcome, created)?.url ?? null, state === 'done' ? null : actionSentence(payload, state, outcome, note, targets));
+  return [state === 'done' && payload.kind === 'save_routine' && payload.nextAt !== undefined ? { ...result, next: payload.nextAt } : result];
 }
 
 function toldResult({ what, title }: CardItem, state: CardResult['state'], identifier: string | undefined, url: string | null, sentence: string | null): CardResult {
@@ -1611,6 +1715,8 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
       return pollCardStatus(payload.kind, state, isPollNote(note) ? note : undefined);
     case 'chat_reminder':
       return reminderCardStatus(payload.dueAt, state, isReminderNote(note) ? note : undefined);
+    case 'save_routine':
+      return routineCardStatus(payload, state, isRoutineNote(note) ? note : undefined);
     case 'send_idea':
       return ideaCardStatus(state);
     case 'meeting_create':
@@ -1648,6 +1754,8 @@ export type NotionNote = 'partial' | keyof typeof notionStatus.rejected;
 export type PollNote = keyof typeof pollStatus.rejected;
 /** Why a reminder card ended without a reminder: its time passed, or the chat is full. */
 export type ReminderNote = keyof typeof reminderStatus.rejected;
+/** Why a routine card ended without saving anything. */
+export type RoutineNote = keyof typeof routineStatus.rejected;
 /** Why an officer's Linear card ended without a change at the press. */
 export type LinearNote = keyof typeof linearStatus.rejected;
 /** Why a meeting card ended without its change, or that a scheduled meeting's Meet link is not open. */
@@ -1670,7 +1778,7 @@ export interface InviteTargetResult {
   /** Project members missing from the read-back after the write, by name. */
   dropped?: string[];
 }
-export type CardNote = InviteNote | FoundNote | PersonNote | NotionNote | PollNote | ReminderNote | LinearNote | MeetingNote;
+export type CardNote = InviteNote | FoundNote | PersonNote | NotionNote | PollNote | ReminderNote | RoutineNote | LinearNote | MeetingNote;
 
 const isFoundNote = (note: CardNote | undefined): note is FoundNote => note === 'already' || note === 'in_linear';
 
@@ -1686,6 +1794,9 @@ const isPollNote = (note: CardNote | undefined): note is PollNote => note !== un
 
 const REMINDER_NOTES: readonly string[] = Object.keys(reminderStatus.rejected);
 const isReminderNote = (note: CardNote | undefined): note is ReminderNote => note !== undefined && REMINDER_NOTES.includes(note);
+
+const ROUTINE_NOTES: readonly string[] = Object.keys(routineStatus.rejected);
+const isRoutineNote = (note: CardNote | undefined): note is RoutineNote => note !== undefined && ROUTINE_NOTES.includes(note);
 
 const MEETING_NOTES: readonly string[] = [...Object.keys(meetingStatus.rejected), 'not_open', 'late'];
 const isMeetingNote = (note: CardNote | undefined): note is MeetingNote => note !== undefined && MEETING_NOTES.includes(note);
@@ -1703,6 +1814,16 @@ function reminderCardStatus(dueAt: string, state: CardState, note: ReminderNote 
   if (state === 'done') return reminderStatus.done(weekdayDateTime(new Date(dueAt)));
   if (state === 'failed') return note === undefined ? reminderStatus.failed : reminderStatus.rejected[note];
   if (state === 'interrupted') return reminderStatus.interrupted;
+  return cardStatus[state];
+}
+
+const routineNext = ({ nextAt }: RoutinePayload): string => (nextAt === undefined ? '' : weekdayDateTime(new Date(nextAt)));
+
+/** A routine card says when the routine runs next, or in plain words why nothing was saved. */
+function routineCardStatus(payload: RoutinePayload, state: CardState, note: RoutineNote | undefined): string | null {
+  if (state === 'done') return routineStatus.saved(routineNext(payload));
+  if (state === 'failed') return note === undefined ? routineStatus.failed : routineStatus.rejected[note];
+  if (state === 'interrupted') return routineStatus.interrupted;
   return cardStatus[state];
 }
 
@@ -1757,6 +1878,8 @@ export class InviteTargetsFailed extends Error {
 
 export interface ExecutionResult {
   identifier: string | null;
+  /** When a saved routine runs next. */
+  nextAt?: Date;
   /** Link to a created issue. */
   url?: string;
   /** A Notion write that landed in part: the page to check (the created page, or the target of an append). */
@@ -1946,6 +2069,8 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       throw new Error('a poll or pin is run by the action service, never through Linear');
     case 'chat_reminder':
       throw new Error('a reminder is stored by the action service, never through Linear');
+    case 'save_routine':
+      throw new Error('a routine is stored by the action service, never through Linear');
     case 'send_idea':
       throw new Error('an idea is stored by the action service, never through Linear');
     case 'meeting_create':

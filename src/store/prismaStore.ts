@@ -8,7 +8,7 @@ import type { BatchResult } from '../services/batchPages';
 import type { EndedRow } from '../services/cardEnd';
 import { profileName, profileUsername } from '../membership/profile';
 import { PrismaNoteStore, purgeNotesOf } from '../notes/prismaNoteStore';
-import { PrismaScheduleStore } from '../skills/prismaScheduleStore';
+import { PrismaRoutineStore } from '../skills/prismaRoutineStore';
 import { PrismaSkillStore } from '../skills/prismaSkillStore';
 import { normalizeName } from '../people';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
@@ -242,13 +242,13 @@ const PENDING_MEMBER: Prisma.MemberWhereInput = { doneAt: null, leftAt: null };
 export class PrismaStore extends PrismaReminderStore implements Store {
   readonly notes: PrismaNoteStore;
   readonly skills: PrismaSkillStore;
-  readonly schedules: PrismaScheduleStore;
+  readonly routines: PrismaRoutineStore;
 
   constructor(prisma: PrismaClient) {
     super(prisma);
     this.notes = new PrismaNoteStore(prisma);
     this.skills = new PrismaSkillStore(prisma);
-    this.schedules = new PrismaScheduleStore(prisma);
+    this.routines = new PrismaRoutineStore(prisma);
   }
 
   async createPending(action: NewPendingAction): Promise<void> {
@@ -1694,6 +1694,13 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       }
       return (await tx.$executeRaw`UPDATE "chat_reminders" SET ${change}, "claimed_at" = NULL WHERE ${mine}`) > 0 ? 'ok' : 'gone';
     });
+  }
+
+  async cancelPrivateReminder(userId: number, id: string): Promise<boolean> {
+    const count = await this.prisma.$executeRaw`
+      UPDATE "chat_reminders" SET "status" = 'canceled', "claimed_at" = NULL
+      WHERE "id" = ${id}::uuid AND "chat_id" = ${BigInt(userId)} AND "created_by" = ${BigInt(userId)} AND "status" IN ('active', 'off')`;
+    return count > 0;
   }
 
   purgeChatReminders(before: Date): Promise<number> {

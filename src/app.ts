@@ -5,6 +5,7 @@ import { AnswerDelivery } from './bot/answerDelivery';
 import { fallbackRegister, type AccessRegister } from './accessRegister';
 import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
+import type { BriefFacts } from './skills/briefRoutine';
 import { GroupAnswers } from './bot/answers';
 import { callbackComposer, earlyCallbacksComposer, noteUndoComposer } from './bot/callbacks';
 import { DEV_MESSAGE_READ_DAYS, devMessagesComposer } from './devMessages';
@@ -60,7 +61,7 @@ import type { Transcriber } from './model/transcribe';
 import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { homeTeam, NO_GROUPS } from './reminders/departments';
-import { ActionService } from './services/actions';
+import { ActionService, type SavedRoutine } from './services/actions';
 import { confirmCards, type ConfirmOutcome, type PressedCards } from './services/confirmCards';
 import { LiveWork } from './bot/liveWork';
 import { ChatMemory } from './memory/chatMemory';
@@ -146,6 +147,8 @@ export interface AppOptions {
   newId?: () => string;
   /** Builds the morning brief on demand; the /brief command uses it. */
   brief?: BriefProvider;
+  /** BRIEF_HOUR: when the morning brief comes to those who set no time of their own; absent, the chat tools know no brief. */
+  briefHour?: number;
   /** BRIEF_TELEGRAM_ID; read only by the fallback register, when `register` is absent. */
   briefTelegramId?: number;
   /**
@@ -302,6 +305,7 @@ export function createApp(options: AppOptions): App {
     calendarOptions && google
       ? new Meetings({ google, store: options.store, clock, logger, accountEmail: calendarOptions.settings.accountEmail, ...(calendarOptions.sleep ? { sleep: calendarOptions.sleep } : {}) })
       : null;
+  const briefFacts: BriefFacts | null = options.brief === undefined || options.briefHour === undefined ? null : { gets: (userId) => register.brief.includes(userId), hour: options.briefHour };
   const actions = new ActionService({
     store: options.store,
     linear: options.linear,
@@ -313,6 +317,8 @@ export function createApp(options: AppOptions): App {
     memory,
     linkTargets,
     ideasInbox: options.ideasOwner != null,
+    holdsKey: async (texts) => (await feedback?.chat.holdsKey(texts)) ?? false,
+    ...(briefFacts === null ? {} : { brief: briefFacts }),
     stateKeptFor: options.people.all.map((person) => person.telegramId),
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
@@ -361,6 +367,7 @@ export function createApp(options: AppOptions): App {
   const tools = new ToolRunner({
     ideasInbox: ideasOn,
     ...(feedback === null ? {} : { feedback: feedback.chat }),
+    ...(briefFacts === null ? {} : { brief: briefFacts }),
     ...(detailsOn ? { details: { open: (target) => details.open(target) } } : {}),
     linear: options.linear,
     people: options.people,
@@ -486,6 +493,13 @@ export function createApp(options: AppOptions): App {
     return run;
   };
 
+  const endSavedCard = async (userId: number, cardId: string, saved: SavedRoutine): Promise<void> => {
+    const { after } = await actions.endSavedCard(userId, cardId, saved);
+    if (after !== undefined) background(after);
+  };
+
+  const routineCard = (userId: number, cardId: string) => actions.routineCard(userId, cardId);
+
   const work = new LiveWork(clock, pick);
   const answers = new GroupAnswers();
   const details = new DetailsService({ store: options.store, access, delivery, clock, logger, background, answers, enabled: detailsEnabled, pages: options.pages, botUsername });
@@ -606,6 +620,10 @@ export function createApp(options: AppOptions): App {
     background,
     ...(options.brief ? { brief: options.brief } : {}),
     briefRecipients: register.brief,
+    changedByReply: async (userId, repliedTo) => {
+      const card = actions.cardOfReply(userId, repliedTo);
+      return card === undefined ? null : actions.cardUnderChange(userId, card);
+    },
     ...(calendarOptions ? { calendarAdmin: calendarOptions.settings.adminTelegramId } : {}),
     people: options.people,
     store: options.store,
@@ -669,6 +687,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, actions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
-    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

@@ -229,6 +229,26 @@ it('a case opens, takes details and is withdrawn by its key or by the reference 
   expect(shownIn.filter((text) => text.startsWith('💬 Feedback · Germany')).map((text) => [text.includes('Twice this month'), text.endsWith('Withdrawn')])).toEqual([[true, false], [false, true]]);
 });
 
+it('an access key goes into no routine: not in a new one, a changed text, or the title or text of one brought back', async () => {
+  const { h, ask } = await world();
+  const [, { shown }] = await ask(TG.dilnoza, { op: 'readers', ...FORM });
+  const { key } = (await ask(TG.dilnoza, { op: 'send', request: REQUEST, ...FORM, text: WORDS, anonymous: true, shown }))[1];
+  const when = { days: [1], time: '09:00' };
+  h.model.script(text('Late tasks'));
+  const [, { routine }] = await ask(TG.amina, { text: 'List my late tasks', ...when }, 'routine_create');
+  const kept = routine as { id: string };
+  const words = `Read the replies of ${String(key)}`;
+
+  const refused = [400, { state: 'bad_request' }];
+  expect(await ask(TG.amina, { text: words, ...when }, 'routine_create')).toEqual(refused);
+  expect(await ask(TG.amina, { id: kept.id, text: words, ...when }, 'routine_change')).toEqual(refused);
+  expect(await ask(TG.amina, { routine: { ...kept, id: TRIP, text: words } }, 'routine_restore')).toEqual(refused);
+  expect(await ask(TG.amina, { routine: { ...kept, id: TRIP, title: String(key) } }, 'routine_restore')).toEqual(refused);
+
+  expect(await ask(TG.amina, {}, 'routines')).toEqual([200, { routines: [kept], mayPlan: true }]);
+  expect(h.model.requests).toHaveLength(1);
+});
+
 it('an access key that is spoken starts no turn and is stored nowhere, its recording is let go, and a look that fails counts as a key', async () => {
   let said = 'The boat is open from 10am till 12pm';
   const there = await world({ transcribe: () => Promise.resolve({ text: said, seconds: 3 }) });

@@ -32,7 +32,7 @@ import { feedbackCalls } from './feedbackCalls';
 import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
 import { Conversations, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
 import { mentionCalls, type MentionAction } from './mentionCalls';
-import { routineCalls, type RoutineAction } from './routineCalls';
+import { isRoutineAction, routineCalls, type RoutineAction } from './routineCalls';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 import { typedBy } from '../notes/said';
 import { noteLines, type ShownNoteLine } from '../notes/shown';
@@ -299,7 +299,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
 
   const holdsKey = async (texts: readonly string[]): Promise<boolean> => (await deps.feedback?.holdsKey(texts)) ?? false;
   const { calls: fieldCalls, picksNow, rowPicks, rowSkills } = mentionCalls({ answer, holdsKey, mayChange: (userId) => maySkill(userId, now().getTime()) });
-  const routines = routineCalls({ answer, mayChange: (userId) => maySkill(userId, now().getTime()) });
+  const routines = routineCalls({ answer, holdsKey, mayChange: (userId) => maySkill(userId, now().getTime()) });
   const notes = noteCalls({ answer, now, holdsKey, mayChange: (userId) => mayNote(userId, now().getTime()) });
   const feedback = deps.feedback === undefined ? null : feedbackCalls({ answer, desk: deps.feedback, now, mayCall: (userId) => mayFeedback(userId, now().getTime()) });
   const calls = conversationCalls({
@@ -1037,7 +1037,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'react') return react(userId, body);
       if (action === 'targets') return targets(userId);
       if (action === 'mentions' || action === 'skills' || action === 'skill_save' || action === 'skill_delete') return fieldCalls[action](userId, body);
-      if (action === 'routines' || action === 'routine_switch') return routines[action](userId, body);
+      if (isRoutineAction(action)) return routines[action](userId, body);
       if (isNoteAction(action)) return notes[action](userId, body);
       return calls[action](userId, body);
     },

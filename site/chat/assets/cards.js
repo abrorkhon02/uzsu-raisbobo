@@ -1,9 +1,10 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=6fa58435a820';
-import { kit, rehome } from './draw.js?v=fe8506d033b4';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=1f37af9ad8cf';
+import { kit, rehome } from './draw.js?v=04346e32d293';
 import { iconOf, itemNodes, measure, metaOf, sayOf, shortOf, yesOf } from './items.js?v=4eccf822f3fa';
 import { linkAttributes, webAddress } from './links.js?v=05b81d165018';
+import { berlin, whenOf } from './routines.js?v=9b4fb6fa4afd';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
 
 /** Taps are ignored while a card is on its way, so a double tap never answers the next one. */
@@ -41,7 +42,7 @@ const DONE = {
   add_comment: 'Comment added in Linear', linear_invite: 'Person added in Linear', save_fact: 'Saved to the knowledge base', forget_message: 'Message forgotten',
   update_person: 'People register updated', notion_create_page: 'Page saved in Notion', notion_append: 'Added to a Notion page', notion_update_property: 'Notion page changed',
   create_poll: 'Poll posted', close_poll: 'Poll closed', pin_message: 'Message pinned', unpin_message: 'Message unpinned', chat_reminder: 'Reminder set',
-  send_idea: 'Idea sent to the developer', meeting_create: 'Meeting added to Google Calendar', meeting_update: 'Meeting changed in Google Calendar', meeting_cancel: 'Meeting cancelled',
+  save_routine: 'Routine saved', send_idea: 'Idea sent to the developer', meeting_create: 'Meeting added to Google Calendar', meeting_update: 'Meeting changed in Google Calendar', meeting_cancel: 'Meeting cancelled',
 };
 const TRIED = new Set(['done', 'failed', 'unconfirmed']);
 const PLACES = [[/Linear/, ' in Linear'], [/Notion/, ' in Notion'], [/meeting/i, ' in Google Calendar']];
@@ -59,6 +60,11 @@ const outcomesOf = (item) => {
 
 /** The one line of a turn's ended cards: its mark, its words, and the results it opens, where the server told them. */
 export function doneLine(items) {
+  /** When a saved routine comes next, where the server said it. */
+  const nextOf = (results) => {
+    const due = results.length === 1 ? berlin(results[0].next) : null;
+    return due === null ? [] : [`next ${due.day} ${due.time}`];
+  };
   const all = items.flatMap(outcomesOf);
   const tried = all.filter((entry) => TRIED.has(entry.state));
   const made = tried.filter((entry) => entry.state === 'done');
@@ -67,6 +73,8 @@ export function doneLine(items) {
   const results = items.flatMap((item) => (item.state === 'skipped' || item.state === 'left' ? [] : (item.results ?? [])));
   const line = (mark, text) => ({ mark, text, results });
   if (tried.length === 0) {
+    // What a cancelled routine card asked for may have been saved in the app beside it, so it does not say that nothing changed.
+    if (untouched.length === 0 && items.every((item) => item.kind === 'save_routine')) return line('dropped', 'Closed');
     if (untouched.length === 0) return line('dropped', all.length > 1 ? `${all.length} skipped, nothing changed` : 'Skipped, nothing changed');
     return line('changed', items.length === 1 ? sentenceOf(items[0])[0] : tallyOf(items));
   }
@@ -78,7 +86,7 @@ export function doneLine(items) {
   if (unsure && made.length === 0) text = `Not confirmed${placeOf(bad)}`;
   else if (tried.length === 1 && bad.length > 0) text = `Not done${placeOf(bad)}`;
   else if (tried.every((entry) => entry.what === 'New task in Linear')) text = count('task', 'created in Linear');
-  else if (tried.length === 1) text = DONE[tried[0].kind] ?? '1 action done';
+  else if (tried.length === 1) text = [DONE[tried[0].kind] ?? '1 action done', ...nextOf(results)].join(', ');
   else text = count('action', 'done');
   return line(unsure ? 'alert' : bad.length > 0 ? 'failed' : 'done', untouched.length > 0 ? `${text}, ${tallyOf(untouched)}` : text);
 }
@@ -108,6 +116,9 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   const tools = kit(doc, reduced);
   const { make, words, icon, chev, star, fade, reshape, unfold } = tools;
   const { detail, field } = itemNodes(tools);
+  /** Routine cards saved in the form: each says so from then on, also before the next check brings its end. */
+  const inForm = new Set();
+  const lineOfDeck = (items) => (items.every((item) => inForm.has(item.id)) ? { mark: 'done', text: 'Routine saved', results: [] } : doneLine(items));
 
   const svg = (name, size = '16', width = '2.4', cls = name) => icon(name, cls, size, width);
   const button = (cls, key, attrs, ...children) => make('button', { type: 'button', class: cls, 'data-key': key, ...attrs }, ...children);
@@ -188,10 +199,23 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   const busyOf = (item) => item.pending !== undefined || item.state === 'running';
   /** The press a card is under, also between two checks of one at work. */
   const pressOf = (item) => item.pending ?? (item.state === 'running' ? item.ask : undefined);
+  /** The buttons of a routine card: it is saved as it stands, changed in the form of the app, or dropped. */
+  const routineButtons = (item, key, busy, skipping) => {
+    const press = (cls, name, text, spinning) => off(button(cls, `${name}-${key}`, spinning ? { 'aria-busy': 'true' } : {}, doc.createTextNode(text)), busy);
+    return make(
+      'div',
+      { class: 'btns three' },
+      press('yes', 'yes', 'Save', busy && !skipping),
+      ...(item.routine === undefined ? [] : [press('no edit', 'edit', 'Edit', false)]),
+      press('no', 'no', 'Cancel', skipping),
+    );
+  };
   const answer = (record, entry) => {
     const { card: item, key } = entry;
     const busy = busyOf(item);
     const skipping = pressOf(item) === 'skip';
+    // Saved in the form: the card gives way at once.
+    if (inForm.has(item.id)) return [outcome('done', 'done', 'Saved', '')];
     if (item.state === 'waiting' || item.state === 'running' || item.state === 'left') {
       if (item.state === 'left' && !stepped(item)) return [stood(item, 'Left out', '', button('no bring', `bring-${key}`, {}, doc.createTextNode('Bring back')))];
       const chosen = (name) => (goes(entry) || isOut(entry) ? { 'aria-pressed': String(name === (goes(entry) ? 'yes' : 'no')) } : {});
@@ -200,10 +224,11 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       const yes = off(button(`yes${danger === undefined ? '' : ' danger'}`, `yes-${key}`, { ...chosen('yes'), ...(!skipping && busy ? { 'aria-busy': 'true' } : {}) }, ...tick('yes'), doc.createTextNode(sayOf(item.kind))), busy);
       const no = off(button('no', `no-${key}`, { ...chosen('no'), ...(skipping ? { 'aria-busy': 'true' } : {}) }, ...tick('no'), doc.createTextNode('Skip')), busy);
       const told = item.notSkipped === true ? [words('p', { class: 'unskipped' }, `${NOT_SKIPPED}. ${SENTENCES.again[1]}.`)] : [];
+      if (item.kind === 'save_routine') return [...told, routineButtons(item, key, busy, skipping)];
       return [...told, field(key, busy), make('div', { class: 'btns' }, yes, no), ...(stepped(item) ? [button('yes sendmarks', `marks-${key}`, {})] : [])];
     }
     if (isOut(entry)) return [outcome('skipped', 'dropped', 'Left out', '')];
-    if (item.state === 'done' || item.state === 'skipped') return [outcome(item.state, markOf(item.state), item.state === 'done' ? 'Done' : 'Skipped', '')];
+    if (item.state === 'done' || item.state === 'skipped') return [outcome(item.state, markOf(item.state), item.state === 'done' ? 'Done' : item.kind === 'save_routine' ? 'Closed' : 'Skipped', '')];
     const [word, small] = sentenceOf(item);
     if (item.state === 'failed' && item.again === true) return [stood(item, word, small, off(button('yes again1', `again-${key}`, {}, doc.createTextNode('Try again')), item.pending !== undefined))];
     if (item.state === 'failed' && item.asked !== true) return [stood(item, word, small, button('no ask-again', `ask-${key}`, {}, doc.createTextNode('Ask Rais again')))];
@@ -217,6 +242,20 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   const phaseOf = (item) => (busyOf(item) && (item.state === 'waiting' || item.state === 'running') ? `busy ${pressOf(item) === 'skip'}` : `${item.state} ${item.pending ?? ''}`);
   const answerSig = (entry) => `${phaseOf(entry.card)} ${entry.card.again === true} ${entry.card.asked === true} ${entry.card.notSkipped === true} ${isOut(entry)} ${goes(entry)}`;
 
+  /** The clock line of a routine card: its days and time, what they were before a change, and whether it speaks always. */
+  const whenOfCard = (card, part) => {
+    const fact = (label) => part.facts.find((one) => one.label === label);
+    const now = card.routine === undefined ? (fact('When')?.value ?? '') : whenOf(card.routine.days, card.routine.time);
+    const before = fact('When')?.before?.replace(/\b0(?=\d:)/, '');
+    const quiet = fact('Only when it matters');
+    const rule = quiet?.value === 'Yes' ? 'Only when it matters' : quiet?.before === 'Yes' ? 'Every time' : null;
+    const times = before === undefined ? [words('b', {}, now)] : [words('s', {}, before), words('span', { class: 'vh' }, ' to '), words('b', {}, now)];
+    return [
+      make('p', { class: 'when' }, svg('clock', '16', '2'), make('span', {}, ...times)),
+      ...(rule === null ? [] : [words('p', { class: 'rule' }, rule)]),
+    ];
+  };
+
   /** Builds the cards one by one once for their set; a change of one redraws its own answer block only. */
   const carousel = (record, fresh) => {
     const entries = slideItems(record);
@@ -226,7 +265,11 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       record.frame = frame;
       record.slides = entries.map(({ card, part, key }) => {
         const box = make('div', { class: 'answer' });
-        const node = make('div', { class: 'slide', role: 'group', tabindex: '-1' }, words('p', { class: 'where' }, part.what), words('h3', {}, part.title), ...detail(card.kind, part, key, record.full.has(key)), box);
+        const routine = card.kind === 'save_routine';
+        // A routine card says when it runs under its words, in place of the facts of other cards.
+        const head = [...(routine && !part.what.startsWith('Change') ? [] : [words('p', { class: 'where' }, part.what)]), words('h3', {}, part.title)];
+        const told = detail(card.kind, routine ? { ...part, facts: [] } : part, key, record.full.has(key));
+        const node = make('div', { class: routine ? 'slide routine' : 'slide', role: 'group', tabindex: '-1' }, ...head, ...told, ...(routine ? whenOfCard(card, part) : []), box);
         return { node, box, sig: '' };
       });
       const track = make('div', { class: 'track' }, ...record.slides.map((entry) => entry.node));
@@ -459,7 +502,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   };
   const closed = (record) => {
     const { items } = record.deck;
-    const { mark, text, results } = doneLine(items);
+    const { mark, text, results } = lineOfDeck(items);
     const head = [slot(svg(mark, '16', mark === 'changed' || mark === 'dropped' ? '2' : '2.2')), words('span', { class: 'sum' }, text)];
     const bad = mark === 'failed' || mark === 'alert' ? { 'data-worst': 'failed' } : {};
     if (results.length === 0) record.card.replaceChildren(make('div', { class: 'line', ...bad }, ...head));
@@ -517,7 +560,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   const sayClosed = (record) => {
     const { items } = record.deck;
     const [first] = items;
-    const { text } = doneLine(items);
+    const { text } = lineOfDeck(items);
     // The end of the one card on screen was just read out with its title: the line only repeats it.
     const read = record.told === tallyOf(items) || (items.length === 1 && !TOLD.has(first.state) && record.told === `${first.title}, ${WORDS[first.state]}`);
     if (!read && text !== record.told) say(text);
@@ -582,7 +625,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       record.ran = true;
       record.current = null;
       // A run that closes the deck is read out as its closing line, which says it once.
-      sayEnd(record, closedDeck(deck) ? doneLine(deck.items).text : tallyOf(deck.items));
+      sayEnd(record, closedDeck(deck) ? lineOfDeck(deck.items).text : tallyOf(deck.items));
       settle(record, 900, record.card.contains(doc.activeElement));
     } else if (!ran && ended.length > 0) {
       const item = ended.at(-1);
@@ -695,6 +738,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       // With nothing left that runs at once, the cards that ask first are the ones to go through.
       show(record, undecided(listed(record.deck)).length === 0 && undecided(apart(record.deck)).length > 0 ? 'own' : 'cards');
     }
+    else if (has('edit')) act.editRoutine(item);
     else if (has('tolist')) show(record, 'list');
     else if (has('do')) {
       const rows = runnable(record);
@@ -826,6 +870,8 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   };
 
   return {
+    /** The form saved what a routine card asked for. */
+    formSaved: (id) => void inForm.add(id),
     /** Fills the row the list `msgs` holds for each deck. `focused` had the focus before the list was drawn again. */
     paint(msgs, decks, focused = null) {
       const keys = new Set(decks.map((deck) => deck.key));

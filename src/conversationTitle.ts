@@ -16,6 +16,18 @@ export function conversationTitle(question: string): string {
   return end > 0 ? line.slice(0, end) : splitMessage(line, MAX_TITLE_CHARS)[0]!;
 }
 
+const QUOTE_MARKS = /["\u201C\u201D\u201E\u201F\u00AB\u00BB\u2039\u203A]/gu;
+const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Modifier}|\u{FE0F}|\u{200D}|\u{20E3}/gu;
+/** What a model puts around a title: Markdown, single quotes, a closing dot. An apostrophe inside a word stays. */
+const AROUND = /^[\s*_#`'\u2018\u2019\u201A]+|[\s*_`'\u2018\u2019\u201A.:]+$/gu;
+
+/** A title a model wrote, without quotes and emoji; null when it is no title: empty, without a word, on several lines or longer than MAX_TITLE_CHARS. */
+export function writtenTitle(answer: string): string | null {
+  if (answer.trim().includes('\n')) return null;
+  const title = chosenTitle(singleLine(answer.replace(QUOTE_MARKS, '').replace(EMOJI, '')).replace(AROUND, ''));
+  return title !== null && /[\p{L}\p{N}]/u.test(title) ? title : null;
+}
+
 /** The title from a stored question, without the markers of its files or its recording; UNTITLED when there is none. */
 export function titleOfStored(question: string | undefined): string {
   if (question === undefined) return UNTITLED;

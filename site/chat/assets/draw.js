@@ -16,6 +16,7 @@ const ICONS = {
   alert: [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M12 8v5M12 16.5h.01' }]],
   out: [['path', { d: 'M7 17L17 7M9 7h8v8' }]],
   dropped: [['path', { d: 'M7 12h10' }]],
+  clock: [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M12 7v5l3 2' }]],
   changed: [['path', { d: 'M19.5 9A8 8 0 0 0 5 8' }], ['path', { d: 'M5 4v4h4' }], ['path', { d: 'M4.5 15A8 8 0 0 0 19 16' }], ['path', { d: 'M19 20v-4h-4' }]],
   create: [['rect', { x: '4', y: '4', width: '16', height: '16', rx: '4' }], ['path', { d: 'M12 8.5v7M8.5 12h7' }]],
   date: [['rect', { x: '4', y: '5', width: '16', height: '15', rx: '3' }], ['path', { d: 'M4 10h16M9 3v4M15 3v4' }]],

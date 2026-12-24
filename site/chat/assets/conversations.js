@@ -4,7 +4,7 @@
 // nothing of it is written to the browser's storage.
 
 import { caller } from './common.js?v=98a0073fd3a5';
-import { uploadRequest } from './files.js?v=9dbb219c69f9';
+import { uploadRequest } from './files.js?v=451ddda1ff90';
 import { voiceRequest } from './voice.js?v=c93610c956bb';
 
 const UNLOAD_LIMIT_MS = 5000;
@@ -235,8 +235,8 @@ export function chatCalls(initData, told = () => {}) {
     voice: (blob, clientId, type) => voice(blob, clientId, type),
     /** One call of the Memory page, such as `notes` or `noteedit`. */
     note: (action, body) => within(CHECK_LIMIT_MS, `/api/chat/${action}`, body),
-    /** One call of the Routines page, `routines` or `routine_switch`. */
-    routine: (action, body) => within(CHECK_LIMIT_MS, `/api/chat/${action}`, body),
+    /** One call of the Routines or Reminders page. With `keepalive` it also gets out of a page that is closing. */
+    routine: (action, body, keepalive) => (keepalive === true ? call(`/api/chat/${action}`, body, undefined, true) : within(CHECK_LIMIT_MS, `/api/chat/${action}`, body)),
     /** One call of the feedback pages; `op` names it. */
     feedback: (op, fields) => within(CHECK_LIMIT_MS, '/api/chat/feedback', { op, ...fields }),
     rename: (id, title) => call('/api/chat/rename', { conversation: id, title }),

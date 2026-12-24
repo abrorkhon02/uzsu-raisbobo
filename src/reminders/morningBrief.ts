@@ -1,4 +1,4 @@
-import { briefJobKey, tasksOpenKey } from '../brief/schedule';
+import { briefDueOn, briefJobKey, briefTimes, tasksOpenKey } from '../brief/schedule';
 import type { LinearClient, LinearIssue } from '../linear/types';
 import type { People } from '../people';
 import type { Store } from '../store/types';
@@ -7,24 +7,29 @@ import { stateNames, type Recipient } from './directory';
 import { isAssignedTo, isRemoved } from './issues';
 import type { IsoDate } from './types';
 
-/** How long the brief may take from its hour on before the reminder goes out in its place. */
+/** How long the brief may take from its time on before the reminder goes out in its place. */
 const BRIEF_HEAD_START_MINUTES = 30;
 
 /**
  * Whose morning it is for a person who has the brief: `brief` when it brought
- * their tasks, `reminder` when the reminder brings them, `wait` while the brief
- * may still be on its way.
+ * their tasks, `wait` while the brief may still be on its way, `beside` when the
+ * reminder brings them and no brief stands in its way (a later one still comes),
+ * `instead` when the reminder takes the place of a brief that did not go out.
  */
-export type Morning = 'brief' | 'reminder' | 'wait';
+export type Morning = 'brief' | 'wait' | 'beside' | 'instead';
 
-/** Decides without changing anything. `takeOver` must follow before a `reminder` is sent. */
-export async function morningOf(store: Store, recipientId: number, now: Date, briefHour: number): Promise<Morning> {
+/** Decides without changing anything. `takeOver` must follow before a reminder is sent `instead`. */
+export async function morningOf(store: Store, recipientId: number, now: Date, hours: { brief: number; reminder: number }): Promise<Morning> {
   const date = berlinDate(now);
-  if ((await store.jobRunStatus(tasksOpenKey(date, recipientId))) === 'finished') return 'reminder';
+  if ((await store.jobRunStatus(tasksOpenKey(date, recipientId))) === 'finished') return 'beside';
   const status = await store.jobRunStatus(briefJobKey(date, recipientId));
   if (status === 'finished') return 'brief';
-  if (status === 'running' || berlinMinutesOfDay(now) < briefHour * 60 + BRIEF_HEAD_START_MINUTES) return 'wait';
-  return 'reminder';
+  if (status === 'running') return 'wait';
+  const { on, plan } = await store.routines.brief(recipientId);
+  const times = briefTimes(plan, hours.brief);
+  const later = plan !== null && plan.minuteOfDay > hours.reminder * 60 + BRIEF_HEAD_START_MINUTES;
+  if (!on || later || briefDueOn(times, date) === null) return 'beside';
+  return berlinMinutesOfDay(now) < times.minuteOfDay + BRIEF_HEAD_START_MINUTES ? 'wait' : 'instead';
 }
 
 /**

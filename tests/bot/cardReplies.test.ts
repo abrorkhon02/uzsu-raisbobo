@@ -132,6 +132,15 @@ describe('a card made on a change of a waiting card', () => {
     expect(await waiting(s)).toEqual([['Print banners', 'Book the DJ', 'Print menus'], ['Order 40 cards']]);
   });
 
+  it('takes its place when the words take a step out and the rest is all there', async () => {
+    const s = await start();
+    const old = await asked(s, 'banners, a DJ and menus please', [PARTY]);
+
+    await asked(s, 'remove the DJ', [list(task('Print banners'), task('Print menus'))], changeOf(old));
+
+    expect(await waiting(s)).toEqual([['Print banners', 'Print menus']]);
+  });
+
   it('stands beside it when it is of another kind', async () => {
     const s = await start();
     const old = await asked(s, 'menus please', [one('Print menus')]);

@@ -1,6 +1,6 @@
-// The Routines page: what comes to the person by itself, each with a switch. The daily brief, the skills that run at
-// set times and the reminders. It slides over the chat like Memory. Names and texts reach the page only as text nodes
-// and labels, and nothing of them is stored or logged. All days and times are Berlin's.
+// The Routines page, the work Rais does at a set time, and the Reminders page, what Rais tells the person to do. Each
+// row has a switch and opens a sheet. The pages slide over the chat like Memory. Names and texts reach them only as text
+// nodes and labels, and nothing of them is stored or logged. All days and times are Berlin's.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { mount } from './markdown.js?v=4a4feb8aeece';
@@ -13,20 +13,21 @@ const UNDER = 0.24;
 const SHADED = 'brightness(.6)';
 
 const NOT_SAVED = 'Couldn’t save. Try again.';
-const GONE = 'Already deleted';
 const PASSED = 'Its time has passed';
-const FAILED = 'That did not work. Try again.';
-const FULL = { skill: 'Three routines can run at once', reminder: 'Too many reminders are on' };
+const DELETE_FAILED = 'Couldn’t delete. Try again.';
 
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const BERLIN = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Berlin', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
+/** A time as a line says it: "9:00" for "09:00". */
+export const clockOf = (time) => String(time).replace(/^0(?=\d:)/, '');
+
 /** An instant as Berlin reads it; null for what is none. */
-function berlin(iso) {
+export function berlin(iso) {
   const date = new Date(typeof iso === 'string' ? iso : Number.NaN);
   if (Number.isNaN(date.getTime())) return null;
   const part = Object.fromEntries(BERLIN.formatToParts(date).map(({ type, value }) => [type, value]));
-  return { day: `${part.day} ${part.month}`, weekday: part.weekday, time: `${part.hour}:${part.minute}` };
+  return { day: `${part.day} ${part.month}`, weekday: part.weekday, time: clockOf(`${part.hour}:${part.minute}`) };
 }
 
 /** "Daily", "Weekdays", else the days by name; 1 is Monday. */
@@ -37,10 +38,13 @@ function daysOf(days) {
   return sorted.map((day) => DAY_NAMES[day - 1]).join(', ');
 }
 
-/** When it comes, then when it comes next, or that it is off. */
-function lineOf(when, next, on) {
+/** "Daily 9:00" */
+export const whenOf = (days, time) => `${daysOf(days)} ${clockOf(time)}`;
+
+/** When it comes, then when it comes next, or why it does not. */
+function lineOf(when, next, on, still = 'off') {
   const due = berlin(next);
-  const tail = on ? (due === null ? null : `next ${due.day}`) : 'off';
+  const tail = on ? (due === null ? null : `next ${due.day}`) : still;
   return [when, tail].filter((part) => part !== null && part !== '').join(' · ');
 }
 
@@ -51,45 +55,10 @@ function reminderWhen({ repeat, at }) {
   return repeat === 'daily' ? `Daily ${due.time}` : `${due.day} ${due.time}`;
 }
 
-const kindOf = (key) => key.split('_', 1)[0];
-const idOf = (key) => key.slice(kindOf(key).length + 1);
+/** One that comes once has its day in front already. */
+const reminderLine = (reminder, on) => lineOf(reminderWhen(reminder), reminder.repeat === 'none' ? null : reminder.next, on);
 
-/** The rows of the three kinds, each as it is shown; `on` is what a switch says, which a press answers first. */
-function sectionsOf({ brief, skills, reminders }, wanted) {
-  const onOf = (key, item) => wanted.get(key)?.on ?? item.on;
-  const briefRow = () => {
-    const on = onOf('brief', brief);
-    return { key: 'brief', name: 'Daily brief', glyph: 'sun', on, line: lineOf(`Daily ${brief.hour}:00`, brief.next, on) };
-  };
-  const skillRow = (skill) => {
-    const key = `skill_${skill.id}`;
-    const on = onOf(key, skill);
-    const row = { key, name: `/${skill.name}`, glyph: 'bolt', on };
-    if (!on && skill.paused) return { ...row, line: 'Paused after 3 failed runs', warn: true };
-    return { ...row, line: lineOf(`${daysOf(skill.days)} ${skill.time}`, skill.next, on) };
-  };
-  const reminderRow = (reminder) => {
-    const key = `reminder_${reminder.id}`;
-    const on = onOf(key, reminder);
-    // One that comes once has its day in front already.
-    return { key, name: reminder.text, glyph: 'bell', on, line: lineOf(reminderWhen(reminder), reminder.repeat === 'none' ? null : reminder.next, on) };
-  };
-  return [
-    { title: null, rows: brief === null ? [] : [briefRow()] },
-    { title: 'Skills', rows: skills.map(skillRow) },
-    { title: 'Reminders', rows: reminders.map(reminderRow) },
-  ].filter((section) => section.rows.length > 0);
-}
-
-/** What a reply holds; null when it is not the page's lists. */
-function dataOf({ status, body }) {
-  if (status !== 200 || !Array.isArray(body?.skills) || !Array.isArray(body.reminders)) return null;
-  return {
-    brief: body.brief ?? null,
-    skills: body.skills.filter((skill) => typeof skill?.id === 'string' && typeof skill.name === 'string' && Array.isArray(skill.days)),
-    reminders: body.reminders.filter((reminder) => typeof reminder?.id === 'string' && typeof reminder.text === 'string'),
-  };
-}
+const routineName = ({ kind, title, skill }) => (kind === 'brief' ? 'Morning brief' : kind === 'skill' ? `/${skill.name}` : title);
 
 const button = (cls, act, children, attrs = {}) => el('button', { class: cls, type: 'button', 'data-action': act, ...attrs }, ...children);
 
@@ -111,30 +80,29 @@ const rowTree = (row) =>
     button('swbtn', 'rt-switch', [el('span', { class: 'sw', 'aria-hidden': 'true' })], { 'data-id': row.key, role: 'switch', 'aria-checked': String(row.on), 'aria-label': row.name }),
   );
 
-const newTree = (cls) => button(cls, 'rt-new', [icon('plus', 20, '2'), el('span', null, 'New routine')]);
-
 const skeleton = () =>
   el('div', { class: 'mloading rlist', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2, 3].map(() => el('span', { class: 'msk' })));
 
 /**
- * `api.routine(action, body)` is the call; `behind` what the page slides over; `toast(words)` the app's one toast.
- * `edit(id, still)` opens the sheet of a skill, `stand(name)` puts a command in the field, `drafted()` says whether a message stands there and `write(words)` a sentence
- * start. `opened()` runs before the page comes in, `moved()` after it opened or closed, `focusElse()` after it left.
+ * A page of switchable rows. `spec` says what it lists: its `read` call and the items `itemsOf` finds in the reply, the
+ * `row` of one, the `flip` call of its switch, and its words. The rest is as for `routinesPage`.
  */
-export function routinesPage({ root, behind, api, reduced, toast, edit, stand, write, drafted, opened, moved, focusElse }) {
+function listPage(spec, { root, behind, reduced, toast, write, opened, moved, focusElse }) {
   const make = (tree) => mount(document, tree);
-  const page = make(el('section', { class: 'rtpage', 'aria-labelledby': 'rttitle' }));
+  const page = make(el('section', { class: `rtpage ${spec.cls}`, 'aria-labelledby': `${spec.cls}-title` }));
   page.hidden = true;
-  page.append(make(el('header', { class: 'mhead' }, button('mback', 'rt-back', [icon('back'), 'Chat']), el('h2', { id: 'rttitle' }, 'Routines'))), make(el('div', { class: 'mbody' })));
+  page.append(make(el('header', { class: 'mhead' }, button('mback', 'rt-back', [icon('back'), 'Chat']), el('h2', { id: `${spec.cls}-title` }, spec.title))), make(el('div', { class: 'mbody' })));
   root.append(page);
   const title = page.querySelector('h2');
   // Focused when the page comes in, and left out of Tab's round.
   title.setAttribute('tabindex', '-1');
   const body = page.querySelector('.mbody');
 
-  const state = { open: false, load: 'loading', data: null };
+  const state = { open: false, load: 'loading', data: null, adds: true };
   /** Switches pressed and not yet answered: what each shows, and which press that was. */
   const wanted = new Map();
+  /** Rows whose delete waits for its undo to run out. */
+  const taken = new Set();
   let presses = 0;
   let reads = 0;
   /** Counts the openings, so that what an earlier one started does not land on a later one. */
@@ -143,7 +111,7 @@ export function routinesPage({ root, behind, api, reduced, toast, edit, stand, w
   let writes = Promise.resolve();
   /** What is drawn: the rows are only drawn anew when others stand there, so that a switch keeps its motion. */
   let shape = '';
-  /** The card whose skill was opened. */
+  /** The row whose sheet was opened. */
   let pressed = null;
 
   const control = (act, key) => [...body.querySelectorAll(`[data-action="${act}"]`)].find((node) => node.dataset.id === key);
@@ -157,69 +125,64 @@ export function routinesPage({ root, behind, api, reduced, toast, edit, stand, w
     toggle.setAttribute('aria-label', row.name);
   };
 
-  const treesOf = (view, sections) => {
+  const newTree = (cls) => button(cls, 'rt-new', [icon('plus', 20, '2'), el('span', null, spec.add)]);
+
+  const treesOf = (view, rows) => {
+    const add = (cls) => (state.adds ? [newTree(cls)] : []);
     if (view === 'loading') return [skeleton()];
-    if (view === 'failed') return [el('div', { class: 'mcenter' }, el('p', null, 'Couldn’t load routines'), button('mb sec', 'rt-retry', ['Try again']))];
-    if (view === 'empty') return [el('div', { class: 'rempty' }, el('p', null, 'No routines yet'), newTree('mb sec'))];
-    return [
-      ...sections.flatMap(({ title: heading, rows }) => [...(heading === null ? [] : [el('h3', { class: 'dg' }, heading)]), el('div', { class: 'rlist' }, ...rows.map(rowTree))]),
-      newTree('swrow rnew'),
-    ];
+    if (view === 'failed') return [el('div', { class: 'mcenter' }, el('p', null, spec.failed), button('mb sec', 'rt-retry', ['Try again']))];
+    if (view === 'empty') return [el('div', { class: 'rempty' }, el('p', null, spec.none), ...add('mb sec'))];
+    return [el('div', { class: 'rlist' }, ...rows.map(rowTree)), ...add('swrow rnew')];
   };
 
-  const draw = () => {
-    if (!state.open) return;
-    const sections = state.load === 'ready' ? sectionsOf(state.data, wanted) : [];
-    const view = state.load !== 'ready' ? state.load : sections.length === 0 ? 'empty' : 'list';
-    const next = JSON.stringify([view, sections.map((section) => section.rows.map((row) => row.key))]);
-    if (next === shape) {
-      for (const section of sections) section.rows.forEach(patch);
-      return;
-    }
-    shape = next;
-    const active = document.activeElement;
-    const held = body.contains(active) ? { act: active.dataset.action, key: active.dataset.id } : null;
-    const top = body.scrollTop;
-    body.replaceChildren(...treesOf(view, sections).map(make));
-    body.scrollTop = top;
-    if (held !== null) (control(held.act, held.key) ?? title).focus({ preventScroll: true });
-    edges();
-  };
+  const rowsNow = () =>
+    state.load !== 'ready' ? [] : state.data.filter((item) => !taken.has(item.id)).map((item) => spec.row(item, wanted.get(item.id)?.on ?? item.on));
 
   const edges = () => {
     page.classList.toggle('scrolled', body.scrollTop > 0);
     body.classList.toggle('below', body.scrollHeight - body.scrollTop - body.clientHeight > 1);
   };
 
-  /** Reads the lists; a quiet read leaves what is shown when it fails. */
+  const draw = () => {
+    if (!state.open) return;
+    const rows = rowsNow();
+    const view = state.load !== 'ready' ? state.load : rows.length === 0 ? 'empty' : 'list';
+    const next = JSON.stringify([view, rows.map((row) => row.key)]);
+    if (next === shape) return rows.forEach(patch);
+    shape = next;
+    const active = document.activeElement;
+    const held = body.contains(active) ? { act: active.dataset.action, key: active.dataset.id } : null;
+    const top = body.scrollTop;
+    body.replaceChildren(...treesOf(view, rows).map(make));
+    body.scrollTop = top;
+    if (held !== null) (control(held.act, held.key) ?? title).focus({ preventScroll: true });
+    edges();
+  };
+
+  /** Reads the list; a quiet read leaves what is shown when it fails. */
   const load = async ({ quiet = false } = {}) => {
     const mine = visit;
     reads += 1;
     const turn = reads;
-    const reply = await writes.then(() => api.routine('routines', {}));
+    const reply = await writes.then(() => spec.read());
     if (mine !== visit || turn !== reads) return;
-    const data = dataOf(reply);
-    if (data !== null) Object.assign(state, { load: 'ready', data });
+    const items = reply.status === 200 ? spec.itemsOf(reply.body) : null;
+    if (items !== null) Object.assign(state, { load: 'ready', data: items, adds: spec.adds?.(reply.body) ?? true });
     else if (!quiet || state.load !== 'ready') state.load = 'failed';
     draw();
   };
 
-  const itemOf = (key) => {
-    if (state.data === null) return undefined;
-    if (key === 'brief') return state.data.brief ?? undefined;
-    return state.data[kindOf(key) === 'skill' ? 'skills' : 'reminders'].find((item) => item.id === idOf(key));
-  };
+  const itemOf = (key) => state.data?.find((item) => item.id === key);
 
   const flip = async (key) => {
     const item = itemOf(key);
     if (item === undefined) return;
     const on = !(wanted.get(key)?.on ?? item.on);
-    const kind = kindOf(key);
     presses += 1;
     const press = presses;
     wanted.set(key, { on, press });
     draw();
-    const sent = writes.then(() => api.routine('routine_switch', { kind, ...(kind === 'brief' ? {} : { id: idOf(key) }), on }));
+    const sent = writes.then(() => spec.flip(key, on));
     writes = sent;
     const reply = await sent;
     const answer = reply.status === 200 ? reply.body?.state : undefined;
@@ -227,35 +190,15 @@ export function routinesPage({ root, behind, api, reduced, toast, edit, stand, w
     const now = itemOf(key);
     if (answer === 'ok' && now !== undefined) Object.assign(now, { on }, on ? { paused: false } : {});
     // Deleted elsewhere: its row goes.
-    if (answer === 'gone' && now !== undefined && kind !== 'brief') {
-      const list = kind === 'skill' ? 'skills' : 'reminders';
-      state.data[list] = state.data[list].filter((other) => other !== now);
-    }
+    if (answer === 'gone' && now !== undefined) state.data = state.data.filter((other) => other !== now);
     // A later press on the same switch decides what it shows. A page closed since then has forgotten the press.
     const latest = wanted.get(key);
     if (latest !== undefined && latest.press !== press) return;
     wanted.delete(key);
     draw();
-    if (answer !== 'ok') toast({ full: FULL[kind], gone: GONE, passed: PASSED }[answer] ?? NOT_SAVED);
+    if (answer !== 'ok') toast.tell({ full: spec.full, gone: spec.gone, passed: PASSED }[answer] ?? NOT_SAVED);
     // What the server holds, also after a call whose answer never came.
     if (state.open) void load({ quiet: true });
-  };
-
-  const press = async (key) => {
-    const item = itemOf(key);
-    if (item === undefined) return;
-    // The brief goes only into an empty field, so the page stays and says why.
-    if (key === 'brief' && drafted()) return toast('Send or clear your message first');
-    if (kindOf(key) !== 'skill') {
-      close({ refocus: false });
-      return key === 'brief' ? stand('brief') : write(`Change my reminder "${item.text}" `);
-    }
-    pressed = key;
-    const mine = visit;
-    const found = await edit(item.id, () => mine === visit);
-    if (mine !== visit) return;
-    if (found === null) toast(FAILED);
-    else if (found === false) void load({ quiet: true });
   };
 
   /** Slides the page in or out over the chat, as a thread does; calm under reduced motion. */
@@ -309,17 +252,25 @@ export function routinesPage({ root, behind, api, reduced, toast, edit, stand, w
     if (refocus) focusElse();
   };
 
+  /** Back to the row the sheet was opened from. */
+  const refocus = () => (control('rt-open', pressed) ?? title).focus({ preventScroll: true });
+  const reread = () => {
+    if (state.open) void load({ quiet: true });
+  };
+
   page.addEventListener('click', (event) => {
     event.stopPropagation();
     const target = event.target.closest('[data-action]');
     const name = target?.dataset.action;
     if (name === 'rt-back') close();
     else if (name === 'rt-switch') void flip(target.dataset.id);
-    else if (name === 'rt-open') void press(target.dataset.id);
-    else if (name === 'rt-new') {
-      close({ refocus: false });
-      write('Remind me every ');
-    } else if (name === 'rt-retry') {
+    else if (name === 'rt-open') {
+      const item = itemOf(target.dataset.id);
+      if (item === undefined) return;
+      pressed = item.id;
+      spec.press(item, { refocus, row: spec.row(item, item.on), taken, redraw: draw, reread });
+    } else if (name === 'rt-new') spec.fresh({ refocus: () => body.querySelector('[data-action="rt-new"]')?.focus({ preventScroll: true }), close, write });
+    else if (name === 'rt-retry') {
       state.load = 'loading';
       draw();
       title.focus({ preventScroll: true });
@@ -332,17 +283,115 @@ export function routinesPage({ root, behind, api, reduced, toast, edit, stand, w
     open,
     close,
     isOpen: () => state.open,
-    /** Reads the lists again after a skill was changed or deleted. */
-    reread: () => {
-      if (state.open) void load({ quiet: true });
-    },
-    /** The sheet of a skill lies over the page, which then takes no part. */
+    /** Reads the list again after something in it was changed or deleted elsewhere. */
+    reread,
+    /** A sheet lies over the page, which then takes no part. */
     cover: (covered) => {
       if (state.open) page.inert = covered;
     },
-    /** Back to the card the sheet was opened from. */
-    refocus: () => (control('rt-open', pressed) ?? title).focus({ preventScroll: true }),
     /** For Telegram's Back and Escape. */
     layers: [{ open: () => state.open, close: () => close() }],
   };
+}
+
+/** A routine as its row shows it. */
+function routineRow(item, on) {
+  const warn = !on && item.paused === true;
+  return {
+    key: item.id,
+    name: routineName(item),
+    glyph: { brief: 'sun', skill: 'bolt' }[item.kind] ?? 'clock',
+    on,
+    warn,
+    line: lineOf(whenOf(item.days, item.time), item.next, on, warn ? 'paused' : 'off'),
+  };
+}
+
+const isRoutine = (item) => typeof item?.id === 'string' && typeof item.time === 'string' && Array.isArray(item.days) && (item.kind === 'skill' ? typeof item.skill?.name === 'string' : item.kind === 'brief' || typeof item.title === 'string');
+
+/**
+ * `api.routine(action, body)` is the call; `behind` what the pages slide over; `toast` the app's one toast, with its
+ * `tell` and `offer`. `opened()` runs before the page comes in, `moved()` after it opened or closed, `focusElse()` after
+ * it left. `sheet` is the routine's form, `fresh` what a new one starts from.
+ */
+export function routinesPage({ api, sheet, fresh, full, gone, planned, ...options }) {
+  return listPage(
+    {
+      cls: 'rnpage',
+      title: 'Routines',
+      add: 'New routine',
+      none: 'No routines yet',
+      failed: 'Couldn’t load routines',
+      full,
+      gone,
+      read: () => api.routine('routines', {}),
+      itemsOf: (body) => (Array.isArray(body?.routines) ? body.routines.filter(isRoutine) : null),
+      // Whoever plans no routines gets no way to add one.
+      adds: (body) => {
+        planned?.(body);
+        return body.mayPlan !== false;
+      },
+      row: routineRow,
+      flip: (id, on) => api.routine('routine_switch', { id, on }),
+      press: (item, { refocus }) => sheet().open(item, { bin: item.kind !== 'brief', back: refocus }),
+      fresh: ({ refocus }) => sheet().open(fresh, { back: refocus }),
+    },
+    options,
+  );
+}
+
+/**
+ * The person's private reminders. `write(words)` puts a sentence start into the field. A deleted one is only deleted
+ * once the offer to undo it has run out.
+ */
+export function remindersPage({ api, sheet, gone, ...options }) {
+  const { toast } = options;
+  return listPage(
+    {
+      cls: 'rmpage',
+      title: 'Reminders',
+      add: 'New reminder',
+      none: 'No reminders yet',
+      failed: 'Couldn’t load reminders',
+      full: 'Too many reminders are on',
+      gone,
+      read: () => api.routine('reminders', {}),
+      itemsOf: (body) => (Array.isArray(body?.reminders) ? body.reminders.filter((item) => typeof item?.id === 'string' && typeof item.text === 'string') : null),
+      row: (item, on) => ({ key: item.id, name: item.text, glyph: 'bell', on, line: reminderLine(item, on) }),
+      flip: (id, on) => api.routine('reminder_switch', { id, on }),
+      press: (item, { refocus, row, taken, redraw, reread }) =>
+        sheet().openReminder(
+          { text: item.text, line: row.line },
+          {
+            back: refocus,
+            remove: (byKey) => {
+              taken.add(item.id);
+              redraw();
+              const restore = () => {
+                taken.delete(item.id);
+                redraw();
+              };
+              const offer = {
+                words: 'Reminder deleted',
+                undo: restore,
+                commit: async (keepalive) => {
+                  const reply = await api.routine('reminder_delete', { id: item.id }, keepalive);
+                  if (reply.status !== 200) {
+                    restore();
+                    return toast.tell(DELETE_FAILED);
+                  }
+                  reread();
+                },
+              };
+              toast.offer(offer, byKey);
+            },
+          },
+        ),
+      fresh: ({ close, write }) => {
+        close({ refocus: false });
+        write('Remind me every ');
+      },
+    },
+    options,
+  );
 }

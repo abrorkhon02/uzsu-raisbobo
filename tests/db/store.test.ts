@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
-import { PrismaScheduleStore } from '../../src/skills/prismaScheduleStore';
+import { PrismaRoutineStore } from '../../src/skills/prismaRoutineStore';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ActionLogEntry, NewPendingAction } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
@@ -301,28 +301,133 @@ describe('PrismaStore skills', () => {
   });
 });
 
-describe('PrismaStore skill schedules', () => {
-  const words = (name: string) => ({ name, days: [1], minuteOfDay: 540, dueAt: T0 });
+describe('PrismaStore routines', () => {
+  const ofSkill = (skillId: string) => ({ skillId, days: [1], minuteOfDay: 540, dueAt: T0, on: true, quiet: false });
+  const saidSkill = async (name: string): Promise<string> => {
+    const skill = await store.skills.create(BIG_USER, { name, text: 'Say hello' }, T0);
+    if (typeof skill === 'string') throw new Error(skill);
+    return skill.id;
+  };
   const waiting = () => prisma.$queryRaw<unknown[]>`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "wait_event_type" = 'Lock'`;
 
-  it('keeps 3 on of a person when four are set at once', async () => {
-    const names = ['monday', 'tuesday', 'wednesday', 'thursday'];
-    for (const name of names) await store.skills.create(BIG_USER, { name, text: 'Say hello' }, T0);
+  const written = (title: string) => ({ title, text: 'Say hello', days: [1], minuteOfDay: 540, dueAt: T0, on: true, quiet: false });
 
-    // The table takes no row until all four wait, so every one that reads before it holds the person's lock sees none on.
-    let setting: ReturnType<typeof store.schedules.set>[] = [];
+  it('keeps 5 on of a person when four more are set at once, by a skill or in their own words', async () => {
+    for (const title of ['one', 'two', 'three', 'four']) await store.routines.create(BIG_USER, written(title), 'refuse', T0);
+    const skills = [await saidSkill('monday'), await saidSkill('tuesday')];
+
+    // The table takes no row until all four wait, so every one that reads before it holds the person's lock sees only four on.
+    let setting: Promise<string>[] = [];
     await prisma.$transaction(
       async (tx) => {
-        await tx.$executeRaw`LOCK TABLE "skill_schedules" IN SHARE MODE`;
-        setting = names.map((name) => store.schedules.set(BIG_USER, words(name), T0));
+        await tx.$executeRaw`LOCK TABLE "routines" IN SHARE MODE`;
+        setting = skills.flatMap((id) => [ofSkill(id), written('In own words')]).map(async (routine) => {
+          const made = await store.routines.create(BIG_USER, routine, 'refuse', T0);
+          return typeof made === 'string' ? made : 'set';
+        });
         await vi.waitFor(async () => expect(await waiting()).toHaveLength(4), 5_000);
       },
       { timeout: 15_000 },
     );
-    const states = (await Promise.all(setting)).map(({ state }) => state);
 
-    expect(states.toSorted()).toEqual(['full', 'set', 'set', 'set']);
-    expect(await store.schedules.list(BIG_USER)).toHaveLength(3);
+    expect((await Promise.all(setting)).toSorted()).toEqual(['full', 'full', 'full', 'set']);
+    expect(await store.routines.list(BIG_USER)).toHaveLength(5);
+  });
+
+  it('a change that switches a routine on changes nothing with five others on, and does both once one is off', async () => {
+    const made = await store.routines.create(BIG_USER, { ...written('Hello'), on: false }, 'refuse', T0);
+    if (typeof made === 'string') throw new Error(made);
+    const others = [];
+    for (const title of ['one', 'two', 'three', 'four', 'five']) others.push(await store.routines.create(BIG_USER, written(title), 'refuse', T0));
+    const change = { days: [2], minuteOfDay: 600, dueAt: new Date(T0.getTime() + MINUTE), quiet: true, on: true as const };
+    const now = async () => (await store.routines.list(BIG_USER)).find(({ id }) => id === made.id);
+
+    expect(await store.routines.change(BIG_USER, made.id, change, T0)).toBe('full');
+    expect(await now()).toEqual(made);
+
+    const [first] = others;
+    if (first === undefined || typeof first === 'string') throw new Error('not made');
+    await store.routines.switch(BIG_USER, first.id, null, T0);
+    expect(await store.routines.change(BIG_USER, made.id, change, T0)).toMatchObject({ enabled: true, days: [2], minuteOfDay: 600, quiet: true });
+    // One that is on already takes nobody's place.
+    expect(await store.routines.change(BIG_USER, made.id, { ...change, days: [3] }, T0)).toMatchObject({ enabled: true, days: [3] });
+  });
+
+  it('keeps 20 of a person, the ones that are off included', async () => {
+    for (let index = 0; index < 20; index += 1) {
+      expect(await store.routines.create(BIG_USER, { ...written(`Hello ${index}`), on: false }, 'refuse', T0)).toMatchObject({ title: `Hello ${index}`, enabled: false });
+    }
+
+    expect(await store.routines.create(BIG_USER, { ...written('One more'), on: false }, 'refuse', T0)).toBe('kept_full');
+    expect(await store.routines.create(BIG_USER, ofSkill(await saidSkill('monday')), 'refuse', T0)).toBe('kept_full');
+
+    expect(await store.routines.list(BIG_USER)).toHaveLength(20);
+  });
+
+  it('a routine is gone for another person, and its own person changes and deletes it', async () => {
+    const other = BIG_USER + 1;
+    const made = await store.routines.create(BIG_USER, written('Hello'), 'refuse', T0);
+    if (typeof made === 'string') throw new Error(made);
+    const { id } = made;
+    const change = { days: [2, 4], minuteOfDay: 600, dueAt: new Date(T0.getTime() + MINUTE), quiet: true, words: { title: 'Bye', text: 'Say bye' } };
+
+    expect([await store.routines.switch(other, id, null, T0), await store.routines.change(other, id, change, T0), await store.routines.delete(other, id)]).toEqual(['gone', 'gone', null]);
+    expect(await store.routines.list(other)).toEqual([]);
+    expect(await store.routines.list(BIG_USER)).toEqual([made]);
+
+    const changed = { id, userId: BIG_USER, title: 'Bye', text: 'Say bye', skill: null, days: [2, 4], minuteOfDay: 600, dueAt: new Date('2026-11-08T12:01:00.000Z'), enabled: true, quiet: true, paused: false, failures: 0, claimedAt: null, attempts: 0 };
+    expect(await store.routines.change(BIG_USER, id, change, T0)).toEqual(changed);
+    // An undo gives the id along: nobody takes a routine over by it, and its own person brings it back once.
+    const again = { id, title: 'Bye', text: 'Say bye', days: [2, 4], minuteOfDay: 600, dueAt: change.dueAt, on: true, quiet: true };
+    expect(await store.routines.create(other, { ...again, text: 'Mine now' }, 'off', T0)).toBe('gone');
+    expect(await store.routines.delete(BIG_USER, id)).toEqual(changed);
+    expect(await store.routines.list(BIG_USER)).toEqual([]);
+    expect([await store.routines.create(BIG_USER, again, 'off', T0), await store.routines.create(BIG_USER, again, 'off', T0)]).toEqual([changed, changed]);
+    expect([await store.routines.list(BIG_USER), await store.routines.list(other)]).toEqual([[changed], []]);
+  });
+
+  it('the migration copies the schedule of a skill with its days, time and state', async () => {
+    const skill = await store.skills.create(BIG_USER, { name: 'monday', text: 'Say hello' }, T0);
+    if (typeof skill === 'string') throw new Error(skill);
+    const statements = readFileSync(join(__dirname, '../../prisma/migrations/20261224190000_routines/migration.sql'), 'utf8')
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('--'))
+      .join('\n')
+      .split(';')
+      .filter((statement) => statement.trim() !== '');
+    let copied: unknown;
+    const undone = new Error('undone');
+
+    // On the tables as they were before it, all of it taken back at the end.
+    await prisma
+      .$transaction(async (tx) => {
+        await tx.$executeRaw`DROP TABLE "routines"`;
+        await tx.$executeRaw`ALTER TABLE "memory_settings" DROP COLUMN "brief_days", DROP COLUMN "brief_minute", DROP COLUMN "brief_set_at"`;
+        await tx.$executeRaw`
+          INSERT INTO "skill_schedules" ("skill_id", "user_id", "days", "minute_of_day", "due_at", "enabled", "failures", "paused", "created_at", "updated_at")
+          VALUES (${skill.id}::uuid, ${BigInt(BIG_USER)}, '{1,5}', 545, ${T0}, false, 3, 'failed', ${T0}, ${T0})`;
+        for (const statement of statements) await tx.$executeRawUnsafe(statement);
+        copied = await new PrismaRoutineStore(tx as PrismaClient).list(BIG_USER);
+        throw undone;
+      })
+      .catch((error: unknown) => {
+        if (error !== undone) throw error;
+      });
+
+    expect(copied).toEqual([
+      { id: skill.id, userId: BIG_USER, title: null, text: null, skill: { id: skill.id, name: 'monday' }, days: [1, 5], minuteOfDay: 545, dueAt: new Date('2026-11-08T12:00:00.000Z'), enabled: false, quiet: false, paused: true, failures: 3, claimedAt: null, attempts: 0 },
+    ]);
+  });
+
+  it('keeps the days and time of the brief beside its switch', async () => {
+    await prisma.memorySetting.create({ data: { userId: BigInt(BIG_USER), enabled: false } });
+    expect(await store.routines.brief(BIG_USER)).toEqual({ on: true, plan: null });
+
+    await store.routines.setBriefOn(BIG_USER, false);
+    await store.routines.setBriefPlan(BIG_USER, { days: [1, 3], minuteOfDay: 450 }, T0);
+
+    expect(await store.routines.brief(BIG_USER)).toEqual({ on: false, plan: { days: [1, 3], minuteOfDay: 450, setAt: new Date('2026-11-08T12:00:00.000Z') } });
+    expect((await prisma.memorySetting.findMany()).map(({ enabled }) => enabled)).toEqual([false]);
   });
 
   it('switches on no more private reminders than the limit when several are pressed at once', async () => {
@@ -348,24 +453,103 @@ describe('PrismaStore skill schedules', () => {
     expect((await Promise.all(pressed)).toSorted()).toEqual(['full', 'full', 'ok', 'ok']);
   });
 
-  it('gives a due schedule to one of two ticks that claim at once', async () => {
-    await store.schedules.set(BIG_USER, { ...words('monday'), text: 'Say hello' }, T0);
+  it('deletes a private reminder of its own person alone, one that is switched off too', async () => {
+    const add = async (text: string): Promise<string> => (await store.createChatReminder({ chatId: BIG_USER, threadId: null, createdBy: BIG_USER, createdByTier: 'exec', text, dueAt: T0, repeat: 'none', createdAt: T0 })).id;
+    const [on, off] = [await add('Call the hall'), await add('Call the printer')];
+    await store.switchPrivateReminder(BIG_USER, off, null, 2);
+
+    expect([await store.cancelPrivateReminder(BIG_USER + 1, on), await store.cancelPrivateReminder(BIG_USER + 1, off)]).toEqual([false, false]);
+    expect(await store.privateReminders(BIG_USER)).toHaveLength(2);
+
+    expect([await store.cancelPrivateReminder(BIG_USER, on), await store.cancelPrivateReminder(BIG_USER, off), await store.cancelPrivateReminder(BIG_USER, off)]).toEqual([true, true, false]);
+    expect(await store.privateReminders(BIG_USER)).toEqual([]);
+  });
+
+  it('gives a due routine to one of two ticks that claim at once, and again when 10 minutes have passed', async () => {
+    await store.routines.create(BIG_USER, ofSkill(await saidSkill('monday')), 'refuse', T0);
 
     // The first tick's claim is not committed yet while the second one looks for what is due.
-    let second: ReturnType<typeof store.schedules.claimDue> | undefined;
+    let second: ReturnType<typeof store.routines.claimDue> | undefined;
     const first = await prisma.$transaction(
       async (tx) => {
-        const claimed = await new PrismaScheduleStore(tx as PrismaClient).claimDue(T0, 3);
+        const claimed = await new PrismaRoutineStore(tx as PrismaClient).claimDue(T0, 3);
         let settled = false;
-        second = store.schedules.claimDue(T0, 3).finally(() => (settled = true));
+        second = store.routines.claimDue(T0, 3).finally(() => (settled = true));
         await vi.waitFor(async () => expect(settled || (await waiting()).length === 1).toBe(true), 5_000);
         return claimed;
       },
       { timeout: 15_000 },
     );
 
-    expect(first.map(({ name }) => name)).toEqual(['monday']);
+    expect(first.map(({ skill }) => skill?.name)).toEqual(['monday']);
     expect(await second).toEqual([]);
+    expect(await store.routines.claimDue(new Date('2026-11-08T12:10:00.000Z'), 3)).toEqual([]);
+    expect(await store.routines.claimDue(new Date('2026-11-08T12:10:00.001Z'), 3)).toMatchObject([{ skill: { name: 'monday' }, attempts: 2 }]);
+  });
+
+  describe('with a run under way', () => {
+    const NEXT = new Date('2026-11-16T08:00:00.000Z');
+    const times = { days: [1], minuteOfDay: 540, dueAt: NEXT };
+    /** The id of a routine due at T0 whose run took it then. */
+    const claimed = async (): Promise<string> => {
+      const made = await store.routines.create(BIG_USER, written('Hello'), 'refuse', T0);
+      if (typeof made === 'string') throw new Error(made);
+      expect(await store.routines.claimDue(T0, 1)).toMatchObject([{ id: made.id, claimedAt: T0, attempts: 1 }]);
+      return made.id;
+    };
+    const kept = async () => (await store.routines.list(BIG_USER)).map(({ dueAt, claimedAt, enabled, text }) => ({ dueAt, claimedAt, enabled, text }));
+
+    it('the run that holds the claim moves the date on and settles once', async () => {
+      const id = await claimed();
+
+      expect(await store.routines.advance(id, T0, NEXT)).toBe(true);
+      expect(await kept()).toEqual([{ dueAt: NEXT, claimedAt: T0, enabled: true, text: 'Say hello' }]);
+      expect(await store.routines.settle(id, T0, { dueAt: NEXT, failures: 0 })).toBe(true);
+      expect(await store.routines.settle(id, T0, { dueAt: T0, failures: 1 })).toBe(false);
+
+      expect(await kept()).toEqual([{ dueAt: NEXT, claimedAt: null, enabled: true, text: 'Say hello' }]);
+    });
+
+    it('a change that says what is there already leaves the claim and the date', async () => {
+      const id = await claimed();
+
+      expect(await store.routines.change(BIG_USER, id, { ...times, quiet: false, words: { title: 'Hello', text: 'Say hello' }, on: true }, T0)).toMatchObject({ id, dueAt: T0, claimedAt: T0, attempts: 1 });
+
+      expect(await kept()).toEqual([{ dueAt: T0, claimedAt: T0, enabled: true, text: 'Say hello' }]);
+      expect(await store.routines.advance(id, T0, NEXT)).toBe(true);
+    });
+
+    it.each([
+      ['a newer claim', (id: string) => store.routines.claimDue(new Date(T0.getTime() + 11 * MINUTE), 1).then(([again]) => expect(again?.id).toBe(id)), { dueAt: T0, claimedAt: new Date('2026-11-08T12:11:00.000Z'), enabled: true, text: 'Say hello' }],
+      ['a switch-off', (id: string) => store.routines.switch(BIG_USER, id, null, T0), { dueAt: T0, claimedAt: null, enabled: false, text: 'Say hello' }],
+      ['new words', (id: string) => store.routines.change(BIG_USER, id, { ...times, words: { title: 'Bye', text: 'Say bye' } }, T0), { dueAt: T0, claimedAt: null, enabled: true, text: 'Say bye' }],
+      ['another time', (id: string) => store.routines.change(BIG_USER, id, { ...times, minuteOfDay: 600 }, T0), { dueAt: NEXT, claimedAt: null, enabled: true, text: 'Say hello' }],
+    ])('%s ends its claim, and neither its date nor its outcome is written', async (_what, end, left) => {
+      const id = await claimed();
+      await end(id);
+
+      const wrong = new Date('2026-12-01T08:00:00.000Z');
+      expect([await store.routines.advance(id, T0, wrong), await store.routines.settle(id, T0, { dueAt: wrong, failures: 3, off: 'failed' })]).toEqual([false, false]);
+
+      expect(await kept()).toEqual([left]);
+    });
+
+    it('new words that arrive while the run moves the date on do not bring the old date back', async () => {
+      const id = await claimed();
+
+      let changing: ReturnType<typeof store.routines.change> | undefined;
+      await prisma.$transaction(
+        async (tx) => {
+          expect(await new PrismaRoutineStore(tx as PrismaClient).advance(id, T0, NEXT)).toBe(true);
+          changing = store.routines.change(BIG_USER, id, { ...times, dueAt: new Date('2026-12-01T08:00:00.000Z'), words: { title: 'Bye', text: 'Say bye' } }, T0);
+          await vi.waitFor(async () => expect(await waiting()).toHaveLength(1), 5_000);
+        },
+        { timeout: 15_000 },
+      );
+
+      expect(await changing).toMatchObject({ text: 'Say bye', dueAt: NEXT });
+      expect(await kept()).toEqual([{ dueAt: NEXT, claimedAt: null, enabled: true, text: 'Say bye' }]);
+    });
   });
 });
 

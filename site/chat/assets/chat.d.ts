@@ -158,6 +158,8 @@ export interface ChatCard {
   parts: ChatCardPart[];
   state: 'waiting' | 'running';
   doAll: boolean;
+  /** On a routine card: what the form of the app opens filled with. `id` null is a new one. */
+  routine?: { id: string | null; kind: 'brief' | 'own' | 'skill'; title: string | null; text: string | null; skill: { id: string; name: string } | null; days: number[]; time: string; quiet: boolean };
 }
 
 /** An open card told without its words: it changes the state of a card the page holds and is never shown by itself. */
@@ -320,6 +322,7 @@ export interface ChatController {
   placeOf(reply: ChatReplyRef | undefined): { start: number; end: number } | undefined;
   press(ids: string[], how: 'own' | 'cards' | 'skip'): Promise<void>;
   leaveCard(id: string, step?: number): void;
+  savedCard(id: string): void;
   chooseStep(id: string, step: number, choice: 'go' | 'out' | 'back'): void;
   seeCard(id: string): void;
   changeRequest(id: string, text: string, step?: number): boolean;

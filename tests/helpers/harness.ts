@@ -82,7 +82,7 @@ export function testPrisma(): PrismaClient {
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
     'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "member_daily_usage", "web_search_daily_usage", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
-      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "member_details", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters", "conversation_memory", "conversations", "memory_notes", "memory_changes", "memory_settings", "skills", "skill_schedules", "feedback_cases", "feedback_senders", "feedback_events", "feedback_copies", "feedback_notices", "app_recaps"',
+      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "member_details", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters", "conversation_memory", "conversations", "memory_notes", "memory_changes", "memory_settings", "skills", "skill_schedules", "routines", "feedback_cases", "feedback_senders", "feedback_events", "feedback_copies", "feedback_notices", "app_recaps"',
   );
 }
 
@@ -205,6 +205,7 @@ export interface HarnessOptions {
   notionSources?: readonly KnowledgeSource[];
   pick?: Pick;
   brief?: BriefProvider;
+  briefHour?: number;
   briefTelegramId?: number;
   /** The validated mailbox map and its fake clients; both absent when mail is off. */
   mailboxes?: readonly Mailbox[];
@@ -304,6 +305,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.transcribe ? { transcribe: options.transcribe } : {}),
     pick: options.pick ?? ((variants) => variants[0]!),
     ...(options.brief ? { brief: options.brief } : {}),
+    ...(options.briefHour === undefined ? {} : { briefHour: options.briefHour }),
     ...(options.briefTelegramId !== undefined ? { briefTelegramId: options.briefTelegramId } : {}),
     ...(options.mailboxes ? { mailboxes: options.mailboxes } : {}),
     ...(options.mailClientFor ? { mailClientFor: options.mailClientFor } : {}),

@@ -922,16 +922,23 @@ describe('what its sender does with a sent case', () => {
   }
   const later = (h: Harness, ms: number): void => void (h.now.value = new Date(h.now.value.getTime() + ms));
 
-  it('its access key goes into no new skill: schedule_skill is refused and nothing is stored', async () => {
+  it('its access key goes into no routine: no card is posted, and a card that holds it is not saved', async () => {
     const h = await inGroups();
     const key = await sendAnonymously(h, TG.stranger);
-    h.model.script(tool('schedule_skill', { name: 'followup', days: ['mon'], time: '09:00', text: `Read the replies of ${key}` }), text('Not that.'));
+    h.model.script(tool('set_routine', { title: 'Follow up', days: ['mon'], time: '09:00', text: `Read the replies of ${key}` }), text('Not that.'));
 
-    await h.send(privateText(TG.bek, 'Every Monday at 9 check on my case, call it followup'));
+    await h.send(privateText(TG.bek, 'Every Monday at 9 check on my case'));
 
-    expect(h.model.toolResults(h.model.requests.length - 1).map(({ content }) => JSON.parse(content as string) as unknown)).toEqual([{ error: 'Not saved: a skill holds no access key of a feedback case. Repeat nothing of it.' }]);
-    expect(await h.rawStore.skills.list(TG.bek.id)).toEqual([]);
-    expect(await h.rawStore.schedules.list(TG.bek.id)).toEqual([]);
+    expect(h.model.toolResults(h.model.requests.length - 1).map(({ content }) => JSON.parse(content as string) as unknown)).toEqual([{ error: 'Not saved: a routine holds no access key of a feedback case. Repeat nothing of it.' }]);
+    expect(h.tg.cardsIn(TG.bek.id)).toEqual([]);
+
+    const id = '99999999-9999-4999-8999-999999999999';
+    const payload = { kind: 'save_routine' as const, askerName: 'Bek', of: 'own' as const, routineId: null, skill: null, title: 'Follow up', text: `Read the replies of ${key}`, days: [1], minuteOfDay: 540, quiet: false };
+    await h.rawStore.createPending({ id, telegramUserId: TG.bek.id, chatId: TG.bek.id, kind: payload.kind, payload, createdAt: h.now.value, expiresAt: new Date(h.now.value.getTime() + 10 * 60 * 1000) });
+    await h.rawStore.setCardMessage(id, 5000);
+    await h.send(callback(TG.bek, TG.bek.id, `act:do:${id}`, 5000));
+    expect((await h.rawStore.getPending(id))?.state).toBe('failed');
+    expect(await h.rawStore.routines.list(TG.bek.id)).toEqual([]);
   });
 
   it('a named one: news of a reply, the card without a reader or a note, details, and a withdrawal after a second press', async () => {

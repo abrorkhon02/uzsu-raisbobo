@@ -32,7 +32,7 @@ export class PrismaSkillStore implements SkillStore {
   delete(userId: number, id: string): Promise<{ schedule: SchedulePlan | null } | null> {
     return this.locked(userId, async (tx) => {
       const [schedule = null] = await tx.$queryRaw<SchedulePlan[]>`
-        SELECT "days", "minute_of_day" AS "minuteOfDay", "enabled" AS "on" FROM "skill_schedules" WHERE "skill_id" = ${id}::uuid AND "user_id" = ${BigInt(userId)}`;
+        SELECT "days", "minute_of_day" AS "minuteOfDay", "enabled" AS "on", "quiet" FROM "routines" WHERE "skill_id" = ${id}::uuid AND "user_id" = ${BigInt(userId)}`;
       const count = await tx.$executeRaw`DELETE FROM "skills" WHERE "id" = ${id}::uuid AND "user_id" = ${BigInt(userId)}`;
       return count > 0 ? { schedule } : null;
     });
@@ -43,7 +43,7 @@ export class PrismaSkillStore implements SkillStore {
   }
 }
 
-/** One transaction under the person's lock, which every write of their skills and schedules holds. */
+/** One transaction under the person's lock, which every write of their skills and routines holds. */
 export function withSkillsLock<T>(prisma: PrismaClient, userId: number, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('skills', ${BigInt(userId)}))`;
@@ -59,7 +59,7 @@ export async function addSkill(tx: Prisma.TransactionClient, userId: number, wor
   return insertSkill(tx, userId, words, now);
 }
 
-export async function insertSkill(tx: Prisma.TransactionClient, userId: number, { name, text }: SkillWords, now: Date): Promise<OwnSkill> {
+async function insertSkill(tx: Prisma.TransactionClient, userId: number, { name, text }: SkillWords, now: Date): Promise<OwnSkill> {
   const id = randomUUID();
   await tx.$executeRaw`
     INSERT INTO "skills" ("id", "user_id", "name", "text", "created_at", "updated_at")

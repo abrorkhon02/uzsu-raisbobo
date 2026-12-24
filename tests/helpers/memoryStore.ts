@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { noNotes } from './memoryNoteStore';
-import { MemoryScheduleStore } from './memoryScheduleStore';
+import { MemoryRoutineStore } from './memoryRoutineStore';
 import { MemorySkillStore } from './memorySkillStore';
 import { MemoryReminderStore } from './memoryReminderStore';
 import { profileName, profileUsername } from '../../src/membership/profile';
@@ -130,7 +130,7 @@ function cardOf(actions: Iterable<PendingAction>, message: { chatId: number; mes
 export class MemoryStore extends MemoryReminderStore implements Store {
   readonly notes = noNotes;
   readonly skills = new MemorySkillStore();
-  readonly schedules = new MemoryScheduleStore(this.skills);
+  readonly routines = new MemoryRoutineStore(this.skills);
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];
   readonly usage: UsageEntry[] = [];
@@ -1956,6 +1956,12 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     if (dueAt !== null && (await this.countActiveChatReminders({ chatId: userId })) >= limit) return 'full';
     Object.assign(r, { claimedAt: null, ...(dueAt === null ? { status: 'off' } : { status: 'active', dueAt, attempts: 0 }) });
     return 'ok';
+  }
+
+  async cancelPrivateReminder(userId: number, id: string): Promise<boolean> {
+    if (!(await this.privateReminders(userId)).some((r) => r.id === id)) return false;
+    Object.assign(this.chatReminders.get(id)!, { status: 'canceled', claimedAt: null });
+    return true;
   }
 
   purgeChatReminders(before: Date): Promise<number> {

@@ -1,6 +1,7 @@
 import { expandableQuote } from './format/html';
 import { splitHtml } from './format/split';
 import { formatNoteDate, noteByVersion, PATCH_NOTES, type PatchNote } from './patchNotes';
+import { ROUTINES_KEPT_MAX, ROUTINES_MAX } from './skills/types';
 import type { ToolName } from './tools/definitions';
 import { priorityLabel } from './linear/types';
 import { escapeHtml, TELEGRAM_MAX_TEXT, truncate, visibleLength, type Pick } from './text';
@@ -18,6 +19,8 @@ export const DO_IT_BUTTON = '✅ Do it';
 export const createButton = (steps: number): string => `✅ Create ${steps}`;
 export const doButton = (steps: number): string => `✅ Do ${steps}`;
 export const CANCEL_BUTTON = 'Cancel';
+export const SAVE_BUTTON = 'Save';
+export const EDIT_BUTTON = 'Edit';
 export const SAVE_FOR_EXECS_BUTTON = 'Leadership only';
 export const SAVE_FOR_MEMBERS_BUTTON = 'Members too';
 /** The last line of a save card while it waits: nothing is saved until one of the two save buttons is pressed. */
@@ -412,6 +415,28 @@ export const reminderStatus = {
   },
 } as const;
 
+/** What a card says of a routine that stays silent when there is nothing to tell. */
+export const ONLY_WHEN_IT_MATTERS = 'Only when it matters';
+
+/** The status line of a routine card that has ended, and the result that takes its place. */
+export const routineStatus = {
+  done: (title: string, times: string, next: string): string => `✅ ${title}: ${times}. Next on ${next}.`,
+  saved: (next: string): string => `✅ Saved. Next on ${next}.`,
+  failed: '⚠️ Not saved. Ask again.',
+  interrupted: '⚠️ Interrupted, nothing confirmed. Ask for the list of routines before asking again.',
+  rejected: {
+    routines_full: `⚠️ Not saved: ${ROUTINES_MAX} routines are on already. Stop one first.`,
+    routines_kept: `⚠️ Not saved: ${ROUTINES_KEPT_MAX} routines are kept already. Delete one in the app first.`,
+    routine_changed: '⚠️ Not saved: it was changed after this card was made. Ask again.',
+    routine_gone: '⚠️ Not saved: this routine is gone.',
+    routine_key: '⚠️ Not saved: a routine holds no access key of a feedback case.',
+    no_brief: '⚠️ Not saved: the morning brief does not come to you.',
+  },
+} as const;
+
+/** What Edit on a routine card asks in Telegram; the reply makes the card anew. */
+export const EDIT_QUESTION = 'What should change?';
+
 /** The status line of an idea card that has ended. */
 export const ideaStatus = {
   done: 'Sent to the developer.',
@@ -643,7 +668,7 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   set_reminder: 'Prepare a reminder',
   list_reminders: 'List reminders',
   cancel_reminder: 'Cancel a reminder',
-  schedule_skill: 'Schedule a skill',
+  set_routine: 'Prepare a routine',
   list_routines: 'List routines',
   stop_routine: 'Stop a routine',
   remember: 'Update memory',

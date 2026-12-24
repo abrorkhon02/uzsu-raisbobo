@@ -61,6 +61,8 @@ const cardResultSchema = z.object({
   identifier: z.string().optional(),
   /** The page the Open button of the result in the chat leads to. */
   url: z.string().optional(),
+  /** When a saved routine runs next, an ISO UTC string. */
+  next: z.string().optional(),
   /** `not_run`: the run stopped before it. */
   state: z.enum(['done', 'failed', 'unconfirmed', 'not_run']),
   /** Why it is not done, in the words of the result in the chat. */
