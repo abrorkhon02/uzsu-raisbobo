@@ -14,12 +14,13 @@ const ENDS = new Set([...ANSWERS].filter((state) => state !== 'running'));
 function readResults(card) {
   const results = (Array.isArray(card.results) ? card.results : [])
     .filter((result) => typeof result?.title === 'string' && typeof result.state === 'string')
-    .map(({ what, title, url, state, sentence }) => ({
+    .map(({ what, title, url, state, sentence, next }) => ({
       what: typeof what === 'string' ? what : '',
       title,
       state: state === 'done' || state === 'unconfirmed' ? state : 'failed',
       ...(typeof url === 'string' ? { url } : {}),
       ...(typeof sentence === 'string' ? { sentence } : {}),
+      ...(typeof next === 'string' ? { next } : {}),
     }));
   return results.length > 0 ? { results } : {};
 }
@@ -44,6 +45,7 @@ export function readCards(body) {
         parts: readParts(card),
         state,
         doAll: card.doAll === true,
+        ...(card.kind === 'save_routine' && Array.isArray(card.routine?.days) && typeof card.routine.time === 'string' ? { routine: card.routine } : {}),
       };
     });
 }

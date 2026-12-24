@@ -4,7 +4,8 @@
 
 import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
-import { cut, skillSheet, TEXT_MAX } from './skillSheet.js?v=5e3d45300097';
+import { cut, TEXT_MAX } from './formSheet.js?v=000000000000';
+import { skillSheet } from './skillSheet.js?v=5e3d45300097';
 import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=4a4feb8aeece';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
@@ -21,7 +22,8 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=00a5fd78781e';
-import { routinesPage } from './routines.js?v=8150c523fbec';
+import { remindersPage, routinesPage } from './routines.js?v=000000000000';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=000000000000';
 import { briefBlocks, isBrief } from './brief.js?v=29707cfe84fb';
 import { feedbackForm } from './feedbackForm.js?v=3ab1a4a117e3';
 import { feedbackCases } from './feedbackCases.js?v=b84480887256';
@@ -2868,7 +2870,6 @@ function boot() {
     newId,
     changed: () => {
       holdPage?.();
-      routines.cover(skill.isOpen());
       syncBack?.();
     },
     // A new skill stands in the field; an edited one leaves it as it was.
@@ -2877,7 +2878,23 @@ function boot() {
       routines.reread();
       if (name !== null) mention.stand(name);
     },
-    focus: () => (routines.isOpen() ? routines.refocus() : text.focus({ preventScroll: true })),
+    focus: () => text.focus({ preventScroll: true }),
+  });
+  const routineForm = routineSheet({
+    root,
+    calls,
+    say,
+    toast: { offer: (offer, keyboard) => menu?.offer(offer, keyboard), tell: (words) => menu?.tell(words) },
+    webApp,
+    reduced,
+    newId,
+    changed: () => {
+      holdPage?.();
+      routines.cover(routineForm.isOpen());
+      reminders.cover(routineForm.isOpen());
+      syncBack?.();
+    },
+    saved: () => routines.reread(),
   });
   /** The chat a recording was made in, which is where it goes. */
   let recordingFor = null;
@@ -4498,33 +4515,19 @@ function boot() {
     },
     focusElse: () => document.getElementById('menubtn')?.focus({ preventScroll: true }),
   });
-  /** Opens the sheet of one of the person's own skills: null when the list could not be read, false when it is not in it. */
-  const editSkill = async (id, still) => {
-    const find = (list) => list?.find((own) => own.title === undefined && own.id === id);
-    let list = await mention.readSkills();
-    // Saved since the list was read, such as by a card in the chat.
-    if (list !== null && find(list) === undefined) {
-      mention.skillsChanged();
-      list = await mention.readSkills();
-    }
-    const own = find(list);
-    if (list === null) return null;
-    if (own === undefined) return false;
-    if (still()) skill.open({ id: own.id, name: own.name, text: own.text });
-    return true;
-  };
-  const routines = routinesPage({
+  /** What the Routines page and the Reminders page are both given. */
+  const listed = (page) => ({
     root,
     behind: [root.querySelector('.hdr'), stage, composer].filter((node) => node !== null),
     api: calls,
     reduced,
-    toast: (words) => menu?.tell(words),
-    edit: editSkill,
-    stand: (name) => {
-      mention.stand(name);
-      text.focus({ preventScroll: true });
+    sheet: () => routineForm,
+    gone: ALREADY_DELETED,
+    toast: {
+      tell: (words) => menu?.tell(words),
+      // Without the menu there is nowhere to undo from.
+      offer: (offer) => (menu === null ? void offer.commit?.(false) : menu.offer(offer, false)),
     },
-    drafted: () => text.value.trim() !== '',
     // A sentence start for the empty field; a draft that stands there stays as it is.
     write: (words) => {
       text.focus({ preventScroll: true });
@@ -4532,7 +4535,7 @@ function boot() {
     },
     opened: () => {
       closeSmall();
-      clear(routines);
+      clear(page());
     },
     moved: () => {
       holdPage?.();
@@ -4544,6 +4547,8 @@ function boot() {
       else document.getElementById('menubtn')?.focus({ preventScroll: true });
     },
   });
+  const routines = routinesPage({ ...listed(() => routines), fresh: NEW_ROUTINE, full: ROUTINES_FULL });
+  const reminders = remindersPage(listed(() => reminders));
   const feedback = feedbackForm({
     root,
     behind: [root.querySelector('.hdr'), stage, composer].filter((node) => node !== null),
@@ -4580,7 +4585,7 @@ function boot() {
     focusElse: () => document.getElementById('menubtn')?.focus({ preventScroll: true }),
   });
   /** Opening one page closes the others; false when one of them asks first, and runs `then` once it has gone. */
-  const clear = (keep, then) => [notes, feedback, cases, routines].filter((page) => page !== keep).every((page) => page.close({ refocus: false, then }) !== false);
+  const clear = (keep, then) => [notes, feedback, cases, routines, reminders].filter((page) => page !== keep).every((page) => page.close({ refocus: false, then }) !== false);
   /** What a choice in the side menu leaves: the pages over the chat. */
   const pages = {
     ...notes,
@@ -4597,7 +4602,7 @@ function boot() {
   };
   /** Opens the form with the words of a command, unless a page is over the chat or the form holds others: then they go back. */
   const commandedIn = (item, words) => {
-    const covered = notes.isOpen() || feedback.isOpen() || cases.isOpen() || routines.isOpen();
+    const covered = notes.isOpen() || feedback.isOpen() || cases.isOpen() || routines.isOpen() || reminders.isOpen();
     if (words === '' || (!covered && feedback.free())) return feedback.open({ text: words, from: text });
     const field = item === entry ? text : null;
     const written = field === null ? (item.draft ?? '') : field.value;
@@ -4683,7 +4688,7 @@ function boot() {
   const zoomed = () => (globalThis.visualViewport?.scale ?? 1) > 1;
   globalThis.visualViewport?.addEventListener?.('resize', () => root.classList.toggle('zoomed', zoomed()));
   /** A finger at the left edge pulls the menu in, but in a thread, over a sheet, while recording, zoomed in or with text selected. */
-  const edgeIsFree = () => !notes.isOpen() && !feedback.isOpen() && !cases.isOpen() && !routines.isOpen() && !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
+  const edgeIsFree = () => !notes.isOpen() && !feedback.isOpen() && !cases.isOpen() && !routines.isOpen() && !reminders.isOpen() && !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
   /** A pull of the menu closes what a tap on its button closes. */
   const closeSmall = () => {
     sourcesLayer.close(false);
@@ -4707,9 +4712,9 @@ function boot() {
   });
 
   holdPage = pageHold({
-    sheet: () => linkQuestion.stops() ?? sourcesLayer.stops() ?? feedback.stops() ?? cases.stops() ?? notes.stops() ?? skill.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
+    sheet: () => linkQuestion.stops() ?? sourcesLayer.stops() ?? feedback.stops() ?? cases.stops() ?? notes.stops() ?? skill.stops() ?? routineForm.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
-    page: () => notes.isOpen() || feedback.isOpen() || cases.isOpen() || routines.isOpen(),
+    page: () => notes.isOpen() || feedback.isOpen() || cases.isOpen() || routines.isOpen() || reminders.isOpen(),
     behindBoth: [root.querySelector('.hdr'), stage, composer],
     // On a wide window the menu's two buttons stand outside the header.
     behindSheet: ['drawer', 'navpop', 'toastw', 'menubtn', 'newchat'].map((id) => document.getElementById(id)),
@@ -4742,6 +4747,7 @@ function boot() {
       { open: linkQuestion.isOpen, close: linkQuestion.close },
       { open: sourcesLayer.isOpen, close: () => sourcesLayer.close() },
       { open: skill.isOpen, close: skill.close },
+      { open: routineForm.isOpen, close: routineForm.close },
       { open: mention.isOpen, close: mention.close },
       { open: plusMenu.isOpen, close: () => plusMenu.back() },
       ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename]),
@@ -4749,6 +4755,7 @@ function boot() {
       ...cases.layers,
       ...notes.layers,
       ...routines.layers,
+      ...reminders.layers,
       { open: () => chat.state.sheet !== null, close: () => chat.closeSheet() },
       { open: () => chat.state.menu !== null, close: closeMore },
       { open: () => chat.state.picker !== null, close: closeReactions },
@@ -4828,7 +4835,7 @@ function boot() {
   const pageNames = () => [
     ...(store.feedback() === true ? ['feedback', 'cases'] : []),
     'memory',
-    ...(threads.isThread(entry) ? [] : ['chat', 'routines']),
+    ...(threads.isThread(entry) ? [] : ['chat', 'routines', 'reminders']),
     'skills',
   ];
   const openPage = (name) => {
@@ -4836,6 +4843,7 @@ function boot() {
     if (name === 'cases') return cases.open({ from: text });
     if (name === 'memory') return pages.open(text);
     if (name === 'routines') return routines.open();
+    if (name === 'reminders') return reminders.open();
     return fresh();
   };
   const submit = () => {
