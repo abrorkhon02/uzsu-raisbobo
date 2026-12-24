@@ -5,7 +5,7 @@ import { KeyedLock } from '../keyedLock';
 import type { LinearClient, LinearIssue } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
-import type { Store } from '../store/types';
+import { REMINDER_POST_PREFIX, type Store } from '../store/types';
 import { closedHonkText, movedHonkText, replacedHonkText } from './copy';
 import { placeOf, type DepartmentsConfig } from './departments';
 import { reminderDirectory } from './directory';
@@ -18,6 +18,14 @@ import type { HonkRecord } from './types';
 export const HANDLED_LIFETIME_MS = 24 * 60 * 60 * 1000;
 /** Rows of removed honks are kept this long, then forgotten. */
 const GONE_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * The job-run key of the post about a new task, kept until the private message
+ * is settled or the post is taken down because the task moved on or closed. It
+ * starts like the key of a daily post, so a row left running by a stop counts
+ * as sent. It ends in a colon, so it can be pruned by itself.
+ */
+export const newPostKey = (personId: string, issueId: string): string => `${REMINDER_POST_PREFIX}new:${personId}:${issueId}:`;
 
 /** `moved`: the task may not be shown in the chat any more, so no word of it may stay. */
 export type RemovalReason = 'handled' | 'replaced' | 'closed' | 'moved';
@@ -230,8 +238,11 @@ export class HonkService {
               continue;
             }
           }
-          if (issue !== null && !(isAssignedTo(issue, assignee) && shownIn(issue, honk))) tally(await this.remove(honk, 'moved'));
-          else if (honk.state !== 'handled' && (issue === null || !isOpen(issue, doneStateName))) tally(await this.remove(honk, 'closed'));
+          const moved = issue !== null && !(isAssignedTo(issue, assignee) && shownIn(issue, honk));
+          if (!moved && (honk.state === 'handled' || (issue !== null && isOpen(issue, doneStateName)))) continue;
+          tally(await this.remove(honk, moved ? 'moved' : 'closed'));
+          // The post about it as a new task is over too: a task that comes back is posted again.
+          await store.pruneJobRuns(newPostKey(honk.personId, honk.issueId), new Date(clock().getTime() + 1));
         }
       }
     }

@@ -495,18 +495,18 @@ describe('a new task of someone who can be written to', () => {
   });
 
   it.each([
-    ['the person is not in the group', (): void => h.tg.setStatus(GROUP.chatId, TG.amina.id, 'left'), 0, {}],
-    ['Telegram cannot say whether they are in it', (): void => h.tg.failNext('getChatMember', 500, 'Internal Server Error'), 0, {}],
-    ['the post is refused', (): void => h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long', GROUP.chatId), 0, {}],
-    ['the board has no place for them', (): void => undefined, 0, { departments: { ...DEPARTMENTS_CONFIG, departments: DEPARTMENTS_CONFIG.departments.filter((d) => d.key === 'finance') } }],
-  ] as const)('comes as the card with its buttons when %s', async (_why, arrange, posted, options) => {
+    ['the person is not in the group', (): void => h.tg.setStatus(GROUP.chatId, TG.amina.id, 'left'), {}],
+    ['Telegram cannot say whether they are in it', (): void => h.tg.failNext('getChatMember', 500, 'Internal Server Error'), {}],
+    ['the post is refused', (): void => h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long', GROUP.chatId), {}],
+    ['the board has no place for them', (): void => undefined, { departments: { ...DEPARTMENTS_CONFIG, departments: DEPARTMENTS_CONFIG.departments.filter((d) => d.key === 'finance') } }],
+  ] as const)('comes as the card with its buttons when %s', async (_why, arrange, options) => {
     await reachable(options);
     assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners', dueDate: '2026-11-03' });
     arrange();
 
     await h.app.newTasks.run();
 
-    expect(posts().filter((call) => call.messageId !== undefined)).toHaveLength(posted);
+    expect(posts().filter((call) => call.messageId !== undefined)).toEqual([]);
     const messages = privately();
     expect(messages.map((m) => m.text)).toEqual([`🕵️ PSST. New task for you.\nOPS-9 Order the banners\nOperations · Tue 3 Nov${INTRO}`]);
     expect(messages[0]!.buttons.map((b) => b.text)).toEqual(CARD_BUTTONS);
@@ -541,6 +541,96 @@ describe('a new task of someone who can be written to', () => {
 
     expect(posts()).toEqual([]);
     expect(privately().map((m) => m.buttons)).toEqual([[{ text: 'Open in group', url: linkTo(post.messageId) }]]);
+  });
+
+  /** As the real Linear does, the list of open tasks leaves closed ones out. */
+  function listsOpenOnly(): void {
+    const list = h.linear.listIssues.bind(h.linear);
+    h.linear.listIssues = async (query) => (await list(query)).filter((issue) => !query.openOnly || !['completed', 'canceled'].includes(issue.state.type));
+  }
+
+  const task = { id: 'new1', identifier: 'OPS-9', title: 'Order the banners' };
+
+  it.each([
+    ['Done', 'd'],
+    ['Got it', 'g'],
+  ])('is posted anew and links the new post when the task comes back after %s was pressed and it was closed', async (_button, action) => {
+    await reachable();
+    listsOpenOnly();
+    assign(task);
+    await h.app.poll();
+    await press(h, TG.amina, h.tg.latestIn(GROUP.chatId, GROUP.opsTopic), `${action}:${qid('new1')}`);
+    assign({ ...task, state: STATES.done });
+    await h.app.poll();
+    h.tg.calls.length = 0;
+
+    assign(task);
+    await h.app.poll();
+
+    expect(posts()).toHaveLength(1);
+    expect(privately().map((m) => m.buttons)).toEqual([[{ text: 'Open in group', url: linkTo(posts()[0]!.messageId) }]]);
+  });
+
+  it.each([
+    ['closed', { state: STATES.done }],
+    ['given to someone else', { assigneeId: LINEAR_IDS.bek }],
+  ])('is posted again when it comes back after it was %s with the private message still refused', async (_how, change) => {
+    await reachable();
+    listsOpenOnly();
+    assign(task);
+    h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long', TG.amina.id);
+    await h.app.poll();
+    assign({ ...task, ...change });
+    await h.app.poll();
+    h.tg.calls.length = 0;
+
+    assign(task);
+    await h.app.poll();
+
+    expect(posts()).toHaveLength(1);
+    expect(privately().map((m) => m.buttons)).toEqual([[{ text: 'Open in group', url: linkTo(posts()[0]!.messageId) }]]);
+  });
+
+  it('is told although the slot of another task of the same poll cannot be taken, which is told at the next', async () => {
+    await reachable();
+    assign(task);
+    assign({ id: 'new2', identifier: 'OPS-10', title: 'Print flyers' });
+    const claim = h.store.claimSeen.bind(h.store);
+    let broken = true;
+    h.store.claimSeen = (person, snapshot) => {
+      if (!broken || snapshot.identifier !== 'OPS-10') return claim(person, snapshot);
+      broken = false;
+      return Promise.reject(new Error('database down'));
+    };
+
+    expect(await h.app.newTasks.run()).toMatchObject({ posted: 2, announced: 1, failures: 1 });
+    expect(privately().map((m) => [m.text.includes('OPS-9'), m.text.includes('OPS-10')])).toEqual([[true, false]]);
+
+    expect(await h.app.newTasks.run()).toMatchObject({ posted: 0, announced: 1, failures: 0 });
+    expect(privately().map((m) => [m.text.includes('OPS-9'), m.text.includes('OPS-10')])).toEqual([[true, false], [false, true]]);
+  });
+
+  it('asks only once whether the person is in the group for several tasks of one poll', async () => {
+    await reachable();
+    assign(task);
+    assign({ id: 'new2', identifier: 'OPS-10', title: 'Print flyers' });
+
+    await h.app.newTasks.run();
+
+    expect(h.tg.callsOf('getChatMember').filter((call) => call.payload.chat_id === GROUP.chatId && call.payload.user_id === TG.amina.id)).toHaveLength(1);
+  });
+
+  it('gets no second post when the post may have arrived and the private message is then refused', async () => {
+    await reachable();
+    assign(task);
+    loseNextAnswer(h, GROUP.chatId, 'reset');
+    h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long', TG.amina.id);
+
+    await h.app.newTasks.run();
+    await h.app.newTasks.run();
+
+    expect(posts()).toHaveLength(1);
+    expect(privately()).toHaveLength(1);
   });
 
   /** The process stops after the post went out and before the private message is claimed; then it starts again. */

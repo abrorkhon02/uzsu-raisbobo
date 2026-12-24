@@ -4305,12 +4305,18 @@ card in private instead, one per task, with the four buttons and
 is not in the group or cannot be checked, and a post that failed or may not be
 out. No task is in both forms.
 
-The private message is claim-then-send. The post has its own claim per person
-and task (`reminder-post:new:<telegram id>:<issue id>:`), kept until the private
-message is settled. A refused private message and a restart between post and
-private message therefore send the private message later with the post that is
-there, and never post twice; a claim left `running` by a stop counts as posted.
-A private message that may have arrived is not repeated.
+The private message is claim-then-send, one slot per task: a slot that cannot be
+taken holds back that task only. The post has its own claim per person and task
+(`reminder-post:new:<person id>:<issue id>:`), kept until the private message is
+settled, or until the sweep takes the post down because the task moved on or
+closed, so a task that comes back is posted again. Only a claim that is still
+held links the post that stands; otherwise the task is posted anew and the new
+post replaces the older one. A refused private message and a restart between
+post and private message therefore send the private message later with the post
+that is there, and never post twice; a claim left `running` by a stop counts as
+posted. A private message that may have arrived is not repeated. A stop between
+the claim of the private message and its sending can still lose the private
+message; the post stays.
 
 A person who cannot be written to in private has the post as their notice. A
 task without a post counts as `unreached`, except when the group could not be

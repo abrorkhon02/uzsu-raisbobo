@@ -1,15 +1,17 @@
-import type { Api } from 'grammy';
+import type { Api, InlineKeyboard } from 'grammy';
+import type { AccessStatus } from '../access';
 import type { Clock } from '../clock';
 import { groupMessageUrl } from '../format/links';
 import type { LinearClient, LinearIssue } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import { People } from '../people';
-import { REMINDER_POST_PREFIX, type Store } from '../store/types';
+import type { Store } from '../store/types';
 import { newTaskText, privateNewTaskPostsText, privateNewTaskText } from './copy';
 import { isQuietHour } from './dates';
-import { workspaceOf, type DepartmentsConfig } from './departments';
+import { workspaceOf, type DepartmentsConfig, type Place } from './departments';
 import { reminderDirectory, type Recipient } from './directory';
 import type { LinearUsers } from './dueReads';
+import { newPostKey } from './honks';
 import { hasSameAssignee, isOpen, listAssigned, snapshotOf } from './issues';
 import { postKeyboard, reminderKeyboard } from './keyboards';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
@@ -62,23 +64,23 @@ export interface NewTaskSummary {
   failures: number;
 }
 
-/**
- * The job-run key of the post about a new task, kept until the private message
- * is settled. It starts like the key of a daily post, so a row left running by
- * a stop counts as sent. It ends in a colon, so it can be pruned by itself.
- */
-const newPostKey = (telegramId: number, issueId: string): string => `${REMINDER_POST_PREFIX}new:${telegramId}:${issueId}:`;
-
 /** A new task on its way to its person. */
 interface News {
   issue: LinearIssue;
-  /** The link to its post in the group; without one the private message is the card. */
-  postUrl?: string;
-  /** A post about it is out, or may be. */
-  posted: boolean;
-  /** The group could not be asked or refused the post, so a person who cannot be written to is tried again. */
-  retry: boolean;
+  /**
+   * Its post in the group: standing, with its link; out or maybe out, with
+   * nothing to link; not there and to be tried again, when the group could not
+   * be asked or refused it; or not there.
+   */
+  post: { url: string } | 'maybe-out' | 'try-again' | 'none';
 }
+
+type Linked = News & { post: { url: string } };
+
+const isLinked = (one: News): one is Linked => typeof one.post === 'object';
+
+/** The private message about the tasks whose slots were taken. */
+type Compose<T extends News> = (claimed: readonly [T, ...T[]]) => { text: string; keyboard: InlineKeyboard | undefined };
 
 /**
  * Announces issues newly assigned to a person of config/people.json: a silent
@@ -194,26 +196,43 @@ export class NewTaskService {
    * that links all the posts, and the card of each task without a link.
    */
   private async announce(member: Member, issues: readonly LinearIssue[], summary: NewTaskSummary): Promise<void> {
-    const { logger } = this.options;
+    const { logger, posts } = this.options;
     const news: News[] = [];
+    const asked = new Map<number, Promise<AccessStatus>>();
+    const inGroup = (place: Place): Promise<AccessStatus> => {
+      const status = asked.get(place.chatId) ?? posts.inGroup(member, place);
+      asked.set(place.chatId, status);
+      return status;
+    };
     for (const listed of issues) {
       try {
-        const one = await this.postFirst(member, listed, summary);
+        const one = await this.postFirst(member, listed, inGroup, summary);
         if (one !== null) news.push(one);
       } catch (error) {
         logError(logger, error, 'new_task_post_failed');
         summary.failures += 1;
       }
     }
-    const linked = news.filter(({ postUrl }) => postUrl !== undefined);
-    const messages = [...(linked.length > 0 ? [linked] : []), ...news.filter(({ postUrl }) => postUrl === undefined).map((one) => [one])];
-    for (const message of messages) {
+    const tell = async <T extends News>(about: readonly T[], compose: Compose<T>): Promise<void> => {
       try {
-        await this.tell(member, message, summary);
+        await this.tell(member, about, compose, summary);
       } catch (error) {
         logError(logger, error, 'new_task_tell_failed');
         summary.failures += 1;
       }
+    };
+    const linked = news.filter(isLinked);
+    if (linked.length > 0) {
+      await tell(linked, (claimed) => ({
+        text: privateNewTaskPostsText(claimed.map(({ issue, post }) => ({ issue: snapshotOf(issue), dueDate: issue.dueDate, postUrl: post.url }))),
+        keyboard: claimed.length === 1 ? postKeyboard(claimed[0].post.url) : undefined,
+      }));
+    }
+    for (const one of news.filter((each) => !isLinked(each))) {
+      await tell([one], ([{ issue }]) => {
+        const snapshot = snapshotOf(issue);
+        return { text: privateNewTaskText(snapshot, issue.dueDate), keyboard: reminderKeyboard(issue.id, snapshot.url) };
+      });
     }
   }
 
@@ -226,11 +245,11 @@ export class NewTaskService {
    * The post has a claim of its own, so a later poll (a refused private
    * message, a restart) finds the post and never makes a second one.
    */
-  private async postFirst(member: Member, listed: LinearIssue, summary: NewTaskSummary): Promise<News | null> {
+  private async postFirst(member: Member, listed: LinearIssue, inGroup: (place: Place) => Promise<AccessStatus>, summary: NewTaskSummary): Promise<News | null> {
     const { store, posts, linear, logger, clock, doneStateName } = this.options;
-    const { entry } = member;
-    const card = (issue: LinearIssue): News => ({ issue, posted: false, retry: false });
-    if (posts.placeOf(listed) === null) return card(listed);
+    const { person, entry } = member;
+    const unposted = (issue: LinearIssue): News => ({ issue, post: 'none' });
+    if (posts.placeOf(listed) === null) return unposted(listed);
     let issue: LinearIssue | null;
     try {
       issue = await linear.getIssue(listed.id);
@@ -241,59 +260,62 @@ export class NewTaskService {
     }
     if (issue === null || !isOpen(issue, doneStateName) || !hasSameAssignee(issue, listed)) return null;
     const place = posts.placeOf(issue);
-    if (place === null) return card(issue);
-    const status = await posts.inGroup(member, place);
-    if (status === 'denied') return card(issue);
+    if (place === null) return unposted(issue);
+    const status = await inGroup(place);
+    if (status === 'denied') return unposted(issue);
     if (status === 'unknown') {
       summary.failures += 1;
-      return { ...card(issue), retry: true };
+      return { issue, post: 'try-again' };
     }
-    const there = await posts.urlOf(member, issue.id, place);
-    if (there !== null) return { issue, postUrl: there, posted: true, retry: false };
-    const key = newPostKey(entry.telegramId, issue.id);
-    // A claim that cannot be taken belongs to a post that is out, or may be.
-    if (!(await store.claimJobRun(key, clock())) && !(await store.retryJobRun(key, clock()))) return { ...card(issue), posted: true };
+    const key = newPostKey(person.id, issue.id);
+    // A claim that cannot be taken belongs to a post that is out, or may be. Only then is a post that stands the one to link.
+    if (!(await store.claimJobRun(key, clock())) && !(await store.retryJobRun(key, clock()))) {
+      const url = await posts.urlOf(member, issue.id, place);
+      return { issue, post: url === null ? 'maybe-out' : { url } };
+    }
     const result = await posts.send(member, issue, place, 'NEW_TASK', newTaskText(snapshotOf(issue), issue.dueDate, mentionOf(entry)));
     if (result.outcome === 'sent') {
       await store.finishJobRun(key, clock());
       summary.posted += 1;
-      const postUrl = groupMessageUrl(place.chatId, place.topicId ?? null, result.messageId);
-      return { ...card(issue), posted: true, ...(postUrl === null ? {} : { postUrl }) };
+      const url = groupMessageUrl(place.chatId, place.topicId ?? null, result.messageId);
+      return { issue, post: url === null ? 'maybe-out' : { url } };
     }
     if (result.outcome === 'uncertain') {
       await store.finishJobRun(key, clock());
-      return { ...card(issue), posted: true };
+      return { issue, post: 'maybe-out' };
     }
     await store.failJobRun(key);
     // A bot that was removed from the group is not asked again every five minutes.
-    if (result.outcome === 'unreachable') return card(issue);
+    if (result.outcome === 'unreachable') return unposted(issue);
     summary.failures += 1;
-    return { ...card(issue), retry: true };
+    return { issue, post: 'try-again' };
   }
 
   /** One private message, claim-then-send: about several posted tasks, or the card of one task. */
-  private async tell(member: Member, news: readonly News[], summary: NewTaskSummary): Promise<void> {
-    const { store, clock } = this.options;
+  private async tell<T extends News>(member: Member, news: readonly T[], compose: Compose<T>, summary: NewTaskSummary): Promise<void> {
+    const { store, clock, logger } = this.options;
     const { person, entry } = member;
-    const claimed: News[] = [];
+    const claimed: T[] = [];
     const release = async (of: readonly News[]): Promise<void> => {
       for (const { issue } of of) await store.releaseSeen(person.id, issue.id);
     };
     // Once the private message is settled, a task that leaves the person and comes back is new, and posted again.
     const settle = async (of: readonly News[]): Promise<void> => {
-      for (const { issue } of of) await store.pruneJobRuns(newPostKey(entry.telegramId, issue.id), new Date(clock().getTime() + 1));
+      for (const { issue } of of) await store.pruneJobRuns(newPostKey(person.id, issue.id), new Date(clock().getTime() + 1));
     };
-    for (const one of news) if (await store.claimSeen(person.id, snapshotOf(one.issue))) claimed.push(one);
-    const [first] = claimed;
+    for (const one of news) {
+      // A slot that cannot be taken holds back its own task only; the ones already taken are still told.
+      try {
+        if (await store.claimSeen(person.id, snapshotOf(one.issue))) claimed.push(one);
+      } catch (error) {
+        logError(logger, error, 'new_task_claim_failed');
+        summary.failures += 1;
+      }
+    }
+    const [first, ...rest] = claimed;
     if (first === undefined) return;
-    const linked = claimed.flatMap(({ issue, postUrl }) => (postUrl === undefined ? [] : [{ issue: snapshotOf(issue), dueDate: issue.dueDate, postUrl }]));
-    const snapshot = snapshotOf(first.issue);
-    const result = await sendPrivately(
-      this.options,
-      { telegramId: entry.telegramId, personId: person.id },
-      linked.length > 0 ? privateNewTaskPostsText(linked) : privateNewTaskText(snapshot, first.issue.dueDate),
-      linked.length === 0 ? reminderKeyboard(first.issue.id, snapshot.url) : linked.length === 1 ? postKeyboard(linked[0]!.postUrl) : undefined,
-    ).catch(async (error: unknown) => {
+    const { text, keyboard } = compose([first, ...rest]);
+    const result = await sendPrivately(this.options, { telegramId: entry.telegramId, personId: person.id }, text, keyboard).catch(async (error: unknown) => {
       await release(claimed);
       throw error;
     });
@@ -302,26 +324,15 @@ export class NewTaskService {
       summary.failures += 1;
       return;
     }
-    if (result.outcome === 'sent') {
-      summary.announced += 1;
-      // Only the card has buttons that act on the task.
-      if (linked.length === 0) await this.recordNotice(person.id, first.issue.id, entry.telegramId, result.messageId);
-    }
+    if (result.outcome === 'sent') summary.announced += 1;
     if (result.outcome !== 'unreachable') {
       await settle(claimed);
       return;
     }
     // Cannot be written to in private: the post is the notice. A task without one is tried again, or counted.
-    const again = claimed.filter(({ posted, retry }) => !posted && retry);
+    const again = claimed.filter(({ post }) => post === 'try-again');
     await release(again);
-    summary.unreached += claimed.filter(({ posted, retry }) => !posted && !retry).length;
+    summary.unreached += claimed.filter(({ post }) => post === 'none').length;
     await settle(claimed.filter((one) => !again.includes(one)));
-  }
-
-  /** The buttons under the message find their person through this record. */
-  private async recordNotice(personId: string, issueId: string, chatId: number, messageId: number): Promise<void> {
-    await this.options.store.recordAnnouncement(personId, issueId, chatId, messageId).catch((error: unknown) => {
-      logError(this.options.logger, error, 'new_task_record_failed');
-    });
   }
 }
