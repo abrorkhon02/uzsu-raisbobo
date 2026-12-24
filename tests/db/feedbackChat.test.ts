@@ -410,7 +410,7 @@ describe('what belongs to feedback', () => {
     await h.send(privateText(TG.dilnoza, `/feedback ${WORDS}`));
     await h.press(TG.dilnoza, card(h, TG.dilnoza.id), '⬜️ Anonymous');
     await h.press(TG.dilnoza, card(h, TG.dilnoza.id), 'Send');
-    const key = shows(h, TG.dilnoza.id).split('\n').at(1)!;
+    const key = shows(h, TG.dilnoza.id).split('\n').at(-1)!;
     await h.send(privateText(TG.dilnoza, `My key is ${key.replaceAll('-', ' ')}`));
     expect(sentTo(h, TG.dilnoza.id).at(-2)).toContain('Anonymous, 8 Nov 2026');
     await prisma.$executeRawUnsafe('ALTER TABLE "feedback_cases" RENAME COLUMN "access_key_hash" TO "renamed_by_test"');
@@ -446,7 +446,7 @@ describe('what belongs to feedback', () => {
     await h.send(privateText(TG.bek, `/feedback ${WORDS}`));
     await h.press(TG.bek, card(h, TG.bek.id), '⬜️ Anonymous');
     await h.press(TG.bek, card(h, TG.bek.id), 'Send');
-    said = `My key is ${shows(h, TG.bek.id).split('\n').at(1)!.replaceAll('-', ', ')}.`;
+    said = `My key is ${shows(h, TG.bek.id).split('\n').at(-1)!.replaceAll('-', ', ')}.`;
     await speaks(privateChat(TG.bek));
     expect(sentTo(h, TG.bek.id).slice(-2)).toEqual([expect.stringContaining('Anonymous, 8 Nov 2026'), 'Your message holds more than the key, so I left it. Delete it when you no longer need it.']);
     await speaks(groupChat(GROUP_ID), `${BOT_MENTION} hear this`);
