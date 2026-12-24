@@ -14,7 +14,7 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=22ceab49f190';
 import { longTexts } from './fold.js?v=3541a342c526';
-import { messageJump, takePlace } from './launchPlace.js?v=a3994f5c867b';
+import { messageJump, takePlace } from './launchPlace.js?v=f13635a3d24a';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
@@ -2550,8 +2550,8 @@ function boot() {
   let copyTimer = 0;
   let hlTimer = 0;
   let hlScrolled = null;
-  /** Where the list was sent for the highlighted message. */
-  let hlTo = null;
+  /** Whether the page is opening at a message: it stands there at once, since nobody has seen another place yet. */
+  let landing = false;
   let opener = null;
   let announced = 0;
   let restored = null;
@@ -3537,6 +3537,7 @@ function boot() {
 
   /** Scrolls a message into the clear area below the header: tall ones align to the top, short ones centre there. */
   const jumpToRow = (target) => {
+    const still = landing || reduced();
     const box = msgs.getBoundingClientRect();
     const rect = target.getBoundingClientRect();
     const top = rect.top - motion.shift(target) - box.top + msgs.scrollTop;
@@ -3545,19 +3546,8 @@ function boot() {
     const dest = rect.height > free ? top - CLEAR : top - CLEAR - (free - rect.height) / 2;
     const end = Math.max(0, motion.height() - msgs.clientHeight);
     const to = Math.max(0, Math.min(dest, end));
-    jumpingTo = reduced() || Math.abs(to - msgs.scrollTop) <= 1 ? null : to;
-    msgs.scrollTo({ top: to, behavior: reduced() ? 'auto' : 'smooth' });
-  };
-
-  const jumpToLit = () => {
-    const target = [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].find((node) => node.dataset.id === String(chat.state.highlight));
-    if (!(target instanceof globalThis.HTMLElement)) return;
-    jumpToRow(target);
-    hlTo = jumpingTo;
-  };
-  /** Setting the scroll place ends a smooth scroll, so a list that was placed anew on its way to a message goes on to it. */
-  const resumeJump = () => {
-    if (chat.state.highlight !== null && jumpingTo !== null && jumpingTo === hlTo) jumpToLit();
+    jumpingTo = still || Math.abs(to - msgs.scrollTop) <= 1 ? null : to;
+    msgs.scrollTo({ top: to, behavior: still ? 'auto' : 'smooth' });
   };
 
   let answerLit = 0;
@@ -4042,8 +4032,11 @@ function boot() {
     if (state.highlight !== null) {
       if (hlScrolled !== state.highlight) {
         hlScrolled = state.highlight;
-        jumpToLit();
-      } else resumeJump();
+        const targetEl = [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].find((node) => node.dataset.id === String(state.highlight));
+        if (targetEl instanceof globalThis.HTMLElement) {
+          jumpToRow(targetEl);
+        }
+      }
       if (hlTimer === 0) {
         hlTimer = window.setTimeout(() => {
           hlTimer = 0;
@@ -4162,7 +4155,6 @@ function boot() {
       fadeStamps();
     }
     motion.end({ moves: true });
-    resumeJump();
     return result;
   };
   const inPlace = (change) => rearrange(change, { still: true });
@@ -4726,7 +4718,6 @@ function boot() {
       // A turned phone breaks the text into other lines.
       if (sized.width > 0 && text.clientWidth > 0 && text.clientWidth !== sized.width) autosize({ instant: true });
       if (stuck && !switched && !widened) toEnd();
-      resumeJump();
       syncLatest();
     }).observe(msgs);
   }
@@ -5124,7 +5115,15 @@ function boot() {
     if (!there.main) there.reopened = true;
     void show(there, { quiet: true });
     // A thread shows its messages once the answer above them is read.
-    if (place.message !== null) launchJump = messageJump(place.message, { chat, drawn: () => msgs.querySelector('.skb') === null });
+    if (place.message !== null) launchJump = messageJump(place.message, {
+      chat,
+      drawn: () => msgs.querySelector('.skb') === null,
+      jump: (id) => {
+        landing = true;
+        chat.jumpTo(id);
+        landing = false;
+      },
+    });
   }
   noteOpen();
   if (toForm) feedback.open({ from: text });

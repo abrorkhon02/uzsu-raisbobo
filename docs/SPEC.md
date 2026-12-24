@@ -1989,7 +1989,7 @@ address holds ids only.
 
 **Where the button leads.** The page takes both ids out of its address at once, so a reload or Back does not go there again.
 The place goes before the chat an earlier visit left open, and behind what a `start_param` asks for. Up to ten older pages are read
-for the message, which is then shown and marked like the target of a quote. Scrolling, writing or going elsewhere meanwhile ends
+for the message. The chat then stands at it at once, without a smooth scroll, and marks it like the target of a quote. Scrolling, writing or going elsewhere meanwhile ends
 the search. A message that is gone leaves the chat at its end, a chat that is gone or not the person's opens the main chat, both
 without a word.
 

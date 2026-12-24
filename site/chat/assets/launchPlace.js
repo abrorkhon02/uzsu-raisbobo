@@ -27,9 +27,10 @@ export function takePlace(location, history) {
 
 /**
  * Goes to `message` in `chat` once, reading older pages until it is there. `step` is called after every draw of the
- * chat, `drawn()` says whether its messages are on the page, and `drop` gives up, as the reader's own move does.
+ * chat, `drawn()` says whether its messages are on the page, `jump` shows one, and `drop` gives up, as the reader's own
+ * move does.
  */
-export function messageJump(message, { chat, drawn }) {
+export function messageJump(message, { chat, drawn, jump }) {
   let pages = 0;
   let waits = true;
   const drop = () => {
@@ -43,7 +44,7 @@ export function messageJump(message, { chat, drawn }) {
     if (rows.some((row) => row.id === message)) {
       if (!drawn()) return;
       drop();
-      chat.jumpTo(message);
+      jump(message);
       return;
     }
     if (olderBusy) return;

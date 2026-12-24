@@ -263,34 +263,33 @@ describe('a message that is still looked for', () => {
   });
 });
 
-it('goes on to the message of a thread when the page is drawn anew on the way', async () => {
+it('stands at the message at once, so that a redraw right after it leaves the reader there', async () => {
   const server = world();
   const main = held();
   const { history } = server;
   server.history = (body) => (body.conversation === undefined ? main.reply : history(body));
-  // A smooth scroll takes time, and setting the scroll place ends it.
-  let aim: number | null = null;
+  let top = 0;
   const page = await open(server, at(-41, SEATS), {
     layout: (element) => {
       if (element.id !== 'msgs') return undefined;
       if (element.clientHeight === 0) {
         element.clientHeight = 500;
-        let top = 0;
-        Object.defineProperty(element, 'scrollTop', { get: () => top, set: (value: number) => {
-          top = Math.max(0, Math.min(value, END));
-          aim = null;
-        } });
-        element.scrollTo = (to) => (aim = (to as { top: number }).top);
+        Object.defineProperty(element, 'scrollTop', { get: () => top, set: (value: number) => (top = Math.max(0, Math.min(value, END))) });
+        // As in a browser, a smooth scroll has not moved yet when the next line runs.
+        element.scrollTo = (to) => {
+          const { top: aim, behavior } = to as { top: number; behavior: string };
+          if (behavior !== 'smooth') top = aim;
+        };
       }
       return 2000;
     },
   });
-  const before = aim;
+  const landed = top;
 
   main.give(await history({}));
   await settle();
 
-  expect(before).toBeLessThan(END);
-  expect(aim).toBe(before);
+  expect(landed).toBeLessThan(END);
+  expect(top).toBe(landed);
   expect(lit(page)).toEqual(['How many seats?']);
 });
