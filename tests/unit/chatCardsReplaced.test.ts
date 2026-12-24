@@ -54,7 +54,7 @@ describe('a card that was replaced', () => {
     expect(rows(page)).toEqual([['Create NEW', 'left'], ['Create OPS-2', 'waiting']]);
     await page.press('Do 1');
     await settled();
-    await page.press('Skip 1');
+    await page.press('Cancel');
     expect(page.calls()).toEqual([{ cards: ['OPS-2'] }, { skip: ['NEW'] }]);
   });
 
@@ -195,8 +195,8 @@ describe('a second change of a card that was replaced meanwhile', () => {
       { text: 'Print posters: Make it 300', reply: { messageId: 3 }, change: 'b' },
       { text: 'Send the call: Friday', reply: { messageId: 6 }, change: 'b2' },
     ]);
-    expect(during).toEqual([['Do all 3', true], ['One by one', true]]);
-    expect(foot(page)).toEqual([['Do all 3', false], ['One by one', false]]);
+    expect(during).toEqual([['Do all 3', true], ['One by one', true], ['Cancel', true]]);
+    expect(foot(page)).toEqual([['Do all 3', false], ['One by one', false], ['Cancel', false]]);
   });
 
   /** The change of the card failed with `reply`, and the card was replaced after that. */
@@ -218,7 +218,7 @@ describe('a second change of a card that was replaced meanwhile', () => {
 
     await page.click(page.find('[data-action="retry"]', page.msgs));
 
-    expect(held).toEqual([['Do all 3', true], ['One by one', true]]);
+    expect(held).toEqual([['Do all 3', true], ['One by one', true], ['Cancel', true]]);
     expect(sent(page)[1]).toEqual({ text: 'Print posters: Make it 300', reply: { messageId: 6 }, change: 'b2' });
   });
 
@@ -228,7 +228,7 @@ describe('a second change of a card that was replaced meanwhile', () => {
 
     await page.click(page.find('[data-action="retry"]', page.msgs));
 
-    expect(held).toEqual([['Do all 3', true], ['One by one', true]]);
+    expect(held).toEqual([['Do all 3', true], ['One by one', true], ['Cancel', true]]);
     expect(sent(page)[1]).toEqual({ text: 'Print posters: Make it 300', reply: { messageId: 3 }, change: 'b' });
   });
 
@@ -246,7 +246,7 @@ describe('a second change of a card that was replaced meanwhile', () => {
     await page.click(page.find('[data-action="ask-again"]', page.msgs));
 
     expect(sent(page)[1]).toEqual({ text: 'Print posters: Make it 300', reply: { messageId: 6 }, change: 'b2' });
-    expect(foot(page)).toEqual([['Do all 3', true], ['One by one', true]]);
+    expect(foot(page)).toEqual([['Do all 3', true], ['One by one', true], ['Cancel', true]]);
   });
 
   it('goes out for the new version from the message field it was taken back to', async () => {
@@ -263,7 +263,7 @@ describe('a second change of a card that was replaced meanwhile', () => {
 
     await page.click(page.byId('go'));
 
-    expect(held).toEqual([['Do all 3', true], ['One by one', true]]);
+    expect(held).toEqual([['Do all 3', true], ['One by one', true], ['Cancel', true]]);
     expect(sent(page)[1]).toEqual({ text: 'Print posters: Make it 300', reply: { messageId: 6 }, change: 'b2' });
   });
 });
@@ -363,8 +363,8 @@ describe('a change taken back to the message field', () => {
     await page.click(page.find('[data-action="waiting-edit"]', page.byId('waiting')));
     return page;
   };
-  const held: [string, boolean][] = [['Do all 3', true], ['One by one', true]];
-  const free: [string, boolean][] = [['Do all 3', false], ['One by one', false]];
+  const held: [string, boolean][] = [['Do all 3', true], ['One by one', true], ['Cancel', true]];
+  const free: [string, boolean][] = [['Do all 3', false], ['One by one', false], ['Cancel', false]];
 
   it('goes out as a change of its card while it is words alone', async () => {
     const server = world([batch()]);
@@ -533,8 +533,8 @@ describe('the steps of a card whose change is on its way', () => {
     const before = foot(page);
 
     await page.click(page.find('[data-action="ask-again"]', page.msgs));
-    await page.press('Skip all');
+    await page.press('Cancel');
 
-    expect([before, foot(page), page.calls()]).toEqual([[['Skip all', false]], [['Skip all', true]], []]);
+    expect([before, foot(page), page.calls()]).toEqual([[['Cancel', false]], [['Cancel', true]], []]);
   });
 });

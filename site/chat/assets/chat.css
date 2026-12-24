@@ -511,7 +511,7 @@ html[data-scheme="dark"] .qpop{--accent:#2f2f2f;--on-accent:#ededed;box-shadow:0
 .turn .bfoot:empty{position:static;padding:0 0 var(--s3);background:none}
 .turn .bfoot:empty::before,.turn .bfoot:empty::after{content:none}
 /* A control reached by keyboard scrolls clear of the header and of the list's buttons */
-.turn .rows button,.turn .rows input{scroll-margin-block:calc(var(--hh) + var(--s2)) 96px}
+.turn .rows button,.turn .rows input{scroll-margin-block:calc(var(--hh) + var(--s2)) 148px}
 .ui .turn .bfoot .wide{width:100%}
 .turn .swap{display:flex;justify-content:center;padding-bottom:var(--s1)}
 .ui .turn .swap button{min-width:120px;height:44px;padding:0 var(--s4);border:0;border-radius:22px;background:none;color:var(--ink);font:600 14px/20px var(--sans);font-variant-numeric:tabular-nums;cursor:pointer}

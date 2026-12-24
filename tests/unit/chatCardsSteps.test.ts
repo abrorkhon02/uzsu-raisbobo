@@ -21,25 +21,25 @@ describe('the steps of a list card', () => {
     const page = await open(world([batch()]));
 
     expect(rows(page)).toEqual([['Pay the deposit', 'waiting'], ['Print posters', 'waiting'], ['Send the call', 'waiting']]);
-    expect([page.kard().querySelector('.bhead')!.hasAttribute('hidden'), foot(page)]).toEqual([true, ['Do all 3', 'One by one']]);
+    expect([page.kard().querySelector('.bhead')!.hasAttribute('hidden'), foot(page)]).toEqual([true, ['Do all 3', 'One by one', 'Cancel']]);
   });
 
   it('send the left out one in without for Do 2', async () => {
     const page = await open(world([batch()]));
     await page.press('Leave out: Print posters');
-    expect([rows(page)[1], foot(page)]).toEqual([['Print posters', 'left'], ['Do 2', 'One by one']]);
+    expect([rows(page)[1], foot(page)]).toEqual([['Print posters', 'left'], ['Do 2', 'One by one', 'Cancel']]);
 
     await page.press('Do 2');
 
     expect(page.calls()).toEqual([{ cards: ['b'], without: { b: [2] } }]);
   });
 
-  it('are all skipped by Skip all', async () => {
+  it('are all skipped by Cancel', async () => {
     const page = await open(world([batch()]));
     for (const name of ['Pay the deposit', 'Print posters', 'Send the call']) await page.press(`Leave out: ${name}`);
-    expect(foot(page)).toEqual(['Skip all']);
+    expect(foot(page)).toEqual(['Cancel']);
 
-    await page.press('Skip all');
+    await page.press('Cancel');
 
     expect(page.calls()).toEqual([{ skip: ['b'] }]);
   });
@@ -85,7 +85,7 @@ describe('the steps of a list card', () => {
 
     await page.press('Show list');
 
-    expect([page.calls(), rows(page).map(([, state]) => state), foot(page)]).toEqual([[], ['waiting', 'left', 'waiting'], ['Do 2', 'One by one']]);
+    expect([page.calls(), rows(page).map(([, state]) => state), foot(page)]).toEqual([[], ['waiting', 'left', 'waiting'], ['Do 2', 'One by one', 'Cancel']]);
   });
 
   it('are skipped as a card when every one was skipped one by one', async () => {
@@ -108,7 +108,7 @@ describe('the steps of a list card', () => {
   it('count with the other cards of the turn, and the one that asks first is asked for afterwards', async () => {
     const poll = card('poll', 5, { kind: 'create_poll', title: 'Post the poll', doAll: false, items: [item('Post the poll', { what: 'Post a poll' })] });
     const page = await open(world([batch(), card('OPS-9', 4), poll]));
-    expect([page.kard().querySelector('h3')!.textContent, foot(page)]).toEqual(['5 actions', ['Do 4', 'One by one']]);
+    expect([page.kard().querySelector('h3')!.textContent, foot(page)]).toEqual(['5 actions', ['Do 4', 'One by one', 'Cancel']]);
     await page.press('Leave out: Pay the deposit');
 
     await page.press('Do 3');
