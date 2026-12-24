@@ -663,7 +663,8 @@ The open form, in an answer:
   of an `xn--` name beside it when they are European ones (one that imitates others stays `xn--`), `Unencrypted` for http, and the address, whose middle
   is left out when it is long and shown on a press. The buttons are `Open`, `Copy link`
   (leaves the question open) and `Cancel`, where the focus starts. Escape, a tap beside it, a
-  swipe down and Telegram's Back answer no and close nothing beneath it. While one question
+  swipe down and Telegram's Back answer no and close nothing beneath it. Taps in its first
+  0.4 seconds count for nothing, so a double tap on a link cannot answer it. While one question
   stands a second is answered no. Nothing is loaded from the site before the yes. A link that
   opens Telegram opens inside it.
 - In code an address stands exactly as written and is no link, a refused one too. On the

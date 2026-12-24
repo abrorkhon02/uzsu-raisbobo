@@ -278,6 +278,24 @@ describe('a link in a chat answer', () => {
     expect(chat.find('.ai').textContent).toContain(address);
   });
 
+  it('takes the second half of a double tap for no answer', async () => {
+    vi.useFakeTimers();
+    const chat = await openChat(`See [the forecast](${UNKNOWN}).`);
+    await tap(chat.anchor());
+
+    fire(answerButton(chat.doc.body, 'Open'), 'click', { detail: 1 });
+    await vi.advanceTimersByTimeAsync(300);
+
+    expect(chat.telegram.opened).toEqual([]);
+    expect(lines(question(chat.doc.body))).toEqual(QUESTION);
+
+    await vi.advanceTimersByTimeAsync(200);
+    fire(answerButton(chat.doc.body, 'Open'), 'click', { detail: 1 });
+    await flush();
+
+    expect(chat.telegram.opened).toEqual(['https://worldweather.wmo.int/en/city.html?cityId=57']);
+  });
+
   it('asks once for a second press while the question stands', async () => {
     const chat = await openChat(`See [the forecast](${UNKNOWN}).`);
 

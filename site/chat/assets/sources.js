@@ -3,8 +3,8 @@
 // from the answer's own line on the page, so a list that was drawn again stays right.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { linkOf, linkQuestion, openLink } from './links.js?v=97686a0bb248';
-import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=b319748b703a';
+import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
+import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=eb104f593706';
 import { CALM_MS, wayOut } from './motion.js?v=22ceab49f190';
 import { keepsVertical, sheetPull } from './sheet.js?v=f55b9ff539bd';
 

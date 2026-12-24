@@ -7,6 +7,7 @@ import { sheetPull } from './sheet.js?v=f55b9ff539bd';
 
 const SHEET_OUT_MS = 180;
 const BOX_OUT_MS = 120;
+const DOUBLE_TAP_MS = 400;
 const TICK_MS = 2000;
 const LINE_PX = 20;
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -297,6 +298,8 @@ export function askLink(webApp, url) {
     dialog.addEventListener('pointerdown', (event) => event.stopPropagation());
     dialog.addEventListener('click', (event) => {
       event.stopPropagation();
+      // The second half of a double tap on the link is no answer; the keyboard's clicks have no count.
+      if (event.detail > 0 && Date.now() - askedAt < DOUBLE_TAP_MS) return;
       if (event.target === scrim) return answer(false);
       const pressed = event.target.closest('button');
       if (pressed === open) answer(true);
@@ -310,6 +313,7 @@ export function askLink(webApp, url) {
     });
     dialog.addEventListener('close', () => answer(false));
 
+    const askedAt = Date.now();
     standing = { answer, stops: () => [...ask.querySelectorAll('button')] };
     (document.body.querySelector('.ui') ?? document.body).append(dialog);
     if (typeof dialog.showModal === 'function') dialog.showModal();
