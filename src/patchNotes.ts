@@ -411,6 +411,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'The same new task for people on several boards is one card.',
       'When the iPhone keeps the microphone from Rais, the message about it has an Allow button that leads to the switch.',
       'The card of an invite to Linear says which role the person gets. While the workspace is on the free plan, that is admin.',
+      'After an invite that failed, "try again" is enough. Rais no longer asks for the name a second time.',
     ],
   },
 ];

@@ -2702,11 +2702,13 @@ next message no longer replies to its source; the model then says that without a
   no edited message, no `blockquote` or `expandable_blockquote` entity, and a reply only to one of
   Rais's own text messages. The transcript of an own voice message joins the asker's text; a voice
   message that is not heard clears the flag, and the replied-to Rais message never counts as the
-  asker's words. A public Google file read or search results in the turn clear it too. The tool
-  checks only that flag (and exec); any other turn is refused with a line asking for the invite as
-  a plain message or voice message of its own. On top of it the address, or the register name or
-  `@username`, must be written in the asker's text (case ignored, as a whole: a longer address that
-  contains it does not count), and so must the resolved team and the full project name.
+  asker's words. A public Google file read or search results in the turn clear it too. This binds
+  only an address the people register does not know: the turn must carry the flag, and the address
+  must be written in the asker's text of this message or of an earlier one of the chat that the
+  model was given word for word, forwards left out (case ignored, as a whole: a longer address that
+  contains it does not count). Someone of the register needs neither, and the team, project and
+  role are taken from the conversation (D-154): the card names all of them and only the exec's
+  press sends the invite.
 
   Destination and role (R3): a team named by a key that exists in more than one workspace counts
   only when written as WORKSPACE:KEY (the whole qualifier before the colon is one token of letters,
@@ -2717,8 +2719,8 @@ next message no longer replies to its source; the model then says that without a
   workspaces; otherwise the answer asks which workspace. The role is read by a conservative rule,
   with no negation parsing: with G = the typed text has a guest word (guest, Gast, mehmon, гость and
   their forms), M = it has a member word, N = it has any negation word (not, no, kein, nicht, emas,
-  не and the like), G without M and without N is a guest, no G is a member, and anything else (G with
-  M, or G with N) is asked back, as is a member invite whose text asks for a guest.
+  не and the like), G without M and without N is a guest, no G leaves the proposed role to the card,
+  and anything else (G with M, or G with N) is asked back, as is a member invite whose text asks for a guest.
   A written WORKSPACE:KEY token with no team proposed is asked back before any card: the written destination always binds.
 
   Group reads (R4): in a group a project is listed or read only when every one of its teams is in

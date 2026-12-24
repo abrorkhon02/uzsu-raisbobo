@@ -1125,3 +1125,10 @@ Status: built, 2026-12-25.
 Decision: the line "Microphone, Not allowed" takes the whole width and has an Allow button that opens the switch in the bot's Telegram profile. Where Telegram offers no such way, the line stays as it was.
 Why: owner, 2026-12-25, "make it full width if there's an allow button there, so that would be better".
 Status: built, 2026-12-25. Not yet tried on an iPhone.
+
+### D-154 2026-12-25 No retyping for a Linear invite
+
+Decision: for someone of the people register, Rais takes the person, team, project and role of a Linear invite from the conversation, so "try again" or "yes" is enough. The card names all of it and only an exec's press sends it. An address the register does not know must still be written by the exec in that private chat, in a message of its own.
+Why: owner, 2026-12-25, about "the name has to be in your new message": "could you remove this stupid rules plz, it's obvious what I mean".
+Rules out: a card for an unknown address that came from a forward, file, web page or another person's message.
+Status: built, 2026-12-25. Replaces the typing rules of R2 and R3 in the specification for people of the register.
