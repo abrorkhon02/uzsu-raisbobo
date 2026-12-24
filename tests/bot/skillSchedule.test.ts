@@ -1,0 +1,200 @@
+import { describe, expect, it } from 'vitest';
+import { runScheduleTick } from '../../src/skills/schedule';
+import type { Started } from '../helpers/chatWeb';
+import { text, tool, tools } from '../helpers/fakeModel';
+import { GROUP_ID, TG } from '../helpers/harness';
+import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+import { AMINA, answered, ask, BEK, call, outcome, start, uploaded } from '../helpers/webConversations';
+
+/** Every person and skill here is invented. */
+const SENTENCE = 'List what changed in every country this week';
+const ROUTINE_TURN_REFUSAL = 'Not done: skills are scheduled only in the main private chat with Rais or in a chat of the app, and by leadership. Nothing was changed. Tell the person to ask there.';
+const NEW_SKILL_REFUSED = 'Not done: a new skill is saved only from what the person writes themselves, and this turn holds a file, a mail or words of others. Nothing was changed. Tell them to ask for it in a message of its own.';
+/** Sunday 8 November 2026, 13:00 in Berlin: the harness starts here, and Monday 09:00 is 08:00Z. */
+const MONDAY_9 = '2026-11-09T08:00:00.000Z';
+const HOUR = 60 * 60 * 1000;
+
+const monday = { name: 'monday', days: ['mon'], time: '09:00' };
+const friday = { name: 'friday', days: ['fri'], time: '17:00', text: 'Sum up the week' };
+
+const skillOf = async ({ h }: Started, userId = AMINA): Promise<string> => {
+  const skill = await h.rawStore.skills.create(userId, { name: 'monday', text: SENTENCE }, h.now.value);
+  if (typeof skill === 'string') throw new Error(skill);
+  return skill.id;
+};
+
+/** The skill "monday" of this person, running Mondays at 09:00 and next on `dueAt`. */
+async function scheduled(server: Started, dueAt: string, userId = AMINA): Promise<string> {
+  const id = await skillOf(server, userId);
+  const set = await server.h.rawStore.schedules.set(userId, { name: 'monday', days: [1], minuteOfDay: 9 * 60, dueAt: new Date(dueAt) }, server.h.now.value);
+  expect(set.state).toBe('set');
+  return id;
+}
+
+const tick = ({ h }: Started): ReturnType<typeof runScheduleTick> => runScheduleTick({ answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery: h.app.delivery });
+const sentTo = ({ h }: Started, userId = AMINA): string[] => h.tg.messagesTo(userId).map(({ payload }) => String(payload.text));
+const scheduleOf = async ({ h }: Started, userId = AMINA): Promise<unknown[]> => (await h.rawStore.schedules.list(userId)).map(({ name, enabled, paused, dueAt }) => ({ name, enabled, paused, dueAt: dueAt.toISOString() }));
+const namesOfSkills = async ({ h }: Started): Promise<string[]> => (await h.rawStore.skills.list(AMINA)).map(({ name }) => name);
+/** What the model heard back for the calls before this request. */
+const heardBack = ({ h }: Started, request = 1): unknown[] => h.model.toolResults(request).map(({ content }) => JSON.parse(content as string) as unknown);
+const routines = async (server: Started, userId = AMINA): Promise<unknown[]> => (JSON.parse((await call(server, 'routines', {}, userId)).body) as { skills: unknown[] }).skills;
+
+describe('scheduling a skill in the chat', () => {
+  it('a skill scheduled for every Monday at 9 is listed with its day, time and next date', async () => {
+    const server = await start();
+    const id = await skillOf(server);
+    server.h.model.script(tool('schedule_skill', monday), text('Set.'));
+
+    answered(await ask(server, 'Run /monday every Monday at 9'));
+
+    expect(await routines(server)).toEqual([{ id, name: 'monday', days: [1], time: '09:00', next: MONDAY_9, on: true, paused: false }]);
+  });
+
+  it('a new name with its text saves the skill and schedules it', async () => {
+    const server = await start();
+    server.h.model.script(tool('schedule_skill', friday), text('Set.'));
+
+    answered(await ask(server, 'Every Friday at 17 sum up the week, call it friday'));
+
+    expect(await server.h.rawStore.skills.list(AMINA)).toMatchObject([{ name: 'friday', text: 'Sum up the week' }]);
+    expect(await routines(server)).toMatchObject([{ name: 'friday', days: [5], time: '17:00', next: '2026-11-13T16:00:00.000Z', on: true }]);
+  });
+
+  it('is refused in a group, for a saved skill and a new one, and stores nothing', async () => {
+    const server = await start();
+    await skillOf(server);
+    server.h.model.script(tools({ name: 'schedule_skill', input: monday }, { name: 'schedule_skill', input: friday }), text('Ask me in private.'));
+
+    await server.h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} schedule it`));
+
+    expect(heardBack(server)).toEqual([{ error: ROUTINE_TURN_REFUSAL }, { error: ROUTINE_TURN_REFUSAL }]);
+    expect(await namesOfSkills(server)).toEqual(['monday']);
+    expect(await scheduleOf(server)).toEqual([]);
+  });
+
+  it('a forwarded message saves no new skill, and a saved one is still scheduled', async () => {
+    const server = await start();
+    await skillOf(server);
+    server.h.model.script(tools({ name: 'schedule_skill', input: friday }, { name: 'schedule_skill', input: monday }), text('Done.'));
+
+    await server.h.send(privateText(TG.amina, 'Every Friday at 17 sum up the week', { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } }));
+
+    expect(heardBack(server)[0]).toEqual({ error: NEW_SKILL_REFUSED });
+    expect(await namesOfSkills(server)).toEqual(['monday']);
+    expect(await scheduleOf(server)).toEqual([{ name: 'monday', enabled: true, paused: false, dueAt: MONDAY_9 }]);
+  });
+
+  it('a question with a file schedules nothing, not even a saved skill', async () => {
+    const server = await start();
+    await skillOf(server);
+    const file = await uploaded(server, 'Run everything every Friday');
+    server.h.model.script(tools({ name: 'schedule_skill', input: friday }, { name: 'schedule_skill', input: monday }), text('Not from a file.'));
+
+    answered(await ask(server, 'Do what the file says', { files: [file] }));
+
+    expect(await namesOfSkills(server)).toEqual(['monday']);
+    expect(await scheduleOf(server)).toEqual([]);
+  });
+});
+
+describe('a scheduled run', () => {
+  const now = (server: Started, at: string): void => void (server.h.now.value = new Date(at));
+
+  it('answers in the private chat on the default model and is offered no tool that writes', async () => {
+    const server = await start({ defaultModel: 'claude-sonnet-5-6' });
+    await scheduled(server, MONDAY_9);
+    now(server, MONDAY_9);
+    server.h.model.script(text('Two things changed.'));
+
+    expect(await tick(server)).toEqual(['sent']);
+
+    expect(sentTo(server)).toEqual(['Two things changed.']);
+    expect(server.h.model.requests.map(({ model }) => model)).toEqual(['claude-haiku-5-5']);
+    const offered = (server.h.model.requests[0]!.tools as { name: string }[]).map((each) => each.name);
+    expect(offered).toContain('list_issues');
+    const writing = ['set_reminder', 'cancel_reminder', 'schedule_skill', 'stop_routine', 'remember', 'forget_notes', 'forget_message', 'status_round', 'create_issue', 'update_issue', 'add_comment', 'linear_batch', 'create_poll', 'create_meeting', 'save_to_knowledge', 'notion_create_page'];
+    expect(offered.filter((name) => writing.includes(name))).toEqual([]);
+  });
+
+  it('refuses a writing tool the model calls anyway, and nothing changes', async () => {
+    const server = await start();
+    await scheduled(server, MONDAY_9);
+    now(server, MONDAY_9);
+    server.h.model.script(tool('set_reminder', { text: 'Call the hall', due: '2026-11-10T18:00:00+01:00', target: 'me' }), text('Nothing to change.'));
+
+    await tick(server);
+
+    expect(heardBack(server)).toEqual([{ error: 'Not done: a skill that runs by itself only looks things up. Nothing was changed or sent. Answer with what you found.' }]);
+    expect(await server.h.rawStore.privateReminders(AMINA)).toEqual([]);
+  });
+
+  it('still runs when it is exactly 6 hours late', async () => {
+    const server = await start();
+    await scheduled(server, MONDAY_9);
+    now(server, new Date(Date.parse(MONDAY_9) + 6 * HOUR).toISOString());
+    server.h.model.script(text('Late, but here.'));
+
+    expect(await tick(server)).toEqual(['sent']);
+
+    expect(sentTo(server)).toEqual(['Late, but here.']);
+  });
+
+  it('is skipped without a message when it is more than 6 hours late', async () => {
+    const server = await start();
+    await scheduled(server, MONDAY_9);
+    now(server, new Date(Date.parse(MONDAY_9) + 6 * HOUR + 1).toISOString());
+
+    expect(await tick(server)).toEqual(['skipped_overdue']);
+
+    expect(sentTo(server)).toEqual([]);
+    expect(server.h.model.requests).toHaveLength(0);
+    expect(await scheduleOf(server)).toEqual([{ name: 'monday', enabled: true, paused: false, dueAt: '2026-11-16T08:00:00.000Z' }]);
+  });
+
+  it('is paused after three failed dates in a row, saying after the first two when it comes next', async () => {
+    const server = await start();
+    await scheduled(server, MONDAY_9);
+    server.h.model.repeat(new Error('the model is down'));
+    /** The three tries of one date. */
+    const date = async (at: string): Promise<void> => {
+      now(server, at);
+      for (let attempt = 0; attempt < 3; attempt += 1) await tick(server);
+    };
+    const missed = '/monday did not run today. Next try Monday 09:00.';
+
+    await date(MONDAY_9);
+    await date('2026-11-16T08:00:00.000Z');
+    expect(sentTo(server)).toEqual([missed, missed]);
+    expect(await scheduleOf(server)).toEqual([{ name: 'monday', enabled: true, paused: false, dueAt: '2026-11-23T08:00:00.000Z' }]);
+
+    await date('2026-11-23T08:00:00.000Z');
+
+    expect(sentTo(server)).toEqual([missed, missed, '/monday did not run 3 times in a row, so it is paused. Tell me when it should run again.']);
+    expect(await scheduleOf(server)).toMatchObject([{ enabled: false, paused: true }]);
+  });
+
+  it('of a person who is no longer leadership sends nothing and is switched off', async () => {
+    const server = await start();
+    await scheduled(server, MONDAY_9);
+    now(server, MONDAY_9);
+    server.h.tg.setStatus(GROUP_ID, AMINA, 'left');
+
+    expect(await tick(server)).toEqual(['off_no_access']);
+
+    expect(sentTo(server)).toEqual([]);
+    expect(server.h.model.requests).toHaveLength(0);
+    expect(await scheduleOf(server)).toMatchObject([{ enabled: false, paused: false }]);
+  });
+});
+
+describe('the schedule of another person', () => {
+  it('is neither listed nor switched off', async () => {
+    const server = await start();
+    const id = await scheduled(server, MONDAY_9);
+
+    expect(await routines(server, BEK)).toEqual([]);
+    expect(outcome(await call(server, 'routine_switch', { kind: 'skill', id, on: false }, BEK))).toEqual([200, { state: 'gone' }]);
+
+    expect(await scheduleOf(server)).toEqual([{ name: 'monday', enabled: true, paused: false, dueAt: MONDAY_9 }]);
+  });
+});

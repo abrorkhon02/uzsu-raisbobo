@@ -321,3 +321,26 @@ describe('the brief job as main.ts schedules it', () => {
     expect(sent).toEqual([7001]);
   });
 });
+
+describe('the brief switched off by its recipient', () => {
+  it('sends that person nothing on the next tick, and the others still get theirs', async () => {
+    const store = new MemoryStore();
+    const sent: number[] = [];
+    await store.schedules.setBrief(7001, false);
+
+    await runBriefTick({
+      store,
+      clock: () => new Date('2026-11-08T07:00:00.000Z'),
+      logger,
+      hour: 8,
+      recipients: [7001, 7002],
+      build: () => Promise.resolve(RESULT),
+      send: (recipientId) => {
+        sent.push(recipientId);
+        return Promise.resolve();
+      },
+    });
+
+    expect(sent).toEqual([7002]);
+  });
+});

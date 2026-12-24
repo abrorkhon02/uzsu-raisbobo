@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { execMenu, groupMenu, memberMenu } from '../../src/commandMenu';
 import type { Reader } from '../../src/mentions/mentions';
 import { skillsOf } from '../../src/mentions/skills';
+import { nextRun } from '../../src/skills/due';
 import { skillName } from '../../src/skills/names';
 import { memberToolList, officerToolList, toolList } from '../../src/tools/definitions';
 import { AT, DE_LEADS, EXEC, MEMBER, MentionRig, OFFICER } from '../helpers/mentions';
@@ -68,5 +69,22 @@ describe('the name of a skill', () => {
   it('is taken by every command of the menus', () => {
     const commands = [...memberMenu, ...groupMenu, ...execMenu(true, true, true, true, true)].map(({ command }) => command);
     expect(commands.filter((command) => skillName(command) !== 'taken')).toEqual([]);
+  });
+});
+
+describe('the next date of a scheduled skill', () => {
+  const MONDAY = [1];
+  const SUNDAY = [7];
+  const next = (days: number[], minuteOfDay: number, after: string): string => nextRun(days, minuteOfDay, new Date(after)).toISOString();
+
+  it('comes an hour later on the day the clocks skip its time, and at the wall-clock time again after it', () => {
+    // Berlin moves from 02:00 to 03:00 on 28 March 2027, so 02:30 does not exist that night.
+    expect(next(SUNDAY, 2 * 60 + 30, '2027-03-27T12:00:00.000Z')).toBe('2027-03-28T01:30:00.000Z');
+    expect(next(MONDAY, 9 * 60, '2027-03-28T01:30:00.000Z')).toBe('2027-03-29T07:00:00.000Z');
+  });
+
+  it('is next week at the time itself and today one minute before it', () => {
+    expect(next(MONDAY, 9 * 60, '2026-11-09T08:00:00.000Z')).toBe('2026-11-16T08:00:00.000Z');
+    expect(next(MONDAY, 9 * 60, '2026-11-09T07:59:00.000Z')).toBe('2026-11-09T08:00:00.000Z');
   });
 });

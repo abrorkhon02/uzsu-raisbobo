@@ -915,6 +915,18 @@ describe('what its sender does with a sent case', () => {
   }
   const later = (h: Harness, ms: number): void => void (h.now.value = new Date(h.now.value.getTime() + ms));
 
+  it('its access key goes into no new skill: schedule_skill is refused and nothing is stored', async () => {
+    const h = await inGroups();
+    const key = await sendAnonymously(h, TG.stranger);
+    h.model.script(tool('schedule_skill', { name: 'followup', days: ['mon'], time: '09:00', text: `Read the replies of ${key}` }), text('Not that.'));
+
+    await h.send(privateText(TG.bek, 'Every Monday at 9 check on my case, call it followup'));
+
+    expect(h.model.toolResults(h.model.requests.length - 1).map(({ content }) => JSON.parse(content as string) as unknown)).toEqual([{ error: 'Not saved: a skill holds no access key of a feedback case. Repeat nothing of it.' }]);
+    expect(await h.rawStore.skills.list(TG.bek.id)).toEqual([]);
+    expect(await h.rawStore.schedules.list(TG.bek.id)).toEqual([]);
+  });
+
   it('a named one: news of a reply, the card without a reader or a note, details, and a withdrawal after a second press', async () => {
     const h = await inGroups();
     const ref = await sendCase(h, TG.stranger);

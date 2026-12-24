@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
+import { PrismaScheduleStore } from '../../src/skills/prismaScheduleStore';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ActionLogEntry, NewPendingAction } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
@@ -297,6 +298,51 @@ describe('PrismaStore skills', () => {
 
     expect(saved.filter((skill) => skill === 'full')).toHaveLength(5);
     expect(await store.skills.list(BIG_USER)).toHaveLength(20);
+  });
+});
+
+describe('PrismaStore skill schedules', () => {
+  const words = (name: string) => ({ name, days: [1], minuteOfDay: 540, dueAt: T0 });
+  const waiting = () => prisma.$queryRaw<unknown[]>`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "wait_event_type" = 'Lock'`;
+
+  it('keeps 3 on of a person when four are set at once', async () => {
+    const names = ['monday', 'tuesday', 'wednesday', 'thursday'];
+    for (const name of names) await store.skills.create(BIG_USER, { name, text: 'Say hello' }, T0);
+
+    // The table takes no row until all four wait, so every one that reads before it holds the person's lock sees none on.
+    let setting: ReturnType<typeof store.schedules.set>[] = [];
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`LOCK TABLE "skill_schedules" IN SHARE MODE`;
+        setting = names.map((name) => store.schedules.set(BIG_USER, words(name), T0));
+        await vi.waitFor(async () => expect(await waiting()).toHaveLength(4), 5_000);
+      },
+      { timeout: 15_000 },
+    );
+    const states = (await Promise.all(setting)).map(({ state }) => state);
+
+    expect(states.toSorted()).toEqual(['full', 'set', 'set', 'set']);
+    expect(await store.schedules.list(BIG_USER)).toHaveLength(3);
+  });
+
+  it('gives a due schedule to one of two ticks that claim at once', async () => {
+    await store.schedules.set(BIG_USER, { ...words('monday'), text: 'Say hello' }, T0);
+
+    // The first tick's claim is not committed yet while the second one looks for what is due.
+    let second: ReturnType<typeof store.schedules.claimDue> | undefined;
+    const first = await prisma.$transaction(
+      async (tx) => {
+        const claimed = await new PrismaScheduleStore(tx as PrismaClient).claimDue(T0, 3);
+        let settled = false;
+        second = store.schedules.claimDue(T0, 3).finally(() => (settled = true));
+        await vi.waitFor(async () => expect(settled || (await waiting()).length === 1).toBe(true), 5_000);
+        return claimed;
+      },
+      { timeout: 15_000 },
+    );
+
+    expect(first.map(({ name }) => name)).toEqual(['monday']);
+    expect(await second).toEqual([]);
   });
 });
 
