@@ -101,24 +101,24 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
     tell({ full: FULL, kept_full: KEPT }[state] ?? FAILED);
   };
 
-  /** A deleted routine is offered back as it was. */
-  const offerBack = (routine, words) => {
+  /** A deleted routine is offered back as it was. Asked by key, the focus goes to Undo, as what it stood on is gone. */
+  const offerBack = (routine, words, byKey) => {
     const offer = {
       words,
       stays: true,
-      undo: async () => {
+      undo: async (again) => {
         const state = stateOf(await calls.routine('routine_restore', { routine }));
         if (state === 'gone') return toast.tell(GONE);
-        if (state !== 'ok') return offerBack(routine, state === 'kept_full' ? KEPT : FAILED);
+        if (state !== 'ok') return offerBack(routine, state === 'kept_full' ? KEPT : FAILED, again);
         saved();
         say('Restored');
       },
       closed: () => {},
     };
-    toast.offer(offer, false);
+    toast.offer(offer, byKey);
   };
 
-  const remove = async () => {
+  const remove = async (byKey) => {
     const mine = view;
     if (mine.busy) return;
     tell('');
@@ -129,7 +129,7 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
     if (state === 'ok' || state === 'gone') {
       if (view === mine) shut({ keep: false });
       saved();
-      if (state === 'ok') offerBack(answer.body.routine, 'Routine deleted');
+      if (state === 'ok') offerBack(answer.body.routine, 'Routine deleted', byKey);
       return;
     }
     if (view !== mine) return;
@@ -213,7 +213,7 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
         if (view?.frame !== frame) return;
         const pressed = event.target.closest('button');
         if (pressed === null) return;
-        if (pressed === trash) void remove();
+        if (pressed === trash) void remove(event.detail === 0);
         else if (pressed === mic?.button) mic.press();
         else if (pressed === quiet) quiet.setAttribute('aria-checked', String(quiet.getAttribute('aria-checked') !== 'true'));
         else if (dayButtons.includes(pressed)) {
@@ -266,7 +266,7 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
       (fresh ? text : sheet).focus({ preventScroll: true });
     },
 
-    /** The whole words of a reminder, when it comes, and the way to delete it: `remove()` does that. */
+    /** The whole words of a reminder, when it comes, and the way to delete it: `remove(byKey)` does that. */
     openReminder({ text, line }, { remove: drop, back } = {}) {
       if (view !== null) return;
       const button = make('button', { type: 'button', class: 'rs-del' }, glyph('trash', 20), make('span', {}, 'Delete'));
@@ -281,7 +281,7 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
       frame.layer.addEventListener('click', (event) => {
         if (view?.frame !== frame || event.target.closest('button') !== button) return;
         shut();
-        drop();
+        drop(event.detail === 0);
       });
       changed();
       frame.sheet.focus({ preventScroll: true });

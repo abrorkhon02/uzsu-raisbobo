@@ -19,11 +19,11 @@ import { longTexts } from './fold.js?v=3541a342c526';
 import { messageJump, takePlace } from './launchPlace.js?v=f13635a3d24a';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
-import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
+import { attachMenu, trayDrawing } from './attach.js?v=c7b529e0ee93';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=00a5fd78781e';
-import { remindersPage, routinesPage } from './routines.js?v=4a886682f385';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=f8a007b1c281';
+import { remindersPage, routinesPage } from './routines.js?v=9b4fb6fa4afd';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=bd4c49103756';
 import { briefBlocks, isBrief } from './brief.js?v=29707cfe84fb';
 import { feedbackForm } from './feedbackForm.js?v=3ab1a4a117e3';
 import { feedbackCases } from './feedbackCases.js?v=b84480887256';
@@ -34,7 +34,7 @@ import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
 import { DELETE_FAILED, navigation } from './menu.js?v=fa99f55cfaeb';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=c93610c956bb';
-import { cardsView } from './cards.js?v=a43d443c11c8';
+import { cardsView } from './cards.js?v=3c3b5b45c56d';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=1f37af9ad8cf';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=c7042c486b3d';
@@ -2812,7 +2812,6 @@ function boot() {
   const plusMenu = attachMenu({
     add,
     attach,
-    field: text,
     reduced,
     opening: () => {
       chat.closeMenu();
@@ -4546,7 +4545,7 @@ function boot() {
     toast: {
       tell: (words) => menu?.tell(words),
       // Without the menu there is nowhere to undo from.
-      offer: (offer) => (menu === null ? void offer.commit?.(false) : menu.offer(offer, false)),
+      offer: (offer, keyboard) => (menu === null ? void offer.commit?.(false) : menu.offer(offer, keyboard)),
     },
     // A sentence start for the empty field; a draft that stands there stays as it is.
     write: (words) => {

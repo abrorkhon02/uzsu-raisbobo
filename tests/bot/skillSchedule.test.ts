@@ -951,6 +951,8 @@ describe('the routines in the app', () => {
     }
 
     expect([await routines(server), await routines(server, BEK)]).toEqual([[routine], []]);
+    // Leadership may plan also with nothing in the list.
+    expect(outcome(await call(server, 'routines', {}, BEK))).toEqual([200, { routines: [], mayPlan: true }]);
   });
 
   it.each([
@@ -962,7 +964,7 @@ describe('the routines in the app', () => {
     const routine = await made(server);
     await call(server, 'routine_delete', { id: routine.id });
 
-    expect(outcome(await call(server, 'routines', {}, userId))).toEqual([200, { routines: [] }]);
+    expect(outcome(await call(server, 'routines', {}, userId))).toEqual([200, { routines: [], mayPlan: false }]);
     expect((await call(server, 'routine_create', recap, userId)).status).toBe(403);
     expect(outcome(await call(server, 'routine_restore', { routine }, userId))).toEqual([200, { state: 'gone' }]);
     expect(outcome(await call(server, 'routine_change', { id: 'brief', days: [1], time: '10:00' }, userId))).toEqual([200, { state: 'gone' }]);

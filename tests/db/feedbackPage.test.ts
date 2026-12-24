@@ -245,7 +245,7 @@ it('an access key goes into no routine: not in a new one, a changed text, or the
   expect(await ask(TG.amina, { routine: { ...kept, id: TRIP, text: words } }, 'routine_restore')).toEqual(refused);
   expect(await ask(TG.amina, { routine: { ...kept, id: TRIP, title: String(key) } }, 'routine_restore')).toEqual(refused);
 
-  expect(await ask(TG.amina, {}, 'routines')).toEqual([200, { routines: [kept] }]);
+  expect(await ask(TG.amina, {}, 'routines')).toEqual([200, { routines: [kept], mayPlan: true }]);
   expect(h.model.requests).toHaveLength(1);
 });
 

@@ -364,14 +364,14 @@ export function remindersPage({ api, sheet, gone, ...options }) {
           { text: item.text, line: row.line },
           {
             back: refocus,
-            remove: () => {
+            remove: (byKey) => {
               taken.add(item.id);
               redraw();
               const restore = () => {
                 taken.delete(item.id);
                 redraw();
               };
-              toast.offer({
+              const offer = {
                 words: 'Reminder deleted',
                 undo: restore,
                 commit: async (keepalive) => {
@@ -382,7 +382,8 @@ export function remindersPage({ api, sheet, gone, ...options }) {
                   }
                   reread();
                 },
-              });
+              };
+              toast.offer(offer, byKey);
             },
           },
         ),
