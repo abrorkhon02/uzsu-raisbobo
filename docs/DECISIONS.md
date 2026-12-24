@@ -916,3 +916,45 @@ Decision: a new task is posted silently in the group of its board first. Then th
 Why: owner, 2026-12-24, "The personal notificaiton is a link to the tasks card in the group". The private message was a second full card with no way to the post.
 Status: built 2026-12-24.
 Overrules: the private card of a new task in D-112.
+
+### D-132 2026-12-24 The Telegram card for several tasks is short
+
+Decision: what all tasks share stands once at the top, then one line per person or per task. The same task for several people has the heading "New task for 5 people" and the buttons "Create 5" and "Cancel". Different tasks are numbered with person and date. Descriptions are folded, no workspace key and no name in a title, and a task without a person says so. Mixed lists use a verb per line and "Do 3".
+Why: owner, 2026-12-24, "tg card looks terrible", then "yup" to the layout. The same title and description stood there five times.
+Status: in work 2026-12-24.
+Overrules: the numbered lines of the `linear_batch` card in Telegram.
+
+### D-133 2026-12-24 An idea card is the wish of the person
+
+Decision: title and text are written as the person's own wish, in their language, in one or two short sentences. They never name "the user", "the bot" or a tool, nor what Rais cannot do. The button says "Send".
+Why: owner, 2026-12-24, on a card that read like a note to a developer.
+Status: in work 2026-12-24.
+Overrules: the neutral summary in English.
+
+### D-134 2026-12-24 Who reads a feedback case, three changes
+
+Decision: "Seen by" gets the choice "Top leadership only". A case for UzSU Global about nobody in particular is read by UzSU Global only, no longer by the Star Chamber. A spectator in the German leadership group is not listed as a reader for Germany, gets no private message and no buttons, and stays in the group, where cases are still posted. The line under the names says that the case is posted in the group. A case about that person is never posted there.
+Why: owner, 2026-12-24, "top leadership only is missing here", "in global it's only global", "let her stay as is, just remove from the options data".
+Status: not started. An access rule, so it gets a full review.
+Overrules: the readers of the route Global in D-111. Ruled out: taking the person out of the group, and listing the person as a bot.
+
+### D-135 2026-12-24 Rais can delete Linear tasks for the top leadership
+
+Decision: eight named leaders may delete tasks through Rais, several on one card, at most 10 a day per person, with a log comment before each delete and a confirmation of its own, never as part of "Do all". The rights are checked again right before each delete.
+Why: owner, 2026-12-17 and 2026-12-24, "allow deleting issues too, to the highest leadership only".
+Status: not started. A plan review and a trial delete on a test task come first.
+Overrules: no delete at all. Ruled out: deleting for all executives, and deleting projects or comments.
+
+### D-136 2026-12-24 The private chat leads into the app
+
+Decision: in the private Telegram chat a long answer and everything to confirm lead into the app with one button. Groups keep their action cards.
+Why: owner, 2026-12-24, so that people use the app.
+Status: not started. A plan review first, then the owner sees the private messages before the build.
+Overrules: action cards in the private chat, once built.
+
+### D-137 2026-12-24 The lab holds realistic and edge cases
+
+Decision: the people and requests of the lab have the same kinds of gaps as real data, and every feature is tried under the conditions for people, amounts, wording, dates, rights, cards, interruptions, repeats, display and words before its release. Somebody reads the cards and answers as a person would. Only invented people; from real data only counts and kinds of gaps.
+Why: owner, 2026-12-24, "you were doing happy paths only". The lab gave everybody the same name in every list and so missed the bug of D-130.
+Status: partial. Built for tasks for several people. Open: the other conditions, the everyday requests of a team lead and the list in `docs/LAB.md`.
+Overrules: nothing.
