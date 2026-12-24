@@ -59,7 +59,7 @@ export function namesMatch(given: string, registered: string): boolean {
 }
 
 /** Whether every word of the given name is in the registered name. */
-function holdsAll(given: string, registered: string): boolean {
+export function holdsAll(given: string, registered: string): boolean {
   const words = new Set(nameWords(registered));
   return nameWords(given).every((word) => words.has(word));
 }
@@ -313,7 +313,7 @@ function cardName({ name, registerName, entry }: KnownPerson): string {
 }
 
 /** Self-named Telegram profiles without an email are left out of register name matching: they cannot be invited, and their names must not make a real name ambiguous. */
-function nameable(person: RegisterPerson): boolean {
+export function nameable(person: RegisterPerson): boolean {
   return !(person.source === 'telegram' && person.email === null);
 }
 

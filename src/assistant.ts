@@ -17,6 +17,7 @@ import { fileBlock, type AttachedFile } from './model/files';
 import { parseAnswer, SourceCollector, type AnswerSource } from './format/answer';
 import { DETAILS_MARKER } from './format/html';
 import { normalizeTurnUrl, readableEmails } from './format/links';
+import { withoutOldFaces } from './format/oldFaces';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { Citations, markedSources, movedMarks, type MarkedText } from './format/citations';
 import { takeSources } from './format/sources';
@@ -913,7 +914,7 @@ export class Assistant {
 
       // The marker goes on every turn, before anything reads the answer; only a web chat turn keeps the reaction.
       const marked = takeReaction(history === undefined ? answerText(response.content, citations) : withoutCopiedMark(answerText(response.content, citations), new Set([...history.times, berlinDateTime(turn.at)])));
-      const sourced = takeSources(marked.text);
+      const sourced = takeSources(withoutOldFaces(marked.text));
       // Before the marks are read, so that their places are those of the text every surface shows.
       cited = citations.read(readableEmails(sourced.text));
       const text = cited.text;
@@ -1087,7 +1088,7 @@ export class Assistant {
       if (outcome === null) return null;
       turn.live.end(call.id, outcome.isError ? 'failed' : 'done');
       // The code answer goes out like any answer, with no sources and no link the turn vouched for, and under its output guard.
-      if (outcome.codeAnswer !== undefined) return { kind: 'model', text: outcome.codeAnswer, sources: [], turnUrls: new Set<string>(), code: true, ...(outcome.codeFixed ? { fixed: true as const } : {}), ...(outcome.after === undefined ? {} : { after: outcome.after }) };
+      if (outcome.codeAnswer !== undefined) return { kind: 'model', text: withoutOldFaces(outcome.codeAnswer), sources: [], turnUrls: new Set<string>(), code: true, ...(outcome.codeFixed ? { fixed: true as const } : {}), ...(outcome.after === undefined ? {} : { after: outcome.after }) };
       askedCode.set(index, outcome);
     }
     const refusal = calls.some((call, index) => refusedLinear.has(index) && (call.name === 'create_issue' || call.name === 'add_comment'))

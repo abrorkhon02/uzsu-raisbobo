@@ -763,6 +763,8 @@ const identifierProperty = {
 
 const CONFIRM_NOTE =
   'Nothing changes yet: the bot posts a confirmation card and the change happens only when the person who asked presses "Do it" on it.';
+/** The button of a card with several steps reads differently in the app and in Telegram. */
+const BATCH_CONFIRM_NOTE = 'Nothing changes yet: the bot posts a confirmation card and nothing happens before the person who asked confirms it. Never name its button.';
 
 const EXEC_BATCH_LIMIT = `The card holds the first ${MAX_BATCH_CARD_STEPS} steps for an exec and the first ${MAX_MEMBER_BATCH_CARD_STEPS} for anyone else`;
 /** An officer is told their own limit only: a second group of people in the text ends up in answers as what they are called. */
@@ -915,7 +917,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'linear_batch',
-    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. ${EXEC_BATCH_LIMIT}; the reply names any step that could not be resolved or did not fit, so write nothing about them. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. ${CONFIRM_NOTE}`,
+    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. ${EXEC_BATCH_LIMIT}; the reply names any step that could not be resolved or did not fit, so write nothing about them. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. ${BATCH_CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {

@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { systemClock, type Clock } from '../clock';
 import { DEFAULT_MODEL } from '../config';
+import { withoutOldFaces } from '../format/oldFaces';
 import { errorSummary, type Logger } from '../logger';
 import type { ModelClient } from '../model/client';
 import { usageCost } from '../model/cost';
@@ -206,7 +207,7 @@ export class ContextBrief {
         .map((block) => block.text)
         .join('\n')
         .trim();
-      const whole = usable(text, response.stop_reason);
+      const whole = usable(withoutOldFaces(text), response.stop_reason);
       return { text: whole.length === 0 ? null : whole, sent };
     } catch (error) {
       if (error instanceof CallSkipped) this.options.logger.info({ event, reason: error.message }, 'chat context call skipped');
