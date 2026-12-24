@@ -30,17 +30,18 @@ export async function seedWorld(deps: SeedDeps): Promise<void> {
   await seedMeetings(deps);
 }
 
-async function seedPeople({ store, linear, logger, now }: SeedDeps): Promise<void> {
+/** The register as it grows live: people.json first, then everyone else, who gains a Linear link from the sync. */
+export async function seedPeople({ store, linear, logger, now }: Pick<SeedDeps, 'store' | 'linear' | 'logger' | 'now'>): Promise<void> {
   await seedRegisterFromPeople(store, LAB_ALLOWLIST, now, logger);
-  await syncRegisterFromLinear({ store, linear, clock: () => now, logger });
   for (const person of LAB_PEOPLE) {
     if (person.role === 'stranger') continue;
     const details = person.role !== 'missing details';
-    if (!person.linear) {
+    if (!person.listed) {
       await store.insertRegisterPerson({ name: person.name, telegramId: person.id, telegramUsername: person.username ?? null, email: details ? person.email : null, country: person.country, source: 'telegram', now });
     }
     if (details) await store.saveMemberDetails({ telegramId: person.id, fullName: person.name, email: person.email, position: person.position, now });
   }
+  await syncRegisterFromLinear({ store, linear, clock: () => now, logger });
 }
 
 async function seedChats({ store, telegram, now }: SeedDeps): Promise<void> {

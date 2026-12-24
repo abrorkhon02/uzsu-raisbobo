@@ -872,6 +872,27 @@ describe('who a task is given to', () => {
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
   });
 
+  it('names the person on the card by the register name when Linear calls the account by its address', async () => {
+    await known('Zarina Yusupova', 'zed');
+    h.linear.users.at(-1)!.name = 'zed@uzsu.example';
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters', assignee: 'Zarina Yusupova', no_due_date: true }), text('Card is waiting.'));
+
+    await h.send(privateText(TG.amina, 'a task please'));
+
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['Create issue in Operations\n\nPrint posters\nZarina Yusupova']);
+  });
+
+  it('does not take a Linear account named by a first name alone for one of two people with that name and no account of their own', async () => {
+    for (const name of ['Timur Aliyev', 'Timur Saidov']) await h.rawStore.insertRegisterPerson({ name, source: 'card', now: h.now.value });
+    h.linear.users.push({ id: 'lu-timur', name: 'Timur', email: 't@uzsu.example' });
+    h.model.script(tool('assign', { identifier: 'OPS-12', person: 'Timur Aliyev' }), text('Which Timur?'));
+
+    await h.send(privateText(TG.amina, 'give OPS-12 to Timur Aliyev'));
+
+    expect(toolError()).toBe('Timur Aliyev could be Timur Aliyev or Timur Saidov; find_people looks up names and @usernames');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
   it('puts six people named in full on one card with six owners', async () => {
     const people = ['Zarina Yusupova', 'Otabek Rahimov', 'Madina Saidova', 'Jasur Tursunov', 'Nilufar Ergasheva', 'Timur Aliyev'];
     for (const [index, name] of people.entries()) await known(name, `p${index}`);
