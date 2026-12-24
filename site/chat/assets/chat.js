@@ -14,6 +14,7 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=22ceab49f190';
 import { longTexts } from './fold.js?v=3541a342c526';
+import { messageJump, takePlace } from './launchPlace.js?v=a3994f5c867b';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
@@ -2437,6 +2438,7 @@ function boot() {
   // Or the page sent the person on to the feedback form; what was written stays on that page, unstored.
   const toForm = handed?.feedback === true;
   let followUp = toForm ? null : handed;
+  const named = takePlace(location, globalThis.history);
   const target = launchTarget(globalThis.Telegram?.WebApp ?? null, location.hash, storage);
   if (target !== null && handed === null) {
     location.replace(target);
@@ -2490,6 +2492,8 @@ function boot() {
   /** The conversation on screen, and the chat that holds it. */
   let entry = store.main;
   let chat = null;
+  /** The way to the message the address named, until it is reached or the reader does something of their own. */
+  let launchJump = null;
   let menu = null;
   // Without an auth_date the comparison is never true. Past it the chat stays readable, and the reader's next action locks it.
   const signedUntil = Number(webApp?.initDataUnsafe?.auth_date) * 1000 + SIGN_IN_MS;
@@ -2546,6 +2550,8 @@ function boot() {
   let copyTimer = 0;
   let hlTimer = 0;
   let hlScrolled = null;
+  /** Where the list was sent for the highlighted message. */
+  let hlTo = null;
   let opener = null;
   let announced = 0;
   let restored = null;
@@ -3200,6 +3206,8 @@ function boot() {
   };
   /** Hands the list to the reader: the walk, the settle and the reveal end, and the list stays where it is. */
   const yieldToReader = () => {
+    // Before the messages are there no place in them can be left; the tap on Try again is one of these too.
+    if (chat.state.phase === 'ready') launchJump?.drop();
     keptStart = null;
     jumpingTo = null;
     if (reveal === null && scrollAnim === 0) return;
@@ -3541,6 +3549,17 @@ function boot() {
     msgs.scrollTo({ top: to, behavior: reduced() ? 'auto' : 'smooth' });
   };
 
+  const jumpToLit = () => {
+    const target = [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].find((node) => node.dataset.id === String(chat.state.highlight));
+    if (!(target instanceof globalThis.HTMLElement)) return;
+    jumpToRow(target);
+    hlTo = jumpingTo;
+  };
+  /** Setting the scroll place ends a smooth scroll, so a list that was placed anew on its way to a message goes on to it. */
+  const resumeJump = () => {
+    if (chat.state.highlight !== null && jumpingTo !== null && jumpingTo === hlTo) jumpToLit();
+  };
+
   let answerLit = 0;
   /** Shows the answer the thread follows, marked for as long as a message jumped to. */
   const jumpToAnswer = () => {
@@ -3711,6 +3730,7 @@ function boot() {
     waitingNews = null;
     // One live region: what else this draw said goes first, so that neither line is lost.
     if (news !== null) say(said === null ? news : `${said.replace(/\.$/, '')}. ${news}`);
+    launchJump?.step();
   };
   const draw = (state) => {
     const was = drawn;
@@ -4022,11 +4042,8 @@ function boot() {
     if (state.highlight !== null) {
       if (hlScrolled !== state.highlight) {
         hlScrolled = state.highlight;
-        const targetEl = [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].find((node) => node.dataset.id === String(state.highlight));
-        if (targetEl instanceof globalThis.HTMLElement) {
-          jumpToRow(targetEl);
-        }
-      }
+        jumpToLit();
+      } else resumeJump();
       if (hlTimer === 0) {
         hlTimer = window.setTimeout(() => {
           hlTimer = 0;
@@ -4145,6 +4162,7 @@ function boot() {
       fadeStamps();
     }
     motion.end({ moves: true });
+    resumeJump();
     return result;
   };
   const inPlace = (change) => rearrange(change, { still: true });
@@ -4405,6 +4423,7 @@ function boot() {
   const show = (next, { exact = false, quiet = false } = {}) => {
     pages.close({ refocus: false });
     if (next === entry) return Promise.resolve();
+    launchJump?.drop();
     jumpingTo = null;
     const fade = !quiet && reduced() && typeof stage.animate === 'function' ? threads.hold() : null;
     leaveConversation({ exact });
@@ -4646,6 +4665,7 @@ function boot() {
     submit();
   });
   text.addEventListener('input', () => {
+    launchJump?.drop();
     if (text.value.trim() === '') {
       chat.dropPage();
       chat.emptied();
@@ -4706,6 +4726,7 @@ function boot() {
       // A turned phone breaks the text into other lines.
       if (sized.width > 0 && text.clientWidth > 0 && text.clientWidth !== sized.width) autosize({ instant: true });
       if (stuck && !switched && !widened) toEnd();
+      resumeJump();
       syncLatest();
     }).observe(msgs);
   }
@@ -4823,6 +4844,7 @@ function boot() {
 
   const act = async (target, keyboard = false) => {
     const { action, id } = target.dataset;
+    if (action !== 'reload') launchJump?.drop();
     if (action === 'select') chat.select(id);
     else if (action === 'thread-open') {
       const row = chat.state.rows.find((item) => String(item.id) === id);
@@ -5049,7 +5071,10 @@ function boot() {
     return item;
   });
   writeWaiting();
-  const wasOpen = openBefore(storage);
+  // What a start_param asks for and a question from an answer page go ahead of the place in the address, and that place
+  // ahead of the conversation an earlier visit left open.
+  const place = followUp === null && webApp?.initDataUnsafe?.start_param == null ? named : null;
+  const wasOpen = place === null ? openBefore(storage) : null;
   // Deletes the last visit left waiting are asked before the chat is read, so the messages do not show again.
   // Another account's deletes stay for that account to ask.
   let left = keptDeletes(lastingStore()).filter((item) => item.user === undefined || item.user === webApp?.initDataUnsafe?.user?.id);
@@ -5085,7 +5110,7 @@ function boot() {
   } else if (unsentBefore.length > 0) {
     // A chat the server had not named could not be noted as the open one, so its words bring the reader back to it.
     const unnamedBefore = unsentBefore.find((item) => item.id === null && item.kind === 'chat' && !item.main);
-    if (store.main.kept === undefined && unnamedBefore !== undefined && followUp === null) void show(unnamedBefore);
+    if (store.main.kept === undefined && unnamedBefore !== undefined && followUp === null && place === null) void show(unnamedBefore);
     else {
       bringBack(entry);
       text.value = entry.draft;
@@ -5094,11 +5119,19 @@ function boot() {
       syncSend();
     }
   }
+  if (place !== null) {
+    const there = place.conversation === null ? store.main : store.known(place.conversation);
+    if (!there.main) there.reopened = true;
+    void show(there, { quiet: true });
+    // A thread shows its messages once the answer above them is read.
+    if (place.message !== null) launchJump = messageJump(place.message, { chat, drawn: () => msgs.querySelector('.skb') === null });
+  }
   noteOpen();
   if (toForm) feedback.open({ from: text });
   // A chat brought back by the browser's own history still holds its text, so the kept copy is spent.
   globalThis.addEventListener?.('pageshow', (event) => {
     if (event.persisted !== true) return;
+    launchJump?.drop();
     leaving = false;
     takeDraft(storage);
     comeBack();

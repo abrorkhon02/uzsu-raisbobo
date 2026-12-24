@@ -59,6 +59,7 @@ const SHEET_JS = 'chat/assets/sheet.js';
 const LAYERS_JS = 'chat/assets/layers.js';
 const QUOTE_JS = 'chat/assets/quote.js';
 const PLACE_JS = 'chat/assets/place.js';
+const LAUNCH_PLACE_JS = 'chat/assets/launchPlace.js';
 const THREAD_JS = 'chat/assets/thread.js';
 const WAITING_JS = 'chat/assets/waiting.js';
 const SOURCES_JS = 'chat/assets/sources.js';
@@ -110,6 +111,7 @@ const leaves = {
   'work.js': hash(workJs),
   'press.js': hash(read(PRESS_JS)),
   'place.js': hash(read(PLACE_JS)),
+  'launchPlace.js': hash(read(LAUNCH_PLACE_JS)),
   'steps.js': hash(read(STEPS_JS)),
 };
 const notesJs = stamped(read(NOTES_JS), leaves);
