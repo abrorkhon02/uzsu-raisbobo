@@ -37,6 +37,7 @@ function stamped(text, versions) {
 const MARKDOWN = 'chat/assets/markdown.js';
 const MEMORY_JS = 'chat/assets/memory.js';
 const NOTES_JS = 'chat/assets/notes.js';
+const ROUTINES_JS = 'chat/assets/routines.js';
 const FEEDBACK_SHARED_JS = 'chat/assets/feedbackShared.js';
 const FEEDBACK_FORM_JS = 'chat/assets/feedbackForm.js';
 const FEEDBACK_CASES_JS = 'chat/assets/feedbackCases.js';
@@ -118,6 +119,7 @@ const leaves = {
   'steps.js': hash(read(STEPS_JS)),
 };
 const notesJs = stamped(read(NOTES_JS), leaves);
+const routinesJs = stamped(read(ROUTINES_JS), leaves);
 const feedbackSharedJs = stamped(read(FEEDBACK_SHARED_JS), leaves);
 const feedbackPages = { ...leaves, 'feedbackShared.js': hash(feedbackSharedJs) };
 const feedbackFormJs = stamped(read(FEEDBACK_FORM_JS), feedbackPages);
@@ -139,7 +141,7 @@ const conversationsJs = stamped(read(CONVERSATIONS_JS), { ...leaves, 'files.js':
 const menuJs = stamped(read(MENU_JS), { ...leaves, 'conversations.js': hash(conversationsJs) });
 const threadJs = stamped(read(THREAD_JS), { ...answering, 'conversations.js': hash(conversationsJs) });
 const skillSheetJs = stamped(read(SKILL_SHEET_JS), { ...leaves, 'sheet.js': hash(sheetJs), 'voice.js': hash(voiceJs) });
-const chatJs = stamped(read(CHAT_JS), { ...answering, 'skillSheet.js': hash(skillSheetJs), 'notes.js': hash(notesJs), 'feedbackForm.js': hash(feedbackFormJs), 'feedbackCases.js': hash(feedbackCasesJs), 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'decks.js': hash(decksJs), 'cards.js': hash(cardsJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs), 'thread.js': hash(threadJs), 'waiting.js': hash(waitingJs) });
+const chatJs = stamped(read(CHAT_JS), { ...answering, 'skillSheet.js': hash(skillSheetJs), 'notes.js': hash(notesJs), 'routines.js': hash(routinesJs), 'feedbackForm.js': hash(feedbackFormJs), 'feedbackCases.js': hash(feedbackCasesJs), 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'decks.js': hash(decksJs), 'cards.js': hash(cardsJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs), 'thread.js': hash(threadJs), 'waiting.js': hash(waitingJs) });
 const detailsJs = stamped(read(DETAILS_JS), leaves);
 const pageJs = stamped(read(PAGE_JS), answering);
 const shell = stamped(read(SHELL), { 'chat.js': hash(chatJs), 'chat.css': hash(read(CHAT_CSS)), 'sources.css': hash(read(SOURCES_CSS)), 'linkQuestion.css': hash(read(LINK_QUESTION_CSS)), 'press.css': hash(read(PRESS_CSS)), 'rais-avatar.png': leaves['rais-avatar.png'] });
@@ -154,7 +156,7 @@ const detailsShell = stamped(read(DETAILS_SHELL), {
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {

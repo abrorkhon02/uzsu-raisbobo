@@ -235,6 +235,8 @@ export function chatCalls(initData, told = () => {}) {
     voice: (blob, clientId, type) => voice(blob, clientId, type),
     /** One call of the Memory page, such as `notes` or `noteedit`. */
     note: (action, body) => within(CHECK_LIMIT_MS, `/api/chat/${action}`, body),
+    /** One call of the Routines page, `routines` or `routine_switch`. */
+    routine: (action, body) => within(CHECK_LIMIT_MS, `/api/chat/${action}`, body),
     /** One call of the feedback pages; `op` names it. */
     feedback: (op, fields) => within(CHECK_LIMIT_MS, '/api/chat/feedback', { op, ...fields }),
     rename: (id, title) => call('/api/chat/rename', { conversation: id, title }),

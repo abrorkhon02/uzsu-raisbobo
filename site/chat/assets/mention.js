@@ -292,7 +292,9 @@ function commandGrid(list, q) {
     const words =
       item.type === 'new'
         ? [glyph('plus'), make('span', { class: 'n' }, item.name)]
-        : [make('span', { class: 'n cm' }, ...command(item.name, q)), make('span', { class: 'd' }, item.meta)];
+        : item.type === 'routines'
+          ? [glyph('clock'), make('span', { class: 'n' }, item.name), make('span', { class: 'to' }, glyph('chevron', 16))]
+          : [make('span', { class: 'n cm' }, ...command(item.name, q)), make('span', { class: 'd' }, item.meta)];
     const pencil = item.own
       ? make('div', { role: 'gridcell' }, make('button', { type: 'button', class: 'rowbtn', id: `at-e${at}`, 'data-edit': at, tabindex: '-1', 'aria-label': `Edit ${item.name}` }, glyph('edit')))
       : null;
@@ -304,7 +306,7 @@ function commandGrid(list, q) {
     .map((name) => ({ name, held: under(name) }))
     .filter(({ held }) => held.length > 0)
     .map(({ name, held }) => make('div', { role: 'rowgroup', 'aria-label': name }, make('div', { class: 'glabel', 'aria-hidden': 'true' }, name), ...held));
-  const adds = rows.filter(({ item }) => item.type === 'new').map(({ node }) => node);
+  const adds = rows.filter(({ item }) => item.type === 'routines' || item.type === 'new').map(({ node }) => node);
   return make(
     'div',
     { role: 'grid', id: 'at-list', 'aria-label': 'Commands' },
@@ -316,10 +318,10 @@ function commandGrid(list, q) {
 /**
  * The lists and chips of the composer. `closed()` says that no list may show now; `run(text)` sends a skill's message as
  * it is; `changed()` hears a change of the field or the chips that the page did not type; `question(id)` is a row of the
- * chat on screen; `openSkill(seed)` is asked for the sheet of a skill: an own one with its id, name and text, or a new
+ * chat on screen; `openRoutines()` for the Routines page; `openSkill(seed)` is asked for the sheet of a skill: an own one with its id, name and text, or a new
  * one, with the name typed when no skill matched it.
  */
-export function mentionBox({ root, composer, pill, text, attach, msgs, calls, say, closed, run, changed, question, webApp, closeMenu, layers, openSkill, skillsRead }) {
+export function mentionBox({ root, composer, pill, text, attach, msgs, calls, say, closed, run, changed, question, webApp, closeMenu, layers, openSkill, openRoutines, skillsRead }) {
   let picks = [];
   let tag = null;
   /** The skill whose `start` was put into the field, while the field still begins with it. */
@@ -692,6 +694,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       if (spaced && skills.list?.some((skill) => skill.name === first)) return closePanel();
       if (spaced && found.length === 0 && (skills.list !== null || skills.failed)) return closePanel();
       const list = [...found];
+      if ('routines'.startsWith(st.q.toLowerCase())) list.push({ type: 'routines', name: 'Routines' });
       if (skills.list !== null && (st.q === '' || found.length === 0)) {
         list.push({ type: 'new', name: 'New skill', seed: found.length === 0 && SKILL_NAME.test(typedName(st.q)) ? { name: st.q } : {} });
       }
@@ -812,6 +815,11 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       return tagAt(before, row.kind, rest);
     }
     if (row.type === 'new') return toSheet(row.seed);
+    if (row.type === 'routines') {
+      put(text.value.slice(text.selectionStart), 0);
+      change();
+      return openRoutines();
+    }
     const { skill } = row;
     if (row.own) {
       // The loaded list stays: it knows the name now in the field, which closes the list.
@@ -1079,6 +1087,11 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
 
   return {
     /** Puts a skill just saved at the head of the field, ready to send, with the caret behind its name. */
+    /** Puts words in the field, with the caret behind them. */
+    write: (words) => {
+      put(words, words.length);
+      change();
+    },
     stand: (name) => {
       const typed = `/${name} `;
       put(typed + text.value.trimStart(), typed.length);
