@@ -36,6 +36,7 @@ import { telegramFetcher, type FileFetcher } from './bot/attachments';
 import { messageComposer } from './bot/messages';
 import type { AnswerTurnDeps } from './bot/answerTurn';
 import type { MemberPage } from './format/sources';
+import { raisUrl } from './pages/answerPages';
 import { filterPlainLinks, telegramTargets, unaskedPolicy, withBotUsername, type TelegramTargets } from './format/links';
 import { pollComposer } from './bot/polls';
 import { recorder } from './bot/recorder';
@@ -498,7 +499,7 @@ export function createApp(options: AppOptions): App {
         ...options.reminders,
         groupChatId: options.groupChatId,
         briefRecipients: register.brief,
-        botUsername,
+        raisUrl: () => raisUrl(botUsername(), options.pages?.shortName),
         // Without config/access.json only the people of people.json are written to.
         mayUse: (userId: number) =>
           register.on ? access.useStatus(userId, { fresh: true }) : Promise.resolve(options.people.byTelegramId(userId) ? 'allowed' : 'denied'),

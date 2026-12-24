@@ -33,6 +33,8 @@ export interface OpenOptions {
   authDate?: string;
   /** The Telegram id of the person the launch names. */
   userId?: number;
+  /** Telegram's question whether the bot may write, in a client that can ask; the person has not allowed it yet. */
+  requestWriteAccess?: () => void;
   /** A mouse rather than a finger. */
   finePointer?: boolean;
   /** A finger: the device can take a new picture. */
@@ -131,6 +133,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
     initDataUnsafe: { ...(options.startParam === undefined ? {} : { start_param: options.startParam }), ...(options.authDate === undefined ? {} : { auth_date: options.authDate }), ...(options.userId === undefined ? {} : { user: { id: options.userId } }) },
     colorScheme: 'light',
     viewportHeight: options.telegramHeight,
+    ...(options.requestWriteAccess === undefined ? {} : { isVersionAtLeast: () => true, requestWriteAccess: options.requestWriteAccess }),
     ready() {},
     expand() {},
     setHeaderColor() {},

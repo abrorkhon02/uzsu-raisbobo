@@ -61,7 +61,8 @@ export interface RemindersDeps extends RemindersOptions {
   mayUse: (telegramId: number) => Promise<AccessStatus>;
   /** Whether a person is in a chat right now, asked of Telegram past the cache. */
   inChat: (telegramId: number, chatId: number) => Promise<AccessStatus>;
-  botUsername: () => string | undefined;
+  /** Where "Open Rais" leads, once the bot knows its own name. */
+  raisUrl: () => string | undefined;
   people: People;
   logger: Logger;
   clock: Clock;
@@ -99,7 +100,7 @@ export interface Reminders {
 }
 
 export function createReminders(deps: RemindersDeps): Reminders {
-  const { store, linear, people, logger, clock, api, mode, owner, groupChatId, doneStateName, reminderHour, details, execGate, botUsername, mayUse } = deps;
+  const { store, linear, people, logger, clock, api, mode, owner, groupChatId, doneStateName, reminderHour, details, execGate, raisUrl, mayUse } = deps;
   // Without topics nothing is ever posted in the group, which is what owner mode promises.
   const labels = deps.workspaces.flatMap((workspace) => workspace.workspaceLabels?.() ?? []);
   const configured = mode === 'all' ? (deps.departments ?? NO_GROUPS) : NO_GROUPS;
@@ -115,7 +116,7 @@ export function createReminders(deps: RemindersDeps): Reminders {
 
   const users = new LinearUsers(deps.workspaces, clock);
   const honks = new HonkService({ store, linear, api, logger, clock, doneStateName, config: departments, people, users });
-  const posts = new TaskPosts({ store, api, logger, clock, config: departments, honks, inChat: deps.inChat, botUsername, ...gate });
+  const posts = new TaskPosts({ store, api, logger, clock, config: departments, honks, inChat: deps.inChat, raisUrl, ...gate });
 
   const boards = new BoardService({ store, linear, api, config: departments, people, doneStateName, logger, clock });
   const members = createMemberCommands({ ...shared, clock, reminderHour, departments });
