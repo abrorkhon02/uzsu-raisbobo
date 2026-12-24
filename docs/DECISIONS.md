@@ -909,3 +909,10 @@ Decision: for the exec team, the person a task is for is found by the e-mail of 
 Why: owner, 2026-12-24. Tasks for exec members failed because Rais only knew nine names, although the register and Linear know them all, and a list with failed rows could only be left card by card.
 Status: built 2026-12-24.
 Overrules: "Skip all" at the end of a list.
+
+### D-131 2026-12-24 The private message for a new task leads to the post in the group
+
+Decision: a new task is posted silently in the group of its board first. Then the person gets one short private message with sound and one button, "Open in group". The buttons for the task stay on the post. Several new tasks come in one message with a linked line each. Where there is no post, or the person is not in that group, the card with its buttons comes as before. Morning reminders do not change.
+Why: owner, 2026-12-24, "The personal notificaiton is a link to the tasks card in the group". The private message was a second full card with no way to the post.
+Status: built 2026-12-24.
+Overrules: the private card of a new task in D-112.

@@ -35,6 +35,9 @@ export function reminderKeyboard(issueId: string, issueUrl?: string): InlineKeyb
   return keyboard;
 }
 
+/** The one button of the private message about one new task that is posted in its group. */
+export const postKeyboard = (postUrl: string): InlineKeyboard => new InlineKeyboard().url(button.openInGroup, postUrl);
+
 export const walkData = (from: number): string => `${WALK_PREFIX}${from}`;
 
 /** Under a message that lists several tasks. */

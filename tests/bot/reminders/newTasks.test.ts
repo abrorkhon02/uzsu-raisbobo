@@ -14,8 +14,9 @@ import {
   TG,
   usingPrisma,
   type Harness,
+  type HarnessOptions,
 } from '../../helpers/reminderHarness';
-import { user } from '../../helpers/telegram';
+import { user, type ApiCall, type ShownMessage } from '../../helpers/telegram';
 
 let h: Harness;
 beforeEach(async () => {
@@ -155,6 +156,7 @@ describe('a new assignment', () => {
   });
 
   it('goes to the topic of the assignee\'s department', async () => {
+    h.tg.setStatus(GROUP.chatId, TG.dilnoza.id, 'member');
     await seeded();
     assign({ id: 'f1', identifier: 'FIN-1', title: 'Close the books' }, LINEAR_IDS.dilnoza);
     await h.app.poll();
@@ -417,8 +419,8 @@ describe('the buttons of a new-task notice', () => {
   });
 });
 
-describe('a notice that may already have arrived', () => {
-  it('is never sent again when the connection reset', async () => {
+describe('a private message that may already have arrived', () => {
+  it('is never sent again when the connection reset, and the post stays the only one', async () => {
     h = await createHarness({ started: [TG.amina] });
     await seeded();
     assign({ id: 'new1', identifier: 'OPS-9' });
@@ -429,6 +431,192 @@ describe('a notice that may already have arrived', () => {
     await h.app.newTasks.run();
 
     expect(h.tg.textsTo(TG.amina.id)).toHaveLength(1);
-    expect(ops()).toEqual([]);
+    expect(ops()).toHaveLength(1);
+  });
+});
+
+describe('a new task of someone who can be written to', () => {
+  const INTRO = '\n\nI write here when your Linear tasks need you. /pause stops me for a week.';
+  const CARD_BUTTONS = ['✅ Done', '👍 Got it', '💤 Tomorrow', '🔕 Stop for this task', 'Open in Linear'];
+
+  async function reachable(options: HarnessOptions = {}): Promise<void> {
+    h = await createHarness({ started: [TG.amina], ...options });
+    await seeded();
+  }
+
+  /** The new-task posts in the Operations topic (boards left out). */
+  const posts = (of: Harness = h): ApiCall[] => of.tg.messagesIn(GROUP.chatId, GROUP.opsTopic).filter((call) => !String(call.payload.text).startsWith('<b>📋'));
+  const linkTo = (messageId: number | undefined): string => `https://t.me/c/1000000300/11/${messageId}`;
+  /** The private messages that arrived: text as sent and buttons. */
+  const privately = (of: Harness = h): ShownMessage[] => of.tg.messagesTo(TG.amina.id).map((call) => of.tg.message(TG.amina.id, call.messageId!));
+
+  it('is posted silently first, then told with sound in one short message whose one button opens the post', async () => {
+    await reachable();
+    assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners', dueDate: '2026-11-03' });
+
+    const summary = await h.app.newTasks.run();
+
+    expect(summary).toMatchObject({ posted: 1, announced: 1, failures: 0 });
+    const sends = h.tg.callsOf('sendMessage');
+    expect(sends.map((call) => [call.payload.chat_id, call.payload.disable_notification])).toEqual([[GROUP.chatId, true], [TG.amina.id, undefined]]);
+    const url = linkTo(posts()[0]!.messageId);
+    const [message] = privately();
+    expect(message!.text).toBe(`🕵️ PSST. New task for you.\nOPS-9 Order the banners · Tue 3 Nov${INTRO}`);
+    expect(message!.html).toContain(`<a href="${url}">OPS-9 Order the banners</a>`);
+    expect(message!.buttons).toEqual([{ text: 'Open in group', url }]);
+  });
+
+  it('is told with the others of the same poll in one message, a line linked to each post and no button', async () => {
+    await reachable();
+    assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners', dueDate: '2026-11-03' });
+    assign({ id: 'new2', identifier: 'OPS-10', title: 'Print flyers' });
+
+    await h.app.newTasks.run();
+
+    const [first, second] = posts();
+    expect(posts()).toHaveLength(2);
+    const messages = privately();
+    expect(messages).toHaveLength(1);
+    expect(messages[0]!.text).toBe(`🕵️ PSST. 2 new tasks for you.\nOPS-9 Order the banners · Tue 3 Nov\nOPS-10 Print flyers · No deadline${INTRO}`);
+    expect(messages[0]!.html).toContain(`<a href="${linkTo(first!.messageId)}">OPS-9 Order the banners</a>`);
+    expect(messages[0]!.html).toContain(`<a href="${linkTo(second!.messageId)}">OPS-10 Print flyers</a>`);
+    expect(messages[0]!.buttons).toEqual([]);
+  });
+
+  it('is listed up to 15 in that message, the rest counted', async () => {
+    await reachable();
+    for (let n = 11; n <= 26; n += 1) assign({ id: `new${n}`, identifier: `OPS-${n}` });
+
+    await h.app.newTasks.run();
+
+    const lines = privately()[0]!.text.split('\n');
+    expect(lines.filter((line) => line.startsWith('OPS-'))).toHaveLength(15);
+    expect(lines).toContain('and 1 more in Linear');
+  });
+
+  it.each([
+    ['the person is not in the group', (): void => h.tg.setStatus(GROUP.chatId, TG.amina.id, 'left'), 0, {}],
+    ['Telegram cannot say whether they are in it', (): void => h.tg.failNext('getChatMember', 500, 'Internal Server Error'), 0, {}],
+    ['the post is refused', (): void => h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long', GROUP.chatId), 0, {}],
+    ['the board has no place for them', (): void => undefined, 0, { departments: { ...DEPARTMENTS_CONFIG, departments: DEPARTMENTS_CONFIG.departments.filter((d) => d.key === 'finance') } }],
+  ] as const)('comes as the card with its buttons when %s', async (_why, arrange, posted, options) => {
+    await reachable(options);
+    assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners', dueDate: '2026-11-03' });
+    arrange();
+
+    await h.app.newTasks.run();
+
+    expect(posts().filter((call) => call.messageId !== undefined)).toHaveLength(posted);
+    const messages = privately();
+    expect(messages.map((m) => m.text)).toEqual([`🕵️ PSST. New task for you.\nOPS-9 Order the banners\nOperations · Tue 3 Nov${INTRO}`]);
+    expect(messages[0]!.buttons.map((b) => b.text)).toEqual(CARD_BUTTONS);
+  });
+
+  it('keeps the card for a task without a post next to the short message about the posted one', async () => {
+    await reachable();
+    assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners' });
+    h.linear.setIssue({ ...makeIssue({ id: 'new2', identifier: 'OPS-10', title: 'Pay the deposit', assigneeId: LINEAR_IDS.amina }), labels: ['leadership'] });
+
+    await h.app.newTasks.run();
+
+    expect(posts()).toHaveLength(1);
+    const messages = privately();
+    expect(messages.map((m) => [m.text.includes('OPS-9'), m.text.includes('OPS-10'), m.buttons.length])).toEqual([
+      [true, false, 1],
+      [false, true, 5],
+    ]);
+  });
+
+  it('links the post that is there when the private message is refused, also once the post was pressed', async () => {
+    await reachable();
+    assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners' });
+    h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long', TG.amina.id);
+    expect(await h.app.newTasks.run()).toMatchObject({ posted: 1, announced: 0, failures: 1 });
+    const post = h.tg.latestIn(GROUP.chatId, GROUP.opsTopic);
+    await press(h, TG.amina, post, `g:${qid('new1')}`);
+    h.tg.calls.length = 0;
+
+    await h.app.newTasks.run();
+    await h.app.newTasks.run();
+
+    expect(posts()).toEqual([]);
+    expect(privately().map((m) => m.buttons)).toEqual([[{ text: 'Open in group', url: linkTo(post.messageId) }]]);
+  });
+
+  /** The process stops after the post went out and before the private message is claimed; then it starts again. */
+  async function restartedAfterThePost(before: () => void = () => undefined): Promise<Harness> {
+    await reachable();
+    assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners' });
+    const store = h.store;
+    const whole = { claimSeen: store.claimSeen.bind(store), recordHonk: store.recordHonk.bind(store), finishJobRun: store.finishJobRun.bind(store) };
+    h.store.claimSeen = () => Promise.reject(new Error('stopped'));
+    before();
+    await h.app.newTasks.run();
+    Object.assign(store, whole);
+    expect(posts()).toHaveLength(1);
+    expect(privately()).toEqual([]);
+    await h.store.releaseInterruptedJobRuns();
+    return createHarness({ store: h.store, linear: h.linear, now: h.now.value, started: [TG.amina] });
+  }
+
+  it('sends the private message after a restart, with the post that is there, and neither twice', async () => {
+    const restarted = await restartedAfterThePost();
+    const url = linkTo(posts()[0]!.messageId);
+
+    await restarted.app.newTasks.run();
+    await restarted.app.newTasks.run();
+
+    expect(posts(restarted)).toEqual([]);
+    expect(privately(restarted).map((m) => m.buttons)).toEqual([[{ text: 'Open in group', url }]]);
+  });
+
+  it('posts nothing again after a restart that came before the post was written down, and sends the card', async () => {
+    const restarted = await restartedAfterThePost(() => {
+      h.store.recordHonk = () => Promise.reject(new Error('stopped'));
+      h.store.finishJobRun = () => Promise.resolve();
+    });
+
+    await restarted.app.newTasks.run();
+
+    expect(posts(restarted)).toEqual([]);
+    expect(privately(restarted).map((m) => m.buttons.map((b) => b.text))).toEqual([CARD_BUTTONS]);
+  });
+
+  it.each([
+    ['closed', { state: STATES.done }],
+    ['given to someone else', { assigneeId: LINEAR_IDS.bek }],
+  ])('says nothing about a task that is %s when it is read again', async (_how, change) => {
+    await reachable();
+    assign({ id: 'new1', identifier: 'OPS-9' });
+    const later = makeIssue({ id: 'new1', identifier: 'OPS-9', assigneeId: LINEAR_IDS.amina, ...change });
+    const read = h.linear.getIssue.bind(h.linear);
+    h.linear.getIssue = (id) => (id === 'new1' ? Promise.resolve(later) : read(id));
+
+    await h.app.newTasks.run();
+
+    expect(h.tg.callsOf('sendMessage')).toEqual([]);
+  });
+
+  it('is told although another task of the same poll cannot be read again', async () => {
+    await reachable();
+    assign({ id: 'new1', identifier: 'OPS-9', title: 'Order the banners' });
+    assign({ id: 'new2', identifier: 'OPS-10', title: 'Print flyers' });
+    h.linear.failNext('getIssue');
+
+    expect(await h.app.newTasks.run()).toMatchObject({ announced: 1, failures: 1 });
+    expect(privately().map((m) => [m.text.includes('OPS-9'), m.text.includes('OPS-10')])).toEqual([[false, true]]);
+
+    await h.app.newTasks.run();
+
+    expect(privately().map((m) => [m.text.includes('OPS-9'), m.text.includes('OPS-10')])).toEqual([[false, true], [true, false]]);
+  });
+
+  it('has its post replaced by the post of the morning, so that only one stands', async () => {
+    await reachable();
+    assign({ id: 'new1', identifier: 'OPS-9', dueDate: '2026-10-28' });
+    await h.app.newTasks.run();
+    await h.app.reminders.run();
+
+    expect(posts().map((call) => h.tg.isDeleted(GROUP.chatId, call.messageId!))).toEqual([true, false]);
   });
 });

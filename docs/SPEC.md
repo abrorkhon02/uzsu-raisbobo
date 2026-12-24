@@ -4258,11 +4258,35 @@ silently (seeding, also for a person added later). While paused nothing is
 announced and nothing is forgotten. Tasks that left the person are forgotten,
 so a returning task is new again. Tasks already in the done state or closed are
 marked seen silently. Between 22:00 and 08:00 Berlin the notices are held and
-go out at the first poll after 08:00. With the access register, a person who fails the exec rule in the reminders chat is skipped and counted as `withheld`. Sending is claim-then-send. The notice goes
-to the person in private, or, when they cannot be reached there, to the place of
-the task with `Open Rais` added; without a place it counts as `unreached`. The task is read again before that post, as in the daily run; without an answer the claim is released and the next poll tries again. A 403 of the group is not retried and a send that may have arrived is
-not repeated; any other failure releases the claim. The message has the same four
-buttons.
+go out at the first poll after 08:00. With the access register, a person who fails the exec rule in the reminders chat is skipped and counted as `withheld`.
+
+The post comes first. A task with a place in a group the person is in gets the
+silent post there, with the mention, the four buttons, `Open in Linear` and
+`Open Rais`. The person must pass the exec rule and be in that group at that
+moment. The task is read again before the post: closed or reassigned in the
+meantime means neither post nor private message, and without an answer the next
+poll tries again.
+
+Then one private message with sound, `PSST. New task for you.` (or `PSST. 3 new tasks for you.`), with one line
+per posted task (identifier, title and due date) linked to its post, at most 15,
+then `and N more in Linear`. With a single line it has one button,
+`Open in group`; it has no other button. A task without a post to link gets the
+card in private instead, one per task, with the four buttons and
+`Open in Linear`: a board without a group, private reminders only, a person who
+is not in the group or cannot be checked, and a post that failed or may not be
+out. No task is in both forms.
+
+The private message is claim-then-send. The post has its own claim per person
+and task (`reminder-post:new:<telegram id>:<issue id>:`), kept until the private
+message is settled. A refused private message and a restart between post and
+private message therefore send the private message later with the post that is
+there, and never post twice; a claim left `running` by a stop counts as posted.
+A private message that may have arrived is not repeated.
+
+A person who cannot be written to in private has the post as their notice. A
+task without a post counts as `unreached`, except when the group could not be
+asked or refused the post: then the next poll tries again. A 403 of the group is
+not retried and a post that may have arrived is not repeated.
 
 ### Boards
 
