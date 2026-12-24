@@ -58,6 +58,6 @@ describe('the brief in the chat', () => {
   it('is an ordinary answer after any other question', async () => {
     const page = await open(undefined);
 
-    expect(page.doc.body.querySelectorAll('.brief')).toEqual([]);
+    expect([page.doc.body.querySelectorAll('.brief'), page.byId('msgs').textContent.includes('Confirm the caterer')]).toEqual([[], true]);
   });
 });

@@ -1485,13 +1485,14 @@ button.cmdtag:active{transform:scale(.97)}
 .ai.brief h3+ul{margin-top:var(--s1)}
 .ai.brief .bs{margin-top:var(--s3);color:var(--muted);font:600 13px/18px var(--sans)}
 .ai.brief ul{list-style:none;padding:0}
-.ai.brief li{display:grid;grid-template-columns:48px minmax(0,1fr) auto;align-items:start;column-gap:6px;margin:0;padding:3px 0}
+.ai.brief li{display:grid;grid-template-columns:48px minmax(0,1fr) fit-content(40%);align-items:start;column-gap:6px;margin:0;padding:3px 0}
 .bl{display:flex;align-items:center;height:25px;color:var(--muted);font:400 14px/20px var(--sans);font-variant-numeric:tabular-nums}
 .bl.late{color:var(--danger)}
 .bt{overflow-wrap:anywhere}
 .bt.more,.bm{color:var(--muted);font:400 14px/25px var(--sans)}
-.bm{white-space:nowrap}
-.ai.brief .bt a{color:inherit;text-decoration:none}
+.bm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The whole row of the title takes the press. */
+.ai.brief .bt a{display:block;margin:-3px 0;padding:3px 0;color:inherit;text-decoration:none}
 @container vp (min-width:720px){
   .ai.brief{width:440px}
 }
