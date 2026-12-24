@@ -173,13 +173,18 @@ person gets no tier.
 - `linear_batch`: one card, each step a create, an update or a comment (the tool
   accepts 2 to 120 steps). The card holds up to 100 steps for an exec and up to 10
   for a member or an officer; the limit follows the asker's tier in the card builder,
-  never the model's input. A step that does not resolve (unknown person, team or
-  issue) is left off the card and named in the reply as "Not done: step N (...):
-  reason". These lines lead the reply and are never cut by the cap on an answer's details.
+  never the model's input. A step that does not resolve (unknown team or issue, or for an
+  officer a person outside the team) is left
+  off the card and named in the reply by its words, never by a number, one line per
+  reason: "Not done: create "Poster" and comment on OPS-3: reason" (an update reads
+  "change OPS-3"). These lines lead the reply and are never cut by the cap on an answer's details.
+  When more than half of the steps do not resolve, or an exec named a person who cannot
+  be found, no card is posted and every reason goes back to the model, the missing
+  people in one sentence with the names per reason.
   An officer's tool description and prompt state the officer's own limit and name no group of people.
   The tool result tells the model that the bot adds these lines and that the answer says nothing about them. Code never
   drops a line of the answer for saying that something does not fit.
-  Steps past the tier's limit are named as "N more steps are not on this
+  Steps past the tier's limit are named as "N more changes are not on this
   card; send them in your next message." A line of the model's own answer that names that
   number of steps as left and the card again is dropped, so the note stands once; a line that only holds the number
   ("OPS-3 is not on the card") and any "Not done:" line stay. What the model may call to put a step right (`hints`) is
@@ -2376,8 +2381,9 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
 
 Read tools (run immediately):
 
-- `list_issues`: filters `assignee` (`me`, a person name from `people.json`, or
-  `unassigned`), `team` (team key, team name, or `WORKSPACE:KEY`), `state`
+- `list_issues`: filters `assignee` (`me`, a person Rais knows, or
+  `unassigned`; an exec may name anyone as for a proposed assignee, an officer only
+  members of their teams), `team` (team key, team name, or `WORKSPACE:KEY`), `state`
   (`open` default, or `all`), `due_within_days` (0 to 60), `query` (2 to 64
   characters, at most 6 distinct words; every word must appear in the title or
   the description, in any order). Scans up to 500 matches. The first 100
@@ -2390,7 +2396,9 @@ Read tools (run immediately):
   to 1500 characters.
 - `list_teams`: key and name of each Linear team, with the workspace label the
   composite client gives its ids.
-- `list_people`: names from `people.json` (no ids, no emails).
+- `list_people`: names from `people.json` (no ids, no emails), with a note to an exec
+  that any name or @username in the people register can be given to the Linear tools
+  as well; an officer gets the members of their own teams.
 - `list_team_members(team)`: the members of one team (team key or name, `WORKSPACE:KEY`
   as elsewhere): name and `active` flag, deactivated users included. No emails. A name is the
   people.json name when the email is known there, else the Linear name.
@@ -2708,10 +2716,14 @@ match wins over name matches, and a key shared by two workspaces is refused
 with both qualified choices, never resolved to the first match. Issue results
 name their `workspace`, so a qualified identifier is a round trip. An unscoped
 issue list interleaves the workspaces round-robin before cutting to the limit,
-so a large workspace cannot crowd the others out. A proposed assignee is
-resolved inside the target workspace and reused for the write, with no second
-lookup across every workspace; the person must be an active user there before
-the confirmation card is posted. A team, user or id error from the composite
+so a large workspace cannot crowd the others out. An exec's proposed assignee is
+found by `people.json` (exact name or @username), else the people register, looked
+up in the target workspace by e-mail, else the active Linear users by name. Two
+people who fit are refused and both named, never guessed and never shown by
+e-mail, and a different surname is a different person. The user found inside the
+target workspace is reused for the write, with no second lookup across every
+workspace; the person must be an active user there before the confirmation card
+is posted. An officer assigns only members of the target team. A team, user or id error from the composite
 client comes back as a specific `is_error` result rather than a generic
 failure.
 

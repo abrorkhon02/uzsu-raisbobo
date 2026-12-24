@@ -622,7 +622,7 @@ function stepWhat(step: ToolInput<'linear_batch'>['steps'][number]): string {
     case 'create':
       return `create "${truncate(singleLine(step.title), 80)}"`;
     case 'update':
-      return step.identifier;
+      return `change ${step.identifier}`;
     case 'comment':
       return `comment on ${step.identifier}`;
   }
@@ -3024,8 +3024,8 @@ export class ToolRunner {
    * an exec, its first MAX_MEMBER_BATCH_CARD_STEPS for a member or an officer,
    * each resolved and checked now with the rules of its single tool. The limit
    * follows the asker's tier here, never the model's input. A step that cannot
-   * be resolved is left off the card with a note naming it and why, one note
-   * for all steps with the same reason; steps past the card's limit get one
+   * be resolved is left off the card with a note naming it by its words, never
+   * by a number, and why, one note for all steps with the same reason; steps past the card's limit get one
    * note saying how many wait. When more than half of the steps do not
    * resolve, or an exec named a person who cannot be found, nothing is
    * proposed and every reason is returned. A card longer
@@ -3041,7 +3041,7 @@ export class ToolRunner {
     const hints = new Set<string>();
     const reads = this.newReads();
     let askDue = false;
-    for (const [index, step] of onCard.entries()) {
+    for (const step of onCard) {
       try {
         steps.push(await this.buildStep(askerName, step, scope, context, reads));
         if (step.action === 'create' && lacksDueDate(step)) askDue = true;
@@ -3049,15 +3049,15 @@ export class ToolRunner {
         const reason = stepProblem(error);
         if (reason === null) throw error;
         if (error instanceof AssigneeError) misses.push(error.miss);
-        leftOff.set(reason.problem, [...(leftOff.get(reason.problem) ?? []), `${index + 1} (${stepWhat(step)})`]);
+        leftOff.set(reason.problem, [...(leftOff.get(reason.problem) ?? []), stepWhat(step)]);
         if (reason.hint !== undefined) hints.add(reason.hint);
       }
     }
     if (misses.length > 0) throw new ToolInputError(`No card yet: ${missClauses(misses, true).join('. ')}. ${CORRECT_NAMES}`);
-    const notes = [...leftOff].map(([problem, off]) => `Not done: ${off.length === 1 ? 'step' : 'steps'} ${joinedNames(off, 'and')}: ${problem}`);
-    if (steps.length * 2 < onCard.length) throw new ToolInputError(`${steps.length === 0 ? 'No step' : 'Only a few steps'} could be resolved, so nothing was proposed. ${notes.join(' ')}`, hints.size === 0 ? undefined : [...hints].join('; '));
+    const notes = [...leftOff].map(([problem, off]) => `Not done: ${joinedNames(off, 'and')}: ${problem}`);
+    if (steps.length * 2 < onCard.length) throw new ToolInputError(`${steps.length === 0 ? 'Nothing' : 'Only a few changes'} could be resolved, so no card was posted. ${notes.join(' ')}`, hints.size === 0 ? undefined : [...hints].join('; '));
     const left = input.steps.length - onCard.length;
-    if (left > 0) notes.push(`${left} more ${left === 1 ? 'step is' : 'steps are'} not on this card; send them in your next message.`);
+    if (left > 0) notes.push(`${left} more ${left === 1 ? 'change is' : 'changes are'} not on this card; send ${left === 1 ? 'it' : 'them'} in your next message.`);
     const payload: BatchPayload = { kind: 'linear_batch', askerName, steps };
     // Every page must fit as posted, as its result is shown once pressed and as plain text, each raw and with the delivery link rule.
     if (this.options.actions.batchPageStarts(payload) === null) {

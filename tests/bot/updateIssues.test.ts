@@ -472,7 +472,7 @@ describe('linear_batch for an officer', () => {
     expect(cards[0]!.text).toBe('1 Linear change\n\n1. OPS-12 Book the hall for the winter meetup (assigned to Amina): move to Done (was Todo)');
     expect(JSON.parse(target.model.toolResults(1)[0]!.content as string)).toMatchObject({
       status: 'awaiting_confirmation',
-      not_on_card: ['Not done: step 2 (IT-7): no issue IT-7 in Linear'],
+      not_on_card: ['Not done: change IT-7: no issue IT-7 in Linear'],
     });
     expect(linear.mutations).toEqual([]);
   });
@@ -492,7 +492,7 @@ describe('linear_batch for an officer', () => {
     expect(target.tg.cardsIn(GROUP_ID)).toEqual([]);
     expect(target.model.toolResults(1)[0]).toMatchObject({
       is_error: true,
-      content: JSON.stringify({ error: 'No step could be resolved, so nothing was proposed. Not done: step 1 (IT-7): no issue IT-7 in Linear Not done: step 2 (comment on IT-8): no issue IT-8 in Linear' }),
+      content: JSON.stringify({ error: 'Nothing could be resolved, so no card was posted. Not done: change IT-7: no issue IT-7 in Linear Not done: comment on IT-8: no issue IT-8 in Linear' }),
     });
     expect(linear.mutations).toEqual([]);
   });
@@ -842,7 +842,7 @@ describe('linear_batch for an officer', () => {
     const cards = target.tg.cardsIn(GROUP_ID);
     expect(cards).toHaveLength(1);
     expect(cards[0]!.text).toBe('1 Linear change\n\n1. OPS-12 Book the hall for the winter meetup (assigned to Amina): move due date to 30 Nov (was 20 Nov)');
-    expect(JSON.parse(target.model.toolResults(3)[0]!.content as string)).toMatchObject({ not_on_card: ['Not done: step 2 (IT-7): no issue IT-7 in Linear'] });
+    expect(JSON.parse(target.model.toolResults(3)[0]!.content as string)).toMatchObject({ not_on_card: ['Not done: change IT-7: no issue IT-7 in Linear'] });
     expect(JSON.stringify(target.tg.messagesTo(GROUP_ID))).not.toContain('Renew the domain');
     expect(JSON.stringify(target.model.toolResults(3))).not.toContain('Renew the domain');
   });

@@ -232,10 +232,10 @@ describe('photos and PDFs', () => {
   it('keeps the line on a step left off a posted card when the model then refuses the file', async () => {
     const h = await harness();
     h.tg.addFile('f1', JPEG);
-    const steps = [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'OPS', title: 'Order lanyards', assignee: 'Zorro Nobody' }];
+    const steps = [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'Space', title: 'Order lanyards' }];
     h.model.script(tool('linear_batch', { steps }), new Anthropic.BadRequestError(400, { type: 'error' }, 'bad request', new Headers()));
     await h.send(photoMessage(TG.amina, privateChat(TG.amina), [{ id: 'f1', size: JPEG.length, width: 100 }], 'make these tasks'));
-    expect(h.tg.lastTextTo(TG.amina.id)).toBe('Not done: step 2 (create "Order lanyards"): no person "Zorro Nobody"\n⚠️ I could not read that file.');
+    expect(h.tg.lastTextTo(TG.amina.id)).toBe('Not done: create "Order lanyards": no team "Space"\n⚠️ I could not read that file.');
   });
 
   it('answers a file turn with the fixed file-rejected line when the API returns HTTP 413', async () => {

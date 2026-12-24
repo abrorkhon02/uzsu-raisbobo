@@ -1515,7 +1515,7 @@ describe('a send whose turn set a reminder and then could not end', () => {
       fail = false;
       return Promise.reject(new Error('ETIMEDOUT'));
     }));
-    const steps = [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'OPS', title: 'Order lanyards', assignee: 'Zorro Nobody' }];
+    const steps = [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'Space', title: 'Order lanyards' }];
     h.model.script(tool('linear_batch', { steps }), () => {
       h.now.value = new Date(h.now.value.getTime() + 61_000);
       fail = true;
@@ -1524,7 +1524,7 @@ describe('a send whose turn set a reminder and then could not end', () => {
 
     const res = await sendOnce(started);
 
-    expect(answered(res)).toEqual([200, 'Not done: step 2 (create "Order lanyards"): no person "Zorro Nobody"\n⚠️ The rest did not work, and it is my fault.']);
+    expect(answered(res)).toEqual([200, 'Not done: create "Order lanyards": no team "Space"\n⚠️ The rest did not work, and it is my fault.']);
     expect(h.tg.cardsIn(EXEC.id)).toHaveLength(1);
   });
 });

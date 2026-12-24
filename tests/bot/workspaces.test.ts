@@ -205,7 +205,8 @@ describe('two Linear workspaces', () => {
   });
 
   it('refuses an assignee who is not in the target workspace before posting a card', async () => {
-    const it = workspace('it', 'IT', 'Germany IT', { users: [AMINA, BEK] });
+    const SAMIRA = { id: 'lu-samira', name: 'Samira S.', email: 'samira@uzsu.example' };
+    const it = workspace('it', 'IT', 'Germany IT', { users: [AMINA, BEK, SAMIRA] });
     const hr = workspace('hr', 'HR', 'People Ops', { users: [AMINA], issues: [issue('hr', 'HR', 1)] });
     const linear = new WorkspaceLinearClient([{ label: 'IT', client: it }, { label: 'HR', client: hr }]);
     const h = await createHarness({ linearClient: linear });
@@ -215,9 +216,17 @@ describe('two Linear workspaces', () => {
 
     const result = h.model.toolResults(1)[0]!;
     expect(result.is_error).toBe(true);
-    expect(errorOf(result)).toMatch(/Bek is not in that Linear workspace/);
+    expect(errorOf(result)).toMatch(/Bek has no active account in that Linear workspace/);
     expect(it.mutations).toEqual([]);
     expect(hr.mutations).toEqual([]);
     expect(h.tg.textsTo(TG.amina.id)).toEqual(['Bek is not there.']);
+
+    // A person only the register holds, found by their address in the other workspace alone.
+    await h.rawStore.insertRegisterPerson({ name: 'Samira Sabirova', email: SAMIRA.email, source: 'card', now: h.now.value });
+    h.model.script(tool('assign', { identifier: 'HR-1', person: 'Samira Sabirova' }), text('She is not there.'));
+    await h.send(privateText(TG.amina, 'assign HR-1 to Samira Sabirova'));
+
+    expect(errorOf(h.model.toolResults(3).at(-1)!)).toBe('Samira Sabirova has no active account in that Linear workspace');
+    expect(hr.mutations).toEqual([]);
   });
 });
