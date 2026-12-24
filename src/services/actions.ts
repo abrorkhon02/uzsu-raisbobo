@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import { higherRank, rankReaches, TIER_RANK, type Access, type LookupLog, type Tier } from '../access';
 import { berlinDate, type Clock } from '../clock';
-import { CANCEL_BUTTON, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
+import { CANCEL_BUTTON, EDIT_QUESTION, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { filterLinks, filterPlainLinks, linkAllowed, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
@@ -61,9 +61,15 @@ import {
   type NotionNote,
   type PollNote,
   type ReminderNote,
+  routineCard,
+  type RoutineCard,
+  type RoutineNote,
+  type RoutinePayload,
 } from '../tools/actions';
 import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY } from '../tools/definitions';
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, resultsWithinTier, withinTier, type BatchPage } from './batchPages';
+import type { BriefFacts } from '../skills/briefRoutine';
+import { saveRoutine } from '../skills/saveRoutine';
 import { builtResults, cardEnd, finishKeeping, keptResults, mayHaveLanded, pressedEnd, REPLACED, replacedBy, storedEnd, wasReplaced, WriteStands, type CardEnd, type CardResult, type EndedRow } from './cardEnd';
 import { judgeCard } from './confirmCards';
 import { correctedCards, type CardChange, type PostedCard } from './corrections';
@@ -88,6 +94,13 @@ class PollRejection extends Error {
 class ReminderRejection extends Error {
   constructor(readonly note: ReminderNote) {
     super(`reminder card rejected: ${note}`);
+  }
+}
+
+/** A routine card the press ends without saving, with the reason its card shows. */
+class RoutineRejection extends Error {
+  constructor(readonly note: RoutineNote) {
+    super(`routine card rejected: ${note}`);
   }
 }
 
@@ -221,12 +234,12 @@ export function historyCutoff(now: Date): Date {
 /** Any action older than this is deleted, whatever its state. */
 export const MAX_ACTION_AGE_MS = 48 * 60 * 60 * 1000;
 
-const CALLBACK_PATTERN = /^act:(do|dm|no):([0-9a-f-]{36})$/;
+const CALLBACK_PATTERN = /^act:(do|dm|no|ed):([0-9a-f-]{36})$/;
 /** The page buttons of a long card: the card's id and the page to show, counted from 1. 'act:pg:' + 36 + ':' + at most 3 digits is 47 bytes, inside Telegram's 64. */
 const PAGE_CALLBACK_PATTERN = /^act:pg:([0-9a-f-]{36}):([1-9]\d{0,2})$/;
 
 /** Do it (on a save card: leadership only), members too (save cards only), cancel, or show another page of a long card. */
-export type PressChoice = 'do' | 'dm' | 'no' | 'pg';
+export type PressChoice = 'do' | 'dm' | 'no' | 'ed' | 'pg';
 
 export { callbackData, pageCallbackData };
 
@@ -317,6 +330,8 @@ export interface CardUnderChange extends CardChange {
   card: string;
   /** What it was drawn from: the turn that read it is bound to the same. */
   origins: BoundTo;
+  /** A routine card as data: what the change does not name stays as it is. */
+  routine?: RoutinePayload;
 }
 
 /** The toast for a press, and the work that follows once the press is answered: for "Do it", with how the card ended. */
@@ -353,6 +368,8 @@ export interface OpenCard {
   state: 'waiting' | 'running';
   /** Whether it may run together with others on one press. */
   doAll: boolean;
+  /** What the form of a routine opens with, on a routine card. */
+  routine?: RoutineCard;
 }
 
 /** A card that runs while the chats it was drawn from are closed to its asker: that it runs, and nothing it says. */
@@ -397,6 +414,10 @@ export interface ActionServiceOptions {
   meetings?: Meetings;
   /** Whether the idea inbox is on; with it off, an idea card press stores nothing and answers the stale toast. */
   ideasInbox?: boolean;
+  /** Whether one of these texts holds the access key of a feedback case; asked again before a routine is stored. */
+  holdsKey?: (texts: readonly string[]) => Promise<boolean>;
+  /** Whether the morning brief comes to this person by itself, and the hour it comes at unless they set their own. */
+  brief?: BriefFacts;
 }
 
 /**
@@ -409,6 +430,8 @@ const SOURCE_WAIT_MS = 5000;
 
 export class ActionService {
   private readonly newId: () => string;
+  /** The cards whose Edit was pressed, by the person and the message that asks for the change. Kept in memory, like `waiting`. */
+  private readonly changesAsked = new Map<string, { cardId: string; at: number }>();
   /** Actions whose Linear call this process has started and not finished; recovery leaves them alone. */
   private readonly dispatched = new Set<string>();
   /** Actions still running in the store whose run ended here before anything was sent; recovery logs none of them as possibly sent. */
@@ -657,6 +680,7 @@ export class ActionService {
       kind: row.kind,
       card: this.shownWords(payload),
       origins: joinOrigins(origins),
+      ...(payload.kind === 'save_routine' ? { routine: payload } : {}),
     };
   }
 
@@ -879,7 +903,7 @@ export class ActionService {
         continue;
       }
       const [title = '', ...lines] = cardLines(payload, today).map((line) => filterPlainLinks(line, this.cardLinkPolicy()));
-      cards.push({ id: row.id, messageId: row.cardMessageId, kind: row.kind, title, lines, items: this.shownItems(payload, today), state: row.state === 'running' ? 'running' : 'waiting', doAll: runsWithOthers(payload) });
+      cards.push({ id: row.id, messageId: row.cardMessageId, kind: row.kind, title, lines, items: this.shownItems(payload, today), state: row.state === 'running' ? 'running' : 'waiting', doAll: runsWithOthers(payload), ...(payload.kind === 'save_routine' ? { routine: routineCard(payload) } : {}) });
     }
     return { cards, mark };
   }
@@ -891,7 +915,7 @@ export class ActionService {
     if (kept === null || role === null || !resultsWithinTier(row.kind, kept, role === 'exec')) return {};
     const ruled = (text: string): string => filterPlainLinks(text, this.cardLinkPolicy());
     return {
-      results: kept.results.map(({ what, title, identifier, url, state, sentence }) => {
+      results: kept.results.map(({ what, title, identifier, url, state, sentence, next }) => {
         const link = url === undefined ? null : safeUrl(url);
         return {
           what,
@@ -900,6 +924,7 @@ export class ActionService {
           ...(link !== null && linkAllowed(link, this.resultPolicy(row.kind, link)) ? { url: link } : {}),
           state,
           ...(sentence === undefined ? {} : { sentence: ruled(sentence) }),
+          ...(next === undefined ? {} : { next }),
         };
       }),
     };
@@ -956,6 +981,7 @@ export class ActionService {
     const { clock } = this.options;
     const now = clock();
     const leaveOut = input.choice === 'no' ? [] : (input.leaveOut ?? []);
+    if (input.choice === 'ed') return payload.kind === 'save_routine' && row.expiresAt > now ? { after: () => this.askChange(row.id, input) } : { toast: toast.stale };
     if (leaveOut.length > 0 && !namesSteps(payload, leaveOut)) return { toast: toast.stale };
     const chosen = payload.kind === 'linear_batch' && leaveOut.length > 0 ? { ...payload, leftOut: [...leaveOut].sort((a, b) => a - b) } : payload;
     if (input.choice === 'no' || (chosen.kind === 'linear_batch' && stepsToRun(chosen).length === 0)) {
@@ -965,6 +991,27 @@ export class ActionService {
     if (!(await (chosen === payload ? store.claimPending(row.id, now) : store.claimPending(row.id, now, chosen)))) return this.notPending(row.id, payload);
     const visibility: SavedFactVisibility = input.choice === 'dm' ? 'members' : 'exec';
     return { after: () => this.run(row, chosen.kind === 'save_fact' ? { ...chosen, visibility } : chosen) };
+  }
+
+  /** Asks in the chat of a card what should change; the reply is a change of that card, as one from the page of the app is. */
+  private async askChange(cardId: string, { fromId, chatId, messageId }: PressInput): Promise<void> {
+    const { api, clock, logger } = this.options;
+    try {
+      const { message_id: asked } = await api.sendMessage(chatId, EDIT_QUESTION, {
+        reply_parameters: { message_id: messageId, allow_sending_without_reply: true },
+        reply_markup: { force_reply: true },
+      });
+      const oldest = clock().getTime() - PENDING_TTL_MS;
+      for (const [key, { at }] of this.changesAsked) if (at <= oldest) this.changesAsked.delete(key);
+      this.changesAsked.set(`${fromId}:${asked}`, { cardId, at: clock().getTime() });
+    } catch (error) {
+      logError(logger, error, 'card_change_question_failed');
+    }
+  }
+
+  /** The card a reply to `askChange` changes; undefined for a reply to anything else. */
+  cardOfReply(telegramUserId: number, repliedTo: number): string | undefined {
+    return this.changesAsked.get(`${telegramUserId}:${repliedTo}`)?.cardId;
   }
 
   /**
@@ -994,7 +1041,8 @@ export class ActionService {
     }
   }
 
-  private async runClaimed(row: PendingAction, payload: ActionPayload): Promise<CardEnd | 'again'> {
+  private async runClaimed(row: PendingAction, claimed: ActionPayload): Promise<CardEnd | 'again'> {
+    let payload = claimed;
     const { store, clock, logger } = this.options;
     const lookups: LookupLog = { failed: false };
     const role = await this.role(row.telegramUserId, row.chatId, row.kind, true, lookups);
@@ -1090,6 +1138,7 @@ export class ActionService {
         identifier = result.identifier;
         if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
         if (result.note !== undefined) note = result.note;
+        if (payload.kind === 'save_routine' && result.nextAt !== undefined) payload = { ...payload, nextAt: result.nextAt.toISOString() };
         note = foundNote(payload, ids, result) ?? note;
         if (result.targets !== undefined) targets = result.targets;
         if (result.partial) {
@@ -1108,7 +1157,7 @@ export class ActionService {
         } else if (error instanceof InviteRejection) {
           note = error.note;
           if (error.targets !== undefined) targets = error.targets;
-        } else if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof LinearRejection || error instanceof MeetingRejection) note = error.note;
+        } else if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof RoutineRejection || error instanceof LinearRejection || error instanceof MeetingRejection) note = error.note;
         else logError(logger, error, 'action_failed');
       }
       // Access ended right before the card's first Linear write: nothing was written, and it ends like any other lapsed press.
@@ -1143,6 +1192,7 @@ export class ActionService {
     if (isNotionAction(payload)) return this.writeNotion(row, payload);
     if (isChatAction(payload)) return this.actInChat(row, payload);
     if (payload.kind === 'chat_reminder') return this.storeReminder(row, payload);
+    if (payload.kind === 'save_routine') return this.storeRoutine(row, payload);
     if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
     if (isMeetingAction(payload)) return this.runMeeting(row, payload, role);
     if (payload.kind === 'linear_invite') return this.runInvite(row, payload, role, lookups);
@@ -1226,6 +1276,15 @@ export class ActionService {
       createdAt: now,
     });
     return { identifier: null };
+  }
+
+  /** Stores the routine of a card, or its change, and switches it on. The row of the card is the id of a new one, so that it is made once. */
+  private async storeRoutine(row: PendingAction, payload: RoutinePayload): Promise<ExecutionResult> {
+    const { store, clock, holdsKey, brief } = this.options;
+    if (payload.of === 'own' && (await holdsKey?.([payload.title, payload.text ?? '']))) throw new RoutineRejection('routine_key');
+    const saved = await saveRoutine({ store, clock, ...(brief === undefined ? {} : { brief }) }, row.telegramUserId, payload, row.id);
+    if (typeof saved === 'string') throw new RoutineRejection(saved);
+    return { identifier: null, nextAt: saved };
   }
 
   /**

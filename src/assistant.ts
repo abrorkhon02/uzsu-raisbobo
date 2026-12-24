@@ -22,7 +22,7 @@ import { withoutOldFaces } from './format/oldFaces';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { Citations, markedSources, movedMarks, type MarkedText } from './format/citations';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, teamNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock, NOTES_BLOCK, NOTES_OFF, NOTHING_NEW, QUIET_RUN_RULE, SCHEDULED_RUN_RULE } from './model/prompt';
+import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, teamNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock, NOTES_BLOCK, NOTES_OFF, NOTHING_NEW, QUIET_RUN_RULE, ROUTINE_ELSEWHERE, SCHEDULED_RUN_RULE } from './model/prompt';
 import { languageOf } from './language';
 import type { People } from './people';
 import { namesOwnCard, NO_CARD_POSTED } from './model/cardClaims';
@@ -31,7 +31,7 @@ import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import { inOwnPrivateChat, shortNoteId } from './notes/noteTools';
-import { toolsOfTurn } from './skills/routineTools';
+import { mayPlanRoutines, toolsOfTurn } from './skills/routineTools';
 import { typedBy, typedPart } from './notes/said';
 import { joinOrigins, oneGroup } from './pages/pageAccess';
 import type { AnswerRank, ConversationSummary, MemberRequestOutcome, SpendPool, Store } from './store/types';
@@ -597,6 +597,11 @@ export class Assistant {
   }
 
   /** The note on the team of a new task, for execs in a chat that has one. */
+  private asksRoutineElsewhere(context: ToolContext, text: string): boolean {
+    const { tier, turn } = context;
+    return tier === 'exec' && turn?.followUpContext === undefined && turn?.scheduled !== true && !mayPlanRoutines(context) && groupsNamedIn(turn?.askerText ?? text).includes('routines');
+  }
+
   private teamWord(chatId: number): { teamNote?: string } {
     const team = this.options.homeTeam?.(chatId) ?? null;
     return team === null ? {} : { teamNote: teamNote(team) };
@@ -701,6 +706,7 @@ export class Assistant {
       ...(pages === null ? [] : [{ type: 'text' as const, text: `${PAGES_BLOCK}\n${citations.withIds('search_knowledge', pages.content)}` }]),
       ...(turn.mailNote === undefined ? [] : [{ type: 'text' as const, text: turn.mailNote }]),
       ...(turn.teamNote === undefined ? [] : [{ type: 'text' as const, text: turn.teamNote }]),
+      ...(this.asksRoutineElsewhere(turn.context, turn.text) ? [{ type: 'text' as const, text: ROUTINE_ELSEWHERE }] : []),
       ...(groupNote === null ? [] : [{ type: 'text' as const, text: groupNote }]),
       ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
       ...(turn.context.turn?.scheduled === true ? [{ type: 'text' as const, text: SCHEDULED_RUN_RULE }] : []),

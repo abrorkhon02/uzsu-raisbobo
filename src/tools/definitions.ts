@@ -7,7 +7,7 @@ import { isIsoDate } from '../clock';
 import { MEMORY_DAYS, WINDOW_DAYS } from '../memory/constants';
 import type { PriorityChoice } from '../linear/types';
 import { hasNoAt, STORED_USERNAME_PATTERN } from '../register/fields';
-import { SKILL_TEXT_MAX } from '../skills/types';
+import { ROUTINE_TEXT_MAX, ROUTINE_TITLE_MAX } from '../skills/types';
 import { MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS } from '../statusRoundRules';
 import { REGISTER_COUNTRIES } from '../store/types';
 import { singleLine, textBlock } from '../text';
@@ -17,7 +17,7 @@ import { singleLine, textBlock } from '../text';
 // never change at runtime, so the tool block of the prompt stays cacheable.
 
 export const MAX_LISTED_ISSUES = 100;
-/** The weekdays of schedule_skill, in ISO order. */
+/** The weekdays of set_routine, in ISO order. */
 export const ROUTINE_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 /**
  * Most matching issues read before sorting by due date and cutting to the
@@ -505,17 +505,21 @@ export const inputSchemas = {
     target: z.enum(REMINDER_TARGETS, { error: `target must be one of ${REMINDER_TARGETS.join(', ')}` }),
   }),
   list_reminders: z.object({}),
-  schedule_skill: z.object({
-    name: z.string({ error: 'name must be a string' }).trim().min(1, 'name must not be empty').max(60, 'name is too long'),
+  set_routine: z.object({
+    text: z.string({ error: 'text must be a string' }).trim().min(1, 'text must not be empty').max(ROUTINE_TEXT_MAX, `text must be at most ${ROUTINE_TEXT_MAX} characters`).optional(),
+    title: lineText('title', ROUTINE_TITLE_MAX).optional(),
+    skill: z.string({ error: 'skill must be a string' }).trim().min(1, 'skill must not be empty').max(60, 'skill is too long').optional(),
+    routine: z.string({ error: 'routine must be a string' }).trim().min(1, 'routine must not be empty').max(100, 'routine is too long').optional(),
     days: z
       .array(z.enum(ROUTINE_DAYS, { error: `each day must be one of ${ROUTINE_DAYS.join(', ')}` }), { error: 'days must be a list of weekdays' })
       .min(1, 'days needs at least one weekday')
-      .max(7, 'days has at most seven weekdays'),
-    time: z.string({ error: 'time must be a string' }).trim().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'time must be one Berlin time such as 09:00'),
-    text: z.string({ error: 'text must be a string' }).trim().min(1, 'text must not be empty').max(SKILL_TEXT_MAX, `text must be at most ${SKILL_TEXT_MAX} characters`).optional(),
+      .max(7, 'days has at most seven weekdays')
+      .optional(),
+    time: z.string({ error: 'time must be a string' }).trim().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'time must be one Berlin time such as 09:00').optional(),
+    quiet: z.boolean({ error: 'quiet must be true or false' }).optional(),
   }),
   list_routines: z.object({}),
-  stop_routine: z.object({ name: z.string({ error: 'name must be a string' }).trim().min(1, 'name must not be empty').max(60, 'name is too long') }),
+  stop_routine: z.object({ name: z.string({ error: 'name must be a string' }).trim().min(1, 'name must not be empty').max(100, 'name is too long') }),
   create_meeting: z.object({
     title: lineText('title', MAX_MEETING_TITLE_CHARS),
     start: meetingStart(),
@@ -652,8 +656,8 @@ export const POLL_WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['create_poll', '
 /** The reminder tools, both tiers. */
 export const REMINDER_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['set_reminder', 'list_reminders', 'cancel_reminder']);
 
-/** The tools for skills that run by themselves, exec tier only, and only where `mayPlanRoutines`. */
-export const ROUTINE_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['schedule_skill', 'list_routines', 'stop_routine']);
+/** The tools for the work Rais does by itself at a set time, exec tier only, and only where `mayPlanRoutines`. */
+export const ROUTINE_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['set_routine', 'list_routines', 'stop_routine']);
 
 /** The meeting tools, every tier: create, update and cancel post a card; list reads. Offered only while the calendar is on. */
 export const CALENDAR_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['create_meeting', 'list_meetings', 'update_meeting', 'cancel_meeting']);
@@ -1466,31 +1470,33 @@ export const REMINDER_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
-/** Skills that run by themselves. They write at once, without a card, like a private reminder. */
+/** The work Rais does by itself at a set time. What is new or changed is posted on a card; a stop happens at once. */
 export const ROUTINE_TOOLS: Anthropic.Tool[] = [
   {
-    name: 'schedule_skill',
-    description: `Run one of the person's own skills by itself on weekdays at one Berlin time, or change when it runs. Without text the skill must exist. With text a new skill is saved first, so that a wish such as "every Monday at 9 send me what is late" works in one call. It is set at once, with no card. Follow the rules of the routines group.`,
+    name: 'set_routine',
+    description: `Prepare a card with Save, Edit and Cancel for work you do by yourself again and again at one Berlin time, or for a change of it, of the morning brief included. Nothing is saved before the person presses Save. Give text and title for something new, skill for one of their skills, routine for a change of what is there. Follow the rules of the routines group.`,
     input_schema: {
       type: 'object',
       properties: {
-        name: { type: 'string', description: 'The name of the skill without the slash. For a new one a short name of your own, one word, in the language of the person.' },
-        days: { type: 'array', items: { type: 'string', enum: [...ROUTINE_DAYS] }, description: 'The weekdays; all seven for every day.' },
-        time: { type: 'string', description: 'Berlin time, HH:MM.' },
-        text: { type: 'string', maxLength: SKILL_TEXT_MAX, description: 'Only for a new skill: what you are asked each time, quoted word for word from what the person wrote to you, as one run of their words without the days and the time. A text in other words is refused.' },
+        text: { type: 'string', maxLength: ROUTINE_TEXT_MAX, description: 'What you are asked each time, quoted word for word from what the person wrote to you, as one run of their words, without the days and the time where the run allows it. A text in other words is refused. Leave it out for a skill, the morning brief and a change that keeps the request.' },
+        title: { type: 'string', maxLength: ROUTINE_TITLE_MAX, description: 'With text: a title of two to four words of your own, in the language of the text, without quotes or emoji, such as "Superheroes recap".' },
+        skill: { type: 'string', description: 'The name of one of their skills, without the slash, to run by itself.' },
+        routine: { type: 'string', description: 'The name of what runs already, to change it or to start it again: a title, the name of a skill, or "Morning brief".' },
+        days: { type: 'array', items: { type: 'string', enum: [...ROUTINE_DAYS] }, description: 'The weekdays, when the person names any. Left out, a new one runs every day and a change keeps them.' },
+        time: { type: 'string', description: 'Berlin time, HH:MM, when the person names one. Left out, a new one runs at 09:00 and a change keeps it.' },
+        quiet: { type: 'boolean', description: 'true when they want to hear from you only when it matters, false to hear every time again.' },
       },
-      required: ['name', 'days', 'time'],
     },
   },
   {
     name: 'list_routines',
-    description: "The person's skills that run by themselves, with days, Berlin time, the next date and whether they are on, off or paused.",
+    description: 'What you do for the person by yourself, the morning brief included, with days, Berlin time, the next date and whether each is on, off or paused.',
     input_schema: { type: 'object', properties: {} },
   },
   {
     name: 'stop_routine',
-    description: 'Stop a skill of the person from running by itself. The skill stays and still works when they send it.',
-    input_schema: { type: 'object', properties: { name: { type: 'string', description: 'The name of the skill without the slash.' } }, required: ['name'] },
+    description: 'Stop or pause something that runs by itself, the morning brief included. It stays, switched off, and can be started again.',
+    input_schema: { type: 'object', properties: { name: { type: 'string', description: 'Its title, the name of its skill, or "Morning brief".' } }, required: ['name'] },
   },
 ];
 

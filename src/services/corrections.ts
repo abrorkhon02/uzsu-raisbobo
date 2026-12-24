@@ -74,6 +74,10 @@ function writesOf(payload: ActionPayload): { writes: Write[]; named: boolean } |
       return one(`unpin:${payload.messageId}`);
     case 'chat_reminder':
       return one(`new-reminder:${plain(payload.text)}`, [], true);
+    case 'save_routine':
+      if (payload.of === 'brief') return one('brief');
+      if (payload.skill !== null) return one(`routine-of:${payload.skill.id}`);
+      return payload.routineId === null ? one(`new-routine:${plain(payload.title)}`, [], true) : one(`routine:${payload.routineId}`);
     case 'send_idea':
       return one(`new-idea:${plain(payload.title)}`, [], true);
     case 'meeting_create':
@@ -138,6 +142,7 @@ function subjectsOf(payload: ActionPayload): string[] {
     case 'create_issue':
     case 'notion_create_page':
     case 'send_idea':
+    case 'save_routine':
     case 'meeting_create':
       return [payload.title];
     case 'create_poll':
@@ -286,6 +291,8 @@ function thingOf(step: Step): string | null {
     case 'send_idea':
     case 'meeting_create':
       return null;
+    case 'save_routine':
+      return step.of === 'own' && step.routineId === null ? null : writesOf(step)!.writes[0]!.target;
   }
 }
 
@@ -328,6 +335,8 @@ function newVersion(next: ActionPayload, nextTitles: readonly string[], old: Act
   const leftOut = [...out].reduce((sum, [title, times]) => sum + Math.min(times, named(title)), 0);
   const steps = stepsOf(next);
   if (kept.length === 0) return false;
+  // A routine card holds one thing, and its change is the answer to what should change: "also on Friday" asks for no second one.
+  if (old.kind === 'save_routine' && next.kind === 'save_routine') return !onOtherThings(steps, kept);
   const adds = ADDS.test(own);
   if (writesAll(steps, kept, adds)) return true;
   const joins = OPENS_JOINING.test(own) || (JOINS.test(own) && !holdsTitles(nextTitles, titles.filter(stays)));

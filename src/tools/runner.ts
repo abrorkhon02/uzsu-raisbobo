@@ -30,8 +30,9 @@ import type { MemoryAsker } from '../memory/memoryAccess';
 import { OTHER_CHAT_RULE } from '../model/prompt';
 import { joinOrigins, type BoundTo } from '../pages/pageAccess';
 import { askerOf, changeNotes, mayChangeNotes, takeBackNotes, NOTE_TURN_REFUSAL, NOTES_CLOSED, NOTES_FAILED } from '../notes/noteTools';
-import { restsOn } from '../notes/said';
-import { mayPlanRoutines, runRoutineTool, type RoutineCall } from '../skills/routineTools';
+import type { BriefFacts } from '../skills/briefRoutine';
+import { listRoutines, mayPlanRoutines, routineCardOf, stopRoutine, type RoutineCall } from '../skills/routineTools';
+import type { RoutineDeps } from '../skills/saveRoutine';
 import type { Note, NoteChange } from '../notes/types';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
@@ -343,8 +344,8 @@ export interface TeamScope {
   chat?: boolean;
 }
 
-/** Tools that write at once, without a confirmation card. */
-const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'schedule_skill', 'stop_routine', 'forget_message', 'status_round']);
+/** Tools that write at once, without a confirmation card, and the one that keeps the person's own words. */
+const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'set_routine', 'stop_routine', 'forget_message', 'status_round']);
 
 /** What the model hears back for a tool its turn did not offer and the person may not know about; it names no tool. */
 export const TOOL_NOT_OFFERED = 'This tool is not available here.';
@@ -353,15 +354,12 @@ export const TOOL_NOT_OFFERED = 'This tool is not available here.';
 export const FOLLOW_UP_TURN_REFUSAL =
   'Not done: a follow-up on an answer page is read-only. Nothing was changed or sent. Tell the person to ask for that in a new message in the chat.';
 
-/** What the model hears back for any tool outside SCHEDULED_TOOLS in a skill that runs by itself. */
-export const SCHEDULED_TURN_REFUSAL = 'Not done: a skill that runs by itself only looks things up. Nothing was changed or sent. Answer with what you found.';
+/** What the model hears back for any tool outside SCHEDULED_TOOLS in a question that runs by itself. */
+export const SCHEDULED_TURN_REFUSAL = 'Not done: a question that runs by itself only looks things up. Nothing was changed or sent. Answer with what you found.';
 
 /** What the model hears back for a routine tool outside `mayPlanRoutines`. */
-export const ROUTINE_TURN_REFUSAL = 'Not done: skills are scheduled only in the main private chat with Rais or in a chat of the app, and by leadership. Nothing was changed. Tell the person to ask there.';
-/** What the model hears back when a new skill would rest on words of others: a file, a mail, a found chat message, a forward. */
-const NEW_SKILL_NOT_SAID = 'Not done: a new skill is saved only with a request the person typed. Call again with their own words in text, copied word for word, or ask them for the request. Nothing was changed.';
-export const NEW_SKILL_REFUSED = 'Not done: a new skill is saved only from what the person writes themselves, and this turn holds a file, a mail or words of others. Nothing was changed. Tell them to ask for it in a message of its own.';
-const SKILL_HOLDS_KEY = 'Not saved: a skill holds no access key of a feedback case. Repeat nothing of it.';
+export const ROUTINE_TURN_REFUSAL = 'Not done: routines are set only in the main private chat with Rais or in a chat of the app, and by leadership. Nothing was changed. Tell the person to ask there.';
+const ROUTINE_HOLDS_KEY = 'Not saved: a routine holds no access key of a feedback case. Repeat nothing of it.';
 
 /** The tools that let the answer ping people; refused in a turn with a file or search results. */
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
@@ -467,7 +465,6 @@ const EVENT_UNREADABLE = 'Google did not answer clearly about that meeting. Try 
 /** Said on the card and in the result of a meeting created with nobody invited. */
 const NO_ONE_INVITED = 'No one is invited.';
 /** Said with the line on a saved skill, which code puts in front of the answer. */
-const KEPT_NOTE_ADDED = 'The kept line is added in front of your answer by the bot. Do not repeat it.';
 /** Said with the code-built lines on steps a batch card leaves off, which code puts in front of the answer. */
 const STEPS_NOTE_ADDED =
   'The lines in not_on_card are added in front of your answer by the bot. Do not mention them: write nothing about steps that are not on the card, did not fit or were not done, how many they are, or how many steps a card holds. Something you did not put in the call yourself still gets its own "Not done:" line.';
@@ -744,6 +741,8 @@ export interface ToolRunnerOptions {
   ideasInbox?: boolean;
   /** Giving feedback; absent without its settings, and then propose_feedback is refused. */
   feedback?: Pick<FeedbackChat, 'propose' | 'holdsKey'>;
+  /** Who gets the morning brief by itself, and when; absent while none is built. */
+  brief?: BriefFacts;
   /** The button to the asker's own details form; absent while nobody could open the form, and then both details tools are off. */
   details?: Pick<DetailsService, 'open'>;
 }
@@ -1874,22 +1873,25 @@ export class ToolRunner {
       .sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.id.localeCompare(b.id));
   }
 
+  /** set_routine posts a card; list_routines and stop_routine reach the asker's own routines and morning brief. */
   private async routineTool(call: RoutineCall, context: ToolContext): Promise<ToolOutcome> {
-    if (call.name === 'schedule_skill' && (await this.options.feedback?.holdsKey([call.input.name, call.input.text ?? '']))) throw new ToolInputError(SKILL_HOLDS_KEY);
-    // A new skill runs again and again: like a note, only the person's own words may lead to one.
-    if (call.name === 'schedule_skill' && call.input.text !== undefined) {
-      const { askerText = '', typedBefore = [] } = context.turn ?? {};
-      const refusal = !mayChangeNotes(context) ? NEW_SKILL_REFUSED : restsOn(call.input.text, [askerText, ...typedBefore]) ? null : NEW_SKILL_NOT_SAID;
-      if (refusal !== null) {
-        this.options.logger.warn({ event: 'routine_text_refused' }, 'a new skill is refused in this turn');
-        throw new ToolInputError(refusal);
-      }
+    const { store, clock, brief, feedback, logger } = this.options;
+    const deps: RoutineDeps = { store, clock, ...(brief === undefined ? {} : { brief }) };
+    const userId = askerOf(context);
+    if (call.name === 'list_routines') return ok(await listRoutines(deps, userId));
+    if (call.name === 'stop_routine') {
+      const stopped = await stopRoutine(deps, call.input, userId);
+      if ('refused' in stopped) throw new ToolInputError(stopped.refused);
+      return { ...ok(stopped.result), changed: stopped.changed };
     }
-    const done = await runRoutineTool(this.options, call, askerOf(context));
-    if ('refused' in done) throw new ToolInputError(done.refused);
-    const cards = context.turn?.cards;
-    if (done.kept !== undefined && cards !== undefined) cards.notes = [...(cards.notes ?? []), done.kept];
-    return { ...ok(done.kept === undefined ? done.result : { ...done.result, kept: done.kept, note: cards === undefined ? 'Tell the person the kept line as it is.' : KEPT_NOTE_ADDED }), ...(done.changed === undefined ? {} : { changed: done.changed }) };
+    // It would join its anonymous case to the person who keeps it.
+    if (await feedback?.holdsKey([call.input.title ?? '', call.input.text ?? ''])) throw new ToolInputError(ROUTINE_HOLDS_KEY);
+    const card = await routineCardOf(deps, call.input, context, { userId, name: context.tier === 'exec' ? context.asker.name : '' });
+    if ('refused' in card) {
+      logger.info({ event: 'routine_card_refused' }, 'no routine card is posted');
+      throw new ToolInputError(card.refused);
+    }
+    return this.post(card, context);
   }
 
   /**

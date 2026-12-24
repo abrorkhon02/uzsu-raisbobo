@@ -5,6 +5,7 @@ import { AnswerDelivery } from './bot/answerDelivery';
 import { fallbackRegister, type AccessRegister } from './accessRegister';
 import { Assistant } from './assistant';
 import type { BriefProvider } from './brief/types';
+import type { BriefFacts } from './skills/briefRoutine';
 import { GroupAnswers } from './bot/answers';
 import { callbackComposer, earlyCallbacksComposer, noteUndoComposer } from './bot/callbacks';
 import { DEV_MESSAGE_READ_DAYS, devMessagesComposer } from './devMessages';
@@ -146,6 +147,8 @@ export interface AppOptions {
   newId?: () => string;
   /** Builds the morning brief on demand; the /brief command uses it. */
   brief?: BriefProvider;
+  /** BRIEF_HOUR: when the morning brief comes to those who set no time of their own; absent, the chat tools know no brief. */
+  briefHour?: number;
   /** BRIEF_TELEGRAM_ID; read only by the fallback register, when `register` is absent. */
   briefTelegramId?: number;
   /**
@@ -302,6 +305,7 @@ export function createApp(options: AppOptions): App {
     calendarOptions && google
       ? new Meetings({ google, store: options.store, clock, logger, accountEmail: calendarOptions.settings.accountEmail, ...(calendarOptions.sleep ? { sleep: calendarOptions.sleep } : {}) })
       : null;
+  const briefFacts: BriefFacts | null = options.brief === undefined || options.briefHour === undefined ? null : { gets: (userId) => register.brief.includes(userId), hour: options.briefHour };
   const actions = new ActionService({
     store: options.store,
     linear: options.linear,
@@ -313,6 +317,8 @@ export function createApp(options: AppOptions): App {
     memory,
     linkTargets,
     ideasInbox: options.ideasOwner != null,
+    holdsKey: async (texts) => (await feedback?.chat.holdsKey(texts)) ?? false,
+    ...(briefFacts === null ? {} : { brief: briefFacts }),
     stateKeptFor: options.people.all.map((person) => person.telegramId),
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
@@ -361,6 +367,7 @@ export function createApp(options: AppOptions): App {
   const tools = new ToolRunner({
     ideasInbox: ideasOn,
     ...(feedback === null ? {} : { feedback: feedback.chat }),
+    ...(briefFacts === null ? {} : { brief: briefFacts }),
     ...(detailsOn ? { details: { open: (target) => details.open(target) } } : {}),
     linear: options.linear,
     people: options.people,

@@ -63,7 +63,7 @@ const GROUP_TITLES: Record<GuideTier, Record<GuideGroup, string>> = {
 };
 
 /** The guide is built without the idea inbox and the details form: their tools have no line. open_chat_file, the routines and Rais's notes about the person have none either: the introduction is full. */
-export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'propose_feedback' | 'open_my_details' | 'list_missing_details' | 'open_chat_file' | 'remember' | 'forget_notes' | 'schedule_skill' | 'list_routines' | 'stop_routine'>, GuideLine> = {
+export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'propose_feedback' | 'open_my_details' | 'list_missing_details' | 'open_chat_file' | 'remember' | 'forget_notes' | 'set_routine' | 'list_routines' | 'stop_routine'>, GuideLine> = {
   list_issues: { group: 'linear', ability: 'Tasks and deadlines for you, a person or a team', example: 'What is due this week for me?' },
   get_issue: { group: 'linear', ability: 'One issue in full', example: 'What is the status of OPS-12?' },
   list_teams: { group: 'linear', ability: 'The Linear teams', example: 'Which teams do we have?' },

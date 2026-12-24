@@ -38,6 +38,12 @@ export function clockTime(minuteOfDay: number): string {
   return `${two(Math.floor(minuteOfDay / 60))}:${two(minuteOfDay % 60)}`;
 }
 
+/** "Daily 8:00", "Mon, Wed 9:30": the days and the time as a card shows them. */
+export function shortTimes(days: readonly number[], minuteOfDay: number): string {
+  const time = `${Math.floor(minuteOfDay / 60)}:${String(minuteOfDay % 60).padStart(2, '0')}`;
+  return `${days.length === 7 ? 'Daily' : days.map((day) => WEEKDAYS[day - 1]!.slice(0, 3)).join(', ')} ${time}`;
+}
+
 /** The minutes after midnight of "09:00"; null for anything but a time written HH:MM. */
 export function minuteOf(time: string): number | null {
   const [, hour, minute] = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time) ?? [];

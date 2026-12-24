@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import { berlinDate, type Clock } from '../clock';
-import { CANCEL_BUTTON, DO_IT_BUTTON, createButton, doButton, toast, updateIssuesStatus } from '../copy';
+import { CANCEL_BUTTON, DO_IT_BUTTON, EDIT_BUTTON, SAVE_BUTTON, createButton, doButton, toast, updateIssuesStatus } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { htmlToPlain } from '../format/html';
 import { filterLinks, filterPlainLinks, type LinkPolicy } from '../format/links';
@@ -92,8 +92,8 @@ export interface ShownResult {
   kept: boolean;
 }
 
-/** The button data of Do it and Cancel: the card's id. */
-export function callbackData(choice: 'do' | 'dm' | 'no', id: string): string {
+/** The button data of Do it, Edit and Cancel: the card's id. */
+export function callbackData(choice: 'do' | 'dm' | 'no' | 'ed', id: string): string {
   return `act:${choice}:${id}`;
 }
 
@@ -112,14 +112,17 @@ function pageRow(keyboard: InlineKeyboard, id: string, index: number, pages: num
 
 /** What the confirm button says: a list of Linear changes counts the steps the press runs, over all its pages. */
 function confirmLabel(payload: ActionPayload): string {
+  if (payload.kind === 'save_routine') return SAVE_BUTTON;
   if (payload.kind !== 'linear_batch') return DO_IT_BUTTON;
   const { steps } = payload;
   return steps.every((step) => step.action === 'create') ? createButton(steps.length) : doButton(steps.length);
 }
 
-/** The buttons of a card that waits: its page buttons when it has several pages (`pages`), the confirm button and Cancel. */
+/** The buttons of a card that waits: its page buttons when it has several pages (`pages`), the confirm button, Edit on a routine card, and Cancel. */
 export function pendingKeyboard(id: string, payload: ActionPayload, index: number, pages: number): InlineKeyboard {
-  return pageRow(new InlineKeyboard(), id, index, pages, true).text(confirmLabel(payload), callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
+  const keyboard = pageRow(new InlineKeyboard(), id, index, pages, true).text(confirmLabel(payload), callbackData('do', id));
+  if (payload.kind === 'save_routine') keyboard.text(EDIT_BUTTON, callbackData('ed', id));
+  return keyboard.text(CANCEL_BUTTON, callbackData('no', id));
 }
 
 /** Telegram's refusal of an edit that would leave the message as it already is. */

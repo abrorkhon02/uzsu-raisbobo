@@ -1,8 +1,7 @@
 import type { AnswerTurnDeps } from '../bot/answerTurn';
-import { briefJobKey, briefTimes } from '../brief/schedule';
 import { nextReminderDue } from '../chatReminders';
-import { addDays, berlinDate, berlinDayStart } from '../clock';
 import { briefOf } from '../mentions/skills';
+import { briefState, setBriefTimes } from '../skills/briefRoutine';
 import { clockTime, nextRun, readTimes } from '../skills/due';
 import { ROUTINE_TEXT_MAX, ROUTINE_TITLE_MAX, ROUTINES_KEPT_MAX, ROUTINES_MAX, type NewRoutine, type Routine } from '../skills/types';
 import type { AnswerRank } from '../store/types';
@@ -83,20 +82,13 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
 
   /** The morning brief as one of the routines. */
   async function shownBrief(userId: number, hour: number): Promise<object> {
-    const now = clock();
-    const today = berlinDate(now);
-    const [{ on, plan }, status] = await Promise.all([store.routines.brief(userId), store.jobRunStatus(briefJobKey(today, userId))]);
-    const { days, minuteOfDay } = briefTimes(plan, hour);
-    // Today's is out or on its way, so a later time today is one for the days after it.
-    const from = status === 'finished' || status === 'running' ? new Date(berlinDayStart(addDays(today, 1)).getTime() - 1) : now;
-    return { id: BRIEF, kind: BRIEF, title: null, text: null, skill: null, days, time: clockTime(minuteOfDay), next: on ? nextRun(days, minuteOfDay, from).toISOString() : null, on, paused: false, quiet: false };
+    const { on, days, minuteOfDay, next } = await briefState(store, userId, hour, clock());
+    return { id: BRIEF, kind: BRIEF, title: null, text: null, skill: null, days, time: clockTime(minuteOfDay), next: next?.toISOString() ?? null, on, paused: false, quiet: false };
   }
 
   async function changeBrief(userId: number, hour: number | undefined, times: { days: readonly number[]; minuteOfDay: number }): Promise<ChatOutcome> {
     if (hour === undefined) return stated('gone');
-    const { days, minuteOfDay } = briefTimes((await store.routines.brief(userId)).plan, hour);
-    // Set anew, a time that has just passed would lose today's brief.
-    if (minuteOfDay !== times.minuteOfDay || days.join() !== times.days.join()) await store.routines.setBriefPlan(userId, times, clock());
+    await setBriefTimes(store, userId, hour, times, clock());
     return stated('ok', { routine: await shownBrief(userId, hour) });
   }
 

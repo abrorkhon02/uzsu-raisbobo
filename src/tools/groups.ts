@@ -70,7 +70,7 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
   list_reminders: inGroup('reminders', 'list reminders'),
   cancel_reminder: inGroup('reminders', 'cancel a reminder'),
 
-  schedule_skill: inGroup('routines', 'answer something by itself every week or every day'),
+  set_routine: inGroup('routines', 'answer something by itself every week or every day, and change that or the morning brief'),
   list_routines: inGroup('routines', 'list what runs by itself'),
   stop_routine: inGroup('routines', 'stop what runs by itself'),
 
@@ -128,7 +128,7 @@ const GROUP_WORDS: Partial<Record<ToolGroup, RegExp>> = {
   ),
   reminders: words('remind (?:me|us|my|them|him|her|the|every)|reminders?(?!\\p{L})|erinner\\p{L}* (?:mich|uns|sie|ihn|das)|erinnerung|напомн|напомина|eslat(?!ma)|эслат'),
   routines: words(
-    'every (?:day|morning|evening|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:daily|weekly|routines?)(?!\\p{L})|on schedule|(?:stop|pause|schedule) /|jede[nrs]? (?:tag|morgen|abend|woche|werktag|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)|täglich|wöchentlich|кажд\\p{L}* (?:день|утро|вечер|недел|понедельник|вторник|сред|четверг|пятниц|суббот|воскресень)|ежедневн|еженедельн|har (?:kuni|hafta|dushanba|seshanba|chorshanba|payshanba|juma|shanba|yakshanba)|ҳар (?:куни|ҳафта)',
+    '(?:morning )?brief(?:ing)?(?!\\p{L})|only when it matters|every (?:day|morning|evening|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:daily|weekly|routines?)(?!\\p{L})|on schedule|(?:stop|pause|schedule) /|jede[nrs]? (?:tag|morgen|abend|woche|werktag|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)|täglich|wöchentlich|кажд\\p{L}* (?:день|утро|вечер|недел|понедельник|вторник|сред|четверг|пятниц|суббот|воскресень)|ежедневн|еженедельн|har (?:kuni|hafta|dushanba|seshanba|chorshanba|payshanba|juma|shanba|yakshanba)|ҳар (?:куни|ҳафта)',
   ),
   polls: words('polls?(?!\\p{L})|(?:un)?pin (?:this|it|that|the)|umfrage|abstimmung|(?:pinn|hefte)\\p{L}* .{0,30}(?:nachricht|an(?!\\p{L}))|опрос|голосовани|закреп|открепи|so[\'ʻ’‘`]?rovnoma|сўровнома|ovoz berish|qadab qo[\'ʻ’‘`]?y|ping (?!(?:me|is|was|pong|time)(?!\\p{L}))\\p{L}|(?:ping|tag) (?:everyone|them|him|her|those|the|@)'),
   notion_edit: words('(?:create|add|write|append|update|change|edit|put) .{0,60}(?:notion)|(?:schreib|erstell|änder|ergänz)\\p{L}* .{0,60}notion|(?:созда|добав|запиш|измен)\\p{L}* .{0,60}(?:notion|ноушен)|notion\\p{L}* .{0,40}(?:qo[\'ʻ’‘`]?sh|yoz|yarat|o[\'ʻ’‘`]?zgartir)'),
@@ -169,6 +169,7 @@ export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup | null>> = {
   pin_message: 'polls',
   unpin_message: 'polls',
   chat_reminder: 'reminders',
+  save_routine: 'routines',
   send_idea: null,
   meeting_create: 'meetings',
   meeting_update: 'meetings',
