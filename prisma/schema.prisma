@@ -1073,7 +1073,10 @@ model AppRecap {
   firstMessageId Int       @map("first_message_id")
   lastMessageId  Int       @map("last_message_id")
   lastAt         DateTime  @map("last_at") @db.Timestamptz(3)
-  // claimed: on its way, or how it ended is not known; sent; merged: a later row took its message over; closed: without a message.
+  // The rows of chat_messages its message tells: questions, answers and cards. One of them deleted takes the message away.
+  toldMessageIds Int[]     @default([]) @map("told_message_ids")
+  // claimed: on its way, or how it ended is not known; sent; merged: a later row took its message over; closed: without a
+  // message, or taken away.
   state          String    @db.VarChar(8)
   claimedAt      DateTime  @map("claimed_at") @db.Timestamptz(3)
   // When its message was first sent.

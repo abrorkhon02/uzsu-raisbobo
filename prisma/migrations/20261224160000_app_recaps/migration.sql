@@ -1,5 +1,5 @@
 -- Additive. The recaps of what a person asked in the Mini App: which stored rows each covers and the message that shows it.
--- Ids and times only. The covered rows have no foreign key: either may be gone before the recap.
+-- Ids and times only. The covered and the told rows have no foreign key: a told row that is gone takes the recap away.
 CREATE TABLE "app_recaps" (
     "id" UUID NOT NULL,
     "user_id" BIGINT NOT NULL,
@@ -7,6 +7,7 @@ CREATE TABLE "app_recaps" (
     "first_message_id" INTEGER NOT NULL,
     "last_message_id" INTEGER NOT NULL,
     "last_at" TIMESTAMPTZ(3) NOT NULL,
+    "told_message_ids" INTEGER[] NOT NULL DEFAULT ARRAY[]::INTEGER[],
     "state" VARCHAR(8) NOT NULL,
     "claimed_at" TIMESTAMPTZ(3) NOT NULL,
     "sent_at" TIMESTAMPTZ(3),

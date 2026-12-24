@@ -853,3 +853,10 @@ Overrules: the part of the link rule that made email addresses inert.
 Decision: where joking is allowed, Rais mixes a short, funny German phrase into about one reply in four, at random, whatever the language of the chat, without a translation. The phrase is decoration and never carries information, because many readers, in the UK above all, know no German. Never in an answer to a serious question (D-109).
 Why: owner, 2026-12-23, to show that Rais is made in Germany.
 Status: released 2026-12-24 with #167.
+
+### D-115 2026-12-24 A sitting in the app is recapped in Telegram
+
+Decision: what a person asked in the app comes to their private chat as one short silent message, like the summary after a call. It is sent after 15 quiet minutes, also when the app is still open. Its button carries ids only. The next sitting is added to it by an edit until something else is sent or written in the chat, which seals it. Answers that rest on a group or on a chat summary are told by the title of their chat only. When something it tells is deleted in the app, the whole recap is taken away once the deletion can no longer be undone, never reworded. Cards that still wait get no line, since a card lives ten minutes.
+Why: owner, 22 Dec 2026, recaps like a call summary. Somebody who scrolls through Telegram sees what was asked in the app and gets back to that place, and what a person deletes must not live on in a message already sent.
+Status: built, not released.
+Overrules: nothing.

@@ -857,5 +857,6 @@ export const IDEA_LATER_BUTTON = 'Not now';
 export const recapCopy = {
   open: 'Open chat',
   mainChat: 'Main chat',
+  deleted: 'Deleted in the app',
   moreChats: (count: number): string => `and ${count} more ${count === 1 ? 'chat' : 'chats'}`,
 };

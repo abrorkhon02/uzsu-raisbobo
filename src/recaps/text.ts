@@ -49,6 +49,8 @@ interface Words {
 interface Chat {
   title: string;
   words: Words[];
+  /** The rows its title and words come from. */
+  rowIds: number[];
 }
 
 interface Told {
@@ -56,11 +58,17 @@ interface Told {
   chats: Chat[];
 }
 
+/** The words of a recap as Telegram HTML and the rows of chat_messages they tell. */
+export interface RecapWords {
+  html: string;
+  rowIds: number[];
+}
+
 /**
- * The words of a recap as Telegram HTML; null when there is nothing to say, and then none is sent. What the person may
+ * The words of a recap; null when there is nothing to say, and then none is sent. What the person may
  * read is asked anew after a model call, so what was deleted or closed meanwhile is in no recap.
  */
-export async function recapText(deps: RecapTextDeps, sitting: Sitting): Promise<string | null> {
+export async function recapText(deps: RecapTextDeps, sitting: Sitting): Promise<RecapWords | null> {
   const told = await read(deps, sitting);
   if (told === null) return null;
   const chats = told.chats.slice(0, MAX_CHATS);
@@ -95,8 +103,11 @@ async function read({ store, access, memory }: RecapTextDeps, sitting: Sitting):
   const chats: Chat[] = [];
   for (const [id, asked] of byChat) {
     const rows = new Map((await memory.dmForSummary(userId, id, reader, asked[0]!.askedAt)).map((row) => [row.messageId, row]));
-    const open = (await Promise.all(asked.map((exchange) => wordsOf(exchange, rows, reader, judge)))).filter((words) => words !== 'closed');
-    if (open.length > 0) chats.push({ title: asked[0]!.conversation?.title ?? recapCopy.mainChat, words: open.filter((words) => words !== 'title_only') });
+    const open = (await Promise.all(asked.map(async (exchange) => ({ exchange, words: await wordsOf(exchange, rows, reader, judge) })))).filter(({ words }) => words !== 'closed');
+    if (open.length === 0) continue;
+    const { title, titleFrom } = asked[0]!.conversation ?? { title: recapCopy.mainChat, titleFrom: null };
+    const rowIds = open.flatMap(({ exchange }) => [exchange.questionId, ...exchange.answerIds, ...exchange.cards.map(({ messageId }) => messageId)]);
+    chats.push({ title, words: open.flatMap(({ words }) => (typeof words === 'string' ? [] : [words])), rowIds: [...new Set([...(titleFrom === null ? [] : [titleFrom]), ...rowIds])] });
   }
   return chats.length === 0 ? null : { reader, chats };
 }
@@ -169,11 +180,12 @@ function shortQuestion({ title, words }: Chat): string | null {
 }
 
 /** The message: each chat with what `lineOf` says of it, for those that may be told by more than their title. */
-function compose({ links }: RecapTextDeps, { chats }: Told, lineOf: (chat: Chat) => string | null): string {
-  const lines = chats.slice(0, MAX_CHATS).flatMap((chat) => {
+function compose({ links }: RecapTextDeps, { chats }: Told, lineOf: (chat: Chat) => string | null): RecapWords {
+  const named = chats.slice(0, MAX_CHATS);
+  const lines = named.flatMap((chat) => {
     const line = chat.words.length === 0 ? null : lineOf(chat);
     return [`<b>${escapeHtml(chat.title)}</b>`, ...(line === null ? [] : [escapeHtml(line)])];
   });
   if (chats.length > MAX_CHATS) lines.push(recapCopy.moreChats(chats.length - MAX_CHATS));
-  return filterLinks(lines.join('\n'), links());
+  return { html: filterLinks(lines.join('\n'), links()), rowIds: named.flatMap(({ rowIds }) => rowIds) };
 }

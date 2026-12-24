@@ -8,17 +8,18 @@ import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import type { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import { sendFailure } from '../reminders/privateSend';
-import type { ClaimedRecap, OpenRecap, PrismaRecapStore, Sitting } from './recapStore';
-import { recapText, type RecapTextDeps } from './text';
+import type { ClaimedRecap, OpenRecap, OutdatedRecap, PrismaRecapStore, Sitting } from './recapStore';
+import { recapText, type RecapTextDeps, type RecapWords } from './text';
 
 export const RECAP_TICK_MS = 60 * 1000;
 
 /** The calls that put a new message into a chat. A draft and "typing" leave none. */
 const NEW_MESSAGE = /^(?:send(?!ChatAction$|\w*Draft$)|forwardMessage|copyMessage)/;
 
-const editRefused = (error: unknown, pattern: RegExp): boolean => error instanceof GrammyError && error.error_code === 400 && pattern.test(error.description);
-const isGone = (error: unknown): boolean => editRefused(error, /message to edit not found|MESSAGE_ID_INVALID|message can't be edited/i);
-const isNotModified = (error: unknown): boolean => editRefused(error, /message is not modified/i);
+const refused = (error: unknown, pattern: RegExp): boolean => error instanceof GrammyError && error.error_code === 400 && pattern.test(error.description);
+const isMissing = (error: unknown): boolean => refused(error, /message to (?:edit|delete) not found|MESSAGE_ID_INVALID/i);
+const isGone = (error: unknown): boolean => isMissing(error) || refused(error, /message can't be edited/i);
+const isNotModified = (error: unknown): boolean => refused(error, /message is not modified/i);
 
 export interface RecapsDeps {
   api: Api;
@@ -35,10 +36,13 @@ export interface RecapsDeps {
 }
 
 type Outcome = 'sent' | 'edited' | 'closed' | 'uncertain';
+/** How the message of an outdated recap ended: gone, its words replaced by a plain line, or left as it was. */
+type Removal = 'deleted' | 'replaced' | 'failed';
 
 /**
  * One silent message in the private chat for each sitting in the Mini App. A recap that is still the last thing in the chat
- * is edited to cover the next sitting; anything else written there seals it. Logs carry counts and error codes only.
+ * is edited to cover the next sitting; anything else written there seals it. One that tells something deleted in the app
+ * since is taken away as a whole. Logs carry counts and error codes only.
  */
 export class AppRecaps {
   /** Set while a recap is sent, so that its own message does not seal it. */
@@ -67,6 +71,45 @@ export class AppRecaps {
   }
 
   async tick(): Promise<void> {
+    await this.deps.store.purge(this.deps.clock());
+    // Before the recaps that are due, so that none of them joins one that goes.
+    await this.takeAwayOutdated();
+    await this.sendDue();
+  }
+
+  /** The one owner of what a deletion in the app does to a recap: no path that deletes knows of recaps. */
+  private async takeAwayOutdated(): Promise<void> {
+    const { store, clock, logger } = this.deps;
+    const counts: Record<Removal, number> = { deleted: 0, replaced: 0, failed: 0 };
+    for (const recap of await store.outdated(clock())) {
+      counts[await this.takeAway(recap)] += 1;
+      // However it ended: it is never tried again.
+      await store.close(recap.id);
+    }
+    if (Object.values(counts).some((count) => count > 0)) logger.info({ event: 'app_recaps_taken_away', ...counts }, 'app recaps taken away');
+  }
+
+  /** One try to delete the message, then one to take its words and its button. */
+  private async takeAway({ userId, messageId }: OutdatedRecap): Promise<Removal> {
+    const { api, logger } = this.deps;
+    try {
+      await api.deleteMessage(userId, messageId);
+      return 'deleted';
+    } catch (error) {
+      if (isMissing(error)) return 'deleted';
+    }
+    try {
+      await api.editMessageText(userId, messageId, recapCopy.deleted);
+      return 'replaced';
+    } catch (error) {
+      if (isMissing(error)) return 'deleted';
+      if (isNotModified(error)) return 'replaced';
+      logError(logger, error, 'app_recap_not_taken_away');
+      return 'failed';
+    }
+  }
+
+  private async sendDue(): Promise<void> {
     const { store, lock, clock, logger } = this.deps;
     const counts: Record<Outcome, number> = { sent: 0, edited: 0, closed: 0, uncertain: 0 };
     const due = await store.due(clock());
@@ -87,16 +130,16 @@ export class AppRecaps {
 
   private async deliver(sitting: Sitting, { id, open }: ClaimedRecap): Promise<Outcome> {
     const { store, words, logger } = this.deps;
-    const wordsOf = (covered: Sitting): Promise<string | null> => recapText({ ...words, store }, covered);
+    const wordsOf = (covered: Sitting): Promise<RecapWords | null> => recapText({ ...words, store }, covered);
     try {
       if (open !== null && (await this.join(id, open, sitting.userId, await wordsOf({ ...sitting, first: open.first })))) return 'edited';
       // A message of its own tells this sitting alone, so words made for both are made again.
-      const html = await wordsOf(sitting);
-      if (html === null) {
+      const told = await wordsOf(sitting);
+      if (told === null) {
         await store.close(id);
         return 'closed';
       }
-      await this.send(id, sitting.userId, html, sitting.first);
+      await this.send(id, sitting.userId, told, sitting.first);
       return 'sent';
     } catch (error) {
       logError(logger, error, 'app_recap_not_delivered');
@@ -106,11 +149,12 @@ export class AppRecaps {
     }
   }
 
-  /** Edits the earlier recap to `html`; false when it may not be edited any more. The words took a while, so that is read again directly before. */
-  private async join(id: string, open: OpenRecap, userId: number, html: string | null): Promise<boolean> {
+  /** Edits the earlier recap to these words; false when it may not be edited any more. The words took a while, so that is read again directly before. */
+  private async join(id: string, open: OpenRecap, userId: number, told: RecapWords | null): Promise<boolean> {
     const { store, clock } = this.deps;
-    if (html === null || (await store.openRecap(userId, id, clock()))?.id !== open.id) return false;
-    if (!(await this.edit(userId, open.messageId, html, open.first))) return false;
+    if (told === null || (await store.openRecap(userId, id, clock()))?.id !== open.id) return false;
+    await store.tells(open, told.rowIds);
+    if (!(await this.edit(userId, open.messageId, told.html, open.first))) return false;
     await store.joined(id, open);
     return true;
   }
@@ -126,10 +170,10 @@ export class AppRecaps {
     return true;
   }
 
-  private async send(id: string, userId: number, html: string, first: Sitting['first']): Promise<void> {
+  private async send(id: string, userId: number, { html, rowIds }: RecapWords, first: Sitting['first']): Promise<void> {
     const { api, store, clock, logger } = this.deps;
     const messageId = await this.own.run(true, () => sendHtmlPart(api, logger, userId, html, { disable_notification: true, reply_markup: this.openChat(first) }));
-    await store.sent(id, messageId, clock());
+    await store.sent(id, messageId, rowIds, clock());
   }
 
   /** The button that opens the Mini App at a message. Ids only. */

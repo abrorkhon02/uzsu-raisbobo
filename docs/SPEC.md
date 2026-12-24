@@ -1957,6 +1957,58 @@ calls); calls that fail sign-in count per
 address, 60 a minute. Logs carry counts and kinds only, never the words typed, a name or a picked id. A `mentions` call
 that is answered writes no log line; a refused, limited or failed one is logged.
 
+## Recaps of the app
+
+What a person asked in the Mini App is told in their private Telegram chat in one short message, like the summary after a
+call. Code: `src/recaps/`; the words come from `recapText` (`text.ts`).
+
+**When one comes.** A sitting is everything asked in the app, in the main chat, separate chats and threads, up to 15 minutes
+of quiet. A tick every minute sends its recap once the last answer is 15 minutes old, also when the app is still open, and
+waits while an answer of that person is being written in any conversation. It comes without a sound. An answer older than 24
+hours gets no recap, so a long stop is not followed by a flood, and nothing from before the first run is told. Each sitting is claimed
+before its recap is made, so it is told once: a send that failed, or ended unknown, is not tried again. There is no tick at
+startup, since a word written meanwhile must first be read.
+
+**What it says.** For each chat its title in bold and one line of at most 200 characters under it, in the order of first use, for at most three chats;
+"and 2 more chats" counts the others. The button "Open chat" opens the app at the first message of the sitting; its address
+holds ids only.
+- One short question (up to 160 characters) with one short answer (up to 400, without a page) is told by the first sentence of the
+  answer, without a model call.
+- Otherwise one call of the brief model writes a line for each chat, from at most 20,000 characters, the newest first. When it
+  fails, the budget is spent or it writes another shape, the newest question of each chat stands there, shortened to 120
+  characters.
+- A question an action card answered is told as what was asked, never with what the card holds. Cards that wait get no line:
+  a card lives ten minutes, so none waits by then.
+
+**Title only.** A chat is named by its title alone when all that may be told of it is a chat summary, drawn from other chats, or bound to
+a group. The model is given nothing of such a question or its answer. What is above the person's rank, or not
+proven open to them, is left out altogether; access is checked fresh before the words are made and again after a model
+call. Somebody without access gets no recap, and none is sent when nothing is left to tell.
+
+**Edited or sent anew.** While the recap is the last thing in the private chat, the next sitting is added by editing it, for 48
+hours from when it was first sent. Any new message there, of the person or of Rais, seals it, and the next sitting gets a
+message of its own. So does one whose recap Telegram no longer has, or whose first message was deleted in the app.
+
+**Taken away.** The same tick looks at the recaps of the last 30 days. When a question, an answer or a card one of them tells is
+gone, the whole message is deleted; no part is reworded and no model is asked. The older question a title takes its
+words from counts too.
+- A row in a deleted chat or thread counts once the 10 minutes of its undo are over; until then the recap stays, and a chat
+  brought back keeps it. A thread that went with the answer it started from has no undo and counts at once.
+- Telegram deletes a message for 48 hours only. An older one is edited to "Deleted in the app", without a button.
+- The delete and the edit are tried once each. However they end, the recap is closed: it is not tried again and no later
+  sitting joins it. A message that is gone already counts as deleted.
+- No path that deletes knows of recaps. A new one needs nothing added, as long as it removes the rows or marks their
+  conversation as deleted.
+
+**Stored.** `app_recaps` holds the Telegram id of the person, the message id of the recap, the ids of the rows it covers and tells,
+its state and times, never a word. A recap added to holds the rows of both sittings. Rows older than 30 days are
+deleted by the tick; from then on a deletion in the app no longer reaches the message.
+
+**Cost.** One call a sitting at most, about 0.0015 USD, from the pool of the person's rank: about 1.40 USD a month at 30 sittings a day (estimate).
+
+**Logs.** `app_recaps` (sent, edited, closed, uncertain) and `app_recaps_taken_away` (deleted, replaced, failed) carry counts,
+errors their class and code only.
+
 ## Cross-chat summaries
 
 Every tier (exec, member, linked and unlinked officer) has one tool, `summarize_chat`
@@ -2893,6 +2945,9 @@ is kept apart, see "Feedback"):
   `thread` when started from an answer), title, the answer page, message and
   conversation a thread started from, and when it was created, last written to,
   seen and deleted.
+- `AppRecap` (table `app_recaps`): the recap of one sitting in the Mini App: Telegram user id, message id of the recap, the
+  ids of the `chat_messages` rows it covers and tells, state, and when it was claimed, sent and sealed. No text. Deleted
+  after 30 days by the minute tick of the recaps. See "Recaps of the app".
 - `Idea` (table `ideas`): id, created at, asker Telegram id, chat id, tier
   (`exec`, `officer` or `member`), title (up to 80 characters), summary (up to
   600 characters), status (`new`, `taken` or `skipped`), decided at and

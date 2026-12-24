@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { answerTurn } from '../../src/bot/answerTurn';
+import { UNDO_MS } from '../../src/memory/constants';
 import { PrismaRecapStore } from '../../src/recaps/recapStore';
 import { PAGES } from '../helpers/chatWeb';
 import { text, tool, type Step } from '../helpers/fakeModel';
@@ -62,6 +63,14 @@ const recaps = (h: Harness): ApiCall[] => h.tg.messagesTo(AMINA).filter(({ paylo
 const said = (h: Harness): unknown[] => recaps(h).map(({ payload }) => payload.text);
 /** What the model was asked for the words of a recap. */
 const wordCalls = (h: Harness) => h.model.requests.filter(({ system }) => typeof system === 'string' && system.startsWith('You write a short recap'));
+/** The Telegram messages the bot deleted in the private chat, tries that failed included. */
+const deletions = (h: Harness): unknown[] => h.tg.calls.filter(({ method, payload }) => method === 'deleteMessage' && payload.chat_id === AMINA).map(({ payload }) => payload.message_id);
+const messageIds = (h: Harness): unknown[] => recaps(h).map(({ messageId }) => messageId);
+/** Removes one message in the app, as its web route does. */
+const remove = async (h: Harness, messageId: number, conversationId: string | null = null): Promise<void> => {
+  await h.app.idle();
+  expect(await h.app.answerDeps.store.removeChatMessage(AMINA, conversationId, messageId, h.now.value)).toContain(messageId);
+};
 const HTML = { parse_mode: 'HTML', link_preview_options: { is_disabled: true } };
 const edits = (h: Harness): ApiCall[] => h.tg.calls.filter(({ method, payload }) => method === 'editMessageText' && payload.chat_id === AMINA);
 const buttons = (address: string) => ({ inline_keyboard: [[{ text: 'Open chat', web_app: { url: address } }]] });
@@ -448,6 +457,176 @@ describe('the words of a recap', () => {
     await later(h, 15 * MINUTE);
 
     expect(said(h)).toEqual(['<b>Main chat</b>\nIs &lt;b&gt;2 &amp; 3&lt;/b&gt; on evil[.]example/x?']);
+  });
+});
+
+describe('a recap of something deleted in the app', () => {
+  /** A recap of one question in a separate chat, which is then deleted. */
+  async function deletedChat(): Promise<Harness> {
+    const h = await world();
+    await chat(h, CHAT, 'Boats');
+    await ask(h, 'Which boat?', CHAT);
+    await later(h, 15 * MINUTE);
+    expect(recaps(h)).toHaveLength(1);
+    expect(await h.app.answerDeps.store.deleteConversation(AMINA, CHAT, h.now.value)).toBe(true);
+    return h;
+  }
+
+  it('goes once the deletion of its chat can no longer be undone, not before', async () => {
+    const h = await deletedChat();
+    await later(h, 10 * MINUTE - 1);
+    expect(deletions(h)).toEqual([]);
+
+    await later(h, 1);
+    await later(h, MINUTE);
+    expect(deletions(h)).toEqual(messageIds(h));
+    expect(h.tg.visible(AMINA)).toEqual([]);
+  });
+
+  it('stays when the deletion of its chat was undone', async () => {
+    const h = await deletedChat();
+    await later(h, 10 * MINUTE - 1);
+    expect(await h.app.answerDeps.store.restoreConversation(AMINA, CHAT, new Date(h.now.value.getTime() - UNDO_MS))).toBe(true);
+    await h.app.memory.sweepDeleted();
+    await later(h, HOUR);
+
+    expect(deletions(h)).toEqual([]);
+    expect(h.tg.visible(AMINA).map(({ messageId }) => messageId)).toEqual(messageIds(h));
+  });
+
+  it('goes as a whole when one message of three is deleted, and no other comes for the rest', async () => {
+    const h = await world();
+    await ask(h);
+    await ask(h, 'And who steers?');
+    await ask(h, 'Who brings the oars?');
+    await later(h, 15 * MINUTE);
+    h.logs.length = 0;
+    await remove(h, SECOND_QUESTION);
+    await later(h, MINUTE);
+    await later(h, MINUTE);
+
+    expect(deletions(h)).toEqual(messageIds(h));
+    expect(h.tg.visible(AMINA)).toEqual([]);
+    const lines = h.logs.filter((line) => line.includes('app_recap')).map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(lines.map(({ level: _level, time: _time, ...rest }) => rest)).toEqual([{ event: 'app_recaps_taken_away', deleted: 1, replaced: 0, failed: 0, msg: 'app recaps taken away' }]);
+  });
+
+  it('becomes a plain line without a button when Telegram no longer deletes it, and no later sitting joins it', async () => {
+    const h = await world();
+    await ask(h);
+    await later(h, 15 * MINUTE);
+    await later(h, 48 * HOUR);
+    await remove(h, FIRST_QUESTION);
+    await later(h, MINUTE);
+    await later(h, MINUTE);
+
+    expect(deletions(h)).toEqual(messageIds(h));
+    const line = { chat_id: AMINA, message_id: recaps(h)[0]!.messageId, text: 'Deleted in the app' };
+    expect(edits(h).map(({ payload }) => payload)).toEqual([line]);
+
+    await ask(h, 'And who steers?');
+    await later(h, 15 * MINUTE);
+    expect(edits(h).map(({ payload }) => payload)).toEqual([line]);
+    expect(recaps(h)).toHaveLength(2);
+  });
+
+  it('is not edited when Telegram has no such message any more', async () => {
+    const h = await world();
+    await ask(h);
+    await later(h, 15 * MINUTE);
+    h.tg.markGone(AMINA, recaps(h)[0]!.messageId!);
+    await remove(h, FIRST_QUESTION);
+    await later(h, MINUTE);
+    await later(h, MINUTE);
+
+    expect(deletions(h)).toHaveLength(1);
+    expect(edits(h)).toEqual([]);
+  });
+
+  it('is tried once when nobody can say how the delete and the edit ended', async () => {
+    const h = await world();
+    await ask(h);
+    await later(h, 15 * MINUTE);
+    await remove(h, FIRST_QUESTION);
+    h.tg.throwNext('deleteMessage');
+    h.tg.throwNext('editMessageText');
+    await later(h, MINUTE);
+    await later(h, MINUTE);
+
+    expect(deletions(h)).toHaveLength(1);
+    expect(edits(h)).toHaveLength(1);
+  });
+
+  it('goes when a message of the earlier of its two sittings is deleted', async () => {
+    const h = await world();
+    await ask(h);
+    await later(h, 15 * MINUTE);
+    await ask(h, 'And who steers?');
+    await later(h, 15 * MINUTE);
+    expect(edits(h)).toHaveLength(1);
+    await remove(h, FIRST_QUESTION);
+    await later(h, MINUTE);
+
+    expect(deletions(h)).toEqual(messageIds(h));
+    expect(h.tg.visible(AMINA)).toEqual([]);
+  });
+
+  it('goes when a message of a sitting is deleted whose edit may or may not have arrived', async () => {
+    const h = await world();
+    await ask(h);
+    await later(h, 15 * MINUTE);
+    await ask(h, 'And who steers?');
+    h.tg.throwNext('editMessageText');
+    await later(h, 15 * MINUTE);
+    await remove(h, SECOND_QUESTION);
+    await later(h, MINUTE);
+
+    expect(deletions(h)).toEqual(messageIds(h));
+  });
+
+  it('goes at once with a thread that no undo brings back, since the answer it started from was deleted', async () => {
+    const h = await world();
+    await ask(h);
+    await h.app.idle();
+    const answer = await prisma.chatMessage.findFirstOrThrow({ where: { replyTo: FIRST_QUESTION } });
+    await later(h, 15 * MINUTE);
+    await h.app.bot.api.sendMessage(AMINA, 'Reminder');
+    await h.rawStore.createConversation({ id: CHAT, userId: AMINA, kind: 'thread', title: 'Boats', originPageId: null, originMessageId: answer.messageId, parentConversationId: null, createdAt: h.now.value });
+    await ask(h, 'Which boat?', CHAT);
+    await later(h, 15 * MINUTE);
+    expect(recaps(h)).toHaveLength(2);
+    await remove(h, FIRST_QUESTION);
+    await later(h, MINUTE);
+
+    expect(deletions(h)).toEqual(messageIds(h));
+  });
+
+  it('goes when the older question is deleted that its title holds the words of', async () => {
+    const h = await world();
+    await chat(h, CHAT, 'Why does the treasurer resign?');
+    await ask(h, 'Why does the treasurer resign?', CHAT);
+    await later(h, 15 * MINUTE);
+    await h.app.bot.api.sendMessage(AMINA, 'Reminder');
+    await ask(h, 'And when?', CHAT);
+    await later(h, 15 * MINUTE);
+    expect(said(h)[1]).toBe('<b>Why does the treasurer resign?</b>\nOn Sunday.');
+    await remove(h, FIRST_QUESTION, CHAT);
+    await later(h, MINUTE);
+
+    expect(deletions(h)).toEqual(messageIds(h));
+  });
+
+  it('is kept for 30 days and then forgotten, and its sitting is not told again', async () => {
+    const h = await world();
+    await ask(h);
+    await later(h, 15 * MINUTE);
+    await later(h, 30 * 24 * HOUR);
+    expect(await prisma.appRecap.count()).toBe(1);
+
+    await later(h, 1);
+    await later(h, MINUTE);
+    expect(await prisma.appRecap.count()).toBe(0);
+    expect(recaps(h)).toHaveLength(1);
   });
 });
 
