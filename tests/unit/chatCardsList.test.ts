@@ -114,6 +114,13 @@ describe('two or more actions of a turn', () => {
     expect(page.calls()).toEqual([{ skip: ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'] }]);
   });
 
+  it('keep One by one while a card that asks first is still open, with every row left out', async () => {
+    const { page } = await listOf(mixed());
+    for (const name of ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4']) await page.press(`Leave out: Create ${name}`);
+
+    expect(foot(page)).toEqual(['One by one', 'Cancel']);
+  });
+
   it('skip only the row left out once the others are done', async () => {
     const { page } = await listOf();
     await page.press('Leave out: Create OPS-2');

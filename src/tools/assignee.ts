@@ -1,4 +1,4 @@
-import { INVITEE_REGISTER_SCAN, holdsAll, matchByName, nameable, namesMatch } from '../calendar/invitees';
+import { INVITEE_REGISTER_SCAN, nameable } from '../calendar/invitees';
 import { tellApart } from '../details/people';
 import type { LinearClient, LinearTeam, LinearUser } from '../linear/types';
 import type { People, Person } from '../people';
@@ -15,28 +15,33 @@ export type AssigneeResult = { user: LinearUser; name: string } | { miss: Assign
 /** The most candidates a refusal names. */
 const MAX_CANDIDATES = 5;
 
-/** Someone config/people.json or the people register holds. */
+/** Someone who may be given a task, as config/people.json, the people register and Linear hold them together. */
 interface Known {
+  /** The register entry; null for somebody it does not hold. */
   id: string | null;
-  /** The fullest name held for them; null when only an address or a self-chosen Telegram profile name is held. */
-  name: string | null;
+  /** Every name held for them. A self-chosen Telegram profile name is none: it is a claim. */
+  names: string[];
   /** How they are named to the asker. */
   shown: string;
-  registerName: string;
+  registerName: string | null;
   telegramUsername: string | null;
-  country: RegisterPerson['country'];
   linearId: string | null;
   emails: string[];
+  /** On config/people.json, so a first name alone means them before somebody who could not be given the task. */
+  listed: boolean;
 }
+
+type Account = (email: string) => Promise<LinearUser | null>;
 
 /**
  * Finds the Linear user a leadership member names, by config/people.json, then the people register, then the names in
  * Linear. The details form is never read: what somebody typed there is a claim. A name several people could carry is
- * refused, never guessed. One instance serves one tool call and reads the register and the list of Linear users once.
+ * refused, never guessed. One instance serves one tool call and reads the
+ * register and the list of Linear users once.
  */
 export class AssigneeFinder {
-  private known: Promise<Known[] | null> | undefined;
-  private users: Promise<LinearUser[]> | undefined;
+  private known: Promise<Known[]> | undefined;
+  private joined: Promise<Known[]> | undefined;
 
   constructor(
     private readonly deps: {
@@ -46,143 +51,182 @@ export class AssigneeFinder {
     },
   ) {}
 
-  /** The person `written` names, with their active account in the workspace of `team`, or in any workspace without one. */
+  /** The person `asked` names, with their active account in the workspace of `team`, or in any workspace without one. */
   async find(asked: string, team: LinearTeam | null): Promise<AssigneeResult> {
-    const { people, store, linear } = this.deps;
+    const { linear } = this.deps;
     const written = truncate(asked.trim(), 64);
-    const account = (email: string): Promise<LinearUser | null> => (team === null ? linear.findUserByEmail(email) : linear.findUserInWorkspace(email, team.id));
+    const account: Account = (email) => (team === null ? linear.findUserByEmail(email) : linear.findUserInWorkspace(email, team.id));
     const handle = handleOf(written);
-    const listed = handle === null ? people.byPersonName(written) : personWithHandle(people, handle);
+    if (handle !== null) return this.byHandle(written, handle, account);
+    // An address holds words that could pass for a name.
+    if (written.includes('@')) return miss('unknown', 'that address');
+    return this.byName(written, account);
+  }
+
+  private async byHandle(written: string, handle: string, account: Account): Promise<AssigneeResult> {
+    const listed = personWithHandle(this.deps.people, handle);
     if (listed !== undefined) {
       const user = await account(listed.linearEmail);
       return user === null ? miss('no_account', listed.name) : { user, name: listed.name };
     }
-    // An address holds words that could pass for a name.
-    if (handle === null && written.includes('@')) return miss('unknown', 'that address');
-    const known = await this.everyone();
-    if (known === null) return miss('unknown', written);
-
-    let person: Known | null;
-    if (handle === null) {
-      const matches = matchByName(written, named(known), null);
-      if (matches.length > 1) return several(written, tellApart(matches));
-      person = matches[0] ?? null;
-    } else {
-      const entry = handle === '' ? null : await store.findRegisterPersonByContact({ telegramUsername: handle });
-      person = known.find(({ id }) => entry !== null && id === entry.id) ?? null;
-      if (person === null) return miss('unknown', written);
-    }
-    const found = (user: LinearUser): AssigneeResult => ({ user, name: people.byEmail(user.email)?.name ?? person?.shown ?? knownBy(user, known)?.shown ?? user.name });
-
-    for (const email of person?.emails ?? []) {
-      const user = await account(email);
-      if (user === null) continue;
-      if (handle === null && otherSurname(written, person!.name!, user.name)) {
-        person = null;
-        break;
+    const entry = handle === '' ? null : await this.deps.store.findRegisterPersonByContact({ telegramUsername: handle });
+    if (entry === null) return miss('unknown', written);
+    for (const pool of [this.everyone(), this.withLinear()]) {
+      const person = (await pool).find(({ id }) => id === entry.id);
+      if (person === undefined) return miss('unknown', written);
+      const user = await accountOf(person, account);
+      if (user !== null) return { user, name: person.shown };
+      // Linear may hold them under an address nobody told Rais; a first name alone does not prove that.
+      const full = person.names.find((name) => nameWords(name).length > 1);
+      if (pool === this.joined && full !== undefined) {
+        const byName = await this.byName(full, account);
+        return 'miss' in byName && byName.miss.reason === 'unknown' ? miss('no_account', person.shown) : byName;
       }
-      return found(user);
+      if (pool === this.joined) return miss('no_account', person.shown);
     }
-
-    const users = await (this.users ??= linear.listUsers());
-    const linked = person?.linearId == null ? undefined : users.find(({ id }) => id === person.linearId);
-    if (linked !== undefined) {
-      const user = await account(linked.email);
-      return user === null ? miss('no_account', person!.shown) : found(user);
-    }
-    // The fuller of the two names, so that "Amina" for Amina Karimova never takes the account of Amina Sabirova.
-    const wanted = handle === null ? fullest([written, person?.name ?? null])! : person!.name;
-    if (wanted === null) return miss('no_account', person!.shown);
-    const matches = matchByName(wanted, namedUsers(users, known, person), null);
-    if (matches.length === 0) return person === null ? miss('unknown', written) : miss('no_account', person.shown);
-    const here = (await Promise.all(matches.map(async ({ name, email }) => ({ name, user: await account(email) })))).flatMap(({ name, user }) => (user === null ? [] : [{ name, user }]));
-    if (here.length === 0) return miss('no_account', person?.shown ?? written);
-    if (here.length > 1) return several(written, here.map(({ name }) => name));
-    const { name, user } = here[0]!;
-    if (!holdsAll(wanted, name)) {
-      // A first name alone in Linear may be the account of anyone known by that name who has none yet.
-      const others = named(known).filter((other) => other !== person && namesMatch(name, other.name) && !users.some(({ email }) => holdsEmail(other, email)));
-      if (others.length > 0) return person === null ? miss('unknown', written) : several(written, tellApart([{ ...person, name: person.shown }, ...others]));
-    }
-    return found(user);
+    return miss('unknown', written);
   }
 
-  /** The register, and those of people.json it does not hold; null when the register is too large to match a name in. */
-  private everyone(): Promise<Known[] | null> {
+  /** Looks among people.json and the register first; the names in Linear are read only when that finds no account. */
+  private async byName(written: string, account: Account): Promise<AssigneeResult> {
+    const known = (await this.everyone()).filter((person) => carries(person, written));
+    const settled = await settle(written, known, account);
+    if (settled !== null) return settled;
+    const everyone = await this.withLinear();
+    const fitting = everyone.filter((person) => carries(person, written));
+    const found = await settle(written, fitting, account);
+    if (found !== null) return found;
+    if (fitting.length > 0) return miss('no_account', fitting.length === 1 ? fitting[0]!.shown : written);
+    // Many are known by a first name alone: the only one of that name is meant, unless nothing but a Linear account carries it.
+    const partly = everyone.filter((person) => mayBe(person, written));
+    if (partly.length === 0) return miss('unknown', written);
+    if (partly.every(({ id, listed }) => id === null && !listed)) return several(written, partly);
+    return (await settle(written, partly, account)) ?? miss('no_account', partly.length === 1 ? partly[0]!.shown : written);
+  }
+
+  /** The register, and those of people.json it does not hold; people.json alone when the register is too large to match a name in. */
+  private everyone(): Promise<Known[]> {
     this.known ??= this.deps.store.findRegisterPeople({ limit: INVITEE_REGISTER_SCAN }).then((entries) => {
-      if (entries.length >= INVITEE_REGISTER_SCAN) return null;
+      const { people } = this.deps;
+      if (entries.length >= INVITEE_REGISTER_SCAN) return people.all.map(ofPerson);
       const listed = new Set<Person>();
       const known = entries.map((entry) => {
-        const person = (entry.telegramId === null ? undefined : this.deps.people.byTelegramId(entry.telegramId)) ?? (entry.email === null ? undefined : this.deps.people.byEmail(entry.email));
+        const person = (entry.telegramId === null ? undefined : people.byTelegramId(entry.telegramId)) ?? (entry.email === null ? undefined : people.byEmail(entry.email));
         if (person !== undefined) listed.add(person);
         return ofEntry(entry, person);
       });
-      return [...known, ...this.deps.people.all.filter((person) => !listed.has(person)).map(ofPerson)];
+      return [...known, ...people.all.filter((person) => !listed.has(person)).map(ofPerson)];
     });
     return this.known;
+  }
+
+  /** Everyone with the name and the address of their Linear user, and the Linear users nobody else holds. */
+  private withLinear(): Promise<Known[]> {
+    this.joined ??= Promise.all([this.everyone(), this.deps.linear.listUsers()]).then(([known, users]) => {
+      const owned = new Set<LinearUser>();
+      const joined = known.map((person) => {
+        const own = users.filter(({ id, email }) => id === person.linearId || person.emails.includes(email.toLowerCase()));
+        for (const user of own) owned.add(user);
+        return { ...person, names: [...person.names, ...own.flatMap(namesOf)], emails: [...new Set([...person.emails, ...own.map(({ email }) => email.toLowerCase())])] };
+      });
+      return [...joined, ...users.filter((user) => !owned.has(user)).map(ofUser)];
+    });
+    return this.joined;
   }
 }
 
 const miss = (reason: 'unknown' | 'no_account', name: string): AssigneeResult => ({ miss: { reason, name } });
 
-function several(name: string, candidates: readonly string[]): AssigneeResult {
-  const more = candidates.length - MAX_CANDIDATES;
-  return { miss: { reason: 'several', name, candidates: [...candidates.slice(0, MAX_CANDIDATES), ...(more > 0 ? [`${more} more`] : [])] } };
+/** Each candidate under the fullest name held for them, namesakes told apart by their username. */
+function several(name: string, candidates: readonly Known[]): AssigneeResult {
+  const names = tellApart(candidates.map((person) => ({ ...person, name: fullest(person) })));
+  const more = names.length - MAX_CANDIDATES;
+  return { miss: { reason: 'several', name, candidates: [...names.slice(0, MAX_CANDIDATES), ...(more > 0 ? [`${more} more`] : [])] } };
+}
+
+/** The one of these who can be given the task, or the question which of them is meant; null when none has an account. */
+async function settle(written: string, fitting: readonly Known[], account: Account): Promise<AssigneeResult | null> {
+  const found = await withAccounts(fitting, account);
+  const [first] = found;
+  if (first === undefined) return null;
+  if (found.length > 1) return several(written, found.map(({ person }) => person));
+  const others = first.person.listed ? [] : fitting.filter((person) => person !== first.person && !sameName(person, first.person));
+  return others.length > 0 ? several(written, [first.person, ...others]) : { user: first.user, name: first.person.shown };
+}
+
+/** Those with an active account, each account once: one person may be held twice. */
+async function withAccounts(people: readonly Known[], account: Account): Promise<{ person: Known; user: LinearUser }[]> {
+  const found = await Promise.all(people.map(async (person) => ({ person, user: await accountOf(person, account) })));
+  const byAccount = new Map<string, { person: Known; user: LinearUser }>();
+  for (const { person, user } of found) if (user !== null && !byAccount.has(user.id)) byAccount.set(user.id, { person, user });
+  return [...byAccount.values()];
+}
+
+async function accountOf({ emails }: Known, account: Account): Promise<LinearUser | null> {
+  for (const email of emails) {
+    const user = await account(email);
+    if (user !== null) return user;
+  }
+  return null;
 }
 
 function ofEntry(entry: RegisterPerson, person: Person | undefined): Known {
-  const own = nameable(entry) && !entry.name.includes('@') ? entry.name : null;
   return {
     id: entry.id,
-    name: fullest([own, person?.name ?? null]),
-    shown: person?.name ?? (!entry.name.includes('@') ? entry.name : entry.telegramUsername === null ? 'That person' : `@${entry.telegramUsername}`),
+    names: [...(person === undefined ? [] : [person.name]), ...(nameable(entry) ? [entry.name] : [])],
+    shown: person?.name ?? entry.name,
     registerName: entry.name,
     telegramUsername: entry.telegramUsername,
-    country: entry.country,
     linearId: entry.linearId,
     emails: [...new Set([person?.linearEmail, entry.email].flatMap((email) => email?.toLowerCase() ?? []))],
+    listed: person !== undefined,
   };
 }
 
 const ofPerson = ({ name, telegramUsername, linearEmail }: Person): Known => ({
   id: null,
-  name,
+  names: [name],
   shown: name,
   registerName: name,
   telegramUsername: telegramUsername?.replace(/^@/, '') ?? null,
-  country: null,
   linearId: null,
   emails: [linearEmail.toLowerCase()],
+  listed: true,
 });
 
-/** Those a written name may mean. */
-const named = (known: readonly Known[]): (Known & { name: string })[] => known.filter((person): person is Known & { name: string } => person.name !== null);
+/** Linear gives the address when a user has no name. */
+const namesOf = ({ name }: LinearUser): string[] => (name.includes('@') ? [] : [name]);
+
+const ofUser = (user: LinearUser): Known => ({
+  id: null,
+  names: namesOf(user),
+  shown: user.name,
+  registerName: null,
+  telegramUsername: null,
+  linearId: user.id,
+  emails: [user.email.toLowerCase()],
+  listed: false,
+});
 
 /** The name with the most words, the first of equal ones. */
-function fullest(names: readonly (string | null)[]): string | null {
-  return names.reduce((best, name) => (name !== null && (best === null || nameWords(name).length > nameWords(best).length) ? name : best), null);
+const fullest = ({ names, shown }: Known): string => names.reduce((best, name) => (nameWords(name).length > nameWords(best).length ? name : best), names[0] ?? shown);
+
+/** Whether the outer name has every word of the inner one; an initial stands for the start of a word. */
+function within(inner: string, outer: string): boolean {
+  const [words, held] = [nameWords(inner), nameWords(outer)];
+  return words.some((word) => word.length > 1) && words.every((word) => held.includes(word) || (word.length === 1 && held.some((other) => other.startsWith(word))));
 }
 
-const holdsEmail = (person: Known, email: string): boolean => person.emails.includes(email.toLowerCase());
-const knownBy = (user: LinearUser, known: readonly Known[]): Known | undefined => known.find((person) => holdsEmail(person, user.email));
+/** Whether one name held for them has every word of the written one. */
+const carries = ({ names }: Known, written: string): boolean => names.some((name) => within(written, name));
 
-/** The Linear users with the fullest name held for each, without those that are somebody else than `person`. */
-function namedUsers(users: readonly LinearUser[], known: readonly Known[], person: Known | null): { name: string; email: string; country: null }[] {
-  return users.flatMap((user) => {
-    const owner = knownBy(user, known);
-    if (person !== null && owner !== undefined && owner !== person) return [];
-    // Linear gives the address when a user has no name.
-    const name = fullest([owner?.name ?? null, user.name.includes('@') ? null : user.name]);
-    return name === null ? [] : [{ name, email: user.email, country: null }];
-  });
-}
+/** Whether the written name only adds to every name held for them: another surname makes another person. */
+const mayBe = ({ names }: Known, written: string): boolean => names.length > 0 && names.every((name) => within(name, written));
 
-/** Whether the account found under a first name alone belongs to a namesake: its name shares a word with the written one, and each has a word the other lacks. An initial decides nothing. */
-function otherSurname(written: string, matched: string, account: string): boolean {
-  if (holdsAll(written, matched) || account.includes('@')) return false;
-  const words = (name: string): string[] => nameWords(name).filter((word) => word.length > 1);
-  const [asked, held] = [words(written), words(account)];
-  return asked.some((word) => held.includes(word)) && asked.some((word) => !held.includes(word)) && held.some((word) => !asked.includes(word));
+/** Whether a full name of one is also held for the other: the same person, held twice. */
+function sameName(one: Known, other: Known): boolean {
+  const shares = (from: Known, to: Known): boolean => from.names.some((name) => nameWords(name).length > 1 && to.names.some((held) => within(name, held)));
+  return shares(one, other) || shares(other, one);
 }
 
 /** "A", "A or B", "A, B or C". */

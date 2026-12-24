@@ -59,7 +59,7 @@ export function namesMatch(given: string, registered: string): boolean {
 }
 
 /** Whether every word of the given name is in the registered name. */
-export function holdsAll(given: string, registered: string): boolean {
+function holdsAll(given: string, registered: string): boolean {
   const words = new Set(nameWords(registered));
   return nameWords(given).every((word) => words.has(word));
 }
