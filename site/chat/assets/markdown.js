@@ -17,7 +17,7 @@ const HTML_TAGS = new Set([
 const SVG_TAGS = new Set(['svg', 'path', 'circle', 'polyline', 'use']);
 const ATTRS = new Set([
   'class', 'href', 'rel', 'src', 'alt', 'width', 'height', 'scope', 'data-l', 'datetime', 'tabindex', 'type',
-  'role', 'aria-hidden', 'aria-label', 'viewBox', 'd', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
+  'role', 'aria-hidden', 'aria-label', 'title', 'viewBox', 'd', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
   'stroke-linejoin', 'cx', 'cy', 'r', 'points', 'data-action', 'data-id', 'aria-checked', 'aria-pressed',
   'aria-modal', 'aria-labelledby', 'aria-busy', 'aria-live', 'aria-expanded', 'aria-disabled', 'disabled', 'id', 'data-url', 'data-deck', 'data-run', 'data-n', 'aria-haspopup',
 ]);

@@ -9,7 +9,7 @@
 //   behind    the bubble of the question it was held behind, when that question ended without an answer
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { joinPicks, MAX_PICKS } from './mention.js?v=de7b445b11ae';
+import { joinPicks, MAX_PICKS } from './mention.js?v=366095e40d70';
 import { MAX_TEXT_CHARS } from './handoff.js?v=a2e088128397';
 import { clock } from './voice.js?v=c93610c956bb';
 
@@ -46,7 +46,7 @@ function fileLines(files) {
 }
 
 /** The row above the field: its sign, the words, the names of the files, the pencil and the x. A recording has no pencil. */
-export function waitingRow(waiting) {
+export function waitingRow(waiting, chip) {
   const held = waiting.stage === 'held';
   const words = waiting.voice === undefined ? waiting.text : `Voice message, ${clock(waiting.voice.seconds)}`;
   const sign = held ? 'pause' : waiting.voice !== undefined ? 'mic' : waiting.files.length > 0 ? 'file' : 'clock';
@@ -58,7 +58,8 @@ export function waitingRow(waiting) {
       'span',
       { class: 'wb' },
       ...(held ? [el('span', { class: 'wn', 'aria-hidden': 'true' }, 'Not sent')] : []),
-      ...(words === '' ? [] : [el('span', { class: 'wt' }, words)]),
+      // The command stands beside its words, outside their two lines, so that the whole of it can be pressed.
+      ...(words === '' ? [] : [chip === undefined ? el('span', { class: 'wt' }, words) : el('span', { class: 'wc' }, chip, el('span', { class: 'wt' }, words.slice(chip.children[0].length).trim()))]),
       ...fileLines(waiting.files),
     ),
     ...(waiting.voice === undefined ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Edit next message', 'data-action': 'waiting-edit' }, icon('edit', 20))] : []),

@@ -581,3 +581,83 @@ describe('a press on a name in a sent message', () => {
     expect([page.find('.atcard').isConnected, page.doc.activeElement === field(page)]).toEqual([true, stays]);
   });
 });
+
+const history = (rows: unknown[]) => ({ '/api/chat/history': () => ok({ rows, mark: 'm', answering: false }) });
+const asked = (id: number, markdown: string, more: Record<string, unknown> = {}) => ({ id, role: 'user', at: `2026-03-10T09:0${id}:00.000Z`, markdown, ...more });
+/** What the copy behind the field draws in the accent ink, and whether the field's own letters are clear. */
+const painted = (page: Page) => [field(page).classList.contains('cmd'), page.find('.mirror').hidden ? [] : page.find('.mirror').querySelectorAll('.cmdw').map((node) => node.textContent)];
+const sheetHolds = (page: Page) => [page.find('.sk-name input').value, page.find('.sk-what textarea').value];
+
+describe('a command of a skill', () => {
+  it('is painted in the field when the skill is known and left plain when it is not', async () => {
+    const page = await server(withOwn).open({ finePointer: true });
+
+    await typeOn(page, '/monday only UK');
+    const known = painted(page);
+    field(page).value = '';
+    await typeOn(page, '/mondy only UK');
+
+    expect([known, painted(page)]).toEqual([
+      [true, ['/monday']],
+      [false, []],
+    ]);
+  });
+
+  it('is painted in a draft that comes back, once the skills have been read', async () => {
+    const storage = new Map([['rais.draft', JSON.stringify({ text: '/monday only UK' })]]);
+
+    const page = await server(withOwn).open({ storage });
+    await flush();
+
+    expect([field(page).value, painted(page)]).toEqual(['/monday only UK', [true, ['/monday']]]);
+  });
+
+  it('of a sent message opens the sheet with the words the skill has now', async () => {
+    const page = await server({ ...withOwn, ...history([asked(2, '/monday only UK', { skill: { id: 's1', name: 'monday' } })]) }).open();
+
+    const chip = page.find('.me .cmdtag');
+    const drawn = [chip.tagName, chip.getAttribute('aria-label'), page.find('.me p').textContent];
+    await page.click(chip);
+
+    expect([drawn, sheetHolds(page)]).toEqual([['BUTTON', 'Edit /monday', '/monday only UK'], ['monday', 'Write my update from monday to friday.']]);
+  });
+
+  it('of a skill that was deleted stays a chip and of a built-in one is bold, neither a button', async () => {
+    const rows = [asked(2, '/monday only UK', { skill: { id: '7d9a1418-22d8-485c-a567-217b6fcc905d', name: 'monday' } }), asked(4, '/brief', { skill: { id: 'brief', name: 'brief' } })];
+    const page = await server({ ...withOwn, ...history(rows) }).open();
+
+    const chips = page.byId('msgs').querySelectorAll('.cmdtag, .cm0').map((node) => [node.tagName, node.className, node.textContent]);
+
+    expect(chips).toEqual([
+      ['SPAN', 'cmdtag', '/monday'],
+      ['SPAN', 'cm0', '/brief'],
+    ]);
+  });
+});
+
+describe('"Save as skill" on a sent message', () => {
+  const save = async (page: Page) => {
+    await page.click(page.find('.me'));
+    await page.click(page.find('[aria-label="Save as skill"]'));
+    await flush();
+  };
+
+  it.each([
+    ['a free name', SKILLS, 'gaps'],
+    ['a name in use', [{ id: 's2', name: 'gaps', text: 'Old.' }, ...SKILLS], 'gaps2'],
+  ])('opens the sheet with the words and, for %s, its longest word as the name', async (_name, skills, name) => {
+    const page = await server({ ...history([asked(2, 'Gaps in our rota')]), '/api/chat/skills': () => ok({ skills }) }).open();
+
+    await save(page);
+
+    expect([sheetHolds(page), page.byId('msgs').querySelectorAll('[aria-label="Message actions"]').length]).toEqual([[name, 'Gaps in our rota'], 0]);
+  });
+
+  it('is not offered on a message that started a skill', async () => {
+    const page = await server({ ...withOwn, ...history([asked(2, '/monday only UK', { skill: { id: 's1', name: 'monday' } })]) }).open();
+
+    await page.click(page.find('.me'));
+
+    expect(page.byId('msgs').querySelectorAll('.pick button').map((node) => node.getAttribute('aria-label'))).toEqual(['Copy', 'Delete']);
+  });
+});

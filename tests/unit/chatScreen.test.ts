@@ -360,7 +360,7 @@ describe('chat screen: toolbar', () => {
     chat.select(1);
     const pick = withClass(view(chat.state, CTX).msgs.nodes, 'pick').find((node) => node.attrs?.class === 'pick on');
 
-    expect(pick === undefined ? null : labels([pick])).toEqual(['Copy', 'Delete']);
+    expect(pick === undefined ? null : labels([pick])).toEqual(['Copy', 'Save as skill', 'Delete']);
   });
 
   it('keeps the newest answer’s action row and hides an older answer’s pick until it is selected', async () => {

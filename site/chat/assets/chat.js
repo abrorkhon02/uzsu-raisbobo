@@ -6,10 +6,10 @@ import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
 import { skillSheet } from './skillSheet.js?v=f44e3aeb6f20';
 import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
-import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=eb104f593706';
+import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=4a4feb8aeece';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
-import { sourceLayers, sourceRow } from './sources.js?v=e4e1e1d716b6';
-import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=1dc253674eca';
+import { sourceLayers, sourceRow } from './sources.js?v=194a698bdcdb';
+import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=b90d7892ee35';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=9dbb219c69f9';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
@@ -20,25 +20,25 @@ import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
-import { memoryPage } from './notes.js?v=b34ebdb2e130';
-import { feedbackForm } from './feedbackForm.js?v=553e4b8638f3';
-import { feedbackCases } from './feedbackCases.js?v=4ec8e7b7c7c6';
+import { memoryPage } from './notes.js?v=00a5fd78781e';
+import { feedbackForm } from './feedbackForm.js?v=73e95e7a8326';
+import { feedbackCases } from './feedbackCases.js?v=b84480887256';
 import { chatCalls, conversationStore } from './conversations.js?v=8e081a04cbc5';
-import { threadViews } from './thread.js?v=a88c85e1843e';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=de7b445b11ae';
+import { threadViews } from './thread.js?v=b02986d454e6';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=366095e40d70';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=d8b59b1c54d8';
+import { DELETE_FAILED, navigation } from './menu.js?v=62a6e4fe3913';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=c93610c956bb';
 import { cardsView } from './cards.js?v=83f9006d51a6';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=8c75210e7a0c';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=654189404c94';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
-export { quoteOf } from './quote.js?v=1dc253674eca';
+export { quoteOf } from './quote.js?v=b90d7892ee35';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -161,6 +161,8 @@ function rowFrom(value) {
   }
   const picks = value.role === 'user' ? readPicks(value.mentions) : [];
   if (picks.length > 0) row.mentions = picks;
+  // The server says which message started a skill.
+  if (value.role === 'user' && typeof value.skill?.id === 'string' && typeof value.skill.name === 'string') row.skill = { id: value.skill.id, name: value.skill.name };
   if (value.role === 'user' && value.reply !== null && typeof value.reply === 'object') {
     const { messageId, quote } = value.reply;
     const quoteOk = typeof quote === 'string' && quote !== '' && quote === quote.trim() && quote.length <= MAX_QUOTE_CHARS;
@@ -230,7 +232,7 @@ const shownState = (state) => (state.hidden === undefined || state.hidden.length
  * since, `blank()` whether its field is empty, `onScreen()` whether this chat is the one shown,
  * `arriving()` whether its newest answer is still coming into view there: the page calls `goOn` once that is over.
  */
-export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, onScreen = () => true, arriving = () => false, held = () => false, sending = () => {}, gone = () => false, placed = () => Promise.resolve(null), fileKey, keyed = () => {}, commanded = () => {} }) {
+export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, onScreen = () => true, arriving = () => false, held = () => false, sending = () => {}, gone = () => false, placed = () => Promise.resolve(null), fileKey, keyed = () => {}, commanded = () => {}, skillNamed = () => undefined }) {
   let state = {
     phase: 'loading',
     rows: [],
@@ -985,7 +987,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // A check may have read this send already, after a lost reply or on a retry: its rows never show twice.
     const known = answered && state.rows.some((row) => row.id === body.answer.id);
     const stored = new Set([body.question.id, ...replies.map((row) => row.id)]);
-    const drawn = state.rows.filter((row) => !stored.has(row.id)).flatMap((row) => (row.id === localId ? [answeredPicks({ id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction }, mentions, body.question.mentions, body.dropped), ...replies.map(rowFrom)] : [row]));
+    const drawn = state.rows.filter((row) => !stored.has(row.id)).flatMap((row) => (row.id === localId ? [answeredPicks({ id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...(row.skill === undefined ? {} : { skill: row.skill }), ...reaction }, mentions, body.question.mentions, body.dropped), ...replies.map(rowFrom)] : [row]));
     // A reload of the chat meanwhile may have taken the bubble; its answer shows all the same.
     if (rowOf(localId) === undefined) drawn.push(...replies.map(rowFrom));
     // With no answer, what was noted is shown at the question.
@@ -1035,7 +1037,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const bar = barWith(barNow(before), files, voice, mentions);
     const reply = replyUnder(bar);
     if (bar?.said !== undefined) cardWords.set(`l-${clientId}`, bar.said);
-    const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true, ...(voice === undefined ? {} : { voice }), ...picksOf(mentions), ...(files.length > 0 ? { files } : {}), ...(reply === undefined ? {} : { reply }) };
+    // A skill the page knows shows as one at once; a stored row says so itself.
+    const skill = skillNamed(voice === undefined ? text : (voice.caption ?? ''));
+    const local = { ...(skill === undefined ? {} : { skill: { id: skill.id, name: skill.name } }), id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true, ...(voice === undefined ? {} : { voice }), ...picksOf(mentions), ...(files.length > 0 ? { files } : {}), ...(reply === undefined ? {} : { reply }) };
     return { local, reply };
   };
 
@@ -1828,6 +1832,7 @@ function toolbar(row, state, options) {
     'div',
     { class: 'pick on', role: 'toolbar', 'aria-label': 'Message actions' },
     el('button', { class: 'ib', type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
+    ...(savesAsSkill(row, state) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Save as skill', title: 'Save as skill', 'data-action': 'save-skill', 'data-id': String(row.id) }, icon('slash'))] : []),
     ...(isMessage(row) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Delete', 'data-action': 'delete', 'data-id': String(row.id) }, icon('trash'))] : []),
   );
 }
@@ -1875,11 +1880,33 @@ function quoteBlock(reply, state) {
 const voiceClasses = (row) => (row.voice === undefined ? [] : ['voice', ...(row.voice.url === undefined ? ['stored'] : [])]);
 
 /** What a question's bubble holds besides quote and files: its text, or its recording and the caption it came with. */
-function ownWords(row) {
-  if (row.voice === undefined) return row.markdown === '' ? [] : [userText(row.markdown)];
-  const caption = row.voice.caption ?? '';
-  return [voiceRow(row.voice), ...(caption === '' ? [] : [userText(caption)])];
+/** The words the person typed: of a recording those that came with it. */
+const typedOf = (row) => (row.voice === undefined ? row.markdown : (row.voice.caption ?? ''));
+
+/** The "/name" that started a skill: a chip for one of the person's own, pressed while it exists; bold for a built-in one. */
+function skillChip(id, start, skills) {
+  const own = skills?.find((skill) => skill.title === undefined && skill.id === id);
+  // The ids of a person's skills are uuids; a built-in one is told apart before the list is read.
+  if (own === undefined) return el('span', { class: id.includes('-') ? 'cmdtag' : 'cm0' }, start);
+  return el('button', { class: 'cmdtag', type: 'button', 'aria-label': `Edit /${own.name}`, 'data-action': 'skill-edit', 'data-id': own.id }, start);
 }
+
+function saidText(row, words, skills) {
+  const start = row.skill === undefined ? null : commandStart(words);
+  if (start === null) return userText(words);
+  const rest = userText(words.slice(start.length));
+  return el('p', null, skillChip(row.skill.id, start, skills), ...rest.children);
+}
+
+function ownWords(row, skills) {
+  if (row.voice === undefined) return row.markdown === '' ? [] : [saidText(row, row.markdown, skills)];
+  const caption = typedOf(row);
+  return [voiceRow(row.voice), ...(caption === '' ? [] : [saidText(row, caption, skills)])];
+}
+
+/** Whether a message can be kept as a skill: typed words, of no skill yet, and no words for a step of a card. */
+const savesAsSkill = (row, state) =>
+  row.skill === undefined && typedOf(row).trim() !== '' && !(row.reply?.messageId !== undefined && state.rows.some((item) => item.id === row.reply.messageId && item.card === true));
 
 /** The words of a recording, under its bubble. */
 const wordsUnder = (row) => {
@@ -1888,7 +1915,7 @@ const wordsUnder = (row) => {
   return [...droppedLine(row), { ...line, attrs: { ...line.attrs, 'data-id': String(row.id) } }];
 };
 
-function userBubble(row, state) {
+function userBubble(row, state, skills) {
   const selected = state.selected === row.id;
   const quote = row.reply?.quote;
   const classes = ['me', ...voiceClasses(row)];
@@ -1900,7 +1927,7 @@ function userBubble(row, state) {
     classes.push('media');
     children.push(...bubbleFiles(row.files));
   }
-  children.push(...pickRow(row), ...ownWords(row));
+  children.push(...pickRow(row), ...ownWords(row, skills));
   if (selected) children.push(toolbar(row, state));
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
 }
@@ -1960,13 +1987,13 @@ const errorCard = (attrs) =>
 
 const removeButton = (row) => el('button', { class: 'ib', type: 'button', 'aria-label': 'Remove unsent message', 'data-action': 'unsent-remove', 'data-id': String(row.id) }, icon('close'));
 
-function failedBlock(row, state) {
+function failedBlock(row, state, skills) {
   const failure = failureOf(state, row);
   const quote = row.reply?.quote;
   const quoted = quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply, state)] : [];
   const files = row.files?.length > 0 ? bubbleFiles(row.files) : [];
   const classes = ['me', ...voiceClasses(row), ...(quoted.length > 0 ? ['reply'] : []), ...(files.length > 0 ? ['media'] : [])];
-  const bubble = el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...quoted, ...files, ...pickRow(row), ...ownWords(row));
+  const bubble = el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...quoted, ...files, ...pickRow(row), ...ownWords(row, skills));
   // The server broke on the way: the question arrived, and the card says so.
   if (failure.broke === true) return el('div', { class: 'broke mw' }, bubble, ...wordsUnder(row), el('div', { class: 'again' }, removeButton(row)), errorCard({ 'data-action': 'retry', 'data-id': String(row.id), ...(canRetry(state, failure) ? {} : { disabled: '' }) }));
   return el(
@@ -2045,14 +2072,14 @@ function messageNodes(state, ctx, options) {
     }
     previous = row;
     if (failureOf(state, row) !== undefined) {
-      nodes.push(failedBlock(row, state));
+      nodes.push(failedBlock(row, state, ctx.skills));
       place(spots.after.get(row.id));
       continue;
     }
     const reaction = reactionIn(state, row);
     const chip = reaction === undefined ? [] : [chipRow(row, reaction)];
     if (row.role === 'user') {
-      const bubble = userBubble(row, state);
+      const bubble = userBubble(row, state, ctx.skills);
       nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip, ...wordsUnder(row), ...memoryLines(row));
       place(spots.after.get(row.id));
       // Questions that were not sent may stand below the one Rais is answering.
@@ -2515,7 +2542,7 @@ function boot() {
     }
   };
   const watch = watchChanges(checkNow, () => hidden() || Date.now() >= signedUntil, () => showsRun(chat.state.run, Date.now()) || cardsBusy(chat.state.decks ?? []));
-  const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, skills: mention.skillList() });
   /** The images a mounted tree may load: the avatar and the pictures the chat holds. */
   const sources = () => [AVATAR_SRC, ...(chat === null ? [] : allFiles(chat.state)).flatMap((file) => (file.url === undefined ? [] : [file.url]))];
   const build = (nodes) => {
@@ -2802,7 +2829,18 @@ function boot() {
     closeMenu: () => plusMenu.close(),
     layers: () => syncBack?.(),
     openSkill: (seed) => skill.open(seed),
+    // The commands in the sent messages and in the waiting one turn into buttons where the skill is the person's own.
+    skillsRead: () => {
+      if (chat?.state.phase !== 'ready') return;
+      list.sync(viewOf(chat.state).msgs.nodes, listId);
+      if (chat.state.waiting !== null) waitRow.put(build([nextRow(chat.state.waiting)])[0], { still: true });
+    },
   });
+  const nextRow = (waiting) => {
+    const skills = mention.skillList();
+    const said = skillStarting(skills, waiting.voice === undefined ? waiting.text : '');
+    return waitingRow(waiting, said === undefined ? undefined : skillChip(said.id, commandStart(waiting.text), skills));
+  };
   const skill = skillSheet({
     root,
     calls,
@@ -3480,7 +3518,7 @@ function boot() {
     waitingDrawn = waiting;
     waitingOf = chat;
     const focused = waitSlot.contains(document.activeElement) ? document.activeElement.getAttribute('data-action') : null;
-    waitRow.put(waiting === null ? null : build([waitingRow(waiting)])[0], { still: !same, ms: turned ? 160 : 200 });
+    waitRow.put(waiting === null ? null : build([nextRow(waiting)])[0], { still: !same, ms: turned ? 160 : 200 });
     if (focused === null) return;
     const control = waitSlot.querySelector(`[data-action="${focused}"]`);
     if (control === null) focusField();
@@ -3738,6 +3776,8 @@ function boot() {
   const render = (state) => {
     said = null;
     draw(state);
+    // Which chip is a button takes the skills, read once a chat shows one.
+    if (state.rows.some((row) => row.skill !== undefined)) mention.needSkills();
     const news = waitingNews;
     waitingNews = null;
     // One live region: what else this draw said goes first, so that neither line is lost.
@@ -4247,7 +4287,7 @@ function boot() {
     // A chat that is not on screen has its typed text kept on its entry.
     const field = () => (item === entry ? text : { value: item.draft });
     const seed = () => ({ limit: store.main.chat.state.limit, details: store.main.chat.state.details });
-    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', onScreen: () => item === entry, arriving: () => item === entry && arriving(), held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, placed: (at) => quoteIn(item, at), fileKey: () => (fileKeys += 1), keyed: (words) => keyedIn(words), commanded: (words) => commandedIn(item, words) });
+    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', onScreen: () => item === entry, arriving: () => item === entry && arriving(), held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, placed: (at) => quoteIn(item, at), fileKey: () => (fileKeys += 1), keyed: (words) => keyedIn(words), commanded: (words) => commandedIn(item, words), skillNamed: (words) => skillStarting(mention.skillList(), words) });
     item.chat = made;
     let last = made.state;
     made.subscribe((state) => {
@@ -4899,6 +4939,17 @@ function boot() {
     }
     else if (action === 'file-remove') chat.removeFile(id);
     else if (action === 'file-cancel') chat.cancelFile(id);
+    else if (action === 'skill-edit') {
+      const own = mention.skillList()?.find((item) => item.title === undefined && item.id === id);
+      if (own !== undefined) skill.open({ id: own.id, name: own.name, text: own.text });
+    } else if (action === 'save-skill') {
+      const row = chat.state.rows.find((item) => String(item.id) === id);
+      if (row === undefined) return;
+      // As much as the sheet takes, never half of a character.
+      const words = typedOf(row).slice(0, 1000).replace(/[\uD800-\uDBFF]$/, '');
+      chat.select(row.id);
+      void mention.readSkills().then((skills) => skill.open({ name: suggestedName(words, skills ?? []), text: words }));
+    }
     else if (action === 'copy') {
       const row = chat.state.rows.find((item) => String(item.id) === id);
       if (row === undefined) return;

@@ -229,6 +229,26 @@ export function skillItems(skills, q) {
     });
 }
 
+/** The "/name" a message begins with, followed by nothing or a space; null where it begins otherwise. */
+export const commandStart = (text) => /^\/\S+(?=\s|$)/.exec(text)?.[0] ?? null;
+
+/** The skill of the list that a message begins with; a command is read without regard to case. */
+export function skillStarting(skills, text) {
+  const name = commandStart(text)?.slice(1).toLowerCase();
+  return name === undefined ? undefined : skills?.find((skill) => skill.name === name);
+}
+
+/** A name for a skill made of a sent message: its longest word, numbered where `skills` has the name; "" without a word. */
+export function suggestedName(text, skills) {
+  const words = text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const longest = words.reduce((best, word) => ([...word].length > [...best].length ? word : best), '');
+  const base = [...longest].slice(0, 16).join('');
+  if (base === '') return '';
+  let name = base;
+  for (let at = 2; skills.some((skill) => skill.name === name); at += 1) name = `${base}${at}`;
+  return name;
+}
+
 // The page
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -299,7 +319,7 @@ function commandGrid(list, q) {
  * chat on screen; `openSkill(seed)` is asked for the sheet of a skill: an own one with its id, name and text, or a new
  * one, with the name typed when no skill matched it.
  */
-export function mentionBox({ root, composer, pill, text, attach, msgs, calls, say, closed, run, changed, question, webApp, closeMenu, layers, openSkill }) {
+export function mentionBox({ root, composer, pill, text, attach, msgs, calls, say, closed, run, changed, question, webApp, closeMenu, layers, openSkill, skillsRead }) {
   let picks = [];
   let tag = null;
   /** The skill whose `start` was put into the field, while the field still begins with it. */
@@ -328,6 +348,11 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   let learning = null;
   let drawnPicks = [];
   let drawn = '';
+  // The skills last read, by which the field and the sent messages know a command also while the list is closed.
+  let named = null;
+  let namesAsked = false;
+  let reading = null;
+  let lacking = false;
 
   const chips = make('div', { class: 'chips', hidden: true });
   pill.prepend(chips);
@@ -379,27 +404,68 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   /** Whether the message is no more than the start of a skill, alone or with a lone "@" behind it. */
   const atStem = () => stem !== null && wordsOf(text.value).trimEnd().replace(/\s*@$/, '') === stem.start.trimEnd();
 
-  // The tag, and what a skill's start still lacks, are drawn by a copy of the field behind it, so the field itself stays
-  // plain text.
+  /** The skills, read once however many ask at a time; null where they could not be. */
+  const readSkills = () => {
+    if (reading !== null) return reading;
+    namesAsked = true;
+    const mine = calls.skills().then(({ status, body }) => {
+      const list = status === 200 && Array.isArray(body?.skills) ? body.skills.filter((skill) => typeof skill?.name === 'string') : null;
+      if (mine !== reading) return list;
+      reading = null;
+      if (list !== null) {
+        named = list;
+        drawMirror();
+        skillsRead();
+      }
+      return list;
+    });
+    reading = mine;
+    return mine;
+  };
+  /** Reads the skills where nothing did yet; a failed read leaves plain text. */
+  const needSkills = () => {
+    if (!namesAsked) void readSkills();
+  };
+
+  // The command, the tag and what a skill's start still lacks are drawn by a copy of the field behind it, so the field
+  // itself stays plain text. Under a command the field's own letters are clear and the copy shows them all.
   const drawMirror = () => {
+    if (text.value.startsWith('/')) needSkills();
     const at = tag === null ? -1 : text.value.indexOf(MARK);
     const lacks = tag === null && atStem() && !text.value.trimEnd().endsWith('@') ? (stem.hint ?? '') : '';
-    mirror.hidden = at < 0 && lacks === '';
+    const command = skillStarting(named, text.value) === undefined ? '' : commandStart(text.value);
+    lacking = lacks !== '';
+    text.classList.toggle('cmd', command !== '');
+    mirror.classList.toggle('cmd', command !== '');
+    mirror.hidden = at < 0 && lacks === '' && command === '';
     if (mirror.hidden) return text.removeAttribute('aria-description');
+    const painted = (words) => (command !== '' && words.startsWith(command) ? [make('span', { class: 'cmdw' }, command), words.slice(command.length)] : [words]);
     const over = { left: `${text.offsetLeft}px`, top: `${text.offsetTop}px`, width: `${text.clientWidth}px`, padding: globalThis.getComputedStyle(text).padding };
-    if (lacks !== '') {
-      mirror.replaceChildren(text.value, ...(/\s$/.test(text.value) ? [] : [' ']), make('em', { class: 'lacks' }, lacks));
+    if (lacking) {
+      mirror.replaceChildren(...painted(text.value), ...(/\s$/.test(text.value) ? [] : [' ']), make('em', { class: 'lacks' }, lacks));
       Object.assign(mirror.style, over, { height: 'auto' });
       return text.setAttribute('aria-description', lacks);
+    }
+    Object.assign(mirror.style, over, { height: `${text.offsetHeight}px` });
+    if (at < 0) {
+      // A line break at the end is a line of the field, and of the copy only with something in it.
+      mirror.replaceChildren(...painted(text.value), ...(text.value.endsWith('\n') ? ['\u200b'] : []));
+      mirror.scrollTop = text.scrollTop;
+      return text.removeAttribute('aria-description');
     }
     const kind = KINDS[tag];
     const rest = text.value.slice(at + tagText(tag).length);
     const label = make('b', {}, make('i', {}, `${MARK}\u00a0\u00a0\u00a0\u00a0`, glyph(kind.icon, 16)), kind.one);
-    mirror.replaceChildren(text.value.slice(0, at), label, rest, ...(rest.trim() === '' ? [make('em', {}, `${rest === '' ? ' ' : ''}${kind.hint}`)] : []));
-    Object.assign(mirror.style, over, { height: `${text.offsetHeight}px` });
+    mirror.replaceChildren(...painted(text.value.slice(0, at)), label, rest, ...(rest.trim() === '' ? [make('em', {}, `${rest === '' ? ' ' : ''}${kind.hint}`)] : []));
     mirror.scrollTop = text.scrollTop;
     text.setAttribute('aria-description', `Searching in ${kind.one}`);
   };
+  // The field eases to its height, and the copy follows it.
+  if (typeof globalThis.ResizeObserver === 'function') {
+    new globalThis.ResizeObserver(() => {
+      if (!mirror.hidden) drawMirror();
+    }).observe(text);
+  }
 
   const drawChips = () => {
     const names = picks.map((pick) => pick.name);
@@ -600,9 +666,9 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
         update();
       }
     }, SLOW_MS);
-    const { status, body } = await calls.skills();
+    const list = await readSkills();
     if (skills !== mine) return;
-    if (status === 200 && Array.isArray(body?.skills)) mine.list = body.skills.filter((skill) => typeof skill?.name === 'string');
+    if (list !== null) mine.list = list;
     else mine.failed = true;
     update();
   };
@@ -1018,11 +1084,19 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       put(typed + text.value.trimStart(), typed.length);
       change();
     },
-    /** Forgets the loaded skills, after one was saved or deleted. */
+    /** Forgets the loaded skills, after one was saved or deleted, and reads again those the page shows. */
     skillsChanged: () => {
       skills = null;
+      named = null;
+      reading = null;
+      if (namesAsked) void readSkills();
+      skillsRead();
       update();
     },
+    /** The skills last read; null before the first read. */
+    skillList: () => named,
+    readSkills: () => (named === null ? readSkills() : Promise.resolve(named)),
+    needSkills,
     isOpen: () => panel !== null || card !== null,
     close: () => (card !== null ? closeCard(true) : dismiss()),
     /** Draws again after the chat changed: a locked or uploading composer has no list. */
@@ -1052,7 +1126,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     /** The height the field needs to show what a skill's start lacks; 0 without it. */
     lacksHeight: () => {
       drawMirror();
-      return tag === null && !mirror.hidden ? mirror.scrollHeight : 0;
+      return tag === null && lacking ? mirror.scrollHeight : 0;
     },
     /** Puts picks back ahead of any made since. */
     give: (given) => {
