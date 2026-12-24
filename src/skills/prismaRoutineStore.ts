@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { addSkill, ownSkills, withSkillsLock } from './prismaSkillStore';
 import {
+  changedRoutine,
   ROUTINE_CLAIM_LEASE_MS,
   ROUTINES_KEPT_MAX,
   ROUTINES_MAX,
@@ -75,18 +76,22 @@ export class PrismaRoutineStore implements RoutineStore {
     });
   }
 
-  change(userId: number, id: string, { days, minuteOfDay, dueAt, quiet, words, on }: RoutineChange, now: Date): Promise<Routine | 'gone' | 'full'> {
+  change(userId: number, id: string, change: RoutineChange, now: Date): Promise<Routine | 'gone' | 'full'> {
     return withSkillsLock(this.prisma, userId, async (tx) => {
+      // A run does not hold the person's lock: without this one it could move the date on after it was read here, and the change would bring the date back.
+      await tx.$executeRaw`SELECT 1 FROM "routines" WHERE ${ownRow(userId, id)} FOR UPDATE`;
       const kept = await routinesOf(tx, userId);
       const routine = byId(kept, id);
-      if (routine === undefined || (words !== undefined && routine.skill !== null)) return 'gone';
-      if (on && !routine.enabled && isFull(kept, id)) return 'full';
-      const asks = words === undefined ? Prisma.empty : Prisma.sql`"title" = ${words.title}, "text" = ${words.text},`;
+      if (routine === undefined || (change.words !== undefined && routine.skill !== null)) return 'gone';
+      if (change.on && !routine.enabled && isFull(kept, id)) return 'full';
+      const changed = changedRoutine(routine, change);
+      if (changed === null) return routine;
+      const { title, text, days, minuteOfDay, dueAt, quiet, enabled } = changed;
       await tx.$executeRaw`
-        UPDATE "routines" SET ${asks} "days" = ${[...days]}::smallint[], "minute_of_day" = ${minuteOfDay}, "due_at" = ${dueAt}, "quiet" = ${quiet ?? routine.quiet},
-          ${on ? Prisma.sql`"enabled" = true, "paused" = NULL,` : Prisma.empty} "failures" = 0, "attempts" = 0, "claimed_at" = NULL, "updated_at" = ${now}
+        UPDATE "routines" SET "title" = ${title}, "text" = ${text}, "days" = ${[...days]}::smallint[], "minute_of_day" = ${minuteOfDay}, "due_at" = ${dueAt}, "quiet" = ${quiet},
+          "enabled" = ${enabled}, ${enabled ? Prisma.sql`"paused" = NULL,` : Prisma.empty} "failures" = 0, "attempts" = 0, "claimed_at" = NULL, "updated_at" = ${now}
         WHERE ${ownRow(userId, id)}`;
-      return byId(await routinesOf(tx, userId), id)!;
+      return changed;
     });
   }
 

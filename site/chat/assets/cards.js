@@ -73,7 +73,7 @@ export function doneLine(items) {
   const results = items.flatMap((item) => (item.state === 'skipped' || item.state === 'left' ? [] : (item.results ?? [])));
   const line = (mark, text) => ({ mark, text, results });
   if (tried.length === 0) {
-    // A routine card is also closed by the form that saved it, so it does not say that nothing changed.
+    // What a cancelled routine card asked for may have been saved in the app beside it, so it does not say that nothing changed.
     if (untouched.length === 0 && items.every((item) => item.kind === 'save_routine')) return line('dropped', 'Closed');
     if (untouched.length === 0) return line('dropped', all.length > 1 ? `${all.length} skipped, nothing changed` : 'Skipped, nothing changed');
     return line('changed', items.length === 1 ? sentenceOf(items[0])[0] : tallyOf(items));
@@ -116,7 +116,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   const tools = kit(doc, reduced);
   const { make, words, icon, chev, star, fade, reshape, unfold } = tools;
   const { detail, field } = itemNodes(tools);
-  /** Routine cards saved in the form: each says so for this visit, whatever becomes of its own cancel. */
+  /** Routine cards saved in the form: each says so from then on, also before the next check brings its end. */
   const inForm = new Set();
   const lineOfDeck = (items) => (items.every((item) => inForm.has(item.id)) ? { mark: 'done', text: 'Routine saved', results: [] } : doneLine(items));
 
@@ -214,7 +214,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     const { card: item, key } = entry;
     const busy = busyOf(item);
     const skipping = pressOf(item) === 'skip';
-    // Saved in the form: the card gives way, whatever becomes of its own cancel.
+    // Saved in the form: the card gives way at once.
     if (inForm.has(item.id)) return [outcome('done', 'done', 'Saved', '')];
     if (item.state === 'waiting' || item.state === 'running' || item.state === 'left') {
       if (item.state === 'left' && !stepped(item)) return [stood(item, 'Left out', '', button('no bring', `bring-${key}`, {}, doc.createTextNode('Bring back')))];

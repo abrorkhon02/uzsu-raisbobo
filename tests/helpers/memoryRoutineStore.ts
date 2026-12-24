@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  changedRoutine,
   ROUTINE_CLAIM_LEASE_MS,
   ROUTINES_KEPT_MAX,
   ROUTINES_MAX,
@@ -87,11 +88,11 @@ export class MemoryRoutineStore implements RoutineStore {
     return this.insert(userId, { ...routine, on: routine.on && !full }, skill);
   }
 
-  async change(userId: number, id: string, { days, minuteOfDay, dueAt, quiet, words, on }: RoutineChange): Promise<Routine | 'gone' | 'full'> {
+  async change(userId: number, id: string, change: RoutineChange): Promise<Routine | 'gone' | 'full'> {
     const row = this.own(userId, id);
-    if (row === undefined || (words !== undefined && row.skill !== null)) return 'gone';
-    if (on && !row.enabled && this.full(userId, id)) return 'full';
-    Object.assign(row, { days, minuteOfDay, dueAt, quiet: quiet ?? row.quiet, ...words, failures: 0, attempts: 0, claimedAt: null, ...(on ? { enabled: true, paused: false } : {}) });
+    if (row === undefined || (change.words !== undefined && row.skill !== null)) return 'gone';
+    if (change.on && !row.enabled && this.full(userId, id)) return 'full';
+    Object.assign(row, changedRoutine(row, change));
     return this.shown(row);
   }
 

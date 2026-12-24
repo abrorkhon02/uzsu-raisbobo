@@ -21,10 +21,10 @@ const headingOf = ({ id, kind, title }) => {
 };
 
 /**
- * `calls.routine(action, body)` saves and deletes, `calls.voice` hears; `changed()` runs when a sheet opens or closes,
- * `saved()` after the routines changed.
+ * `calls.routine(action, body)` saves and deletes, `calls.voice` hears; `newId()` names a recording and `uuid()` a new
+ * routine; `changed()` runs when a sheet opens or closes, `saved()` after the routines changed.
  */
-export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, changed, saved }) {
+export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, uuid, changed, saved }) {
   let view = null;
   /** The words of a new routine that was closed unsaved. */
   let kept = '';
@@ -66,13 +66,16 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
     check();
   };
 
-  const bodyOf = ({ seed, text, days, time, quiet }) => {
+  /** The form of a card names it, so that the same call ends it as saved, and switches the routine on as its Save does. */
+  const bodyOf = ({ seed, id, card, text, days, time, quiet }) => {
     const times = { days: [...days].sort((a, b) => a - b), time: time.value };
-    if (seed.kind === 'brief') return ['routine_change', { id: 'brief', ...times }];
+    const from = card === undefined ? {} : { card };
+    const change = card === undefined ? {} : { card, on: true };
+    if (seed.kind === 'brief') return ['routine_change', { id: 'brief', ...times, ...change }];
     const plan = { ...times, quiet: quiet.getAttribute('aria-checked') === 'true' };
     const words = text === null ? {} : { text: text.value.trim() };
-    if (seed.id !== null) return ['routine_change', { id: seed.id, ...plan, ...words }];
-    return ['routine_create', { ...plan, ...(seed.kind === 'skill' ? { skill: seed.skill.id } : words) }];
+    if (seed.id !== null) return ['routine_change', { id: seed.id, ...plan, ...words, ...change }];
+    return ['routine_create', { id, ...plan, ...from, ...(seed.kind === 'skill' ? { skill: seed.skill.id } : words) }];
   };
 
   const keepRoutine = async () => {
@@ -145,10 +148,10 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
     stops: () => view?.frame.stops() ?? null,
 
     /**
-     * `seed` is a routine as the app calls tell it; `bin` offers to delete it. `done()` runs after it was saved and
-     * `back()` once the sheet has closed.
+     * `seed` is a routine as the app calls tell it; `bin` offers to delete it. `card` is the id of the chat's card the
+     * form was opened from. `done()` runs after it was saved and `back()` once the sheet has closed.
      */
-    open(seed, { bin = false, done, back } = {}) {
+    open(seed, { bin = false, card, done, back } = {}) {
       if (view !== null) return;
       const at = `rs${(serial += 1)}`;
       const fresh = seed.id === null && seed.kind === 'own' && seed.text === '';
@@ -206,7 +209,8 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
       );
       const frame = frameOf(title, form);
       const { layer, sheet } = frame;
-      view = { seed, fresh, frame, text, mic, ideas, days, time, quiet, line, trash, save, busy: false, done, back };
+      // One id for the whole sheet: a save whose answer was lost and is sent again makes no second routine, nor does the card.
+      view = { seed, id: card ?? uuid(), card, fresh, frame, text, mic, ideas, days, time, quiet, line, trash, save, busy: false, done, back };
       check();
 
       layer.addEventListener('click', (event) => {

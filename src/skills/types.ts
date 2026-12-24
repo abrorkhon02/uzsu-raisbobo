@@ -72,11 +72,34 @@ export type NewRoutine = SchedulePlan & { dueAt: Date } & ({ id?: string; title:
 export interface RoutineChange {
   days: readonly number[];
   minuteOfDay: number;
+  /** The next date of these days and this time. */
   dueAt: Date;
   quiet?: boolean;
   words?: { title: string; text: string };
   /** Switches it on as well, or changes nothing when `ROUTINES_MAX` others are on. Absent leaves it on or off. */
   on?: true;
+}
+
+/**
+ * A routine as a change leaves it, or null when it is like that already. With the same days and time a routine that is on
+ * keeps its date, so that a run that is due comes, once and with the new words. Both stores decide by this, with the
+ * routine held still.
+ */
+export function changedRoutine(routine: Routine, { days, minuteOfDay, dueAt, quiet = routine.quiet, words, on }: RoutineChange): Routine | null {
+  const sameTimes = days.join() === routine.days.join() && minuteOfDay === routine.minuteOfDay;
+  const sameWords = words === undefined || (words.title === routine.title && words.text === routine.text);
+  if (sameTimes && sameWords && quiet === routine.quiet && (on !== true || routine.enabled)) return null;
+  return {
+    ...(routine.skill === null ? { ...routine, ...words } : routine),
+    days,
+    minuteOfDay,
+    quiet,
+    dueAt: sameTimes && routine.enabled ? routine.dueAt : dueAt,
+    ...(on === true ? { enabled: true, paused: false } : {}),
+    failures: 0,
+    attempts: 0,
+    claimedAt: null,
+  };
 }
 
 /** What a finished claim leaves behind. */
@@ -106,7 +129,10 @@ export interface RoutineStore {
    * it as it is, and that one comes back.
    */
   create(userId: number, routine: NewRoutine, whenFull: 'refuse' | 'off', now: Date): Promise<Routine | 'full' | 'kept_full' | 'gone'>;
-  /** Changes a routine, all of it or nothing; a run under way ends without an answer. Words for the routine of a skill are `gone`. */
+  /**
+   * Changes a routine by the rule of `changedRoutine`, all of it or nothing; a run under way then ends without an answer.
+   * Words for the routine of a skill are `gone`.
+   */
   change(userId: number, id: string, change: RoutineChange, now: Date): Promise<Routine | 'gone' | 'full'>;
   /** Deletes the routine, never its skill, and gives back what it was. */
   delete(userId: number, id: string): Promise<Routine | null>;

@@ -1513,8 +1513,9 @@ button.cmdtag:active{transform:scale(.97)}
 .sheet.routine .sk-line{margin-top:0}
 .sheet.routine .sk-save[aria-busy]{position:relative;color:transparent}
 .sheet.routine .sk-save[aria-busy]::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;border:2px solid var(--on-accent);border-right-color:transparent;animation:turn .8s linear infinite}
-.rs-said{margin:0 4px var(--s3);font:400 16px/24px var(--sans);white-space:pre-wrap;overflow-wrap:anywhere}
-.rs-due{display:flex;align-items:center;gap:var(--s2);margin:0 4px var(--s4);color:var(--muted);font:400 14px/20px var(--sans);font-variant-numeric:tabular-nums}
+/* Named with their sheet, as the reset of `.ui p` outweighs one class. */
+.sheet.routine .rs-said{margin:0 4px var(--s3);font:400 16px/24px var(--sans);white-space:pre-wrap;overflow-wrap:anywhere}
+.sheet.routine .rs-due{display:flex;align-items:center;gap:var(--s2);margin:0 4px var(--s4);color:var(--muted);font:400 14px/20px var(--sans);font-variant-numeric:tabular-nums}
 .rs-due svg{flex:none}
 .rs-del{display:flex;flex:1;align-items:center;justify-content:center;gap:var(--s2);height:44px;border:0;border-radius:22px;background:var(--card);color:var(--danger);font:600 15px/20px var(--sans);cursor:pointer}
 @media (prefers-reduced-motion:reduce){

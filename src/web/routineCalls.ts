@@ -1,7 +1,9 @@
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { nextReminderDue } from '../chatReminders';
+import { logError } from '../logger';
 import { briefOf } from '../mentions/skills';
-import { briefState, setBriefTimes } from '../skills/briefRoutine';
+import type { SavedRoutine } from '../services/actions';
+import { briefState, setBrief, type BriefState } from '../skills/briefRoutine';
 import { clockTime, nextRun, readTimes } from '../skills/due';
 import { ROUTINE_TEXT_MAX, ROUTINE_TITLE_MAX, ROUTINES_KEPT_MAX, ROUTINES_MAX, type NewRoutine, type Routine } from '../skills/types';
 import type { AnswerRank } from '../store/types';
@@ -15,7 +17,7 @@ export interface RoutineCallDeps {
   mayChange: (userId: number) => boolean;
   /** Whether one of these texts holds the access key of a case. */
   holdsKey: (texts: readonly string[]) => Promise<boolean>;
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'assistant' | 'logger' | 'clock' | 'brief' | 'briefRecipients' | 'briefHour'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'assistant' | 'logger' | 'clock' | 'brief' | 'briefRecipients' | 'briefHour' | 'endSavedCard'>;
 }
 
 const ROUTINE_ACTIONS = ['routines', 'routine_create', 'routine_change', 'routine_delete', 'routine_restore', 'routine_switch', 'reminders', 'reminder_switch', 'reminder_delete'] as const;
@@ -45,6 +47,11 @@ const shown = ({ id, title, text, skill, days, minuteOfDay, dueAt, enabled, paus
   paused,
   quiet,
 });
+
+/** The morning brief as one of the routines. */
+const shownBrief = ({ on, days, minuteOfDay, next }: BriefState): object => ({ id: BRIEF, kind: BRIEF, title: null, text: null, skill: null, days, time: clockTime(minuteOfDay), next: next?.toISOString() ?? null, on, paused: false, quiet: false });
+
+const absentOrId = (value: unknown): value is string | undefined => value === undefined || isId(value);
 
 /** Words of the person without the space around them; null when they are empty, longer than `max` or not text. */
 function wordsOf(value: unknown, max: number): string | null {
@@ -80,16 +87,31 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
 
   const briefHourOf = (userId: number, rank: AnswerRank): number | undefined => (briefOf(answer, { userId, rank }) === undefined ? undefined : answer.briefHour);
 
-  /** The morning brief as one of the routines. */
-  async function shownBrief(userId: number, hour: number): Promise<object> {
-    const { on, days, minuteOfDay, next } = await briefState(store, userId, hour, clock());
-    return { id: BRIEF, kind: BRIEF, title: null, text: null, skill: null, days, time: clockTime(minuteOfDay), next: next?.toISOString() ?? null, on, paused: false, quiet: false };
+  /** The form of a card stored `saved`: its card ends as saved. What is stored stays so, whatever becomes of the card. */
+  async function endCard(userId: number, card: string | undefined, saved: SavedRoutine): Promise<void> {
+    if (card === undefined) return;
+    try {
+      await answer.endSavedCard(userId, card, saved);
+    } catch (error) {
+      logError(answer.logger, error, 'card_end_failed');
+    }
   }
 
-  async function changeBrief(userId: number, hour: number | undefined, times: { days: readonly number[]; minuteOfDay: number }): Promise<ChatOutcome> {
+  async function changeBrief(userId: number, hour: number | undefined, times: { days: readonly number[]; minuteOfDay: number; on?: true }, card: string | undefined): Promise<ChatOutcome> {
     if (hour === undefined) return stated('gone');
-    await setBriefTimes(store, userId, hour, times, clock());
-    return stated('ok', { routine: await shownBrief(userId, hour) });
+    const brief = await setBrief(store, userId, hour, times, clock());
+    if (brief.next !== null) await endCard(userId, card, { id: BRIEF, title: null, text: null, days: brief.days, minuteOfDay: brief.minuteOfDay, quiet: false, dueAt: brief.next });
+    return stated('ok', { routine: shownBrief(brief) });
+  }
+
+  /** Brings a routine the person has to what a form says, `text` for one with their own words; one that is like that already stays untouched. */
+  async function bring(userId: number, routine: Routine, { text, card, ...plan }: { days: readonly number[]; minuteOfDay: number; quiet?: boolean; on?: true; text?: string | undefined; card: string | undefined }): Promise<ChatOutcome> {
+    const words = text === undefined || text === routine.text ? {} : { words: { title: await answer.assistant.routineTitle(text, userId), text } };
+    const now = clock();
+    const changed = await store.routines.change(userId, routine.id, { ...plan, ...words, dueAt: nextRun(plan.days, plan.minuteOfDay, now) }, now);
+    if (typeof changed === 'string') return stated(changed);
+    await endCard(userId, card, changed);
+    return stated('ok', { routine: shown(changed) });
   }
 
   async function switchReminder(userId: number, rank: AnswerRank, id: string, on: boolean): Promise<ReminderSwitched> {
@@ -107,43 +129,47 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
       fieldList(answer, userId, async (rank) => {
         if (rank !== 'exec') return { kind: 'ok', count: 0, body: { routines: [], mayPlan: false } };
         const hour = briefHourOf(userId, rank);
-        const [brief, own] = await Promise.all([hour === undefined ? [] : shownBrief(userId, hour).then((one) => [one]), store.routines.list(userId)]);
+        const [brief, own] = await Promise.all([hour === undefined ? [] : briefState(store, userId, hour, clock()).then((brief) => [shownBrief(brief)]), store.routines.list(userId)]);
         const routines = [...brief, ...own.map(shown)];
         return { kind: 'ok', count: routines.length, body: { routines, mayPlan: true } };
       }),
 
-    /** A routine with the person's own text, or one for a skill of theirs; a skill that has one gets these times. */
-    async routine_create(userId, { text, skill, days, time, quiet = false }) {
+    /**
+     * A routine with the person's own text, or one for a skill of theirs. One that is there already, of this skill or saved
+     * under this `id` by an earlier call, is brought to what this one says, so that a form makes one however often it is sent.
+     */
+    async routine_create(userId, { id, card, text, skill, days, time, quiet = false }) {
       const times = readTimes(days, time);
       const asked = skill === undefined ? wordsOf(text, ROUTINE_TEXT_MAX) : isId(skill) && text === undefined ? { skillId: skill } : null;
-      if (times === null || asked === null || typeof quiet !== 'boolean') return BAD;
+      if (times === null || asked === null || typeof quiet !== 'boolean' || !absentOrId(id) || !absentOrId(card)) return BAD;
       return changing(userId, async (rank) => {
         if (rank !== 'exec') return { kind: 'refused' };
         // It would join its anonymous case to the person who keeps it.
         if (typeof asked === 'string' && (await holdsKey([asked]))) return BAD;
         const kept = await store.routines.list(userId);
         const plan = { ...times, on: true as const, quiet };
-        const standing = typeof asked === 'string' ? undefined : kept.find((each) => each.skill?.id === asked.skillId);
-        if (standing !== undefined) {
-          const now = clock();
-          const changed = await store.routines.change(userId, standing.id, { ...plan, dueAt: nextRun(times.days, times.minuteOfDay, now) }, now);
-          return typeof changed === 'string' ? stated(changed) : stated('ok', { routine: shown(changed) });
-        }
+        const wanted = { ...plan, text: typeof asked === 'string' ? asked : undefined, card };
+        const standing = kept.find((each) => (typeof asked === 'string' ? each.id === id && each.skill === null : each.skill?.id === asked.skillId));
+        if (standing !== undefined) return bring(userId, standing, wanted);
         // Asked before the title is written, which costs a model call; the store decides.
         if (kept.length >= ROUTINES_KEPT_MAX) return stated('kept_full');
         if (kept.filter(({ enabled }) => enabled).length >= ROUTINES_MAX) return stated('full');
-        const asks = typeof asked === 'string' ? { title: await answer.assistant.routineTitle(asked, userId), text: asked } : asked;
+        const asks = typeof asked === 'string' ? { title: await answer.assistant.routineTitle(asked, userId), text: asked, ...(id === undefined ? {} : { id }) } : asked;
         const now = clock();
         const made = await store.routines.create(userId, { ...asks, ...plan, dueAt: nextRun(times.days, times.minuteOfDay, now) }, 'refuse', now);
-        return typeof made === 'string' ? stated(made) : stated('ok', { routine: shown(made) });
+        // An id of the person's own that is taken by somebody else is not told apart from a malformed one.
+        if (made === 'gone' && typeof asked === 'string') return BAD;
+        // A call beside this one may have made it, with other words.
+        return typeof made === 'string' ? stated(made) : bring(userId, made, wanted);
       });
     },
 
-    /** Days and time of any routine, the brief included; the text only of one with its own, `quiet` of all but the brief. */
-    async routine_change(userId, { id, text, days, time, quiet }) {
+    /** Days and time of any routine, the brief included; the text only of one with its own, `quiet` of all but the brief. `on` switches it on as well. */
+    async routine_change(userId, { id, card, text, days, time, quiet, on }) {
       const times = readTimes(days, time);
-      if (times === null || (quiet !== undefined && typeof quiet !== 'boolean')) return BAD;
-      if (id === BRIEF) return text !== undefined || quiet !== undefined ? BAD : changing(userId, (rank) => changeBrief(userId, briefHourOf(userId, rank), times));
+      if (times === null || (quiet !== undefined && typeof quiet !== 'boolean') || (on !== undefined && on !== true) || !absentOrId(card)) return BAD;
+      const plan = { ...times, ...(on === true ? { on: true as const } : {}) };
+      if (id === BRIEF) return text !== undefined || quiet !== undefined ? BAD : changing(userId, (rank) => changeBrief(userId, briefHourOf(userId, rank), plan, card));
       const asked = text === undefined ? undefined : wordsOf(text, ROUTINE_TEXT_MAX);
       if (!isId(id) || asked === null) return BAD;
       return changingOwn(userId, async () => {
@@ -151,10 +177,7 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
         const routine = (await store.routines.list(userId)).find((each) => each.id === id);
         if (routine === undefined) return stated('gone');
         if (asked !== undefined && routine.skill !== null) return BAD;
-        const words = asked === undefined || asked === routine.text ? undefined : { title: await answer.assistant.routineTitle(asked, userId), text: asked };
-        const now = clock();
-        const changed = await store.routines.change(userId, id, { ...times, dueAt: nextRun(times.days, times.minuteOfDay, now), ...(quiet === undefined ? {} : { quiet }), ...(words === undefined ? {} : { words }) }, now);
-        return typeof changed === 'string' ? stated(changed) : stated('ok', { routine: shown(changed) });
+        return bring(userId, routine, { ...plan, ...(quiet === undefined ? {} : { quiet }), text: asked, card });
       });
     },
 
@@ -178,7 +201,9 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
       });
     },
 
-    async routine_switch(userId, { id, on }) {
+    async routine_switch(userId, { id, on, kind }) {
+      // A page loaded before the release switches a reminder by this call: `gone` would tell the person that it is deleted.
+      if (kind === 'reminder') return BAD;
       if (typeof on !== 'boolean' || (id !== BRIEF && !isId(id))) return BAD;
       return changingOwn(userId, async (rank) => {
         if (id === BRIEF) {

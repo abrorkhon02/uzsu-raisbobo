@@ -464,7 +464,6 @@ const MEET_LINK_NOT_SEEN = 'That Meet link is not in any message here that can b
 const EVENT_UNREADABLE = 'Google did not answer clearly about that meeting. Try again in a moment. Nothing was changed.';
 /** Said on the card and in the result of a meeting created with nobody invited. */
 const NO_ONE_INVITED = 'No one is invited.';
-/** Said with the line on a saved skill, which code puts in front of the answer. */
 /** Said with the code-built lines on steps a batch card leaves off, which code puts in front of the answer. */
 const STEPS_NOTE_ADDED =
   'The lines in not_on_card are added in front of your answer by the bot. Do not mention them: write nothing about steps that are not on the card, did not fit or were not done, how many they are, or how many steps a card holds. Something you did not put in the call yourself still gets its own "Not done:" line.';
@@ -1880,7 +1879,7 @@ export class ToolRunner {
     const userId = askerOf(context);
     if (call.name === 'list_routines') return ok(await listRoutines(deps, userId));
     if (call.name === 'stop_routine') {
-      const stopped = await stopRoutine(deps, call.input, userId);
+      const stopped = await stopRoutine(deps, call.input, context, userId);
       if ('refused' in stopped) throw new ToolInputError(stopped.refused);
       return { ...ok(stopped.result), changed: stopped.changed };
     }

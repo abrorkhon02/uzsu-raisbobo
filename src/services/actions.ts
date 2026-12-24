@@ -70,6 +70,7 @@ import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY }
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, resultsWithinTier, withinTier, type BatchPage } from './batchPages';
 import type { BriefFacts } from '../skills/briefRoutine';
 import { saveRoutine } from '../skills/saveRoutine';
+import type { Routine } from '../skills/types';
 import { builtResults, cardEnd, finishKeeping, keptResults, mayHaveLanded, pressedEnd, REPLACED, replacedBy, storedEnd, wasReplaced, WriteStands, type CardEnd, type CardResult, type EndedRow } from './cardEnd';
 import { judgeCard } from './confirmCards';
 import { correctedCards, type CardChange, type PostedCard } from './corrections';
@@ -96,6 +97,9 @@ class ReminderRejection extends Error {
     super(`reminder card rejected: ${note}`);
   }
 }
+
+/** A routine as the form of the app stored it; `id` is "brief" for the morning brief, and that of its skill for the routine of a skill. */
+export type SavedRoutine = Pick<Routine, 'id' | 'title' | 'text' | 'days' | 'minuteOfDay' | 'quiet' | 'dueAt'>;
 
 /** A routine card the press ends without saving, with the reason its card shows. */
 class RoutineRejection extends Error {
@@ -1281,10 +1285,35 @@ export class ActionService {
   /** Stores the routine of a card, or its change, and switches it on. The row of the card is the id of a new one, so that it is made once. */
   private async storeRoutine(row: PendingAction, payload: RoutinePayload): Promise<ExecutionResult> {
     const { store, clock, holdsKey, brief } = this.options;
-    if (payload.of === 'own' && (await holdsKey?.([payload.title, payload.text ?? '']))) throw new RoutineRejection('routine_key');
+    if (payload.of === 'own' && (await holdsKey?.([payload.title, payload.text]))) throw new RoutineRejection('routine_key');
     const saved = await saveRoutine({ store, clock, ...(brief === undefined ? {} : { brief }) }, row.telegramUserId, payload, row.id);
     if (typeof saved === 'string') throw new RoutineRejection(saved);
     return { identifier: null, nextAt: saved };
+  }
+
+  /**
+   * Ends a waiting routine card of the person's private chat as saved, with what the form opened from it has just stored;
+   * `after` tells the chat. A card about anything else, or one that no longer waits, is left as it is.
+   */
+  async endSavedCard(telegramUserId: number, cardId: string, saved: SavedRoutine): Promise<{ after?: () => Promise<void> }> {
+    const { store, clock, logger } = this.options;
+    const row = await store.getPending(cardId);
+    if (row === null || row.telegramUserId !== telegramUserId || row.chatId !== telegramUserId || row.state !== 'pending') return {};
+    const asked = parsePayload(row.payload);
+    if (asked?.kind !== 'save_routine') return {};
+    const { days, minuteOfDay, quiet, title, text } = saved;
+    const about = asked.of === 'own' ? saved.id === (asked.routineId ?? cardId) : asked.of === 'skill' ? saved.id === asked.skill.id : saved.id === 'brief';
+    if (!about) return {};
+    const times = { days: [...days], minuteOfDay, quiet, nextAt: saved.dueAt.toISOString() };
+    const payload: RoutinePayload = asked.of === 'own' ? { ...asked, ...times, title: title ?? asked.title, text: text ?? asked.text } : { ...asked, ...times };
+    if (!(await store.claimPending(cardId, clock(), payload))) return {};
+    const end = cardEnd({ state: 'done' });
+    const results = builtResults(logger, () => cardResults(payload, { end, outcome: 'done' }, berlinDate(clock())));
+    const kept = await finishKeeping(this.options, cardId, 'done', { end, ...(results === null ? {} : { results }) });
+    await this.log(telegramUserId, row, payload, 'done');
+    if (!kept) await this.quietly('payload_clear_failed', () => store.clearPayload(cardId, end));
+    logger.info({ event: 'action_done', id: cardId, kind: payload.kind }, 'action done');
+    return { after: () => this.editCard(row, payload, 'done') };
   }
 
   /**

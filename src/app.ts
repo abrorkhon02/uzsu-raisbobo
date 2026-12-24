@@ -61,7 +61,7 @@ import type { Transcriber } from './model/transcribe';
 import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { homeTeam, NO_GROUPS } from './reminders/departments';
-import { ActionService } from './services/actions';
+import { ActionService, type SavedRoutine } from './services/actions';
 import { confirmCards, type ConfirmOutcome, type PressedCards } from './services/confirmCards';
 import { LiveWork } from './bot/liveWork';
 import { ChatMemory } from './memory/chatMemory';
@@ -493,6 +493,11 @@ export function createApp(options: AppOptions): App {
     return run;
   };
 
+  const endSavedCard = async (userId: number, cardId: string, saved: SavedRoutine): Promise<void> => {
+    const { after } = await actions.endSavedCard(userId, cardId, saved);
+    if (after !== undefined) background(after);
+  };
+
   const work = new LiveWork(clock, pick);
   const answers = new GroupAnswers();
   const details = new DetailsService({ store: options.store, access, delivery, clock, logger, background, answers, enabled: detailsEnabled, pages: options.pages, botUsername });
@@ -680,6 +685,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, actions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
-    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

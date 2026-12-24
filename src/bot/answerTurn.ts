@@ -26,7 +26,7 @@ import { keepAnswer, type KeepInput, type KeepSummary, type KeptAnswer } from '.
 import type { LiveStatusHandle } from './liveStatus';
 import { SUMMARY_FOLLOW_UP_LINE, summaryLine } from '../summaries/summaryPage';
 import { openSummaryPages } from '../summaries/summaryRows';
-import type { ActionService } from '../services/actions';
+import type { ActionService, SavedRoutine } from '../services/actions';
 import type { ConfirmOutcome, PressedCards } from '../services/confirmCards';
 import type { MessageHandlerOptions } from './messages';
 
@@ -60,6 +60,8 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 
   openCards: ActionService['openCards'];
   /** `ActionService.cardUnderChange`. */
   cardUnderChange: ActionService['cardUnderChange'];
+  /** `ActionService.endSavedCard`. The chat is told after the call has its answer; shutdown waits for that. */
+  endSavedCard: (userId: number, cardId: string, saved: SavedRoutine) => Promise<void>;
 };
 
 /**

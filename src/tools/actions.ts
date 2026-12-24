@@ -140,7 +140,6 @@ const createIssueFields = {
   writeId,
 };
 
-/** One step of a linear_batch card: a new issue, a change to an existing issue, or a comment on one. */
 const routineTimes = {
   /** ISO weekdays, 1 Monday to 7 Sunday, in order. */
   days: z.array(z.number().int().min(1).max(7)).min(1).max(7),
@@ -149,6 +148,22 @@ const routineTimes = {
   quiet: z.boolean(),
 };
 
+/**
+ * What every routine card holds. By what it is `of` it has, besides, `routineId`, the routine it changes, null for a new
+ * one and for the morning brief, which each person has once; `text`, what Rais is asked each time in the person's words,
+ * their own or the sentence of the skill; and `before`, what it changes as that was when the card was posted.
+ */
+const routineFields = {
+  kind: z.literal('save_routine'),
+  askerName: z.string(),
+  title: z.string().min(1).max(ROUTINE_TITLE_MAX),
+  ...routineTimes,
+  /** The next run as an ISO UTC string, known once the card is saved. */
+  nextAt: z.string().optional(),
+};
+const routineText = z.string().min(1).max(ROUTINE_TEXT_MAX);
+
+/** One step of a linear_batch card: a new issue, a change to an existing issue, or a comment on one. */
 const batchStepSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create'), ...createIssueFields }).superRefine(checkLabels),
   z.object({ action: z.literal('update'), ...issueRef, ...issueChangeFields }).superRefine(checkLabels),
@@ -304,22 +319,11 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     dueAt: z.string().min(1),
     repeat: z.enum(REMINDER_REPEATS),
   }),
-  z.object({
-    kind: z.literal('save_routine'),
-    askerName: z.string(),
-    of: z.enum(['own', 'skill', 'brief']),
-    /** The routine the card changes; null for a new one, and for the morning brief, which each person has once. */
-    routineId: z.uuid().nullable(),
-    skill: z.object({ id: z.uuid(), name: z.string().min(1) }).nullable(),
-    title: z.string().min(1).max(ROUTINE_TITLE_MAX),
-    /** What Rais is asked each time, in the person's words: their own text or the sentence of the skill; null for the brief. */
-    text: z.string().min(1).max(ROUTINE_TEXT_MAX).nullable(),
-    ...routineTimes,
-    /** What the card changes, as it was when the card was posted; the words of a routine with its own text. */
-    before: z.object({ ...routineTimes, title: z.string().optional(), text: z.string().optional() }).optional(),
-    /** The next run as an ISO UTC string, known once the card is saved. */
-    nextAt: z.string().optional(),
-  }),
+  z.discriminatedUnion('of', [
+    z.object({ of: z.literal('own'), ...routineFields, routineId: z.uuid().nullable(), skill: z.null(), text: routineText, before: z.object({ ...routineTimes, title: z.string(), text: z.string() }).optional() }),
+    z.object({ of: z.literal('skill'), ...routineFields, routineId: z.uuid().nullable(), skill: z.object({ id: z.uuid(), name: z.string().min(1) }), text: routineText, before: z.object(routineTimes).optional() }),
+    z.object({ of: z.literal('brief'), ...routineFields, routineId: z.null(), skill: z.null(), text: z.null(), before: z.object(routineTimes).optional() }),
+  ]),
   z.object({
     kind: z.literal('send_idea'),
     title: z.string().min(1).max(MAX_IDEA_TITLE_CHARS),

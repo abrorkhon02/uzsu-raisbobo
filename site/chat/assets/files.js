@@ -77,7 +77,7 @@ export function sizeText(bytes, up = false) {
 }
 
 /** A version 4 UUID, which the server asks for; older webviews have no `randomUUID`. */
-function uuid() {
+export function uuid() {
   if (typeof globalThis.crypto.randomUUID === 'function') return globalThis.crypto.randomUUID();
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 0x0f) | 0x40;

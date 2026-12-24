@@ -2899,6 +2899,7 @@ function boot() {
     webApp,
     reduced,
     newId,
+    uuid,
     changed: () => {
       holdPage?.();
       routines.cover(routineForm.isOpen());
@@ -3033,9 +3034,10 @@ function boot() {
           askAgain: own.askAboutCard,
           editRoutine: (card) =>
             routineForm.open(card.routine, {
+              card: card.id,
               done: () => {
                 view.formSaved(card.id);
-                void own.press([card.id], 'skip');
+                patchCards(own.state);
                 watch.hurry();
               },
             }),
