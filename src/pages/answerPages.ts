@@ -80,6 +80,12 @@ export interface PageLinkInput {
   isPrivate: boolean;
 }
 
+/** The link that opens Rais from a group: the Mini App, or the private chat while the app has no short name. */
+export function raisUrl(botUsername: string | undefined, shortName: string | undefined): string | undefined {
+  if (!botUsername) return undefined;
+  return shortName ? `https://t.me/${botUsername}/${shortName}` : `https://t.me/${botUsername}`;
+}
+
 /** The button that opens a page: a Mini App button in a private chat, a link that opens the Mini App in a group. Null when a value it needs is not set. */
 export function pageLink(input: PageLinkInput): { kind: 'web_app' | 'url'; url: string } | null {
   const { origin, shortName, botUsername, id, isPrivate } = input;
