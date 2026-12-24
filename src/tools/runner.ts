@@ -1223,7 +1223,10 @@ export class ToolRunner {
     // A written WORKSPACE:KEY is the asker's destination: an invite proposed without a team cannot ignore it.
     if (team === null && anyQualifierWritten(typed)) refuse('destination_unclear', INVITE_DESTINATION_UNCLEAR);
     if (team !== null) {
-      const named = teamNamedIn(typed, team, await linear.listTeams());
+      const teams = await linear.listTeams();
+      const named = teamNamedIn(typed, team, teams);
+      const other = named.kind === 'missing' ? otherTeamIn(typed, team, teams) : undefined;
+      if (other !== undefined) refuse('other_team_named', `The message names team ${other.name}, not ${team.name}. Propose the team the person named, or ask which one. Nothing was proposed.`);
       if (named.kind === 'unclear') refuse('team_unclear', `Team ${team.key} is in more than one Linear workspace (${named.workspaces.join(', ')}). Ask which one, written as WORKSPACE:KEY, for example ${named.workspaces[0]}:${team.key}. Nothing was proposed.`);
     }
     if (team !== null && project !== null && workspaceOf(team.id) !== workspaceOf(project.id)) refuse('workspace_mismatch', 'That team and that project are in different Linear workspaces. Nothing was proposed.');
@@ -1241,11 +1244,13 @@ export class ToolRunner {
       role,
     };
     // A card names the person by the register name, else their Linear name unless Linear gave the address as the name.
-    const labelOf = (name: string | null): string => (name === null ? email : `${name} (${email})`);
+    const labelOf = (name: string | null): string => (name === null ? email : `${truncate(name, 60)} (${email})`);
     if (user === null) {
       // The role applies only to a workspace invite: it must be the one the asker's own words ask for, else it is asked back.
       const asked = guestAsked(typed);
-      if (asked === 'unclear' || (role === 'member' && asked === 'guest')) refuse('role_unclear', INVITE_ROLE_UNCLEAR);
+      // "try again" after "invite her as a guest" with no role given would otherwise make her a member, or an admin on Free.
+      const guestBefore = input.role === undefined && asked === 'member' && !LINEAR_WORDS.test(typed) && (context.turn?.typedBefore ?? []).some((words) => LINEAR_WORDS.test(words) && guestAsked(words) !== 'member');
+      if (asked === 'unclear' || (role === 'member' && asked === 'guest') || guestBefore) refuse('role_unclear', INVITE_ROLE_UNCLEAR);
       if (project !== null) refuse('project_needs_user', `${registerName ?? 'That person'} has no Linear account in ${workspace ?? 'that workspace'} yet. Invite them to the team first; a project takes only people who have an account.`);
       const free = await linear.onFreePlan({ ...(team === null ? {} : { teamId: team.id }), ...(workspace === null ? {} : { workspace }) });
       if (free && role === 'guest') refuse('guest_on_free', INVITE_GUEST_ON_FREE);
@@ -3374,6 +3379,12 @@ function teamNamedIn(typed: string, team: LinearTeam, all: readonly LinearTeam[]
   }
   if (!writtenIn(typed, team.key, false)) return { kind: 'missing' };
   return shared ? unclear : { kind: 'named' };
+}
+
+/** Another team the asker's words name, by its name or by its key in capitals ("it" is not team IT). */
+function otherTeamIn(typed: string, team: LinearTeam, all: readonly LinearTeam[]): LinearTeam | undefined {
+  const tokens = new Set(typed.match(/[\p{L}\p{N}_-]+/gu) ?? []);
+  return all.find((candidate) => candidate.id !== team.id && (writtenIn(typed, candidate.name, false) || tokens.has(candidate.key.toUpperCase())));
 }
 
 /** Whether `text` holds any whole-token `WORKSPACE:KEY` qualifier (the key starts with a letter, so times and ports do not count). */

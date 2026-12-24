@@ -2708,9 +2708,11 @@ next message no longer replies to its source; the model then says that without a
   model was given word for word, forwards left out (case ignored, as a whole: a longer address that
   contains it does not count). Someone of the register needs neither, and the team, project and
   role are taken from the conversation (D-154): the card names all of them and only the exec's
-  press sends the invite.
+  press sends the invite. Earlier messages count with their captions and pasted quotes.
 
-  Destination and role (R3): a team named by a key that exists in more than one workspace counts
+  Destination and role (R3), read in the current message: one that names no team leaves the proposed
+  team, with its workspace, to the card, and one that names another team (its name, or its key in
+  capitals) is refused. A team named by a key that exists in more than one workspace counts
   only when written as WORKSPACE:KEY (the whole qualifier before the colon is one token of letters,
   digits, `_` and `-`, equal to the workspace label ignoring case, so ARCHIVE_EU:OPS is not EU:OPS).
   A written WORKSPACE:KEY for the proposed team's key is binding: when no such token names the
@@ -2720,7 +2722,8 @@ next message no longer replies to its source; the model then says that without a
   with no negation parsing: with G = the typed text has a guest word (guest, Gast, mehmon, гость and
   their forms), M = it has a member word, N = it has any negation word (not, no, kein, nicht, emas,
   не and the like), G without M and without N is a guest, no G leaves the proposed role to the card,
-  and anything else (G with M, or G with N) is asked back, as is a member invite whose text asks for a guest.
+  and anything else (G with M, or G with N) is asked back, as is a member invite whose text asks for a guest,
+  and a retry ("try again") without a role after an earlier Linear message that asked for a guest.
   A written WORKSPACE:KEY token with no team proposed is asked back before any card: the written destination always binds.
 
   Group reads (R4): in a group a project is listed or read only when every one of its teams is in

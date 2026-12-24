@@ -1128,7 +1128,7 @@ Status: built, 2026-12-25. Not yet tried on an iPhone.
 
 ### D-154 2026-12-25 No retyping for a Linear invite
 
-Decision: for someone of the people register, Rais takes the person, team, project and role of a Linear invite from the conversation, so "try again" or "yes" is enough. The card names all of it and only an exec's press sends it. An address the register does not know must still be written by the exec in that private chat, in a message of its own.
+Decision: for someone of the people register, Rais takes the person, team, project and role of a Linear invite from the conversation, so "try again" or "yes" is enough. The card names all of it (in the Mini App with the address masked) and only an exec's press sends it. Another team than the one the message names is refused, and a retry of a guest invite never turns into a member without asking. An address the register does not know must still come from the exec's own messages in that private chat, and the message that asks for the card must be a plain one.
 Why: owner, 2026-12-25, about "the name has to be in your new message": "could you remove this stupid rules plz, it's obvious what I mean".
-Rules out: a card for an unknown address that came from a forward, file, web page or another person's message.
+Rules out: a card for an unknown address that came from a forward, file, web page or another person's message. Text the exec pasted into an earlier message of their own counts as theirs: the card shows the address before the press.
 Status: built, 2026-12-25. Replaces the typing rules of R2 and R3 in the specification for people of the register.

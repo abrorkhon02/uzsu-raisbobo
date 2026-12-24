@@ -812,6 +812,30 @@ describe('linear_invite takes the asker\'s own voice message and a reply to Rais
   });
 });
 
+describe('linear_invite asks back what the message contradicts', () => {
+  it('refuses another team than the one the message names, by name or key, and takes "it" for a word', async () => {
+    const { h } = await setup();
+    for (const said of ['add Malika Yusupova to IT', `add Malika Yusupova to ${IT.name}`]) {
+      await say(h, 'execPrivate', said, { name: 'linear_invite', input: { person: 'Malika Yusupova', team: 'OPS' } });
+      expect(result(h, h.model.requests.length - 1)).toEqual({ error: `The message names team ${IT.name}, not Operations. Propose the team the person named, or ask which one. Nothing was proposed.` });
+    }
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+
+    await say(h, 'execPrivate', 'it failed, add Malika Yusupova again', { name: 'linear_invite', input: { person: 'Malika Yusupova', team: 'OPS' } });
+    expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
+  });
+
+  it('asks for the role on "try again" after a guest invite, when none is given', async () => {
+    const { h } = await setup();
+    h.model.script(text('Linear refused it.'), tool('linear_invite', { person: NEW_EMAIL, team: 'OPS' }), text('Done.'));
+    await h.send(privateText(TG.amina, `invite ${NEW_EMAIL} to OPS as a guest`));
+    await h.send(privateText(TG.amina, 'try again'));
+
+    expect(errorOf(h, 2)).toBe('Ask whether the person should join as a guest or as a member. Nothing was proposed.');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+});
+
 describe('linear_invite needs the destination and the role in the asker\'s own words', () => {
   it('asks which workspace when a team key is in two of them and the asker wrote the key without one', async () => {
     const de = new FakeLinear({ teams: [{ id: 'team-ops', key: 'OPS', name: 'Operations' }], users: [], members: {} });
