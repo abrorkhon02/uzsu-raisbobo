@@ -1,8 +1,8 @@
 // How the reader moves between conversations: the title at the top, the menu at the side, the two actions of a chat or
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
-import { icon } from './common.js?v=4c3843422647';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=3d97606f23f6';
+import { icon } from './common.js?v=98a0073fd3a5';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=df831bee5e9d';
 import { mount } from './markdown.js?v=1dfb22f56072';
 import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=22ceab49f190';
 
@@ -658,7 +658,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     root.classList.toggle('toasted', toast !== null);
     if (toast === null) return void retire(shown);
     seatToast();
-    const stays = shown !== null && !shown.classList.contains('leaving') && shown.toast.plain === toast.plain && shown.toast.stays === toast.stays;
+    const stays = shown !== null && !shown.classList.contains('leaving') && shown.toast.plain === toast.plain && shown.toast.done === toast.done && shown.toast.stays === toast.stays && shown.toast.act?.label === toast.act?.label;
     if (stays && shown.toast === toast) return;
     if (toast.quiet !== true) say(toast.words);
     // The next offer takes over the toast that stands: only the words change.
@@ -674,9 +674,10 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const node = make(
       'div',
       { class: 'toast' },
-      ...(toast.stays === true ? [] : [glyph(toast.plain === true ? 'alert' : 'check', 18)]),
+      ...(toast.stays === true ? [] : [glyph(toast.plain === true && toast.done !== true ? 'alert' : 'check', 18)]),
       make('span', {}, toast.words),
       ...(toast.plain === true ? [] : [make('button', { type: 'button', class: 'undo', 'data-nav': 'undo', 'aria-label': 'Undo' }, glyph('undo', 20))]),
+      ...(toast.act === undefined ? [] : [make('button', { type: 'button', class: 'onward', 'data-nav': 'go' }, toast.act.label)]),
       make('button', { type: 'button', class: 'tx2', 'aria-label': 'Dismiss', 'data-nav': 'dismiss' }, glyph('close', 18)),
     );
     node.classList.toggle('plain', toast.plain === true);
@@ -839,14 +840,20 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     }
   }
 
-  const leaveForAnother = () => {
-    memory.close({ refocus: false });
+  /** Leaves what is on screen for another; false while a page over the chat asks first, after which `then` is done. */
+  const leaveForAnother = (then) => {
+    if (memory.close({ refocus: false, then }) === false) {
+      // The menu gives way to the question.
+      void closeMenu(false);
+      return false;
+    }
     renaming = null;
     closePop();
+    return true;
   };
 
   const choose = async (entry, keyboard) => {
-    leaveForAnother();
+    if (!leaveForAnother(() => void choose(entry, keyboard))) return;
     void closeMenu(false);
     const same = entry === current();
     // It is there under the scrim at once, so all that moves is the menu.
@@ -870,12 +877,10 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     else if (nav === 'menu') openMenu();
     else if (nav === 'close') void closeMenu();
     else if (nav === 'back') {
-      leaveForAnother();
-      back();
+      if (leaveForAnother(() => act(target, keyboard))) back();
     }
     else if (nav === 'new') {
-      leaveForAnother();
-      fresh();
+      if (leaveForAnother(() => act(target, keyboard))) fresh();
     } else if (nav === 'main') void choose(store.main, keyboard);
     else if (nav === 'open') void choose(entryAt(key), keyboard);
     else if (nav === 'titlemenu' || nav === 'rowmenu') {
@@ -886,6 +891,11 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     else if (nav === 'save') void saveRename();
     else if (nav === 'undo') undo(keyboard);
     else if (nav === 'dismiss') dismiss(keyboard);
+    else if (nav === 'go') {
+      const { act } = toast ?? {};
+      dismiss(keyboard);
+      act?.run();
+    }
     else if (nav === 'clear') {
       query = '';
       const field = drawer.querySelector('input');
@@ -1073,10 +1083,11 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (wide && !fits(ROOM_BESIDE)) window.setTimeout(draw, KEYBOARD_MS);
   });
 
-  /** Says `words` in the toast, with nothing to undo; false while an offer to undo a delete still stands there. */
-  const tell = (words) => {
+  /** Says `words` in the toast, with nothing to undo, as something that went wrong unless `done`; false while an offer to undo a delete still stands there. */
+  /** `act` is a way on from what is said: its `label`, and what it `run`s. */
+  const tell = (words, { done = false, act } = {}) => {
     if (toast !== null && toast.plain !== true && toast.stays !== true) return false;
-    setToast({ words, plain: true });
+    setToast({ words, plain: true, ...(done ? { done } : {}), ...(act === undefined ? {} : { act }) });
     draw();
     return true;
   };
@@ -1088,6 +1099,12 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     /** Takes the given toast off, when it still stands. */
     drop: (given) => {
       if (toast !== given) return;
+      setToast(null);
+      draw();
+    },
+    /** Takes off the word that something was sent, when the form for the next one opens. */
+    passed: () => {
+      if (toast?.done !== true) return;
       setToast(null);
       draw();
     },

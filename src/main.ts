@@ -42,6 +42,9 @@ import { loadDepartments } from './reminders/departments';
 import { findRecipient } from './reminders/directory';
 import { LinearUsers } from './reminders/dueReads';
 import { snoozedForToday, unreachedNames } from './reminders/morningBrief';
+import { PrismaCaseStore } from './feedback/caseStore';
+import { loadFeedback } from './feedback/circles';
+import { FEEDBACK_TICK_MS } from './feedback/delivery';
 import { PrismaStore } from './store/prismaStore';
 import { sendHtmlText, type LinkButton } from './htmlSend';
 import { randomPick } from './text';
@@ -119,8 +122,10 @@ async function main(): Promise<void> {
   const ownerChat = alertRecipient(process.env, register.owner);
   // The idea inbox belongs to the access register's owner only; the alert recipient never receives it.
   const ideasOwner = register.owner ?? null;
+  const feedbackConfig = loadFeedback();
   const app = createApp({
     ideasOwner,
+    ...(feedbackConfig === null ? {} : { feedback: { config: feedbackConfig, openStore: (circles) => new PrismaCaseStore(prisma, circles, systemClock) } }),
     token: env.BOT_TOKEN,
     store,
     logger,
@@ -282,7 +287,7 @@ async function main(): Promise<void> {
   await app.bot.init();
   // The command menus run in the background: a hung Telegram request must not hold back polling or the timers.
   app.reminders?.syncProfile().catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
-  syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders?.mode === 'all', ...(ideasOwner === null ? {} : { ideasOwner }), ...(calendarConfig.on ? { calendarAdmin: calendarConfig.settings.adminTelegramId } : {}) }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
+  syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders?.mode === 'all', ...(ideasOwner === null ? {} : { ideasOwner }), feedback: feedbackConfig !== null, ...(calendarConfig.on ? { calendarAdmin: calendarConfig.settings.adminTelegramId } : {}) }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
   // Patch notes go out in the background too; a failed send is logged, retried at the next start, and never holds back polling.
   if (ownerChat === null && (process.env.ALERT_TELEGRAM_ID?.trim() ?? '') !== '') {
     logger.warn({ event: 'alert_recipient_invalid' }, 'ALERT_TELEGRAM_ID is not a positive Telegram user id: patch notes are not sent');
@@ -341,6 +346,8 @@ async function main(): Promise<void> {
     runChatReminderTick({ store, api: app.bot.api, logger, clock: systemClock, linkTargets: app.linkTargets }),
     { runNow: true },
   );
+  const { feedback } = app;
+  const stopFeedback = feedback === null ? null : scheduleEvery(logger, 'feedback', FEEDBACK_TICK_MS, () => feedback.tick(), { runNow: true });
   const stopIdeasDigest =
     ideasOwner === null
       ? (): void => {}
@@ -373,7 +380,7 @@ async function main(): Promise<void> {
             ...(pagesOn
               ? {
                   pages: { store, access: app.access, reads: app.answerDeps.memory, ...(app.answerDeps.memberPage === undefined ? {} : { memberPage: app.answerDeps.memberPage }), botToken: env.BOT_TOKEN },
-                  chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: env.BOT_TOKEN },
+                  chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: env.BOT_TOKEN, ...(app.feedback === null ? {} : { feedback: app.feedback.desk }) },
                 }
               : {}),
           })
@@ -406,6 +413,7 @@ async function main(): Promise<void> {
     stopReminders();
     stopPoll();
     stopChatReminders();
+    stopFeedback?.();
     stopIdeasDigest();
     stopConversationSweep();
     stopPagesPurge();

@@ -60,3 +60,42 @@ export function caller(initData) {
     }
   };
 }
+
+/**
+ * A way out of Telegram's own that is held for as long as anyone needs it: each need is counted under its own name,
+ * so that one cannot give the way back while another still holds it.
+ */
+const held = (hold, release) => {
+  const needs = new WeakMap();
+  return (webApp, on, who) => {
+    if (webApp === null || webApp === undefined) return;
+    const names = needs.get(webApp) ?? new Set();
+    needs.set(webApp, names);
+    if (on) names.add(who);
+    else if (!names.delete(who)) return;
+    try {
+      webApp[names.size > 0 ? hold : release]?.();
+    } catch {
+      // Older clients lack the calls.
+    }
+  };
+};
+const swipes = held('disableVerticalSwipes', 'enableVerticalSwipes');
+const closing = held('enableClosingConfirmation', 'disableClosingConfirmation');
+
+/** Telegram takes a finger that goes down for its own way out of the app; while a sheet is open it is the sheet's. */
+export function keepsVertical(webApp, on, who = 'sheet') {
+  swipes(webApp, on, who);
+}
+
+/** Telegram asks before it closes the app while something here would be lost. */
+export function keepsOpen(webApp, on, who) {
+  closing(webApp, on, who);
+}
+
+/** The words after `/feedback` in a field, which open the feedback form instead of being sent; null for any other. */
+export function feedbackWords(value) {
+  // As the server takes it: also with the bot's name behind it, and with punctuation before the words.
+  const command = /^\s*\/feedback(?:@\w+)?(?!\w)[\s:;,.!?\-\u2013\u2014]*([\s\S]*)$/i.exec(value);
+  return command === null ? null : command[1].trim();
+}

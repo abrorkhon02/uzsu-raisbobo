@@ -785,36 +785,43 @@ Overrules: nothing.
 
 Decision: a search of the chat memory asked in a person's main chat or a separate chat reads all their own conversations that are not deleted, threads included; asked in a thread or a group it reads what it read before. A hit of another conversation carries the name of that chat, and an answer that rests on it names the chat and the day. The prompt lists up to 8 other separate chats by title and date. Rank and origins are still judged per message, and an answer drawn from a group or its files is found only in the conversation it is in. A message is forgotten or saved only from the conversation it is in.
 Why: owner, 2026-12-23, use of other chats "yes". What was settled in a separate chat was not found from the main chat.
-Status: built, not released.
+Status: released 2026-12-24 with #166.
 Overrules: none.
 
 ### D-107 2026-12-23 The menu stands open on a wide window
 
 Decision: from 872 px of width and 600 px of height the Mini App's menu stands open beside the chat as a column of 312 px. It can be hidden with its button, and the device remembers that. Under either limit it is the drawer, unchanged. Ctrl or Cmd with the full stop is not bound.
 Why: owner, 22 Dec 2026, approved board of the wide screens. A wide window has room for the list and the chat at once.
-Status: built, not released.
+Status: released 2026-12-24 with #167.
 Overrules: nothing.
 
 ### D-108 2026-12-23 The phone keyboard stays as it is, and a thread is offered in blue
 
 Decision: with the phone keyboard open, the plus menu opens and closes over it, so nothing moves. Opening the card of a person named in a sent message never opens the keyboard. The Quote and Reply pop-up is gray in the dark scheme and stays blue in the light one. "Continue in a thread" is a blue button with the thread icon, the same under a cut answer and under a full one. It stands under the answer, leftmost, before the actions.
 Why: owner, 2026-12-23, after using the app on the phone. The gray text link was easy to miss.
-Status: built, not released.
+Status: released 2026-12-24 with #167.
 Overrules: the gray style of the offered thread link.
 
 ### D-109 2026-12-23 No jokes in answers about UzSU work
 
 Decision: a concrete question about working with or in UzSU gets a friendly, plain answer without a joke, for every rank, in private and in groups. The TL;DR of an opinion on UzSU work is serious too. Banter, small talk and questions that are not fully serious may be joked with. In doubt the answer is serious.
 Why: owner, 2026-12-23.
-Status: built, not released.
+Status: released 2026-12-24 with #167.
 Overrules: the rule that every answer carries a little humour, and D-007 for concrete work questions.
 
 ### D-110 2026-12-23 Rais keeps notes about a person, private to them
 
 Decision: Rais notes lasting things a person says about themselves on his own, says so under the answer, and one press takes it back. The notes are private to that person, the same in Telegram and in the app, and never used in a group. Memory is a page of its own in the app. Taking something back is shown as a curved arrow, never as a word.
 Why: owner, 2026-12-23. People should not have to tell Rais the same thing twice, and must stay in control of what he keeps.
-Status: built, not released.
+Status: released 2026-12-24 with #168.
 Overrules: the word "Undo" wherever the app showed it.
+
+### D-111 2026-12-23 Feedback goes through Rais, and rules in code choose the readers
+
+Decision: everyone sends feedback to Rais. Fixed rules in code choose the readers from the kind, the persons concerned and the country, and nobody reads feedback about themselves. The model only proposes kind and persons, and in doubt the narrower audience reads. Anonymous is a setting of the case, never a second way of sending, and nothing about the sender of such a case is stored. Feedback about a person listed in `globalOnlyAbout` goes to UzSU Global only, which is the owner alone for now. Feedback about UzSU Global itself goes by private message to the heads of the country the case is about, for Germany the two German heads, otherwise two members of the Star Chamber, for now. The form is a page of its own, and each kind has an icon.
+Why: owner, 2026-12-23. People did not know whom to tell, the Feedback Toaster serves Germany only, and leaders sit in the very groups that would read feedback about them.
+Status: released 2026-12-24, the move from the Toaster is open. The tables, the rules, the store, `/feedback`, the proposal by the model, the draft card, the delivery to the readers and what readers and senders do with a case in Telegram, the pinned board of open cases in each group and the reminder after 3 quiet days, the form and "My cases" exist. Names of the register are shown only to people Rais serves. A name that fits nobody is kept as the sender wrote it and shown to the readers only; one word of it, of three letters or more, that begins a word in the name of somebody of UzSU Global is enough to count the case as about that person, so in doubt it does not reach them. The same word then takes out the readers of feedback about UzSU Global whom it fits. The price is a wrong match: a case about somebody who shares such a name goes to those readers instead of UzSU Global, or cannot be sent when nobody is left. A case about UzSU Global itself cannot be sent while `aboutGlobal` names nobody for its country.
+Overrules: nothing.
 
 ### D-112 2026-12-24 Tasks are reminded in the group of their board
 
@@ -831,18 +838,18 @@ Decision: the Linear board of a task names the group that shows it.
 Each task gets a silent post in its place, and the person gets one private message with sound that links to the posts of the groups they are in. Tasks are sorted by person. The exec and leadership groups come first; department groups with a "Task Mgmt" topic come after the test. The Global team is not part of the leadership rule. A task with the label "leadership" is never shown in a department topic, also with the settings form for one group: without a leadership group it is shown in no group. Only groups of kind `exec` in the access register may show tasks.
 Why: owner, 2026-12-24. A task belongs where its team talks, and the private message alone was not seen by the team.
 Only tasks with a due date are reminded, so a new assigned task without one is asked about once before its card is posted.
-Status: built, not released.
+Status: released 2026-12-24 with #169.
 Overrules: private reminders only (2026-12-22) and the private-first part of D-088.
 
 ### D-113 2026-12-23 Email addresses are written normally
 
 Decision: Rais writes an email address the way it is typed, in every chat, the app and plain text. Web addresses keep the link rule.
 Why: owner, 2026-12-23. Addresses came out as `name[@]site[.]com`, which nobody can copy.
-Status: built, not released.
+Status: released 2026-12-24 with #167.
 Overrules: the part of the link rule that made email addresses inert.
 
 ### D-114 2026-12-23 A German phrase now and then
 
 Decision: where joking is allowed, Rais mixes a short, funny German phrase into about one reply in four, at random, whatever the language of the chat, without a translation. The phrase is decoration and never carries information, because many readers, in the UK above all, know no German. Never in an answer to a serious question (D-109).
 Why: owner, 2026-12-23, to show that Rais is made in Germany.
-Status: built, not released.
+Status: released 2026-12-24 with #167.

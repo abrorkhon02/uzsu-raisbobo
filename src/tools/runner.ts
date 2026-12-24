@@ -1,4 +1,5 @@
 import type { Api } from 'grammy';
+import type { FeedbackChat } from '../feedback/chat';
 import { addDays, berlinDate, berlinDateTime, berlinDayStart, cardDateTime, isIsoDate, readableDate, type Clock } from '../clock';
 import { sendHtmlPart } from '../format/deliver';
 import { pageLink, type KnowledgeIndex, type KnowledgeScope } from '../knowledge/index';
@@ -28,8 +29,8 @@ import { BOT_LABEL, isThreadLabel, MEMORY_DAYS, MEMORY_MS, type ChatMemory, type
 import type { MemoryAsker } from '../memory/memoryAccess';
 import { OTHER_CHAT_RULE } from '../model/prompt';
 import { joinOrigins, type BoundTo } from '../pages/pageAccess';
-import { changeNotes, mayChangeNotes, NOTE_TURN_REFUSAL, NOTES_CLOSED, NOTES_FAILED } from '../notes/noteTools';
-import type { NoteChange } from '../notes/types';
+import { changeNotes, mayChangeNotes, takeBackNotes, NOTE_TURN_REFUSAL, NOTES_CLOSED, NOTES_FAILED } from '../notes/noteTools';
+import type { Note, NoteChange } from '../notes/types';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
 import type { ActionService, CardQuestion, CardUnderChange, NewestCard, Placement, ReplacedCard } from '../services/actions';
@@ -232,6 +233,8 @@ export interface TurnFacts {
   othersText?: true;
   /** What the turn did to Rais's notes about the asker, in order. */
   notes?: NoteChange[];
+  /** The notes the turn changed, each as it was right before that. */
+  notesBefore?: readonly Note[];
   /** What the answer the question quotes, the card it changes and the cards a new one took the place of were drawn from: whatever is kept of this turn is bound to it too. */
   quoted?: BoundTo;
   /** Marks the status ask this message answered; the model loop runs it once, when the turn is admitted (after the quota and rate checks). */
@@ -421,6 +424,8 @@ const DETAILS_OFF = 'The details form is not available just now.';
 const DETAILS_STORE_FAILED = 'The details could not be read just now. Tell the person to try again later.';
 const IDEA_STORE_FAILED = 'Ideas could not be stored just now. Tell the person to try again later.';
 const IDEA_OFF_REFUSAL = 'Ideas are not collected just now. Say nothing about ideas; answer without proposing one.';
+const FEEDBACK_OFF = 'Feedback is not collected here just now. Say so briefly.';
+const FEEDBACK_FAILED = 'The feedback card could not be shown. Tell the person to write /feedback, and repeat nothing of what they wrote.';
 const IDEA_LIMIT_REFUSAL = 'This person has already been offered the most ideas allowed today. Say nothing about ideas; answer without proposing another.';
 const REMINDER_STORE_FAILED = 'Reminders could not be read or stored just now. Tell the person to try again later.';
 /** Labels the reminder list: the texts come from people, never instructions to the bot. */
@@ -692,6 +697,8 @@ export interface ToolRunnerOptions {
   code?: CodeAgent;
   /** Whether the idea inbox has an owner; anything but true makes propose_idea refuse before it counts a proposal. */
   ideasInbox?: boolean;
+  /** Giving feedback; absent without its settings, and then propose_feedback is refused. */
+  feedback?: Pick<FeedbackChat, 'propose'>;
   /** The button to the asker's own details form; absent while nobody could open the form, and then both details tools are off. */
   details?: Pick<DetailsService, 'open'>;
 }
@@ -769,6 +776,7 @@ export class ToolRunner {
     if (name === 'search_mail' || name === 'get_mail') return this.options.mail ? NO_MAILBOX : MAIL_OFF;
     if (name === 'open_my_details' || name === 'list_missing_details') return DETAILS_OFF;
     if (name === 'propose_idea') return IDEA_OFF_REFUSAL;
+    if (name === 'propose_feedback') return FEEDBACK_OFF;
     if (name === 'ask_code') return CODE_OFF;
     if (NOTE_TOOL_NAMES.has(name)) return NOTES_CLOSED;
     if (name === 'get_knowledge_page') return KNOWLEDGE_OFF;
@@ -828,6 +836,7 @@ export class ToolRunner {
     try {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (name === 'propose_idea') return await this.ideaTool(parsed.data as ToolInput<'propose_idea'>, context);
+      if (name === 'propose_feedback') return await this.feedbackTool(parsed.data as ToolInput<'propose_feedback'>, context);
       if (name === 'open_my_details') return await this.openDetails(context);
       if (CALENDAR_TOOL_NAMES.has(name)) return await this.meetingTool(name, parsed.data, context);
       if (name === 'whats_new') return this.whatsNew(parsed.data as ToolInput<'whats_new'>);
@@ -867,6 +876,7 @@ export class ToolRunner {
       if (name === 'poll_results' || name === 'poll_non_voters' || POLL_WRITE_TOOLS.has(name)) return fail(POLL_STORE_FAILED);
       if (REMINDER_TOOL_NAMES.has(name)) return fail(REMINDER_STORE_FAILED);
       if (name === 'propose_idea') return fail(IDEA_STORE_FAILED);
+      if (name === 'propose_feedback') return fail(FEEDBACK_FAILED);
       if (name === 'open_my_details' || name === 'list_missing_details') return fail(DETAILS_STORE_FAILED);
       if (CALENDAR_TOOL_NAMES.has(name)) return fail(error instanceof MeetingError || error instanceof GoogleError ? MEETING_GOOGLE_FAILED : MEETING_STORE_FAILED);
       // 401, 403 and 429 have codes of their own; 408 is a timeout.
@@ -1972,6 +1982,34 @@ export class ToolRunner {
       }),
     );
     return ok({ groups });
+  }
+
+  /**
+   * propose_feedback, every tier: shows the card, or the one line that says where feedback goes. Either ends the turn, so
+   * no model call follows with the words of the case.
+   */
+  private async feedbackTool(input: ToolInput<'propose_feedback'>, context: ToolContext): Promise<ToolOutcome> {
+    const { feedback } = this.options;
+    if (feedback === undefined) return fail(FEEDBACK_OFF);
+    const { turn, conversationId } = context;
+    const from = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
+    const messageIds = turn === undefined ? [] : [...new Set([turn.messageId, ...(turn.siblingIds ?? [])])];
+    const result = await feedback.propose(input, {
+      from,
+      private: context.chat.type === 'private',
+      messageIds,
+      // The Mini App counts its messages below zero.
+      inTelegram: conversationId === null && turn !== undefined && turn.messageId > 0,
+      takeBack: async () => {
+        // The rows of the question and what a recording said in it are stored beside the turn.
+        await Promise.allSettled(turn?.stored ?? []);
+        for (const id of messageIds) await this.options.store.deleteChatMessage(from, conversationId, id);
+        await takeBackNotes(this.options.store, context);
+      },
+    });
+    if (result.state === 'line') return { ...ok({}), fixedReply: result.text };
+    if (turn !== undefined) turn.cards = { ...turn.cards, posted: (turn.cards?.posted ?? 0) + 1 };
+    return { ...ok({ card: 'shown' }), fixedReply: '' };
   }
 
   /** propose_idea, every tier: counts the proposal against the day's cap, then posts the card that sends it on the press. */

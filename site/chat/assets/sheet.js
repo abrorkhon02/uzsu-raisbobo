@@ -2,16 +2,9 @@
 // it closes. One owner for every sheet; how a sheet comes in and leaves stays with the module that draws it.
 
 import { CURVE, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=22ceab49f190';
+import { keepsVertical } from './common.js?v=98a0073fd3a5';
 
-/** Telegram takes a finger that goes down for its own way out of the app; while a sheet is open it is the sheet's. */
-export function keepsVertical(webApp, on) {
-  try {
-    if (on) webApp?.disableVerticalSwipes?.();
-    else webApp?.enableVerticalSwipes?.();
-  } catch {
-    // Older clients lack the calls.
-  }
-}
+export { keepsVertical };
 
 /** How far down from its place a sheet stands right now. */
 export const sheetOff = (sheet) => Number(/^matrix\(([^)]*)\)$/.exec(globalThis.getComputedStyle(sheet).transform ?? '')?.[1].split(',')[5] ?? 0);

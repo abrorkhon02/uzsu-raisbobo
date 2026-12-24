@@ -45,7 +45,8 @@ export function followUpEntry(pageId, value, quote) {
 
 /**
  * Reads and clears the follow-up an answer page stored before sending the reader to the chat. The entry is removed
- * before it is parsed, so a reload never sends it twice. Null when it is missing, malformed or outside the limits.
+ * before it is parsed, so a reload never sends it twice. Null when it is missing, malformed or outside the limits;
+ * `{ feedback: true }` when the page sent the reader to the feedback form instead.
  */
 export function takeFollowUp(storage) {
   if (storage === undefined) return null;
@@ -64,6 +65,7 @@ export function takeFollowUp(storage) {
     return null;
   }
   if (value === null || typeof value !== 'object') return null;
+  if (value.feedback === true) return { feedback: true };
   return followUpEntry(value.pageId, value.text, value.quote);
 }
 
@@ -90,4 +92,67 @@ export function takeFromChat(storage, pageId) {
   } catch {
     return false;
   }
+}
+
+/** A key with its dashes, however they are spaced. It needs no digit: nothing else is written like this. */
+const DASHED = /(?<![a-z0-9])[a-z0-9]{4}(?:\s*\p{Pd}\s*[a-z0-9]{4}){3}(?![a-z0-9])/iu;
+/** Every place where sixteen letters or digits stand in one piece or in four groups, also where two places overlap. */
+const UNDASHED = /(?<![a-z0-9])(?=([a-z0-9]{4}(?:\s*[a-z0-9]{4}){3})(?![a-z0-9]))/giu;
+/** What may stand between the parts of a key that was typed, copied or spoken: spaces, dashes and the punctuation of a transcript. */
+const BETWEEN = /^[\s\u200B\u2060\u2212\p{Pd},.;:]*$/u;
+/** Whether a part of a key has both a letter and a digit. */
+const mixes = (part) => /[a-z]/i.test(part) && /\d/.test(part);
+
+/**
+ * The key that stands in more than four parts, or with `, . ; :` between them, found as `candidatesIn` of
+ * src/feedback/keys.ts finds it, or null. It needs a digit, and either single characters or two groups of four that mix
+ * letters and digits, since a list or a sentence with numbers adds up to sixteen too. Short words beside a key add up
+ * to sixteen as well, so of several places the one with the most such groups counts, then the one with the longer start.
+ */
+function spelledKey(text) {
+  const parts = [...text.matchAll(/[a-z0-9]+/gi)];
+  let best = null;
+  for (let first = 0; first < parts.length; first += 1) {
+    const taken = [];
+    let length = 0;
+    let marked = false;
+    let end = 0;
+    for (const { 0: part, index } of parts.slice(first, first + 16)) {
+      const between = taken.length === 0 ? '' : text.slice(end, index);
+      if (!BETWEEN.test(between)) break;
+      marked ||= /[,.;:]/.test(between);
+      taken.push(part);
+      length += part.length;
+      end = index + part.length;
+      if (length >= 16) break;
+    }
+    if (length !== 16 || (taken.length <= 4 && !marked) || !/\d/.test(taken.join(''))) continue;
+    const mixed = taken.filter((part) => part.length === 4 && mixes(part)).length;
+    if (mixed < 2 && !taken.every((part) => part.length === 1)) continue;
+    const head = taken[0].length;
+    if (best === null || mixed > best.mixed || (mixed === best.mixed && head > best.head)) best = { key: text.slice(parts[first].index, end), mixed, head };
+  }
+  return best;
+}
+
+/**
+ * The access key a text seems to hold, as it stands there, or null. Without dashes it needs a digit, since four short
+ * words look like that too; with spaces it also has to have two groups that mix letters and digits, or be the whole
+ * message, since a year among short words or an account number looks like that too. In more parts, or with punctuation
+ * between them, `spelledKey` decides.
+ */
+export function keyShaped(text) {
+  const dashed = DASHED.exec(text);
+  if (dashed !== null) return dashed[0];
+  const whole = text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  let key = null;
+  let most = -1;
+  for (const [, found] of text.matchAll(UNDASHED)) {
+    if (!/\d/.test(found)) continue;
+    const groups = found.replace(/\s+/g, '').match(/.{4}/g);
+    const mixed = /\s/.test(found) ? groups.filter(mixes).length : groups.length;
+    if ((mixed >= 2 || found === whole) && mixed > most) [key, most] = [found, mixed];
+  }
+  const spelled = spelledKey(text);
+  return spelled !== null && spelled.mixed > most ? spelled.key : key;
 }

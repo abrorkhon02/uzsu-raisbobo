@@ -25,6 +25,10 @@ import { pagedRowParts, type SummaryRowPart } from '../summaries/summaryRows';
 import { conversationTitle, wordsOfStored } from '../conversationTitle';
 import { FILE_QUESTION } from '../model/files';
 import { hasCodeBlock } from '../format/html';
+import type { FeedbackDesk } from '../feedback/desk';
+import { COMMAND } from '../feedback/ownership';
+import type { Sender } from '../feedback/types';
+import { feedbackCalls } from './feedbackCalls';
 import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
 import { Conversations, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
 import { mentionCalls, type MentionAction } from './mentionCalls';
@@ -44,6 +48,8 @@ export interface ChatDeps {
   /** The only path a post's answer takes to Telegram. */
   delivery: Pick<AnswerDelivery, 'deliver' | 'summaryAllowed'>;
   botToken: string;
+  /** The rules of feedback; its call is refused without them. */
+  feedback?: FeedbackDesk;
   /** The clock for sign-in age, the rate limit and the replay window; defaults to the system clock. */
   now?: () => Date;
 }
@@ -57,6 +63,8 @@ export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind
 
 export interface ChatApi {
   handle(action: ChatAction, userId: number, body: Record<string, unknown>): Promise<ChatOutcome>;
+  /** The call of the feedback pages. Apart from the others, since nothing may be logged of it but its status. */
+  feedback(sender: Sender, body: Record<string, unknown>): Promise<ChatOutcome>;
   /** Takes one file for a later send of the same person. */
   upload(userId: number, input: UploadInput): Promise<UploadOutcome>;
   /** Transcribes one recording for a later send of the same person and client id. */
@@ -82,6 +90,8 @@ export const UPLOAD_LIMIT = 30;
 export const VOICE_LIMIT = 30;
 /** Changes one person may make to the notes about them on the page within LIMIT_WINDOW_MS. */
 export const NOTE_LIMIT = 60;
+/** Searches for a person, looks with an access key and changes of cases one person may make on the feedback pages within LIMIT_WINDOW_MS. */
+export const FEEDBACK_LIMIT = 60;
 /** Conversations of one person, the main chat included, in which a turn may run at once. */
 export const RUNNING_MAX = 3;
 const LIMIT_WINDOW_MS = 10 * 60 * 1000;
@@ -243,6 +253,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const mayUpload = perPerson(UPLOAD_LIMIT);
   const mayVoice = perPerson(VOICE_LIMIT);
   const mayNote = perPerson(NOTE_LIMIT);
+  const mayFeedback = perPerson(FEEDBACK_LIMIT);
   const conversations = new Conversations(answer, now);
   const waiting = new WaitingFiles(() => now().getTime());
   const voices = new HeldVoices(() => now().getTime());
@@ -283,11 +294,15 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   const { calls: fieldCalls, picksNow, rowPicks } = mentionCalls({ answer });
-  const notes = noteCalls({ answer, now, mayChange: (userId) => mayNote(userId, now().getTime()) });
+  const holdsKey = async (texts: readonly string[]): Promise<boolean> => (await deps.feedback?.holdsKey(texts)) ?? false;
+  const notes = noteCalls({ answer, now, holdsKey, mayChange: (userId) => mayNote(userId, now().getTime()) });
+  const feedback = deps.feedback === undefined ? null : feedbackCalls({ answer, desk: deps.feedback, now, mayCall: (userId) => mayFeedback(userId, now().getTime()) });
   const calls = conversationCalls({
     answer,
     conversations,
     now,
+    feedback: feedback !== null,
+    holdsKey,
     removed: (userId, messageIds) => {
       for (const messageId of messageIds) {
         const entry = replays.get(`${userId}:${origins.get(`${userId}:${messageId}`)?.clientId}`);
@@ -396,9 +411,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   /**
    * The question of a send, or the outcome that ends it before any turn. A new question comes back at once and not as a
    * promise: the caller must record its turn before a second send of the same client id can look for it. `waitsIn` is
-   * the conversation its files and its recording were sent for, `runsIn` the one its turn runs in.
+   * the conversation its files were sent for, `runsIn` the one its turn runs in, and `spoken` what was heard for a spoken
+   * send, null when that is gone.
    */
-  const askedBy = (userId: number, waitsIn: ConversationId, runsIn: ConversationId, clientId: string, current: ReplayEntry | undefined, typed: string, fileIds: string[], voice: boolean): Asked | ChatOutcome | Promise<Asked | ChatOutcome> => {
+  const askedBy = (userId: number, waitsIn: ConversationId, runsIn: ConversationId, current: ReplayEntry | undefined, typed: string, fileIds: string[], spoken: ReturnType<HeldVoices['heard']> | undefined): Asked | ChatOutcome | Promise<Asked | ChatOutcome> => {
     /** `otherwise`, unless the person holds no tier: then the refusal. */
     const unlessRefused = async <T>(otherwise: T): Promise<T | ChatOutcome> => ((await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : otherwise);
     // A replay is checked at entry like a new send, before it waits on the turn it repeats.
@@ -407,10 +423,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (crowded(userId, runsIn)) return unlessRefused<ChatOutcome>({ kind: 'busy', crowded: true });
     const held = waiting.hold(userId, waitsIn, fileIds);
     if (held === null) return unlessRefused<ChatOutcome>({ kind: 'files_gone' });
-    if (!voice) return { text: typed, claim: current?.claim ?? { counted: false }, held };
-    const heard = voices.heard(userId, waitsIn, clientId);
-    if (heard === null) return unlessRefused<ChatOutcome>({ kind: 'voice_gone' });
-    return { text: heard.transcript, claim: current?.claim ?? heard.claim, held };
+    if (spoken === undefined) return { text: typed, claim: current?.claim ?? { counted: false }, held };
+    if (spoken === null) return unlessRefused<ChatOutcome>({ kind: 'voice_gone' });
+    return { text: spoken.transcript, claim: current?.claim ?? spoken.claim, held };
   };
 
   /** Seen up to the last message date `row` was read with. A mark that fails costs neither the answer nor the history. */
@@ -442,6 +457,18 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const decision = newDecision(answer);
     const target: OpenConversation | NewConversationTarget | ChatOutcome = starts ? await conversations.begin(userId, clientId, body, decision) : await conversations.open(userId, body.conversation, decision);
     if ('kind' in target) return target;
+    // An access key would join its anonymous case to the person who writes it here: nothing of the message is kept or read by the model.
+    // The turn asks with the transcript looked at here, and never with one that is heard after it.
+    const waitsIn = starts ? null : target.id;
+    const spoken = voice ? voices.heard(userId, waitsIn, clientId) : undefined;
+    const words = (spoken?.transcript ?? typed).trim();
+    // The command of the feedback form is for neither the chat nor the model: the page opens the form with the words behind it.
+    const places = deps.feedback === undefined ? [] : await deps.feedback.placesOf(words);
+    const taken = places === null || places.length > 0 ? 'access_key' : feedback !== null && COMMAND.test(words) ? 'feedback' : null;
+    if (taken !== null) {
+      if (voice) voices.letGo(userId, clientId);
+      return (await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : { kind: 'ok', body: { state: taken, ...(taken === 'access_key' && !voice && places !== null ? { keys: places } : {}) } };
+    }
     const { id: conversationId, origin } = target;
     if (origin !== undefined && fileIds.length > 0) return { kind: 'bad_request' };
     const followedPage = starts ? undefined : pageId;
@@ -482,7 +509,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
     if (current?.removed === true) return { kind: 'refused' };
     const picks = current?.picks ?? sentPicks;
-    const found = askedBy(userId, starts ? null : conversationId, conversationId, clientId, current, typed, fileIds, voice);
+    const found = askedBy(userId, waitsIn, conversationId, current, typed, fileIds, spoken);
     const asked = found instanceof Promise ? await found : found;
     if ('kind' in asked) return asked;
     const { replayed } = asked;
@@ -985,6 +1012,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   return {
+    feedback: async (sender, body) => (feedback === null ? { kind: 'refused' } : feedback(sender, body)),
     upload: (userId, input) => uploadCall({ access: answer.access, details: answer.details, logger: answer.logger, waiting, conversation: sentFor(userId, input.conversation), mayUpload: () => mayUpload(userId, now().getTime()) }, userId, input),
     voice: (userId, input) =>
       voiceCall(

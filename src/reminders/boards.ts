@@ -1,24 +1,21 @@
 import { createHash } from 'node:crypto';
 import type { Api } from 'grammy';
-import { GrammyError } from 'grammy';
 import type { Clock } from '../clock';
 import type { LinearClient, LinearIssue } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
+import { syncPinnedBoard, type BoardOutcome } from '../pinnedBoard';
 import type { Store } from '../store/types';
 import { boardBody, boardFooter, board as boardCopy, type BoardLine, type BoardSection } from './copy';
 import { berlinDate, berlinTime } from './dates';
 import { allPlaces, groupOf, placeOf, type DepartmentsConfig, type Place } from './departments';
-import { HTML_OPTIONS, visibleLength } from './html';
+import { visibleLength } from './html';
 import { assigneeLabel, isDoneState, isRemoved, listBoardIssues, OPEN_STATE_TYPES, orderTasks } from './issues';
 
 /** Lines shown per section, tried in turn until the message fits Telegram's limit. */
 export const SECTION_CAPS = [12, 10, 8, 6, 4, 3, 2, 1];
 /** Visible characters a board may use; Telegram allows 4096. */
 const BOARD_LIMIT = 4000;
-
-/** Stored for a board in a group without topics. */
-const NO_TOPIC = 0;
 
 export interface BoardServiceOptions {
   store: Store;
@@ -46,25 +43,6 @@ export interface BoardSummary {
   /** Boards pinned during this refresh (new boards and retries). */
   pinned: number;
   failures: number;
-}
-
-type Outcome = { result: 'posted' | 'edited' | 'unchanged'; pinned: boolean };
-
-function isGone(error: unknown): boolean {
-  return (
-    error instanceof GrammyError &&
-    error.error_code === 400 &&
-    /message to edit not found|MESSAGE_ID_INVALID|message can't be edited/i.test(error.description)
-  );
-}
-
-/** Telegram answers 400 when the message is pinned already; that is the state wanted. */
-function isAlreadyPinned(error: unknown): boolean {
-  return error instanceof GrammyError && error.error_code === 400 && /already pinned/i.test(error.description);
-}
-
-function isNotModified(error: unknown): boolean {
-  return error instanceof GrammyError && error.error_code === 400 && /message is not modified/i.test(error.description);
 }
 
 /**
@@ -172,65 +150,25 @@ export class BoardService {
     return body;
   }
 
-  private async sync(place: Place, issues: LinearIssue[], today: string, now: Date): Promise<Outcome> {
+  private async sync(place: Place, issues: LinearIssue[], today: string, now: Date): Promise<BoardOutcome> {
     const { store, api, logger } = this.options;
     const body = this.render(place, issues, today);
     const text = `${body}\n\n${boardFooter(berlinTime(now))}`;
     const contentHash = createHash('sha256').update(body).digest('hex');
-    const { chatId } = place;
-    const topicId = place.topicId ?? NO_TOPIC;
-
-    const stored = await store.getBoard(place.key);
-    // A board stored for another chat or topic (the config moved) is not this place's message.
-    const current = stored && stored.chatId === chatId && stored.topicId === topicId ? stored : null;
-    if (current) {
-      let result: Outcome['result'] = 'unchanged';
-      if (current.contentHash !== contentHash) {
-        try {
-          await api.editMessageText(chatId, current.messageId, text, HTML_OPTIONS);
-          result = 'edited';
-        } catch (error) {
-          if (isNotModified(error)) {
-            result = 'unchanged';
-          } else if (isGone(error)) {
-            logger.info({ event: 'board_message_gone' }, 'board message is gone, posting a new one');
-            return this.post(place, text, contentHash, now);
-          } else {
-            throw error;
-          }
-        }
-      }
-      // A board whose pin failed earlier is pinned now, silently.
-      const pinned = current.pinned || (await this.pin(chatId, current.messageId));
-      if (current.contentHash !== contentHash || pinned !== current.pinned) await store.saveBoard({ ...current, contentHash, pinned }, now);
-      return { result, pinned: pinned && !current.pinned };
-    }
-    return this.post(place, text, contentHash, now);
-  }
-
-  /** Posts a new board and tries to pin it; it is stored unpinned when pinning fails, and retried at the next poll. */
-  private async post(place: Place, text: string, contentHash: string, now: Date): Promise<Outcome> {
-    const { store, api } = this.options;
-    const { key, chatId, topicId } = place;
-    const sent = await api.sendMessage(chatId, text, { ...HTML_OPTIONS, ...(topicId === undefined ? {} : { message_thread_id: topicId }), disable_notification: true });
-    const pinned = await this.pin(chatId, sent.message_id);
-    await store.saveBoard({ departmentKey: key, chatId, topicId: topicId ?? NO_TOPIC, messageId: sent.message_id, contentHash, pinned }, now);
-    return { result: 'posted', pinned };
-  }
-
-  /** Pins silently. Already pinned counts as pinned; any other refusal is logged once per message and the pin is tried again at every poll. */
-  private async pin(chatId: number, messageId: number): Promise<boolean> {
-    const { api, logger } = this.options;
-    const message = `${chatId}:${messageId}`;
-    try {
-      await api.pinChatMessage(chatId, messageId, { disable_notification: true });
-      this.unpinned.delete(message);
-      return true;
-    } catch (error) {
-      if (isAlreadyPinned(error)) return true;
-      if (!this.unpinned.has(message)) logError(logger, error, 'board_pin_failed');
-      this.unpinned.add(message);
-      return false;
-    }
+    const { key, chatId } = place;
+    return syncPinnedBoard(
+      {
+        store,
+        api,
+        onGone: () => logger.info({ event: 'board_message_gone' }, 'board message is gone, posting a new one'),
+        onPinRefused: (error, messageId) => {
+          const message = `${chatId}:${messageId}`;
+          if (!this.unpinned.has(message)) logError(logger, error, 'board_pin_failed');
+          this.unpinned.add(message);
+        },
+      },
+      { key, chatId, topicId: place.topicId ?? null, text, contentHash },
+      now,
+    );
   }
 }

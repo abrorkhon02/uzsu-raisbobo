@@ -1,7 +1,9 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { changeNotes, takeBackNotes } from '../../src/notes/noteTools';
 import { purgeNotesOf } from '../../src/notes/prismaNoteStore';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ConversationId } from '../../src/store/types';
+import type { ToolContext } from '../../src/tools/runner';
 import { testPrisma, truncateAll } from '../helpers/harness';
 
 const prisma = testPrisma();
@@ -72,6 +74,55 @@ describe('a replaced note', () => {
 
     expect(await notes.undo(AMINA, change, LATER)).toEqual({ state: 'undone', verb: 'updated', text: 'No calls before 10', noteId: note });
     expect((await notes.list(AMINA)).notes).toEqual([{ id: note, text: 'No calls before 10', version: 3, at: NOW, source: { conversation: null, title: null } }]);
+  });
+});
+
+describe('the take-back of what a turn noted', () => {
+  const WORDS = 'The regatta meeting ran over';
+
+  it.each<[string, boolean]>([
+    ['the person edited after the turn began', true],
+    ['was made elsewhere after the turn began', false],
+  ])('leaves a note that %s as it was before the turn wrote over it twice', async (_what, existed) => {
+    const context = { tier: 'member', askerId: AMINA, conversationId: null, turn: { messageId: 1, date: NOW, chatTitle: null, askerText: WORDS } } as unknown as ToolContext;
+    const noted = (text: string, replaces?: string) => changeNotes(store, { name: 'remember', input: { text, said: WORDS, ...(replaces === undefined ? {} : { replaces: replaces.slice(0, 8) }) } }, context, LATER);
+    const before = existed ? (await kept('No calls before 10')).note : null;
+
+    await noted('Was at the regatta meeting');
+    let id: string;
+    if (before === null) {
+      id = (await kept('No calls before 12')).note;
+    } else {
+      id = before;
+      await notes.edit(AMINA, id, 1, 'No calls before 12', LATER);
+    }
+    await noted('Talked about the regatta', id);
+    await noted('Disliked the regatta', id);
+    await takeBackNotes(store, context);
+
+    expect(await texts()).toEqual(['No calls before 12']);
+  });
+
+  it('keeps no word of the turn when the person then forgot the note it wrote over', async () => {
+    const { note } = await kept('No calls before 10');
+    const before = (await notes.list(AMINA)).notes;
+    const { change } = await kept('Was at the regatta meeting', { replaces: note, now: LATER });
+    await notes.forget(AMINA, [note], LATER);
+
+    await notes.revert(AMINA, [change], before);
+
+    expect((await prisma.memoryChange.findMany()).map((row) => [row.text, row.previous])).toEqual([[null, null]]);
+    expect(await prisma.memoryNote.count()).toBe(0);
+  });
+
+  it('keeps no word of a note the turn made and the person then forgot', async () => {
+    const { note, change } = await kept('Was at the regatta meeting');
+    await notes.forget(AMINA, [note], LATER);
+
+    await notes.revert(AMINA, [change], []);
+
+    expect(await prisma.memoryChange.findMany()).toEqual([]);
+    expect(await prisma.memoryNote.count()).toBe(0);
   });
 });
 

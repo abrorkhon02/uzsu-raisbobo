@@ -8,6 +8,8 @@ export interface NoteCallDeps {
   now: () => Date;
   /** Counts one change by this person; false over the limit. */
   mayChange: (userId: number) => boolean;
+  /** Whether one of these texts holds the access key of a case. */
+  holdsKey: (texts: readonly string[]) => Promise<boolean>;
 }
 
 export type NoteAction = 'notes' | 'noteedit' | 'notedelete' | 'noterestore' | 'notesclear' | 'noteswitch' | 'noteundo';
@@ -15,6 +17,13 @@ export type NoteAction = 'notes' | 'noteedit' | 'notedelete' | 'noterestore' | '
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const isId = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 const REFUSED: ChatOutcome = { kind: 'refused' };
+
+/** Runs a call for a person who holds a tier now. */
+export async function admitted(access: Pick<AnswerTurnDeps['access'], 'provenTier'>, userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> {
+  const tier = await access.provenTier(userId, { fresh: true });
+  if (tier === null) return { kind: 'busy' };
+  return tier.kind === 'none' ? REFUSED : work();
+}
 
 function shownNote({ id, text, at, version, source }: Note): Record<string, unknown> {
   return { id, text, at: at.toISOString(), version, ...(source === undefined ? {} : { source }) };
@@ -24,16 +33,10 @@ function shownNote({ id, text, at, version, source }: Note): Record<string, unkn
  * The calls of the Memory page and of the arrow under an answer. Each acts on the notes of the signed-in person only and
  * answers every other id, a malformed one included, with the one refusal. All of them work while the notes are off.
  */
-export function noteCalls({ answer, now, mayChange }: NoteCallDeps): Record<NoteAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
+export function noteCalls({ answer, now, mayChange, holdsKey }: NoteCallDeps): Record<NoteAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
   const { access, store } = answer;
 
-  /** Runs a call for a person who holds a tier now. */
-  const admitted = async (userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> => {
-    const tier = await access.provenTier(userId, { fresh: true });
-    if (tier === null) return { kind: 'busy' };
-    return tier.kind === 'none' ? REFUSED : work();
-  };
-  const changing = (userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> => admitted(userId, () => (mayChange(userId) ? work() : Promise.resolve({ kind: 'limited' })));
+  const changing = (userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> => admitted(access, userId, () => (mayChange(userId) ? work() : Promise.resolve({ kind: 'limited' })));
 
   const listed = async (userId: number, id: string): Promise<Record<string, unknown>> => {
     const note = (await store.notes.list(userId)).notes.find((each) => each.id === id);
@@ -43,7 +46,7 @@ export function noteCalls({ answer, now, mayChange }: NoteCallDeps): Record<Note
 
   return {
     notes: (userId) =>
-      admitted(userId, async () => {
+      admitted(access, userId, async () => {
         const { enabled, notes } = await store.notes.list(userId);
         return { kind: 'ok', count: notes.length, body: { enabled, notes: notes.map(shownNote) } };
       }),
@@ -54,6 +57,7 @@ export function noteCalls({ answer, now, mayChange }: NoteCallDeps): Record<Note
       return changing(userId, async () => {
         if (!isId(id)) return REFUSED;
         if ('problem' in read) return { kind: 'note_refused', reason: read.problem };
+        if (await holdsKey([read.text])) return { kind: 'note_refused', reason: 'secret' };
         const saved = await store.notes.edit(userId, id, version, read.text, now());
         if (saved === 'gone') return REFUSED;
         return { kind: 'ok', body: saved === 'changed' ? { state: 'changed' } : { state: 'saved', note: shownNote(saved) } };

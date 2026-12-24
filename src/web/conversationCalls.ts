@@ -10,6 +10,10 @@ export interface ConversationCallDeps {
   answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'memory'>;
   conversations: Conversations;
   now: () => Date;
+  /** Whether feedback is on, for the menu of the page. */
+  feedback: boolean;
+  /** Whether one of these texts holds the access key of a case. */
+  holdsKey: (texts: readonly string[]) => Promise<boolean>;
   /** Told the ids of messages just removed, so nothing still held in memory shows them. */
   removed: (userId: number, messageIds: readonly number[]) => void;
   /** The send that started each conversation of this person not long ago, and whether its turn still runs, by conversation. */
@@ -36,7 +40,7 @@ export function conversationName(row: Conversation): Record<string, unknown> {
  * waits for a running turn (see the locks in the store): the turn finds its conversation or its question gone and
  * stores nothing.
  */
-export function conversationCalls({ answer, conversations, now, removed, startedBy }: ConversationCallDeps): Record<ConversationAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
+export function conversationCalls({ answer, conversations, now, feedback, holdsKey, removed, startedBy }: ConversationCallDeps): Record<ConversationAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
   const { store, access } = answer;
 
   /** The separate conversation a call names, whatever became of the answer it started from, for a person with a tier. */
@@ -61,6 +65,7 @@ export function conversationCalls({ answer, conversations, now, removed, started
         kind: 'ok',
         count: rows.length,
         body: {
+          ...(feedback ? { feedback } : {}),
           conversations: rows.map((row) => ({
             ...conversationName(row),
             at: row.lastMessageAt.toISOString(),
@@ -78,6 +83,7 @@ export function conversationCalls({ answer, conversations, now, removed, started
       if (title === null) return { kind: 'bad_request' };
       const id = await named(userId, body);
       if (typeof id !== 'string') return id;
+      if (await holdsKey([title])) return { kind: 'refused' };
       return (await store.renameConversation(userId, id, title)) ? { kind: 'ok', body: { conversation: id, title } } : { kind: 'refused' };
     },
 

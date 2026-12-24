@@ -8,6 +8,8 @@ import type { BriefProvider } from './brief/types';
 import { GroupAnswers } from './bot/answers';
 import { callbackComposer, earlyCallbacksComposer, noteUndoComposer } from './bot/callbacks';
 import { DEV_MESSAGE_READ_DAYS, devMessagesComposer } from './devMessages';
+import type { FeedbackDesk } from './feedback/desk';
+import { feedbackService, type FeedbackOptions } from './feedback/service';
 import { ideasComposer } from './ideas';
 import { calendarComposer } from './calendar/commands';
 import * as calendarCopy from './calendar/copy';
@@ -164,6 +166,8 @@ export interface AppOptions {
   code?: { source: CodeSource; repos: readonly string[] };
   /** The owner's Telegram user id: the idea box digest, /ideas, the Take and Skip buttons and /dev exist only with it; null or absent turns them off. */
   ideasOwner?: number | null;
+  /** Feedback cases; absent without config/feedback.json, and then nothing of them exists. */
+  feedback?: FeedbackOptions;
   /** Answer pages: the public host and the Mini App short name; absent when the pages are off. */
   pages?: { origin: string; shortName?: string };
   /** False switches the details form's rule, note, greeting and tools off; the pages stay. */
@@ -197,6 +201,8 @@ export interface App {
   reminders: Reminders | null;
   /** The door of the member chat; null when the door features are off. */
   door: DoorService | null;
+  /** Sends the cards and the news feedback cases owe; its tick runs each minute. `desk` serves its pages in the Mini App. Null while feedback is off. */
+  feedback: { tick(): Promise<void>; desk: FeedbackDesk } | null;
   /** Our own Telegram chats for the link rule, without the bot's username. */
   linkTargets: TelegramTargets;
   /** The Google Calendar connection; null when the calendar is off. main.ts serves its web routes. */
@@ -325,10 +331,25 @@ export function createApp(options: AppOptions): App {
       })
     : null;
   const ideasOn = options.ideasOwner != null;
+  const feedback =
+    options.feedback === undefined
+      ? null
+      : feedbackService({
+          ...options.feedback,
+          api: bot.api,
+          selfId: () => bot.botInfo.id,
+          store: options.store,
+          clock,
+          logger,
+          operatorId: options.ideasOwner ?? null,
+          served: async (userId) => (await access.useStatus(userId, { fresh: true })) === 'allowed',
+          background: (work) => background(work),
+        });
   const detailsEnabled = options.detailsForm !== false;
   const detailsOn = detailsEnabled && formConfigured(options.pages);
   const tools = new ToolRunner({
     ideasInbox: ideasOn,
+    ...(feedback === null ? {} : { feedback: feedback.chat }),
     ...(detailsOn ? { details: { open: (target) => details.open(target) } } : {}),
     linear: options.linear,
     people: options.people,
@@ -350,7 +371,7 @@ export function createApp(options: AppOptions): App {
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
   });
   const notion = options.notion === true;
-  const toolFeatures = { knowledge: notion, calendar: meetings !== null, code: codeAgent !== null, ideas: ideasOn };
+  const toolFeatures = { knowledge: notion, calendar: meetings !== null, code: codeAgent !== null, ideas: ideasOn, feedback: feedback !== null };
   const webSearchDailyPerUser = options.webSearchDailyPerUser ?? DEFAULT_WEB_SEARCH_DAILY_PER_USER;
   const webSearchOn = webSearchDailyPerUser > 0;
   /** The bot's own username; undefined until the bot has started. */
@@ -364,13 +385,13 @@ export function createApp(options: AppOptions): App {
     const features = { ...toolFeatures, details };
     const memberKnowledge = options.memberKnowledge ?? null;
     return {
-      system: systemBlocks(options.knowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn }),
+      system: systemBlocks(options.knowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn, feedback: feedback !== null }),
       toolDefinitions: toolList(features),
-      memberSystem: memberSystemBlocks(memberKnowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn }),
+      memberSystem: memberSystemBlocks(memberKnowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn, feedback: feedback !== null }),
       memberTools: memberToolList(features),
-      officerSystem: officerSystemBlocks(memberKnowledge, { notion, details, ideas: ideasOn }),
+      officerSystem: officerSystemBlocks(memberKnowledge, { notion, details, ideas: ideasOn, feedback: feedback !== null }),
       officerTools: officerToolList(features),
-      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { notion, linked: false, details, ideas: ideasOn }),
+      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { notion, linked: false, details, ideas: ideasOn, feedback: feedback !== null }),
       officerUnlinkedTools: officerToolList({ ...features, linked: false }),
       groupRules: { exec: groupRules('exec', { notion, mail: mail !== null, details }), officer: groupRules('officer', { notion, details }), member: groupRules('member', { notion, details }) },
     };
@@ -522,6 +543,8 @@ export function createApp(options: AppOptions): App {
   // When the member chat is also a registered members group, addressed text there reaches member Q&A.
   const memberQuestions = doorOptions !== undefined && register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
   // Before every handler that answers or swallows an update: the door drops edits in the member chat, so storing comes first.
+  // Ahead of the recorder too: what is written for a feedback case is not kept in chat memory.
+  if (feedback !== null) bot.use(feedback.chat.composer());
   bot.use(recorder({ memory, background }));
   // Ahead of every command composer: an answer to the development session may itself start with another command.
   if (options.ideasOwner != null) bot.use(devMessagesComposer({ store: options.store, logger, clock, ownerId: options.ideasOwner }));
@@ -613,7 +636,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, linkTargets, calendar, google, details,
+    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, linkTargets, calendar, google, details,
     answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

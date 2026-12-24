@@ -1,4 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
+import { CASE_KINDS } from '../feedback/routes';
+import { NAME_MAX, SUBJECTS_MAX } from '../feedback/types';
 import { NOTE_MAX_CHARS, SAID_MAX_CHARS } from '../notes/text';
 import { z } from 'zod';
 import { isIsoDate } from '../clock';
@@ -481,6 +483,11 @@ export const inputSchemas = {
   unpin_message: z.object({}),
   open_my_details: z.object({}),
   list_missing_details: z.object({ chat: z.string({ error: 'chat must be a string' }).trim().min(1).max(100).optional() }),
+  propose_feedback: z.object({
+    kind: z.enum(CASE_KINDS, { error: `kind must be one of ${CASE_KINDS.join(', ')}` }),
+    country: z.enum(['DE', 'UK', 'Global'], { error: 'country must be DE, UK or Global' }),
+    persons: z.array(lineText('person', NAME_MAX), { error: 'persons must be a list of names' }).max(SUBJECTS_MAX),
+  }),
   propose_idea: z.object({
     title: lineText('title', MAX_IDEA_TITLE_CHARS),
     summary: lineText('summary', MAX_IDEA_SUMMARY_CHARS),
@@ -663,6 +670,7 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
   'summarize_chat',
   'forget_message',
   'propose_idea',
+  'propose_feedback',
   'open_my_details',
   'set_reminder',
   'list_reminders',
@@ -715,6 +723,8 @@ export interface ToolFeatures {
   calendar?: boolean;
   code?: boolean;
   ideas?: boolean;
+  /** Feedback has its settings. */
+  feedback?: boolean;
   /** The details form is on. */
   details?: boolean;
 }
@@ -724,9 +734,9 @@ export interface ToolFeatures {
  * configured, otherwise search_knowledge over the saved facts alone, then the
  * member memory tools.
  */
-export function memberToolList({ knowledge = false, calendar = false, code = false, ideas = false, details = false }: ToolFeatures = {}): Anthropic.Tool[] {
+export function memberToolList({ knowledge = false, calendar = false, code = false, ideas = false, feedback = false, details = false }: ToolFeatures = {}): Anthropic.Tool[] {
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
 }
 
 /**
@@ -738,12 +748,12 @@ export function memberToolList({ knowledge = false, calendar = false, code = fal
  */
 export function officerToolList({ linked = true, ...features }: ToolFeatures & { linked?: boolean } = {}): Anthropic.Tool[] {
   if (!linked) return memberToolList(features);
-  const { knowledge = false, calendar = false, code = false, ideas = false, details = false } = features;
+  const { knowledge = false, calendar = false, code = false, ideas = false, feedback = false, details = false } = features;
   const linear = TOOLS.filter((tool) => OFFICER_LINEAR_TOOLS.has(tool.name)).map((tool) =>
     tool.name === 'linear_batch' ? { ...tool, description: tool.description!.replace(EXEC_BATCH_LIMIT, OFFICER_BATCH_LIMIT) } : tool,
   );
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
 }
 
 const identifierProperty = {
@@ -1366,6 +1376,24 @@ export const IDEA_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** Shows the feedback card, every tier; offered only while feedback is on. */
+export const FEEDBACK_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'propose_feedback',
+    description:
+      'Show the asker the card that sends the message you are answering as feedback to the right people. Call it when that message itself holds feedback about UzSU, its work or its people, an idea for UzSU, or a complaint; never for a question, a task or small talk. The card holds the words of the message and everything else is chosen on it. It ends your answer. In a group call it too when somebody wants to give feedback there: they are sent to the private chat.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: [...CASE_KINDS], description: 'IDEA: a proposal. FEEDBACK: about work, events or processes. PERSON: working with a certain person. COMPLIANCE: a possible breach of rules or law, or misconduct.' },
+        country: { type: 'string', enum: ['DE', 'UK', 'Global'], description: 'The country organisation it is about; Global when it is not clear.' },
+        persons: { type: 'array', items: { type: 'string', maxLength: 100 }, maxItems: 5, description: 'Everybody the feedback is about, the name as written; empty when it is about nobody.' },
+      },
+      required: ['kind', 'country', 'persons'],
+    },
+  },
+];
+
 /** Posts the button to the asker's own details form, every tier; offered only while the form can be opened. */
 export const OWN_DETAILS_TOOLS: Anthropic.Tool[] = [
   {
@@ -1562,7 +1590,7 @@ function knowledgeTools(notion: boolean): Anthropic.Tool[] {
  * read in this chat. The same configuration always gets the same list, in the
  * same order, so the tool block stays cacheable.
  */
-export function toolList({ knowledge = false, mail = [], calendar = false, code = false, ideas = false, details = false }: ToolFeatures & { mail?: readonly string[] } = {}): Anthropic.Tool[] {
-  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(details ? [...OWN_DETAILS_TOOLS, ...MISSING_DETAILS_TOOLS] : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+export function toolList({ knowledge = false, mail = [], calendar = false, code = false, ideas = false, feedback = false, details = false }: ToolFeatures & { mail?: readonly string[] } = {}): Anthropic.Tool[] {
+  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? [...OWN_DETAILS_TOOLS, ...MISSING_DETAILS_TOOLS] : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
   return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }

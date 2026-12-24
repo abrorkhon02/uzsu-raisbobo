@@ -88,6 +88,11 @@ export class HeldVoices {
     return entry?.final?.kind === 'ok' && entry.conversationId === conversationId ? { transcript: entry.final.body.transcript, claim: entry.claim } : null;
   }
 
+  /** Lets go of the transcript this message waits with. */
+  letGo(userId: number, clientId: string): void {
+    this.entries.delete(`${userId}:${clientId}`);
+  }
+
   /**
    * Runs `hear` for a message, once: a second call for the same message gets what the first one came to, also while it
    * is still running, unless its body broke off. Nothing runs while the person has another recording in work or

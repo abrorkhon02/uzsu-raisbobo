@@ -609,6 +609,7 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   open_my_details: 'Open the details form',
   list_missing_details: 'Look up missing details',
   propose_idea: 'Prepare an idea for the developer',
+  propose_feedback: 'Prepare the feedback card',
   set_reminder: 'Prepare a reminder',
   list_reminders: 'List reminders',
   cancel_reminder: 'Cancel a reminder',

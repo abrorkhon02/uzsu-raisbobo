@@ -55,6 +55,12 @@ export interface NoteStore {
   edit(userId: number, id: string, version: number, text: string, now: Date): Promise<Note | 'changed' | 'gone'>;
   /** Takes back one change, only while its note is as that change left it. */
   undo(userId: number, change: string, now: Date): Promise<UndoResult>;
+  /**
+   * Puts the notes that these changes of one turn touched back as they were in `before`, each as read right before the turn
+   * changed it, and drops the changes, so that no word of the turn is kept. A note the turn forgot stays forgotten, and one
+   * the person changed on the Memory page since stays as they left it.
+   */
+  revert(userId: number, changes: readonly string[], before: readonly Note[]): Promise<void>;
   /** Brings back all the notes these changes forgot, or none when they do not all fit; what cannot come back any more is left out. */
   undoForgotten(userId: number, changes: readonly string[], now: Date): Promise<{ state: 'undone'; count: number } | { state: 'gone' | 'full' }>;
   /** Brings back a note forgotten less than UNDO_MS ago. */

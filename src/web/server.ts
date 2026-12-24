@@ -9,7 +9,7 @@ import type { Access } from '../access';
 import { shownSources, type MemberPage, type ShownSources } from '../format/sources';
 import { logError, type Logger } from '../logger';
 import { isPageId, pageEnd } from '../pages/answerPages';
-import { verifyInitData } from '../pages/initData';
+import { namesIn, verifyInitData } from '../pages/initData';
 import { mayOpenPage, openAnswerPage, type PageGate, type PageReads } from '../pages/pageAccess';
 import type { AnswerPage, Store } from '../store/types';
 import { createChatApi, LIMIT_BODY, type ChatAction, type ChatApi, type ChatDeps, type ChatOutcome } from './chat';
@@ -265,12 +265,12 @@ type RawAction = 'upload' | 'voice';
 
 const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'upload', 'voice']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
-function matchChat(pathname: string): ChatAction | RawAction | null {
+function matchChat(pathname: string): ChatAction | RawAction | 'feedback' | null {
   const match = /^\/api\/chat\/([a-z]+)$/.exec(pathname);
-  return match !== null && CHAT_ACTIONS.has(match[1]!) ? (match[1] as ChatAction | RawAction) : null;
+  return match !== null && CHAT_ACTIONS.has(match[1]!) ? (match[1] as ChatAction | RawAction | 'feedback') : null;
 }
 
 const DETAILS_ACTIONS: ReadonlySet<string> = new Set<DetailsAction>(['get', 'save']);
@@ -336,6 +336,18 @@ async function chatApiReply(action: ChatAction, request: IncomingMessage, chat: 
   if ('reply' in call) return call;
   const { userId } = call;
   return outcomeReply(await api.handle(action, userId, call.fields), userId);
+}
+
+/**
+ * One call of the feedback pages. The reply alone goes back, so its log line is the same for every op and every person: a
+ * line with more beside the one of a new case would lead to the sender of an anonymous one.
+ */
+async function feedbackApiReply(request: IncomingMessage, chat: ChatDeps, api: ChatApi, limiter: RateLimiter): Promise<CallReply> {
+  const call = await signedCall(request, chat, limiter);
+  if ('reply' in call) return call;
+  const { userId, fields } = call;
+  const { reply } = outcomeReply(await api.feedback({ telegramId: userId, ...namesIn(fields.initData as string) }, fields), userId);
+  return { reply };
 }
 
 /** The one mapping from what a chat call, an upload or a recording came to, to its answer. */
@@ -572,7 +584,7 @@ export function createWebHandler(
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     let route: Route | undefined;
     let pageId: string | undefined;
-    let chatCall: ({ action: ChatAction | RawAction | DetailsAction } & Omit<CallReply, 'reply'>) | undefined;
+    let chatCall: ({ action: ChatAction | RawAction | DetailsAction | 'feedback' } & Omit<CallReply, 'reply'>) | undefined;
     let reply: Reply;
     try {
       const url = new URL(request.url ?? '/', 'http://localhost');
@@ -593,9 +605,11 @@ export function createWebHandler(
           const { reply: answered, ...logged } =
             isRaw(chatAction)
               ? await rawReply(chatAction, request, options.chat, chatApi, limiter)
-              : chatAction !== null
-                ? await chatApiReply(chatAction, request, options.chat, chatApi, limits)
-                : await detailsApiReply(detailsAction!, request, options.chat, limiter);
+              : chatAction === 'feedback'
+                ? await feedbackApiReply(request, options.chat, chatApi, limiter)
+                : chatAction !== null
+                  ? await chatApiReply(chatAction, request, options.chat, chatApi, limits)
+                  : await detailsApiReply(detailsAction!, request, options.chat, limiter);
           reply = answered;
           chatCall = { action, ...logged };
         }

@@ -2,8 +2,10 @@
 // lists hold, then the part of the page that shows it. A pick carries kind and id, or the words of a search. A name the
 // server told is shown and never sent, stored or logged.
 
-import { el, icon } from './common.js?v=4c3843422647';
+import { el, feedbackWords, icon } from './common.js?v=98a0073fd3a5';
 import { openLink, webAddress } from './links.js?v=52288b8c5115';
+
+export { feedbackWords };
 
 export const MAX_PICKS = 5;
 const MAX_ROWS = 8;
@@ -145,6 +147,8 @@ export function askOf(value, caret, tag = null) {
     return at < 0 || caret < end ? null : { type: 'in', kind: tag, at, q: value.slice(end, caret).trim() };
   }
   const before = value.slice(0, caret);
+  // The command that opens the feedback form is not the start of a skill: Enter sends it at once.
+  if (feedbackWords(value) !== null) return null;
   const slash = /^\/([^\n]*)$/.exec(before);
   if (slash !== null) return { type: 'slash', at: 0, q: slash[1] };
   const mention = mentionAt(before);

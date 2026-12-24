@@ -1,7 +1,7 @@
 // What Rais noted: the lines under an answer. Trees are mounted by the Markdown module, so the text of a note reaches
 // the page only as a text node.
 
-import { el, icon } from './common.js?v=4c3843422647';
+import { el, icon } from './common.js?v=98a0073fd3a5';
 
 export const NOTE_CHANGED = 'This note has changed since, or it is gone.';
 export const NOTE_FULL = 'Memory is full. Delete a note first.';

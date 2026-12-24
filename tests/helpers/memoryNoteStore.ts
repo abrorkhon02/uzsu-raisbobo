@@ -13,6 +13,7 @@ export const noNotes: NoteStore = {
   forget: inDatabaseOnly,
   edit: inDatabaseOnly,
   undo: inDatabaseOnly,
+  revert: inDatabaseOnly,
   undoForgotten: inDatabaseOnly,
   restore: inDatabaseOnly,
   clear: inDatabaseOnly,

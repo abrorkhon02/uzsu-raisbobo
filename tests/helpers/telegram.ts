@@ -143,6 +143,10 @@ export class TelegramStub {
   readonly notModified: string[] = [];
   /** The test clock; when set, a message can only be deleted within 48 hours of when it was sent, as in Telegram. */
   clock: (() => Date) | null = null;
+  /** What getChatMemberCount answers by chat id, bots included. */
+  readonly memberCounts = new Map<number, number>();
+  /** The chats whose administrators may not delete messages. */
+  readonly cannotDelete = new Set<number>();
   /** Membership statuses by "<chatId>:<userId>", as getChatMember answers them. */
   private readonly statuses = new Map<string, MemberStatus>();
   /** Answers for the next getChatMember calls by "<chatId>:<userId>", one per call, before `statuses` applies. */
@@ -441,8 +445,10 @@ export class TelegramStub {
         if (status === 'restricted-in' || status === 'restricted-out') {
           return { status: 'restricted', is_member: status === 'restricted-in', user, until_date: 0 };
         }
-        return { status, user };
+        return { status, user, ...(status === 'administrator' ? { can_delete_messages: !this.cannotDelete.has(chatId) } : {}) };
       }
+      case 'getChatMemberCount':
+        return this.memberCounts.get(chatId);
       case 'getFile': {
         const id = String(payload.file_id);
         const file = this.files.get(id);
