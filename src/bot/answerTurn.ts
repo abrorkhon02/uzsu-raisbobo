@@ -246,6 +246,8 @@ export type AnswerTurnResult =
       memory?: ShownNoteChange[];
       /** The answer is a fixed line (busy, a limit, a failed model call, a summary refused or not made) and the turn changed nothing: the same question may be asked again. */
       unanswered?: true;
+      /** A quiet run found nothing to tell: nothing was sent and its question is gone. */
+      silent?: true;
     }
   /** The files do not fit one question of the tier it is answered in: nothing was stored, asked or counted. */
   | { kind: 'file_refused'; rank: AnswerRank; refusal: FileRefusal }
@@ -343,7 +345,7 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
       } catch (error) {
         // Still under the lock: a question that waits for this one finds the conversation it started gone, never half gone.
         // A question taken over was there before this turn and stays; a turn that changed something ends with an answer instead.
-        if ((input.start !== undefined || input.scheduled !== undefined) && questionId !== undefined && standing === undefined) {
+        if ((input.start !== undefined || input.scheduled !== undefined) && questionId !== undefined && !stoodBefore(standing)) {
           await withdraw(deps, input, questionId).catch((failure: unknown) => logError(deps.logger, failure, 'conversation_not_withdrawn'));
         }
         throw error;
@@ -415,13 +417,23 @@ export function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | und
   return one === two || (one !== undefined && two !== undefined && one.messageId === two.messageId && one.quote === two.quote);
 }
 
+/** A stored question a turn takes over. `ofRun`: an earlier run of the same date of a routine stored it, not the person. */
+interface Standing {
+  id: number;
+  at: Date;
+  ofRun?: true;
+}
+
+/** Whether the question was the person's before this turn, so that the turn never takes it back. */
+const stoodBefore = (standing: Standing | undefined): boolean => standing !== undefined && standing.ofRun !== true;
+
 /**
  * The stored question this one repeats, left without an answer by a server that stopped or a turn that failed: the
  * newest row of the conversation, when it is the person's own question from the web chat with the same words, quote and picks.
  * The turn answers it instead of storing a second one. Read under the turn lock, so no turn of the web chat still works
  * on it. A question from Telegram is stored before its turn has the lock and may still wait for it, so it is never taken.
  */
-async function standingQuestion({ memory, store }: Pick<AnswerTurnDeps, 'memory' | 'store'>, input: AnswerTurnInput, picks: readonly MentionPick[]): Promise<{ id: number; at: Date } | undefined> {
+async function standingQuestion({ memory, store }: Pick<AnswerTurnDeps, 'memory' | 'store'>, input: AnswerTurnInput, picks: readonly MentionPick[]): Promise<Standing | undefined> {
   if (!mayTakeOver(input)) return undefined;
   const reply = storedReplyOf(input);
   // A quote the row may not hold cannot be compared.
@@ -432,11 +444,13 @@ async function standingQuestion({ memory, store }: Pick<AnswerTurnDeps, 'memory'
   if (row.reaction !== undefined || row.text !== questionText(input) || !sameReply(row.reply, reply) || !samePicks(row.mentions ?? [], picks)) return undefined;
   // The card a separate chat asked for stands in the main chat.
   if (await store.chatMessageAnswered(input.userId, row.messageId)) return undefined;
-  return { id: row.messageId, at: row.date };
+  // Asked for the date that is due by a run that ended with its process.
+  const ofRun = input.scheduled !== undefined && row.date.getTime() >= input.scheduled.dueAt.getTime();
+  return { id: row.messageId, at: row.date, ...(ofRun ? { ofRun: true as const } : {}) };
 }
 
 /** `picks`: what the question names, as they stand now. `standing`: the stored question this turn takes over, when it repeats one. `skill`: what it runs. */
-async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank, picks: ReadPicks, standing: { id: number; at: Date } | undefined, skill: ResolvedSkill | undefined): Promise<AnswerTurnResult> {
+async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank, picks: ReadPicks, standing: Standing | undefined, skill: ResolvedSkill | undefined): Promise<AnswerTurnResult> {
   const { userId, conversationId, senderName } = input;
   // The sentence of a skill is the person's own words as much as what they typed.
   const text = skill?.asked ?? input.text;
@@ -513,7 +527,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     pings: newTurnPings(),
     askerText: text,
     ...(input.thread === true ? { thread: true as const } : {}),
-    ...(input.scheduled === undefined ? {} : { scheduled: true as const }),
+    ...(input.scheduled === undefined ? {} : { scheduled: true as const, ...(input.scheduled.quiet ? { quiet: true as const } : {}) }),
     ...(input.othersText === true ? { othersText: true as const } : {}),
     ...(changes === undefined ? {} : { changes }),
     ...(input.quoted === undefined && changes === undefined ? {} : { quoted: joinOrigins(input.quoted, changes?.origins) }),
@@ -547,7 +561,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
             live,
           });
   try {
-    const result = await concludeTurn(deps, input, path, { reply, rank, facts, stored, question, dropped, toldId, answerId, takenOver: standing !== undefined, recordQuestion });
+    const result = await concludeTurn(deps, input, path, { reply, rank, facts, stored, question, dropped, toldId, answerId, takenOver: stoodBefore(standing), recordQuestion });
     // Access may have been lost for a moment only: then what was changed is still to be told, and the caller reads the access again.
     const untold = result.kind === 'answered' && result.answer === null && ((facts.changed ?? []).length > 0 || (facts.cards?.notes?.length ?? 0) > 0);
     if (!untold && ((result.kind !== 'refused' && result.kind !== 'busy') || !leftBehind(facts))) return result.kind === 'answered' ? { ...result, ...(await placedNotes(deps, userId, answerId, facts)) } : result;
@@ -624,7 +638,7 @@ interface Worked {
   dropped: { dropped?: number[] };
   toldId: number;
   answerId: number;
-  /** Whether the question was there before this turn. */
+  /** Whether the question was the person's before this turn. */
   takenOver: boolean;
   recordQuestion: () => Promise<boolean>;
 }
@@ -668,6 +682,10 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   const answerTier: AnswerTier = path.tier;
   const fixedLine = isFixedLine(reply);
   if (input.scheduled !== undefined) {
+    if (reply.kind === 'fixed' && reply.nothingNew === true) {
+      if (!takenOver) await withdraw(deps, input, questionId);
+      return { kind: 'answered', question, answer: null, rank, silent: true };
+    }
     const asked = { id: questionId, text: input.text };
     const answer =
       fixedLine || reply.kind === 'fixed'

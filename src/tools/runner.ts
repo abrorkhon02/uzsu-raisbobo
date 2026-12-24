@@ -233,6 +233,8 @@ export interface TurnFacts {
   thread?: true;
   /** A skill asks by itself: the turn only looks things up. */
   scheduled?: true;
+  /** Set only with `scheduled`: the run says nothing when it finds nothing the person needs to know or do. */
+  quiet?: true;
   /**
    * Set once words the asker did not write are in the turn that nothing else here marks: a mail, a message of somebody
    * else (Rais's answers and passed-on forwards included) found in the chat memory, a forward the message replies to.

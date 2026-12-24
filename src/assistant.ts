@@ -4,6 +4,7 @@ import type { AccessGroup, AccessRegister, MemberLimits } from './accessRegister
 import type { LiveStatus } from './bot/liveStatus';
 import { berlinClockLabel, berlinDate, berlinDateTime, spokenDateTime, spokenDays, type Clock } from './clock';
 import { DEFAULT_MODEL, EXEC_MAX_TOKENS } from './config';
+import { conversationTitle, writtenTitle } from './conversationTitle';
 import { afterChange, line, memberCappedLine } from './copy';
 import { logError, type Logger } from './logger';
 import { indentLaterLines, transcript, type ChatMemory, type ContextLine, type ConversationHistory, type RecalledMessage, type WindowKey, OWN_MARK } from './memory/chatMemory';
@@ -21,7 +22,7 @@ import { withoutOldFaces } from './format/oldFaces';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { Citations, markedSources, movedMarks, type MarkedText } from './format/citations';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, teamNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock, NOTES_BLOCK, NOTES_OFF, SCHEDULED_RUN_RULE } from './model/prompt';
+import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, teamNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock, NOTES_BLOCK, NOTES_OFF, NOTHING_NEW, QUIET_RUN_RULE, SCHEDULED_RUN_RULE } from './model/prompt';
 import { languageOf } from './language';
 import type { People } from './people';
 import { namesOwnCard, NO_CARD_POSTED } from './model/cardClaims';
@@ -34,7 +35,7 @@ import { toolsOfTurn } from './skills/routineTools';
 import { typedBy, typedPart } from './notes/said';
 import { joinOrigins, oneGroup } from './pages/pageAccess';
 import type { AnswerRank, ConversationSummary, MemberRequestOutcome, SpendPool, Store } from './store/types';
-import { canSummariseGroup, collectSummaryMaterial, fitSummary, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_NOT_ALONE, SUMMARY_OWN_CHAT, SUMMARY_WRONG_DAYS, SUMMARY_UNREACHABLE, summaryNoMessages, summaryRange, summaryRefusal, type SummaryMaterial, type SummaryRange, type TargetResolution } from './summaries/chatSummaries';
+import { canSummariseGroup, collectSummaryMaterial, fitSummary, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_MATTERS_NOT_ALONE, SUMMARY_NOT_ALONE, SUMMARY_OWN_CHAT, SUMMARY_WRONG_DAYS, SUMMARY_UNREACHABLE, summaryNoMessages, summaryRange, summaryRefusal, type SummaryMaterial, type SummaryRange, type TargetResolution } from './summaries/chatSummaries';
 import { summaryDays, summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
 import type { Pick } from './text';
@@ -81,9 +82,9 @@ const HOUR_MS = 60 * 60 * 1000;
 export const REACTION_RULE = `You may react to the person's message below with one emoji: begin your answer with a line of its own, ---react:<emoji>---, then the answer. Never send that line alone: an answer always follows it. Use only one of ${REACTIONS.join(' ')}. Do it rarely, only when a person would react (thanks, good news, a joke), never for a plain question, a problem or bad news.`;
 
 /** What goes back to the asker: a fixed line (plain text) or the model's answer with the pages it drew on. */
-/** `record: false` keeps a fixed line out of chat memory; `changed: true` says the turn left a change or a card behind, so the same question is not to be asked again. `tells` holds the lines on changes of a model answer, for the case that the answer is refused at delivery. `code: true` marks the answer of `ask_code`, delivered under its output guard; `fixed` says it is a fixed line of the code, not an answer. */
+/** `record: false` keeps a fixed line out of chat memory; `changed: true` says the turn left a change or a card behind, so the same question is not to be asked again. `tells` holds the lines on changes of a model answer, for the case that the answer is refused at delivery. `code: true` marks the answer of `ask_code`, delivered under its output guard; `fixed` says it is a fixed line of the code, not an answer. `nothingNew: true` marks the silence of a quiet run, which has no text. */
 export type Reply =
-  | { kind: 'fixed'; text: string; record?: false; changed?: true }
+  | { kind: 'fixed'; text: string; record?: false; changed?: true; nothingNew?: true }
   | { kind: 'model'; text: string; sources: AnswerSource[]; turnUrls: ReadonlySet<string>; pointedUrls?: readonly (readonly string[])[]; reaction?: Reaction; code?: true; card?: true; fixed?: true; changed?: true; alreadyDone?: string; tells?: string }
   | SummaryReply
   | SummaryLine;
@@ -136,6 +137,14 @@ export interface ModelChoice {
 
 /** What a summary calls a chat no title is known of: its register key stays internal. */
 const UNTITLED_CHAT = 'the chat';
+
+/** The marker of a quiet run wherever a model may write it, in any case and with spaces inside. */
+const NOTHING_NEW_MARK = /\[\[\s*nothing[-\s]new\s*\]\]/giu;
+
+/** What a quiet run hears of a chat without messages to sum up. */
+const QUIET_CHAT_EMPTY = `This chat has no messages to sum up for the days asked. When the message asks for nothing else, answer ${NOTHING_NEW}.`;
+/** What it hears of a chat whose messages do not matter to the person. */
+const QUIET_CHAT_CALM = `This chat was read in full and has nothing the person needs to know or do. When the message asks for nothing else, answer ${NOTHING_NEW}.`;
 
 /** What the model answers, alone, to a message that needs no reply. */
 export const NO_CHANGE = '[[no-change]]';
@@ -401,6 +410,16 @@ export class Assistant {
     });
   }
 
+  /**
+   * The title of a routine from the person's text: what the model writes within 4 seconds, else the first words of the text
+   * cut at a word. The call is paid from the exec pool and booked under `userId`. The text goes to the model as it is: the
+   * caller refuses a text with the access key of a feedback case (`holdsKey`) before it asks for a title.
+   */
+  async routineTitle(text: string, userId: number): Promise<string> {
+    const written = await this.brief.title(text, { pool: 'exec', userId });
+    return (written === null ? null : writtenTitle(written)) ?? conversationTitle(text);
+  }
+
   chooseModel(text: string, deep: boolean, onDefaultModel = false): ModelChoice {
     if (onDefaultModel) return { model: DEFAULT_MODEL, effort: 'low', maxTokens: EXEC_MAX_TOKENS };
     return deep || text.length > ESCALATION_CHARS
@@ -664,7 +683,7 @@ export class Assistant {
     if (facts !== undefined && corrected !== null) facts.quoted = joinOrigins(facts.quoted, corrected.origins);
     // Undefined outside a private conversation, and once the API refused the request it was in.
     let history = built;
-    const lookups: Lookups = { historyCalls: 0, gaveResult: false, summaryHeld: false };
+    const lookups: Lookups = { historyCalls: 0, gaveResult: false, summaryHeld: false, searchFailed: false };
     const pages = await this.pagesFor(turn);
     const citations = new Citations();
     const groups = new TurnGroups(turn.tools, turn.groupRules, (name) => this.options.tools.whyNotOffered(name, turn.context));
@@ -685,6 +704,7 @@ export class Assistant {
       ...(groupNote === null ? [] : [{ type: 'text' as const, text: groupNote }]),
       ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
       ...(turn.context.turn?.scheduled === true ? [{ type: 'text' as const, text: SCHEDULED_RUN_RULE }] : []),
+      ...(turn.context.turn?.quiet === true ? [{ type: 'text' as const, text: QUIET_RUN_RULE }] : []),
       ...(corrected === null ? [] : [{ type: 'text' as const, text: newestCardBlock(corrected) }]),
       ...(changes === undefined ? [] : [{ type: 'text' as const, text: changedCardBlock(changes.card) }]),
       { type: 'text', text: turn.messageLabel },
@@ -834,6 +854,7 @@ export class Assistant {
       if (response.content.some(isSearchBlock)) {
         searchedInTurn = true;
         if (response.content.some((block) => block.type === 'web_search_tool_result' && Array.isArray(block.content) && block.content.length > 0)) lookups.gaveResult = true;
+        if (response.content.some((block) => block.type === 'web_search_tool_result' && !Array.isArray(block.content))) lookups.searchFailed = true;
         // Search results are untrusted: earlier grants are dropped and no more are given in this turn, and no invite either.
         closePings(turn.context.turn?.pings);
         if (turn.context.turn) turn.context.turn.inviteEligible = false;
@@ -920,9 +941,16 @@ export class Assistant {
       // The marker goes on every turn, before anything reads the answer; only a web chat turn keeps the reaction.
       const marked = takeReaction(history === undefined ? answerText(response.content, citations) : withoutCopiedMark(answerText(response.content, citations), new Set([...history.times, berlinDateTime(turn.at)])));
       const sourced = takeSources(withoutOldFaces(marked.text));
+      const told = turn.context.turn?.scheduled === true ? sourced.text.replace(NOTHING_NEW_MARK, '').trim() : sourced.text;
       // Before the marks are read, so that their places are those of the text every surface shows.
-      cited = citations.read(readableEmails(sourced.text));
+      cited = citations.read(readableEmails(told));
       const text = cited.text;
+      // Silence hides everything from the person, so it takes a look-up, none that failed or was left out, and no answer held back. Anything else is a failed run.
+      if (turn.context.turn?.quiet === true && told !== sourced.text.trim() && !/[\p{L}\p{N}]/u.test(text)) {
+        const whole = firstAnswer === undefined && (lookedUp || searchedInTurn) && failedTools === 0 && !lookups.searchFailed && !lookups.summaryHeld;
+        logger.info({ event: 'nothing_new', whole, failed_tools: failedTools, rounds }, 'a quiet run found nothing to tell');
+        return whole ? { kind: 'fixed', text: '', nothingNew: true } : noOther('failed');
+      }
       used = citations.resolved(sourced.used);
       reaction = turn.reactions === true ? marked.reaction : undefined;
       // A posted confirmation card is the whole answer: its own text says what will happen and its done line follows the press.
@@ -1121,7 +1149,9 @@ export class Assistant {
         continue;
       }
       if (!(await turn.stillServed())) return null;
-      if (call.name === 'summarize_chat' && offers(call.name) && lookups.gaveResult) {
+      // A quiet run has to know whether the chat matters before it may be silent, so there the summary is made first.
+      const quiet = turn.context.turn?.quiet === true;
+      if (call.name === 'summarize_chat' && offers(call.name) && lookups.gaveResult && !quiet) {
         lookups.summaryHeld = true;
         this.options.logger.info({ event: 'summary_held' }, 'a chat summary beside other lookups is not made');
         turn.live.end(call.id, 'not_run');
@@ -1138,6 +1168,12 @@ export class Assistant {
             : await this.options.tools.run(call.name, call.input, toolContext());
       if (outcome === null) return null;
       if ('summary' in outcome) {
+        if (quiet && lookups.gaveResult) {
+          lookups.summaryHeld = true;
+          turn.live.end(call.id, 'done');
+          results[index] = { type: 'tool_result', tool_use_id: call.id, content: outcome.summary.kind === 'summary' ? SUMMARY_MATTERS_NOT_ALONE : SUMMARY_NOT_ALONE };
+          continue;
+        }
         turn.live.end(call.id, outcome.summary.kind === 'summary' || outcome.answered ? 'done' : 'failed');
         return outcome.summary;
       }
@@ -1481,14 +1517,20 @@ export class Assistant {
       logError(logger, error, 'summary_material_failed');
       return failed(elsewhere);
     }
+    // A quiet run ends without a word only by its own answer, since it may have been asked for more than this chat.
+    const quiet = turn.context.turn?.quiet === true;
+    if (quiet && material.messages === 0) return { content: JSON.stringify({ result: QUIET_CHAT_EMPTY }), isError: false, empty: true };
     if (days.range !== undefined && material.messages === 0) {
       const newest = material.newestOutside === undefined ? undefined : berlinDate(material.newestOutside);
       const line = this.summaryFilter(summaryNoMessages(title, spokenDays(days.range.first, days.range.last, clock(), 'en'), newest === undefined ? undefined : spokenDays(newest, newest, clock(), 'en')));
       if (containsEmail(line)) return failed(elsewhere);
       return { summary: { kind: 'summary_line', text: line, targetIds: [target.chatId], placement, ...concerns }, answered: true };
     }
-    const raw = await this.brief.summarize(material.text, turn.text, { pool: turn.pool, userId: turn.userId });
-    if (raw === null) return failed(elsewhere);
+    // Only a chat read in full can be judged calm.
+    const written = await this.brief.summarize(material.text, turn.text, { pool: turn.pool, userId: turn.userId }, quiet && !material.partial);
+    if (written === null) return failed(elsewhere);
+    const raw = quiet ? written.replace(NOTHING_NEW_MARK, '') : written;
+    if (raw !== written && !/[\p{L}\p{N}]/u.test(raw)) return material.partial ? failed(elsewhere) : { content: JSON.stringify({ result: QUIET_CHAT_CALM }), isError: false, empty: true };
     const summary = fitSummary(redact(raw).trim());
     const text = this.summaryText(title, summary, material, days.range);
     if (containsEmail(text)) return failed(elsewhere);
@@ -1551,6 +1593,8 @@ interface Lookups {
   gaveResult: boolean;
   /** Whether a summary was not made for that reason: the answer says so, beside a card too. */
   summaryHeld: boolean;
+  /** Whether a web search ended in an error. */
+  searchFailed: boolean;
 }
 
 /** The calls of a response with their positions, each summarize_chat moved behind the last lookup. */

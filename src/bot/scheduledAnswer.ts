@@ -16,6 +16,10 @@ import { keepAnswer, type KeepPage } from './keepAnswer';
 export interface ScheduledRun {
   /** The skill that is due: a text that no longer runs it is not asked. Null for a routine with its own text. */
   skillId: string | null;
+  /** The date that is due: a question stored for it by a run that was cut off is this run's own. */
+  dueAt: Date;
+  /** Only when it matters: a run that finds nothing to tell ends without a word (`silent` of its result). */
+  quiet: boolean;
   /** Sends the answer into the person's private Telegram chat; null when the date is no longer this run's, and nothing went out. */
   deliver: (request: DeliveryRequest) => Promise<DeliveryResult | null>;
 }

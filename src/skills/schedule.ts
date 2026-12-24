@@ -27,7 +27,7 @@ export interface RoutineRunnerDeps {
   delivery: Pick<AnswerDelivery, 'deliver'>;
 }
 
-type Outcome = 'sent' | 'skipped_overdue' | 'skipped_access_unknown' | 'retry' | 'failed' | 'paused' | 'paused_chat_unreachable' | 'off_no_access' | 'dropped' | 'stopped';
+type Outcome = 'sent' | 'silent' | 'skipped_overdue' | 'skipped_access_unknown' | 'retry' | 'failed' | 'paused' | 'paused_chat_unreachable' | 'off_no_access' | 'dropped' | 'stopped';
 
 export interface RoutineRunner {
   /** Runs what is due, a few at once. A run put off keeps its claim, so its next attempt comes when the lease is over. */
@@ -148,6 +148,8 @@ async function runOne(deps: RoutineRunnerDeps, ending: Ending, state: Run, routi
     text: skill === null ? routine.text : `/${skill.name}`,
     scheduled: {
       skillId: skill?.id ?? null,
+      dueAt: routine.dueAt,
+      quiet: routine.quiet,
       deliver: async (request) => {
         if (ending.closed) {
           stopped = true;
@@ -162,6 +164,11 @@ async function runOne(deps: RoutineRunnerDeps, ending: Ending, state: Run, routi
   });
   if (stopped) return 'stopped';
   if (dropped) return 'dropped';
+  // Nothing to tell is a good run: its date is over.
+  if (result.kind === 'answered' && result.silent === true) {
+    state.sending = true;
+    return (await settle({ failures: 0 })) ? 'silent' : 'dropped';
+  }
   if (sent !== undefined && wentOut(sent)) {
     await settle({ failures: 0 });
     return 'sent';
