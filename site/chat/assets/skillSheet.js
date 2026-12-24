@@ -7,7 +7,8 @@ import { sheetPull } from './sheet.js?v=f55b9ff539bd';
 import { micLine, openRecording, voiceRefusalLine, voiceType } from './voice.js?v=c93610c956bb';
 
 const NAME_MAX = 24;
-const TEXT_MAX = 1000;
+/** What the sentence of a skill holds at most, in characters. */
+export const TEXT_MAX = 1000;
 const OUT_MS = 210;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const FAILED = 'That did not work. Try again.';
@@ -32,7 +33,7 @@ function glyph(name, size) {
   return svg;
 }
 
-const cut = (value, most) => [...value].slice(0, most).join('');
+export const cut = (value, most) => [...value].slice(0, most).join('');
 /** A name as the server keeps it: lower case, and what it cannot hold, a space among it, is nothing. */
 const clean = (value) => cut(value.toLowerCase().replace(/[^\p{L}\p{M}\p{N}_-]/gu, ''), NAME_MAX);
 const stateOf = ({ status, body }) => (status === 200 ? body?.state : null);
@@ -179,8 +180,10 @@ export function skillSheet({ root, calls, say, toast, webApp, reduced, newId, ch
     mine.save.setAttribute('aria-busy', 'true');
     tell('');
     check();
-    const answer = await calls.skillSave({ id: mine.id, name, text: mine.text.value.trim() });
-    const state = stateOf(answer);
+    const words = { name, text: mine.text.value.trim() };
+    let state = stateOf(await calls.skillSave({ id: mine.id, ...words }));
+    // Deleted elsewhere in the meantime: the words on the sheet are saved as a new skill.
+    if (state === 'gone') state = stateOf(await calls.skillSave(words));
     if (view !== mine) {
       if (state === 'ok') {
         if (mine.id === undefined) kept = null;
@@ -207,14 +210,14 @@ export function skillSheet({ root, calls, say, toast, webApp, reduced, newId, ch
     tell(state === 'full' ? FULL : FAILED);
   };
 
-  /** A deleted skill is offered back under its own name and words. */
-  const offerBack = (name, text, words) => {
+  /** A deleted skill is offered back as it was, with the times it ran at. */
+  const offerBack = (skill, words) => {
     const offer = {
       words,
       stays: true,
       undo: async () => {
-        const state = stateOf(await calls.skillSave({ name, text }));
-        if (state !== 'ok') return offerBack(name, text, state === 'full' ? FULL : FAILED);
+        const state = stateOf(await calls.skillSave(skill));
+        if (state !== 'ok') return offerBack(skill, state === 'full' ? FULL : FAILED);
         saved(null);
         say('Restored');
       },
@@ -230,12 +233,13 @@ export function skillSheet({ root, calls, say, toast, webApp, reduced, newId, ch
     mine.trash.disabled = true;
     tell('');
     check();
-    const state = stateOf(await calls.skillDelete(mine.id));
+    const answer = await calls.skillDelete(mine.id);
+    const state = stateOf(answer);
     // "gone": deleted elsewhere already, which is what was asked for.
     if (state === 'ok' || state === 'gone') {
       if (view === mine) shut({ keep: false });
       saved(null);
-      offerBack(mine.skill.name, mine.skill.text, `/${mine.skill.name} deleted`);
+      offerBack({ ...mine.skill, schedule: answer.body.schedule ?? undefined }, `/${mine.skill.name} deleted`);
       return;
     }
     if (view !== mine) return;

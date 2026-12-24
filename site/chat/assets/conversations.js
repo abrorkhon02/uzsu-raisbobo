@@ -229,7 +229,7 @@ export function chatCalls(initData, told = () => {}) {
     list: () => within(CHECK_LIMIT_MS, '/api/chat/conversations', {}),
     mentions: (asked) => within(CHECK_LIMIT_MS, '/api/chat/mentions', asked),
     skills: () => within(CHECK_LIMIT_MS, '/api/chat/skills', {}),
-    skillSave: ({ id, name, text }) => within(CHECK_LIMIT_MS, '/api/chat/skill_save', { id, name, text }),
+    skillSave: ({ id, name, text, schedule }) => within(CHECK_LIMIT_MS, '/api/chat/skill_save', { id, name, text, schedule }),
     skillDelete: (id) => within(CHECK_LIMIT_MS, '/api/chat/skill_delete', { id }),
     /** The words of a recording, which is not sent. */
     voice: (blob, clientId, type) => voice(blob, clientId, type),

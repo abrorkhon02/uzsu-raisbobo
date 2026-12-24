@@ -4,7 +4,7 @@
 
 import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
-import { skillSheet } from './skillSheet.js?v=904668c378c4';
+import { cut, skillSheet, TEXT_MAX } from './skillSheet.js?v=5e3d45300097';
 import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=4a4feb8aeece';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
@@ -21,22 +21,22 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=00a5fd78781e';
-import { routinesPage } from './routines.js?v=6ecaf948728b';
+import { routinesPage } from './routines.js?v=1e02a36406e7';
 import { briefBlocks, isBrief } from './brief.js?v=3020f5fcfa04';
 import { feedbackForm } from './feedbackForm.js?v=73e95e7a8326';
 import { feedbackCases } from './feedbackCases.js?v=b84480887256';
-import { chatCalls, conversationStore } from './conversations.js?v=7606390cef50';
-import { threadViews } from './thread.js?v=913f58feda55';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=d14d4b507d6a';
+import { chatCalls, conversationStore } from './conversations.js?v=3e65b2960e87';
+import { threadViews } from './thread.js?v=6142a8f9763e';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=4f6499f11dfa';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=1c2dbf7d55b4';
+import { DELETE_FAILED, navigation } from './menu.js?v=1a9f4b2a180a';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=c93610c956bb';
 import { cardsView } from './cards.js?v=83f9006d51a6';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=2dddd4d4c275';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=90f304b20f82';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
@@ -1838,7 +1838,7 @@ function toolbar(row, state, options) {
     'div',
     { class: 'pick on', role: 'toolbar', 'aria-label': 'Message actions' },
     el('button', { class: 'ib', type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
-    ...(savesAsSkill(row, state) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Save as skill', title: 'Save as skill', 'data-action': 'save-skill', 'data-id': String(row.id) }, icon('bolt'))] : []),
+    ...(savesAsSkill(row) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Save as skill', title: 'Save as skill', 'data-action': 'save-skill', 'data-id': String(row.id) }, icon('bolt'))] : []),
     ...(isMessage(row) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Delete', 'data-action': 'delete', 'data-id': String(row.id) }, icon('trash'))] : []),
   );
 }
@@ -1885,7 +1885,6 @@ function quoteBlock(reply, state) {
 
 const voiceClasses = (row) => (row.voice === undefined ? [] : ['voice', ...(row.voice.url === undefined ? ['stored'] : [])]);
 
-/** What a question's bubble holds besides quote and files: its text, or its recording and the caption it came with. */
 /** The words the person typed: of a recording those that came with it. */
 const typedOf = (row) => (row.voice === undefined ? row.markdown : (row.voice.caption ?? ''));
 
@@ -1904,15 +1903,16 @@ function saidText(row, words, skills) {
   return el('p', null, skillChip(row.skill.id, start, skills), ...rest.children);
 }
 
+/** What a question's bubble holds besides quote and files: its text, or its recording and the caption it came with. */
 function ownWords(row, skills) {
   if (row.voice === undefined) return row.markdown === '' ? [] : [saidText(row, row.markdown, skills)];
   const caption = typedOf(row);
   return [voiceRow(row.voice), ...(caption === '' ? [] : [saidText(row, caption, skills)])];
 }
 
-/** Whether a message can be kept as a skill: typed words, of no skill yet, and no words for a step of a card. */
-const savesAsSkill = (row, state) =>
-  row.skill === undefined && typedOf(row).trim() !== '' && !(row.reply?.messageId !== undefined && state.rows.some((item) => item.id === row.reply.messageId && item.card === true));
+/** Whether a message can be kept as a skill: typed words alone. What a quote, a file or a pick added to them would be missing. */
+const savesAsSkill = (row) =>
+  typedOf(row).trim() !== '' && row.skill === undefined && row.reply === undefined && row.mentions === undefined && (row.files ?? []).length === 0;
 
 /** The words of a recording, under its bubble. */
 const wordsUnder = (row) => {
@@ -5061,7 +5061,7 @@ function boot() {
       const row = chat.state.rows.find((item) => String(item.id) === id);
       if (row === undefined) return;
       // As much as the sheet takes, never half of a character.
-      const words = typedOf(row).slice(0, 1000).replace(/[\uD800-\uDBFF]$/, '');
+      const words = cut(typedOf(row), TEXT_MAX);
       chat.select(row.id);
       void mention.readSkills().then((skills) => skill.open({ name: suggestedName(words, skills ?? []), text: words }));
     }

@@ -126,8 +126,36 @@ describe('the skill sheet', () => {
     expect([sheet(page), field(page).value]).toEqual([null, '']);
   });
 
-  it('deletes at once and saves the same skill again on Undo', async () => {
+  it('saves a skill that was deleted elsewhere as a new one with the words on the sheet', async () => {
+    const page = await open({ [SAVE]: (body) => ok(body.id === undefined ? { state: 'ok', skill: { ...body, id: 's2' } } : { state: 'gone' }) });
+    await editMonday(page);
+    await page.type(textIn(page), 'Only friday.');
+
+    await save(page);
+    await settle();
+
+    expect(sent(page, SAVE)).toEqual([{ id: 's1', name: 'monday', text: 'Only friday.' }, { name: 'monday', text: 'Only friday.' }]);
+    expect(sheet(page)).toBe(null);
+  });
+
+  it('leaves a draft in the field alone when a new skill is saved', async () => {
     const page = await open();
+    await page.type(field(page), 'Budget is due');
+    field(page).value = '/Budget is due';
+    field(page).setSelectionRange(1, 1);
+    fire(field(page), 'input');
+    await flush();
+    await page.click(list(page).querySelectorAll('.opt').find((row) => row.textContent.includes('New skill'))!);
+    await fill(page, 'week', 'The week');
+
+    await save(page);
+
+    expect([sent(page, SAVE).length, field(page).value.trim()]).toEqual([1, 'Budget is due']);
+  });
+
+  it('deletes at once and saves the same skill with its times again on Undo', async () => {
+    const schedule = { days: [1], time: '09:00', on: true };
+    const page = await open({ [DELETE]: () => ok({ state: 'ok', schedule }) });
     await editMonday(page);
 
     await page.click(page.find('[aria-label="Delete /monday"]'));
@@ -137,7 +165,7 @@ describe('the skill sheet', () => {
     await flush();
 
     expect(gone).toEqual([null, true, '/monday deleted']);
-    expect([sent(page, DELETE), sent(page, SAVE)]).toEqual([[{ id: 's1' }], [{ name: 'monday', text: MONDAY.text }]]);
+    expect([sent(page, DELETE), sent(page, SAVE)]).toEqual([[{ id: 's1' }], [{ name: 'monday', text: MONDAY.text, schedule }]]);
   });
 
   it('keeps the words of a skill that was closed unsaved for the next "New skill", and only in memory', async () => {

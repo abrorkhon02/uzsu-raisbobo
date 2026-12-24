@@ -666,8 +666,12 @@ describe('"Save as skill" on a sent message', () => {
     expect([sheetHolds(page), page.byId('msgs').querySelectorAll('[aria-label="Message actions"]').length]).toEqual([[name, 'Gaps in our rota'], 0]);
   });
 
-  it('is not offered on a message that started a skill', async () => {
-    const page = await server({ ...withOwn, ...history([asked(2, '/monday only UK', { skill: { id: 's1', name: 'monday' } })]) }).open();
+  it.each([
+    ['started a skill', '/monday only UK', { skill: { id: 's1', name: 'monday' } }],
+    ['quotes an answer', 'Say more', { reply: { quote: 'The hall is free.' } }],
+    ['came with a file', '[file: plan.pdf]\nSum this up', {}],
+  ])('is not offered on a message that %s', async (_name, words, extra) => {
+    const page = await server({ ...withOwn, ...history([asked(2, words, extra)]) }).open();
 
     await page.click(page.find('.me'));
 

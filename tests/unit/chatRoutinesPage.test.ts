@@ -84,6 +84,31 @@ describe('the Routines page', () => {
     expect(toast(page)).toContain('Couldn’t save. Try again.');
   });
 
+  it('says that a switch was not saved also when the page was closed and opened again before the answer', async () => {
+    let answer: (reply: Reply) => void = () => {};
+    const page = await open(lists({ brief: BRIEF }), { '/api/chat/routine_switch': () => new Promise<Reply>((resolve) => (answer = resolve)) });
+    await page.click(toggle(page));
+    await page.click(page.find('[data-action="rt-back"]'));
+    await openRoutines(page);
+
+    answer({ status: 500, body: {} });
+    await flush();
+
+    expect([toast(page).includes('Couldn’t save. Try again.'), rows(page).map(([name]) => name)]).toEqual([true, ['Daily brief']]);
+  });
+
+  it('takes a reminder that was deleted elsewhere off the list, even when the list cannot be read again', async () => {
+    let reads = 0;
+    const page = await open(null, {
+      '/api/chat/routines': () => ((reads += 1) === 1 ? ok(lists({ brief: BRIEF, reminders: [HOURS] })) : { status: 500, body: {} }),
+      '/api/chat/routine_switch': () => ok({ state: 'gone' }),
+    });
+
+    await page.click(page.doc.body.querySelectorAll('.swbtn')[1]!);
+
+    expect([rows(page).map(([name]) => name), toast(page).includes('Already deleted')]).toEqual([['Daily brief'], true]);
+  });
+
   it('puts a skill back to off with its words when three routines run already', async () => {
     const page = await open(lists({ skills: [SPONSORS] }), { '/api/chat/routine_switch': () => ok({ state: 'full' }) });
 

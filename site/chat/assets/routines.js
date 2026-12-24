@@ -13,6 +13,7 @@ const UNDER = 0.24;
 const SHADED = 'brightness(.6)';
 
 const NOT_SAVED = 'Couldn’t save. Try again.';
+const GONE = 'Already deleted';
 const FAILED = 'That did not work. Try again.';
 const FULL = { skill: 'Three routines can run at once', reminder: 'Too many reminders are on' };
 
@@ -224,11 +225,18 @@ export function routinesPage({ root, behind, api, reduced, toast, edit, stand, w
     // The newest read may be another object by now.
     const now = itemOf(key);
     if (answer === 'ok' && now !== undefined) Object.assign(now, { on }, on ? { paused: false } : {});
-    // A later press on the same switch decides what it shows.
-    if (wanted.get(key)?.press !== press) return;
+    // Deleted elsewhere: its row goes.
+    if (answer === 'gone' && now !== undefined && kind !== 'brief') {
+      const list = kind === 'skill' ? 'skills' : 'reminders';
+      state.data[list] = state.data[list].filter((other) => other !== now);
+    }
+    // A later press on the same switch decides what it shows. A page closed since then has forgotten the press.
+    const latest = wanted.get(key);
+    if (latest !== undefined && latest.press !== press) return;
     wanted.delete(key);
     draw();
-    if (answer !== 'ok' && answer !== 'gone') return toast(answer === 'full' ? (FULL[kind] ?? NOT_SAVED) : NOT_SAVED);
+    if (answer !== 'ok') toast(answer === 'full' ? (FULL[kind] ?? NOT_SAVED) : answer === 'gone' ? GONE : NOT_SAVED);
+    // What the server holds, also after a call whose answer never came.
     if (state.open) void load({ quiet: true });
   };
 
