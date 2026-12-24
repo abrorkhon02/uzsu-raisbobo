@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { runScheduleTick } from '../../src/skills/schedule';
+import { routineRunner, type RoutineRunner } from '../../src/skills/schedule';
 import type { Started } from '../helpers/chatWeb';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { GROUP_ID, TG } from '../helpers/harness';
@@ -27,14 +27,18 @@ const skillOf = async ({ h }: Started, userId = AMINA): Promise<string> => {
 /** The skill "monday" of this person, running Mondays at 09:00 and next on `dueAt`. */
 async function scheduled(server: Started, dueAt: string, userId = AMINA): Promise<string> {
   const id = await skillOf(server, userId);
-  const set = await server.h.rawStore.schedules.set(userId, { name: 'monday', days: [1], minuteOfDay: 9 * 60, dueAt: new Date(dueAt) }, server.h.now.value);
+  const set = await server.h.rawStore.routines.setSkill(userId, { name: 'monday', days: [1], minuteOfDay: 9 * 60, dueAt: new Date(dueAt) }, server.h.now.value);
   expect(set.state).toBe('set');
   return id;
 }
 
-const tick = ({ h }: Started): ReturnType<typeof runScheduleTick> => runScheduleTick({ answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery: h.app.delivery });
+/** The runner of a process that has just started. */
+const started = ({ h }: Started, delivery: Parameters<typeof routineRunner>[0]['delivery'] = h.app.delivery): RoutineRunner => routineRunner({ answer: { ...h.app.answerDeps, botUsername: () => h.app.bot.botInfo.username }, delivery });
+const tick = (server: Started): ReturnType<RoutineRunner['tick']> => started(server).tick();
+/** The first moment the claim taken at `at` no longer holds. */
+const nextAttempt = (at: string): string => new Date(Date.parse(at) + 10 * 60 * 1000 + 1).toISOString();
 const sentTo = ({ h }: Started, userId = AMINA): string[] => h.tg.messagesTo(userId).map(({ payload }) => String(payload.text));
-const scheduleOf = async ({ h }: Started, userId = AMINA): Promise<unknown[]> => (await h.rawStore.schedules.list(userId)).map(({ name, enabled, paused, dueAt }) => ({ name, enabled, paused, dueAt: dueAt.toISOString() }));
+const scheduleOf = async ({ h }: Started, userId = AMINA): Promise<unknown[]> => (await h.rawStore.routines.list(userId)).map(({ skill, title, enabled, paused, dueAt }) => ({ name: skill?.name ?? title, enabled, paused, dueAt: dueAt.toISOString() }));
 const namesOfSkills = async ({ h }: Started): Promise<string[]> => (await h.rawStore.skills.list(AMINA)).map(({ name }) => name);
 /** What the model heard back for the calls before this request. */
 const heardBack = ({ h }: Started, request = 1): unknown[] => h.model.toolResults(request).map(({ content }) => JSON.parse(content as string) as unknown);
@@ -163,13 +167,17 @@ describe('a scheduled run', () => {
     expect(await scheduleOf(server)).toEqual([{ name: 'monday', enabled: true, paused: false, dueAt: '2026-11-16T08:00:00.000Z' }]);
   });
 
-  it('is sent by the next tick when the model fails once', async () => {
+  it('is tried again when 10 minutes have passed since the model failed, and no sooner', async () => {
     const server = await start();
     await scheduled(server, MONDAY_9);
     now(server, MONDAY_9);
     server.h.model.script(new Error('the model is down'), text('Two things changed.'));
 
-    expect([await tick(server), await tick(server)]).toEqual([['retry'], ['sent']]);
+    expect(await tick(server)).toEqual(['retry']);
+    now(server, '2026-11-09T08:10:00.000Z');
+    expect(await tick(server)).toEqual([]);
+    now(server, '2026-11-09T08:10:00.001Z');
+    expect(await tick(server)).toEqual(['sent']);
 
     expect(sentTo(server)).toEqual(['Two things changed.']);
   });
@@ -187,7 +195,7 @@ describe('a scheduled run', () => {
     expect(await tick(server)).toEqual(['sent']);
 
     expect(sentTo(server)).toEqual(['No messages in DE InfoCom on these days: 5 to 6 Nov. The newest is from 8 Nov.']);
-    expect((await server.h.rawStore.schedules.list(AMINA)).map(({ failures }) => failures)).toEqual([0]);
+    expect((await server.h.rawStore.routines.list(AMINA)).map(({ failures }) => failures)).toEqual([0]);
   });
 
   it('whose process ends right after the send does not answer that date again', async () => {
@@ -195,16 +203,13 @@ describe('a scheduled run', () => {
     await scheduled(server, MONDAY_9);
     now(server, MONDAY_9);
     server.h.model.script(text('Two things changed.'), text('Said again.'));
-    const dying = runScheduleTick({
-      answer: { ...server.h.app.answerDeps, botUsername: () => server.h.app.bot.botInfo.username },
-      delivery: {
-        deliver: async (request) => {
-          await server.h.app.delivery.deliver(request);
-          throw new Error('the process ended');
-        },
+    const dying = started(server, {
+      deliver: async (request) => {
+        await server.h.app.delivery.deliver(request);
+        throw new Error('the process ended');
       },
     });
-    expect(await dying).toEqual(['retry']);
+    expect(await dying.tick()).toEqual(['retry']);
 
     // Past the lease of the claim the dead run left behind.
     now(server, new Date(Date.parse(MONDAY_9) + HOUR).toISOString());
@@ -214,7 +219,7 @@ describe('a scheduled run', () => {
   });
 
   it.each([
-    ['switched off', (server: Started, id: string) => server.h.rawStore.schedules.switch(AMINA, id, null, server.h.now.value)],
+    ['switched off', (server: Started, id: string) => server.h.rawStore.routines.switch(AMINA, id, null, server.h.now.value)],
     ['deleted', (server: Started, id: string) => server.h.rawStore.skills.delete(AMINA, id)],
   ])('of a skill %s while it runs sends nothing', async (_what, end) => {
     const server = await start();
@@ -236,8 +241,10 @@ describe('a scheduled run', () => {
     server.h.model.repeat(new Error('the model is down'));
     /** The three tries of one date. */
     const date = async (at: string): Promise<void> => {
-      now(server, at);
-      for (let attempt = 0; attempt < 3; attempt += 1) await tick(server);
+      for (const attempt of [at, nextAttempt(at), nextAttempt(nextAttempt(at))]) {
+        now(server, attempt);
+        await tick(server);
+      }
     };
     const missed = '/monday did not run today. Next try Monday 09:00.';
 
@@ -259,8 +266,10 @@ describe('a scheduled run', () => {
 
     const ends: unknown[] = [];
     for (const at of [MONDAY_9, '2026-11-16T08:00:00.000Z', '2026-11-23T08:00:00.000Z']) {
-      now(server, at);
-      for (let attempt = 0; attempt < 3; attempt += 1) ends.push(...(await tick(server)));
+      for (const attempt of [at, nextAttempt(at), nextAttempt(nextAttempt(at))]) {
+        now(server, attempt);
+        ends.push(...(await tick(server)));
+      }
     }
 
     expect(ends.filter((end) => end !== 'retry')).toEqual(['skipped_access_unknown', 'skipped_access_unknown', 'skipped_access_unknown']);
@@ -282,8 +291,101 @@ describe('a scheduled run', () => {
   });
 });
 
+describe('a routine in the own words of a person', () => {
+  const written = async ({ h }: Started): Promise<void> => {
+    const routine = await h.rawStore.routines.create(AMINA, { title: 'Changes of the week', text: SENTENCE, days: [1], minuteOfDay: 9 * 60, dueAt: new Date(MONDAY_9), on: true, quiet: false }, 'refuse', h.now.value);
+    expect(routine).toMatchObject({ title: 'Changes of the week', enabled: true });
+    h.now.value = new Date(MONDAY_9);
+  };
+
+  it('asks its text on the default model, and the answer goes out once', async () => {
+    const server = await start({ defaultModel: 'claude-sonnet-5-6' });
+    await written(server);
+    server.h.model.script(text('Two things changed.'), text('Said again.'));
+
+    expect([await tick(server), await tick(server)]).toEqual([['sent'], []]);
+
+    expect(sentTo(server)).toEqual(['Two things changed.']);
+    expect(server.h.model.requests.map(({ model }) => model)).toEqual(['claude-haiku-5-5']);
+    expect(JSON.stringify(server.h.model.requests[0]!.messages)).toContain('List what changed in every country this week');
+    expect(await scheduleOf(server)).toEqual([{ name: 'Changes of the week', enabled: true, paused: false, dueAt: '2026-11-16T08:00:00.000Z' }]);
+  });
+
+  it('is named by its title when it did not run', async () => {
+    const server = await start();
+    await written(server);
+    server.h.model.repeat(new Error('the model is down'));
+
+    for (const at of [MONDAY_9, nextAttempt(MONDAY_9), nextAttempt(nextAttempt(MONDAY_9))]) {
+      server.h.now.value = new Date(at);
+      await tick(server);
+    }
+
+    expect(sentTo(server)).toEqual(['"Changes of the week" did not run today. Next try Monday 09:00.']);
+  });
+});
+
+describe('a process that ends while a routine runs', () => {
+  it('sends nothing after its wait is over, and the next process answers that date once', async () => {
+    const server = await start();
+    await scheduled(server, MONDAY_9);
+    server.h.now.value = new Date(MONDAY_9);
+    const ending = started(server);
+    server.h.model.script(async () => {
+      await ending.stop(0);
+      return text('Too late.');
+    }, text('Two things changed.'));
+
+    expect(await ending.tick()).toEqual(['stopped']);
+    expect(sentTo(server)).toEqual([]);
+    expect(await scheduleOf(server)).toEqual([{ name: 'monday', enabled: true, paused: false, dueAt: MONDAY_9 }]);
+
+    server.h.now.value = new Date(nextAttempt(MONDAY_9));
+    expect(await tick(server)).toEqual(['sent']);
+    expect(sentTo(server)).toEqual(['Two things changed.']);
+  });
+
+  it('waits for the answer under way, claims nothing more, and the next process does not send it again', async () => {
+    const server = await start();
+    await scheduled(server, MONDAY_9);
+    server.h.now.value = new Date(MONDAY_9);
+    const ending = started(server);
+    let working = (): void => {};
+    const underWay = new Promise<void>((resolve) => (working = resolve));
+    server.h.model.script(() => {
+      working();
+      return text('Two things changed.');
+    }, text('Three things changed.'));
+
+    const ticking = ending.tick();
+    await underWay;
+    await ending.stop(60_000);
+
+    expect(sentTo(server)).toEqual(['Two things changed.']);
+    expect(await ticking).toEqual(['sent']);
+    server.h.now.value = new Date(nextAttempt(MONDAY_9));
+    expect(await tick(server)).toEqual([]);
+    server.h.now.value = new Date('2026-11-16T08:00:00.000Z');
+    expect([await ending.tick(), await tick(server)]).toEqual([[], ['sent']]);
+    expect(sentTo(server)).toEqual(['Two things changed.', 'Three things changed.']);
+  });
+
+  it('starts no run it claimed while it was told to end', async () => {
+    const server = await start();
+    await scheduled(server, MONDAY_9);
+    server.h.now.value = new Date(MONDAY_9);
+    const ending = started(server);
+
+    const ticking = ending.tick();
+    await ending.stop(0);
+
+    expect(await ticking).toEqual([]);
+    expect(server.h.model.requests).toEqual([]);
+  });
+});
+
 describe('a deleted skill brought back', () => {
-  const MONDAYS = { days: [1], time: '09:00', on: true };
+  const MONDAYS = { days: [1], time: '09:00', on: true, quiet: false };
   const back = async (server: Started, schedule: unknown): Promise<unknown> => (JSON.parse((await call(server, 'skill_save', { name: 'monday', text: SENTENCE, schedule }, AMINA)).body) as { schedule: unknown }).schedule;
 
   it('runs again on the day and at the time it had', async () => {
@@ -297,11 +399,11 @@ describe('a deleted skill brought back', () => {
     expect(await scheduleOf(server)).toEqual([{ name: 'monday', enabled: true, paused: false, dueAt: MONDAY_9 }]);
   });
 
-  it('comes back switched off when three others run by now', async () => {
+  it('comes back switched off when five others run by now', async () => {
     const server = await start();
-    for (const name of ['one', 'two', 'three']) {
+    for (const name of ['one', 'two', 'three', 'four', 'five']) {
       await server.h.rawStore.skills.create(AMINA, { name, text: SENTENCE }, server.h.now.value);
-      await server.h.rawStore.schedules.set(AMINA, { name, days: [2], minuteOfDay: 600, dueAt: new Date('2026-11-10T09:00:00.000Z') }, server.h.now.value);
+      await server.h.rawStore.routines.setSkill(AMINA, { name, days: [2], minuteOfDay: 600, dueAt: new Date('2026-11-10T09:00:00.000Z') }, server.h.now.value);
     }
 
     expect(await back(server, MONDAYS)).toEqual({ ...MONDAYS, on: false });

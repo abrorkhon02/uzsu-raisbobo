@@ -8,7 +8,7 @@ import { meetingsToday } from './brief/today';
 import type { BriefMessage } from './brief/types';
 import { CHAT_REMINDER_TICK_MS, runChatReminderTick } from './chatReminders';
 import { systemClock } from './clock';
-import { runScheduleTick, SCHEDULE_TICK_MS } from './skills/schedule';
+import { routineRunner, SCHEDULE_TICK_MS } from './skills/schedule';
 import { loadCalendarConfig } from './calendar/config';
 import type { Meetings } from './calendar/meetings';
 import { ConfigError, parseEnv } from './config';
@@ -356,13 +356,8 @@ async function main(): Promise<void> {
     runChatReminderTick({ store, api: app.bot.api, logger, clock: systemClock, linkTargets: app.linkTargets }),
     { runNow: true },
   );
-  const stopSchedules = scheduleEvery(
-    logger,
-    'skill_schedules',
-    SCHEDULE_TICK_MS,
-    () => runScheduleTick({ answer: { ...app.answerDeps, botUsername: () => (app.bot.isInited() ? app.bot.botInfo.username : undefined) }, delivery: app.delivery }),
-    { runNow: true },
-  );
+  const routines = routineRunner({ answer: { ...app.answerDeps, botUsername: () => (app.bot.isInited() ? app.bot.botInfo.username : undefined) }, delivery: app.delivery });
+  const stopRoutineTicks = scheduleEvery(logger, 'skill_schedules', SCHEDULE_TICK_MS, () => routines.tick(), { runNow: true });
   const { feedback, recaps } = app;
   // No tick at the start: a word written while the bot was down must first be read, or a recap above it would be edited.
   const stopRecaps = recaps === null ? null : scheduleEvery(logger, 'app_recaps', RECAP_TICK_MS, () => recaps.tick());
@@ -432,7 +427,7 @@ async function main(): Promise<void> {
     stopReminders();
     stopPoll();
     stopChatReminders();
-    stopSchedules();
+    stopRoutineTicks();
     stopFeedback?.();
     stopRecaps?.();
     stopIdeasDigest();
@@ -441,7 +436,7 @@ async function main(): Promise<void> {
     void web?.close().catch((error: unknown) => logError(logger, error, 'http_close_failed'));
     // A patch note in flight gets a short bound to record its send before the store closes.
     const announceSettled = Promise.race([announced, new Promise<void>((resolve) => setTimeout(resolve, 5000))]);
-    void Promise.all([app.shutdown().catch((error: unknown) => logError(logger, error, 'shutdown_failed')), announceSettled])
+    void Promise.all([app.shutdown().catch((error: unknown) => logError(logger, error, 'shutdown_failed')), announceSettled, routines.stop()])
       .finally(() => {
         void Promise.all([prisma.$disconnect(), applicationReader?.disconnect()]).finally(() => process.exit(0));
       });

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
-import { PrismaScheduleStore } from '../../src/skills/prismaScheduleStore';
+import { PrismaRoutineStore } from '../../src/skills/prismaRoutineStore';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ActionLogEntry, NewPendingAction } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
@@ -301,28 +301,105 @@ describe('PrismaStore skills', () => {
   });
 });
 
-describe('PrismaStore skill schedules', () => {
+describe('PrismaStore routines', () => {
   const words = (name: string) => ({ name, days: [1], minuteOfDay: 540, dueAt: T0 });
   const waiting = () => prisma.$queryRaw<unknown[]>`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "wait_event_type" = 'Lock'`;
 
-  it('keeps 3 on of a person when four are set at once', async () => {
-    const names = ['monday', 'tuesday', 'wednesday', 'thursday'];
+  const written = (title: string) => ({ title, text: 'Say hello', days: [1], minuteOfDay: 540, dueAt: T0, on: true, quiet: false });
+
+  it('keeps 5 on of a person when four more are set at once, by a skill or in their own words', async () => {
+    for (const title of ['one', 'two', 'three', 'four']) await store.routines.create(BIG_USER, written(title), 'refuse', T0);
+    const names = ['monday', 'tuesday'];
     for (const name of names) await store.skills.create(BIG_USER, { name, text: 'Say hello' }, T0);
 
-    // The table takes no row until all four wait, so every one that reads before it holds the person's lock sees none on.
-    let setting: ReturnType<typeof store.schedules.set>[] = [];
+    // The table takes no row until all four wait, so every one that reads before it holds the person's lock sees only four on.
+    let setting: Promise<string>[] = [];
     await prisma.$transaction(
       async (tx) => {
-        await tx.$executeRaw`LOCK TABLE "skill_schedules" IN SHARE MODE`;
-        setting = names.map((name) => store.schedules.set(BIG_USER, words(name), T0));
+        await tx.$executeRaw`LOCK TABLE "routines" IN SHARE MODE`;
+        setting = names.flatMap((name) => [
+          store.routines.setSkill(BIG_USER, words(name), T0).then(({ state }) => state),
+          store.routines.create(BIG_USER, written(name), 'refuse', T0).then((made) => (typeof made === 'string' ? made : 'set')),
+        ]);
         await vi.waitFor(async () => expect(await waiting()).toHaveLength(4), 5_000);
       },
       { timeout: 15_000 },
     );
-    const states = (await Promise.all(setting)).map(({ state }) => state);
 
-    expect(states.toSorted()).toEqual(['full', 'set', 'set', 'set']);
-    expect(await store.schedules.list(BIG_USER)).toHaveLength(3);
+    expect((await Promise.all(setting)).toSorted()).toEqual(['full', 'full', 'full', 'set']);
+    expect(await store.routines.list(BIG_USER)).toHaveLength(5);
+  });
+
+  it('keeps 20 of a person, the ones that are off included', async () => {
+    for (let index = 0; index < 20; index += 1) {
+      expect(await store.routines.create(BIG_USER, { ...written(`Hello ${index}`), on: false }, 'refuse', T0)).toMatchObject({ title: `Hello ${index}`, enabled: false });
+    }
+
+    expect(await store.routines.create(BIG_USER, { ...written('One more'), on: false }, 'refuse', T0)).toBe('kept_full');
+    expect(await store.routines.setSkill(BIG_USER, { ...words('monday'), text: 'Say hello' }, T0)).toEqual({ state: 'kept_full' });
+
+    expect([(await store.routines.list(BIG_USER)).length, await store.skills.list(BIG_USER)]).toEqual([20, []]);
+  });
+
+  it('a routine is gone for another person, and its own person changes and deletes it', async () => {
+    const other = BIG_USER + 1;
+    const made = await store.routines.create(BIG_USER, written('Hello'), 'refuse', T0);
+    if (typeof made === 'string') throw new Error(made);
+    const { id } = made;
+    const change = { days: [2, 4], minuteOfDay: 600, dueAt: new Date(T0.getTime() + MINUTE), quiet: true, words: { title: 'Bye', text: 'Say bye' } };
+
+    expect([await store.routines.switch(other, id, null, T0), await store.routines.change(other, id, change, T0), await store.routines.delete(other, id)]).toEqual(['gone', 'gone', null]);
+    expect(await store.routines.list(other)).toEqual([]);
+    expect(await store.routines.list(BIG_USER)).toEqual([made]);
+
+    const changed = { id, userId: BIG_USER, title: 'Bye', text: 'Say bye', skill: null, days: [2, 4], minuteOfDay: 600, dueAt: new Date('2026-11-08T12:01:00.000Z'), enabled: true, quiet: true, paused: false, failures: 0, claimedAt: null, attempts: 0 };
+    expect(await store.routines.change(BIG_USER, id, change, T0)).toEqual(changed);
+    expect(await store.routines.delete(BIG_USER, id)).toEqual(changed);
+    expect(await store.routines.list(BIG_USER)).toEqual([]);
+  });
+
+  it('the migration copies the schedule of a skill with its days, time and state', async () => {
+    const skill = await store.skills.create(BIG_USER, { name: 'monday', text: 'Say hello' }, T0);
+    if (typeof skill === 'string') throw new Error(skill);
+    const statements = readFileSync(join(__dirname, '../../prisma/migrations/20261224190000_routines/migration.sql'), 'utf8')
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('--'))
+      .join('\n')
+      .split(';')
+      .filter((statement) => statement.trim() !== '');
+    let copied: unknown;
+    const undone = new Error('undone');
+
+    // On the tables as they were before it, all of it taken back at the end.
+    await prisma
+      .$transaction(async (tx) => {
+        await tx.$executeRaw`DROP TABLE "routines"`;
+        await tx.$executeRaw`ALTER TABLE "memory_settings" DROP COLUMN "brief_days", DROP COLUMN "brief_minute", DROP COLUMN "brief_set_at"`;
+        await tx.$executeRaw`
+          INSERT INTO "skill_schedules" ("skill_id", "user_id", "days", "minute_of_day", "due_at", "enabled", "failures", "paused", "created_at", "updated_at")
+          VALUES (${skill.id}::uuid, ${BigInt(BIG_USER)}, '{1,5}', 545, ${T0}, false, 3, 'failed', ${T0}, ${T0})`;
+        for (const statement of statements) await tx.$executeRawUnsafe(statement);
+        copied = await new PrismaRoutineStore(tx as PrismaClient).list(BIG_USER);
+        throw undone;
+      })
+      .catch((error: unknown) => {
+        if (error !== undone) throw error;
+      });
+
+    expect(copied).toEqual([
+      { id: skill.id, userId: BIG_USER, title: null, text: null, skill: { id: skill.id, name: 'monday' }, days: [1, 5], minuteOfDay: 545, dueAt: new Date('2026-11-08T12:00:00.000Z'), enabled: false, quiet: false, paused: true, failures: 3, claimedAt: null, attempts: 0 },
+    ]);
+  });
+
+  it('keeps the days and time of the brief beside its switch', async () => {
+    await prisma.memorySetting.create({ data: { userId: BigInt(BIG_USER), enabled: false } });
+    expect(await store.routines.brief(BIG_USER)).toEqual({ on: true, plan: null });
+
+    await store.routines.setBriefOn(BIG_USER, false);
+    await store.routines.setBriefPlan(BIG_USER, { days: [1, 3], minuteOfDay: 450 }, T0);
+
+    expect(await store.routines.brief(BIG_USER)).toEqual({ on: false, plan: { days: [1, 3], minuteOfDay: 450, setAt: new Date('2026-11-08T12:00:00.000Z') } });
+    expect((await prisma.memorySetting.findMany()).map(({ enabled }) => enabled)).toEqual([false]);
   });
 
   it('switches on no more private reminders than the limit when several are pressed at once', async () => {
@@ -348,24 +425,26 @@ describe('PrismaStore skill schedules', () => {
     expect((await Promise.all(pressed)).toSorted()).toEqual(['full', 'full', 'ok', 'ok']);
   });
 
-  it('gives a due schedule to one of two ticks that claim at once', async () => {
-    await store.schedules.set(BIG_USER, { ...words('monday'), text: 'Say hello' }, T0);
+  it('gives a due routine to one of two ticks that claim at once, and again when 10 minutes have passed', async () => {
+    await store.routines.setSkill(BIG_USER, { ...words('monday'), text: 'Say hello' }, T0);
 
     // The first tick's claim is not committed yet while the second one looks for what is due.
-    let second: ReturnType<typeof store.schedules.claimDue> | undefined;
+    let second: ReturnType<typeof store.routines.claimDue> | undefined;
     const first = await prisma.$transaction(
       async (tx) => {
-        const claimed = await new PrismaScheduleStore(tx as PrismaClient).claimDue(T0, 3);
+        const claimed = await new PrismaRoutineStore(tx as PrismaClient).claimDue(T0, 3);
         let settled = false;
-        second = store.schedules.claimDue(T0, 3).finally(() => (settled = true));
+        second = store.routines.claimDue(T0, 3).finally(() => (settled = true));
         await vi.waitFor(async () => expect(settled || (await waiting()).length === 1).toBe(true), 5_000);
         return claimed;
       },
       { timeout: 15_000 },
     );
 
-    expect(first.map(({ name }) => name)).toEqual(['monday']);
+    expect(first.map(({ skill }) => skill?.name)).toEqual(['monday']);
     expect(await second).toEqual([]);
+    expect(await store.routines.claimDue(new Date('2026-11-08T12:10:00.000Z'), 3)).toEqual([]);
+    expect(await store.routines.claimDue(new Date('2026-11-08T12:10:00.001Z'), 3)).toMatchObject([{ skill: { name: 'monday' }, attempts: 2 }]);
   });
 });
 

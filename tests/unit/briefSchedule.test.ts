@@ -327,7 +327,7 @@ describe('the brief switched off by its recipient', () => {
   it('sends that person nothing on the next tick, and the others still get theirs', async () => {
     const store = new MemoryStore();
     const sent: number[] = [];
-    await store.schedules.setBrief(7001, false);
+    await store.routines.setBriefOn(7001, false);
 
     await runBriefTick({
       store,

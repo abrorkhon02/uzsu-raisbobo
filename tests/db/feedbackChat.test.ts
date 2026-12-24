@@ -931,7 +931,7 @@ describe('what its sender does with a sent case', () => {
 
     expect(h.model.toolResults(h.model.requests.length - 1).map(({ content }) => JSON.parse(content as string) as unknown)).toEqual([{ error: 'Not saved: a skill holds no access key of a feedback case. Repeat nothing of it.' }]);
     expect(await h.rawStore.skills.list(TG.bek.id)).toEqual([]);
-    expect(await h.rawStore.schedules.list(TG.bek.id)).toEqual([]);
+    expect(await h.rawStore.routines.list(TG.bek.id)).toEqual([]);
   });
 
   it('a named one: news of a reply, the card without a reader or a note, details, and a withdrawal after a second press', async () => {

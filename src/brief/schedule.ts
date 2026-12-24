@@ -105,7 +105,7 @@ async function sendOne(options: BriefTickOptions, key: string, recipientId: numb
   }
   let sent = false;
   try {
-    if (!(await options.store.schedules.briefOn(recipientId))) {
+    if (!(await options.store.routines.brief(recipientId)).on) {
       // The day is over for the brief, so switching it on later brings tomorrow's; the reminder then brings the tasks.
       await options.store.finishJobRuns([tasksOpenKey(berlinDate(now), recipientId)], now);
       await options.store.finishJobRun(key, now);

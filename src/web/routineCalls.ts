@@ -27,12 +27,12 @@ export function routineCalls({ answer, mayChange }: RoutineCallDeps): Record<Rou
   const briefHourOf = (userId: number, rank: AnswerRank): number | undefined => (briefOf(answer, { userId, rank }) === undefined ? undefined : answer.briefHour);
 
   async function switchSkill(userId: number, id: string, on: boolean): Promise<Switched> {
-    const schedule = (await store.schedules.list(userId)).find(({ skillId }) => skillId === id);
-    if (schedule === undefined) return 'gone';
+    const routine = (await store.routines.list(userId)).find((each) => each.id === id);
+    if (routine === undefined) return 'gone';
     // Setting it anew would end a run under way.
-    if (schedule.enabled === on) return 'ok';
+    if (routine.enabled === on) return 'ok';
     const now = clock();
-    return store.schedules.switch(userId, id, on ? nextRun(schedule.days, schedule.minuteOfDay, now) : null, now);
+    return store.routines.switch(userId, id, on ? nextRun(routine.days, routine.minuteOfDay, now) : null, now);
   }
 
   async function switchReminder(userId: number, rank: AnswerRank, id: string, on: boolean): Promise<Switched> {
@@ -50,14 +50,14 @@ export function routineCalls({ answer, mayChange }: RoutineCallDeps): Record<Rou
       fieldList(answer, userId, async (rank) => {
         const now = clock();
         const hour = briefHourOf(userId, rank);
-        const [schedules, reminders, briefOn] = await Promise.all([rank === 'exec' ? store.schedules.list(userId) : [], store.privateReminders(userId), store.schedules.briefOn(userId)]);
+        const [routines, reminders, brief] = await Promise.all([rank === 'exec' ? store.routines.list(userId) : [], store.privateReminders(userId), store.routines.brief(userId)]);
         const coming = reminders.filter(({ status, repeat, dueAt }) => status === 'active' || repeat !== 'none' || dueAt > now);
         return {
           kind: 'ok',
-          count: schedules.length + coming.length,
+          count: routines.length + coming.length,
           body: {
-            brief: hour === undefined ? null : { on: briefOn, hour, next: nextRun(EVERY_DAY, hour * 60, now).toISOString() },
-            skills: schedules.map(({ skillId, name, days, minuteOfDay, dueAt, enabled, paused }) => ({ id: skillId, name, days, time: clockTime(minuteOfDay), next: enabled ? dueAt.toISOString() : null, on: enabled, paused })),
+            brief: hour === undefined ? null : { on: brief.on, hour, next: nextRun(EVERY_DAY, hour * 60, now).toISOString() },
+            skills: routines.map(({ id, skill, title, days, minuteOfDay, dueAt, enabled, paused }) => ({ id, name: skill?.name ?? title, days, time: clockTime(minuteOfDay), next: enabled ? dueAt.toISOString() : null, on: enabled, paused })),
             reminders: coming.map(({ id, text, repeat, dueAt, status }) => ({ id, text, repeat, at: dueAt.toISOString(), next: status === 'active' ? dueAt.toISOString() : null, on: status === 'active' })),
           },
         };
@@ -71,7 +71,7 @@ export function routineCalls({ answer, mayChange }: RoutineCallDeps): Record<Rou
         if (kind === 'reminder') state = await switchReminder(userId, rank, id as string, on);
         else if (kind === 'skill' && rank === 'exec') state = await switchSkill(userId, id as string, on);
         else if (kind === 'brief' && briefHourOf(userId, rank) !== undefined) {
-          await store.schedules.setBrief(userId, on);
+          await store.routines.setBriefOn(userId, on);
           state = 'ok';
         }
         return { kind: 'ok', body: { state } };

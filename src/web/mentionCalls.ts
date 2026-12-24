@@ -48,15 +48,15 @@ export async function fieldList({ access, logger }: Pick<AnswerTurnDeps, 'access
 }
 
 /** A schedule as the page holds it between a deletion and its undo. */
-const shownPlan = ({ days, minuteOfDay, on }: SchedulePlan): object => ({ days, time: clockTime(minuteOfDay), on });
+const shownPlan = ({ days, minuteOfDay, on, quiet }: SchedulePlan): object => ({ days, time: clockTime(minuteOfDay), on, quiet });
 
 /** The schedule the page sent back; null for anything else. */
 function readPlan(value: unknown): SchedulePlan | null {
-  const { days, time, on } = (value ?? {}) as Record<string, unknown>;
+  const { days, time, on, quiet = false } = (value ?? {}) as Record<string, unknown>;
   const minuteOfDay = typeof time === 'string' ? minuteOf(time) : null;
-  if (!Array.isArray(days) || minuteOfDay === null || typeof on !== 'boolean') return null;
+  if (!Array.isArray(days) || minuteOfDay === null || typeof on !== 'boolean' || typeof quiet !== 'boolean') return null;
   const valid = days.length > 0 && new Set(days).size === days.length && days.every((day) => Number.isInteger(day) && day >= 1 && day <= 7);
-  return valid ? { days: (days as number[]).toSorted((a, b) => a - b), minuteOfDay, on } : null;
+  return valid ? { days: (days as number[]).toSorted((a, b) => a - b), minuteOfDay, on, quiet } : null;
 }
 
 /** The lists of the message field, "@" and "/", the skills a person writes, and the stored picks and skills of the questions a reader is shown. */
@@ -111,8 +111,8 @@ export function mentionCalls({ answer, mayChange, holdsKey }: MentionCallDeps): 
           const now = answer.clock();
           // Only leadership has skills that run by themselves: for anyone else the skill comes back alone.
           if (plan !== undefined && rank === 'exec') {
-            const back = await answer.store.schedules.create(userId, words, { ...plan, dueAt: nextRun(plan.days, plan.minuteOfDay, now) }, now);
-            return { kind: 'ok', body: typeof back === 'string' ? { state: back } : { state: 'ok', skill: back.skill, schedule: shownPlan(back.schedule) } };
+            const back = await answer.store.routines.createWithSkill(userId, words, { ...plan, dueAt: nextRun(plan.days, plan.minuteOfDay, now) }, now);
+            return { kind: 'ok', body: typeof back === 'string' ? { state: back } : { state: 'ok', skill: back.skill, schedule: back.schedule === null ? null : shownPlan(back.schedule) } };
           }
           const saved = id === undefined ? await answer.store.skills.create(userId, words, now) : await answer.store.skills.update(userId, id, words, now);
           return { kind: 'ok', body: typeof saved === 'string' ? { state: saved } : { state: 'ok', skill: saved, ...(plan === undefined ? {} : { schedule: null }) } };

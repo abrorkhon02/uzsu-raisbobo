@@ -336,7 +336,7 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
       if (picks === 'busy') return { kind: 'busy' };
       const skill = await skillIn(deps, input, rank);
       // Renamed or deleted since it was due: its name is no question of its own.
-      if (input.scheduled !== undefined && skill?.skill.id !== input.scheduled.skillId) return { kind: 'refused' } as const;
+      if (input.scheduled !== undefined && input.scheduled.skillId !== null && skill?.skill.id !== input.scheduled.skillId) return { kind: 'refused' } as const;
       const standing = await standingQuestion(deps, input, picks.kept);
       try {
         return await runTurn(deps, { ...input, onRow }, path, rank, picks, standing, skill);
@@ -358,11 +358,11 @@ function pathOf(tier: Exclude<Awaited<ReturnType<AnswerTurnDeps['access']['tier'
   return tier.kind === 'exec' ? { tier: 'exec', person: tier.person } : { tier: 'member', officer: tier.kind === 'officer' };
 }
 
-/** The skill a typed question runs; words for a card run none, and the brief follows no other answer. */
-async function skillIn(deps: AnswerTurnDeps, { userId, text, voice, change, followUp }: AnswerTurnInput, rank: AnswerRank): Promise<ResolvedSkill | undefined> {
+/** The skill a typed question runs; words for a card run none, and the brief follows no other answer and comes by itself, not in a routine. */
+async function skillIn(deps: AnswerTurnDeps, { userId, text, voice, change, followUp, scheduled }: AnswerTurnInput, rank: AnswerRank): Promise<ResolvedSkill | undefined> {
   if (voice === true || change !== undefined) return undefined;
   const skill = await resolveSkill(deps, { userId, rank }, text, 'web');
-  return skill?.brief !== undefined && followUp !== undefined ? undefined : skill;
+  return skill?.brief !== undefined && (followUp !== undefined || scheduled !== undefined) ? undefined : skill;
 }
 
 /** The brief as the answer of a turn. */
@@ -531,7 +531,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
       : path.tier === 'exec'
         ? await askAssistant(deps, {
             tier: 'exec',
-            question: { text: asked, deep: false, onDefaultModel: skill !== undefined, ...(input.scheduled === undefined ? { reactions: true as const } : {}), files: attached, ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, conversationId, chat, turn: facts } },
+            question: { text: asked, deep: false, onDefaultModel: skill !== undefined || input.scheduled !== undefined, ...(input.scheduled === undefined ? { reactions: true as const } : {}), files: attached, ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, conversationId, chat, turn: facts } },
             live,
           })
         : await askAssistant(deps, {

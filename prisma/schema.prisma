@@ -941,6 +941,10 @@ model MemorySetting {
   enabled Boolean
   // The morning brief.
   brief   Boolean @default(true)
+  // Its own days, minute after midnight in Berlin, and when they were set; all null is every day at BRIEF_HOUR.
+  briefDays   Int[]     @map("brief_days") @db.SmallInt
+  briefMinute Int?      @map("brief_minute") @db.SmallInt
+  briefSetAt  DateTime? @map("brief_set_at") @db.Timestamptz(3)
 
   @@map("memory_settings")
 }
@@ -1105,12 +1109,13 @@ model Skill {
   updatedAt DateTime @map("updated_at") @db.Timestamptz(3)
 
   schedule SkillSchedule?
+  routine  Routine?
 
   @@unique([userId, name])
   @@map("skills")
 }
 
-// When a skill runs by itself and answers in its person's private chat.
+// The schedules from before routines (model Routine): kept for an older build, neither read nor written.
 model SkillSchedule {
   skillId     String    @id @map("skill_id") @db.Uuid
   userId      BigInt    @map("user_id")
@@ -1134,4 +1139,36 @@ model SkillSchedule {
   @@index([userId])
   @@index([enabled, dueAt])
   @@map("skill_schedules")
+}
+
+// Work Rais does at a set time: the person's own text with its title, or one of their skills.
+model Routine {
+  id          String    @id @db.Uuid
+  userId      BigInt    @map("user_id")
+  title       String?   @db.VarChar(60)
+  text        String?   @db.VarChar(1000)
+  // One routine per skill; it goes with the skill.
+  skillId     String?   @unique @map("skill_id") @db.Uuid
+  // ISO weekdays, 1 Monday to 7 Sunday.
+  days        Int[]     @db.SmallInt
+  // Minutes after midnight on the Berlin wall clock.
+  minuteOfDay Int       @map("minute_of_day") @db.SmallInt
+  dueAt       DateTime  @map("due_at") @db.Timestamptz(3)
+  enabled     Boolean   @default(true)
+  // Only when it matters.
+  quiet       Boolean   @default(false)
+  // Dates in a row that brought no answer.
+  failures    Int       @default(0) @db.SmallInt
+  // failed: switched off by Rais, and not by the person.
+  paused      String?   @db.VarChar(8)
+  claimedAt   DateTime? @map("claimed_at") @db.Timestamptz(3)
+  // Claims taken for the current date.
+  attempts    Int       @default(0) @db.SmallInt
+  createdAt   DateTime  @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @map("updated_at") @db.Timestamptz(3)
+  skill       Skill?    @relation(fields: [skillId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([userId])
+  @@index([enabled, dueAt])
+  @@map("routines")
 }

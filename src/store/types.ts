@@ -3,7 +3,7 @@ import type { BatchResult } from '../services/batchPages';
 import type { EndedRow } from '../services/cardEnd';
 import type { TokenCounts } from '../model/cost';
 import type { NoteStore } from '../notes/types';
-import type { ScheduleStore, SkillStore } from '../skills/types';
+import type { RoutineStore, SkillStore } from '../skills/types';
 import type { ReminderStore } from '../reminders/storeTypes';
 
 /** The last Verify application already handled by the alert job. */
@@ -981,7 +981,7 @@ export interface Store extends ReminderStore {
   /** The skills people wrote. */
   readonly skills: SkillStore;
   /** When skills run by themselves. */
-  readonly schedules: ScheduleStore;
+  readonly routines: RoutineStore;
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
   /** Removes an action whose card could not be posted. */

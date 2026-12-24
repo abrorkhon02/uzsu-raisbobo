@@ -12,10 +12,10 @@ import type { AnswerTurnDeps } from './answerTurn';
 import type { DeliveryRequest, DeliveryResult } from './answerDelivery';
 import { keepAnswer, type KeepPage } from './keepAnswer';
 
-/** The way out of a skill that asks by itself (src/skills/schedule.ts). */
+/** The way out of a routine (src/skills/schedule.ts). */
 export interface ScheduledRun {
-  /** The skill that is due: a text that no longer runs it is not asked. */
-  skillId: string;
+  /** The skill that is due: a text that no longer runs it is not asked. Null for a routine with its own text. */
+  skillId: string | null;
   /** Sends the answer into the person's private Telegram chat; null when the date is no longer this run's, and nothing went out. */
   deliver: (request: DeliveryRequest) => Promise<DeliveryResult | null>;
 }
