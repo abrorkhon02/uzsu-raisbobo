@@ -2,7 +2,7 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=4c3843422647';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=3d97606f23f6';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=3cb7b0d3fe5d';
 import { mount } from './markdown.js?v=1dfb22f56072';
 import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=22ceab49f190';
 
@@ -658,7 +658,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     root.classList.toggle('toasted', toast !== null);
     if (toast === null) return void retire(shown);
     seatToast();
-    const stays = shown !== null && !shown.classList.contains('leaving') && shown.toast.plain === toast.plain && shown.toast.stays === toast.stays;
+    const stays = shown !== null && !shown.classList.contains('leaving') && shown.toast.plain === toast.plain && shown.toast.done === toast.done && shown.toast.stays === toast.stays;
     if (stays && shown.toast === toast) return;
     if (toast.quiet !== true) say(toast.words);
     // The next offer takes over the toast that stands: only the words change.
@@ -674,7 +674,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const node = make(
       'div',
       { class: 'toast' },
-      ...(toast.stays === true ? [] : [glyph(toast.plain === true ? 'alert' : 'check', 18)]),
+      ...(toast.stays === true ? [] : [glyph(toast.plain === true && toast.done !== true ? 'alert' : 'check', 18)]),
       make('span', {}, toast.words),
       ...(toast.plain === true ? [] : [make('button', { type: 'button', class: 'undo', 'data-nav': 'undo', 'aria-label': 'Undo' }, glyph('undo', 20))]),
       make('button', { type: 'button', class: 'tx2', 'aria-label': 'Dismiss', 'data-nav': 'dismiss' }, glyph('close', 18)),
@@ -1073,10 +1073,10 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (wide && !fits(ROOM_BESIDE)) window.setTimeout(draw, KEYBOARD_MS);
   });
 
-  /** Says `words` in the toast, with nothing to undo; false while an offer to undo a delete still stands there. */
-  const tell = (words) => {
+  /** Says `words` in the toast, with nothing to undo, as something that went wrong unless `done`; false while an offer to undo a delete still stands there. */
+  const tell = (words, { done = false } = {}) => {
     if (toast !== null && toast.plain !== true && toast.stays !== true) return false;
-    setToast({ words, plain: true });
+    setToast({ words, plain: true, ...(done ? { done } : {}) });
     draw();
     return true;
   };

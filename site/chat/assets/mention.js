@@ -145,10 +145,18 @@ export function askOf(value, caret, tag = null) {
     return at < 0 || caret < end ? null : { type: 'in', kind: tag, at, q: value.slice(end, caret).trim() };
   }
   const before = value.slice(0, caret);
+  // The command that opens the feedback form is not the start of a skill: Enter sends it at once.
+  if (feedbackWords(value) !== null) return null;
   const slash = /^\/([^\n]*)$/.exec(before);
   if (slash !== null) return { type: 'slash', at: 0, q: slash[1] };
   const mention = mentionAt(before);
   return mention === null ? null : { type: 'at', ...mention };
+}
+
+/** The words after `/feedback` in a field, which open the feedback form instead of being sent; null for any other. */
+export function feedbackWords(value) {
+  const command = /^\s*\/feedback(?:\s+([\s\S]*))?$/i.exec(value);
+  return command === null ? null : (command[1] ?? '').trim();
 }
 
 /** The message in a field: without the tag of a chosen kind and what is typed under it. */

@@ -18,18 +18,19 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=9f6db6a16321';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1cec92883e2f';
 import { memoryPage } from './notes.js?v=420d2e72d008';
-import { chatCalls, conversationStore } from './conversations.js?v=3d97606f23f6';
-import { threadViews } from './thread.js?v=a492fe917e7b';
-import { answeredPicks, droppedLine, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=4810dede2677';
+import { feedbackForm } from './feedbackForm.js?v=f57d02734cf5';
+import { chatCalls, conversationStore } from './conversations.js?v=3cb7b0d3fe5d';
+import { threadViews } from './thread.js?v=b70cbe9f8f05';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=cb8934f80f99';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=b95daeaea91a';
+import { DELETE_FAILED, navigation } from './menu.js?v=264e388ae8f5';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=963756307cc3';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=2f619771bebd';
 import { cardsView } from './cards.js?v=eb134e6e646b';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=2bdb1b39392c';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=4a37b94168e3';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
 export { icon } from './common.js?v=4c3843422647';
@@ -2280,6 +2281,8 @@ const storedBar = (reply) => (reply?.summary === true ? { ...reply, quote: '' } 
  */
 function keepDraft(storage, draft) {
   try {
+    // What is written for the feedback form is never stored.
+    if (feedbackWords(draft.text) !== null) return void storage?.removeItem(DRAFT_KEY);
     storage?.setItem(DRAFT_KEY, JSON.stringify({ ...draft, reply: storedBar(draft.reply) }));
   } catch {
     // Storage refuses: the message stays in this page only.
@@ -4103,8 +4106,13 @@ function boot() {
       if (item.id !== null && item !== entry) refreshList();
     });
   };
+  /** The plus menu offers feedback only while the server says it is on. */
+  const offerFeedback = () => {
+    for (const node of root.querySelectorAll('[data-action="feedback-open"]')) node.hidden = store.feedback() !== true;
+  };
   const refreshList = () =>
     void store.refresh((item) => item === entry).then(() => {
+      offerFeedback();
       store.all().forEach(seek);
       noteOpen();
       menu?.draw();
@@ -4258,7 +4266,10 @@ function boot() {
       for (const item of store.all()) item.chat?.reread();
       void chat.sync();
     },
-    opened: () => closeSmall(),
+    opened: () => {
+      closeSmall();
+      feedback.close({ refocus: false });
+    },
     moved: () => {
       menu?.draw();
       holdPage?.();
@@ -4266,8 +4277,32 @@ function boot() {
     },
     focusElse: () => document.getElementById('menubtn')?.focus({ preventScroll: true }),
   });
+  const feedback = feedbackForm({
+    root,
+    behind: [root.querySelector('.hdr'), stage, composer].filter((node) => node !== null),
+    api: calls,
+    reduced,
+    toast: (words, options) => menu?.tell(words, options),
+    opened: () => {
+      closeSmall();
+      notes.close({ refocus: false });
+    },
+    moved: () => {
+      holdPage?.();
+      syncBack?.();
+    },
+    focusElse: () => document.getElementById('menubtn')?.focus({ preventScroll: true }),
+  });
+  /** What a choice in the side menu leaves: the pages over the chat. */
+  const pages = {
+    ...notes,
+    close: (options) => {
+      notes.close(options);
+      feedback.close(options);
+    },
+  };
   const show = (next, { exact = false, quiet = false } = {}) => {
-    notes.close({ refocus: false });
+    pages.close({ refocus: false });
     if (next === entry) return Promise.resolve();
     jumpingTo = null;
     const fade = !quiet && reduced() && typeof stage.animate === 'function' ? threads.hold() : null;
@@ -4338,7 +4373,7 @@ function boot() {
   const zoomed = () => (globalThis.visualViewport?.scale ?? 1) > 1;
   globalThis.visualViewport?.addEventListener?.('resize', () => root.classList.toggle('zoomed', zoomed()));
   /** A finger at the left edge pulls the menu in, but in a thread, over a sheet, while recording, zoomed in or with text selected. */
-  const edgeIsFree = () => !notes.isOpen() && !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
+  const edgeIsFree = () => !notes.isOpen() && !feedback.isOpen() && !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
   /** A pull of the menu closes what a tap on its button closes. */
   const closeSmall = () => {
     sourcesLayer.close(false);
@@ -4346,7 +4381,7 @@ function boot() {
     chat.closePicker();
     chat.closeMenu();
   };
-  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), memory: notes, keepingPlace: reading.across });
+  menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: refreshList, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), memory: pages, keepingPlace: reading.across });
 
   const sourcesLayer = sourceLayers({
     host: root,
@@ -4362,9 +4397,9 @@ function boot() {
   });
 
   holdPage = pageHold({
-    sheet: () => sourcesLayer.stops() ?? notes.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
+    sheet: () => sourcesLayer.stops() ?? feedback.stops() ?? notes.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
-    page: notes.isOpen,
+    page: () => notes.isOpen() || feedback.isOpen(),
     behindBoth: [root.querySelector('.hdr'), stage, composer],
     // On a wide window the menu's two buttons stand outside the header.
     behindSheet: ['drawer', 'navpop', 'toastw', 'menubtn', 'newchat'].map((id) => document.getElementById(id)),
@@ -4393,6 +4428,7 @@ function boot() {
       { open: mention.isOpen, close: mention.close },
       { open: plusMenu.isOpen, close: () => plusMenu.back() },
       ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename]),
+      ...feedback.layers,
       ...notes.layers,
       { open: () => chat.state.sheet !== null, close: () => chat.closeSheet() },
       { open: () => chat.state.menu !== null, close: closeMore },
@@ -4470,6 +4506,14 @@ function boot() {
     if (event.target.closest?.('[data-action="waiting-remove"]')) event.preventDefault();
   });
   const submit = () => {
+    // The command opens the form with the words after it, and nothing of it is sent, queued or kept.
+    const words = feedbackWords(text.value);
+    if (words !== null && store.feedback() !== false) {
+      text.value = '';
+      text.dispatchEvent(new globalThis.Event('input', { bubbles: true }));
+      feedback.open({ text: words, from: text });
+      return;
+    }
     // Nothing to send of the field's own: only the message that waits can go, and the field stays as it is.
     if (text.value.trim() !== '' && typed().trim() === '' && !hasFiles(chat.state)) {
       if (sendsWaiting(chat.state)) void chat.sendWaiting();
@@ -4677,6 +4721,10 @@ function boot() {
     } else if (action === 'delete') deleteMessage(id, keyboard);
     else if (action === 'memory-undo') await undoLine(id, keyboard);
     else if (action === 'memory-open') notes.open(target);
+    else if (action === 'feedback-open') {
+      plusMenu.close();
+      feedback.open({ from: document.getElementById('add') });
+    }
     else if (action === 'thread-retry') {
       delete entry.source;
       redraw();
