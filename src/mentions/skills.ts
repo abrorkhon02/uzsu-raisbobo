@@ -1,38 +1,68 @@
+import type { BriefProvider } from '../brief/types';
 import { MembershipUnknown, type Access, type LookupLog } from '../access';
 import type { MentionKind, Store } from '../store/types';
 import { canSummariseGroup, loadSummaryRoles } from '../summaries/chatSummaries';
+import type { BuiltInName } from '../skills/names';
 import type { ToolName } from '../tools/definitions';
 import { opensKind, type Reader } from './mentions';
 
 /**
- * One row of the "/" list: `run` is a message sent as it is, `start` a text put into the field to be finished, with a
- * `hint` of what is missing or the kind of thing to `pick` next.
+ * One built-in row of the "/" list, sent as "/name": `run` is the question it asks, `start` a question to be finished,
+ * with a `hint` of what is missing or the kind of thing to `pick` next.
  */
-export type Skill = { id: string; title: string; line: string } & ({ run: string } | { start: string; hint?: string; pick?: MentionKind });
+export type Skill = { id: string; name: BuiltInName; title: string; line: string } & ({ run: string } | { start: string; hint?: string; pick?: MentionKind });
 
-/** Every skill with the tool that does it. */
-const SKILLS: readonly { tool: ToolName; skill: Skill }[] = [
-  { tool: 'list_issues', skill: { id: 'tasks', title: 'My tasks', line: 'Your open Linear issues', run: 'What are my open tasks?' } },
-  { tool: 'summarize_chat', skill: { id: 'summary', title: 'Summarize a chat', line: 'What happened in a UzSU group', start: 'Summarize the chat ' } },
-  { tool: 'create_meeting', skill: { id: 'meeting', title: 'Schedule a meeting', line: 'With a Google Meet link', start: 'Schedule a meeting with ', hint: 'who and when' } },
-  { tool: 'set_reminder', skill: { id: 'reminder', title: 'Set a reminder', line: 'A private message at the right time', start: 'Remind me to ', hint: 'what and when' } },
-  { tool: 'find_people', skill: { id: 'person', title: 'Find a person', line: 'By name, team or role', start: 'Who is ', hint: 'name' } },
-  { tool: 'create_issue', skill: { id: 'issue', title: 'Create a Linear issue', line: 'On a card you confirm', start: 'Create a Linear issue: ', hint: 'what needs doing' } },
-  { tool: 'whats_new', skill: { id: 'news', title: "What's new", line: 'The latest changes to Rais', run: "What's new?" } },
+export interface BuiltIn {
+  /** The tool that does it; null for the brief, which is built without a model. */
+  tool: ToolName | null;
+  /** Asked of the person's normal model instead of DEFAULT_MODEL. */
+  normalModel?: true;
+  skill: Skill;
+}
+
+/** Every built-in skill. */
+const SKILLS: readonly BuiltIn[] = [
+  { tool: null, skill: { id: 'brief', name: 'brief', title: 'Your day', line: 'Your day', run: '/brief' } },
+  { tool: 'list_issues', skill: { id: 'tasks', name: 'tasks', title: 'My tasks', line: 'Your open tasks', run: 'What are my open tasks?' } },
+  { tool: 'summarize_chat', skill: { id: 'summary', name: 'summary', title: 'Summarize a chat', line: 'Sum up a chat', start: 'Summarize the chat ' } },
+  { tool: 'create_meeting', normalModel: true, skill: { id: 'meeting', name: 'meeting', title: 'Schedule a meeting', line: 'Plan a meeting', start: 'Schedule a meeting with ', hint: 'who and when' } },
+  { tool: 'set_reminder', normalModel: true, skill: { id: 'reminder', name: 'remind', title: 'Set a reminder', line: 'Set a reminder', start: 'Remind me to ', hint: 'what and when' } },
+  { tool: 'find_people', skill: { id: 'person', name: 'find', title: 'Find a person', line: 'Find a person', start: 'Who is ', hint: 'name' } },
+  { tool: 'create_issue', normalModel: true, skill: { id: 'issue', name: 'issue', title: 'Create a Linear issue', line: 'New Linear task', start: 'Create a Linear issue: ', hint: 'what needs doing' } },
+  { tool: 'whats_new', skill: { id: 'news', name: 'new', title: "What's new", line: "What's new", run: "What's new?" } },
 ];
+
+export const builtInNamed = (name: string): BuiltIn | undefined => SKILLS.find(({ skill }) => skill.name === name);
+
+/** The question of a built-in skill with the words typed behind its name; without them, one that needs words asks by its title. */
+export function commandQuestion(skill: Skill, rest: string): string {
+  if ('run' in skill) return rest === '' ? skill.run : `${skill.run} ${rest}`;
+  return rest === '' ? skill.title : `${skill.start}${rest}`;
+}
+
+export interface BriefOptions {
+  brief?: BriefProvider;
+  /** The people /brief answers in Telegram. */
+  briefRecipients?: readonly number[];
+}
+
+/** The brief of whoever /brief answers, undefined for everyone else. */
+export const briefOf = ({ brief, briefRecipients = [] }: BriefOptions, { userId, rank }: Reader): BriefProvider | undefined =>
+  rank === 'exec' && briefRecipients.includes(userId) ? brief : undefined;
 
 /** "Summarize a chat" for a person who may name groups: the group is picked, not typed. */
 const PICKED_SUMMARY = { start: 'Summarize ', pick: 'group' } as const;
 
-export interface SkillOptions {
+export interface SkillOptions extends BriefOptions {
   store: Pick<Store, 'findRegisterPersonByContact' | 'listStructureRoles'>;
   access: Pick<Access, 'register' | 'inGroupLately'>;
 }
 
-/** The "/" list of one person: the skills whose tool their question would be given now; `offered` holds the names of those tools. */
+/** The "/" list of one person: the built-in skills whose tool their question would be given now; `offered` holds the names of those tools. */
 export async function skillsOf(options: SkillOptions, { userId, rank }: Reader, offered: ReadonlySet<string>): Promise<Skill[]> {
   const summary = offered.has('summarize_chat') && (await maySummarise(options, userId));
-  return SKILLS.filter(({ tool }) => (tool === 'summarize_chat' ? summary : offered.has(tool))).map(({ tool, skill }) =>
+  const brief = briefOf(options, { userId, rank }) !== undefined;
+  return SKILLS.filter(({ tool }) => (tool === null ? brief : tool === 'summarize_chat' ? summary : offered.has(tool))).map(({ tool, skill }) =>
     tool === 'summarize_chat' && opensKind(rank, 'group') ? { ...skill, ...PICKED_SUMMARY } : skill,
   );
 }

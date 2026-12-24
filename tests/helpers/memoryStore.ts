@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { noNotes } from './memoryNoteStore';
+import { MemorySkillStore } from './memorySkillStore';
 import { MemoryReminderStore } from './memoryReminderStore';
 import { profileName, profileUsername } from '../../src/membership/profile';
 import { normalizeName } from '../../src/people';
@@ -127,6 +128,7 @@ function cardOf(actions: Iterable<PendingAction>, message: { chatId: number; mes
 /** In-memory Store with the same rules as the database. */
 export class MemoryStore extends MemoryReminderStore implements Store {
   readonly notes = noNotes;
+  readonly skills = new MemorySkillStore();
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];
   readonly usage: UsageEntry[] = [];

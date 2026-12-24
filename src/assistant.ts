@@ -229,6 +229,8 @@ export interface Question {
   followUpInstruction?: string;
   /** The message started with /deep. */
   deep: boolean;
+  /** Asked by a skill: DEFAULT_MODEL answers, whatever MODEL_DEFAULT says and however long the text is. */
+  onDefaultModel?: boolean;
   /** The labelled text of the message this one replies to or quotes. */
   replyContext?: string;
   /** A web chat turn: Rais may react to the person's message. */
@@ -397,7 +399,8 @@ export class Assistant {
     });
   }
 
-  chooseModel(text: string, deep: boolean): ModelChoice {
+  chooseModel(text: string, deep: boolean, onDefaultModel = false): ModelChoice {
+    if (onDefaultModel) return { model: DEFAULT_MODEL, effort: 'low', maxTokens: EXEC_MAX_TOKENS };
     return deep || text.length > ESCALATION_CHARS
       ? { model: this.options.strongModel, effort: 'medium', maxTokens: EXEC_MAX_TOKENS }
       : { model: this.options.defaultModel, effort: 'low', maxTokens: EXEC_MAX_TOKENS };
@@ -416,7 +419,7 @@ export class Assistant {
     // A follow-up narrows to the follow-up reads in converse, so the mailbox and calendar lookups are skipped for it.
     const tools = followUp ? (this.options.toolDefinitions ?? TOOLS) : await this.execTools(userId, question.context.chat);
     const now = this.options.clock();
-    const choice = this.chooseModel(question.text, question.deep);
+    const choice = this.chooseModel(question.text, question.deep, question.onDefaultModel);
     const plain = this.chooseModel('', false);
     return this.converse({
       at: now,

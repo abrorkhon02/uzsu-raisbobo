@@ -15,7 +15,7 @@ export interface NoteCallDeps {
 export type NoteAction = 'notes' | 'noteedit' | 'notedelete' | 'noterestore' | 'notesclear' | 'noteswitch' | 'noteundo';
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const isId = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
+export const isId = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 const REFUSED: ChatOutcome = { kind: 'refused' };
 
 /** Runs a call for a person who holds a tier now. */

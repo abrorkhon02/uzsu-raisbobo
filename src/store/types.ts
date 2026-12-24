@@ -3,6 +3,7 @@ import type { BatchResult } from '../services/batchPages';
 import type { EndedRow } from '../services/cardEnd';
 import type { TokenCounts } from '../model/cost';
 import type { NoteStore } from '../notes/types';
+import type { SkillStore } from '../skills/types';
 import type { ReminderStore } from '../reminders/storeTypes';
 
 /** The last Verify application already handled by the alert job. */
@@ -976,6 +977,8 @@ export interface AnswerPagePurge {
 export interface Store extends ReminderStore {
   /** The notes Rais keeps about each person. */
   readonly notes: NoteStore;
+  /** The skills people wrote. */
+  readonly skills: SkillStore;
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
   /** Removes an action whose card could not be posted. */

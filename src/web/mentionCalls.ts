@@ -5,23 +5,33 @@ import type { ShownPick } from '../mentions/mentions';
 import { isMentionKind } from '../mentions/picks';
 import { skillsOf } from '../mentions/skills';
 import type { AnswerRank, ChatContextRow, MentionPick } from '../store/types';
+import { skillName } from '../skills/names';
+import { skillsOfRows, type SkillRef } from '../skills/resolve';
+import { SKILL_TEXT_MAX } from '../skills/types';
 import type { ChatOutcome } from './chat';
+import { admitted, isId } from './noteCalls';
 
 export interface MentionCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'assistant' | 'mentions' | 'logger'>;
+  /** Counts one change by this person; false over the limit. */
+  mayChange: (userId: number) => boolean;
+  /** Whether one of these texts holds the access key of a case. */
+  holdsKey: (texts: readonly string[]) => Promise<boolean>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'assistant' | 'mentions' | 'logger' | 'clock' | 'brief' | 'briefRecipients'>;
 }
 
-export type MentionAction = 'mentions' | 'skills';
+export type MentionAction = 'mentions' | 'skills' | 'skill_save' | 'skill_delete';
 
 export interface MentionCalls {
   /** The calls of the message field, by action. */
   calls: Record<MentionAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>>;
   picksNow: (userId: number, rank: AnswerRank, stored: readonly (readonly MentionPick[])[]) => Promise<ShownPick[][]>;
+  /** The skill each question of one read names, by message id. */
+  rowSkills: (userId: number, rows: readonly ChatContextRow[], rank: AnswerRank) => Promise<Map<number, SkillRef>>;
   rowPicks: (userId: number, rows: readonly ChatContextRow[], rank: AnswerRank) => Promise<Map<number, ShownPick[]>>;
 }
 
-/** The lists of the message field, "@" and "/", and the stored picks of the questions a reader is shown. */
-export function mentionCalls({ answer }: MentionCallDeps): MentionCalls {
+/** The lists of the message field, "@" and "/", the skills a person writes, and the stored picks and skills of the questions a reader is shown. */
+export function mentionCalls({ answer, mayChange, holdsKey }: MentionCallDeps): MentionCalls {
   /**
    * One read of a list for the message field. The tier may come from the minute's answer, since a send judges every pick
    * and every tool again; a lookup that fails, of the tier or of the list, is `busy`, never an empty list.
@@ -37,6 +47,8 @@ export function mentionCalls({ answer }: MentionCallDeps): MentionCalls {
       return { kind: 'busy' };
     }
   };
+
+  const changing = (userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> => admitted(answer.access, userId, () => (mayChange(userId) ? work() : Promise.resolve({ kind: 'limited' })));
 
   /** Stored picks as this reader sees them now, a list for each question; a failed read costs the picks, never the messages. */
   const picksNow: MentionCalls['picksNow'] = async (userId, rank, stored) => {
@@ -60,16 +72,49 @@ export function mentionCalls({ answer }: MentionCallDeps): MentionCalls {
         });
       },
 
-      /** The rows of the "/" list: what this person may ask for now. */
+      /** The rows of the "/" list: the person's own skills, then the built-in ones they may ask for now. */
       skills: (userId) =>
         fieldList(userId, async (rank) => {
           const reader = { userId, rank };
-          const list = await skillsOf(answer, reader, await answer.assistant.toolNames(reader));
+          const [own, builtIn] = await Promise.all([answer.store.skills.list(userId), answer.assistant.toolNames(reader).then((offered) => skillsOf(answer, reader, offered))]);
+          const list = [...own, ...builtIn];
           return { kind: 'ok', count: list.length, body: { skills: list } };
         }),
+
+      /** Saves a skill of the person, a new one or, by its id, one they have. */
+      async skill_save(userId, { id, name, text }) {
+        if ((id !== undefined && !isId(id)) || typeof name !== 'string' || typeof text !== 'string') return { kind: 'bad_request' };
+        const named = skillName(name);
+        const sentence = text.trim();
+        if (named === null || sentence === '' || sentence.includes('\0') || [...sentence].length > SKILL_TEXT_MAX) return { kind: 'bad_request' };
+        return changing(userId, async () => {
+          if (named === 'taken') return { kind: 'ok', body: { state: 'taken' } };
+          // It would join its anonymous case to the person who keeps it.
+          if (await holdsKey([named.name, sentence])) return { kind: 'bad_request' };
+          const words = { name: named.name, text: sentence };
+          const now = answer.clock();
+          const saved = id === undefined ? await answer.store.skills.create(userId, words, now) : await answer.store.skills.update(userId, id, words, now);
+          return { kind: 'ok', body: typeof saved === 'string' ? { state: saved } : { state: 'ok', skill: saved } };
+        });
+      },
+
+      async skill_delete(userId, { id }) {
+        if (!isId(id)) return { kind: 'bad_request' };
+        return changing(userId, async () => ({ kind: 'ok', body: { state: (await answer.store.skills.delete(userId, id)) ? 'ok' : 'gone' } }));
+      },
     },
 
     picksNow,
+
+    /** A read that fails shows the questions as plain text. */
+    async rowSkills(userId, rows, rank) {
+      try {
+        return await skillsOfRows(answer, { userId, rank }, rows);
+      } catch (error) {
+        logError(answer.logger, error, 'skills_not_shown');
+        return new Map();
+      }
+    },
 
     /** The picks of the questions of one read, by message id. */
     async rowPicks(userId, rows, rank) {

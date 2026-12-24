@@ -8,6 +8,7 @@ import type { BatchResult } from '../services/batchPages';
 import type { EndedRow } from '../services/cardEnd';
 import { profileName, profileUsername } from '../membership/profile';
 import { PrismaNoteStore, purgeNotesOf } from '../notes/prismaNoteStore';
+import { PrismaSkillStore } from '../skills/prismaSkillStore';
 import { normalizeName } from '../people';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
@@ -239,10 +240,12 @@ const PENDING_MEMBER: Prisma.MemberWhereInput = { doneAt: null, leftAt: null };
 
 export class PrismaStore extends PrismaReminderStore implements Store {
   readonly notes: PrismaNoteStore;
+  readonly skills: PrismaSkillStore;
 
   constructor(prisma: PrismaClient) {
     super(prisma);
     this.notes = new PrismaNoteStore(prisma);
+    this.skills = new PrismaSkillStore(prisma);
   }
 
   async createPending(action: NewPendingAction): Promise<void> {

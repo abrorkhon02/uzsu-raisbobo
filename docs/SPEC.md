@@ -1880,7 +1880,9 @@ whole bars with the player's own ticks.
 | Call | Body | Answer |
 | --- | --- | --- |
 | `mentions` | `query`, `kind?` | `{ rows: [{ kind, id, name, second?, namesake? }], kinds, search? }`, at most 8 rows and kinds together. `query` is a string of at most 100 characters; `kind` is `person`, `page`, `runbook`, `team` or `group`. Anything else is a 400. |
-| `skills` | none | `{ skills: [{ id, title, line, run }] }` or with `start` in place of `run`: `run` is a message sent as it is, `start` a text put into the field to be finished, with a `hint` of what is missing or the kind of thing to `pick` next. |
+| `skills` | none | `{ skills: [...] }`, the person's own first, `{ id, name, text }` by name, then the built-in ones, `{ id, name, title, line, run }` or with `start` in place of `run`: `run` is a message that needs no more words, `start` a text to be finished, with a `hint` of what is missing or the kind of thing to `pick` next. |
+| `skill_save` | `id?`, `name`, `text` | `{ state: "ok", skill: { id, name, text } }`, `taken`, `full` (20 a person) or `gone` (the skill of that `id` is not there). A name or text that cannot be kept, or a text with the access key of a feedback case, is a 400. |
+| `skill_delete` | `id` | `{ state: "ok" }` or `gone`. |
 
 - With no word and no kind, `rows` holds up to 3 things the person picked in their last 10 questions with picks and may
   still name, and `kinds` the kinds in which they have anything.
@@ -1911,17 +1913,34 @@ for the kinds, and a 429 is not waited out. `send` judges every pick by the tier
 a picked group. A tier or list that cannot be read is 503 `{"state":"busy"}`, never an empty list, and so is a list with a
 fitting group Telegram could not be asked about, or a "/" list whose chat summary hangs on such a group.
 
-`skills` lists what the person's next question could do, by the tools it would be offered:
+**Skills.** A skill is a name and a sentence. A message that starts with `/name` asks Rais the sentence, with the words
+typed behind the name added to it: `/monday only UK`. The code is `src/skills/` (names, storage, `resolveSkill`) and
+`src/mentions/skills.ts` (the built-in ones). There is no command language.
+
+- A name is one word of up to 24 letters, digits, `-` or `_` in any script, kept in lower case. The names of the built-in
+  skills and of every bot command are `taken`. A sentence has up to 1,000 characters.
+- A skill is private to the person who wrote it. It works in the app and in the private Telegram chat, never in a group.
+  In Telegram a command of the bot stays that command. A name nobody knows, or of a skill deleted meanwhile, is an
+  ordinary message.
+- The message is stored as it was typed; only the model reads the sentence. The sentence counts as the person's own words
+  and gives no right a typed question would not have. `history` marks such a question with `skill: { id, name }`, judged by
+  the person's skills of now. A spoken message and the words that change a card run no skill.
+- A skill is answered by Haiku, for execs too and however long it is. `/meeting`, `/remind` and `/issue` keep the person's
+  usual model (`normalModel`).
+- Saves and deletes share a limit of 60 in the window of the other limits. Logs carry no name and no sentence.
+
+`skills` lists the built-in ones by the tools the person's next question would be offered:
 
 | Skill | Tool | Given |
 | --- | --- | --- |
-| My tasks | `list_issues` | sent as it is |
-| Summarize a chat | `summarize_chat` | into the field, with the list of groups for an exec; only when at least one group is in the person's summary scope |
-| Schedule a meeting | `create_meeting` | into the field; only while a Google account is connected |
-| Set a reminder | `set_reminder` | into the field |
-| Find a person | `find_people` | into the field |
-| Create a Linear issue | `create_issue` | into the field |
-| What's new | `whats_new` | sent as it is |
+| `/brief` | none, no model | sent as it is; only for the people `/brief` answers in Telegram, and not under an answer |
+| `/tasks` | `list_issues` | sent as it is |
+| `/summary` | `summarize_chat` | needs words, with the list of groups for an exec; only when at least one group is in the person's summary scope |
+| `/meeting` | `create_meeting` | needs words; only while a Google account is connected |
+| `/remind` | `set_reminder` | needs words |
+| `/find` | `find_people` | needs words |
+| `/issue` | `create_issue` | needs words |
+| `/new` | `whats_new` | sent as it is |
 
 **Picks.** `send` takes `mentions`, at most 5, each `{ kind, id }` or `{ search, kind? }`; a repeated pick (a page and
 a runbook of one id are the same), more than 5 or a malformed one is a 400, and so is a send of picks with no text, file

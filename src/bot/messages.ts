@@ -37,6 +37,7 @@ import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import { bothStatuses, type LiveWork } from './liveWork';
 import type { GroupAnswers } from './answers';
+import { resolveSkill, type ResolvedSkill } from '../skills/resolve';
 import { askAssistant, followUpBlock, SILENT_STATUS } from './answerTurn';
 import type { AnswerDelivery } from './answerDelivery';
 import { keepAnswer } from './keepAnswer';
@@ -983,7 +984,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
     const register = tier === 'exec' && turn.facts.pings?.closed !== true ? turn.facts.pings : undefined;
     const links: LinkPolicy = {
       telegram: withBotUsername(options.linkTargets, ctx.me.username),
-      asker: turn.text,
+      asker: turn.facts.askerText ?? turn.text,
       open: true,
       turnUrls: new Set([...reply.turnUrls, ...turn.askerLinks]),
       ...(reply.pointedUrls === undefined ? {} : { pointedUrls: reply.pointedUrls }),
@@ -1095,6 +1096,10 @@ function fixedCommand(turn: Turn, person: Person | null): (() => string | Promis
   return null;
 }
 
+/** The skill a message of the private chat runs; none in a group. */
+const skillIn = async ({ options, isPrivate, chat, text }: Turn, rank: AnswerRank): Promise<ResolvedSkill | undefined> =>
+  isPrivate ? resolveSkill(options, { userId: chat.id, rank }, text, 'telegram') : undefined;
+
 async function handle(turn: Turn, person: Person): Promise<void> {
   const { ctx, options, placement, text, isPrivate, chat } = turn;
   // The turn was admitted once, inside the lock; every message it sends is checked again by the delivery authority.
@@ -1115,7 +1120,8 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     // Anyone else, and the group, falls through to the ordinary answer.
   }
   const deep = command === 'deep';
-  const typed = deep ? rest : text;
+  const skill = await skillIn(turn, 'exec');
+  const typed = deep ? rest : (skill?.asked ?? text);
   // The asker's own words of this turn, without quotes or forwards: what an invite's recipient must be named in.
   turn.facts.askerText = typed;
   // An empty /deep asks nothing, so its canned reply is not kept; an empty mention's is.
@@ -1139,6 +1145,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
       text: framed.text,
       ...(framed.instruction === undefined ? {} : { followUpInstruction: framed.instruction }),
       deep,
+      onDefaultModel: skill?.onDefaultModel === true,
       ...(framed.replyContext === null ? {} : { replyContext: framed.replyContext }),
       files,
       context: { tier: 'exec', asker: person, placement, conversationId: null, chat, turn: turn.facts },
@@ -1160,7 +1167,8 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   const { command, rest } = splitCommand(text);
 
   const deep = command === 'deep';
-  const typed = deep ? rest : text;
+  const skill = await skillIn(turn, officer ? 'officer' : 'member');
+  const typed = deep ? rest : (skill?.asked ?? text);
   turn.facts.askerText = typed;
   if (nothingAsked(turn, typed)) return sender(turn, !deep)(line('emptyMention', options.pick));
   // Too long is refused before any file or recording is downloaded, transcribed or counted against the member's daily cap.

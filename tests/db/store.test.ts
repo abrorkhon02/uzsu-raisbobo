@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ActionLogEntry, NewPendingAction } from '../../src/store/types';
@@ -273,6 +273,30 @@ describe('PrismaStore pending actions', () => {
     await store.deletePending(a.id);
 
     expect(await store.getPending(a.id)).toBeNull();
+  });
+});
+
+describe('PrismaStore skills', () => {
+  it('keeps 20 of a person when several are saved at once', async () => {
+    const save = (name: string, userId = BIG_USER) => store.skills.create(userId, { name, text: 'Say hello' }, T0);
+    for (let index = 0; index < 15; index += 1) await save(`skill-${index}`);
+    await save('monday', 77);
+
+    // The table takes no row until all ten saves wait, so every one that reads before it holds the person's lock sees 15.
+    let saving: ReturnType<typeof save>[] = [];
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`LOCK TABLE "skills" IN SHARE MODE`;
+        saving = Array.from({ length: 10 }, (_, index) => save(`more-${index}`));
+        const waiting = () => prisma.$queryRaw`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "wait_event_type" = 'Lock'`;
+        await vi.waitFor(async () => expect(await waiting()).toHaveLength(10), 5_000);
+      },
+      { timeout: 15_000 },
+    );
+    const saved = await Promise.all(saving);
+
+    expect(saved.filter((skill) => skill === 'full')).toHaveLength(5);
+    expect(await store.skills.list(BIG_USER)).toHaveLength(20);
   });
 });
 

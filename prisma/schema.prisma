@@ -1090,3 +1090,17 @@ model AppRecap {
   @@index([userId, lastAt])
   @@map("app_recaps")
 }
+
+// A skill a person wrote: the sentence Rais is asked when they send /name. Private to that person.
+model Skill {
+  id        String   @id @db.Uuid
+  userId    BigInt   @map("user_id")
+  // Lower case, by the rule of src/skills/names.ts.
+  name      String   @db.VarChar(24)
+  text      String   @db.VarChar(1000)
+  createdAt DateTime @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([userId, name])
+  @@map("skills")
+}
