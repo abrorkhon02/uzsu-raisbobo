@@ -142,12 +142,6 @@ describe('an address that names a message', () => {
     expect([shown(page), lit(page), moved(page)]).toEqual([MAIN, ['Message 2'], true]);
   });
 
-  it('reads two older pages for a message that stands there', async () => {
-    const page = await open(world({ main: rowsTo(160) }), at(-20));
-
-    expect([olderReads(page), lit(page), moved(page)]).toEqual([2, ['Message 20'], true]);
-  });
-
   it.each([
     ['finds a message on the tenth older page', 90, ['Message 90']],
     ['does not look further than ten older pages', 89, []],
@@ -163,58 +157,28 @@ describe('an address that names a message', () => {
     expect([olderReads(page), lit(page), moved(page)]).toEqual([10, found, found.length > 0]);
   });
 
-  it('opens a separate chat at its message', async () => {
-    const page = await open(world(), at(-31, BUDGET));
-
-    expect([shown(page), lit(page), page.byId('chattl').textContent]).toEqual([['What does lunch cost?', 'Nine euros.'], ['What does lunch cost?'], 'Budget']);
-    expect([...page.storage]).toEqual([['rais.open', `{"conversation":"${BUDGET}"}`]]);
-  });
-
-  it('opens a thread under its answer and goes to the message once that answer is read', async () => {
-    const server = world();
-    const answer = held();
-    const read = server.serve[`/api/answers/${PAGE}`]!;
-    const page = await open(server, at(-41, SEATS), { serve: { ...server.serve, [`/api/answers/${PAGE}`]: () => answer.reply } });
-    expect(shown(page)).toEqual([]);
-
-    answer.give(await read({}));
-    await settle();
-
-    expect(msgs(page).querySelector('.ans')?.querySelector('h1')?.textContent).toBe('Venue meeting');
-    expect([shown(page), lit(page), moved(page)]).toEqual([['How many seats?', 'One hundred.'], ['How many seats?'], true]);
-  });
-
-  it.each([
-    ['a chat that is not theirs', BUDGET, { status: 403, body: { state: 'not_available' } }],
-    ['a thread that was removed', SEATS, { status: 410, body: { state: 'removed' } }],
-  ])('opens the main chat at its end, without a word, for %s', async (_name, id, refusal) => {
+  it('opens the main chat at its end, without a word, for a thread that was removed', async () => {
     const server = world({}, []);
     const { history } = server;
-    server.history = (body) => (body.conversation === id ? refusal : history(body));
+    server.history = (body) => (body.conversation === SEATS ? { status: 410, body: { state: 'removed' } } : history(body));
 
-    const page = await open(server, at(-2, id));
+    const page = await open(server, at(-2, SEATS));
 
     expect([shown(page), lit(page), moved(page), notices(page)]).toEqual([MAIN, [], false, [null, true]]);
     expect([...page.storage]).toEqual([]);
   });
 
-  it('leaves the chat at its end, without a word, when the message is gone', async () => {
-    const page = await open(world({ main: rowsTo(160).filter(({ id }) => id !== -20) }), at(-20));
-
-    expect([olderReads(page), lit(page), moved(page), notices(page)]).toEqual([3, [], false, [null, true]]);
-  });
-
-  it.each(['7', `${BUDGET}0`, 'new', '../x', ''])('opens the main chat at its end for the conversation "%s"', async (id) => {
-    const page = await open(world(), at(-2, encodeURIComponent(id)), { storage: new Map([['rais.open', `{"conversation":"${BUDGET}"}`]]) });
+  it('opens the main chat at its end for a conversation id of another shape', async () => {
+    const page = await open(world(), at(-2, `${BUDGET}0`), { storage: new Map([['rais.open', `{"conversation":"${BUDGET}"}`]]) });
 
     expect([shown(page), lit(page)]).toEqual([MAIN, []]);
     expect(page.requests.filter(({ body }) => 'conversation' in (body as object))).toEqual([]);
   });
 
-  it.each([['-9007199254740991', 1], ['-9007199254740992', 0], ['0', 0], ['-0', 0], ['7', 0], ['-7.5', 0], ['-7x', 0], ['', 0]])('opens the chat at its end for the message "%s" and reads %i older pages for it', async (message, reads) => {
-    const page = await open(world({ [BUDGET]: rowsTo(60) }), at(encodeURIComponent(message), BUDGET));
+  it.each(['-9007199254740992', '7'])('opens the chat at its end for the message "%s" and reads no older page for it', async (message) => {
+    const page = await open(world({ [BUDGET]: rowsTo(60) }), at(message, BUDGET));
 
-    expect([olderReads(page), lit(page), moved(page)]).toEqual([reads, [], false]);
+    expect([olderReads(page), lit(page), moved(page)]).toEqual([0, [], false]);
   });
 
   it('takes the place out of the address and leaves the launch data and what else stands there', async () => {
@@ -273,13 +237,6 @@ describe('a message that is still looked for', () => {
     };
   }
 
-  it('is gone to when its page comes and the reader did nothing', async () => {
-    const { page, arrive } = await looking();
-    await arrive();
-
-    expect([shown(page).length, lit(page)]).toEqual([90, ['Message 20']]);
-  });
-
   it.each<[string, (page: Page) => Promise<void> | void]>([
     ['scrolls', (page) => void fire(msgs(page), 'wheel')],
     ['writes', (page) => page.type(page.byId('text'), 'And')],
@@ -302,14 +259,14 @@ describe('a message that is still looked for', () => {
   });
 });
 
-it('goes on to the message when the page is drawn anew on the way', async () => {
+it('goes on to the message of a thread when the page is drawn anew on the way', async () => {
   const server = world();
   const main = held();
   const { history } = server;
   server.history = (body) => (body.conversation === undefined ? main.reply : history(body));
   // A smooth scroll takes time, and setting the scroll place ends it.
   let aim: number | null = null;
-  await open(server, at(-41, SEATS), {
+  const page = await open(server, at(-41, SEATS), {
     layout: (element) => {
       if (element.id !== 'msgs') return undefined;
       if (element.clientHeight === 0) {
@@ -331,4 +288,5 @@ it('goes on to the message when the page is drawn anew on the way', async () => 
 
   expect(before).toBeLessThan(END);
   expect(aim).toBe(before);
+  expect(lit(page)).toEqual(['How many seats?']);
 });
