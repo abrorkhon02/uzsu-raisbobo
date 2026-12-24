@@ -90,11 +90,11 @@ describe('the skill sheet', () => {
     textIn(page).focus();
 
     await save(page);
-    const marked = [page.find('.sk-name').classList.contains('err'), page.find('.sk-taken').hidden, page.find('.sk-taken').textContent, said(page), page.doc.activeElement === nameIn(page)];
+    const marked = [page.find('.sk-name').classList.contains('err'), page.find('.sk-taken').hidden, page.find('.sk-taken').textContent, said(page), page.doc.activeElement === nameIn(page), page.find('.sk-save').disabled];
     await page.type(nameIn(page), 'reminde');
 
-    expect(marked).toEqual([true, false, 'Taken', 'Taken', true]);
-    expect([page.find('.sk-name').classList.contains('err'), page.find('.sk-taken').hidden, sheet(page) !== null]).toEqual([false, true, true]);
+    expect(marked).toEqual([true, false, 'Taken', 'Taken', true, true]);
+    expect([page.find('.sk-name').classList.contains('err'), page.find('.sk-taken').hidden, sheet(page) !== null, page.find('.sk-save').disabled]).toEqual([false, true, true, false]);
   });
 
   it('says when 20 skills is the limit and when a save did not work, and keeps the words', async () => {
