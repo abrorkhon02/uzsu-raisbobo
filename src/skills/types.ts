@@ -91,7 +91,7 @@ export interface RoutineChange {
 export function changedRoutine(routine: Routine, { days, minuteOfDay, dueAt, quiet = routine.quiet, words, on }: RoutineChange): Routine | null {
   const sameTimes = days.join() === routine.days.join() && minuteOfDay === routine.minuteOfDay;
   // The day of a run that is due stays when it is still among the days.
-  const dayStays = routine.enabled && minuteOfDay === routine.minuteOfDay && runsOn(days, berlinDate(routine.dueAt));
+  const dayStays = minuteOfDay === routine.minuteOfDay && runsOn(days, berlinDate(routine.dueAt)) && routine.dueAt < dueAt;
   const sameWords = words === undefined || (words.title === routine.title && words.text === routine.text);
   if (sameTimes && sameWords && quiet === routine.quiet && (on !== true || routine.enabled)) return null;
   return {
@@ -99,7 +99,7 @@ export function changedRoutine(routine: Routine, { days, minuteOfDay, dueAt, qui
     days,
     minuteOfDay,
     quiet,
-    dueAt: dayStays && routine.dueAt < dueAt ? routine.dueAt : dueAt,
+    dueAt: routine.enabled && (sameTimes || dayStays) ? routine.dueAt : dueAt,
     ...(on === true ? { enabled: true, paused: false } : {}),
     failures: 0,
     attempts: 0,
