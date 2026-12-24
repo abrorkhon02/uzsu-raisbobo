@@ -24,6 +24,8 @@ Chairperson: Anora Labzoda (also Global Chairperson)
 Head of IT: Jahon Sinovov
 Operations officer: Bahrom Mashqov
 IT officer: Sardor Taxminov
+Head of Partners: Dilshod Sinovzoda
+Web officer: Sardor Namunazoda
 
 How the teams work together
 Operations runs events, member support and partners. IT runs the website, the accounts and the bot. Every team has one lead and reports to the chairperson on the first Monday of the month.
@@ -197,6 +199,7 @@ UzSU UK lab structure.
 Leadership
 Head of UK: Malika Namunaeva
 Events officer: Kamola Tajribaeva
+UK Secretary: Gulnora Mashqzoda
 
 Regions
 Region | Contact | Members

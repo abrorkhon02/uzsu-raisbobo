@@ -33,11 +33,11 @@ const REGISTER: AccessRegister = {
 
 const REMINDER = { name: 'set_reminder', input: { text: 'Receipts', due: '2026-11-13T09:00:00+01:00', target: 'me' } };
 const CARD = { name: 'create_issue', input: { team: 'OPS', title: 'Order badges' } };
-const BATCH = { name: 'linear_batch', input: { steps: [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'OPS', title: 'Order lanyards', assignee: 'Zorro Nobody' }] } };
+const BATCH = { name: 'linear_batch', input: { steps: [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'Space', title: 'Order lanyards' }] } };
 const call = ({ name, input }: { name: string; input: unknown }) => tool(name, input);
 
 const ALREADY = 'Already done: your private reminder for 13 Nov 2026, 09:00 Berlin is set.';
-const LEFT_OFF = 'Not done: step 2 (create "Order lanyards"): no person "Zorro Nobody"';
+const LEFT_OFF = 'Not done: create "Order lanyards": no team "Space"';
 const REST_FAILED = '⚠️ The rest did not work, and it is my fault.';
 const ASKED = 'remind me on Friday about receipts and create a task to order badges';
 

@@ -219,7 +219,7 @@ const render = (tier: GuideTier, abilities: readonly GuideLine[]): string =>
     .map((section) => `**${section.title}**\n${section.lines.map((line) => `- ${line.ability}: _"${line.example}"_`).join('\n')}`)
     .join('\n\n');
 
-const HOW_EXEC = `- Changes are never made by me alone: a request to change Linear or Notion, post a poll, pin a message or set a reminder in this chat posts a card, and the change happens only when you press "Do it" on it. Replying "yes" in text does not count.
+const HOW_EXEC = `- Changes are never made by me alone: a request to change Linear or Notion, post a poll, pin a message or set a reminder in this chat posts a card, and the change happens only when you press its button. Replying "yes" in text does not count.
 - The pages I read for an answer are shown under it as sources.
 - The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
 - Limits: I cannot send email, post to other chats or reach any address, and I answer only in the chat I was asked in.`;
@@ -228,7 +228,7 @@ const HOW_MEMBER = `- The pages I read are shown as sources.
 - The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.
 - Limits: no access to Linear, mail or the brief, the only changes I can make are to forget a message of yours and set your own private reminders, and I answer only in the chat I was asked in.`;
 
-const HOW_OFFICER = `- A Linear change posts a card and happens only when you press "Do it" on it, at most ${OFFICER_DAILY_CHANGES} a day.
+const HOW_OFFICER = `- A Linear change posts a card and happens only when you press its button, at most ${OFFICER_DAILY_CHANGES} a day.
 - I see and change only issues of the Linear teams you are a member of.
 - The pages I read are shown as sources.
 - The chats I am in are kept for ${MEMORY_DAYS} days, then deleted.

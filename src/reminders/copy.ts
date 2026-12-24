@@ -49,6 +49,7 @@ export const button = {
   backToList: 'Back to the list',
   openRais: 'Open Rais',
   openInLinear: 'Open in Linear',
+  openInGroup: 'Open in group',
 };
 
 export const notForYou = 'This bot is for UzSU executives only.';
@@ -188,7 +189,7 @@ const NO_POSTS: PostLinks = new Map();
 
 function postLine({ id }: LinearIssue, posts: PostLinks): string[] {
   const url = posts.get(id);
-  return url === undefined ? [] : [link(url, 'Open in group')];
+  return url === undefined ? [] : [link(url, button.openInGroup)];
 }
 
 /** The last line of a morning message that is missing a workspace. */
@@ -299,6 +300,16 @@ export function privateNewTaskText(issue: IssueSnapshot, dueDate: IsoDate | null
     `🕵️ ${bold('PSST. New task for you.')}`,
     groupTaskLink(issue),
     `${escapeHtml(oneLine(issue.teamName))} · ${dueDate ? formatDueDate(dueDate) : 'No deadline'}`,
+  ].join('\n');
+}
+
+/** New tasks that are posted in their groups: one line per task, linked to its post. */
+export function privateNewTaskPostsText(tasks: readonly { issue: IssueSnapshot; dueDate: IsoDate | null; postUrl: string }[]): string {
+  const more = tasks.length - MAX_TASKS_LISTED;
+  return [
+    `🕵️ ${bold(tasks.length === 1 ? 'PSST. New task for you.' : `PSST. ${tasks.length} new tasks for you.`)}`,
+    ...tasks.slice(0, MAX_TASKS_LISTED).map(({ issue, dueDate, postUrl }) => `${groupTaskLink({ ...issue, url: postUrl })} · ${dueDate ? formatDueDate(dueDate) : 'No deadline'}`),
+    ...(more > 0 ? [`and ${more} more in Linear`] : []),
   ].join('\n');
 }
 

@@ -57,7 +57,7 @@ describe('what is read out about cards', () => {
     const page = await open(server);
     const from = page.said.length;
 
-    await page.press('Do all 4');
+    await page.press('Confirm all');
     await call.finish(ok({ cards: ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'].map((id) => ({ id, state: 'done' })) }));
     await pass(2000);
 
@@ -70,7 +70,7 @@ describe('what is read out about cards', () => {
     const page = await open(world([batch]));
     const from = page.said.length;
 
-    await page.press('Do all 3');
+    await page.press('Confirm all');
     await pass(2000);
 
     expect(since(page, from).at(-1)).toBe('3 tasks created in Linear');
@@ -81,7 +81,7 @@ describe('what is read out about cards', () => {
     server.confirm = () => ok({ cards: [{ id: 'OPS-1', state: 'done' }, { id: 'OPS-2', state: 'changed' }] });
     const page = await open(server);
     const from = page.said.length;
-    await page.press('Do all 2');
+    await page.press('Confirm all');
     await pass(2000);
 
     await page.type(page.byId('text'), 'What is left?');

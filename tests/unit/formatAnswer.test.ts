@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { capDetails, parseAnswer, FOLD_DETAILS_CHARS, SourceCollector, sourceButtons } from '../../src/format/answer';
 import { toTelegramHtml } from '../../src/format/html';
+import { withoutOldFaces } from '../../src/format/oldFaces';
 
 describe('parseAnswer', () => {
   const LONG = 'Detail line.\n'.repeat(100).trim();
@@ -225,5 +226,20 @@ describe('sources with two workspaces', () => {
     sources.note('get_knowledge_page', JSON.stringify({ workspace: 'UK', title: 'A <b>', url: 'https://n.example/a', text: 't', truncated: false }), { id: 'p1' });
     sources.note('get_knowledge_page', JSON.stringify({ workspace: 'UK', title: 'Bad', url: 'javascript:alert(1)', text: 't', truncated: false }));
     expect(sourceButtons(sources.sources())).toEqual([{ text: 'UK · A <b>', url: 'https://n.example/a' }]);
+  });
+});
+
+describe('the old faces', () => {
+  it.each([
+    ['at the start of a line', 'Ready.\n\u{1F474} Done.', 'Ready.\nDone.'],
+    ['before punctuation', 'Done \u{1F475}.', 'Done.'],
+    ['inside bold', 'Done **\u{1F9D3}** now.', 'Done now.'],
+    ['at the end of bold text', '**Done \u{1F473}**', '**Done**'],
+    ['repeated', 'A \u{1F474}\u{1F475} \u{1F474} b', 'A b'],
+    ['with a skin tone', 'Hi \u{1F474}\u{1F3FD} there', 'Hi there'],
+    ['with joined parts', 'Hi \u{1F473}\u{1F3FE}\u200D\u2640\uFE0F there', 'Hi there'],
+    ['but keeps the detective and ordinary double spaces', 'Rais \u{1F575}\uFE0F on  it.', 'Rais \u{1F575}\uFE0F on  it.'],
+  ])('are taken out %s', (_, answer, shown) => {
+    expect(withoutOldFaces(answer)).toBe(shown);
   });
 });

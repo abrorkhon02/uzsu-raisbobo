@@ -37,6 +37,8 @@ export const metaOf = (part) => {
   return [shortOf(part), ...(facts.length === 0 && part.what.startsWith('New task') ? said(['Team']) : facts)].filter(Boolean).join(' · ');
 };
 export const yesOf = (kind) => TAKES[kind];
+/** What the button that runs a card says. */
+export const sayOf = (kind) => TAKES[kind] ?? (kind === 'send_idea' ? 'Send' : 'Do it');
 export const uncut = (kind, part) => SENT.has(kind) || part.what.startsWith('Comment');
 export const iconOf = (kind, part) => {
   if (kind === 'chat_reminder') return 'msg';

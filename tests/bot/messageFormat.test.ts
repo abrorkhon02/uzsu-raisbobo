@@ -233,13 +233,13 @@ describe('start, help and the fixed lines', () => {
     await h.send(privateText(TG.amina, '/help'));
     await h.send(privateText(TG.bek, '/help'));
     const sent = h.tg.messagesTo(TG.amina.id);
-    expect(sent[0]!.payload.text).toBe('<b>Assalomu alaykum.</b> Ask me about UzSU or your Linear tasks. I propose, you press <b>Do it</b>.');
+    expect(sent[0]!.payload.text).toBe('<b>Assalomu alaykum.</b> Ask me about UzSU or your Linear tasks. I propose, you confirm.');
     expect(sent[1]!.payload.text).toBe(assistantHelp(true));
     expect(h.tg.messagesTo(TG.bek.id)[0]!.payload.text).toBe(assistantHelp(false));
     expect(assistantHelp(true)).toBe(
       [
         '<b>What I can do</b>',
-        'Ask me about UzSU or your Linear tasks, here or with @ in a group. I propose, you press <b>Do it</b>.',
+        'Ask me about UzSU or your Linear tasks, here or with @ in a group. I propose, you confirm.',
         '',
         '/deep: think harder, slower',
         '/brief: the morning brief now',

@@ -126,7 +126,7 @@ describe('the RaisBobo guide', () => {
 
   it('explains cards, sources and limits for execs', () => {
     const text = guideText('exec', FULL);
-    expect(text).toContain('press "Do it" on it');
+    expect(text).toContain('press its button');
     expect(text).toContain('The pages I read for an answer are shown under it as sources.');
     expect(text).toContain('- The chats I am in are kept for 180 days, then deleted.');
     expect(text).toContain('- Limits: I cannot send email, post to other chats or reach any address, and I answer only in the chat I was asked in.');

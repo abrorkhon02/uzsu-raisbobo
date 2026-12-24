@@ -293,7 +293,7 @@ describe('read tools', () => {
     await h.send(privateText(TG.amina, 'who and what?'));
 
     expect(resultJson(1, 0)).toEqual({ teams: [{ key: 'OPS', name: 'Operations' }, { key: 'IT', name: 'Germany IT' }] });
-    expect(resultJson(1, 1)).toEqual({ people: ['Amina', 'Bek', 'Dilnoza'] });
+    expect(resultJson(1, 1)).toEqual({ people: ['Amina', 'Bek', 'Dilnoza'], note: 'Not everyone: any name or @username in the people register can be given to the Linear tools as well.' });
   });
 
   it('a Linear failure becomes an error result for the model, not a crash', async () => {
@@ -328,8 +328,8 @@ describe('invalid tool input', () => {
     ['an unknown issue', 'set_due_date', { identifier: 'OPS-999', due_date: '2026-11-30' }, /no issue OPS-999/],
     ['a bad date', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-02-30' }, /real calendar date/],
     ['a date in the wrong format', 'create_issue', { team: 'OPS', title: 'x', due_date: '30.11.2026' }, /YYYY-MM-DD/],
-    ['an unknown person', 'assign', { identifier: 'OPS-12', person: 'Mystery Guest' }, /no person "Mystery Guest"/],
-    ['a person without a Linear account', 'assign', { identifier: 'OPS-12', person: 'Dilnoza' }, /is not in that Linear workspace/],
+    ['an unknown person', 'assign', { identifier: 'OPS-12', person: 'Mystery Guest' }, /I could not find Mystery Guest among the people I know/],
+    ['a person without a Linear account', 'assign', { identifier: 'OPS-12', person: 'Dilnoza' }, /Dilnoza has no active account in that Linear workspace/],
     ['an unknown team', 'create_issue', { team: 'Space', title: 'Rocket' }, /no team "Space"/],
     ['a state outside the list', 'set_state', { identifier: 'OPS-12', state: 'blocked' }, /state must be one of/],
     ['a state the team does not have', 'set_state', { identifier: 'IT-7', state: 'in_review' }, /no workflow state for "in_review"/],
@@ -437,7 +437,7 @@ describe('requests to the model', () => {
         '[card, waiting] Move due date to 30 Nov (was 20 Nov)\n  \n  Book the hall for the winter meetup (https://linear.app/example/issue/OPS-12) OPS-12',
       )}`,
     );
-    expect(SYSTEM_PROMPT).toContain('The person confirms a change only with the "Do it" button on its card, never by replying in text');
+    expect(SYSTEM_PROMPT).toContain('The person confirms a change only with the "Do it" button on its card, or "Create 3" or "Do 3" on a card with several changes, never by replying in text');
     expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
   });
 

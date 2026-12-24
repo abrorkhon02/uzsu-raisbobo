@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { asExpected, compareTable, mayAsk, measure, readCalls, type CompareRun, type CompareResult, type ModelCall } from '../../lab/compare/measure';
 import { COMPARE_QUESTIONS } from '../../lab/compare/questions';
 import { scriptedModel } from '../../lab/scripted';
+import { LAB_ALLOWLIST } from '../../lab/world/people';
+import { seedPeople } from '../../lab/world/seed';
+import { labLinear } from '../../lab/world/tasks';
+import { createLogger } from '../../src/logger';
+import { AssigneeFinder } from '../../src/tools/assignee';
+import { MemoryStore } from '../helpers/memoryStore';
 import { CHECK_FIRST } from '../../src/model/unchecked';
 import { TOOL_GROUPS, TOOL_PLACES } from '../../src/tools/groups';
 
@@ -142,10 +148,10 @@ describe('the scripted model after an answer was sent back', () => {
 });
 
 describe('the questions of a comparison', () => {
-  it('are forty-one with their own names, ten of them without a tool', () => {
-    expect(COMPARE_QUESTIONS).toHaveLength(41);
-    expect(new Set(COMPARE_QUESTIONS.map(({ id }) => id)).size).toBe(41);
-    expect(COMPARE_QUESTIONS.filter(({ tool }) => tool === 'none')).toHaveLength(10);
+  it('are fifty-four with their own names, twelve of them without a tool', () => {
+    expect(COMPARE_QUESTIONS).toHaveLength(54);
+    expect(new Set(COMPARE_QUESTIONS.map(({ id }) => id)).size).toBe(54);
+    expect(COMPARE_QUESTIONS.filter(({ tool }) => tool === 'none')).toHaveLength(12);
   });
 
   it('expect a tool from every group', () => {
@@ -166,5 +172,45 @@ describe('the questions of a comparison', () => {
     for (const { person, card } of COMPARE_QUESTIONS) sent.set(person, (sent.get(person) ?? 0) + (card === undefined ? 1 : 2));
 
     expect(Math.max(...sent.values())).toBeLessThanOrEqual(30);
+  });
+});
+
+describe('the people of the lab', () => {
+  async function labFinder(): Promise<AssigneeFinder> {
+    const store = new MemoryStore();
+    const now = new Date('2026-11-08T12:00:00.000Z');
+    const linear = labLinear(now);
+    await seedPeople({ store, linear, logger: createLogger('silent'), now });
+    return new AssigneeFinder({ people: LAB_ALLOWLIST, store, linear });
+  }
+
+  it('are on people.json by their first name only, not all who have an account in Linear', () => {
+    expect(LAB_ALLOWLIST.all.map(({ name }) => name)).toEqual(['Anora', 'Jahon', 'Malika', 'Bahrom', 'Kamola', 'Sardor', 'Gulnora']);
+  });
+
+  it('are called by a first name or by the address by some Linear accounts, and one exec has none', async () => {
+    const users = await labLinear(new Date('2026-11-08T12:00:00.000Z')).listUsers();
+
+    expect(users.map(({ name }) => name)).toEqual(['Anora Labzoda', 'Jahon Sinovov', 'Malika Namunaeva', 'Bahrom Mashqov', 'Kamola', 'sardor@lab.example', 'Dilshod Sinovzoda', 'Sardor Namunazoda']);
+  });
+
+  it.each([
+    ['a full name, where the list holds the first name', 'Anora Labzoda', 'lab-user-anora', 'Anora'],
+    ['the first name of an exec who is not on the list', 'Dilshod', 'lab-user-dilshod', 'Dilshod Sinovzoda'],
+    ['a full name, where Linear holds the address', 'Sardor Taxminov', 'lab-user-sardor', 'Sardor'],
+    ['the @username of a person who is not on the list', '@sardorn_lab', 'lab-user-sardorn', 'Sardor Namunazoda'],
+  ])('are found by %s', async (_, written, id, name) => {
+    const finder = await labFinder();
+
+    expect(await finder.find(written, null)).toMatchObject({ user: { id }, name });
+  });
+
+  it.each([
+    ['the first name', 'Gulnora'],
+    ['the full name', 'Gulnora Mashqzoda'],
+  ])('have no account for the exec without one, asked by %s', async (_, written) => {
+    const finder = await labFinder();
+
+    expect(await finder.find(written, null)).toEqual({ miss: { reason: 'no_account', name: 'Gulnora' } });
   });
 });

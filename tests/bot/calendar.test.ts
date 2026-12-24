@@ -454,8 +454,8 @@ describe('calendar commands', () => {
     const h = await createHarness();
     const logger = createLogger('silent');
     await syncPrivateMenus(h.app.bot.api, logger, { exec: [TG.amina.id, TG.bek.id], brief: [], reminders: false, calendarAdmin: TG.amina.id });
-    expect(h.tg.commands[`chat:${TG.amina.id}`]!.map((c) => c.command)).toEqual(['start', 'deep', 'calendar', 'whatsnew', 'help']);
-    expect(h.tg.commands[`chat:${TG.bek.id}`]!.map((c) => c.command)).toEqual(['start', 'deep', 'whatsnew', 'help']);
+    expect(h.tg.commands[`chat:${TG.amina.id}`]!.map((c) => c.command)).toEqual(['start', 'deep', 'calendar', 'skills', 'whatsnew', 'help']);
+    expect(h.tg.commands[`chat:${TG.bek.id}`]!.map((c) => c.command)).toEqual(['start', 'deep', 'skills', 'whatsnew', 'help']);
     expect(execMenu(false, false, true).map((c) => c.command)).toContain('calendar');
     expect(execMenu(false, false).map((c) => c.command)).not.toContain('calendar');
 

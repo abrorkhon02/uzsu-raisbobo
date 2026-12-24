@@ -944,3 +944,87 @@ Decision: the shared account @uzsu_germany belongs to the executives and counts 
 Why: owner, 2026-12-24, "Only us, that's our own exec acc", "Goose is obsolete now, right?", "Madina is out of fincoop exec position".
 Status: in force. The successor is open.
 Overrules: the Finance and Cooperation holder on the Notion structure page, which is corrected once the successor is decided.
+
+### D-125 2026-12-24 A recap is a heading and a short summary
+
+Decision: a recap reads "Summary of your conversation in the app", then in one or two sentences what came out and what is still open, written to the person and in the language of the chat. The title of a chat stands there only when the recap covers more than one. A summary is not cut in the middle of a sentence. Without the model the newest question stands there after "You asked:", cut at a word. Every recap with an answer is written by the brief model, also one of a single short question.
+Why: owner, 2026-12-24, after the first recap in real use. It was headed "Main chat", told the conversation again as "the person asked, the assistant said", and broke off in the middle of a word.
+Status: built 2026-12-24.
+Overrules: the form of the recap in #172 (D-115): the chat title as the heading, one line of at most 200 characters, the first sentence of the answer for a short question.
+
+### D-129 2026-12-24 The access key of an anonymous case is an optional extra
+
+Decision: an anonymous report is done when it is sent. The key to read replies stands below as an offer, "Want to read replies? Keep this key.", and closing the page asks nothing.
+Why: owner, 2026-12-24, "as landed as optional thing".
+Status: in work 2026-12-24.
+Overrules: the question before closing about a key that was not copied (D-111).
+
+### D-130 2026-12-24 People for a task come from the register, and a list of cards can be cancelled
+
+Decision: for the exec team, the person a task is for is found by the e-mail of the register in the Linear workspace of the task, and by the name in Linear when the register has nobody. Rais asks when two people fit and never shows an e-mail. When a person of a request for several tasks is not found, no card opens until that is settled. A list of cards carries "Cancel" from the start, under "Do" and "One by one", and it skips every card still open. It replaces "Skip all". A single card keeps "Skip".
+Why: owner, 2026-12-24. Tasks for exec members failed because Rais only knew nine names, although the register and Linear know them all, and a list with failed rows could only be left card by card.
+Status: built 2026-12-24.
+Overrules: "Skip all" at the end of a list.
+
+### D-131 2026-12-24 The private message for a new task leads to the post in the group
+
+Decision: a new task is posted silently in the group of its board first. Then the person gets one short private message with sound and one button, "Open in group". The buttons for the task stay on the post. Several new tasks come in one message with a linked line each. Where there is no post, or the person is not in that group, the card with its buttons comes as before. Morning reminders do not change.
+Why: owner, 2026-12-24, "The personal notificaiton is a link to the tasks card in the group". The private message was a second full card with no way to the post.
+Status: built 2026-12-24.
+Overrules: the private card of a new task in D-112.
+
+### D-132 2026-12-24 The Telegram card for several tasks is short
+
+Decision: what all tasks share stands once at the top, then one line per person or per task. The same task for several people has the heading "New task for 5 people" and the buttons "Create 5" and "Cancel". Different tasks are numbered with person and date. Descriptions are folded, no workspace key and no name in a title, and a task without a person says so. Mixed lists use a verb per line and "Do 3".
+Why: owner, 2026-12-24, "tg card looks terrible", then "yup" to the layout. The same title and description stood there five times.
+Status: built 2026-12-24.
+Overrules: the numbered lines of the `linear_batch` card in Telegram.
+
+### D-133 2026-12-24 An idea card is the wish of the person
+
+Decision: title and text are written as the person's own wish, in their language, in one or two short sentences. They never name "the user", "the bot" or a tool, nor what Rais cannot do. The button says "Send".
+Why: owner, 2026-12-24, on a card that read like a note to a developer.
+Status: built 2026-12-24.
+Overrules: the neutral summary in English.
+
+### D-134 2026-12-24 Who reads a feedback case, three changes
+
+Decision: "Seen by" gets the choice "Top leadership only". A case for UzSU Global about nobody in particular is read by UzSU Global only, no longer by the Star Chamber. A spectator in the German leadership group is not listed as a reader for Germany, gets no private message and no buttons, and stays in the group, where cases are still posted. The line under the names says that the case is posted in the group. A case about that person is never posted there.
+Why: owner, 2026-12-24, "top leadership only is missing here", "in global it's only global", "let her stay as is, just remove from the options data".
+Status: not started. An access rule, so it gets a full review.
+Overrules: the readers of the route Global in D-111. Ruled out: taking the person out of the group, and listing the person as a bot.
+
+### D-135 2026-12-24 Rais can delete Linear tasks for the top leadership
+
+Decision: eight named leaders may delete tasks through Rais, several on one card, at most 10 a day per person, with a log comment before each delete and a confirmation of its own, never as part of "Do all". The rights are checked again right before each delete.
+Why: owner, 2026-12-17 and 2026-12-24, "allow deleting issues too, to the highest leadership only".
+Status: not started. A plan review and a trial delete on a test task come first.
+Overrules: no delete at all. Ruled out: deleting for all executives, and deleting projects or comments.
+
+### D-136 2026-12-24 The private chat leads into the app
+
+Decision: in the private Telegram chat a long answer and everything to confirm lead into the app with one button. Groups keep their action cards.
+Why: owner, 2026-12-24, so that people use the app.
+Status: not started. A plan review first, then the owner sees the private messages before the build.
+Overrules: action cards in the private chat, once built.
+
+### D-137 2026-12-24 The lab holds realistic and edge cases
+
+Decision: the people and requests of the lab have the same kinds of gaps as real data, and every feature is tried under the conditions for people, amounts, wording, dates, rights, cards, interruptions, repeats, display and words before its release. Somebody reads the cards and answers as a person would. Only invented people; from real data only counts and kinds of gaps.
+Why: owner, 2026-12-24, "you were doing happy paths only". The lab gave everybody the same name in every list and so missed the bug of D-130.
+Status: partial. Built for tasks for several people. Open: the other conditions, the everyday requests of a team lead and the list in `docs/LAB.md`.
+Overrules: nothing.
+
+### D-138 2026-12-24 Rais may read a feedback case in the group where it is posted
+
+Decision: Rais may read a feedback case when he is asked in the group where the case was posted. These groups are the UK Executive Circle, the Star Chamber, the Superheroes and the Supreme People's Council, and each case stays in its own group. A case that was only sent privately stays closed, with one fixed line. Nothing of a case reaches private chats, other groups, summaries, memory or logs. Keys never reach the model, and Rais never guesses who wrote an anonymous case.
+Why: owner, 2026-12-24, "no allow him to read feedback, that's fine. keep it in the starchamber tho ofc", then "no, exec circle + starchamber, same for germany".
+Status: not started. A plan review and a full review of the access rule come first. The owner sees the wording of the form before the build, and it holds for new cases only.
+Overrules: cases never reach the model.
+
+### D-139 2026-12-24 The buttons of a list in the app say Confirm all, Check each and Cancel
+
+Decision: "Do all 6" becomes "Confirm all", "One by one" becomes "Check each", "Cancel" stays. When something is left out, or a card asks for its own yes, the first button counts, "Confirm 5". A card or an answer that gets the focus from the code shows no blue border. Buttons and fields keep theirs for the keyboard.
+Why: owner, 2026-12-24, on a picture of the list, and on the blue border around "7 skipped, nothing changed".
+Status: built 2026-12-24.
+Overrules: the button texts in D-104 and D-130.

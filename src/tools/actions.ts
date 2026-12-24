@@ -8,7 +8,7 @@ import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
 import { redactEmails } from '../notion/write';
 import { safeUrl } from '../reminders/html';
-import { htmlToPlain } from '../format/html';
+import { expandableQuote, htmlToPlain } from '../format/html';
 import { escapeHtml, singleLine, textBlock } from '../text';
 import {
   dayLabel,
@@ -122,6 +122,8 @@ const createIssueFields = {
   teamName: z.string(),
   /** The workspace label, shown on the card only when several are configured. */
   teamWorkspace: z.string().nullable().optional(),
+  /** Another workspace has a team of the same name, so a list card names the workspace too. */
+  teamNameShared: z.boolean().optional(),
   title: z.string().min(1),
   description: z.string().nullable(),
   /** Link to the Telegram message the issue was made from, built by code; written to the issue description, not shown on the card. */
@@ -376,6 +378,9 @@ export type BatchPayload = Extract<ActionPayload, { kind: 'linear_batch' }>;
 /** One step of a linear_batch card, as the card and the press show it. */
 export type BatchStep = BatchPayload['steps'][number];
 
+/** Whether a list gives some of its new tasks to people: one without a person then says so, since the asker may have named one. */
+const givesOwners = ({ steps }: BatchPayload): boolean => steps.some((step) => step.action === 'create' && step.assigneeName !== null);
+
 /** The single-change payload one batch step runs as at the press: the same checks and the same Linear call as its own card. */
 export function stepPayload(askerName: string, step: BatchStep): Extract<ActionPayload, { kind: 'create_issue' | 'update_issue' | 'add_comment' }> {
   switch (step.action) {
@@ -529,7 +534,12 @@ interface CardParts {
   /** Extra one-line facts under a new issue's title, escaped HTML. */
   detail: string | null;
   block: string | null;
+  /** A Telegram list card: the header is a plain line the rest follows at once, not a bold one with a blank line. */
+  list?: boolean;
 }
+
+/** Where a card is read. Only a list of Linear changes is worded differently in the two. */
+type CardSurface = 'telegram' | 'app';
 
 /** A meeting start as the card shows it, with the UK time beside it for a UK meeting, or a marker when the stored instant is unreadable. */
 function meetingStart(iso: string, uk: boolean): string {
@@ -606,12 +616,12 @@ function updateChangeLines(change: IssueChangeFields, today?: string): string[] 
 }
 
 /** The identifier of an existing issue on a step line, as a link to its page when the link is safe, then the title it had at the proposal. */
-function stepIssue(ref: { identifier: string; title: string; url?: string | undefined; owner?: string | undefined }): string {
+function stepIssue(ref: { identifier: string; title: string; url?: string | undefined; owner?: string | undefined }, bold = false): string {
   const identifier = escapeHtml(shown(ref.identifier, 32));
   const url = ref.url === undefined ? null : safeUrl(ref.url);
   const owner = ref.owner === undefined ? '' : ` (assigned to ${escapeHtml(shown(ref.owner))})`;
   const title = escapeHtml(shown(redactEmails(ref.title), MAX_TITLE_ON_CARD));
-  return `${url === null ? identifier : `<a href="${escapeHtml(url)}">${identifier}</a>`}${title === '' ? '' : ` ${title}`}${owner}`;
+  return `${url === null ? identifier : `<a href="${escapeHtml(url)}">${identifier}</a>`}${title === '' ? '' : ` ${bold ? `<b>${title}</b>` : title}`}${owner}`;
 }
 
 /** The comment text the person asked for, without the prefix naming them. */
@@ -621,17 +631,17 @@ function commentText(askerName: string, body: string): string {
 }
 
 /**
- * One step of a linear_batch card, escaped HTML: what it does, to which issue
+ * One step of a linear_batch card in the app, escaped HTML: what it does, to which issue
  * or new title, for whom and by when, then everything else it writes. A
  * create step's description and a comment follow in full in a quote, as on
  * their single-change cards.
  */
-function batchStepLine(askerName: string, step: BatchStep, today: string | undefined): string {
+function batchStepLine(askerName: string, step: BatchStep, today: string | undefined, owned: boolean): string {
   switch (step.action) {
     case 'create': {
       const facts = [
         shown(step.title, MAX_TITLE_ON_CARD),
-        step.assigneeName === null ? null : shown(step.assigneeName),
+        step.assigneeName === null ? (owned ? 'nobody assigned' : null) : shown(step.assigneeName),
         step.dueDate === null ? null : `due ${dayLabel(step.dueDate, today)}`,
         step.priority ? `priority ${priorityLabel(step.priority) ?? String(step.priority)}` : null,
         step.labelNames && step.labelNames.length > 0 ? `${labelWord(step.labelNames)} ${step.labelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}` : null,
@@ -650,7 +660,119 @@ function batchStepLine(askerName: string, step: BatchStep, today: string | undef
   }
 }
 
-function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): CardParts {
+type CreateStep = Extract<BatchStep, { action: 'create' }>;
+
+const isCreate = (step: BatchStep): step is CreateStep => step.action === 'create';
+
+/** A task's due date as a Telegram list card says it, with its weekday: "Sun 27 Dec". */
+function taskDay(date: string, today: string | undefined): string {
+  const at = new Date(`${date}T00:00:00Z`);
+  const label = dayLabel(date, today);
+  return Number.isNaN(at.getTime()) ? label : `${at.toUTCString().slice(0, 3)} ${label}`;
+}
+
+/** What a new task writes beyond its title, team, owner and date. */
+function extraFacts(step: CreateStep): string[] {
+  return [
+    step.priority ? `priority ${priorityLabel(step.priority) ?? String(step.priority)}` : null,
+    step.labelNames && step.labelNames.length > 0 ? `${labelWord(step.labelNames)} ${step.labelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}` : null,
+    step.sourceUrl ? 'from the replied message' : null,
+  ].filter((fact): fact is string => fact !== null);
+}
+
+/** The team of a new task, with its workspace only when another workspace has a team of the same name. */
+const teamOf = ({ teamName, teamWorkspace, teamNameShared }: CreateStep): string =>
+  teamNameShared && teamWorkspace ? `${shown(teamWorkspace, 32)}: ${shown(teamName)}` : shown(teamName);
+
+/** Everything two new tasks must share to read as one task for several people. */
+const taskKey = (step: CreateStep): string =>
+  JSON.stringify([step.title, step.teamId, step.description, step.dueDate, step.priority ?? 0, [...(step.labelIds ?? [])].sort(), step.sourceUrl ?? null]);
+
+/** Whether a list is the same new task for different people: all but the owner equal, somebody named and nobody twice. */
+function isOneTaskForPeople(steps: readonly BatchStep[]): steps is CreateStep[] {
+  if (steps.length < 2 || !steps.every(isCreate)) return false;
+  const owners = steps.flatMap((step) => (step.assigneeId === null ? [] : [step.assigneeId]));
+  const key = taskKey(steps[0]!);
+  return owners.length > 0 && new Set(owners).size === owners.length && steps.every((step) => taskKey(step) === key);
+}
+
+const folded = (text: string): string => expandableQuote(escapeHtml(textBlock(text)));
+
+/**
+ * One step of a Telegram list card, escaped HTML: its number and title in bold, a line of its facts, and its
+ * description or comment folded. A step that is not a new task, or one among such steps, starts with its verb.
+ */
+function listStep(askerName: string, step: BatchStep, today: string | undefined, facts: (step: CreateStep) => string[], verb: boolean): string[] {
+  switch (step.action) {
+    case 'create':
+      return [
+        `${verb ? 'Create ' : ''}<b>${escapeHtml(shown(step.title, MAX_TITLE_ON_CARD))}</b>`,
+        escapeHtml(facts(step).join(' · ')),
+        ...(step.description ? [folded(step.description)] : []),
+      ];
+    case 'update': {
+      const changes = updateChangeLines(step, today);
+      return [`Change ${stepIssue(step, true)}`, escapeHtml(changes.length === 0 ? 'No change' : changes.join(' · '))];
+    }
+    case 'comment':
+      return [`Comment on ${stepIssue(step, true)}`, folded(commentText(askerName, step.body))];
+  }
+}
+
+/**
+ * A list of Linear changes as Telegram shows it, saying once what all its steps share. The same new task for
+ * several people is one title with their names; anything else is numbered. The layout and the counts come from
+ * every step, so each page of a long card reads the same way.
+ */
+function listCardParts(payload: BatchPayload, today: string | undefined, page: BatchPage | undefined): CardParts {
+  const { steps } = payload;
+  const from = page?.from ?? 0;
+  const card = (heading: string, lines: (string | null)[]): CardParts => ({
+    header: `${heading}${page !== undefined && page.pages > 1 ? updateIssuesStatus.cardPage(page.index + 1, page.pages) : ''}`,
+    issue: lines.filter((line): line is string => line !== null).join('\n'),
+    detail: null,
+    block: null,
+    list: true,
+  });
+
+  if (isOneTaskForPeople(steps)) {
+    const task = steps[0]!;
+    const named = steps.filter((step) => step.assigneeName !== null).length;
+    const nobody = steps.length - named;
+    const names = steps.slice(from, page?.to).flatMap((step) => (step.assigneeName === null ? [] : [shown(step.assigneeName)]));
+    const due = task.dueDate === null ? 'no date' : `due ${taskDay(task.dueDate, today)}`;
+    return card(`New task for ${named} ${named === 1 ? 'person' : 'people'}`, [
+      `<b>${escapeHtml(shown(task.title, MAX_TITLE_ON_CARD))}</b>`,
+      escapeHtml([teamOf(task), due, ...extraFacts(task)].join(' · ')),
+      names.length === 0 ? null : escapeHtml(names.join(', ')),
+      nobody === 0 ? null : `⚠️ ${nobody} ${nobody === 1 ? 'task has' : 'tasks have'} nobody assigned`,
+      task.description ? folded(task.description) : null,
+    ]);
+  }
+
+  const creates = steps.filter(isCreate);
+  const onlyCreates = creates.length === steps.length;
+  const sharedTeam = onlyCreates && creates.every((step) => step.teamId === creates[0]!.teamId) ? teamOf(creates[0]!) : null;
+  const sharedExtras = onlyCreates ? extraFacts(creates[0]!).filter((fact) => creates.every((step) => extraFacts(step).includes(fact))) : [];
+  const shared = [...(sharedTeam === null ? [] : [sharedTeam]), ...sharedExtras];
+  const owned = givesOwners(payload);
+  const facts = (step: CreateStep): string[] => [
+    ...(step.assigneeName === null ? (owned ? ['nobody assigned'] : []) : [shown(step.assigneeName)]),
+    step.dueDate === null ? 'no date' : taskDay(step.dueDate, today),
+    ...(sharedTeam === null ? [teamOf(step)] : []),
+    ...extraFacts(step).filter((fact) => !sharedExtras.includes(fact)),
+  ];
+  const noun = onlyCreates ? 'new task' : 'Linear change';
+  return card(`${steps.length} ${noun}${steps.length === 1 ? '' : 's'}`, [
+    shared.length === 0 ? null : escapeHtml(shared.join(' · ')),
+    ...steps.slice(from, page?.to).flatMap((step, index) => {
+      const [title, ...rest] = listStep(payload.askerName, step, today, facts, !onlyCreates);
+      return [`${from + index + 1}. ${title}`, ...rest];
+    }),
+  ]);
+}
+
+function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, surface: CardSurface = 'telegram'): CardParts {
   switch (payload.kind) {
     case 'set_due_date':
       return {
@@ -671,13 +793,11 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
     case 'update_issue':
       return { header: updateChangeLines(payload, today).join('\n'), issue: issueLine(payload), detail: null, block: null };
     case 'linear_batch': {
-      const from = page?.from ?? 0;
+      if (surface === 'telegram') return listCardParts(payload, today, page);
+      const owned = givesOwners(payload);
       return {
-        header: `${payload.steps.length} Linear ${payload.steps.length === 1 ? 'change' : 'changes'}${page !== undefined && page.pages > 1 ? updateIssuesStatus.cardPage(page.index + 1, page.pages) : ''}`,
-        issue: payload.steps
-          .slice(from, page?.to)
-          .map((step, index) => `${from + index + 1}. ${batchStepLine(payload.askerName, step, today)}`)
-          .join('\n'),
+        header: `${payload.steps.length} Linear ${payload.steps.length === 1 ? 'change' : 'changes'}`,
+        issue: payload.steps.map((step, index) => `${index + 1}. ${batchStepLine(payload.askerName, step, today, owned)}`).join('\n'),
         detail: null,
         block: null,
       };
@@ -872,15 +992,15 @@ export interface CreatedIssue {
 }
 
 /**
- * The whole card as Telegram HTML for a state: the change as a bold header,
- * the issue, the person's own text in a quote, and the status when the card
+ * The whole card as Telegram HTML for a state: the change as a bold header
+ * (a plain one on a list of Linear changes), the issue, the person's own text in a quote, and the status when the card
  * has ended. Every value is escaped; `created` turns a new issue's title into
  * a link to its page. `today` is the current date in the bot's time zone; a
  * due date in another year shows its year.
  */
 export function cardText(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote, page?: BatchPage): string {
-  const { header, body, status } = cardSections(payload, state, created, today, note, page);
-  return [header, body, ...(status === null ? [] : [status])].join('\n\n');
+  const { header, body, status, gap } = cardSections(payload, state, created, today, note, page);
+  return `${header}${gap}${body}${status === null ? '' : `\n\n${status}`}`;
 }
 
 /**
@@ -889,8 +1009,8 @@ export function cardText(payload: ActionPayload, state: CardState, created?: Cre
  * can never read as the card's status.
  */
 export function cardPlain(payload: ActionPayload, state: CardState, created?: CreatedIssue, today?: string, note?: CardNote, page?: BatchPage): string {
-  const { header, body, status } = cardSections(payload, state, created, today, note, page);
-  return [header, ...(status === null ? [] : [status]), body].map(htmlToPlain).join('\n\n');
+  const { header, body, status, gap } = cardSections(payload, state, created, today, note, page);
+  return status === null ? `${htmlToPlain(header)}${gap}${htmlToPlain(body)}` : [header, status, body].map(htmlToPlain).join('\n\n');
 }
 
 /** Whether a card has more than one yes, as one that asks who may read a saved fact: only its buttons in Telegram offer the choice. */
@@ -903,7 +1023,7 @@ export function asksWhichYes(payload: ActionPayload): boolean {
  * quote with its `> ` prefix. What each action is about holds no e-mail address, as in `cardItems`; the card in Telegram keeps it.
  */
 export function cardLines(payload: ActionPayload, today: string): string[] {
-  const { header, body } = cardSections(withoutAddresses(payload), 'pending', undefined, today);
+  const { header, body } = cardSections(withoutAddresses(payload), 'pending', undefined, today, undefined, undefined, 'app');
   return htmlToPlain(`${header}\n${body}`.replace(/<\/?a\b[^>]*>/g, ''))
     .split('\n')
     .filter((line) => line.trim() !== '');
@@ -999,10 +1119,11 @@ function withoutAddresses(payload: ActionPayload): ActionPayload {
 /** One card's action as data, with no e-mail address in a title. A list of Linear changes has one item per step, in the order of the step numbers. */
 export function cardItems(payload: ActionPayload, today: string): CardItem[] {
   if (payload.kind !== 'linear_batch') return [cardItem(withoutAddresses(payload), today)];
-  return withoutAddresses(payload).steps.map((step, index) => ({ ...cardItem(stepPayload(payload.askerName, step), today), ...(isLeftOut(payload, index) ? { leftOut: true as const } : {}) }));
+  const owned = givesOwners(payload);
+  return withoutAddresses(payload).steps.map((step, index) => ({ ...cardItem(stepPayload(payload.askerName, step), today, owned), ...(isLeftOut(payload, index) ? { leftOut: true as const } : {}) }));
 }
 
-function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string): CardItem {
+function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, owned = false): CardItem {
   switch (payload.kind) {
     case 'set_due_date':
       return issueChangeItem(payload, { dueDate: payload.dueDate, dueDateBefore: payload.dueDateBefore }, today);
@@ -1021,7 +1142,7 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string):
         ...textOf(payload.description),
         facts: [
           ...fact('Team', `${payload.teamWorkspace ? `${shown(payload.teamWorkspace, 32)}: ` : ''}${shown(payload.teamName)}`),
-          ...fact('Assignee', payload.assigneeName === null ? null : shown(payload.assigneeName)),
+          ...fact('Assignee', payload.assigneeName === null ? (owned ? 'Nobody' : null) : shown(payload.assigneeName)),
           ...fact('Due', payload.dueDate === null ? null : dayLabel(payload.dueDate, today)),
           ...fact('Priority', payload.priority ? priorityName(payload.priority) : null),
           ...labelsFact('Labels', payload.labelNames),
@@ -1394,12 +1515,21 @@ export function cardResultLinks(
   return link === null ? [] : [link];
 }
 
-function cardSections(payload: ActionPayload, state: CardState, created: CreatedIssue | undefined, today: string | undefined, note?: CardNote, page?: BatchPage): { header: string; body: string; status: string | null } {
-  const parts = cardParts(payload, today, page);
+function cardSections(
+  payload: ActionPayload,
+  state: CardState,
+  created: CreatedIssue | undefined,
+  today: string | undefined,
+  note?: CardNote,
+  page?: BatchPage,
+  surface?: CardSurface,
+): { header: string; body: string; status: string | null; gap: string } {
+  const parts = cardParts(payload, today, page, surface);
   const issue = payload.kind === 'create_issue' && created ? issueLine({ identifier: created.identifier, title: payload.title, url: created.url }) : parts.issue;
   const status = statusLine(payload, state, note);
   const body = [issue, ...(parts.detail === null ? [] : [parts.detail]), ...(parts.block === null ? [] : [parts.block])].join('\n');
-  return { header: `<b>${escapeHtml(parts.header)}</b>`, body, status };
+  const header = escapeHtml(parts.header);
+  return parts.list ? { header, body, status, gap: '\n' } : { header: `<b>${header}</b>`, body, status, gap: '\n\n' };
 }
 
 /** What a run knows when its card has ended: the results of a list of Linear changes, or the outcome of a single action. */

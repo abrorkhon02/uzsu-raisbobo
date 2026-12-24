@@ -52,9 +52,9 @@ describe('a card that was replaced', () => {
     await settled();
 
     expect(rows(page)).toEqual([['Create NEW', 'left'], ['Create OPS-2', 'waiting']]);
-    await page.press('Do 1');
+    await page.press('Confirm 1');
     await settled();
-    await page.press('Skip 1');
+    await page.press('Cancel');
     expect(page.calls()).toEqual([{ cards: ['OPS-2'] }, { skip: ['NEW'] }]);
   });
 
@@ -162,7 +162,7 @@ describe('a card that ran after a change of it brought nothing new', () => {
     server.rows.main = [...server.rows.main!, row(4, 'user', 'A change'), row(5, 'rais', 'Changed.')];
     server.changed();
     await checked();
-    await page.press('Do 2');
+    await page.press('Confirm 2');
     await settled();
 
     server.cards.main = [...server.cards.main!.map(({ id, messageId, kind }) => ({ id, messageId, kind, state: 'done' })), batch('n', 9, [item('Pay the deposit'), item('Book the hall')])];
@@ -195,8 +195,8 @@ describe('a second change of a card that was replaced meanwhile', () => {
       { text: 'Print posters: Make it 300', reply: { messageId: 3 }, change: 'b' },
       { text: 'Send the call: Friday', reply: { messageId: 6 }, change: 'b2' },
     ]);
-    expect(during).toEqual([['Do all 3', true], ['One by one', true]]);
-    expect(foot(page)).toEqual([['Do all 3', false], ['One by one', false]]);
+    expect(during).toEqual([['Confirm all', true], ['Check each', true], ['Cancel', true]]);
+    expect(foot(page)).toEqual([['Confirm all', false], ['Check each', false], ['Cancel', false]]);
   });
 
   /** The change of the card failed with `reply`, and the card was replaced after that. */
@@ -218,7 +218,7 @@ describe('a second change of a card that was replaced meanwhile', () => {
 
     await page.click(page.find('[data-action="retry"]', page.msgs));
 
-    expect(held).toEqual([['Do all 3', true], ['One by one', true]]);
+    expect(held).toEqual([['Confirm all', true], ['Check each', true], ['Cancel', true]]);
     expect(sent(page)[1]).toEqual({ text: 'Print posters: Make it 300', reply: { messageId: 6 }, change: 'b2' });
   });
 
@@ -228,7 +228,7 @@ describe('a second change of a card that was replaced meanwhile', () => {
 
     await page.click(page.find('[data-action="retry"]', page.msgs));
 
-    expect(held).toEqual([['Do all 3', true], ['One by one', true]]);
+    expect(held).toEqual([['Confirm all', true], ['Check each', true], ['Cancel', true]]);
     expect(sent(page)[1]).toEqual({ text: 'Print posters: Make it 300', reply: { messageId: 3 }, change: 'b' });
   });
 
@@ -246,7 +246,7 @@ describe('a second change of a card that was replaced meanwhile', () => {
     await page.click(page.find('[data-action="ask-again"]', page.msgs));
 
     expect(sent(page)[1]).toEqual({ text: 'Print posters: Make it 300', reply: { messageId: 6 }, change: 'b2' });
-    expect(foot(page)).toEqual([['Do all 3', true], ['One by one', true]]);
+    expect(foot(page)).toEqual([['Confirm all', true], ['Check each', true], ['Cancel', true]]);
   });
 
   it('goes out for the new version from the message field it was taken back to', async () => {
@@ -263,7 +263,7 @@ describe('a second change of a card that was replaced meanwhile', () => {
 
     await page.click(page.byId('go'));
 
-    expect(held).toEqual([['Do all 3', true], ['One by one', true]]);
+    expect(held).toEqual([['Confirm all', true], ['Check each', true], ['Cancel', true]]);
     expect(sent(page)[1]).toEqual({ text: 'Print posters: Make it 300', reply: { messageId: 6 }, change: 'b2' });
   });
 });
@@ -363,8 +363,8 @@ describe('a change taken back to the message field', () => {
     await page.click(page.find('[data-action="waiting-edit"]', page.byId('waiting')));
     return page;
   };
-  const held: [string, boolean][] = [['Do all 3', true], ['One by one', true]];
-  const free: [string, boolean][] = [['Do all 3', false], ['One by one', false]];
+  const held: [string, boolean][] = [['Confirm all', true], ['Check each', true], ['Cancel', true]];
+  const free: [string, boolean][] = [['Confirm all', false], ['Check each', false], ['Cancel', false]];
 
   it('goes out as a change of its card while it is words alone', async () => {
     const server = world([batch()]);
@@ -443,8 +443,8 @@ describe('a change taken back to the message field', () => {
 
 describe('a tap as a card joins the deck on screen', () => {
   it.each([
-    ['takes the place of another', (server: World, [first, second]: [Card, Card]) => [gave(first, 'NEW'), second, card('NEW', 5)], 'Do all 2', ['NEW', 'OPS-2']],
-    ['comes on top', (server: World, [first, second]: [Card, Card]) => [first, second, card('NEW', 5)], 'Do all 3', ['OPS-1', 'OPS-2', 'NEW']],
+    ['takes the place of another', (server: World, [first, second]: [Card, Card]) => [gave(first, 'NEW'), second, card('NEW', 5)], 'Confirm all', ['NEW', 'OPS-2']],
+    ['comes on top', (server: World, [first, second]: [Card, Card]) => [first, second, card('NEW', 5)], 'Confirm all', ['OPS-1', 'OPS-2', 'NEW']],
   ])('does nothing for a moment in the list when it %s', async (_name, next, name, ids) => {
     const cards = cardsNamed('OPS-1', 'OPS-2') as [Card, Card];
     const server = world(cards);
@@ -533,8 +533,8 @@ describe('the steps of a card whose change is on its way', () => {
     const before = foot(page);
 
     await page.click(page.find('[data-action="ask-again"]', page.msgs));
-    await page.press('Skip all');
+    await page.press('Cancel');
 
-    expect([before, foot(page), page.calls()]).toEqual([[['Skip all', false]], [['Skip all', true]], []]);
+    expect([before, foot(page), page.calls()]).toEqual([[['Cancel', false]], [['Cancel', true]], []]);
   });
 });

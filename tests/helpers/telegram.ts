@@ -1015,3 +1015,6 @@ export function leftMemberMessage(chatId: number, who: User, by: User = who): Up
 
 /** A button press on a message of a group chat. */
 export const groupCallback = callback;
+
+/** The label of a card's confirm button: "Do it", or the count of steps on a list of Linear changes. */
+export const confirmLabel = (card: ShownMessage): string => card.buttons.find((button) => button.data?.startsWith('act:do:'))!.text;

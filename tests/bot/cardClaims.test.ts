@@ -43,6 +43,8 @@ describe('an answer that names a card when none was posted', () => {
   it.each([
     'I posted a card, press "Do it".',
     'Press "Do it" and it is set.',
+    'Press "Create 5" and they are made.',
+    'Press "Do 3" and it is set.',
     'The team gets it. Confirm the card to post it here.',
     'Drück „Do it“, dann steht es.',
     'Bitte bestätige die Karte.',
@@ -110,14 +112,14 @@ describe('an answer that names a card when none was posted', () => {
 
   const reminder = tool('set_reminder', { text: 'Receipts', due: DUE, target: 'me' });
   const ALREADY = 'Already done: your private reminder for 13 Nov 2026, 09:00 Berlin is set.';
-  const batchOneLeftOff = tool('linear_batch', { steps: [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'OPS', title: 'Order lanyards', assignee: 'Zorro Nobody' }] });
+  const batchOneLeftOff = tool('linear_batch', { steps: [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'Space', title: 'Order lanyards' }] });
 
   it('keeps the line on a step left off the card in front of what was done, when the call after both fails', async () => {
     h.model.script(text('Nothing is set. Confirm the card.'), reminder, batchOneLeftOff, new Error('boom'));
 
     await h.send(privateText(TG.amina, asked));
 
-    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(`Not done: step 2 (create "Order lanyards"): no person "Zorro Nobody"\n${ALREADY}\n⚠️ The rest did not work, and it is my fault.`);
+    expect(h.tg.textsTo(TG.amina.id).at(-1)).toBe(`Not done: create "Order lanyards": no team "Space"\n${ALREADY}\n⚠️ The rest did not work, and it is my fault.`);
   });
 
   it('tells what was done when the next call fails and no answer was held back', async () => {

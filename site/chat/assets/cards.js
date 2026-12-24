@@ -1,8 +1,8 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=593a26d7d04f';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=6fa58435a820';
 import { kit, rehome } from './draw.js?v=fe8506d033b4';
-import { iconOf, itemNodes, measure, metaOf, shortOf, yesOf } from './items.js?v=6ddc633ecdd6';
+import { iconOf, itemNodes, measure, metaOf, sayOf, shortOf, yesOf } from './items.js?v=4eccf822f3fa';
 import { linkAttributes, webAddress } from './links.js?v=05b81d165018';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
 
@@ -144,6 +144,8 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   const untyped = (item) => (item.changing === 'typed' ? { ...item, changing: undefined } : item);
   /** The actions Do would run. Words typed in a field switch it off and leave its count. */
   const runnable = (record) => entriesOf(listed(record.deck)).filter((entry) => entry.card.state === 'waiting' && !isOut(entry) && pressable(untyped(entry.card)));
+  /** What Cancel skips: every card still open, also one left out and one that asks first. */
+  const cancellable = (deck) => deck.items.filter((item) => (item.state === 'waiting' || item.state === 'left') && item.pending === undefined);
   const retryRows = (deck) => listed(deck).filter((item) => item.state === 'failed' && pressable(item));
   const slideItems = (record) => entriesOf(record.shown === 'own' ? apart(record.deck) : record.deck.items);
   /** The card shown first one by one: the first one still to be decided, else the first one that did not go through. */
@@ -195,7 +197,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       const chosen = (name) => (goes(entry) || isOut(entry) ? { 'aria-pressed': String(name === (goes(entry) ? 'yes' : 'no')) } : {});
       const danger = yesOf(item.kind);
       const tick = (name) => (chosen(name)['aria-pressed'] === 'true' ? [svg('done', '16', '2.4', 'tick')] : []);
-      const yes = off(button(`yes${danger === undefined ? '' : ' danger'}`, `yes-${key}`, { ...chosen('yes'), ...(!skipping && busy ? { 'aria-busy': 'true' } : {}) }, ...tick('yes'), doc.createTextNode(danger ?? 'Do it')), busy);
+      const yes = off(button(`yes${danger === undefined ? '' : ' danger'}`, `yes-${key}`, { ...chosen('yes'), ...(!skipping && busy ? { 'aria-busy': 'true' } : {}) }, ...tick('yes'), doc.createTextNode(sayOf(item.kind))), busy);
       const no = off(button('no', `no-${key}`, { ...chosen('no'), ...(skipping ? { 'aria-busy': 'true' } : {}) }, ...tick('no'), doc.createTextNode('Skip')), busy);
       const told = item.notSkipped === true ? [words('p', { class: 'unskipped' }, `${NOT_SKIPPED}. ${SENTENCES.again[1]}.`)] : [];
       return [...told, field(key, busy), make('div', { class: 'btns' }, yes, no), ...(stepped(item) ? [button('yes sendmarks', `marks-${key}`, {})] : [])];
@@ -289,7 +291,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     // It stands as long as the hold does, so that words typed or deleted never move the field and the buttons over it.
     marks.hidden = !unsent(item) || record.marking;
     marks.disabled = held || !pressable(item);
-    marks.textContent = `Do ${going(item)}`;
+    marks.textContent = `Confirm ${going(item)}`;
   };
 
   const go = (record, to, focus) => {
@@ -379,31 +381,34 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     const current = running
       ? (entries.find(({ card }) => card.pending !== undefined && card.state === 'running') ?? entries.find((entry) => entry.card.pending !== undefined && entry.card.state === 'waiting' && !isOut(entry)))
       : undefined;
-    const open = runnable(record).length;
-    const undone = undecided(deck.items).length;
-    const failed = retryRows(deck).length;
-    const left = entries.some((entry) => leftOut(entry) && OPEN.has(entry.card.state));
+    // Until a skip is answered the foot stands as before the press.
+    const skipping = deck.items.some((item) => item.pending === 'skip');
+    const before = skipping ? { ...deck, items: deck.items.map((item) => (item.pending === 'skip' ? { ...item, pending: undefined } : item)) } : deck;
+    const open = runnable({ deck: before }).length;
+    const undone = undecided(before.items).length;
+    const failed = retryRows(before).length;
+    const left = entriesOf(before.items).some((entry) => leftOut(entry) && OPEN.has(entry.card.state));
     const typed = typedAny(record);
     // Nothing can be pressed while the only cards left wait for their new version, and the buttons keep their places.
-    const held = open === 0 ? listed(deck).filter((item) => item.state === 'waiting' && item.changing === 'sent') : [];
-    const one = (cls) => off(button(`${cls} one`, 'one', {}, doc.createTextNode('One by one')), running || typed || held.length > 0);
-    const skipping = deck.items.some((item) => item.pending === 'skip');
-    const press = (cls, key, name, text, disabled) => off(button(cls, key, record.run?.by === name || (name === 'do' && skipping) ? { 'aria-busy': 'true' } : {}, doc.createTextNode(text)), disabled || running || skipping);
-    const gone = listed(deck).filter((item) => item.state === 'left');
-    const skipAll = !running && open === 0 && gone.length > 0 && undecided(listed(deck)).every(allOut);
+    const held = open === 0 ? listed(before).filter((item) => item.state === 'waiting' && item.changing === 'sent') : [];
+    const one = (cls) => off(button(`${cls} one`, 'one', {}, doc.createTextNode('Check each')), running || skipping || typed || held.length > 0);
+    const press = (cls, key, name, text, disabled) => off(button(cls, key, record.run?.by === name || (name === 'cancel' && skipping) ? { 'aria-busy': 'true' } : {}, doc.createTextNode(text)), disabled || running || skipping);
+    const gone = listed(before).filter((item) => item.state === 'left');
+    const onlyLeft = !running && open === 0 && gone.length > 0 && undecided(before.items).every(allOut);
     const all = entriesOf(listed(deck)).length;
     const doIt = () => {
-      if (skipAll) return press('no do', 'do', 'do', gone.length === deck.items.length ? 'Skip all' : `Skip ${entriesOf(gone).length}`, gone.some(fixed));
       const count = running ? record.run.label : held.length > 0 ? entriesOf(held).filter((entry) => !isOut(entry)).length : open;
-      return press(`yes do`, 'do', 'do', count === all && all === entries.length ? `Do all ${count}` : `Do ${count}`, open === 0 || typed);
+      return press(`yes do`, 'do', 'do', count === all && all === entries.length ? 'Confirm all' : `Confirm ${count}`, open === 0 || typed);
     };
     const retry = () => press('yes retry', 'retry', 'retry', 'Try again', typed);
-    const nothing = open === 0 && held.length === 0 && !skipAll && !running;
-    const buttons = running ? record.run.buttons : failed > 0 && undone > 0 ? 'both' : failed > 0 ? 'again' : undone > 0 || left ? 'pick' : 'none';
+    const nothing = open === 0 && held.length === 0 && !onlyLeft && !running;
+    const toCancel = cancellable(before);
+    const cancel = () => (running || toCancel.length === 0 ? [] : [press('no wide cancel', 'cancel', 'cancel', 'Cancel', toCancel.some(fixed))]);
+    const buttons = running ? record.run.buttons : failed > 0 && (open > 0 || held.length > 0) ? 'both' : failed > 0 ? 'again' : undone > 0 || left ? 'pick' : 'none';
     const foot = {
-      both: () => [make('div', { class: 'btns' }, doIt(), retry()), one('no wide')],
-      again: () => [make('div', { class: 'btns' }, retry(), one('no'))],
-      pick: () => (nothing ? [one('yes wide')] : skipAll ? [doIt()] : [make('div', { class: 'btns' }, doIt(), one('no'))]),
+      both: () => [make('div', { class: 'btns' }, doIt(), retry()), one('no wide'), ...cancel()],
+      again: () => [make('div', { class: 'btns' }, retry(), one('no')), ...cancel()],
+      pick: () => (onlyLeft ? cancel() : [nothing ? one('yes wide') : make('div', { class: 'btns' }, doIt(), one('no')), ...cancel()]),
       none: () => [],
     }[buttons]();
     record.buttons = buttons;
@@ -693,9 +698,9 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     else if (has('tolist')) show(record, 'list');
     else if (has('do')) {
       const rows = runnable(record);
-      if (rows.length > 0) runList(record, [...new Set(rows.map((one) => one.card))], 'do', rows.length);
-      else skip(record, listed(record.deck).filter((one) => one.state === 'left').map((one) => one.id));
-    } else if (has('retry')) runList(record, retryRows(record.deck), 'retry', runnable(record).length);
+      runList(record, [...new Set(rows.map((one) => one.card))], 'do', rows.length);
+    } else if (has('cancel')) skip(record, cancellable(record.deck).map((one) => one.id));
+    else if (has('retry')) runList(record, retryRows(record.deck), 'retry', runnable(record).length);
     else if (has('rdrop')) {
       takeTyped(record, [key])();
       act.leave(row.card.id, stepped(row.card) ? row.step : undefined);

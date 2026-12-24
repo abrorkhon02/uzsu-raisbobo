@@ -6,7 +6,7 @@ import type { LinearIssue } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import type { Store } from '../store/types';
 import { placeOf, type DepartmentsConfig, type Place } from './departments';
-import type { HonkService } from './honks';
+import { HANDLED_LIFETIME_MS, type HonkService } from './honks';
 import { snapshotOf } from './issues';
 import type { ExecGate, Member } from './members';
 import { sendInGroup, type SendResult } from './privateSend';
@@ -39,6 +39,21 @@ export class TaskPosts {
   async admits({ entry }: Pick<Member, 'entry'>, { chatId }: Place): Promise<AccessStatus> {
     const { execGate } = this.options;
     return execGate === undefined ? 'allowed' : execGate(entry.telegramId, chatId);
+  }
+
+  /** Whether there may be a post for the person in the place: `admits`, and they are in that group right now. */
+  async inGroup(member: Pick<Member, 'entry'>, place: Place): Promise<AccessStatus> {
+    const status = await this.admits(member, place);
+    return status === 'allowed' ? this.options.inChat(member.entry.telegramId, place.chatId) : status;
+  }
+
+  /** The link to the post about the task that already stands in the group of the place, pressed or not; null when there is none. */
+  async urlOf({ person }: Pick<Member, 'person'>, issueId: string, { chatId, topicId }: Place): Promise<string | null> {
+    const { store, clock } = this.options;
+    const pressed = await store.listHandledHonksDue(new Date(clock().getTime() + HANDLED_LIFETIME_MS));
+    const posts = [...pressed.filter((honk) => honk.personId === person.id && honk.issueId === issueId), ...(await store.listLiveHonks(person.id, issueId))];
+    const post = posts.findLast((honk) => honk.chatId === chatId);
+    return post === undefined ? null : groupMessageUrl(chatId, topicId ?? null, post.messageId);
   }
 
   /** Posts silently and records the message, which replaces the older ones about the task. Ask `admits` first. */
