@@ -410,7 +410,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Routines and reminders now have a page each. Type / and choose Routines or Reminders to change them, or to switch one on or off.',
       'The same new task for people on several boards is one card.',
       'When the iPhone keeps the microphone from Rais, the message about it has an Allow button that leads to the switch.',
-      'Executives can invite people to Linear again. The card says which role the person gets, and that is admin while the workspace is on the free plan.',
+      'The card of an invite to Linear says which role the person gets. While the workspace is on the free plan, that is admin.',
     ],
   },
 ];

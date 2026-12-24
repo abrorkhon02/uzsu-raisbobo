@@ -136,9 +136,9 @@ describe('/whatsnew', () => {
     expect(h.tg.messagesTo(DE_MEMBERS)).toHaveLength(1);
     expect(h.tg.message(DE_MEMBERS, messageId).html).toBe(SECOND_HTML);
     expect(h.tg.message(DE_MEMBERS, messageId).html.startsWith(`${HEADER} · 2/7\n\n`)).toBe(true);
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.29');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.25');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.30');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.30');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.26');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.31');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.24');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.9<');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.1<');
@@ -222,7 +222,7 @@ describe('the whats_new tool', () => {
 
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.32","date":"22 Dec 2026"');
+    expect(result.content).toContain('"version":"0.33","date":"23 Dec 2026"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
     expect(result.json.notes!.map((note) => note.version)).toEqual(['0.35', '0.34', '0.33']);
     expect(result.json.notes![0]!.version).toBe(PATCH_NOTES.at(-1)!.version);
@@ -279,7 +279,7 @@ describe('the whats_new tool', () => {
     expect(offered).toContain('whats_new');
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.32","date":"22 Dec 2026"');
+    expect(result.content).toContain('"version":"0.33","date":"23 Dec 2026"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
   });
 });
