@@ -17,6 +17,7 @@ import type { Mailbox } from '../../src/mail/config';
 import type { MailClient } from '../../src/mail/types';
 import type { Transcriber } from '../../src/model/transcribe';
 import { People } from '../../src/people';
+import type { PrismaRecapStore } from '../../src/recaps/recapStore';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ActionLogEntry, Store } from '../../src/store/types';
 import type { Pick } from '../../src/text';
@@ -77,7 +78,7 @@ export function testPrisma(): PrismaClient {
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
     'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "member_daily_usage", "web_search_daily_usage", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
-      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "member_details", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters", "conversation_memory", "conversations", "memory_notes", "memory_changes", "memory_settings", "feedback_cases", "feedback_senders", "feedback_events", "feedback_copies", "feedback_notices"',
+      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "member_details", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters", "conversation_memory", "conversations", "memory_notes", "memory_changes", "memory_settings", "feedback_cases", "feedback_senders", "feedback_events", "feedback_copies", "feedback_notices", "app_recaps"',
   );
 }
 
@@ -226,6 +227,8 @@ export interface HarnessOptions {
   feedback?: FeedbackOptions;
   /** The idea inbox owner; defaults to Amina. null turns the inbox off: no propose_idea tool, no /ideas. */
   ideasOwner?: number | null;
+  /** Turns the recaps of the Mini App on, with `pages`. */
+  recaps?: PrismaRecapStore;
   /** Turns the answer pages on: the public host and the Mini App short name. */
   pages?: { origin: string; shortName?: string };
   /** False switches the details form's rule off, as RAIS_DETAILS=off does. */
@@ -304,6 +307,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.calendar ? { calendar: options.calendar } : {}),
     ...(options.code ? { code: options.code } : {}),
     ideasOwner: options.ideasOwner === undefined ? TG.amina.id : options.ideasOwner,
+    ...(options.recaps ? { recaps: options.recaps } : {}),
     ...(options.pages ? { pages: options.pages } : {}),
     ...(options.detailsForm === undefined ? {} : { detailsForm: options.detailsForm }),
   });

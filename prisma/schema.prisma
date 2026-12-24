@@ -1062,3 +1062,26 @@ model FeedbackNotice {
   @@index([eventId])
   @@map("feedback_notices")
 }
+
+// The recap of one sitting in the Mini App, in the private chat of the person. Ids and times only, never a word of it.
+model AppRecap {
+  id             String    @id @db.Uuid
+  userId         BigInt    @map("user_id")
+  // The Telegram message that shows it.
+  messageId      Int?      @map("message_id")
+  // The first and the last row of chat_messages it covers. No foreign keys: either may be gone before the recap.
+  firstMessageId Int       @map("first_message_id")
+  lastMessageId  Int       @map("last_message_id")
+  lastAt         DateTime  @map("last_at") @db.Timestamptz(3)
+  // claimed: on its way, or how it ended is not known; sent; merged: a later row took its message over; closed: without a message.
+  state          String    @db.VarChar(8)
+  claimedAt      DateTime  @map("claimed_at") @db.Timestamptz(3)
+  // When its message was first sent.
+  sentAt         DateTime? @map("sent_at") @db.Timestamptz(3)
+  // Something else was written in the private chat since: its message is not edited to cover more.
+  sealedAt       DateTime? @map("sealed_at") @db.Timestamptz(3)
+
+  @@unique([userId, lastMessageId])
+  @@index([userId, lastAt])
+  @@map("app_recaps")
+}

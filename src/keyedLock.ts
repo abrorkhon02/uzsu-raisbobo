@@ -22,6 +22,11 @@ export class KeyedLock {
     return this.tails.has(key);
   }
 
+  /** Whether work is queued or running for any key that starts with `prefix`. */
+  busyUnder(prefix: string): boolean {
+    return [...this.tails.keys()].some((key) => key.startsWith(prefix));
+  }
+
   /** Keys with work queued or running. Exposed for tests. */
   get size(): number {
     return this.tails.size;
