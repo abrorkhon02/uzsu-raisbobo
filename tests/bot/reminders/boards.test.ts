@@ -128,7 +128,7 @@ describe('the first board', () => {
     const empty = await createHarness({ departments: DEPARTMENTS_CONFIG });
     await empty.app.poll();
     expect(plainText(String(empty.tg.callsOf('sendMessage').find((c) => c.payload.message_thread_id === GROUP.financeTopic)!.payload.text))).toBe(
-      ['📋 FINANCE · 0 open', '', 'Nothing open. 👴', '', 'Updated 09:00'].join('\n'),
+      ['📋 FINANCE · 0 open', '', 'Nothing open. 🕵️', '', 'Updated 09:00'].join('\n'),
     );
   });
 

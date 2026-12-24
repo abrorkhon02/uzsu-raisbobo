@@ -860,3 +860,24 @@ Decision: what a person asked in the app comes to their private chat as one shor
 Why: owner, 22 Dec 2026, recaps like a call summary. Somebody who scrolls through Telegram sees what was asked in the app and gets back to that place, and what a person deletes must not live on in a message already sent.
 Status: released 2026-12-24 with #172.
 Overrules: nothing.
+
+### D-116 2026-12-24 A task set in a leadership group goes to the exec team of its country
+
+Decision: a new Linear issue asked for in the Star Chamber goes to the UK Executive Circle team, and Rais does not ask for the team. Another team is used when the person names one. The Supreme Council follows the same rule with the Superheroes team. The label "leadership" stays the person's choice; where the reminders are shown follows D-112 as before.
+Why: owner, 2026-12-24. The team is read from `config/departments.json`, so no group is named in the code.
+Status: built 2026-12-24.
+Overrules: nothing.
+
+### D-117 2026-12-24 Rais signs with the detective, never with the old man
+
+Decision: the emoji of reminders, boards and introductions is 🕵️. The old man face is not used anywhere, and the prompts forbid it.
+Why: owner, 2026-12-24, it did not look right.
+Status: built 2026-12-24.
+Overrules: the emoji of the Goose takeover.
+
+### D-118 2026-12-24 No morning list per topic
+
+Decision: Rais posts no morning list of due and late tasks in the topics. The pinned board and the reminder of each task are enough.
+Why: owner, 2026-12-24.
+Status: decided, nothing to build.
+Overrules: nothing.

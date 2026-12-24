@@ -126,7 +126,7 @@ export function mention(name: string, telegramId: number): string {
 
 export function reminderText(kind: ReminderKind, issue: IssueSnapshot, dueDate: IsoDate | null, mentionHtml: string, today: IsoDate): string {
   return [
-    `👴 ${bold(`Psst. ${kind === 'BEFORE' ? `Due ${inDays(dueDate, today)}` : KIND_LINE[kind]}`)}`,
+    `🕵️ ${bold(`Psst. ${kind === 'BEFORE' ? `Due ${inDays(dueDate, today)}` : KIND_LINE[kind]}`)}`,
     mentionHtml,
     groupTaskLink(issue),
     `Team: ${escapeHtml(oneLine(issue.teamName))} · ${dueDate ? `Due: ${formatDayMonth(dueDate)}` : 'No deadline'}`,
@@ -212,13 +212,13 @@ export function privateReminderText(tasks: readonly DueTask[], today: IsoDate, u
   }
   const blocks = [...sections].map(([heading, lines]) => [bold(heading), ...lines].join('\n'));
   const more = tasks.length - MAX_TASKS_LISTED;
-  return [`👴 ${bold(`PSST. ${COUNT_WORDS[tasks.length - 2] ?? tasks.length} things of yours.`)}`, ...blocks, ...(more > 0 ? [`and ${more} more in Linear`] : []), ...note].join('\n\n');
+  return [`🕵️ ${bold(`PSST. ${COUNT_WORDS[tasks.length - 2] ?? tasks.length} things of yours.`)}`, ...blocks, ...(more > 0 ? [`and ${more} more in Linear`] : []), ...note].join('\n\n');
 }
 
 /** One task under its headline. */
 function taskCard(headline: string, { issue, kind }: DueTask, posts: PostLinks): string {
   return [
-    `👴 ${bold(headline)}`,
+    `🕵️ ${bold(headline)}`,
     groupTaskLink(issue),
     `${escapeHtml(oneLine(issue.team.name))} · ${issue.dueDate ? formatDueDate(issue.dueDate) : 'No deadline'}`,
     ...postLine(issue, posts),
@@ -241,13 +241,13 @@ export function walkText(place: number, total: number, task: DueTask, today: Iso
 }
 
 /** Behind the last task of a list. */
-export const walkEndText = (notes: readonly string[]): string => [...notesBlock(notes), `👴 ${bold('That was the last one.')}`].join('\n\n');
+export const walkEndText = (notes: readonly string[]): string => [...notesBlock(notes), `🕵️ ${bold('That was the last one.')}`].join('\n\n');
 
 /** A press was carried out and the task after it could not be read. */
 export const walkStalledText = (notes: readonly string[]): string => [...notesBlock(notes), 'Linear did not answer for the next one.'].join('\n\n');
 
 /** The list when nothing on it is left. */
-export const listEmptyText = `👴 ${bold('All of these are done or moved.')}`;
+export const listEmptyText = `🕵️ ${bold('All of these are done or moved.')}`;
 
 /** What became of a task on the list; the words are those of the morning, never a new title or a new assignee. */
 export const goneNote = (issue: IssueSnapshot): string => `🗑 ${groupTaskLink(issue)} · no longer in Linear`;
@@ -286,7 +286,7 @@ export function stoppedText(issue: Pick<IssueSnapshot, 'identifier' | 'title' | 
 
 export function newTaskText(issue: IssueSnapshot, dueDate: IsoDate | null, mentionHtml: string): string {
   return [
-    `👴 Psst. ${bold('New task for you:')}`,
+    `🕵️ Psst. ${bold('New task for you:')}`,
     mentionHtml,
     groupTaskLink(issue),
     `Team: ${escapeHtml(oneLine(issue.teamName))}`,
@@ -296,7 +296,7 @@ export function newTaskText(issue: IssueSnapshot, dueDate: IsoDate | null, menti
 
 export function privateNewTaskText(issue: IssueSnapshot, dueDate: IsoDate | null): string {
   return [
-    `👴 ${bold('PSST. New task for you.')}`,
+    `🕵️ ${bold('PSST. New task for you.')}`,
     groupTaskLink(issue),
     `${escapeHtml(oneLine(issue.teamName))} · ${dueDate ? formatDueDate(dueDate) : 'No deadline'}`,
   ].join('\n');
@@ -339,7 +339,7 @@ export const board = {
   inProgress: { emoji: '🛠', label: 'In progress' },
   inReview: { emoji: '👀', label: 'In review' },
   todo: { emoji: '📝', label: 'To do' },
-  nothing: 'Nothing open. 👴',
+  nothing: 'Nothing open. 🕵️',
 };
 
 export interface BoardLine extends Pick<IssueSnapshot, 'title' | 'url'> {

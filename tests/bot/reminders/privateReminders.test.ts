@@ -56,7 +56,7 @@ describe('the morning message', () => {
 
     expect(await h.app.reminders.run()).toMatchObject({ people: 1, sent: 1, posted: 1, failures: 0 });
 
-    expect(h.tg.textsTo(TG.amina.id)).toEqual([`👴 PSST. Due in 3 days.\nOPS-1 Book the hall\nOperations · Sat 31 Oct\nOpen in group${INTRO}`]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([`🕵️ PSST. Due in 3 days.\nOPS-1 Book the hall\nOperations · Sat 31 Oct\nOpen in group${INTRO}`]);
     const [call] = h.tg.messagesTo(TG.amina.id);
     expect(call!.payload.disable_notification).toBeUndefined();
     const shown = h.tg.message(TG.amina.id, call!.messageId!);
@@ -83,7 +83,7 @@ describe('the morning message', () => {
     expect(await h.app.reminders.run()).toMatchObject({ people: 1, sent: 1, posted: 3, failures: 0 });
 
     expect(h.tg.textsTo(TG.amina.id)).toEqual([
-      `👴 PSST. Three things of yours.\n\nToday\n• OPS-2 Pay the invoice · 28 Oct\nOpen in group\n\nIn 3 days\n• OPS-1 Book the hall · 31 Oct\nOpen in group\n\nLate\n• OPS-3 Send the report · 27 Oct\nOpen in group${INTRO}`,
+      `🕵️ PSST. Three things of yours.\n\nToday\n• OPS-2 Pay the invoice · 28 Oct\nOpen in group\n\nIn 3 days\n• OPS-1 Book the hall · 31 Oct\nOpen in group\n\nLate\n• OPS-3 Send the report · 27 Oct\nOpen in group${INTRO}`,
     ]);
     expect(triedChats(h.tg)).toEqual([GROUP.chatId, GROUP.chatId, GROUP.chatId, TG.amina.id]);
   });
@@ -99,7 +99,7 @@ describe('the morning message', () => {
     }
     expect(days).toEqual(['2026-10-28', '2026-10-31', '2026-11-03']);
     expect(h.tg.textsTo(TG.amina.id)[1]).toBe(
-      '👴 PSST. Is this one finished?\nOPS-1 Send the report\nOperations · Tue 27 Oct\nOpen in group\n\nIf not, maybe move the deadline in Linear.',
+      '🕵️ PSST. Is this one finished?\nOPS-1 Send the report\nOperations · Tue 27 Oct\nOpen in group\n\nIf not, maybe move the deadline in Linear.',
     );
   });
 
@@ -112,8 +112,8 @@ describe('the morning message', () => {
     advanceDays(h, 1);
     await h.app.reminders.run();
     expect(h.tg.textsTo(TG.amina.id)).toEqual([
-      `👴 PSST. Due today.\nOPS-1 Pay the invoice\nOperations · Wed 28 Oct\nOpen in group${INTRO}`,
-      '👴 PSST. Due in 3 days.\nOPS-2 Book the hall\nOperations · Sun 1 Nov\nOpen in group',
+      `🕵️ PSST. Due today.\nOPS-1 Pay the invoice\nOperations · Wed 28 Oct\nOpen in group${INTRO}`,
+      '🕵️ PSST. Due in 3 days.\nOPS-2 Book the hall\nOperations · Sun 1 Nov\nOpen in group',
     ]);
   });
 });
@@ -128,7 +128,7 @@ describe('someone who blocked the bot', () => {
 
     expect(await h.app.reminders.run()).toMatchObject({ people: 1, sent: 0, posted: 1, unreached: 0, failures: 0 });
 
-    expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toEqual(['👴 Psst. Due today\nAmina\nOPS-1 Book the hall\nTeam: Operations · Due: 28 Oct']);
+    expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toEqual(['🕵️ Psst. Due today\nAmina\nOPS-1 Book the hall\nTeam: Operations · Due: 28 Oct']);
     const [post] = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic);
     expect(h.tg.message(GROUP.chatId, post!.messageId!).buttons.at(-1)).toEqual({ text: 'Open Rais', url: 'https://t.me/raisbobo_test_bot' });
   });
@@ -159,7 +159,7 @@ describe('REMINDERS_MODE', () => {
     await h.app.poll();
 
     expect(triedChats(h.tg)).toEqual([TG.amina.id, TG.amina.id]);
-    expect(h.tg.textsTo(TG.amina.id)[0]).toBe(`👴 PSST. Due today.\nOPS-1 Pay the invoice\nOperations · Wed 28 Oct${INTRO}`);
+    expect(h.tg.textsTo(TG.amina.id)[0]).toBe(`🕵️ PSST. Due today.\nOPS-1 Pay the invoice\nOperations · Wed 28 Oct${INTRO}`);
     expect(h.tg.textsTo(TG.amina.id)[1]).toContain('OPS-1 Pay the invoice');
   });
 
@@ -245,7 +245,7 @@ describe('a workspace that does not answer', () => {
     // The task of DESIGN has no group.
     expect(triedChats(h.tg)).toEqual([GROUP.chatId, TG.bek.id, GROUP.chatId, TG.amina.id]);
     expect(h.tg.textsTo(TG.amina.id)).toEqual([
-      `👴 PSST. Two things of yours.\n\nToday\n• DES-1 Draw the poster · 28 Oct\n• OPS-1 Pay the invoice · 28 Oct\nOpen in group${INTRO}`,
+      `🕵️ PSST. Two things of yours.\n\nToday\n• DES-1 Draw the poster · 28 Oct\n• OPS-1 Pay the invoice · 28 Oct\nOpen in group${INTRO}`,
     ]);
   });
 });
@@ -279,7 +279,7 @@ describe('a restart', () => {
     advanceDays(restarted, 1);
     expect(await restarted.app.reminders.runIfDue()).toMatchObject({ sent: 2, failures: 0 });
     expect(restarted.tg.textsTo(TG.amina.id)[0]).toBe(
-      `👴 PSST. Two things of yours.\n\nLate\n• OPS-1 Pay the invoice · 28 Oct\nOpen in group\n• OPS-3 Book the hall · 28 Oct\nOpen in group${INTRO}`,
+      `🕵️ PSST. Two things of yours.\n\nLate\n• OPS-1 Pay the invoice · 28 Oct\nOpen in group\n• OPS-3 Book the hall · 28 Oct\nOpen in group${INTRO}`,
     );
   });
 });
@@ -322,7 +322,7 @@ describe('the first morning for everybody after a day for the owner alone', () =
     h.now.value = NINE_BERLIN;
     await h.app.reminders.runIfDue();
 
-    expect(h.tg.textsTo(TG.amina.id)).toEqual([`👴 PSST. Due today.\nOPS-2 Pay the invoice\nOperations · Wed 28 Oct\nOpen in group${INTRO}`]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([`🕵️ PSST. Due today.\nOPS-2 Pay the invoice\nOperations · Wed 28 Oct\nOpen in group${INTRO}`]);
   });
 });
 
@@ -347,7 +347,7 @@ describe('a task whose claim cannot be written', () => {
     h.now.value = new Date(h.now.value.getTime() + RETRY_DELAY_MS);
     expect(await h.app.reminders.runIfDue()).toMatchObject({ sent: 0, duplicates: 1, failures: 0 });
 
-    expect(h.tg.textsTo(TG.amina.id)).toEqual([`👴 PSST. Due today.\nOPS-2 Pay the invoice\nOperations · Wed 28 Oct\nOpen in group${INTRO}`]);
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([`🕵️ PSST. Due today.\nOPS-2 Pay the invoice\nOperations · Wed 28 Oct\nOpen in group${INTRO}`]);
   });
 
   it('is tried again after ten minutes when it was the only one', async () => {
@@ -376,7 +376,7 @@ describe('a task whose claim cannot be written', () => {
     advanceDays(h, 1);
     await h.app.reminders.run();
 
-    expect(h.tg.textsTo(TG.amina.id)[1]).toBe('👴 PSST. Back from yesterday.\nOPS-1 Snoozed one\nOperations · No deadline\nOpen in group');
+    expect(h.tg.textsTo(TG.amina.id)[1]).toBe('🕵️ PSST. Back from yesterday.\nOPS-1 Snoozed one\nOperations · No deadline\nOpen in group');
   });
 });
 
@@ -403,7 +403,7 @@ describe('a message that may already have arrived', () => {
     expect(await threeRuns(h)).toBe(1);
 
     expect(h.tg.textsTo(TG.amina.id)).toHaveLength(1);
-    expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toEqual(['👴 Psst. Due today\nAmina\nOPS-1 Pay the invoice\nTeam: Operations · Due: 28 Oct']);
+    expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toEqual(['🕵️ Psst. Due today\nAmina\nOPS-1 Pay the invoice\nTeam: Operations · Due: 28 Oct']);
   });
 
   it('is never posted again in the group when the connection reset', async () => {
@@ -482,7 +482,7 @@ describe('after 20:00 Berlin time', () => {
     back.now.value = NEXT_MORNING;
     await back.app.reminders.runIfDue();
 
-    expect(back.tg.textsTo(TG.amina.id)).toEqual([`👴 PSST. Due today.\nOPS-3 Pay the invoice\nOperations · Thu 29 Oct\nOpen in group${INTRO}`]);
+    expect(back.tg.textsTo(TG.amina.id)).toEqual([`🕵️ PSST. Due today.\nOPS-3 Pay the invoice\nOperations · Thu 29 Oct\nOpen in group${INTRO}`]);
   });
 
   it('a run that began before it writes to nobody in private after it, and the next morning tells the task', async () => {

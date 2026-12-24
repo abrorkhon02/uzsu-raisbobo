@@ -58,6 +58,7 @@ import { SpendLedger } from './model/spend';
 import type { Transcriber } from './model/transcribe';
 import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
+import { homeTeam, NO_GROUPS } from './reminders/departments';
 import { ActionService } from './services/actions';
 import { confirmCards, type ConfirmOutcome, type PressedCards } from './services/confirmCards';
 import { LiveWork } from './bot/liveWork';
@@ -426,6 +427,7 @@ export function createApp(options: AppOptions): App {
       return offered().toolDefinitions;
     },
     ...(mail ? { mail: mail.access } : {}),
+    homeTeam: (chatId) => homeTeam(options.reminders?.departments ?? NO_GROUPS, chatId),
     get groupRules() {
       return offered().groupRules;
     },
