@@ -1102,6 +1102,12 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       setToast(null);
       draw();
     },
+    /** Takes off the word that something was sent, when the form for the next one opens. */
+    passed: () => {
+      if (toast?.done !== true) return;
+      setToast(null);
+      draw();
+    },
     settle: endOffer,
     /** The menu's controls in order while it is open, else null. */
     stops: () => (open ? [...drawer.querySelectorAll('button, input'), ...toastslot.querySelectorAll('button')] : null),

@@ -129,6 +129,16 @@ async function feedbackOn(initData) {
   }
 }
 
+/** Whether a text holds an access key; true when that cannot be told. */
+async function holdsKey(initData, text) {
+  try {
+    const response = await fetch('/api/chat/feedback', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ initData, op: 'check', text }) });
+    return response.status !== 200 || (await response.json()).holds !== false;
+  } catch {
+    return true;
+  }
+}
+
 function isAnswer(value) {
   return value !== null && typeof value === 'object' && ['question', 'createdAt', 'removeAt', 'markdown'].every((key) => typeof value[key] === 'string');
 }
@@ -284,11 +294,14 @@ function boot() {
       const command = feedbackWords(value) !== null;
       if (command || keyShaped(value) !== null) {
         asking = true;
-        const on = await feedbackOn(webApp?.initData ?? '');
+        const initData = webApp?.initData ?? '';
+        const on = await feedbackOn(initData);
+        // Ordinary words can look like a key, so the server is asked.
+        const stays = on !== false && (command || on === null || (await holdsKey(initData, value)));
         asking = false;
         if (field.value !== value) return;
         // While feedback is on neither is handed over through storage: the command opens the form empty, and a key stays.
-        if (on !== false) {
+        if (stays) {
           if (!(on === true && command && openFeedback(storage, location.hash) === 'sent')) unsent();
           return;
         }

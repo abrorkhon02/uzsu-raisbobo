@@ -35,6 +35,9 @@ const KEYS_MAX = 20;
 /** As Rais writes it, also with misread letters. Nothing else looks like this, so it needs no look into the store. */
 const AS_WRITTEN = /\b[0-9A-Z]{4}(?:-[0-9A-Z]{4}){3}\b/gi;
 
+/** The start and the end of a key in a text. */
+export type Place = [start: number, end: number];
+
 interface Candidate {
   key: string;
   hash: string;
@@ -66,11 +69,12 @@ function candidatesIn(text: string): Candidate[] {
   });
 }
 
-/** The digests to look up for these texts. A key has a digit, so past the limit words alone are left out first. */
+/** How much a candidate looks like a key: letters with digits, then digits alone, then words alone. */
+const likeness = ({ key }: Candidate): number => (!/[0-9]/.test(key) ? 2 : /[A-Z]/i.test(key) ? 0 : 1);
+
+/** The digests to look up for these texts. Past the limit, what looks least like a key is left out first. */
 export function candidateHashes(texts: readonly string[]): string[] {
-  const candidates = texts.flatMap(candidatesIn);
-  const withDigit = ({ key }: { key: string }): boolean => /[0-9]/.test(key);
-  const inOrder = [...candidates.filter(withDigit), ...candidates.filter((candidate) => !withDigit(candidate))];
+  const inOrder = texts.flatMap(candidatesIn).toSorted((a, b) => likeness(a) - likeness(b));
   return [...new Set(inOrder.map(({ hash }) => hash))].slice(0, CANDIDATES_MAX);
 }
 
@@ -79,6 +83,15 @@ export function keysIn(text: string, stored: ReadonlySet<string>): string[] {
   const written = [...text.matchAll(AS_WRITTEN)].map(([key]) => key);
   const known = candidatesIn(text).flatMap(({ key, hash }) => (stored.has(hash) ? [key] : []));
   return [...new Map([...written, ...known].map((key) => [hashKey(key) ?? key, key])).values()].slice(0, KEYS_MAX);
+}
+
+/** Where the keys of a text stand, in order and none over another: as `keysIn` tells them, each as its start and end. */
+export function placesIn(text: string, stored: ReadonlySet<string>): Place[] {
+  const written = [...text.matchAll(AS_WRITTEN)].map(({ 0: key, index }): Place => [index, index + key.length]);
+  const known = candidatesIn(text).flatMap(({ hash, start, end }): Place[] => (stored.has(hash) ? [[start, end]] : []));
+  const places: Place[] = [];
+  for (const [start, end] of [...written, ...known]) if (places.every(([from, to]) => end <= from || start >= to)) places.push([start, end]);
+  return places.toSorted(([a], [b]) => a - b);
 }
 
 /** Whether a text is nothing but these keys, with spaces, separators and punctuation around them. */

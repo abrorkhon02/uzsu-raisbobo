@@ -41,10 +41,10 @@ const tile = (name, size) => el('span', { class: name === 'clock' || name === 'd
 const caseOf = (reply) => (reply.status === 200 && reply.body?.state === 'done' && reply.body.case !== null && typeof reply.body.case === 'object' ? reply.body.case : null);
 
 /**
- * `api.feedback(op, fields)` is the call; `behind` what the page slides over; `opened` closes what else stands open, and
+ * `api.feedback(op, fields)` is the call; `behind` what the page slides over; `toast` says words in the app's one toast; `opened` closes what else stands open, and
  * is false when that asks first and runs `then` once it has gone; `moved` follows every change of what is open here.
  */
-export function feedbackCases({ root, behind, api, reduced, opened, moved, focusElse }) {
+export function feedbackCases({ root, behind, api, reduced, toast, opened, moved, focusElse }) {
   const { layer, slide, swap } = movement({ behind, reduced });
   const call = caller(api);
   const wide = () => globalThis.matchMedia?.('(min-width: 872px)').matches === true;
@@ -368,11 +368,11 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
 
   /* ---- Details and withdrawal ---- */
 
-  /** `details` or `withdraw` for the case on screen; null once that case was left. */
+  /** `details` or `withdraw` for the case on screen, and whether that case was left meanwhile. */
   const change = async (op, fields) => {
     const turn = caseTurn;
     const reply = await call(op, { ...state.proof, ...fields });
-    return turn === caseTurn ? reply : null;
+    return { reply, left: turn !== caseTurn };
   };
 
   /** What both changes can be answered with; `otherwise` is the line when none of it fits. */
@@ -389,6 +389,11 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
     drawCase();
   };
 
+  /** A change that failed after its case was left has no line to say so in. */
+  const missed = (reply, words) => {
+    if (caseOf(reply) === null) toast(words);
+  };
+
   const sendMore = async () => {
     if (state.sending || state.withdrawing) return;
     const text = moreField.value.trim();
@@ -397,10 +402,10 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
     sends += 1;
     state.footError = null;
     paint();
-    const reply = await change('details', { text });
+    const { reply, left } = await change('details', { text });
     sends -= 1;
     hold();
-    if (reply === null) return;
+    if (left) return missed(reply, NOT_SENT);
     state.sending = false;
     if (caseOf(reply) !== null) moreField.value = '';
     await settle(reply, NOT_SENT);
@@ -463,8 +468,8 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
     state.withdrawing = true;
     state.footError = null;
     paint();
-    const reply = await change('withdraw', {});
-    if (reply === null) return;
+    const { reply, left } = await change('withdraw', {});
+    if (left) return missed(reply, NOT_WITHDRAWN);
     state.withdrawing = false;
     await settle(reply, NOT_WITHDRAWN);
     if (view() === 'case' && foot.hidden && foot.contains(document.activeElement)) title.focus({ preventScroll: true });

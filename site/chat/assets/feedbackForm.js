@@ -474,7 +474,7 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     body.scrollTop = 0;
   };
 
-  /** Opens the form, with `text` in place of what was half written when words are given. */
+  /** Opens the form, with `text` in it when words are given, which `free` allows. */
   const open = ({ text = '', from = document.activeElement } = {}) => {
     if (!state.open && !opened(() => open({ text, from }))) return;
     const words = text.trim();
@@ -712,6 +712,8 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     close,
     back,
     isOpen: () => state.open,
+    /** Whether it can take words from elsewhere: it holds none, no key, and nothing is on its way. */
+    free: () => !state.busy && state.key === null && state.form.text.trim() === '',
     /** The controls of the picker or the question while it is up, which holds Tab and the page behind it. */
     stops: () => {
       const over = state.asking ? ask : state.pick === null ? null : sheet;

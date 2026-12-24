@@ -210,10 +210,14 @@ it('a case opens, takes details and is withdrawn by its key or by the reference 
   expect(await ask(TG.stranger, { op: 'details', key, text: 'Twice this month' })).toEqual([200, { state: 'done', case: { ...open, entries } }]);
   expect(await ask(TG.stranger, { op: 'case', key })).toEqual([200, { state: 'done', case: { ...open, entries } }]);
   const typed = { clientId: REQUEST, text: `What about ${String(key)}?` };
-  expect(await ask(TG.dilnoza, typed, 'send')).toEqual([200, { state: 'access_key' }]);
-  expect(await ask(TG.dilnoza, { ...typed, new: 'chat' }, 'send')).toEqual([200, { state: 'access_key' }]);
-  expect(await ask(TG.stranger, typed, 'send')).toEqual([200, { state: 'access_key' }]);
+  expect(await ask(TG.dilnoza, typed, 'send')).toEqual([200, { state: 'access_key', keys: [[11, 30]] }]);
+  expect(await ask(TG.dilnoza, { ...typed, new: 'chat' }, 'send')).toEqual([200, { state: 'access_key', keys: [[11, 30]] }]);
+  expect(await ask(TG.stranger, typed, 'send')).toEqual([200, { state: 'access_key', keys: [[11, 30]] }]);
   expect(await ask(TG.hidden, typed, 'send')).toEqual(REFUSED);
+  const beside = `Open from 10am till 12pm, my key is ${String(key).replaceAll('-', ' ')} or ABCD`;
+  expect(await ask(TG.dilnoza, { clientId: REQUEST, text: beside }, 'send')).toEqual([200, { state: 'access_key', keys: [[36, 55]] }]);
+  expect(await ask(TG.dilnoza, { op: 'check', text: beside })).toEqual([200, { holds: true }]);
+  expect(await ask(TG.dilnoza, { op: 'check', text: 'Is the boat open from 10am till 12pm?' })).toEqual([200, { holds: false }]);
   expect(await prisma.chatMessage.count()).toBe(0);
   expect(h.model.requests).toEqual([]);
   const byReference = { op: 'withdraw', reference };
@@ -232,6 +236,7 @@ it('an access key that is spoken starts no turn and is stored nowhere, its recor
   await prisma.$executeRawUnsafe('ALTER TABLE "feedback_cases" RENAME COLUMN "access_key_hash" TO "renamed_by_test"');
   try {
     expect(await ask(TG.amina, unheard, 'send')).toEqual([200, { state: 'access_key' }]);
+    expect(await ask(TG.amina, { clientId: REQUEST, text: said, new: 'chat' }, 'send')).toEqual([200, { state: 'access_key' }]);
   } finally {
     await prisma.$executeRawUnsafe('ALTER TABLE "feedback_cases" RENAME COLUMN "renamed_by_test" TO "access_key_hash"');
   }

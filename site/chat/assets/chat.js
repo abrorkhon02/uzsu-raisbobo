@@ -18,13 +18,13 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=67fac16da392';
-import { feedbackForm } from './feedbackForm.js?v=40484271ab2c';
-import { feedbackCases } from './feedbackCases.js?v=e6a3a470fa6f';
+import { feedbackForm } from './feedbackForm.js?v=be001c6046eb';
+import { feedbackCases } from './feedbackCases.js?v=e0fa551150dd';
 import { chatCalls, conversationStore } from './conversations.js?v=df831bee5e9d';
 import { threadViews } from './thread.js?v=f6ce6bee12c2';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=cb10aa5f1288';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=80ca705a3262';
+import { DELETE_FAILED, navigation } from './menu.js?v=29bedc4d15e7';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=fd58d9955ea7';
 import { cardsView } from './cards.js?v=eb134e6e646b';
@@ -916,15 +916,15 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (taken === 'access_key' || taken === 'feedback') {
       // Nothing is left unsent, so what waits behind it goes on as after an answer.
       const on = state.waiting?.stage === 'waiting' ? { waiting: { ...state.waiting, stage: 'due' } } : {};
-      const rest = taken === 'access_key' && voice === undefined ? besidesKey(text) : '';
+      const { key, rest } = taken === 'access_key' && voice === undefined ? cutKeys(text, body.keys) : { key: '', rest: '' };
       if (rest === '') set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, tray: [...files, ...state.tray], ...on });
       else {
         set({ pending: { ...state.pending, text: rest } });
-        // With no key to cut out of them, the words may still hold it.
-        withdraw({ back: files, draftPage: pageId ?? state.draftPage, ...on, ...(keyShaped(text) === null ? { unstored: true } : {}) });
+        // The words may still hold a key where the server could not tell.
+        withdraw({ back: files, draftPage: pageId ?? state.draftPage, ...on, unstored: true });
       }
       goOn();
-      if (taken === 'access_key') return keyed(keyIn(text));
+      if (taken === 'access_key') return keyed(key);
       return commanded(feedbackWords(voice?.words ?? text) ?? '');
     }
     // Refused because the conversation is being deleted: the question stays, to be sent again once it is restored.
@@ -2303,22 +2303,26 @@ const OPEN_KEY = 'rais.open';
 const storedBar = (reply) => (reply?.summary === true ? { ...reply, quote: '' } : reply);
 
 /**
- * The key in a message the server refused for it: written with its dashes before any other look, else the message itself
- * when it is short. The punctuation of a transcript goes, since a key with it does not open its report.
+ * A message the server refused for an access key, cut where it says the keys stand: the first key without the punctuation
+ * of a transcript, and what else was written, empty when that is punctuation alone. Without places it stays whole.
  */
-const keyIn = (text) => (/[a-z0-9]{4}(?:-[a-z0-9]{4}){3}/i.exec(text)?.[0] ?? keyShaped(text)?.replace(/[,.;:]+/g, '')) ?? (text.trim().length > 64 ? '' : text.trim());
-/** What a message held besides its key, which is the person's to keep; empty when that is punctuation alone. */
-function besidesKey(text) {
-  // Where the key cannot be told apart, a long message is kept as it is rather than lost.
-  if (keyShaped(text) === null) return text.trim().length > 64 ? text : '';
-  let rest = text;
-  for (let key = keyShaped(rest); key !== null; key = keyShaped(rest)) rest = rest.replace(key, '');
-  return /[\p{L}\p{N}]/u.test(rest) ? rest.replace(/[^\S\n]{2,}/g, ' ').trim() : '';
+function cutKeys(text, places) {
+  const words = text.trim();
+  if (!Array.isArray(places) || places.length === 0) return { key: '', rest: words };
+  let rest = '';
+  let from = 0;
+  for (const [start, end] of places) {
+    rest += words.slice(from, start);
+    from = end;
+  }
+  rest += words.slice(from);
+  const key = words.slice(...places[0]).replace(/[,.;:]+/g, '');
+  return { key, rest: /[\p{L}\p{N}]/u.test(rest) ? rest.replace(/[^\S\n]{2,}/g, ' ').trim() : '' };
 }
 
 /**
  * Whether words of the chat `held` may go into storage: never an access key, and nothing while the chat holds words
- * that came back from a refusal for a key that could not be told apart.
+ * that came back from a refusal for a key.
  */
 const mayStore = (held, words) => held?.state.unstored !== true && keyShaped(words) === null;
 
@@ -4208,7 +4212,7 @@ function boot() {
     // A chat that is not on screen has its typed text kept on its entry.
     const field = () => (item === entry ? text : { value: item.draft });
     const seed = () => ({ limit: store.main.chat.state.limit, details: store.main.chat.state.details });
-    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', onScreen: () => item === entry, arriving: () => item === entry && arriving(), held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, placed: (at) => quoteIn(item, at), fileKey: () => (fileKeys += 1), keyed: (words) => keyedIn(words), commanded: (words) => feedback.open({ text: words, from: text }) });
+    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', onScreen: () => item === entry, arriving: () => item === entry && arriving(), held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, placed: (at) => quoteIn(item, at), fileKey: () => (fileKeys += 1), keyed: (words) => keyedIn(words), commanded: (words) => commandedIn(item, words) });
     item.chat = made;
     let last = made.state;
     made.subscribe((state) => {
@@ -4340,6 +4344,7 @@ function boot() {
     mine: () => cases.open({ from: document.getElementById('add') }),
     opened: (then) => {
       closeSmall();
+      menu?.passed();
       return clear(feedback, then);
     },
     covered: () => cases.holds(),
@@ -4354,6 +4359,7 @@ function boot() {
     behind: [root.querySelector('.hdr'), stage, composer].filter((node) => node !== null),
     api: calls,
     reduced,
+    toast: (words) => menu?.tell(words),
     opened: (then) => {
       closeSmall();
       return clear(cases, then);
@@ -4379,6 +4385,21 @@ function boot() {
     const open = () => cases.openKey(words, { from: text });
     if (!feedback.isOpen() && !cases.isOpen()) return open();
     menu?.tell('That was an access key', { act: { label: 'Open', run: open } });
+  };
+  /** Opens the form with the words of a command, unless a page is over the chat or the form holds others: then they go back. */
+  const commandedIn = (item, words) => {
+    const covered = notes.isOpen() || feedback.isOpen() || cases.isOpen();
+    if (words === '' || (!covered && feedback.free())) return feedback.open({ text: words, from: text });
+    const field = item === entry ? text : null;
+    const written = field === null ? (item.draft ?? '') : field.value;
+    // The command stays in front, since behind other words it would be sent to the chat.
+    const kept = `/feedback ${words}${written.trim() === '' ? '' : `\n${written}`}`;
+    if (field === null) item.draft = kept;
+    else {
+      field.value = kept;
+      field.dispatchEvent(new globalThis.Event('input', { bubbles: true }));
+    }
+    if (!covered) feedback.open({ from: text });
   };
   const show = (next, { exact = false, quiet = false } = {}) => {
     pages.close({ refocus: false });
@@ -4589,6 +4610,8 @@ function boot() {
     // The command opens the form with the words after it, and nothing of it is sent, queued or kept.
     const words = feedbackWords(text.value);
     if (words !== null && store.feedback() !== false) {
+      // Words the form cannot take now stay in the field.
+      if (words !== '' && !feedback.free()) return feedback.open({ from: text });
       text.value = '';
       text.dispatchEvent(new globalThis.Event('input', { bubbles: true }));
       feedback.open({ text: words, from: text });

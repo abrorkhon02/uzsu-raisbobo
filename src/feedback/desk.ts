@@ -4,7 +4,7 @@ import { feedbackCopy, ROUTE_LABELS } from './copy';
 import type { DailyLimit } from './dailyLimit';
 import type { FeedbackDelivery } from './delivery';
 import { codeOf } from './errorCode';
-import { candidateHashes, keysIn } from './keys';
+import { candidateHashes, keysIn, placesIn, type Place } from './keys';
 import { asWritten, concerned, NAME_MIN, peopleNamed, type Concerned, type Leaders } from './people';
 import { routeOf, type CaseCountry, type CaseFacts, type Circles, type Readers, type Routing } from './routes';
 import type { CaseStore, CaseSummary, CreateResult, NewCase, Sender, SenderProof, SenderResult } from './types';
@@ -76,12 +76,22 @@ export class FeedbackDesk {
 
   /** Those of these digests that are the access key of a case. A look that fails counts each of them as one, so that no text that may hold a key is kept. */
   async storedKeys(hashes: readonly string[]): Promise<readonly string[]> {
+    return (await this.lookedUp(hashes)) ?? hashes;
+  }
+
+  /** Where the access keys of a text stand; null when the look failed, so that it may hold one anywhere. */
+  async placesOf(text: string): Promise<Place[] | null> {
+    const stored = await this.lookedUp(candidateHashes([text]));
+    return stored === null ? null : placesIn(text, new Set(stored));
+  }
+
+  private async lookedUp(hashes: readonly string[]): Promise<readonly string[] | null> {
     if (hashes.length === 0) return [];
     try {
       return await this.options.cases.storedKeys(hashes);
     } catch (error) {
       this.options.logger.error({ event: 'feedback_lookup_failed', code: codeOf(error) }, 'feedback step failed');
-      return hashes;
+      return null;
     }
   }
 

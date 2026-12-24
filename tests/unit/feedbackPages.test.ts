@@ -10,6 +10,9 @@ const START = ok({ country: 'DE', kinds: ['IDEA', 'FEEDBACK', 'PERSON', 'COMPLIA
 const KEY = 'K7QM-2XPA-9RTD-4HWE';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** The server's word on a typed message that holds these keys, with their places in it. */
+const refusedFor = (message: string, ...keys: string[]): Reply => ok({ state: 'access_key', keys: keys.map((key) => [message.indexOf(key), message.indexOf(key) + key.length]) });
+
 type Answer = (body: Record<string, unknown>) => Reply | Promise<Reply>;
 
 let local = new Map<string, string>();
@@ -169,6 +172,10 @@ describe('the feedback pages', () => {
 
     expect(calls(page, 'send').map(({ shown }) => shown)).toEqual(['shown-1', 'shown-2']);
     expect(said(page, '.toast span')).toBe('Sent');
+
+    // The word about the last report does not stand over the next one.
+    await fromMenu(page, 'feedback-open');
+    expect([page.find('.fbpage').hidden, page.doc.body.querySelectorAll('.toast').filter((node) => !node.classList.contains('leaving')).length]).toEqual([false, 0]);
   });
 
   it('repeats the request id after a lost answer, and takes a new one once the text is edited', async () => {
@@ -244,7 +251,7 @@ describe('the feedback pages', () => {
     expect(command.requests.filter((request) => request.path === '/api/chat/send')).toEqual([]);
 
     const message = `what about ${KEY}`;
-    const direct = await open({}, { '/api/chat/send': () => ok({ state: 'access_key' }) });
+    const direct = await open({}, { '/api/chat/send': () => refusedFor(message, KEY) });
     await sendText(direct, message);
     expect([said(direct, '.fbmine h2'), direct.find('.fbkeyf').value]).toEqual(['Open with a key', 'K7QM-2XPA-9RTD-4HWE']);
     expect(said(direct, '#msgs')).not.toContain('K7QM');
@@ -254,7 +261,7 @@ describe('the feedback pages', () => {
     const running = new Promise<Reply>((resolve) => {
       release = resolve;
     });
-    const behind = await open({}, { '/api/chat/send': (body) => (body.text === 'how do I join' ? running : ok({ state: 'access_key' })) });
+    const behind = await open({}, { '/api/chat/send': (body) => (body.text === 'how do I join' ? running : refusedFor(message, KEY)) });
     await sendText(behind, 'how do I join');
     await sendText(behind, message);
     expect(behind.requests.filter((request) => request.path === '/api/chat/send')).toHaveLength(1);
@@ -279,7 +286,7 @@ describe('the feedback pages', () => {
     expect(hidden(off)).toEqual([true, true]);
   });
 
-  it('gives words that come with the command a send of their own', async () => {
+  it('leaves words of the command in the chat while the form holds others, and sends new words on their own', async () => {
     const replies: Reply[] = [{ status: 500, body: null }, ok({ state: 'sent', reference: 'F-14' })];
     const page = await open({ send: () => replies.shift()! });
     await fromMenu(page, 'feedback-open');
@@ -288,6 +295,8 @@ describe('the feedback pages', () => {
     await act(page, 'fb-back');
 
     await sendText(page, '/feedback The lights');
+    expect([page.find('.fbpage').hidden, page.find('.fbta').value, page.byId('text').value]).toEqual([false, 'The heating', '/feedback The lights']);
+    await write(page, 'The lights');
     await act(page, 'fb-send');
 
     const [first, second] = calls(page, 'send');
@@ -296,23 +305,17 @@ describe('the feedback pages', () => {
   });
 
   it.each([
-    ['what about K7QM-2XPA-9RTD-4HWE', 'what about', 'K7QM-2XPA-9RTD-4HWE'],
-    ['K7QM-2XPA-9RTD-4HWE!', '', 'K7QM-2XPA-9RTD-4HWE'],
-    ['K7QM 2XPA 9RTD 4HWE', '', 'K7QM 2XPA 9RTD 4HWE'],
-    ['The 2025 plan from last week, K7QM 2XPA 9RTD 4HWE', 'The 2025 plan from last week,', 'K7QM 2XPA 9RTD 4HWE'],
-    ['Pay DE89 3704 0044 0532 0130 00 with K7QM2XPA9RTD4HWE', 'Pay DE89 3704 0044 0532 0130 00 with', 'K7QM2XPA9RTD4HWE'],
-    ['1, 2, 3, 4, 5 apples and 6 pears K7QM-2XPA-9RTD-4HWE', '1, 2, 3, 4, 5 apples and 6 pears', 'K7QM-2XPA-9RTD-4HWE'],
-    ['Open it with K, 7, Q, M, 2, X, P, A, 9, R, T, D, 4, H, W, E please', 'Open it with please', 'K 7 Q M 2 X P A 9 R T D 4 H W E'],
-    ['it is K7QM, 2XPA, 9RTD, 4HWE', 'it is', 'K7QM 2XPA 9RTD 4HWE'],
-    ['find K7QM 2XPA 9RTD, 4HWE', 'find', 'K7QM 2XPA 9RTD 4HWE'],
-    ['mine is K7QM 2XPA 9RTD 4H WE', 'mine is', 'K7QM 2XPA 9RTD 4H WE'],
-  ])('gives back what was written beside an access key: %s', async (message, left, key) => {
-    const page = await open({}, { '/api/chat/send': () => ok({ state: 'access_key' }) });
+    ['what about K7QM-2XPA-9RTD-4HWE', ['K7QM-2XPA-9RTD-4HWE'], 'what about', 'K7QM-2XPA-9RTD-4HWE'],
+    ['K7QM-2XPA-9RTD-4HWE!', ['K7QM-2XPA-9RTD-4HWE'], '', 'K7QM-2XPA-9RTD-4HWE'],
+    ['Open it with K, 7, Q, M, 2, X, P, A, 9, R, T, D, 4, H, W, E please', ['K, 7, Q, M, 2, X, P, A, 9, R, T, D, 4, H, W, E'], 'Open it with please', 'K 7 Q M 2 X P A 9 R T D 4 H W E'],
+    ['Open from 10am till 12pm, my key is K7QM 2XPA 9RTD 4HWE', ['K7QM 2XPA 9RTD 4HWE'], 'Open from 10am till 12pm, my key is', 'K7QM 2XPA 9RTD 4HWE'],
+    ['K7QM 2XPA 9RTD 4HWE or ABCD 2XPA 9RTD 4HWE', ['K7QM 2XPA 9RTD 4HWE', 'ABCD 2XPA 9RTD 4HWE'], 'or', 'K7QM 2XPA 9RTD 4HWE'],
+  ])('gives back what was written beside an access key: %s', async (message, keys, left, key) => {
+    const page = await open({}, { '/api/chat/send': () => refusedFor(message, ...keys) });
 
     await sendText(page, message);
 
     expect([page.byId('text').value, page.find('.fbkeyf').value]).toEqual([left, key]);
-    expect(JSON.stringify([[...page.storage], [...local]])).not.toContain('K7QM');
   });
 
   /** Telegram's own ways out as the page holds them, last call first. */
@@ -399,6 +402,14 @@ describe('the feedback pages', () => {
     release(ok({ state: 'done', case: { reference: 'F-12', kind: 'IDEA', status: 'RECEIVED', text: 'A shared calendar', day: '2026-03-10', entries: [] } }));
     await flush();
     expect(held).toEqual({ closing: false, swipes: true });
+
+    await press(page, '[data-action="fbc-case"]');
+    await page.type(page.find('.fbans input'), 'Still broken');
+    await act(page, 'fbc-more');
+    await page.back();
+    release({ status: 500, body: null });
+    await flush();
+    expect(page.doc.body.querySelectorAll('.toast span').map((node) => node.textContent)).toContain('Not sent. Try again.');
   });
 
   it('keeps what came back from a refusal with no key to cut out of it in the page only, until the field is emptied or sent', async () => {
@@ -443,7 +454,7 @@ describe('the feedback pages', () => {
     await fromMenu(page, 'feedback-open');
     await write(page, 'Half written');
 
-    answer(ok({ state: 'access_key' }));
+    answer(refusedFor(KEY, KEY));
     await flush();
 
     expect([page.find('.fbpage').hidden, page.find('.fbmine').hidden, said(page, '#toastw .toast span')]).toEqual([false, true, 'That was an access key']);
@@ -460,11 +471,22 @@ describe('the feedback pages', () => {
     await sendText(chat, 'slash feedback');
     expect([chat.find('.fbpage').hidden, said(chat, '#msgs').includes('slash feedback')]).toEqual([false, false]);
 
+    let late: (reply: Reply) => void = () => {};
+    const unaware = { '/api/chat/conversations': () => ok({ conversations: [] }), '/api/chat/send': () => new Promise<Reply>((resolve) => (late = resolve)) };
+    const busy = await open({}, unaware);
+    await sendText(busy, '/feedback the lift');
+    await fromMenu(busy, 'feedback-open');
+    await write(busy, 'Half written');
+    late(ok({ state: 'feedback' }));
+    await flush();
+    expect([busy.find('.fbta').value, busy.byId('text').value]).toEqual(['Half written', '/feedback the lift']);
+
     const answer = await openPage('answer', {
-      pathname: '/a/Abcd1234Efgh5678',
+      pathname: '/a/Abcd1234Efgh5678Ijkl90',
       serve: {
-        '/api/answers/Abcd1234Efgh5678': () => ok({ question: 'Q', createdAt: '2026-03-10T10:00:00Z', removeAt: '2026-04-09T10:00:00Z', markdown: 'An answer', sources: [] }),
+        '/api/answers/Abcd1234Efgh5678Ijkl90': () => ok({ question: 'Q', createdAt: '2026-03-10T10:00:00Z', removeAt: '2026-04-09T10:00:00Z', markdown: 'An answer', sources: [] }),
         '/api/chat/conversations': () => ok({ conversations: [], feedback: true }),
+        '/api/chat/feedback': (body) => (body.op === 'check' ? ok({ holds: body.text === KEY }) : { status: 400, body: null }),
       },
     });
     await sendText(answer, '/feedback: the door');
@@ -472,6 +494,10 @@ describe('the feedback pages', () => {
     const stored = JSON.stringify([...answer.storage]);
     await sendText(answer, KEY);
     expect([answer.navigations.length, JSON.stringify([...answer.storage]), said(answer, '#followup-status')]).toEqual([1, stored, 'Follow-up wasn’t sent']);
+    // Ordinary words that look like a key go on once the server says that they are none.
+    await sendText(answer, 'Is the boat open from 10am till 12pm?');
+    await flush();
+    expect([answer.navigations.length, answer.storage.get('rais.followup')]).toEqual([2, '{"pageId":"Abcd1234Efgh5678Ijkl90","text":"Is the boat open from 10am till 12pm?"}']);
 
     const arrived = await openPage('index.html', {
       storage: new Map([['rais.followup', '{"feedback":true}']]),

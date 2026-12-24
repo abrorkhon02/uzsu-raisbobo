@@ -463,10 +463,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const spoken = voice ? voices.heard(userId, waitsIn, clientId) : undefined;
     const words = (spoken?.transcript ?? typed).trim();
     // The command of the feedback form is for neither the chat nor the model: the page opens the form with the words behind it.
-    const taken = (await holdsKey([words])) ? 'access_key' : feedback !== null && COMMAND.test(words) ? 'feedback' : null;
+    const places = deps.feedback === undefined ? [] : await deps.feedback.placesOf(words);
+    const taken = places === null || places.length > 0 ? 'access_key' : feedback !== null && COMMAND.test(words) ? 'feedback' : null;
     if (taken !== null) {
       if (voice) voices.letGo(userId, clientId);
-      return (await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : { kind: 'ok', body: { state: taken } };
+      return (await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : { kind: 'ok', body: { state: taken, ...(taken === 'access_key' && !voice && places !== null ? { keys: places } : {}) } };
     }
     const { id: conversationId, origin } = target;
     if (origin !== undefined && fileIds.length > 0) return { kind: 'bad_request' };

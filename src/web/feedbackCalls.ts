@@ -19,7 +19,7 @@ export interface FeedbackCallDeps {
 }
 
 type Body = Record<string, unknown>;
-type Op = 'start' | 'people' | 'readers' | 'send' | 'cases' | 'case' | 'details' | 'withdraw';
+type Op = 'start' | 'check' | 'people' | 'readers' | 'send' | 'cases' | 'case' | 'details' | 'withdraw';
 
 /** How long, and for how many sends, the outcome is held for the same request. */
 const HELD_MS = 10 * 60 * 1000;
@@ -148,6 +148,13 @@ export function feedbackCalls({ answer, desk, now, mayCall }: FeedbackCallDeps):
 
   const ops: Record<Op, (sender: Sender, body: Body) => Promise<ChatOutcome>> = {
     start: async ({ telegramId }) => ok({ country: await desk.countryOf(telegramId), kinds: CASE_KINDS, textMax: SENDER_TEXT_MAX, subjectsMax: SUBJECTS_MAX }),
+
+    /** Whether a text holds an access key, for a page that hands words on through storage. Counted, since it tells whether a key is one. */
+    async check({ telegramId }, { text }) {
+      if (typeof text !== 'string') return BAD_REQUEST;
+      if (!mayCall(telegramId)) return LIMITED;
+      return ok({ holds: await desk.holdsKey([text]) });
+    },
 
     async people({ telegramId }, { name }) {
       if (typeof name !== 'string' || name.length > NAME_MAX) return BAD_REQUEST;
