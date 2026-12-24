@@ -222,10 +222,10 @@ export const lines = {
     'Rais is speechless, which is rare. Try asking differently.',
   ],
   briefGreeting: [
-    "Morning. RaisBobo walked the boards so you don't have to. Sit, read, breathe.",
+    "Morning. RaisBobo was up early so you don't have to be. Sit, read, breathe.",
     'Good morning. The lists are in, and none of it is my fault. Mostly.',
     'Your morning brief, straight from Rais. Strong tea recommended.',
-    'I read the boards at dawn so you could sleep.',
+    'I got up at dawn so you could sleep.',
   ],
 } as const;
 
