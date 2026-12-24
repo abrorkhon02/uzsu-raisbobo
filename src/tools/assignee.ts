@@ -25,6 +25,7 @@ interface Known {
   shown: string;
   registerName: string | null;
   telegramUsername: string | null;
+  telegramId: number | null;
   linearId: string | null;
   emails: string[];
   /** On config/people.json, so a first name alone means them before somebody who could not be given the task. */
@@ -71,20 +72,18 @@ export class AssigneeFinder {
     }
     const entry = handle === '' ? null : await this.deps.store.findRegisterPersonByContact({ telegramUsername: handle });
     if (entry === null) return miss('unknown', written);
-    for (const pool of [this.everyone(), this.withLinear()]) {
-      const person = (await pool).find(({ id }) => id === entry.id);
-      if (person === undefined) return miss('unknown', written);
-      const user = await accountOf(person, account);
-      if (user !== null) return { user, name: person.shown };
-      // Linear may hold them under an address nobody told Rais; a first name alone does not prove that.
-      const full = person.names.find((name) => nameWords(name).length > 1);
-      if (pool === this.joined && full !== undefined) {
-        const byName = await this.byName(full, account);
-        return 'miss' in byName && byName.miss.reason === 'unknown' ? miss('no_account', person.shown) : byName;
-      }
-      if (pool === this.joined) return miss('no_account', person.shown);
-    }
-    return miss('unknown', written);
+    const isThem = ({ id }: Known): boolean => id === entry.id;
+    const person = (await this.everyone()).find(isThem);
+    if (person === undefined) return miss('unknown', written);
+    const known = await accountOf(person, account);
+    if (known !== null) return { user: known, name: person.shown };
+    const everyone = await this.withLinear();
+    const joined = await accountOf(everyone.find(isThem)!, account);
+    if (joined !== null) return { user: joined, name: person.shown };
+    // Linear may hold them under an address nobody told Rais. A first name alone does not prove that, nor does the name of somebody else in the register.
+    const full = person.names.find((name) => fullWords(name).length > 1);
+    const held = full === undefined ? [] : everyone.filter((other) => other.id === null && carries(other, full));
+    return (await settle(written, held, account)) ?? miss('no_account', person.shown);
   }
 
   /** Looks among people.json and the register first; the names in Linear are read only when that finds no account. */
@@ -139,7 +138,9 @@ const miss = (reason: 'unknown' | 'no_account', name: string): AssigneeResult =>
 
 /** Each candidate under the fullest name held for them, namesakes told apart by their username. */
 function several(name: string, candidates: readonly Known[]): AssigneeResult {
-  const names = tellApart(candidates.map((person) => ({ ...person, name: fullest(person) })));
+  // The username is what the asker can answer with when one name is part of another.
+  const told = tellApart(candidates.map((person) => ({ ...person, name: fullest(person) })));
+  const names = candidates.map((person, index) => (person.telegramUsername === null ? told[index]! : `${fullest(person)} (@${person.telegramUsername})`));
   const more = names.length - MAX_CANDIDATES;
   return { miss: { reason: 'several', name, candidates: [...names.slice(0, MAX_CANDIDATES), ...(more > 0 ? [`${more} more`] : [])] } };
 }
@@ -150,8 +151,10 @@ async function settle(written: string, fitting: readonly Known[], account: Accou
   const [first] = found;
   if (first === undefined) return null;
   if (found.length > 1) return several(written, found.map(({ person }) => person));
-  const others = first.person.listed ? [] : fitting.filter((person) => person !== first.person && !sameName(person, first.person));
-  return others.length > 0 ? several(written, [first.person, ...others]) : { user: first.user, name: first.person.shown };
+  const others = first.person.listed ? [] : fitting.filter((person) => person !== first.person && !samePerson(person, first.person));
+  // Somebody Rais knows by exactly this name is meant, or asking for them could never succeed.
+  const exact = first.person.id !== null && isCalled(first.person, written) && !others.some((person) => isCalled(person, written));
+  return others.length > 0 && !exact ? several(written, [first.person, ...others]) : { user: first.user, name: first.person.shown };
 }
 
 /** Those with an active account, each account once: one person may be held twice. */
@@ -176,19 +179,21 @@ function ofEntry(entry: RegisterPerson, person: Person | undefined): Known {
     names: [...(person === undefined ? [] : [person.name]), ...(nameable(entry) ? [entry.name] : [])],
     shown: person?.name ?? entry.name,
     registerName: entry.name,
-    telegramUsername: entry.telegramUsername,
+    telegramUsername: entry.telegramUsername ?? person?.telegramUsername?.replace(/^@/, '') ?? null,
+    telegramId: entry.telegramId,
     linearId: entry.linearId,
     emails: [...new Set([person?.linearEmail, entry.email].flatMap((email) => email?.toLowerCase() ?? []))],
     listed: person !== undefined,
   };
 }
 
-const ofPerson = ({ name, telegramUsername, linearEmail }: Person): Known => ({
+const ofPerson = ({ name, telegramId, telegramUsername, linearEmail }: Person): Known => ({
   id: null,
   names: [name],
   shown: name,
   registerName: name,
   telegramUsername: telegramUsername?.replace(/^@/, '') ?? null,
+  telegramId,
   linearId: null,
   emails: [linearEmail.toLowerCase()],
   listed: true,
@@ -203,6 +208,7 @@ const ofUser = (user: LinearUser): Known => ({
   shown: user.name,
   registerName: null,
   telegramUsername: null,
+  telegramId: null,
   linearId: user.id,
   emails: [user.email.toLowerCase()],
   listed: false,
@@ -223,9 +229,16 @@ const carries = ({ names }: Known, written: string): boolean => names.some((name
 /** Whether the written name only adds to every name held for them: another surname makes another person. */
 const mayBe = ({ names }: Known, written: string): boolean => names.length > 0 && names.every((name) => within(name, written));
 
-/** Whether a full name of one is also held for the other: the same person, held twice. */
-function sameName(one: Known, other: Known): boolean {
-  const shares = (from: Known, to: Known): boolean => from.names.some((name) => nameWords(name).length > 1 && to.names.some((held) => within(name, held)));
+/** The words of a name without initials. */
+const fullWords = (name: string): string[] => nameWords(name).filter((word) => word.length > 1);
+
+/** Whether a name held for them is the written one and nothing more. */
+const isCalled = ({ names }: Known, written: string): boolean => names.some((name) => within(name, written) && within(written, name));
+
+/** Whether a full name of one is also held for the other: the same person, held twice. Two Telegram accounts are two people. */
+function samePerson(one: Known, other: Known): boolean {
+  if (one.telegramId !== null && other.telegramId !== null && one.telegramId !== other.telegramId) return false;
+  const shares = (from: Known, to: Known): boolean => from.names.some((name) => fullWords(name).length > 1 && to.names.some((held) => within(name, held)));
   return shares(one, other) || shares(other, one);
 }
 

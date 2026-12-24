@@ -381,36 +381,34 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     const current = running
       ? (entries.find(({ card }) => card.pending !== undefined && card.state === 'running') ?? entries.find((entry) => entry.card.pending !== undefined && entry.card.state === 'waiting' && !isOut(entry)))
       : undefined;
-    const open = runnable(record).length;
-    const undone = undecided(deck.items).length;
-    const failed = retryRows(deck).length;
-    const left = entries.some((entry) => leftOut(entry) && OPEN.has(entry.card.state));
+    // Until a skip is answered the foot stands as before the press.
+    const skipping = deck.items.some((item) => item.pending === 'skip');
+    const before = skipping ? { ...deck, items: deck.items.map((item) => (item.pending === 'skip' ? { ...item, pending: undefined } : item)) } : deck;
+    const open = runnable({ deck: before }).length;
+    const undone = undecided(before.items).length;
+    const failed = retryRows(before).length;
+    const left = entriesOf(before.items).some((entry) => leftOut(entry) && OPEN.has(entry.card.state));
     const typed = typedAny(record);
     // Nothing can be pressed while the only cards left wait for their new version, and the buttons keep their places.
-    const held = open === 0 ? listed(deck).filter((item) => item.state === 'waiting' && item.changing === 'sent') : [];
-    const skipping = deck.items.some((item) => item.pending === 'skip');
+    const held = open === 0 ? listed(before).filter((item) => item.state === 'waiting' && item.changing === 'sent') : [];
     const one = (cls) => off(button(`${cls} one`, 'one', {}, doc.createTextNode('One by one')), running || skipping || typed || held.length > 0);
     const press = (cls, key, name, text, disabled) => off(button(cls, key, record.run?.by === name || (name === 'cancel' && skipping) ? { 'aria-busy': 'true' } : {}, doc.createTextNode(text)), disabled || running || skipping);
-    const gone = listed(deck).filter((item) => item.state === 'left');
-    const onlyLeft = !running && open === 0 && gone.length > 0 && undecided(deck.items).every(allOut);
+    const gone = listed(before).filter((item) => item.state === 'left');
+    const onlyLeft = !running && open === 0 && gone.length > 0 && undecided(before.items).every(allOut);
     const all = entriesOf(listed(deck)).length;
     const doIt = () => {
-      const count = running ? record.run.label : skipping && record.count !== undefined ? record.count : held.length > 0 ? entriesOf(held).filter((entry) => !isOut(entry)).length : open;
-      record.count = count;
+      const count = running ? record.run.label : held.length > 0 ? entriesOf(held).filter((entry) => !isOut(entry)).length : open;
       return press(`yes do`, 'do', 'do', count === all && all === entries.length ? `Do all ${count}` : `Do ${count}`, open === 0 || typed);
     };
     const retry = () => press('yes retry', 'retry', 'retry', 'Try again', typed);
     const nothing = open === 0 && held.length === 0 && !onlyLeft && !running;
-    // The buttons keep their places until a skip is answered.
-    if (!skipping || record.picks === undefined) record.picks = onlyLeft ? 'cancel' : nothing ? 'one' : 'both';
-    const toCancel = cancellable(deck);
-    const cancel = () => (running || (toCancel.length === 0 && !skipping) ? [] : [press('no wide cancel', 'cancel', 'cancel', 'Cancel', toCancel.some(fixed))]);
-    const now = failed > 0 && (open > 0 || held.length > 0) ? 'both' : failed > 0 ? 'again' : undone > 0 || left || skipping ? 'pick' : 'none';
-    const buttons = running ? record.run.buttons : skipping ? (record.buttons ?? now) : now;
+    const toCancel = cancellable(before);
+    const cancel = () => (running || toCancel.length === 0 ? [] : [press('no wide cancel', 'cancel', 'cancel', 'Cancel', toCancel.some(fixed))]);
+    const buttons = running ? record.run.buttons : failed > 0 && (open > 0 || held.length > 0) ? 'both' : failed > 0 ? 'again' : undone > 0 || left ? 'pick' : 'none';
     const foot = {
       both: () => [make('div', { class: 'btns' }, doIt(), retry()), one('no wide'), ...cancel()],
       again: () => [make('div', { class: 'btns' }, retry(), one('no')), ...cancel()],
-      pick: () => (record.picks === 'cancel' ? cancel() : [record.picks === 'one' ? one('yes wide') : make('div', { class: 'btns' }, doIt(), one('no')), ...cancel()]),
+      pick: () => (onlyLeft ? cancel() : [nothing ? one('yes wide') : make('div', { class: 'btns' }, doIt(), one('no')), ...cancel()]),
       none: () => [],
     }[buttons]();
     record.buttons = buttons;

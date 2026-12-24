@@ -870,7 +870,7 @@ describe('who a task is given to', () => {
     h.model.script(tool('assign', { identifier: 'OPS-12', person: 'Amina' }), text('Which Amina?'));
     await h.send(privateText(TG.amina, 'give OPS-12 to Amina'));
 
-    expect(toolError()).toBe('Amina could be Amina or Amina Sabirova; find_people looks up names and @usernames');
+    expect(toolError()).toBe('Amina could be Amina (@aminak) or Amina Sabirova; find_people looks up names and @usernames');
 
     // The other Bek has no account in Linear.
     h.model.script(tool('assign', { identifier: 'OPS-13', person: 'Bek' }), text('Card is waiting.'));
@@ -912,7 +912,7 @@ describe('who a task is given to', () => {
   });
 
   /** Register names, Linear users and what comes of a written name: the name on the card, or the refusal. */
-  type Case = [string, { register?: { name: string; email?: string; source?: 'telegram' }[]; linear?: { name: string; email: string }[]; written: string; given?: string; refused?: string }];
+  type Case = [string, { register?: { name: string; email?: string; source?: 'telegram'; telegramId?: number; telegramUsername?: string }[]; linear?: { name: string; email: string }[]; written: string; given?: string; refused?: string }];
   const cases: Case[] = [
     ['someone only Linear knows', { linear: [{ name: 'Jasur Tursunov', email: 'j@x.example' }], written: 'Jasur Tursunov', given: 'jasur tursunov j@x.example' }],
     ['a name the register spells another way than Linear', { register: [{ name: 'Oyatulloh Rahimov', email: 'o@x.example' }], linear: [{ name: 'Oyatullo Rahimov', email: 'o@x.example' }], written: 'Oyatullo Rahimov', given: 'oyatulloh rahimov o@x.example' }],
@@ -920,13 +920,16 @@ describe('who a task is given to', () => {
     ['the only one known by that first name', { register: [{ name: 'Umid', email: 'umid@x.example' }], linear: [{ name: 'Umid', email: 'umid@x.example' }], written: 'Umid Karimov', given: 'umid umid@x.example' }],
     ['a first name in Linear alone, when somebody else is known by it', { register: [{ name: 'Jasur Karimov' }], linear: [{ name: 'Jasur', email: 'j@x.example' }], written: 'Jasur', refused: 'Jasur could be Jasur or Jasur Karimov' }],
     ['a full name whose person has no account, never the account of a namesake', { register: [{ name: 'Jasur Karimov' }], linear: [{ name: 'Jasur', email: 'j@x.example' }], written: 'Jasur Karimov', refused: 'Jasur Karimov has no active account in that Linear workspace' }],
+    ['a one-word name of the register, beside a longer one without an account', { register: [{ name: 'Jasur', email: 'j@x.example' }, { name: 'Jasur Karimov' }], linear: [{ name: 'Jasur', email: 'j@x.example' }], written: 'Jasur', given: 'jasur j@x.example' }],
+    ['a @username whose person Linear holds under another address', { register: [{ name: 'Umid Karimov', telegramId: 5, telegramUsername: 'umid_a' }], linear: [{ name: 'Umid Karimov', email: 'umid@x.example' }], written: '@umid_a', given: 'umid karimov umid@x.example' }],
+    ['a @username whose person has no account, never the account of somebody else of that name', { register: [{ name: 'Umid Karimov', telegramId: 5, telegramUsername: 'umid_a' }, { name: 'Umid Karimov Aliyevich', telegramId: 6, telegramUsername: 'umid_b', email: 'umid@x.example' }], linear: [{ name: 'Umid Karimov', email: 'umid@x.example' }], written: '@umid_a', refused: 'Umid Karimov has no active account in that Linear workspace' }],
     ['a full name of which only Linear knows the first', { linear: [{ name: 'Jasur', email: 'j@x.example' }], written: 'Jasur Karimov', refused: 'Jasur Karimov could be Jasur' }],
     ['two Linear users of one name', { linear: [{ name: 'Jasur Tursunov', email: 'j@x.example' }, { name: 'Jasur Karimov', email: 'k@x.example' }], written: 'Jasur', refused: 'Jasur could be Jasur Tursunov or Jasur Karimov' }],
     ['a name somebody only gave their own Telegram profile', { register: [{ name: 'Jasur Tursunov', source: 'telegram' }], written: 'Jasur Tursunov', refused: 'I could not find Jasur Tursunov among the people I know' }],
     ['an address, which is not said again', { linear: [{ name: 'Jasur Tursunov', email: 'j@x.example' }], written: 'jasur@x.example', refused: 'I could not find that address among the people I know' }],
   ];
   it.each(cases)('settles %s', async (_, { register = [], linear = [], written, given, refused }) => {
-    for (const { name, email, source = 'card' } of register) await h.rawStore.insertRegisterPerson({ name, ...(email === undefined ? {} : { email }), source, now: h.now.value });
+    for (const entry of register) expect(await h.rawStore.insertRegisterPerson({ source: 'card', ...entry, now: h.now.value })).not.toBeNull();
     for (const user of linear) h.linear.users.push({ id: `lu ${user.email}`, ...user });
     h.model.script(tool('assign', { identifier: 'OPS-12', person: written }), text('Fine.'));
 
