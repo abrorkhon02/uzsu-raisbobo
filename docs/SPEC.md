@@ -1883,6 +1883,8 @@ whole bars with the player's own ticks.
 | `skills` | none | `{ skills: [...] }`, the person's own first, `{ id, name, text }` by name, then the built-in ones, `{ id, name, title, line, run }` or with `start` in place of `run`: `run` is a message that needs no more words, `start` a text to be finished, with a `hint` of what is missing or the kind of thing to `pick` next. |
 | `skill_save` | `id?`, `name`, `text` | `{ state: "ok", skill: { id, name, text } }`, `taken`, `full` (20 a person) or `gone` (the skill of that `id` is not there). A name or text that cannot be kept, or a text with the access key of a feedback case, is a 400. |
 | `skill_delete` | `id` | `{ state: "ok" }` or `gone`. |
+| `routines` | none | `{ brief, skills, reminders }`. `brief` is `{ on, hour, next }`, or null for who gets none. `skills` holds `{ id, name, days, time, next, on, paused }`, `days` as 1 (Monday) to 7 and `time` in Berlin; empty below exec. `reminders` holds the private ones still to come, `{ id, text, repeat, at, next, on }`. |
+| `routine_switch` | `kind`, `on`, `id?` | `{ state: "ok" }`, `gone` or `full`. `kind` is `brief`, `skill` or `reminder`; all but the brief need an `id`. |
 
 - With no word and no kind, `rows` holds up to 3 things the person picked in their last 10 questions with picks and may
   still name, and `kinds` the kinds in which they have anything.
@@ -1928,6 +1930,30 @@ typed behind the name added to it: `/monday only UK`. The code is `src/skills/` 
 - A skill is answered by Haiku, for execs too and however long it is. `/meeting`, `/remind` and `/issue` keep the person's
   usual model (`normalModel`).
 - Saves and deletes share a limit of 60 in the window of the other limits. Logs carry no name and no sentence.
+
+**Skills that run by themselves.** An exec tells Rais in the own private chat, "run /monday every Monday at 9", and it is
+set at once (`schedule_skill`, `list_routines`, `stop_routine` in `src/skills/routineTools.ts`). There is no form for it.
+A person has at most 3. The code is `src/skills/schedule.ts` and `src/skills/due.ts`.
+
+- A schedule is weekdays and one Berlin time. Every minute the due ones run, three at a time, as the question `/name` of
+  their person in the main chat, on Haiku, and the answer goes to the private Telegram chat.
+- A run only looks things up: `SCHEDULED_TOOLS` is the list, `web_search` is on it, and every other tool is refused by the
+  runner too. A card, a message to somebody else or a change never comes out of a run.
+- The access of the person is asked of Telegram before each run. Who is no exec any more gets no run, and the schedule goes
+  off without a word. A lookup that failed is tried again and switches nothing off.
+- The date is over before the answer is sent, so an answer never comes twice. A date more than 6 hours past is skipped.
+  A run is tried 3 times; then the person is told the next date. After 3 dates in a row without an answer, or when the chat
+  cannot be reached, it is paused.
+- Deleting a skill deletes its schedule.
+
+The Routines page lists the morning brief, the scheduled skills and the private reminders, each with a switch. A switched
+off reminder has the status `off` in `chat_reminders`; the brief's switch is `memory_settings.brief`. `/brief` still answers
+who has switched the morning message off.
+
+**The brief in the app.** `/brief` answers there with Markdown of its own (`src/brief/card.ts`): the date, then Today (the
+meetings of the person, asked for or invited to, that have not ended), Due today, Late, Next 3 days, Stuck, To review and
+Also, at most 8 rows each. The page draws the answer to that skill as a card (`site/chat/assets/brief.js`); after any other
+question the same text is an ordinary answer. The Telegram message lists the meetings too.
 
 `skills` lists the built-in ones by the tools the person's next question would be offered:
 

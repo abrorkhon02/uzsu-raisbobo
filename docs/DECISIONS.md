@@ -895,3 +895,31 @@ Decision: all cases of the Toaster, open and closed, are imported into Rais in o
 Why: owner, 2026-12-24, "Toaster, move it fully". Cases that are still open keep their readers, their senders and their keys, so the Toaster does not have to run on for them.
 Status: the import and `/start feedback` are built 2026-12-24. The handover is built in the repository of the Toaster. The move itself is open. The Toaster keeps its own copies until the owner decides on their deletion.
 Overrules: Must 7 of the feedback plan (D-111), by which the Toaster ran on until its open cases were closed.
+
+### D-121 2026-12-24 A skill is a name and a sentence
+
+Decision: people write skills as a name and a plain sentence and send them as `/name`. There is no command language and no code editor. A skill is private to its person and works in the app and the private Telegram chat, never in a group.
+Why: owner, 2026-12-24, "it feels like sending commands", "Setting up skills must be as easy as possible for everyone". The drawing was approved the same day ("Proceed").
+Status: built 2026-12-24.
+Overrules: the reading of 2026-12-23 by which skills were runnable code.
+
+### D-122 2026-12-24 Scheduling is said to Rais, and Routines lists it
+
+Decision: a skill is scheduled by telling Rais when it runs. The Routines page lists the daily brief, the scheduled skills and the private reminders, each with a switch. Execs may schedule three skills each. A run only looks things up and answers in the own private chat.
+Why: owner, 2026-12-24, "Yes" to scheduling by telling Rais with the Routines page and the daily brief of the first drawing.
+Status: built 2026-12-24.
+Overrules: nothing.
+
+### D-123 2026-12-24 Skills run on Haiku
+
+Decision: every skill is answered by Haiku, scheduled runs included. `/meeting`, `/remind` and `/issue` keep the usual model until a comparison shows that Haiku does them as well. Other questions of execs stay on Sonnet while the monthly API credits cover it, and go to Haiku when they end.
+Why: owner, 2026-12-24, "ofc use haiku for skills", "the fact that I have 200$ API creds is what allows use to use sonnet instead". Ten daily runs cost about 1 USD a month (estimate).
+Status: built 2026-12-24. The comparison is open.
+Overrules: nothing.
+
+### D-124 2026-12-24 Order up to release 0.5
+
+Decision: the Toaster's cases move first, then skills with the daily brief and Routines, then the app opens first everywhere, then release 0.5 with a feature list and a video for testers.
+Why: owner, 2026-12-24, "I would add them before making the video".
+Status: in progress.
+Overrules: release 0.5 and the video before these features (2026-12-23).
