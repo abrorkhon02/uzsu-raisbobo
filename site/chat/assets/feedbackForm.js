@@ -4,45 +4,23 @@
 // stored, logged or put into the address.
 
 import { el, icon } from './common.js?v=4c3843422647';
-import { mount } from './markdown.js?v=1dfb22f56072';
-import { CALM_MS, CURVE } from './motion.js?v=22ceab49f190';
+import {
+  button, caller, COUNTRIES, countryName, FADE, field, HOLDS_KEY, KINDS, kindOf, LIMIT, line, make, movement, NOT_SENT, pageHead, question, TOO_LONG,
+} from './feedbackShared.js?v=157fecca6bb0';
 
-const IN_MS = 280;
-const OUT_MS = 200;
-/** How far the chat underneath gives way, as a share of the width, and how much it darkens: as for a thread. */
-const UNDER = 0.24;
-const SHADED = 'brightness(.6)';
 const FIND_AFTER_MS = 300;
 /** The fewest letters the register is searched with. */
 const FIND_FROM = 3;
 const NAME_MAX = 100;
 
-const KINDS = [
-  ['IDEA', 'Idea', 'idea'],
-  ['FEEDBACK', 'Feedback', 'chat'],
-  ['PERSON', 'Working with someone', 'person'],
-  ['COMPLIANCE', 'Compliance concern', 'scales'],
-];
-const COUNTRIES = [
-  ['DE', 'Germany'],
-  ['UK', 'United Kingdom'],
-  ['Global', 'UzSU Global'],
-];
 const PICKS = { kind: 'Kind', about: 'About', seen: 'Seen by' };
 
 const EMPTY = 'Write what happened';
-const TOO_LONG = 'Too long';
-const HOLDS_KEY = 'Take the access key out';
-const NOT_SENT = 'Not sent. Try again.';
-const LIMIT = 'Too many today. Try later.';
 const CHANGED = 'The readers have changed';
 const NO_READER = 'Nobody can read this yet';
 const NO_NAMES = 'Couldn’t load. Try again';
 const NO_SEARCH = 'Couldn’t search';
 
-const button = (cls, action, children, attrs = {}) => el('button', { class: cls, type: 'button', 'data-action': action, ...attrs }, ...children);
-const kindOf = (value) => KINDS.find(([kind]) => kind === value) ?? KINDS[1];
-const countryName = (value) => COUNTRIES.find(([country]) => country === value)?.[1] ?? '';
 const firstName = (name) => name.trim().split(/\s+/)[0];
 const LIST = new Intl.ListFormat('en-GB', { type: 'conjunction' });
 const firstNames = (names) => LIST.format(names.map(firstName));
@@ -59,15 +37,11 @@ const blank = () => ({ text: '', kind: 'FEEDBACK', country: null, persons: [], g
 /**
  * `api.feedback(op, fields)` is the call; `behind` what the page slides over; `toast` says words in the app's one toast, with
  * `{ done: true }` for what worked;
- * `opened` closes what else stands open; `moved` follows every change of what is open here.
+ * `mine` opens "My cases"; `opened` closes what else stands open; `moved` follows every change of what is open here.
  */
-export function feedbackForm({ root, behind, api, reduced, toast, opened, moved, focusElse }) {
-  const make = (tree) => mount(document, tree);
-  const field = (tag, attrs) => {
-    const node = document.createElement(tag);
-    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
-    return node;
-  };
+export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, moved, focusElse }) {
+  const { layer, slide: slidePage } = movement({ behind, reduced });
+  const call = caller(api);
 
   const page = make(el('section', { class: 'fbpage' }));
   const scrim = make(el('div', { class: 'fbscrim', 'data-action': 'fb-unpick' }));
@@ -76,7 +50,7 @@ export function feedbackForm({ root, behind, api, reduced, toast, opened, moved,
   for (const node of [page, scrim, sheet, ask]) node.hidden = true;
 
   page.append(
-    make(el('header', { class: 'mhead' }, button('mback', 'fb-back', [icon('back'), 'Chat']), el('h2', { id: 'fbtitle' }))),
+    make(pageHead('fb-back', 'fbtitle')),
     make(el('div', { class: 'fbbody' }, el('div', { class: 'fbform' }), el('div', { class: 'fbkey' }))),
     make(el('div', { class: 'fbfoot' })),
   );
@@ -127,14 +101,6 @@ export function feedbackForm({ root, behind, api, reduced, toast, opened, moved,
   let findTimer = null;
   /** What had the focus before the picker or the question took it. */
   let heldFocus = null;
-
-  const call = async (op, fields = {}) => {
-    try {
-      return await api.feedback(op, fields);
-    } catch {
-      return { status: 0, body: null };
-    }
-  };
 
   const draft = (globalOnly = state.form.globalOnly) => ({
     kind: state.form.kind,
@@ -210,15 +176,6 @@ export function feedbackForm({ root, behind, api, reduced, toast, opened, moved,
         'aria-checked': String(anonymous),
       }),
     ];
-  };
-
-  const line = (node, text) => {
-    // Set only when it differs, so that a standing line is announced once.
-    if (node.textContent !== (text ?? '')) node.textContent = text ?? '';
-    node.hidden = text === null;
-    // The chat keeps one live region: these lines are alerts only while they say something.
-    if (text === null) node.removeAttribute('role');
-    else node.setAttribute('role', 'alert');
   };
 
   const paint = () => {
@@ -358,40 +315,7 @@ export function feedbackForm({ root, behind, api, reduced, toast, opened, moved,
 
   /* ---- Coming and going ---- */
 
-  /** Shows or hides a layer; an interrupted move turns round from where it stands. */
-  const layer = (node, show, away) => {
-    node.turn = (node.turn ?? 0) + 1;
-    const turn = node.turn;
-    const was = node.hidden;
-    const now = was ? null : globalThis.getComputedStyle?.(node);
-    const from = now ? { transform: now.transform, opacity: now.opacity } : away;
-    for (const running of node.getAnimations?.() ?? []) running.cancel();
-    if (show) node.hidden = false;
-    node.inert = !show;
-    if ((!show && was) || typeof node.animate !== 'function') {
-      node.hidden = !show;
-      return;
-    }
-    const still = reduced();
-    const to = show ? { transform: 'none', opacity: 1 } : away;
-    const frames = still ? [{ opacity: was ? 0 : from.opacity }, { opacity: show ? 1 : 0 }] : [from, to];
-    const run = node.animate(frames, { duration: still ? CALM_MS : show ? IN_MS : OUT_MS, easing: still ? 'linear' : CURVE, fill: 'both' });
-    run.onfinish = () => {
-      if (node.turn !== turn) return;
-      if (!show) node.hidden = true;
-      run.cancel();
-    };
-  };
-
-  const slide = (coming) => {
-    layer(page, coming, { transform: 'translateX(100%)', opacity: 1 });
-    if (reduced()) return;
-    const flat = { transform: 'none', filter: 'none' };
-    const under = { transform: `translateX(${-UNDER * 100}%)`, filter: SHADED };
-    for (const node of behind) node.animate?.(coming ? [flat, under] : [under, flat], { duration: coming ? IN_MS : OUT_MS, easing: CURVE });
-  };
-
-  const FADE = { transform: 'none', opacity: 0 };
+  const slide = (coming) => slidePage(page, coming);
   /** A sheet rises from the foot; beside the menu it is a small window in the middle and grows into place. */
   const sheetAway = () => (globalThis.matchMedia?.('(min-width: 872px)').matches ? { transform: 'scale(.95)', opacity: 0 } : { transform: 'translateY(100%)', opacity: 1 });
 
@@ -442,16 +366,7 @@ export function feedbackForm({ root, behind, api, reduced, toast, opened, moved,
     if (state.asking) return;
     state.asking = true;
     ask.replaceChildren(
-      make(el('div', { class: 'fbscrim', 'data-action': 'fb-stay' })),
-      make(
-        el(
-          'div',
-          { class: 'dlg', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'fbasktitle' },
-          el('h2', { id: 'fbasktitle' }, 'Close without copying the key?'),
-          el('p', null, 'It cannot be shown again.'),
-          el('div', { class: 'row2' }, button('mb sec', 'fb-stay', ['Go back']), button('mb dang', 'fb-drop-key', ['Close'])),
-        ),
-      ),
+      ...question({ titleId: 'fbasktitle', head: 'Close without copying the key?', text: 'It cannot be shown again.', stay: ['fb-stay', 'Go back'], go: ['fb-drop-key', 'Close'] }),
     );
     page.inert = true;
     layer(ask, true, FADE);
@@ -595,7 +510,7 @@ export function feedbackForm({ root, behind, api, reduced, toast, opened, moved,
     fresh();
     if (typeof key !== 'string') {
       if (state.open) hide(true);
-      toast('Sent', { done: true });
+      toast('Sent', { done: true, act: { label: 'My cases', run: mine } });
       return;
     }
     // The key is shown once, so the page comes back for it if it was left while the send ran.

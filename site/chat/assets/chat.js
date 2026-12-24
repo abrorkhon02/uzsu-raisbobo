@@ -18,12 +18,13 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=9f6db6a16321';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1cec92883e2f';
 import { memoryPage } from './notes.js?v=420d2e72d008';
-import { feedbackForm } from './feedbackForm.js?v=f57d02734cf5';
+import { feedbackForm } from './feedbackForm.js?v=f608325ae539';
+import { feedbackCases } from './feedbackCases.js?v=cadda8cf83a7';
 import { chatCalls, conversationStore } from './conversations.js?v=3cb7b0d3fe5d';
 import { threadViews } from './thread.js?v=b70cbe9f8f05';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=cb8934f80f99';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=264e388ae8f5';
+import { DELETE_FAILED, navigation } from './menu.js?v=cb3b72e9339d';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=963756307cc3';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=2f619771bebd';
 import { cardsView } from './cards.js?v=eb134e6e646b';
@@ -226,7 +227,7 @@ const shownState = (state) => (state.hidden === undefined || state.hidden.length
  * since, `blank()` whether its field is empty, `onScreen()` whether this chat is the one shown,
  * `arriving()` whether its newest answer is still coming into view there: the page calls `goOn` once that is over.
  */
-export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, onScreen = () => true, arriving = () => false, held = () => false, sending = () => {}, gone = () => false, placed = () => Promise.resolve(null), fileKey }) {
+export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, onScreen = () => true, arriving = () => false, held = () => false, sending = () => {}, gone = () => false, placed = () => Promise.resolve(null), fileKey, keyed = () => {} }) {
   let state = {
     phase: 'loading',
     rows: [],
@@ -907,6 +908,15 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       ({ status, body } = result);
     }
     if (over()) return;
+    // A message that holds an access key is kept nowhere on the server, and nowhere here: it leaves the list, its files go
+    // back to the tray, and the key is taken to where it opens its report.
+    if (status === 200 && body !== null && typeof body === 'object' && body.state === 'access_key') {
+      // Nothing is left unsent, so what waits behind it goes on as after an answer.
+      const on = state.waiting?.stage === 'waiting' ? { waiting: { ...state.waiting, stage: 'due' } } : {};
+      set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, tray: [...files, ...state.tray], ...on });
+      goOn();
+      return keyed(keyIn(text));
+    }
     // Refused because the conversation is being deleted: the question stays, to be sent again once it is restored.
     if ((status === 403 || isRemoved(status, body)) && gone()) return fail();
     if (isRemoved(status, body)) return set({ phase: 'removed', pending: null });
@@ -2275,14 +2285,22 @@ const OPEN_KEY = 'rais.open';
 const storedBar = (reply) => (reply?.summary === true ? { ...reply, quote: '' } : reply);
 
 /**
+ * What an access key looks like written out: four groups of four letters or digits with dashes, or the same with spaces or
+ * in one piece when there is a digit in it, since four short words look like that too.
+ */
+const KEY_SHAPED = /(?<![a-z0-9])(?:[a-z0-9]{4}(?:\s*\p{Pd}\s*[a-z0-9]{4}){3}|(?=(?:[a-z]\s*){0,15}\d)[a-z0-9]{4}(?:\s*[a-z0-9]{4}){3})(?![a-z0-9])/iu;
+/** The key in a message the server refused for it: written with its dashes before any other look, else the message itself when it is short. */
+const keyIn = (text) => (/[a-z0-9]{4}(?:-[a-z0-9]{4}){3}/i.exec(text) ?? KEY_SHAPED.exec(text))?.[0] ?? (text.trim().length > 64 ? '' : text.trim());
+
+/**
  * Keeps a message that is not sent yet while the details form is open or its files go up: its text, quoted reply and
  * answer page. The words of a chat summary are never stored: a reply to one keeps only the message it names. The bar of
  * a quote of the answer a thread follows holds only its place in it.
  */
 function keepDraft(storage, draft) {
   try {
-    // What is written for the feedback form is never stored.
-    if (feedbackWords(draft.text) !== null) return void storage?.removeItem(DRAFT_KEY);
+    // What is written for the feedback form is never stored, and neither is an access key.
+    if (feedbackWords(draft.text) !== null || KEY_SHAPED.test(draft.text)) return void storage?.removeItem(DRAFT_KEY);
     storage?.setItem(DRAFT_KEY, JSON.stringify({ ...draft, reply: storedBar(draft.reply) }));
   } catch {
     // Storage refuses: the message stays in this page only.
@@ -4023,7 +4041,8 @@ function boot() {
   const writeWaiting = () => {
     const items = store.all().filter((item) => !item.removed).flatMap((item) => {
       const waiting = lockedIn(item) ?? item.kept ?? item.chat?.state.waiting ?? null;
-      if (waiting === null || waiting.text === '') return [];
+      // A message that may hold an access key waits in memory only.
+      if (waiting === null || waiting.text === '' || KEY_SHAPED.test(waiting.text)) return [];
       const { text: words, bar, pageId, mentions } = waiting;
       return [{ text: words, mentions: pickBody(mentions), reply: storedBar(bar), pageId, ...homeOf(item) }];
     });
@@ -4106,9 +4125,9 @@ function boot() {
       if (item.id !== null && item !== entry) refreshList();
     });
   };
-  /** The plus menu offers feedback only while the server says it is on. */
+  /** The plus menu offers feedback and the cases only while the server says it is on. */
   const offerFeedback = () => {
-    for (const node of root.querySelectorAll('[data-action="feedback-open"]')) node.hidden = store.feedback() !== true;
+    for (const node of root.querySelectorAll('[data-action="feedback-open"], [data-action="cases-open"]')) node.hidden = store.feedback() !== true;
   };
   const refreshList = () =>
     void store.refresh((item) => item === entry).then(() => {
@@ -4154,7 +4173,7 @@ function boot() {
     // A chat that is not on screen has its typed text kept on its entry.
     const field = () => (item === entry ? text : { value: item.draft });
     const seed = () => ({ limit: store.main.chat.state.limit, details: store.main.chat.state.details });
-    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', onScreen: () => item === entry, arriving: () => item === entry && arriving(), held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, placed: (at) => quoteIn(item, at), fileKey: () => (fileKeys += 1) });
+    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', onScreen: () => item === entry, arriving: () => item === entry && arriving(), held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, placed: (at) => quoteIn(item, at), fileKey: () => (fileKeys += 1), keyed: (words) => cases.openKey(words, { from: text }) });
     item.chat = made;
     let last = made.state;
     made.subscribe((state) => {
@@ -4269,6 +4288,7 @@ function boot() {
     opened: () => {
       closeSmall();
       feedback.close({ refocus: false });
+      cases.close({ refocus: false });
     },
     moved: () => {
       menu?.draw();
@@ -4283,9 +4303,27 @@ function boot() {
     api: calls,
     reduced,
     toast: (words, options) => menu?.tell(words, options),
+    mine: () => cases.open({ from: document.getElementById('add') }),
     opened: () => {
       closeSmall();
       notes.close({ refocus: false });
+      cases.close({ refocus: false });
+    },
+    moved: () => {
+      holdPage?.();
+      syncBack?.();
+    },
+    focusElse: () => document.getElementById('menubtn')?.focus({ preventScroll: true }),
+  });
+  const cases = feedbackCases({
+    root,
+    behind: [root.querySelector('.hdr'), stage, composer].filter((node) => node !== null),
+    api: calls,
+    reduced,
+    opened: () => {
+      closeSmall();
+      notes.close({ refocus: false });
+      feedback.close({ refocus: false });
     },
     moved: () => {
       holdPage?.();
@@ -4299,6 +4337,7 @@ function boot() {
     close: (options) => {
       notes.close(options);
       feedback.close(options);
+      cases.close(options);
     },
   };
   const show = (next, { exact = false, quiet = false } = {}) => {
@@ -4373,7 +4412,7 @@ function boot() {
   const zoomed = () => (globalThis.visualViewport?.scale ?? 1) > 1;
   globalThis.visualViewport?.addEventListener?.('resize', () => root.classList.toggle('zoomed', zoomed()));
   /** A finger at the left edge pulls the menu in, but in a thread, over a sheet, while recording, zoomed in or with text selected. */
-  const edgeIsFree = () => !notes.isOpen() && !feedback.isOpen() && !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
+  const edgeIsFree = () => !notes.isOpen() && !feedback.isOpen() && !cases.isOpen() && !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
   /** A pull of the menu closes what a tap on its button closes. */
   const closeSmall = () => {
     sourcesLayer.close(false);
@@ -4397,9 +4436,9 @@ function boot() {
   });
 
   holdPage = pageHold({
-    sheet: () => sourcesLayer.stops() ?? feedback.stops() ?? notes.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
+    sheet: () => sourcesLayer.stops() ?? feedback.stops() ?? cases.stops() ?? notes.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
-    page: () => notes.isOpen() || feedback.isOpen(),
+    page: () => notes.isOpen() || feedback.isOpen() || cases.isOpen(),
     behindBoth: [root.querySelector('.hdr'), stage, composer],
     // On a wide window the menu's two buttons stand outside the header.
     behindSheet: ['drawer', 'navpop', 'toastw', 'menubtn', 'newchat'].map((id) => document.getElementById(id)),
@@ -4429,6 +4468,7 @@ function boot() {
       { open: plusMenu.isOpen, close: () => plusMenu.back() },
       ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename]),
       ...feedback.layers,
+      ...cases.layers,
       ...notes.layers,
       { open: () => chat.state.sheet !== null, close: () => chat.closeSheet() },
       { open: () => chat.state.menu !== null, close: closeMore },
@@ -4724,6 +4764,9 @@ function boot() {
     else if (action === 'feedback-open') {
       plusMenu.close();
       feedback.open({ from: document.getElementById('add') });
+    } else if (action === 'cases-open') {
+      plusMenu.close();
+      cases.open({ from: document.getElementById('add') });
     }
     else if (action === 'thread-retry') {
       delete entry.source;

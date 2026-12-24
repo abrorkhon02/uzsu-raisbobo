@@ -855,6 +855,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 .toast.plain{padding-right:2px}
 .toast.plain span{white-space:normal;text-wrap:balance}
 .toast .tx2{display:grid;place-items:center;width:44px;padding:0;color:var(--muted)}
+.ui .toast .onward{padding:0 var(--s2);color:var(--ink);font:600 15px/20px var(--sans)}
 .toast .tx2 svg{color:var(--muted)}
 #root.toasted .dlist{padding-bottom:168px}
 
@@ -1319,4 +1320,61 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 .ui[data-side] .fbpick .grab{visibility:hidden;height:0}
 @media (prefers-reduced-motion:reduce){
   .fbwait{animation:none}
+}
+
+/* "My cases": the list, one case and the key entry, on the same page as the form. */
+.fbmine [hidden]{display:none!important}
+@media (max-width:389px){.fbmine .mhead{grid-template-columns:84px minmax(0,1fr) 84px}}
+.fbmine .fbfoot{gap:var(--s1)}
+.fbcases{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);margin:0;padding:0;list-style:none}
+.fbcases .msk{height:68px}
+.fbmine .mloading .msk{animation:skPulse 1.4s ease-in-out infinite alternate}
+.fbcases.fbkeyrow{margin-top:var(--s5)}
+.fbday{white-space:nowrap}
+.fbcase{display:grid;grid-template-columns:36px minmax(0,1fr) 16px;align-items:center;column-gap:var(--s3);width:100%;min-height:68px;padding:12px;border:0;border-radius:16px;background:var(--kard);text-align:left;cursor:pointer;font:400 16px/22px var(--sans)}
+.ui .fbcase>svg{color:var(--muted)}
+.fbct{display:block;min-width:0}
+.fbch{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.fbcu{display:block;color:var(--muted);font:400 13px/18px var(--sans)}
+.ui .fbcu b{color:var(--text);font-weight:600}
+.fbdot{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:color-mix(in srgb,var(--text) 9%,var(--kard));color:var(--muted)}
+.fbdot.on{color:var(--ink)}
+.fbcaseview{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s3)}
+.fbchip{display:inline-flex;align-items:center;gap:6px;justify-self:start;height:32px;padding:0 12px 0 8px;border-radius:16px;background:color-mix(in srgb,var(--text) 8%,var(--ground));font:600 14px/20px var(--sans)}
+.fbchip.on{background:color-mix(in srgb,var(--accent) 18%,var(--ground))}
+.ui .fbmeta{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);margin:var(--s3) 0;padding:0;list-style:none;font:400 14px/20px var(--sans)}
+.fbmeta li{display:grid;grid-template-columns:60px minmax(0,1fr);gap:10px}
+.fbmeta li>span:last-child{display:flex;align-items:center;gap:6px}
+.ui .fbmeta li>span:first-child{color:var(--muted)}
+.ui .fbtext{margin:0;padding:14px 16px;border-radius:16px;background:var(--kard);font:400 16px/24px var(--sans);white-space:pre-wrap;overflow-wrap:break-word;text-wrap:pretty}
+.ui .fbsince{margin:var(--s3) 0 0;color:var(--muted);font:600 13px/18px var(--sans)}
+.ui .fbhist{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s4);margin:var(--s3) 0 0;padding:0;list-style:none}
+.fbhist li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:var(--s3);font:400 15px/21px var(--sans)}
+.fbhist .fbdot{width:28px;height:28px;background:color-mix(in srgb,var(--text) 9%,var(--ground))}
+.fbstep{display:block;min-width:0;overflow-wrap:break-word}
+.fbstep b{display:block}
+.ui .fbwhen{display:block;color:var(--muted);font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
+.fbq{display:block;margin-top:2px;white-space:pre-wrap}
+.fbkeyin{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s3);align-content:start}
+.ui .fbkeyf{display:block;width:100%;height:56px;padding:0 var(--s4);border:0;border-radius:16px;background:var(--kard);color:var(--text);box-shadow:inset 0 0 0 1px var(--edge);outline:0;text-align:center;text-transform:uppercase;font:600 clamp(15px,4.6vw,20px)/26px ui-monospace,"SF Mono",Menlo,monospace}
+.ui .fbkeyf::placeholder,.ui .fbans input::placeholder{color:var(--muted);opacity:1}
+.ui .fbkeyf:focus-visible{outline:0}
+.ui .fbkeyf:focus{box-shadow:inset 0 0 0 2px var(--accent)}
+.ui .fbkeyf[aria-invalid="true"]{box-shadow:inset 0 0 0 2px var(--danger)}
+.fbkeyin>.fberr{margin:calc(-1 * var(--s1)) 0 0}
+.fbopen{height:44px;border-radius:22px}
+.fbans{display:flex;align-items:center;min-height:44px;border-radius:22px;background:var(--ground);box-shadow:inset 0 0 0 1px var(--edge)}
+.fbans:focus-within{box-shadow:inset 0 0 0 2px var(--accent)}
+.ui .fbans input{flex:1;min-width:0;width:100%;height:44px;padding:0 var(--s4);border:0;background:none;outline:0;color:var(--text);font:400 16px/20px var(--sans)}
+.ui .fbans input:focus-visible{outline:0}
+.fbsend{position:relative;display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
+.fbsend .lb{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--accent);color:var(--on-accent)}
+.fbsend .spin{position:absolute;left:50%;top:50%;margin:-9px 0 0 -9px}
+.fbsend:not(.busy)>.spin{display:none}
+.fbsend.busy .lb{visibility:hidden}
+.fbsend[aria-disabled="true"]{cursor:default}
+.fbsend[aria-disabled="true"]:not(.busy){opacity:.4}
+.ui .fbfoot .mb.del{color:var(--danger);justify-self:center;min-width:44px;height:44px;padding:0 var(--s3)}
+@media (prefers-reduced-motion:reduce){
+  .fbmine .mloading .msk{animation:none}
 }
