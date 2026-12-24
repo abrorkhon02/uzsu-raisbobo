@@ -858,5 +858,5 @@ Status: released 2026-12-24 with #167.
 
 Decision: what a person asked in the app comes to their private chat as one short silent message, like the summary after a call. It is sent after 15 quiet minutes, also when the app is still open. Its button carries ids only. The next sitting is added to it by an edit until something else is sent or written in the chat, which seals it. Answers that rest on a group or on a chat summary are told by the title of their chat only. When something it tells is deleted in the app, the whole recap is taken away once the deletion can no longer be undone, never reworded. Cards that still wait get no line, since a card lives ten minutes.
 Why: owner, 22 Dec 2026, recaps like a call summary. Somebody who scrolls through Telegram sees what was asked in the app and gets back to that place, and what a person deletes must not live on in a message already sent.
-Status: built, not released.
+Status: released 2026-12-24 with #172.
 Overrules: nothing.
