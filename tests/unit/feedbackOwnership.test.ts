@@ -60,6 +60,7 @@ describe('a message is to feedback', () => {
     ['a longer word that starts like the command', said('/feedbackx'), none(true)],
     ['the command for this bot in a group', inGroup(`/feedback@${BOT_INFO.username} The boats were late`), command(WRITTEN)],
     ['the command for another bot in a group', inGroup('/feedback@other_bot The boats were late'), none(true)],
+    ['the link to feedback for another bot in a group', inGroup('/start@other_bot feedback'), none(true)],
     ['the command as a caption', captioned('/feedback The boats were late'), command(null)],
     ['a text that was asked for', said(WRITTEN), { as: 'text', text: WRITTEN }, awaitsText],
     ['a name that was asked for', said('Amina'), { as: 'name', text: 'Amina' }, awaitsName],

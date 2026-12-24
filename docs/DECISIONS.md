@@ -886,5 +886,12 @@ Overrules: nothing.
 
 Decision: the button under a task in a group opens the Mini App, not the private chat. Without a short name for the app it still opens the chat. The app asks once per device, through Telegram's own question, whether Rais may write, because somebody who never started the bot would get no private reminders.
 Why: owner, 2026-12-24. Telegram allows only links under a group message, and the link of the app opens it in one press.
-Status: built 2026-12-24.
+Status: released 2026-12-24 with #174.
 Overrules: the button to the private chat in D-112.
+
+### D-120 2026-12-24 The Feedback Toaster moves to Rais with its cases
+
+Decision: all cases of the Toaster, open and closed, are imported into Rais in one evening, and the Toaster then only leads to Rais. The same people read each case as before. An anonymous case keeps its key and gets no sender and no time. What Rais has no field for goes below the text. Nobody is told again of what happened before the move. `/start feedback` opens the question of `/feedback`, so the link from the Toaster takes one press.
+Why: owner, 2026-12-24, "Toaster, move it fully". Cases that are still open keep their readers, their senders and their keys, so the Toaster does not have to run on for them.
+Status: the import and `/start feedback` are built 2026-12-24. The handover is built in the repository of the Toaster. The move itself is open. The Toaster keeps its own copies until the owner decides on their deletion.
+Overrules: Must 7 of the feedback plan (D-111), by which the Toaster ran on until its open cases were closed.

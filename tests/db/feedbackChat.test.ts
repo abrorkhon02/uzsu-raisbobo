@@ -374,6 +374,16 @@ describe('what belongs to feedback', () => {
     expect(h.model.requests).toHaveLength(0);
   });
 
+  it('/start feedback, the press on Start behind a link, asks for the text as /feedback does, also somebody Rais does not serve', async () => {
+    const h = await world();
+    await h.send(privateText(TG.stranger, '/start feedback'));
+    await h.send(privateText(TG.stranger, WORDS));
+
+    expect(sentTo(h, TG.stranger.id)).toEqual(['Write your feedback in one message.', `💬 Feedback · Global\nConcerns: nobody in particular\nSeen by: the Star Chamber\n${WORDS}`]);
+    expect(await chatRows()).toEqual([]);
+    expect(h.model.requests).toHaveLength(0);
+  });
+
   it('"/feedback: text" and a caption with the command are taken, and after the caption the next message is the text', async () => {
     const h = await world();
     await h.send(privateText(TG.bek, `/feedback: ${WORDS}`));

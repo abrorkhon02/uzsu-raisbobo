@@ -44,7 +44,8 @@ export type Belonging =
   /** Not feedback. Another command also ends the wait for a text or a name; `underQuestion`: it came under a question about a case, which stays out of it. */
   | { as: 'none'; otherCommand: boolean; underQuestion?: true };
 
-export const COMMAND = /^\/feedback(?:@(\w+))?(?!\w)/i;
+/** `/feedback`, or `/start feedback`, which Telegram sends for a link to the chat with `?start=feedback`. */
+export const COMMAND = /^\/(?:feedback(?:@(\w+))?(?!\w)|start(?:@(\w+))?\s+feedback\s*$)/i;
 /** What may stand between the command and the text. */
 const SEPARATORS = /^[\s:;,.!?\-\u2013\u2014]+/;
 
@@ -168,6 +169,7 @@ function withoutMention(text: string, me: Me): string {
 function commandIn(text: string | undefined, inPrivate: boolean, me: Me): string | null {
   const words = withoutMention(text?.trim() ?? '', me);
   const found = COMMAND.exec(words);
-  if (found === null || (!inPrivate && found[1] !== undefined && found[1].toLowerCase() !== me.username.toLowerCase())) return null;
+  const bot = found?.[1] ?? found?.[2];
+  if (found === null || (!inPrivate && bot !== undefined && bot.toLowerCase() !== me.username.toLowerCase())) return null;
   return words.slice(found[0].length).replace(SEPARATORS, '').trim();
 }

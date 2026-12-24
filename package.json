@@ -19,6 +19,7 @@
     "lab": "node --require ./lab/preload.cjs lab/start.cjs",
     "smoke": "node --env-file=.env dist/smoke.js",
     "import:members": "npm run -s build && node --env-file=.env dist/cli/importMembers.js",
+    "import:toaster": "npm run -s build && node --env-file=.env dist/cli/importToaster.js",
     "calendar:probe": "npm run -s build && node --env-file=.env dist/cli/calendarProbe.js",
     "details:post": "npm run -s build && node --env-file=.env dist/cli/detailsPost.js"
   },
