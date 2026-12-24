@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FakeElement } from '../helpers/fakeDom';
+import { answerButton, lines, question } from '../helpers/linkQuestion';
 import { card, checked, fakeClock, item, open, settled, world, type Card, type CardPage, type Outcome } from '../helpers/cardWorld';
 
 fakeClock();
@@ -103,13 +104,12 @@ describe('the results under the closing line', () => {
     const results = [made('Pay the deposit', { url: 'https://tasks.example.com/OPS-1' })];
     const page = await ended([card('one', 3)], [{ id: 'one', state: 'done', results }]);
     const openLink = vi.fn();
-    const showPopup = vi.fn((_params: { message: string }, _pick: (button: string) => void) => undefined);
-    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { openLink, showPopup });
+    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { openLink });
 
     const [first] = await openResults(page);
     await page.click(first!.querySelector('a')!);
-    const asked = [showPopup.mock.calls[0]?.[0].message.split('\n')[0], openLink.mock.calls.length];
-    showPopup.mock.calls[0]?.[1]('open');
+    const asked = [lines(question(page.doc.body))?.[0], openLink.mock.calls.length];
+    await page.click(answerButton(page.doc.body, 'Open'));
     await settled();
 
     expect(asked).toEqual(['tasks.example.com', 0]);

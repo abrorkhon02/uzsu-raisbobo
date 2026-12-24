@@ -3,8 +3,8 @@
 // from the answer's own line on the page, so a list that was drawn again stays right.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { linkOf, openLink } from './links.js?v=52288b8c5115';
-import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=1dfb22f56072';
+import { linkOf, openLink } from './links.js?v=a9ab8eee2b99';
+import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=9fe43a0f2bc8';
 import { CALM_MS, wayOut } from './motion.js?v=22ceab49f190';
 import { keepsVertical, sheetPull } from './sheet.js?v=f55b9ff539bd';
 
@@ -255,10 +255,8 @@ export function sourceLayers({ host, webApp, changed = () => {}, focusElse = () 
       mine.where = standing(trigger.getBoundingClientRect());
     }
 
-    const follow = (address) => {
-      close();
-      void openLink(webApp, address);
-    };
+    // The list stays under the question and closes when its row opens.
+    const follow = (address) => void openLink(webApp, address, close);
     // Events of the layer end here: the page's own handlers would follow a row's link a second time.
     layer.addEventListener('click', (event) => {
       event.stopImmediatePropagation();

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fire, type FakeElement } from '../helpers/fakeDom';
+import { answerButton, lines as said, question } from '../helpers/linkQuestion';
 import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
 
 // A thread in the real page: the answer it follows with its messages under it, the way in and back, and what stays.
@@ -587,22 +588,14 @@ describe('a thread as a view in its chat', () => {
   it('opens a source of an unknown site under an answer of the thread only after a yes', async () => {
     const page = await open(world([venue], { t1: [row(21, 'user', 'How many seats?'), row(22, 'rais', 'One hundred and twenty.', { sources: [{ title: 'Seat plan', url: 'https://example.org/seats' }] })] }));
     const opened: string[] = [];
-    const asked: string[] = [];
-    let press: (button: string | null) => void = () => {};
-    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, {
-      openLink: (url: string) => void opened.push(url),
-      showPopup: (params: { title: string }, callback: (button: string | null) => void) => {
-        asked.push(params.title);
-        press = callback;
-      },
-    });
+    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { openLink: (url: string) => void opened.push(url) });
     await openLine(page);
 
     fire(page.find('.src', page.find('.ai[data-id="22"]', msgs(page))).querySelector('a')!, 'click');
     await flush();
-    expect([asked, opened]).toEqual([['Open this link?'], []]);
+    expect([said(question(page.doc.body))?.[1], opened]).toEqual(['https://example.org/seats', []]);
 
-    press('open');
+    fire(answerButton(page.doc.body, 'Open'), 'click');
     await flush();
     expect(opened).toEqual(['https://example.org/seats']);
   });

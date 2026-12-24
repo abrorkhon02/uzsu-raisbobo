@@ -41,6 +41,8 @@ const FEEDBACK_SHARED_JS = 'chat/assets/feedbackShared.js';
 const FEEDBACK_FORM_JS = 'chat/assets/feedbackForm.js';
 const FEEDBACK_CASES_JS = 'chat/assets/feedbackCases.js';
 const LINKS = 'chat/assets/links.js';
+const LINK_QUESTION_JS = 'chat/assets/linkQuestion.js';
+const LINK_QUESTION_CSS = 'chat/assets/linkQuestion.css';
 const HANDOFF = 'chat/assets/handoff.js';
 const AVATAR = 'chat/assets/rais-avatar.png';
 const CHAT_JS = 'chat/assets/chat.js';
@@ -80,9 +82,12 @@ const DECKS_JS = 'chat/assets/decks.js';
 const CARDS_JS = 'chat/assets/cards.js';
 const PAGE_SHELL = 'answer-page/page.html';
 
-const links = hash(read(LINKS));
-const markdownJs = stamped(read(MARKDOWN), { 'links.js': links });
 const motion = hash(read(MOTION_JS));
+const sheetJs = stamped(read(SHEET_JS), { 'motion.js': motion, 'common.js': hash(read(COMMON)) });
+const linkQuestionJs = stamped(read(LINK_QUESTION_JS), { 'common.js': hash(read(COMMON)), 'motion.js': motion, 'sheet.js': hash(sheetJs) });
+const linksJs = stamped(read(LINKS), { 'linkQuestion.js': hash(linkQuestionJs) });
+const links = hash(linksJs);
+const markdownJs = stamped(read(MARKDOWN), { 'links.js': links });
 const drawJs = stamped(read(DRAW_JS), { 'motion.js': motion });
 const draw = hash(drawJs);
 const workJs = stamped(read(WORK_JS), { 'motion.js': motion, 'draw.js': draw });
@@ -113,7 +118,6 @@ const feedbackPages = { ...leaves, 'feedbackShared.js': hash(feedbackSharedJs) }
 const feedbackFormJs = stamped(read(FEEDBACK_FORM_JS), feedbackPages);
 const feedbackCasesJs = stamped(read(FEEDBACK_CASES_JS), feedbackPages);
 const quoteJs = stamped(read(QUOTE_JS), leaves);
-const sheetJs = stamped(read(SHEET_JS), leaves);
 const sheets = { ...leaves, 'sheet.js': hash(sheetJs) };
 const sourcesJs = stamped(read(SOURCES_JS), sheets);
 const quoted = { ...sheets, 'quote.js': hash(quoteJs) };
@@ -132,9 +136,9 @@ const threadJs = stamped(read(THREAD_JS), { ...answering, 'conversations.js': ha
 const chatJs = stamped(read(CHAT_JS), { ...answering, 'notes.js': hash(notesJs), 'feedbackForm.js': hash(feedbackFormJs), 'feedbackCases.js': hash(feedbackCasesJs), 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'decks.js': hash(decksJs), 'cards.js': hash(cardsJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs), 'thread.js': hash(threadJs), 'waiting.js': hash(waitingJs) });
 const detailsJs = stamped(read(DETAILS_JS), leaves);
 const pageJs = stamped(read(PAGE_JS), answering);
-const shell = stamped(read(SHELL), { 'chat.js': hash(chatJs), 'chat.css': hash(read(CHAT_CSS)), 'sources.css': hash(read(SOURCES_CSS)), 'press.css': hash(read(PRESS_CSS)), 'rais-avatar.png': leaves['rais-avatar.png'] });
+const shell = stamped(read(SHELL), { 'chat.js': hash(chatJs), 'chat.css': hash(read(CHAT_CSS)), 'sources.css': hash(read(SOURCES_CSS)), 'linkQuestion.css': hash(read(LINK_QUESTION_CSS)), 'press.css': hash(read(PRESS_CSS)), 'rais-avatar.png': leaves['rais-avatar.png'] });
 
-const pageShell = stamped(read(PAGE_SHELL), { 'page.js': hash(pageJs), 'page.css': hash(read(PAGE_CSS)), 'sources.css': hash(read(SOURCES_CSS)), 'press.css': hash(read(PRESS_CSS)) });
+const pageShell = stamped(read(PAGE_SHELL), { 'page.js': hash(pageJs), 'page.css': hash(read(PAGE_CSS)), 'sources.css': hash(read(SOURCES_CSS)), 'linkQuestion.css': hash(read(LINK_QUESTION_CSS)), 'press.css': hash(read(PRESS_CSS)) });
 
 const detailsShell = stamped(read(DETAILS_SHELL), {
   'details.js': hash(detailsJs),
@@ -144,7 +148,7 @@ const detailsShell = stamped(read(DETAILS_SHELL), {
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [MENTION_JS, mentionJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [MENTION_JS, mentionJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {

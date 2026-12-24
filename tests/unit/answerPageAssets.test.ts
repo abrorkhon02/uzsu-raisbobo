@@ -76,6 +76,7 @@ describe('answer page shell and assets', () => {
     ['page.css', 'text/css; charset=utf-8'],
     ['page.js', 'text/javascript; charset=utf-8'],
     ['handoff.js', 'text/javascript; charset=utf-8'],
+    ['linkQuestion.css', 'text/css; charset=utf-8'],
     ['rais.png', 'image/png'],
   ])('serves %s with its content type, the page policy and a one-year immutable cache', async (file, type) => {
     const res = await send(await start(), 'GET', `/a/assets/${file}`, null);
