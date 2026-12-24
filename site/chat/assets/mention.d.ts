@@ -57,6 +57,8 @@ export function mentionBox(options: Record<string, unknown>): {
   sync(): void;
   hide(): void;
   menuOpens(): void;
+  stand(name: string): void;
+  skillsChanged(): void;
   picks(): Pick[];
   bare(): boolean;
   lacksHeight(): number;

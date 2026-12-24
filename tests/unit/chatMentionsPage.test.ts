@@ -445,8 +445,7 @@ describe('the "/" list', () => {
     ['"New skill" after a name no skill has', '/zzz', take, { name: 'zzz' }],
   ])('asks for the sheet by %s and clears the field', async (_, typed, act, seed) => {
     const seeds: unknown[] = [];
-    // The sheet is not on the page yet, so what it would be handed is taken at the option of the message field. The
-    // page imports the module under its stamped address, which is the one to stand in for.
+    // What the sheet is handed is taken at the option of the message field. The page imports the module under its stamped address, which is the one to stand in for.
     const stamped = /mention\.js\?v=\w+/.exec(readFileSync('site/chat/assets/chat.js', 'utf8'))![0];
     vi.doMock(`../../site/chat/assets/${stamped}`, async (load) => {
       const real = await load<{ mentionBox: (options: object) => unknown }>();

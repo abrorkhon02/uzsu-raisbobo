@@ -211,6 +211,9 @@ const MIC_LINES = new Map([
   ['OverconstrainedError', 'Not found'],
 ]);
 
+/** The line for a microphone that did not open, by the name of its error. */
+export const micLine = (name) => MIC_LINES.get(name) ?? 'Couldn’t start';
+
 /**
  * The microphone of the composer and the pill that takes the composer's place while it records. `open()` says whether
  * the composer takes a question at all, `empty()` whether it holds neither text nor a file, `ready()` whether a send
@@ -310,7 +313,7 @@ export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send
     } catch (error) {
       if (live !== ticket) return;
       close({ shrink: true });
-      refused(MIC_LINES.get(error?.name) ?? 'Couldn’t start');
+      refused(micLine(error?.name));
       return;
     }
     // Cancelled, or the chat locked, while the permission question was open.

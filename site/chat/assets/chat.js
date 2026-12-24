@@ -4,6 +4,7 @@
 
 import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
+import { skillSheet } from './skillSheet.js?v=f44e3aeb6f20';
 import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=eb104f593706';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
@@ -22,18 +23,18 @@ import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NO
 import { memoryPage } from './notes.js?v=b34ebdb2e130';
 import { feedbackForm } from './feedbackForm.js?v=553e4b8638f3';
 import { feedbackCases } from './feedbackCases.js?v=4ec8e7b7c7c6';
-import { chatCalls, conversationStore } from './conversations.js?v=517b36ca4059';
-import { threadViews } from './thread.js?v=454336ca0d85';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=f8dac88e4c89';
+import { chatCalls, conversationStore } from './conversations.js?v=8e081a04cbc5';
+import { threadViews } from './thread.js?v=a88c85e1843e';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=de7b445b11ae';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=dabc01f25877';
+import { DELETE_FAILED, navigation } from './menu.js?v=d8b59b1c54d8';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=fd58d9955ea7';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=c93610c956bb';
 import { cardsView } from './cards.js?v=83f9006d51a6';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=004be358e1b9';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=8c75210e7a0c';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
@@ -2800,7 +2801,26 @@ function boot() {
     question: (id) => chat.state.rows.find((row) => String(row.id) === id),
     closeMenu: () => plusMenu.close(),
     layers: () => syncBack?.(),
-    openSkill: () => {},
+    openSkill: (seed) => skill.open(seed),
+  });
+  const skill = skillSheet({
+    root,
+    calls,
+    say,
+    toast: { offer: (offer, keyboard) => menu?.offer(offer, keyboard) },
+    webApp,
+    reduced,
+    newId,
+    changed: () => {
+      holdPage?.();
+      syncBack?.();
+    },
+    // A new skill stands in the field; an edited one leaves it as it was.
+    saved: (name) => {
+      mention.skillsChanged();
+      if (name !== null) mention.stand(name);
+    },
+    focus: () => text.focus({ preventScroll: true }),
   });
   /** The chat a recording was made in, which is where it goes. */
   let recordingFor = null;
@@ -4513,7 +4533,7 @@ function boot() {
   });
 
   holdPage = pageHold({
-    sheet: () => linkQuestion.stops() ?? sourcesLayer.stops() ?? feedback.stops() ?? cases.stops() ?? notes.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
+    sheet: () => linkQuestion.stops() ?? sourcesLayer.stops() ?? feedback.stops() ?? cases.stops() ?? notes.stops() ?? skill.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
     page: () => notes.isOpen() || feedback.isOpen() || cases.isOpen(),
     behindBoth: [root.querySelector('.hdr'), stage, composer],
@@ -4547,6 +4567,7 @@ function boot() {
     layers: [
       { open: linkQuestion.isOpen, close: linkQuestion.close },
       { open: sourcesLayer.isOpen, close: () => sourcesLayer.close() },
+      { open: skill.isOpen, close: skill.close },
       { open: mention.isOpen, close: mention.close },
       { open: plusMenu.isOpen, close: () => plusMenu.back() },
       ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename]),

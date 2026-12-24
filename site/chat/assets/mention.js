@@ -1012,6 +1012,12 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   }
 
   return {
+    /** Puts a skill just saved at the head of the field, ready to send, with the caret behind its name. */
+    stand: (name) => {
+      const typed = `/${name} `;
+      put(typed + text.value.trimStart(), typed.length);
+      change();
+    },
     /** Forgets the loaded skills, after one was saved or deleted. */
     skillsChanged: () => {
       skills = null;
