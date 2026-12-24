@@ -838,10 +838,10 @@ describe('who a task is given to', () => {
   const toolError = (): string => (JSON.parse(h.model.toolResults(1)[0]!.content as string) as { error: string }).error;
 
   it.each([
-    ['a full name, for a people.json entry that holds the first name only', 'Amina Karimova', 'lu-amina'],
-    ['a name only the register holds', 'Zarina Yusupova', 'lu-zed'],
-    ['the @username of a person only the register holds', '@zarina_y', 'lu-zed'],
-  ])('finds the account by %s', async (_, person, assigneeId) => {
+    ['a full name, for a people.json entry that holds the first name only', 'Amina Karimova', 'lu-amina', true],
+    ['a name only the register holds', 'Zarina Yusupova', 'lu-zed', false],
+    ['the @username of a person only the register holds', '@zarina_y', 'lu-zed', false],
+  ])('finds the account by %s', async (_, person, assigneeId, readsNames) => {
     await known('Zarina Yusupova', 'zed', 'zarina_y');
     h.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters', assignee: person, no_due_date: true }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'a task please'));
@@ -849,6 +849,8 @@ describe('who a task is given to', () => {
     await h.press(TG.amina, h.tg.cardsIn(TG.amina.id)[0]!, DO_IT);
 
     expect(h.linear.mutations[0]).toMatchObject({ method: 'createIssue', args: [{ assigneeId }] });
+    // The names in Linear are a read of every workspace, so they wait until the register has no account to give.
+    expect(h.linear.reads.includes('listUsers')).toBe(readsNames);
   });
 
   it('refuses a name two people could carry and names both, without an address', async () => {
@@ -923,6 +925,9 @@ describe('who a task is given to', () => {
     ['a one-word name of the register, beside a longer one without an account', { register: [{ name: 'Jasur', email: 'j@x.example' }, { name: 'Jasur Karimov' }], linear: [{ name: 'Jasur', email: 'j@x.example' }], written: 'Jasur', given: 'jasur j@x.example' }],
     ['a @username whose person Linear holds under another address', { register: [{ name: 'Umid Karimov', telegramId: 5, telegramUsername: 'umid_a' }], linear: [{ name: 'Umid Karimov', email: 'umid@x.example' }], written: '@umid_a', given: 'umid karimov umid@x.example' }],
     ['a @username whose person has no account, never the account of somebody else of that name', { register: [{ name: 'Umid Karimov', telegramId: 5, telegramUsername: 'umid_a' }, { name: 'Umid Karimov Aliyevich', telegramId: 6, telegramUsername: 'umid_b', email: 'umid@x.example' }], linear: [{ name: 'Umid Karimov', email: 'umid@x.example' }], written: '@umid_a', refused: 'Umid Karimov has no active account in that Linear workspace' }],
+    ['a @username whose person has no account, beside a longer name in Linear', { register: [{ name: 'Umid Karimov', telegramId: 5, telegramUsername: 'umid_a' }], linear: [{ name: 'Umid Karimov Aliyevich', email: 'umid@x.example' }], written: '@umid_a', refused: 'Umid Karimov has no active account in that Linear workspace' }],
+    ['two people of one full name with their own Telegram accounts, one of them in Linear', { register: [{ name: 'Umid Karimov', telegramId: 5 }, { name: 'Karimov Umid', telegramId: 6, email: 'umid@x.example' }], linear: [{ name: 'Umid Karimov', email: 'umid@x.example' }], written: 'Umid Karimov', refused: 'Umid Karimov could be Karimov Umid or Umid Karimov' }],
+    ['a name with an initial, which another full name could be', { register: [{ name: 'Jasur N.' }, { name: 'Jasur Nazarov', email: 'j@x.example' }], linear: [{ name: 'Jasur Nazarov', email: 'j@x.example' }], written: 'Jasur N', refused: 'Jasur N could be Jasur Nazarov or Jasur N.' }],
     ['a full name of which only Linear knows the first', { linear: [{ name: 'Jasur', email: 'j@x.example' }], written: 'Jasur Karimov', refused: 'Jasur Karimov could be Jasur' }],
     ['two Linear users of one name', { linear: [{ name: 'Jasur Tursunov', email: 'j@x.example' }, { name: 'Jasur Karimov', email: 'k@x.example' }], written: 'Jasur', refused: 'Jasur could be Jasur Tursunov or Jasur Karimov' }],
     ['a name somebody only gave their own Telegram profile', { register: [{ name: 'Jasur Tursunov', source: 'telegram' }], written: 'Jasur Tursunov', refused: 'I could not find Jasur Tursunov among the people I know' }],

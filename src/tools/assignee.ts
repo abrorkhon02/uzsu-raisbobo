@@ -80,9 +80,9 @@ export class AssigneeFinder {
     const everyone = await this.withLinear();
     const joined = await accountOf(everyone.find(isThem)!, account);
     if (joined !== null) return { user: joined, name: person.shown };
-    // Linear may hold them under an address nobody told Rais. A first name alone does not prove that, nor does the name of somebody else in the register.
+    // Linear may hold them under an address nobody told Rais. Only their full name, on an account nobody else holds, proves that.
     const full = person.names.find((name) => fullWords(name).length > 1);
-    const held = full === undefined ? [] : everyone.filter((other) => other.id === null && carries(other, full));
+    const held = full === undefined ? [] : everyone.filter((other) => other.id === null && !other.listed && isCalled(other, full));
     return (await settle(written, held, account)) ?? miss('no_account', person.shown);
   }
 
