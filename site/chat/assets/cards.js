@@ -3,7 +3,7 @@
 import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=593a26d7d04f';
 import { kit, rehome } from './draw.js?v=fe8506d033b4';
 import { iconOf, itemNodes, measure, metaOf, shortOf, yesOf } from './items.js?v=6ddc633ecdd6';
-import { linkAttributes, webAddress } from './links.js?v=a9ab8eee2b99';
+import { linkAttributes, webAddress } from './links.js?v=97686a0bb248';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
 
 /** Taps are ignored while a card is on its way, so a double tap never answers the next one. */

@@ -845,6 +845,18 @@ describe('a popover while the page moves', () => {
     expect(isOpen(page)).toBe(false);
   });
 
+  it('stays while the person scrolls inside the question over it', async () => {
+    const { page } = await opened();
+    await press(page, dialog(page)!.querySelectorAll('a')[1]!);
+    const ask = question(page.doc.body)!;
+
+    fire(ask, 'wheel');
+    fire(ask, 'scroll');
+    await flush();
+
+    expect(isOpen(page)).toBe(true);
+  });
+
   it('stays when the page scrolls by itself', async () => {
     const { page } = await opened();
 

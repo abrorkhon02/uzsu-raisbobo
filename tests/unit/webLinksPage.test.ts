@@ -186,7 +186,7 @@ describe('a link in a chat answer', () => {
   it.each([
     ['a known site over http, with a tag', 'http://studentsunion.uz/join', ['studentsunion.uz', 'Unencrypted', 'http://studentsunion.uz/join', NOTICE]],
     ['a known site on another port', 'https://studentsunion.uz:8443/join', ['studentsunion.uz', 'https://studentsunion.uz:8443/join', NOTICE]],
-    ['a look-alike name, in both forms', 'https://xn--studentsunon-bpk.uz/login', ['xn--studentsunon-bpk.uz', 'studentsun\u0456on.uz', 'https://xn--studentsunon-bpk.uz/login', NOTICE]],
+    ['a look-alike name, only as the browser goes by it', 'https://xn--studentsunon-bpk.uz/login', ['xn--studentsunon-bpk.uz', 'https://xn--studentsunon-bpk.uz/login', NOTICE]],
     ['an umlaut name, in both forms', 'https://xn--mnchen-3ya.example/', ['xn--mnchen-3ya.example', 'münchen.example', 'https://xn--mnchen-3ya.example/', NOTICE]],
   ])('writes out %s', async (_name, address, said) => {
     const chat = await openChat(`See [it](${address}).`);

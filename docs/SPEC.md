@@ -660,7 +660,7 @@ The open form, in an answer:
   other t.me address asks, our own chats too, since the pages do not know them.
 - The question is a sheet in Telegram on a phone and a dialog in a desktop client, going by
   the client and not by the width. It shows the host whole and never shortened, the letters
-  of an `xn--` name where they differ, `Unencrypted` for http, and the address, whose middle
+  of an `xn--` name beside it when they are European ones (one that imitates others stays `xn--`), `Unencrypted` for http, and the address, whose middle
   is left out when it is long and shown on a press. The buttons are `Open`, `Copy link`
   (leaves the question open) and `Cancel`, where the focus starts. Escape, a tap beside it, a
   swipe down and Telegram's Back answer no and close nothing beneath it. While one question

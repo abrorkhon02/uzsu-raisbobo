@@ -6,7 +6,7 @@
 import { el, icon, keepsOpen, keepsVertical } from './common.js?v=98a0073fd3a5';
 import {
   button, caller, COUNTRIES, countryName, FADE, field, HOLDS_KEY, KINDS, kindOf, LIMIT, line, make, movement, NOT_SENT, pageHead, question, TOO_LONG,
-} from './feedbackShared.js?v=5654d2c5e858';
+} from './feedbackShared.js?v=2d853a80c79c';
 
 const FIND_AFTER_MS = 300;
 /** The fewest letters the register is searched with. */

@@ -4,11 +4,11 @@
 
 import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
-import { linkOf, linkQuestion, openLink } from './links.js?v=a9ab8eee2b99';
-import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=9fe43a0f2bc8';
+import { linkOf, linkQuestion, openLink } from './links.js?v=97686a0bb248';
+import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=b319748b703a';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
-import { sourceLayers, sourceRow } from './sources.js?v=df6e769c6d4a';
-import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=0e2e7a6b84d2';
+import { sourceLayers, sourceRow } from './sources.js?v=4e77ce49148b';
+import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=fc63557b65a4';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=9dbb219c69f9';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
@@ -17,25 +17,25 @@ import { longTexts } from './fold.js?v=3541a342c526';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
-import { memoryPage } from './notes.js?v=5c0c8606c790';
-import { feedbackForm } from './feedbackForm.js?v=9482c74a3a2a';
-import { feedbackCases } from './feedbackCases.js?v=8ac56f5e6a45';
+import { memoryPage } from './notes.js?v=e42b57f5977d';
+import { feedbackForm } from './feedbackForm.js?v=b1d930c3f918';
+import { feedbackCases } from './feedbackCases.js?v=e17501cd3838';
 import { chatCalls, conversationStore } from './conversations.js?v=df831bee5e9d';
-import { threadViews } from './thread.js?v=8f12cc5ee861';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=1bb68b65e39a';
+import { threadViews } from './thread.js?v=e23522a88904';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=7823fbbecf0c';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=19ab72b5208f';
+import { DELETE_FAILED, navigation } from './menu.js?v=0a93d1bd0a14';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=fd58d9955ea7';
-import { cardsView } from './cards.js?v=25ac0e217854';
+import { cardsView } from './cards.js?v=6d50f6969331';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=0db17770dfd9';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=6cd4cac1d75a';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
-export { quoteOf } from './quote.js?v=0e2e7a6b84d2';
+export { quoteOf } from './quote.js?v=fc63557b65a4';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */

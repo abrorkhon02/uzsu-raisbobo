@@ -80,12 +80,15 @@ function punycode(input) {
   return String.fromCodePoint(...output);
 }
 
+/** The letters an own name may hold. All others, a Cyrillic or a dotless i among them, can pass for plain ones. */
+const EUROPEAN = /^[a-z0-9.\-ß-öø-İĲ-ž]+$/;
+
 /** A host name in its own letters where that differs from the `xn--` form the browser goes by, else null. */
 function ownLetters(host) {
   const labels = host.split('.').map((label) => (label.startsWith('xn--') ? punycode(label.slice(4)) : label));
   if (labels.includes(null)) return null;
   const name = labels.join('.');
-  if (name === host || /[\s\p{Cc}\p{Cf}]/u.test(name)) return null;
+  if (name === host || !EUROPEAN.test(name)) return null;
   try {
     // Only a name the browser reads back as the same host is shown beside it.
     return new URL(`http://${name}`).hostname === host ? name : null;
@@ -217,11 +220,17 @@ export function askLink(webApp, url) {
     let tick = 0;
     let grip = null;
 
+    // A body that scrolls takes the finger itself; such a sheet is pulled by its grab alone.
+    const markScroll = () => ask.classList.toggle('lq-scrolls', body.scrollHeight > body.clientHeight);
     const fit = () => {
+      const whole = address.getAttribute('aria-expanded') === 'true';
+      const focused = document.activeElement === address;
       paintSite(site, url.hostname);
       address = fitAddress(address, url);
-      // A body that scrolls takes the finger itself; such a sheet is pulled by its grab alone.
-      ask.classList.toggle('lq-scrolls', body.scrollHeight > body.clientHeight);
+      const button = address.getAttribute('aria-expanded') !== null;
+      if (whole && button) expand();
+      if (focused) (button ? address : cancel).focus({ preventScroll: true });
+      markScroll();
     };
 
     /** `exit` is how a sheet that was pulled leaves. */
@@ -233,9 +242,11 @@ export function askLink(webApp, url) {
       globalThis.removeEventListener?.('resize', fit);
       const way = exit ?? wayOut(0, 0, sheet ? SHEET_OUT_MS : BOX_OUT_MS);
       const ms = reduced() ? CALM_MS : way.duration;
-      if (exit !== undefined) {
-        dialog.style.setProperty('--lq-from', globalThis.getComputedStyle(ask).transform);
-        dialog.style.setProperty('--lq-seen', globalThis.getComputedStyle(scrim).opacity);
+      // It leaves from where it stands: under a finger, or halfway in.
+      for (const node of [ask, scrim]) {
+        const { transform, opacity } = globalThis.getComputedStyle?.(node) ?? {};
+        if (transform !== undefined) node.style.setProperty('--lq-from', transform);
+        if (opacity !== undefined) node.style.setProperty('--lq-seen', opacity);
       }
       dialog.style.setProperty('--lq-ms', `${Math.round(ms)}ms`);
       dialog.style.setProperty('--lq-out', way.easing);
@@ -279,6 +290,7 @@ export function askLink(webApp, url) {
       const shown = address.querySelector('.lq-at');
       if (all) write(shown, url.href);
       else shorten(shown, url);
+      markScroll();
     };
 
     // The page's own handlers hear nothing of the question: they would close what stands beneath it.
@@ -317,5 +329,7 @@ export function askLink(webApp, url) {
     }
     changed();
     cancel.focus({ preventScroll: true });
+    // `showModal` focuses the first button while it is still below the edge, and scrolls the layer to it.
+    dialog.scrollTop = 0;
   });
 }

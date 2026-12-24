@@ -3,8 +3,8 @@
 // from the answer's own line on the page, so a list that was drawn again stays right.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { linkOf, openLink } from './links.js?v=a9ab8eee2b99';
-import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=9fe43a0f2bc8';
+import { linkOf, linkQuestion, openLink } from './links.js?v=97686a0bb248';
+import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=b319748b703a';
 import { CALM_MS, wayOut } from './motion.js?v=22ceab49f190';
 import { keepsVertical, sheetPull } from './sheet.js?v=f55b9ff539bd';
 
@@ -344,7 +344,7 @@ export function sourceLayers({ host, webApp, changed = () => {}, focusElse = () 
   document.addEventListener(
     'scroll',
     (event) => {
-      if (open?.popover !== true || open.layer.contains(event.target)) return;
+      if (open?.popover !== true || linkQuestion.isOpen() || open.layer.contains(event.target)) return;
       // A held pointer covers a scrollbar that is dragged and a selection that pulls the list along.
       if (held || Date.now() - scrolledAt < OWN_MS) close();
     },
