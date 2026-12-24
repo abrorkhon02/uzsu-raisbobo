@@ -1989,7 +1989,7 @@ who has switched the morning message off.
 **The brief in the app.** `/brief` answers there with Markdown of its own (`src/brief/card.ts`): the date, then Today (the
 meetings of the person, asked for or invited to, that have not ended), Due today, Late, Next 3 days, Stuck, To review and
 Also, at most 8 rows each. The date line ends with an invisible word joiner, by which the server knows the card: it stands
-whole in the main chat, while any other answer that opens with a date heading folds like the rest. The page draws the answer to that skill as a card (`site/chat/assets/brief.js`); after any other
+whole in the main chat, while any other answer that opens with a date heading folds like the rest. The page draws the answer to that skill as a card (`site/chat/assets/brief.js`), the days late and the reviewer whole under the title; after any other
 question the same text is an ordinary answer. The Telegram message lists the meetings too.
 
 `skills` lists the built-in ones by the tools the person's next question would be offered:

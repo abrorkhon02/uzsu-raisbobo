@@ -40,11 +40,13 @@ afterEach(() => {
 });
 
 describe('the brief in the chat', () => {
-  it('stands as sections with the time or an icon left, the title, and the detail right', async () => {
+  it('stands as sections with the time or an icon left, the title, and the detail under it', async () => {
     const brief = (await open({ id: 'brief', name: 'brief' })).find('.ai.brief');
     const rows = brief.querySelectorAll('li').map((row) => [row.querySelector('.bl')!.textContent || row.querySelector('.bl use')?.getAttribute('href'), row.querySelector('.bt')!.textContent, row.querySelector('.bm')?.textContent]);
 
     expect(brief.querySelectorAll('h3').map((head) => head.textContent)).toEqual(['Thursday, 24 December', 'Today', 'Due today', 'Late', 'To review']);
+    // Only the list with times keeps the wide column for them.
+    expect(brief.querySelectorAll('ul').map((list) => list.className)).toEqual(['timed', '', '', '']);
     expect(rows).toEqual([
       ['10:00', 'Crew *stand-up*', undefined],
       ['15:00', 'Sponsor call', undefined],

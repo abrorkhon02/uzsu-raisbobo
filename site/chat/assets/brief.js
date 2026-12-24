@@ -12,7 +12,7 @@ const LEADS = {
 const LEAD = (day) => (day.startsWith('Next ') ? icon('clock', 18) : '');
 const MORE = /^\d+ more$/;
 
-/** A row of the brief: the time or the icon, the title, and the detail on the right. */
+/** A row of the brief: the time or the icon, the title, and the detail under it. */
 function briefRow(item, section) {
   const parts = item.children.filter((part) => typeof part !== 'string' || part.trim() !== '');
   const time = ['b', 'strong'].includes(parts[0]?.tag) ? parts.shift() : null;
@@ -35,7 +35,10 @@ export function briefBlocks(markdown) {
   let section = null;
   return readBlocks(markdown).map(({ node, opener }) => {
     if (node === undefined) return el('p', null, opener);
-    if (node.tag === 'ul') return { ...node, children: node.children.map((item) => briefRow(item, section ?? '')) };
+    if (node.tag === 'ul') {
+      const timed = node.children.some((item) => ['b', 'strong'].includes(item.children[0]?.tag));
+      return { ...node, attrs: { ...node.attrs, ...(timed ? { class: 'timed' } : {}) }, children: node.children.map((item) => briefRow(item, section ?? '')) };
+    }
     if (node.tag !== 'h3') return node;
     if (section === null) {
       section = '';

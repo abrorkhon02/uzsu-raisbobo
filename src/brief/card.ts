@@ -35,7 +35,7 @@ export function meetingTime(meeting: BriefMeeting, uk: boolean): string {
 
 /**
  * The brief as the app shows it: the date, then a list per section. A row starts with its time in bold and ends with its
- * detail in italics, which the page puts to the left and the right. Every value from outside is escaped.
+ * detail in italics, which the page puts to the left and under the title. Every value from outside is escaped.
  */
 export function briefCard(data: BriefData, now: Date): BriefCard {
   const linked = (title: string, address: string | null): string => {
