@@ -21,20 +21,21 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=00a5fd78781e';
+import { routinesPage } from './routines.js?v=6ecaf948728b';
 import { feedbackForm } from './feedbackForm.js?v=73e95e7a8326';
 import { feedbackCases } from './feedbackCases.js?v=b84480887256';
-import { chatCalls, conversationStore } from './conversations.js?v=8e081a04cbc5';
-import { threadViews } from './thread.js?v=b02986d454e6';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=366095e40d70';
+import { chatCalls, conversationStore } from './conversations.js?v=7606390cef50';
+import { threadViews } from './thread.js?v=00deec7c6370';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=8b4fece63c3b';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=62a6e4fe3913';
+import { DELETE_FAILED, navigation } from './menu.js?v=1c2dbf7d55b4';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=c93610c956bb';
 import { cardsView } from './cards.js?v=83f9006d51a6';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=654189404c94';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=eec51312d81e';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
@@ -2829,6 +2830,7 @@ function boot() {
     closeMenu: () => plusMenu.close(),
     layers: () => syncBack?.(),
     openSkill: (seed) => skill.open(seed),
+    openRoutines: () => routines.open(),
     // The commands in the sent messages and in the waiting one turn into buttons where the skill is the person's own.
     skillsRead: () => {
       if (chat?.state.phase !== 'ready') return;
@@ -2851,14 +2853,16 @@ function boot() {
     newId,
     changed: () => {
       holdPage?.();
+      routines.cover(skill.isOpen());
       syncBack?.();
     },
     // A new skill stands in the field; an edited one leaves it as it was.
     saved: (name) => {
       mention.skillsChanged();
+      routines.reread();
       if (name !== null) mention.stand(name);
     },
-    focus: () => text.focus({ preventScroll: true }),
+    focus: () => (routines.isOpen() ? routines.refocus() : text.focus({ preventScroll: true })),
   });
   /** The chat a recording was made in, which is where it goes. */
   let recordingFor = null;
@@ -2921,6 +2925,7 @@ function boot() {
     // A feedback page covers the chat: a file pasted or dropped there is not for it.
     !feedback.isOpen() &&
     !cases.isOpen() &&
+    !routines.isOpen() &&
     // A recording in a new conversation becomes its first question.
     !(!entry.main && entry.id === null && recorder.active());
   /**
@@ -4410,6 +4415,51 @@ function boot() {
     },
     focusElse: () => document.getElementById('menubtn')?.focus({ preventScroll: true }),
   });
+  /** Opens the sheet of one of the person's own skills: null when the list could not be read, false when it is not in it. */
+  const editSkill = async (id, still) => {
+    const find = (list) => list?.find((own) => own.title === undefined && own.id === id);
+    let list = await mention.readSkills();
+    // Saved since the list was read, such as by a card in the chat.
+    if (list !== null && find(list) === undefined) {
+      mention.skillsChanged();
+      list = await mention.readSkills();
+    }
+    const own = find(list);
+    if (list === null) return null;
+    if (own === undefined) return false;
+    if (still()) skill.open({ id: own.id, name: own.name, text: own.text });
+    return true;
+  };
+  const routines = routinesPage({
+    root,
+    behind: [root.querySelector('.hdr'), stage, composer].filter((node) => node !== null),
+    api: calls,
+    reduced,
+    toast: (words) => menu?.tell(words),
+    edit: editSkill,
+    stand: (name) => {
+      mention.stand(name);
+      text.focus({ preventScroll: true });
+    },
+    // A sentence start for the empty field; a draft that stands there stays as it is.
+    write: (words) => {
+      text.focus({ preventScroll: true });
+      if (text.value.trim() === '') mention.write(words);
+    },
+    opened: () => {
+      closeSmall();
+      clear(routines);
+    },
+    moved: () => {
+      holdPage?.();
+      syncBack?.();
+    },
+    // A phone would bring its keyboard up.
+    focusElse: () => {
+      if (globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches === true) text.focus({ preventScroll: true });
+      else document.getElementById('menubtn')?.focus({ preventScroll: true });
+    },
+  });
   const feedback = feedbackForm({
     root,
     behind: [root.querySelector('.hdr'), stage, composer].filter((node) => node !== null),
@@ -4446,7 +4496,7 @@ function boot() {
     focusElse: () => document.getElementById('menubtn')?.focus({ preventScroll: true }),
   });
   /** Opening one page closes the others; false when one of them asks first, and runs `then` once it has gone. */
-  const clear = (keep, then) => [notes, feedback, cases].filter((page) => page !== keep).every((page) => page.close({ refocus: false, then }) !== false);
+  const clear = (keep, then) => [notes, feedback, cases, routines].filter((page) => page !== keep).every((page) => page.close({ refocus: false, then }) !== false);
   /** What a choice in the side menu leaves: the pages over the chat. */
   const pages = {
     ...notes,
@@ -4463,7 +4513,7 @@ function boot() {
   };
   /** Opens the form with the words of a command, unless a page is over the chat or the form holds others: then they go back. */
   const commandedIn = (item, words) => {
-    const covered = notes.isOpen() || feedback.isOpen() || cases.isOpen();
+    const covered = notes.isOpen() || feedback.isOpen() || cases.isOpen() || routines.isOpen();
     if (words === '' || (!covered && feedback.free())) return feedback.open({ text: words, from: text });
     const field = item === entry ? text : null;
     const written = field === null ? (item.draft ?? '') : field.value;
@@ -4549,7 +4599,7 @@ function boot() {
   const zoomed = () => (globalThis.visualViewport?.scale ?? 1) > 1;
   globalThis.visualViewport?.addEventListener?.('resize', () => root.classList.toggle('zoomed', zoomed()));
   /** A finger at the left edge pulls the menu in, but in a thread, over a sheet, while recording, zoomed in or with text selected. */
-  const edgeIsFree = () => !notes.isOpen() && !feedback.isOpen() && !cases.isOpen() && !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
+  const edgeIsFree = () => !notes.isOpen() && !feedback.isOpen() && !cases.isOpen() && !routines.isOpen() && !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
   /** A pull of the menu closes what a tap on its button closes. */
   const closeSmall = () => {
     sourcesLayer.close(false);
@@ -4575,7 +4625,7 @@ function boot() {
   holdPage = pageHold({
     sheet: () => linkQuestion.stops() ?? sourcesLayer.stops() ?? feedback.stops() ?? cases.stops() ?? notes.stops() ?? skill.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
-    page: () => notes.isOpen() || feedback.isOpen() || cases.isOpen(),
+    page: () => notes.isOpen() || feedback.isOpen() || cases.isOpen() || routines.isOpen(),
     behindBoth: [root.querySelector('.hdr'), stage, composer],
     // On a wide window the menu's two buttons stand outside the header.
     behindSheet: ['drawer', 'navpop', 'toastw', 'menubtn', 'newchat'].map((id) => document.getElementById(id)),
@@ -4614,6 +4664,7 @@ function boot() {
       ...feedback.layers,
       ...cases.layers,
       ...notes.layers,
+      ...routines.layers,
       { open: () => chat.state.sheet !== null, close: () => chat.closeSheet() },
       { open: () => chat.state.menu !== null, close: closeMore },
       { open: () => chat.state.picker !== null, close: closeReactions },

@@ -58,7 +58,7 @@ export function routineCalls({ answer, mayChange }: RoutineCallDeps): Record<Rou
           body: {
             brief: hour === undefined ? null : { on: briefOn, hour, next: nextRun(EVERY_DAY, hour * 60, now).toISOString() },
             skills: schedules.map(({ skillId, name, days, minuteOfDay, dueAt, enabled, paused }) => ({ id: skillId, name, days, time: clockTime(minuteOfDay), next: enabled ? dueAt.toISOString() : null, on: enabled, paused })),
-            reminders: coming.map(({ id, text, repeat, dueAt, status }) => ({ id, text, repeat, next: status === 'active' ? dueAt.toISOString() : null, on: status === 'active' })),
+            reminders: coming.map(({ id, text, repeat, dueAt, status }) => ({ id, text, repeat, at: dueAt.toISOString(), next: status === 'active' ? dueAt.toISOString() : null, on: status === 'active' })),
           },
         };
       }),

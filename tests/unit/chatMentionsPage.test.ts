@@ -316,7 +316,7 @@ describe('a search in the "@" list', () => {
 describe('Enter in the message field', () => {
   it.each([
     ['an "@" search', '@fer', ['Ferry timetable', 'Search for “fer”']],
-    ['the skills', '/', ['/remind', '/summary', 'New skill']],
+    ['the skills', '/', ['/remind', '/summary', 'Routines', 'New skill']],
   ])('sends nothing while the first answer to %s is on its way', async (_, typed, offer) => {
     const answers: Array<() => void> = [];
     const held = (reply: (body: Record<string, unknown>) => Reply) => (body: Record<string, unknown>) => (body.query === '' ? reply(body) : new Promise<Reply>((resolve) => answers.push(() => resolve(reply(body)))));
@@ -402,6 +402,7 @@ describe('the "/" list', () => {
       ['/monday', 'Write my update from monday to friday.', 'Edit /monday'],
       ['/remind', 'Set a reminder', ''],
       ['/summary', 'Sum up a chat', ''],
+      ['Routines', '', ''],
       ['New skill', '', ''],
     ]);
   });
