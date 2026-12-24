@@ -934,10 +934,13 @@ model MemoryChange {
   @@map("memory_changes")
 }
 
-// The person's switch of the notes; no row means on.
+// The person's switches; no row means on.
 model MemorySetting {
   userId  BigInt  @id @map("user_id")
+  // Rais's notes about them.
   enabled Boolean
+  // The morning brief.
+  brief   Boolean @default(true)
 
   @@map("memory_settings")
 }
@@ -1101,6 +1104,35 @@ model Skill {
   createdAt DateTime @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @map("updated_at") @db.Timestamptz(3)
 
+  schedule SkillSchedule?
+
   @@unique([userId, name])
   @@map("skills")
+}
+
+// When a skill runs by itself and answers in its person's private chat.
+model SkillSchedule {
+  skillId     String    @id @map("skill_id") @db.Uuid
+  userId      BigInt    @map("user_id")
+  // ISO weekdays, 1 Monday to 7 Sunday.
+  days        Int[]     @db.SmallInt
+  // Minutes after midnight on the Berlin wall clock.
+  minuteOfDay Int       @map("minute_of_day") @db.SmallInt
+  dueAt       DateTime  @map("due_at") @db.Timestamptz(3)
+  enabled     Boolean   @default(true)
+  // Dates in a row that brought no answer.
+  failures    Int       @default(0) @db.SmallInt
+  // failed: switched off by Rais, and not by the person.
+  paused      String?   @db.VarChar(8)
+  claimedAt   DateTime? @map("claimed_at") @db.Timestamptz(3)
+  // Claims taken for the current date.
+  attempts    Int       @default(0) @db.SmallInt
+  lastRunAt   DateTime? @map("last_run_at") @db.Timestamptz(3)
+  createdAt   DateTime  @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @map("updated_at") @db.Timestamptz(3)
+  skill       Skill     @relation(fields: [skillId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([userId])
+  @@index([enabled, dueAt])
+  @@map("skill_schedules")
 }

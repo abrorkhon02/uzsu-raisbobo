@@ -41,7 +41,7 @@ const TEXT_REFUSALS: Record<NoteTextProblem, string> = {
 /** What a call came to: `done` for the model's result, `refused` for its error. */
 export type NoteOutcome = { done: { status: string; count?: number } } | { refused: string };
 
-const askerOf = (context: ToolContext): number => (context.tier === 'exec' ? context.asker.telegramId : context.askerId);
+export const askerOf = (context: ToolContext): number => (context.tier === 'exec' ? context.asker.telegramId : context.askerId);
 
 /** Whether the chat is the asker's own private one: nowhere else are their notes shown or changed. */
 export const inOwnPrivateChat = (context: ToolContext): boolean =>

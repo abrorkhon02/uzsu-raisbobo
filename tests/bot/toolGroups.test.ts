@@ -127,7 +127,7 @@ describe('tools in groups', () => {
     await h.send(privateText(TG.amina, 'hello'));
     await h.send(privateText(TG.member, 'hello'));
 
-    expect(h.model.toolResults(1)[0]!.content).toBe('{"error":"There is no such group. The groups are: linear_lists, linear_changes, status, reminders, polls, memory, details, google_files, about."}');
+    expect(h.model.toolResults(1)[0]!.content).toBe('{"error":"There is no such group. The groups are: linear_lists, linear_changes, status, reminders, routines, polls, memory, details, google_files, about."}');
     expect(h.model.toolResults(3)[0]!.content).toBe('{"error":"There is no such group. The groups are: reminders, memory, google_files, about."}');
   });
 

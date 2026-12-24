@@ -47,6 +47,7 @@ export const COMPARE_QUESTIONS: readonly CompareQuestion[] = [
   ask('meeting-create', 'malika', 'ru', 'create_meeting', 'Создай созвон в пятницу в 18:00, тема: бюджет праздника, на 30 минут'),
   ask('meeting-list', 'anora', 'uz', 'list_meetings', "Qanday uchrashuvlarim bor?"),
   ask('reminder-set', 'nilufar', 'de', 'set_reminder', 'Erinnere mich morgen um 9 Uhr an die Anmeldung'),
+  ask('routine-set', 'amina', 'en', 'schedule_skill', 'Every Friday at 16:00 send me what is overdue'),
   ask('reminder-list', 'otabek', 'en', 'list_reminders', 'show my reminders'),
   ask('poll-create', 'anora', 'uz', 'create_poll', "So'rovnoma qil: qaysi kun qulay? Shanba yoki yakshanba", { chat: LEADERSHIP }),
   ask('poll-pin', 'jahon', 'en', 'pin_message', 'pin the latest poll', { chat: LEADERSHIP }),

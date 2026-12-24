@@ -35,7 +35,7 @@ export function nextReminderDue(dueAt: Date, repeat: ReminderRepeat, now: Date):
  * Telegram says the chat is gone or the bot may no longer write there: sending will never work. A group that moved to a
  * new id is not one of these: its reminder is retried like any failed send, so a repeating one lives on.
  */
-function chatUnreachable(error: unknown): boolean {
+export function chatUnreachable(error: unknown): boolean {
   return error instanceof GrammyError && (error.error_code === 403 || (error.error_code === 400 && /chat not found|message thread not found/i.test(error.description)));
 }
 

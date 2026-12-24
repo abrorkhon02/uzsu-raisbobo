@@ -7,6 +7,7 @@ import { sendBrief } from './brief/send';
 import type { BriefMessage } from './brief/types';
 import { CHAT_REMINDER_TICK_MS, runChatReminderTick } from './chatReminders';
 import { systemClock } from './clock';
+import { runScheduleTick, SCHEDULE_TICK_MS } from './skills/schedule';
 import { loadCalendarConfig } from './calendar/config';
 import { ConfigError, parseEnv } from './config';
 import { startWebServer, type WebServer } from './web/server';
@@ -349,6 +350,13 @@ async function main(): Promise<void> {
     runChatReminderTick({ store, api: app.bot.api, logger, clock: systemClock, linkTargets: app.linkTargets }),
     { runNow: true },
   );
+  const stopSchedules = scheduleEvery(
+    logger,
+    'skill_schedules',
+    SCHEDULE_TICK_MS,
+    () => runScheduleTick({ answer: { ...app.answerDeps, botUsername: () => (app.bot.isInited() ? app.bot.botInfo.username : undefined) }, delivery: app.delivery }),
+    { runNow: true },
+  );
   const { feedback, recaps } = app;
   // No tick at the start: a word written while the bot was down must first be read, or a recap above it would be edited.
   const stopRecaps = recaps === null ? null : scheduleEvery(logger, 'app_recaps', RECAP_TICK_MS, () => recaps.tick());
@@ -385,7 +393,7 @@ async function main(): Promise<void> {
             ...(pagesOn
               ? {
                   pages: { store, access: app.access, reads: app.answerDeps.memory, ...(app.answerDeps.memberPage === undefined ? {} : { memberPage: app.answerDeps.memberPage }), botToken: env.BOT_TOKEN },
-                  chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: env.BOT_TOKEN, ...(app.feedback === null ? {} : { feedback: app.feedback.desk }) },
+                  chat: { answer: { ...app.answerDeps, briefHour: env.BRIEF_HOUR, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: env.BOT_TOKEN, ...(app.feedback === null ? {} : { feedback: app.feedback.desk }) },
                 }
               : {}),
           })
@@ -418,6 +426,7 @@ async function main(): Promise<void> {
     stopReminders();
     stopPoll();
     stopChatReminders();
+    stopSchedules();
     stopFeedback?.();
     stopRecaps?.();
     stopIdeasDigest();

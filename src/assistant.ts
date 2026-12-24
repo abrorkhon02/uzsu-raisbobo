@@ -20,7 +20,7 @@ import { normalizeTurnUrl, readableEmails } from './format/links';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { Citations, markedSources, movedMarks, type MarkedText } from './format/citations';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, teamNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock, NOTES_BLOCK, NOTES_OFF } from './model/prompt';
+import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, teamNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock, NOTES_BLOCK, NOTES_OFF, SCHEDULED_RUN_RULE } from './model/prompt';
 import { languageOf } from './language';
 import type { People } from './people';
 import { namesOwnCard, NO_CARD_POSTED } from './model/cardClaims';
@@ -29,6 +29,7 @@ import { CHECK_FIRST, claimsUnchecked } from './model/unchecked';
 import { maxRequestCostMicroUsd, type SpendLedger } from './model/spend';
 import { containsEmail } from './notion/write';
 import { inOwnPrivateChat, shortNoteId } from './notes/noteTools';
+import { toolsOfTurn } from './skills/routineTools';
 import { typedBy, typedPart } from './notes/said';
 import { joinOrigins, oneGroup } from './pages/pageAccess';
 import type { AnswerRank, ConversationSummary, MemberRequestOutcome, SpendPool, Store } from './store/types';
@@ -36,7 +37,7 @@ import { canSummariseGroup, collectSummaryMaterial, fitSummary, loadSummaryRoles
 import { summaryDays, summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
 import type { Pick } from './text';
-import { CALENDAR_TOOL_NAMES, FOLLOW_UP_TOOLS, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, LOOKUP_TOOLS, mailTools, NOTE_TOOLS, TOOLS } from './tools/definitions';
+import { CALENDAR_TOOL_NAMES, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, LOOKUP_TOOLS, mailTools, NOTE_TOOLS, TOOLS } from './tools/definitions';
 import { CARD_GROUPS, groupedTools, groupsNamedIn, LOAD_TOOLS, roundMessages, TurnGroups, type GroupRules } from './tools/groups';
 import { closePings, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext, type FileTurn, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
@@ -638,8 +639,8 @@ export class Assistant {
       },
     };
     const notes = await this.notesAbout(offered);
-    // A follow-up's tool list is narrowed once, here, so what the model is offered and what dispatch honours are one list.
-    const turn = offered.context.turn?.followUpContext === undefined ? { ...offered, tools: [...offered.tools, ...notes.tools] } : { ...offered, tools: offered.tools.filter((tool) => isToolName(tool.name) && FOLLOW_UP_TOOLS.has(tool.name)) };
+    // The tool list of a follow-up, a scheduled run and a turn without routines is narrowed once, here, so what the model is offered and what dispatch honours are one list.
+    const turn = { ...offered, tools: toolsOfTurn(offered.context, [...offered.tools, ...notes.tools]) };
     const { clock, logger } = this.options;
     const lost = (): Ending | null => {
       logger.info({ event: 'access_lost' }, 'access lost while answering');
@@ -682,6 +683,7 @@ export class Assistant {
       ...(turn.teamNote === undefined ? [] : [{ type: 'text' as const, text: turn.teamNote }]),
       ...(groupNote === null ? [] : [{ type: 'text' as const, text: groupNote }]),
       ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
+      ...(turn.context.turn?.scheduled === true ? [{ type: 'text' as const, text: SCHEDULED_RUN_RULE }] : []),
       ...(corrected === null ? [] : [{ type: 'text' as const, text: newestCardBlock(corrected) }]),
       ...(changes === undefined ? [] : [{ type: 'text' as const, text: changedCardBlock(changes.card) }]),
       { type: 'text', text: turn.messageLabel },
@@ -1161,7 +1163,7 @@ export class Assistant {
 
   /**
    * What the turn gets of Rais's notes about the asker, nothing outside their private chat: the notes or the word that
-   * they are off, and the tools to change them, which a thread and a follow-up go without.
+   * they are off, and the tools to change them, which a thread, a follow-up and a scheduled run go without.
    */
   private async notesAbout({ context, userId }: Turn): Promise<{ block: string | null; tools: Anthropic.Tool[] }> {
     const none = { block: null, tools: [] };
@@ -1170,7 +1172,7 @@ export class Assistant {
       const { enabled, notes } = await this.options.store.notes.list(userId);
       if (!enabled) return { block: NOTES_OFF, tools: [] };
       const lines = notes.map((note) => `${shortNoteId(note)}, ${berlinDate(note.at)}, ${JSON.stringify(note.text)}`);
-      const readOnly = context.turn?.thread === true || context.turn?.followUpContext !== undefined;
+      const readOnly = context.turn?.thread === true || context.turn?.followUpContext !== undefined || context.turn?.scheduled === true;
       return { block: lines.length === 0 ? null : `${NOTES_BLOCK}\n${lines.join('\n')}`, tools: readOnly ? [] : NOTE_TOOLS };
     } catch (error) {
       logError(this.options.logger, error, 'notes_read_failed');

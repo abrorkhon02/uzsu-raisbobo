@@ -65,7 +65,7 @@ The scheduled brief, mail watch and alerts, application alerts, ideas digest, me
 
 ## Comparing two versions
 
-The 40 questions of `lab/compare/questions.ts` are asked in the lab of this checkout and of another one, and the two runs are set side by side: the tool called, model calls, group loads, tokens sent, dollars and seconds. One lab runs at a time. An older checkout needs nothing of `lab/compare`.
+The 41 questions of `lab/compare/questions.ts` are asked in the lab of this checkout and of another one, and the two runs are set side by side: the tool called, model calls, group loads, tokens sent, dollars and seconds. One lab runs at a time. An older checkout needs nothing of `lab/compare`.
 
 ```sh
 git worktree add --detach /tmp/rais-before <commit> && ln -s "$PWD/node_modules" /tmp/rais-before/node_modules

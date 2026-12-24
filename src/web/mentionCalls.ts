@@ -30,24 +30,24 @@ export interface MentionCalls {
   rowPicks: (userId: number, rows: readonly ChatContextRow[], rank: AnswerRank) => Promise<Map<number, ShownPick[]>>;
 }
 
+/**
+ * One read of a list. The tier may come from the minute's answer, since a send judges every pick and every tool again; a
+ * lookup that fails, of the tier or of the list, is `busy`, never an empty list.
+ */
+export async function fieldList({ access, logger }: Pick<AnswerTurnDeps, 'access' | 'logger'>, userId: number, read: (rank: AnswerRank) => Promise<ChatOutcome>): Promise<ChatOutcome> {
+  try {
+    const tier = await access.provenTier(userId, { retry: false });
+    if (tier === null) return { kind: 'busy' };
+    return tier.kind === 'none' ? { kind: 'refused' } : await read(tier.kind);
+  } catch (error) {
+    // A lookup that failed is in the log already.
+    if (!(error instanceof MembershipUnknown)) logError(logger, error, 'chat_list_failed');
+    return { kind: 'busy' };
+  }
+}
+
 /** The lists of the message field, "@" and "/", the skills a person writes, and the stored picks and skills of the questions a reader is shown. */
 export function mentionCalls({ answer, mayChange, holdsKey }: MentionCallDeps): MentionCalls {
-  /**
-   * One read of a list for the message field. The tier may come from the minute's answer, since a send judges every pick
-   * and every tool again; a lookup that fails, of the tier or of the list, is `busy`, never an empty list.
-   */
-  const fieldList = async (userId: number, read: (rank: AnswerRank) => Promise<ChatOutcome>): Promise<ChatOutcome> => {
-    try {
-      const tier = await answer.access.provenTier(userId, { retry: false });
-      if (tier === null) return { kind: 'busy' };
-      return tier.kind === 'none' ? { kind: 'refused' } : await read(tier.kind);
-    } catch (error) {
-      // A lookup that failed is in the log already.
-      if (!(error instanceof MembershipUnknown)) logError(answer.logger, error, 'chat_list_failed');
-      return { kind: 'busy' };
-    }
-  };
-
   const changing = (userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> => admitted(answer.access, userId, () => (mayChange(userId) ? work() : Promise.resolve({ kind: 'limited' })));
 
   /** Stored picks as this reader sees them now, a list for each question; a failed read costs the picks, never the messages. */
@@ -66,7 +66,7 @@ export function mentionCalls({ answer, mayChange, holdsKey }: MentionCallDeps): 
       /** The rows of the "@" list for what is typed, among one kind when the request names one. */
       async mentions(userId, { query, kind }) {
         if (typeof query !== 'string' || (kind !== undefined && !isMentionKind(kind))) return { kind: 'bad_request' };
-        return fieldList(userId, async (rank) => {
+        return fieldList(answer, userId, async (rank) => {
           const list = await answer.mentions.list({ userId, rank }, query, kind);
           return list === null ? { kind: 'bad_request' } : { kind: 'ok', body: list };
         });
@@ -74,7 +74,7 @@ export function mentionCalls({ answer, mayChange, holdsKey }: MentionCallDeps): 
 
       /** The rows of the "/" list: the person's own skills, then the built-in ones they may ask for now. */
       skills: (userId) =>
-        fieldList(userId, async (rank) => {
+        fieldList(answer, userId, async (rank) => {
           const reader = { userId, rank };
           const [own, builtIn] = await Promise.all([answer.store.skills.list(userId), answer.assistant.toolNames(reader).then((offered) => skillsOf(answer, reader, offered))]);
           const list = [...own, ...builtIn];

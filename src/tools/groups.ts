@@ -12,7 +12,7 @@ export const LOAD_TOOLS = 'load_tools';
 /** Loads the model may ask for in one turn; none of them costs a round of the step limit. */
 export const MAX_LOADS_PER_TURN = 3;
 
-export const TOOL_GROUPS = ['linear_lists', 'linear_changes', 'status', 'meetings', 'reminders', 'polls', 'notion_edit', 'memory', 'details', 'mail', 'google_files', 'code', 'about'] as const;
+export const TOOL_GROUPS = ['linear_lists', 'linear_changes', 'status', 'meetings', 'reminders', 'routines', 'polls', 'notion_edit', 'memory', 'details', 'mail', 'google_files', 'code', 'about'] as const;
 export type ToolGroup = (typeof TOOL_GROUPS)[number];
 
 /** The rules of each group for one tier; they travel with the group's tools. */
@@ -70,6 +70,10 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
   list_reminders: inGroup('reminders', 'list reminders'),
   cancel_reminder: inGroup('reminders', 'cancel a reminder'),
 
+  schedule_skill: inGroup('routines', 'answer something by itself every week or every day'),
+  list_routines: inGroup('routines', 'list what runs by itself'),
+  stop_routine: inGroup('routines', 'stop what runs by itself'),
+
   create_poll: inGroup('polls', 'post a poll'),
   close_poll: inGroup('polls', 'close a poll'),
   poll_results: inGroup('polls', 'read poll results'),
@@ -123,6 +127,9 @@ const GROUP_WORDS: Partial<Record<ToolGroup, RegExp>> = {
     '(?:schedule|set up|book|create|plan|arrange|cancel|move|reschedule) (?:an? |the |our |my )?(?:\\p{L}+ )?(?:call|meeting|meet)(?!\\p{L})|meetings?(?!\\p{L})|besprechung|(?:termin|treffen|anruf) .{0,40}(?:planen|ansetzen|erstellen|verschieben|absagen)|созвон|встреч[уиае](?!\\p{L})|uchrashuv|yig[\'ʻ’‘`]?ilish|учрашув|йиғилиш',
   ),
   reminders: words('remind (?:me|us|my|them|him|her|the|every)|reminders?(?!\\p{L})|erinner\\p{L}* (?:mich|uns|sie|ihn|das)|erinnerung|напомн|напомина|eslat(?!ma)|эслат'),
+  routines: words(
+    'every (?:day|morning|evening|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:daily|weekly|routines?)(?!\\p{L})|on schedule|(?:stop|pause|schedule) /|jede[nrs]? (?:tag|morgen|abend|woche|werktag|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)|täglich|wöchentlich|кажд\\p{L}* (?:день|утро|вечер|недел|понедельник|вторник|сред|четверг|пятниц|суббот|воскресень)|ежедневн|еженедельн|har (?:kuni|hafta|dushanba|seshanba|chorshanba|payshanba|juma|shanba|yakshanba)|ҳар (?:куни|ҳафта)',
+  ),
   polls: words('polls?(?!\\p{L})|(?:un)?pin (?:this|it|that|the)|umfrage|abstimmung|(?:pinn|hefte)\\p{L}* .{0,30}(?:nachricht|an(?!\\p{L}))|опрос|голосовани|закреп|открепи|so[\'ʻ’‘`]?rovnoma|сўровнома|ovoz berish|qadab qo[\'ʻ’‘`]?y|ping (?!(?:me|is|was|pong|time)(?!\\p{L}))\\p{L}|(?:ping|tag) (?:everyone|them|him|her|those|the|@)'),
   notion_edit: words('(?:create|add|write|append|update|change|edit|put) .{0,60}(?:notion)|(?:schreib|erstell|änder|ergänz)\\p{L}* .{0,60}notion|(?:созда|добав|запиш|измен)\\p{L}* .{0,60}(?:notion|ноушен)|notion\\p{L}* .{0,40}(?:qo[\'ʻ’‘`]?sh|yoz|yarat|o[\'ʻ’‘`]?zgartir)'),
   memory: words('forget (?:this|that|my) (?:message)|(?<!(?:n[\'’]t|not|never) )forget (?:this|that)(?= *(?:please *)?(?:[.,!?\n]|$))|save (?:this|that|it) (?:to|in|for|as)|vergiss (?:diese|meine) nachricht|забудь (?:это |моё |мое )?сообщени|сохрани (?:это|в)|(?:bu |shu )?xabarni unut|bilimlar bazasiga'),

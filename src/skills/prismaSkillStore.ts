@@ -20,11 +20,7 @@ export class PrismaSkillStore implements SkillStore {
       const own = await ownSkills(tx, userId);
       if (own.some((skill) => skill.name === name)) return 'taken';
       if (own.length >= SKILLS_MAX) return 'full';
-      const id = randomUUID();
-      await tx.$executeRaw`
-        INSERT INTO "skills" ("id", "user_id", "name", "text", "created_at", "updated_at")
-        VALUES (${id}::uuid, ${BigInt(userId)}, ${name}, ${text}, ${now}, ${now})`;
-      return { id, name, text };
+      return insertSkill(tx, userId, { name, text }, now);
     });
   }
 
@@ -43,12 +39,25 @@ export class PrismaSkillStore implements SkillStore {
   }
 
   private locked<T>(userId: number, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('skills', ${BigInt(userId)}))`;
-      return work(tx);
-    });
+    return withSkillsLock(this.prisma, userId, work);
   }
 }
 
-const ownSkills = (db: Prisma.TransactionClient, userId: number): Promise<OwnSkill[]> =>
+/** One transaction under the person's lock, which every write of their skills and schedules holds. */
+export function withSkillsLock<T>(prisma: PrismaClient, userId: number, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('skills', ${BigInt(userId)}))`;
+    return work(tx);
+  });
+}
+
+export async function insertSkill(tx: Prisma.TransactionClient, userId: number, { name, text }: SkillWords, now: Date): Promise<OwnSkill> {
+  const id = randomUUID();
+  await tx.$executeRaw`
+    INSERT INTO "skills" ("id", "user_id", "name", "text", "created_at", "updated_at")
+    VALUES (${id}::uuid, ${BigInt(userId)}, ${name}, ${text}, ${now}, ${now})`;
+  return { id, name, text };
+}
+
+export const ownSkills = (db: Prisma.TransactionClient, userId: number): Promise<OwnSkill[]> =>
   db.$queryRaw<OwnSkill[]>`SELECT "id", "name", "text" FROM "skills" WHERE "user_id" = ${BigInt(userId)} ORDER BY "name"`;

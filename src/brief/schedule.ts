@@ -88,7 +88,8 @@ export async function runBriefTick(options: BriefTickOptions): Promise<boolean> 
 /**
  * One recipient's brief. The row is the guarantee: an absent key is claimed,
  * a `failed` key of the same day is retried with one conditional update, and
- * a `running` or `finished` key is left alone. A recipient the exec rule does
+ * a `running` or `finished` key is left alone. For a recipient who switched the
+ * brief off the claim is finished without a brief. A recipient the exec rule does
  * not allow, before the build or just before the send, or a failure before
  * or during the send, moves the claim to
  * `failed`; once the send has returned, a failing
@@ -104,6 +105,12 @@ async function sendOne(options: BriefTickOptions, key: string, recipientId: numb
   }
   let sent = false;
   try {
+    if (!(await options.store.schedules.briefOn(recipientId))) {
+      // The day is over for the brief, so switching it on later brings tomorrow's; the reminder then brings the tasks.
+      await options.store.finishJobRuns([tasksOpenKey(berlinDate(now), recipientId)], now);
+      await options.store.finishJobRun(key, now);
+      return false;
+    }
     if (await withheld(options, key, recipientId, false)) return false;
     const result = await options.build(recipientId);
     if (await withheld(options, key, recipientId, true)) return false;

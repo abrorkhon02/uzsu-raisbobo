@@ -7,6 +7,7 @@ import { isIsoDate } from '../clock';
 import { MEMORY_DAYS, WINDOW_DAYS } from '../memory/constants';
 import type { PriorityChoice } from '../linear/types';
 import { hasNoAt, STORED_USERNAME_PATTERN } from '../register/fields';
+import { SKILL_TEXT_MAX } from '../skills/types';
 import { MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS } from '../statusRoundRules';
 import { REGISTER_COUNTRIES } from '../store/types';
 import { singleLine, textBlock } from '../text';
@@ -16,6 +17,8 @@ import { singleLine, textBlock } from '../text';
 // never change at runtime, so the tool block of the prompt stays cacheable.
 
 export const MAX_LISTED_ISSUES = 100;
+/** The weekdays of schedule_skill, in ISO order. */
+export const ROUTINE_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 /**
  * Most matching issues read before sorting by due date and cutting to the
  * listed maximum. Linear cannot sort by due date, so every match up to this
@@ -502,6 +505,17 @@ export const inputSchemas = {
     target: z.enum(REMINDER_TARGETS, { error: `target must be one of ${REMINDER_TARGETS.join(', ')}` }),
   }),
   list_reminders: z.object({}),
+  schedule_skill: z.object({
+    name: z.string({ error: 'name must be a string' }).trim().min(1, 'name must not be empty').max(60, 'name is too long'),
+    days: z
+      .array(z.enum(ROUTINE_DAYS, { error: `each day must be one of ${ROUTINE_DAYS.join(', ')}` }), { error: 'days must be a list of weekdays' })
+      .min(1, 'days needs at least one weekday')
+      .max(7, 'days has at most seven weekdays'),
+    time: z.string({ error: 'time must be a string' }).trim().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'time must be one Berlin time such as 09:00'),
+    text: z.string({ error: 'text must be a string' }).trim().min(1, 'text must not be empty').max(SKILL_TEXT_MAX, `text must be at most ${SKILL_TEXT_MAX} characters`).optional(),
+  }),
+  list_routines: z.object({}),
+  stop_routine: z.object({ name: z.string({ error: 'name must be a string' }).trim().min(1, 'name must not be empty').max(60, 'name is too long') }),
   create_meeting: z.object({
     title: lineText('title', MAX_MEETING_TITLE_CHARS),
     start: meetingStart(),
@@ -638,6 +652,9 @@ export const POLL_WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['create_poll', '
 /** The reminder tools, both tiers. */
 export const REMINDER_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['set_reminder', 'list_reminders', 'cancel_reminder']);
 
+/** The tools for skills that run by themselves, exec tier only, and only where `mayPlanRoutines`. */
+export const ROUTINE_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['schedule_skill', 'list_routines', 'stop_routine']);
+
 /** The meeting tools, every tier: create, update and cancel post a card; list reads. Offered only while the calendar is on. */
 export const CALENDAR_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['create_meeting', 'list_meetings', 'update_meeting', 'cancel_meeting']);
 
@@ -690,8 +707,11 @@ export const LINEAR_READ_TOOLS: ReadonlySet<string> = new Set<ToolName>(['list_i
 /** Every tool that looks something up and changes nothing, summarize_chat aside: once one gave a result, a chat summary no longer ends the turn. */
 export const LOOKUP_TOOLS: ReadonlySet<string> = new Set<string>([
   ...LINEAR_READ_TOOLS,
-  ...(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'find_people', 'status_round_report', 'list_meetings', 'list_reminders', 'poll_results', 'list_missing_details', 'search_mail', 'get_mail', 'read_google_file', 'ask_code', 'whats_new'] satisfies ToolName[]),
+  ...(['search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'find_people', 'status_round_report', 'list_meetings', 'list_reminders', 'list_routines', 'poll_results', 'list_missing_details', 'search_mail', 'get_mail', 'read_google_file', 'ask_code', 'whats_new'] satisfies ToolName[]),
 ]);
+
+/** The only tools a skill that runs by itself is offered and may run: nobody is there to press a card or to ask for a change. */
+export const SCHEDULED_TOOLS: ReadonlySet<string> = new Set<string>([...LOOKUP_TOOLS, 'summarize_chat'].filter((name) => !ROUTINE_TOOL_NAMES.has(name)));
 
 /** The Linear invite tool, exec tier only: it posts a card and invites or adds the person on the press. Never offered to officers or members. */
 export const LINEAR_INVITE_TOOLS: ReadonlySet<string> = new Set<ToolName>(['linear_invite']);
@@ -1444,6 +1464,34 @@ export const REMINDER_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** Skills that run by themselves. They write at once, without a card, like a private reminder. */
+export const ROUTINE_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'schedule_skill',
+    description: `Run one of the person's own skills by itself on weekdays at one Berlin time, or change when it runs. Without text the skill must exist. With text a new skill is saved first, so that a wish such as "every Monday at 9 send me what is late" works in one call. It is set at once, with no card. Follow the rules of the routines group.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'The name of the skill without the slash. For a new one a short name of your own, one word, in the language of the person.' },
+        days: { type: 'array', items: { type: 'string', enum: [...ROUTINE_DAYS] }, description: 'The weekdays; all seven for every day.' },
+        time: { type: 'string', description: 'Berlin time, HH:MM.' },
+        text: { type: 'string', maxLength: SKILL_TEXT_MAX, description: 'Only for a new skill: what you are asked each time, as the person would type it, without the days and the time.' },
+      },
+      required: ['name', 'days', 'time'],
+    },
+  },
+  {
+    name: 'list_routines',
+    description: "The person's skills that run by themselves, with days, Berlin time, the next date and whether they are on, off or paused.",
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'stop_routine',
+    description: 'Stop a skill of the person from running by itself. The skill stays and still works when they send it.',
+    input_schema: { type: 'object', properties: { name: { type: 'string', description: 'The name of the skill without the slash.' } }, required: ['name'] },
+  },
+];
+
 /** Rais's notes about the person asking. They write at once, without a card: the line under the answer has its own undo. */
 export const NOTE_TOOLS: Anthropic.Tool[] = [
   {
@@ -1591,6 +1639,6 @@ function knowledgeTools(notion: boolean): Anthropic.Tool[] {
  * same order, so the tool block stays cacheable.
  */
 export function toolList({ knowledge = false, mail = [], calendar = false, code = false, ideas = false, feedback = false, details = false }: ToolFeatures & { mail?: readonly string[] } = {}): Anthropic.Tool[] {
-  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? [...OWN_DETAILS_TOOLS, ...MISSING_DETAILS_TOOLS] : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...ROUTINE_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? [...OWN_DETAILS_TOOLS, ...MISSING_DETAILS_TOOLS] : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
   return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }
