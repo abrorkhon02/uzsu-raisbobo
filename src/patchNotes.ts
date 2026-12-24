@@ -385,6 +385,20 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Rais only answers questions in threads. Ask him in a chat when he should change something.',
     ],
   },
+  {
+    id: '2026-12-24-1',
+    version: '0.34',
+    date: '2026-12-24',
+    title: 'Your own skills',
+    items: [
+      'Give a request you send often a name, then just send the name: /monday. Type / in the Mini App and choose New skill, or save a message you already sent.',
+      'Your skills are only yours. They work in the Mini App and in your private chat with Rais.',
+      'Executives and leadership can say "run /monday every Monday at 9" and the answer arrives by itself, up to three skills each.',
+      'Type / and open Routines to see what comes by itself: the daily brief, your skills and your reminders. Switch each on or off there.',
+      'Send /skills to see everything Rais can do for you, and /cases to see the feedback you sent.',
+      'The daily brief now starts with your meetings of the day, and in the Mini App it is a card you can read at a glance.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

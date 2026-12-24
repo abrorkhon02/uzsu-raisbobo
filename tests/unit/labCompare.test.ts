@@ -148,9 +148,9 @@ describe('the scripted model after an answer was sent back', () => {
 });
 
 describe('the questions of a comparison', () => {
-  it('are fifty-three with their own names, twelve of them without a tool', () => {
-    expect(COMPARE_QUESTIONS).toHaveLength(53);
-    expect(new Set(COMPARE_QUESTIONS.map(({ id }) => id)).size).toBe(53);
+  it('are fifty-four with their own names, twelve of them without a tool', () => {
+    expect(COMPARE_QUESTIONS).toHaveLength(54);
+    expect(new Set(COMPARE_QUESTIONS.map(({ id }) => id)).size).toBe(54);
     expect(COMPARE_QUESTIONS.filter(({ tool }) => tool === 'none')).toHaveLength(12);
   });
 

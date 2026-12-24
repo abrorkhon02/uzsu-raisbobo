@@ -17,8 +17,10 @@ import type { ShownNoteChange } from '../notes/types';
 import type { Mentions, ReadPicks, ShownPick } from '../mentions/mentions';
 import { samePicks } from '../mentions/picks';
 import type { Person } from '../people';
+import { resolveSkill, type ResolvedSkill } from '../skills/resolve';
 import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, MentionPick, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
+import { sendScheduledAnswer, type ScheduledRun } from './scheduledAnswer';
 import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeepSummary, type KeptAnswer } from './keepAnswer';
 import type { LiveStatusHandle } from './liveStatus';
@@ -45,7 +47,9 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
   }
 }
 
-export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberPage' | 'pages' | 'spend' | 'transcribe' | 'work'> & {
+export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberPage' | 'pages' | 'spend' | 'transcribe' | 'work' | 'brief' | 'briefRecipients'> & {
+  /** The Berlin hour the morning brief comes at, which the app shows. */
+  briefHour?: number;
   /** What a question may name with "@", and what the web chat's list offers. */
   mentions: Mentions;
   /** The bot's own username, once known: t.me links to it stay clickable, as in the chat. */
@@ -170,7 +174,10 @@ export interface AnswerTurnInput {
   /** The question starts the conversation, which is stored with it and goes again when the turn comes to nothing. */
   start?: ConversationStart;
   senderName: string;
-  /** The person's own words: the typed text, which may be empty when there are files, or with `voice` the transcript of their recording. */
+  /**
+   * The person's own words: the typed text, which may be empty when there are files, or with `voice` the transcript of their
+   * recording. A typed "/name" of a skill is stored as typed, and the model is asked the skill's sentence.
+   */
   text: string;
   /** `text` was spoken: it is stored behind the marker of a voice message, as in the private chat, and is otherwise treated as typed. */
   voice?: true;
@@ -193,6 +200,8 @@ export interface AnswerTurnInput {
   othersText?: true;
   /** What the question names with "@", as the page sent it: read again by the rank of this turn. */
   picks?: readonly MentionPick[];
+  /** A skill asks by itself: `text` is its "/name", the turn only looks things up, and the answer goes to the private Telegram chat. */
+  scheduled?: ScheduledRun;
   /** Told the id of the question's row, of the row on what was changed, if any, and of the answer's row, each before that row is stored. */
   onRow?: (messageId: number) => void;
 }
@@ -293,7 +302,7 @@ export const privateTurnKey = (userId: number, conversationId: ConversationId): 
  */
 export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): Promise<AnswerTurnResult> {
   const tier = await deps.access.tier(input.userId, { fresh: true });
-  if (tier.kind === 'none') return { kind: 'refused' };
+  if (tier.kind === 'none' || (input.scheduled !== undefined && tier.kind !== 'exec')) return { kind: 'refused' };
   let path = pathOf(tier);
   // Until a follow-up is admitted, a failure reports at least the page's tier, so the caller refuses anyone the page would.
   let rank = input.followUp === undefined ? pathRank(path) : higherRank(pathRank(path), input.followUp.requiredTier);
@@ -325,13 +334,16 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
       // Before a slot is taken and anything is stored: a read that fails fails the send, and its retry reads again.
       const picks = await readPicks(deps, input.userId, rank, input.picks ?? []);
       if (picks === 'busy') return { kind: 'busy' };
+      const skill = await skillIn(deps, input, rank);
+      // Renamed or deleted since it was due: its name is no question of its own.
+      if (input.scheduled !== undefined && skill?.skill.id !== input.scheduled.skillId) return { kind: 'refused' } as const;
       const standing = await standingQuestion(deps, input, picks.kept);
       try {
-        return await runTurn(deps, { ...input, onRow }, path, rank, picks, standing);
+        return await runTurn(deps, { ...input, onRow }, path, rank, picks, standing, skill);
       } catch (error) {
         // Still under the lock: a question that waits for this one finds the conversation it started gone, never half gone.
         // A question taken over was there before this turn and stays; a turn that changed something ends with an answer instead.
-        if (input.start !== undefined && questionId !== undefined && standing === undefined) {
+        if ((input.start !== undefined || input.scheduled !== undefined) && questionId !== undefined && standing === undefined) {
           await withdraw(deps, input, questionId).catch((failure: unknown) => logError(deps.logger, failure, 'conversation_not_withdrawn'));
         }
         throw error;
@@ -344,6 +356,24 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
 
 function pathOf(tier: Exclude<Awaited<ReturnType<AnswerTurnDeps['access']['tier']>>, { kind: 'none' }>): Path {
   return tier.kind === 'exec' ? { tier: 'exec', person: tier.person } : { tier: 'member', officer: tier.kind === 'officer' };
+}
+
+/** The skill a typed question runs; words for a card run none, and the brief follows no other answer. */
+async function skillIn(deps: AnswerTurnDeps, { userId, text, voice, change, followUp }: AnswerTurnInput, rank: AnswerRank): Promise<ResolvedSkill | undefined> {
+  if (voice === true || change !== undefined) return undefined;
+  const skill = await resolveSkill(deps, { userId, rank }, text, 'web');
+  return skill?.brief !== undefined && followUp !== undefined ? undefined : skill;
+}
+
+/** The brief as the answer of a turn. */
+async function briefReply({ logger }: Pick<AnswerTurnDeps, 'logger'>, brief: NonNullable<ResolvedSkill['brief']>, userId: number, live: LiveStatusHandle): Promise<Reply> {
+  try {
+    const { card, counts } = await brief.build(userId);
+    logger.info({ event: 'brief_sent', ...counts }, 'morning brief sent');
+    return { kind: 'model', text: card.markdown, sources: [], turnUrls: new Set(), card: true };
+  } finally {
+    await live.stop();
+  }
 }
 
 /** Whether the conversation of a turn is still there; the main chat always is. */
@@ -405,9 +435,11 @@ async function standingQuestion({ memory, store }: Pick<AnswerTurnDeps, 'memory'
   return { id: row.messageId, at: row.date };
 }
 
-/** `picks`: what the question names, as they stand now. `standing`: the stored question this turn takes over, when it repeats one. */
-async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank, picks: ReadPicks, standing: { id: number; at: Date } | undefined): Promise<AnswerTurnResult> {
-  const { userId, conversationId, senderName, text } = input;
+/** `picks`: what the question names, as they stand now. `standing`: the stored question this turn takes over, when it repeats one. `skill`: what it runs. */
+async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path, rank: AnswerRank, picks: ReadPicks, standing: { id: number; at: Date } | undefined, skill: ResolvedSkill | undefined): Promise<AnswerTurnResult> {
+  const { userId, conversationId, senderName } = input;
+  // The sentence of a skill is the person's own words as much as what they typed.
+  const text = skill?.asked ?? input.text;
   const { memory, store, clock } = deps;
   const files = input.files ?? [];
   const asked = text === '' && files.length > 0 ? FILE_QUESTION : text;
@@ -481,6 +513,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     pings: newTurnPings(),
     askerText: text,
     ...(input.thread === true ? { thread: true as const } : {}),
+    ...(input.scheduled === undefined ? {} : { scheduled: true as const }),
     ...(input.othersText === true ? { othersText: true as const } : {}),
     ...(changes === undefined ? {} : { changes }),
     ...(input.quoted === undefined && changes === undefined ? {} : { quoted: joinOrigins(input.quoted, changes?.origins) }),
@@ -493,24 +526,26 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const chat = { id: userId, type: 'private' as const };
   const live = input.live ?? deps.work.open(userId, conversationId);
   const reply =
-    path.tier === 'exec'
-      ? await askAssistant(deps, {
-          tier: 'exec',
-          question: { text: asked, deep: false, reactions: true, files: attached, ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, conversationId, chat, turn: facts } },
-          live,
-        })
-      : await askAssistant(deps, {
-          tier: 'member',
-          question: {
-            text: asked,
-            reactions: true,
-            files: attached,
-            ...(slot === undefined ? {} : { slot }),
-            ...(replyContext === undefined ? {} : { replyContext }),
-            context: { tier: 'member', askerId: userId, ...(path.officer ? { officer: true } : {}), placement, conversationId, chat, turn: facts },
-          },
-          live,
-        });
+    skill?.brief !== undefined
+      ? await briefReply(deps, skill.brief, userId, live)
+      : path.tier === 'exec'
+        ? await askAssistant(deps, {
+            tier: 'exec',
+            question: { text: asked, deep: false, onDefaultModel: skill !== undefined, ...(input.scheduled === undefined ? { reactions: true as const } : {}), files: attached, ...(replyContext === undefined ? {} : { replyContext }), context: { tier: 'exec', asker: path.person, placement, conversationId, chat, turn: facts } },
+            live,
+          })
+        : await askAssistant(deps, {
+            tier: 'member',
+            question: {
+              text: asked,
+              reactions: true,
+              files: attached,
+              ...(slot === undefined ? {} : { slot }),
+              ...(replyContext === undefined ? {} : { replyContext }),
+              context: { tier: 'member', askerId: userId, ...(path.officer ? { officer: true } : {}), placement, conversationId, chat, turn: facts },
+            },
+            live,
+          });
   try {
     const result = await concludeTurn(deps, input, path, { reply, rank, facts, stored, question, dropped, toldId, answerId, takenOver: standing !== undefined, recordQuestion });
     // Access may have been lost for a moment only: then what was changed is still to be told, and the caller reads the access again.
@@ -622,7 +657,7 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
     if (refused || allowed === 'unknown') {
       // A question whose turn left something behind stays, or the answer that says so would be hidden with it. One put off
       // stays for the retry to take over, unless the retry would store it a second time.
-      if (!takenOver && !leftBehind(facts) && (refused || !mayTakeOver(input))) await withdraw(deps, input, questionId);
+      if (!takenOver && !leftBehind(facts) && (refused || !mayTakeOver(input) || input.scheduled !== undefined)) await withdraw(deps, input, questionId);
       return { kind: refused ? 'refused' : 'busy' };
     }
   }
@@ -632,6 +667,17 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
 
   const answerTier: AnswerTier = path.tier;
   const fixedLine = isFixedLine(reply);
+  if (input.scheduled !== undefined) {
+    const asked = { id: questionId, text: input.text };
+    const answer =
+      fixedLine || reply.kind === 'fixed'
+        ? null
+        : await sendScheduledAnswer(deps, input.scheduled, { reply, links: linksOf(deps, input, reply.kind === 'model' ? reply : { turnUrls: new Set<string>() }, facts, answerTier), userId, question: asked, bound: joinOrigins(facts.quoted) });
+    // Nothing came of it, or only a line that gets no row, so the chat shows no question either; a question that stood
+    // there before is the person's.
+    if ((answer === null || reply.kind === 'summary_line') && !takenOver) await withdraw(deps, input, questionId);
+    return { kind: 'answered', question, answer: answer === null ? null : { id: answer.id, at: clock(), markdown: answer.text, sources: [] }, rank };
+  }
   const keep = { tier: answerTier, rank, ...(fixedLine ? {} : joinOrigins(input.followUp, facts.quoted)), row: { chatId: userId, conversationId, threadId: null, chatTitle: null, replyTo: questionId, askerId: userId } };
   const { shown, kept } =
     reply.kind === 'summary'
@@ -734,6 +780,19 @@ async function stillAllowed(deps: AnswerTurnDeps, userId: number, path: Path): P
   return proven === null ? 'unknown' : holds(proven.kind) ? 'open' : 'closed';
 }
 
+/** The links a model answer of this turn may hold. */
+function linksOf(deps: AnswerTurnDeps, input: AnswerTurnInput, reply: Pick<Extract<Reply, { kind: 'model' }>, 'turnUrls' | 'pointedUrls'>, facts: TurnFacts, tier: AnswerTier): LinkPolicy {
+  const register = tier === 'exec' && facts.pings?.closed !== true ? facts.pings : undefined;
+  return {
+    telegram: withBotUsername(deps.linkTargets, deps.botUsername?.()),
+    asker: facts.askerText ?? input.text,
+    open: true,
+    turnUrls: reply.turnUrls,
+    ...(reply.pointedUrls === undefined ? {} : { pointedUrls: reply.pointedUrls }),
+    ...(register ? { register } : {}),
+  };
+}
+
 /** A model answer as the web chat shows it: screened, with the link rule applied, and paged when it is long. */
 async function modelAnswer(
   deps: AnswerTurnDeps,
@@ -742,16 +801,10 @@ async function modelAnswer(
   facts: TurnFacts,
   keep: Omit<KeepInput, 'page'>,
 ): Promise<{ shown: Omit<AnswerTurnAnswer, 'id' | 'at'>; kept: KeptAnswer }> {
+  // The brief is built by code from fresh reads: every link and every escape in it is its own, and it stays whole.
+  if (reply.card === true) return { shown: { markdown: reply.text, sources: [] }, kept: await keepAnswer(deps, { ...keep, page: null }) };
   const { tier } = keep;
-  const register = tier === 'exec' && facts.pings?.closed !== true ? facts.pings : undefined;
-  const policy: LinkPolicy = {
-    telegram: withBotUsername(deps.linkTargets, deps.botUsername?.()),
-    asker: input.text,
-    open: true,
-    turnUrls: reply.turnUrls,
-    ...(reply.pointedUrls === undefined ? {} : { pointedUrls: reply.pointedUrls }),
-    ...(register ? { register } : {}),
-  };
+  const policy = linksOf(deps, input, reply, facts, tier);
   const filtered = filterMarkdownLinks(reply.text, policy);
   // A code answer is judged before and after the link rule, and is never stored as a page, as in the chat.
   if (reply.code === true) {

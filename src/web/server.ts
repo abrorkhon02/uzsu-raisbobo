@@ -265,11 +265,11 @@ type RawAction = 'upload' | 'voice';
 
 const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', 'routines', 'routine_switch', 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | RawAction | 'feedback' | null {
-  const match = /^\/api\/chat\/([a-z]+)$/.exec(pathname);
+  const match = /^\/api\/chat\/([a-z_]+)$/.exec(pathname);
   return match !== null && CHAT_ACTIONS.has(match[1]!) ? (match[1] as ChatAction | RawAction | 'feedback') : null;
 }
 

@@ -129,8 +129,8 @@ export const feedbackCopy = {
   gone: 'This card is closed. Write /feedback to start again.',
   cancelled: 'Cancelled. Nothing was sent.',
   sent: (reference: string): string => `Sent. Your case is ${reference}.`,
-  sentAnonymously: (key: string): string => `Sent anonymously. Your access key, shown only once:\n<code>${escapeHtml(key)}</code>\nRais cannot write to you about it. Send the key here to read replies.`,
-  keyAlert: (key: string): string => `Sent. Your access key, shown only once: ${key}\nRais cannot write to you about it. Send the key here to read replies.`,
+  sentAnonymously: (key: string): string => `Sent anonymously. Rais cannot write to you about it.\nOptional: keep this key to read replies here. It is shown only once.\n<code>${escapeHtml(key)}</code>`,
+  keyAlert: (key: string): string => `Sent anonymously. Rais cannot write to you about it.\nOptional: keep this key to read replies here. It is shown only once.\n${key}`,
   chatKeeps: 'This chat keeps what you typed. The readers do not see your name.',
   operator: 'A feedback case has no reader. Check the feedback settings.',
   uncertain: (reference: string, route: Route, count: number): string =>

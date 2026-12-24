@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fire } from '../helpers/fakeDom';
-import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
+import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
 // The feedback form and "My cases": the real page offers them from the composer and calls the feedback endpoint.
 
@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 /** The chat with feedback switched on; `ops` answers the feedback call by its `op`, `serve` any other path. */
-async function open(ops: Record<string, Answer> = {}, serve: Record<string, Answer> = {}): Promise<Page> {
+async function open(ops: Record<string, Answer> = {}, serve: Record<string, Answer> = {}, launch: Partial<OpenOptions> = {}): Promise<Page> {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => local.get(key) ?? null,
     setItem: (key: string, value: string) => void local.set(key, value),
@@ -39,6 +39,7 @@ async function open(ops: Record<string, Answer> = {}, serve: Record<string, Answ
   });
   const answers: Record<string, Answer> = { start: () => START, readers: () => READERS, ...ops };
   const page = await openPage('index.html', {
+    ...launch,
     navigator: { clipboard: { writeText: (text: string) => Promise.resolve(void clipboard.push(text)) } },
     serve: {
       '/api/chat/history': () => ok({ rows: [], mark: 'm', answering: false }),
@@ -130,26 +131,59 @@ describe('the feedback pages', () => {
     expect([page.find('.fbmine').hidden, said(page, '.fbmine h2'), said(page, '.fbch')]).toEqual([false, 'My cases', 'A shared calendar']);
   });
 
-  it('shows an anonymous key once, asks before it is lost, and keeps neither the key nor the text', async () => {
+  it('says Sent after an anonymous report, offers the key, closes on Done without asking, and keeps neither the key nor the text', async () => {
     const page = await open({ send: () => ok({ state: 'sent', key: KEY }) });
+    const held = telegramHolds();
     await fromMenu(page, 'feedback-open');
     await act(page, 'fb-anon');
     await write(page, 'The treasurer signs alone');
     await act(page, 'fb-send');
-    expect([said(page, '.fbcode'), calls(page, 'send')[0]?.anonymous]).toEqual(['K7QM-2XPA-9RTD-4HWE', true]);
-
-    await act(page, 'fb-done');
-
-    expect([said(page, '#fbasktitle'), said(page, '.fbcode')]).toEqual(['Close without copying the key?', 'K7QM-2XPA-9RTD-4HWE']);
-    await press(page, '.row2 [data-action="fb-stay"]');
+    expect([said(page, '.fbkey h3'), said(page, '#fbwant'), said(page, '.fbcode'), said(page, '#fbonce'), calls(page, 'send')[0]?.anonymous]).toEqual([
+      'Sent',
+      'Want to read replies? Keep this key.',
+      'K7QM-2XPA-9RTD-4HWE',
+      'It is shown once.',
+      true,
+    ]);
+    expect(held).toEqual({ closing: false, swipes: true });
     await act(page, 'fb-copy');
     expect(clipboard).toEqual(['K7QM-2XPA-9RTD-4HWE']);
 
+    // A second tap meant for Send, in whose place Done now stands.
+    await act(page, 'fb-done');
+    expect(page.find('.fbpage').hidden).toBe(false);
+    await vi.advanceTimersByTimeAsync(600);
     await act(page, 'fb-done');
 
-    expect(page.find('.fbpage').hidden).toBe(true);
+    expect([page.find('.fbpage').hidden, page.doc.body.querySelector('#fbasktitle')]).toEqual([true, null]);
     expect(kept(page)).not.toContain('K7QM');
     expect(kept(page)).not.toContain('treasurer');
+  });
+
+  it.each([
+    ['brings no keyboard up on a phone', { coarsePointer: true }, false],
+    ['may go back to the field with a mouse', { finePointer: true }, true],
+  ])('after a report opened by /feedback is sent or left, the page %s', async (_name, pointer, focused) => {
+    const page = await open({ send: () => ok({ state: 'sent', reference: 'F-14' }) }, {}, pointer);
+    const after = async (leave: () => Promise<void>): Promise<boolean[]> => {
+      await sendText(page, '/feedback');
+      await write(page, 'The lift is stuck');
+      await leave();
+      return [page.find('.fbpage').hidden, page.doc.activeElement === page.byId('text')];
+    };
+
+    expect(await after(() => act(page, 'fb-send'))).toEqual([true, focused]);
+    expect(await after(() => page.back())).toEqual([true, focused]);
+  });
+
+  it('turns the Anonymous switch where it stands, so that it moves rather than jumps', async () => {
+    const page = await open();
+    await fromMenu(page, 'feedback-open');
+    const standing = page.find('[data-action="fb-anon"]');
+
+    await act(page, 'fb-anon');
+
+    expect([page.find('[data-action="fb-anon"]') === standing, standing.getAttribute('aria-checked')]).toEqual([true, 'true']);
   });
 
   it('shows the new readers when they changed, and sends again only on a second press', async () => {
@@ -345,7 +379,7 @@ describe('the feedback pages', () => {
     return held;
   };
 
-  it('asks before a key or unsent words are left behind but not while a send runs, and holds Telegram meanwhile', async () => {
+  it('asks before unsent words are left behind but not before a key or while a send runs, and holds Telegram meanwhile', async () => {
     let release: (reply: Reply) => void = () => {};
     const heldBack = (): Promise<Reply> =>
       new Promise((resolve) => {
@@ -377,12 +411,9 @@ describe('the feedback pages', () => {
     await act(page, 'fb-anon');
     await write(page, 'The window');
     await act(page, 'fb-send');
-    await page.back();
-    expect([question('fbasktitle'), held.closing]).toEqual(['Close without copying the key?', true]);
-    await press(page, '.mb[data-action="fb-stay"]');
-    await act(page, 'fb-copy');
     expect(held).toEqual({ closing: false, swipes: true });
-    await act(page, 'fb-done');
+    await page.back();
+    expect([page.find('.fbpage').hidden, question('fbasktitle')]).toEqual([true, null]);
 
     await fromMenu(page, 'cases-open');
     await press(page, '[data-action="fbc-case"]');
@@ -404,8 +435,8 @@ describe('the feedback pages', () => {
     expect([page.find('.fbpage').hidden, question('fbasktitle'), held.closing]).toEqual([true, null, true]);
     release(ok({ state: 'sent', key: KEY }));
     await flush();
-    expect([page.find('.fbpage').hidden, said(page, '.fbcode'), held.closing]).toEqual([false, 'K7QM-2XPA-9RTD-4HWE', true]);
-    await act(page, 'fb-copy');
+    expect([page.find('.fbpage').hidden, said(page, '.fbcode'), held.closing]).toEqual([false, 'K7QM-2XPA-9RTD-4HWE', false]);
+    await vi.advanceTimersByTimeAsync(600);
     await act(page, 'fb-done');
 
     await fromMenu(page, 'cases-open');
@@ -425,6 +456,34 @@ describe('the feedback pages', () => {
     release({ status: 500, body: null });
     await flush();
     expect(page.doc.body.querySelectorAll('.toast span').map((node) => node.textContent)).toContain('Not sent. Try again.');
+  });
+
+  it('holds Telegram for a key that came while another page held words, until the key has been on the page', async () => {
+    let release: (reply: Reply) => void = () => {};
+    const mine = { reference: 'F-12', kind: 'IDEA', status: 'RECEIVED', text: 'A shared calendar', day: '2026-03-10' };
+    const page = await open({
+      send: () => new Promise((resolve) => (release = resolve)),
+      cases: () => ok({ cases: [mine] }),
+      case: () => ok({ state: 'done', case: { ...mine, entries: [] } }),
+    });
+    const held = telegramHolds();
+    await fromMenu(page, 'feedback-open');
+    await act(page, 'fb-anon');
+    await write(page, 'The roof');
+    await act(page, 'fb-send');
+    await page.back();
+    await fromMenu(page, 'cases-open');
+    await press(page, '[data-action="fbc-case"]');
+    await page.type(page.find('.fbans input'), 'It is broken again');
+    release(ok({ state: 'sent', key: KEY }));
+    await flush();
+    const covered = page.find('.fbpage').hidden;
+    await page.type(page.find('.fbans input'), '');
+    expect([covered, held.closing]).toEqual([true, true]);
+
+    await press(page, '.toast .onward');
+
+    expect([said(page, '.fbcode'), held.closing]).toEqual(['K7QM-2XPA-9RTD-4HWE', false]);
   });
 
   it('keeps what came back from a refusal with no key to cut out of it in the page only, until the field is emptied or sent', async () => {
@@ -523,6 +582,21 @@ describe('the feedback pages', () => {
       },
     });
     expect([arrived.find('.fbpage').hidden, arrived.find('.fbta').value]).toEqual([false, '']);
+  });
+
+  it.each(['/cases', '/my-cases', '/My_Cases'])('opens My cases for %s and sends nothing', async (typed) => {
+    const page = await open({ cases: () => ok({ cases: [] }) });
+
+    await sendText(page, typed);
+
+    expect([calls(page, 'cases').length, page.byId('text').value, page.requests.filter(({ path }) => path === '/api/chat/send')]).toEqual([1, '', []]);
+  });
+
+  it('opens My cases for the start_param cases', async () => {
+    const page = await open({ cases: () => ok({ cases: [] }) }, {}, { startParam: 'cases', authDate: '1773144000' });
+    await flush();
+
+    expect(calls(page, 'cases')).toHaveLength(1);
   });
 
   it('keeps Feedback and My cases in the plus menu past the daily limit', async () => {

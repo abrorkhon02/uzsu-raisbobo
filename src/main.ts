@@ -4,10 +4,13 @@ import { syncPrivateMenus } from './commandMenu';
 import { createBriefBuilder } from './brief/build';
 import { BRIEF_INTERVAL_MS, createBriefTick } from './brief/schedule';
 import { sendBrief } from './brief/send';
+import { meetingsToday } from './brief/today';
 import type { BriefMessage } from './brief/types';
 import { CHAT_REMINDER_TICK_MS, runChatReminderTick } from './chatReminders';
 import { systemClock } from './clock';
+import { runScheduleTick, SCHEDULE_TICK_MS } from './skills/schedule';
 import { loadCalendarConfig } from './calendar/config';
+import type { Meetings } from './calendar/meetings';
 import { ConfigError, parseEnv } from './config';
 import { startWebServer, type WebServer } from './web/server';
 import { buildKeyterms, elevenLabsTranscriber } from './model/transcribe';
@@ -110,8 +113,11 @@ async function main(): Promise<void> {
     mailboxesFor: (askerId: number, chat: MailChat) =>
       mailAccess === null ? Promise.resolve([]) : mailAccess.mailboxesFor(askerId, chat),
   };
+  // The calendar belongs to the app, which is built after the brief.
+  let meetings: Meetings | null = null;
   const brief = createBriefBuilder({
     linear,
+    today: async (telegramId, now) => (meetings === null ? undefined : meetingsToday(store, meetings, telegramId, now)),
     reader: async (telegramId) => findRecipient({ store, people, users: await linearUsers.read() }, telegramId),
     github,
     repos: env.GITHUB_REPOS ?? [],
@@ -169,6 +175,7 @@ async function main(): Promise<void> {
         }),
   });
   mailAccess = app.mailAccess;
+  meetings = app.meetings;
 
   process.on('unhandledRejection', (error) => logError(logger, error, 'unhandled_rejection'));
   process.on('uncaughtException', (error) => {
@@ -349,6 +356,13 @@ async function main(): Promise<void> {
     runChatReminderTick({ store, api: app.bot.api, logger, clock: systemClock, linkTargets: app.linkTargets }),
     { runNow: true },
   );
+  const stopSchedules = scheduleEvery(
+    logger,
+    'skill_schedules',
+    SCHEDULE_TICK_MS,
+    () => runScheduleTick({ answer: { ...app.answerDeps, botUsername: () => (app.bot.isInited() ? app.bot.botInfo.username : undefined) }, delivery: app.delivery }),
+    { runNow: true },
+  );
   const { feedback, recaps } = app;
   // No tick at the start: a word written while the bot was down must first be read, or a recap above it would be edited.
   const stopRecaps = recaps === null ? null : scheduleEvery(logger, 'app_recaps', RECAP_TICK_MS, () => recaps.tick());
@@ -385,7 +399,7 @@ async function main(): Promise<void> {
             ...(pagesOn
               ? {
                   pages: { store, access: app.access, reads: app.answerDeps.memory, ...(app.answerDeps.memberPage === undefined ? {} : { memberPage: app.answerDeps.memberPage }), botToken: env.BOT_TOKEN },
-                  chat: { answer: { ...app.answerDeps, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: env.BOT_TOKEN, ...(app.feedback === null ? {} : { feedback: app.feedback.desk }) },
+                  chat: { answer: { ...app.answerDeps, briefHour: env.BRIEF_HOUR, botUsername: () => app.bot.botInfo.username }, delivery: app.delivery, botToken: env.BOT_TOKEN, ...(app.feedback === null ? {} : { feedback: app.feedback.desk }) },
                 }
               : {}),
           })
@@ -418,6 +432,7 @@ async function main(): Promise<void> {
     stopReminders();
     stopPoll();
     stopChatReminders();
+    stopSchedules();
     stopFeedback?.();
     stopRecaps?.();
     stopIdeasDigest();

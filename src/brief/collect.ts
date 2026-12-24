@@ -187,9 +187,10 @@ async function readRepo(github: GitHubClient, repo: string, now: Date): Promise<
       oldestDays,
       branch,
       ciFailing: conclusion === 'failure' || conclusion === 'timed_out',
+      reviews: pulls.filter((pull) => !pull.draft).map(({ number, title, author }) => ({ title, url: `https://github.com/${repo}/pull/${number}`, ...(author === undefined ? {} : { author }) })),
     };
   } catch {
-    return { repo, ok: false, open: 0, drafts: 0, oldestDays: null, branch: null, ciFailing: false };
+    return { repo, ok: false, open: 0, drafts: 0, oldestDays: null, branch: null, ciFailing: false, reviews: [] };
   }
 }
 

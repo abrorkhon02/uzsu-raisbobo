@@ -4,13 +4,17 @@ import { feedbackCopy } from './feedback/copy';
 import { logError, type Logger } from './logger';
 import { syncMenu, type Menu } from './reminders/profile';
 
-/** The menu of a private chat with anyone: /start and /whatsnew. */
+/** The menu of a private chat with anyone: /start, /skills and /whatsnew. */
 export const memberMenu: Menu = [
   { command: 'start', description: 'Meet RaisBobo' },
+  { command: 'skills', description: 'Everything Rais can do' },
   { command: 'whatsnew', description: 'What is new in Rais' },
 ];
 
-const feedbackEntry = { command: 'feedback', description: feedbackCopy.command };
+const feedbackEntries: Menu = [
+  { command: 'feedback', description: feedbackCopy.command },
+  { command: 'cases', description: 'Your sent feedback' },
+];
 const calendarEntry = { command: 'calendar', description: 'Rais Google account' };
 const ideasEntry = { command: 'ideas', description: 'Ideas sent to the developer' };
 const devEntry = { command: 'dev', description: 'Send to the development session' };
@@ -27,7 +31,8 @@ export function execMenu(withBrief: boolean, withTasks: boolean, withCalendar = 
     ...(withTasks ? [{ command: 'tasks', description: 'Your open tasks' }] : []),
     ...(withCalendar ? [calendarEntry] : []),
     ...(withIdeas ? [ideasEntry, devEntry] : []),
-    ...(withFeedback ? [feedbackEntry] : []),
+    ...(withFeedback ? feedbackEntries : []),
+    { command: 'skills', description: 'Everything Rais can do' },
     { command: 'whatsnew', description: 'What is new in Rais' },
     { command: 'help', description: 'What I can do' },
   ];
@@ -46,7 +51,7 @@ export async function syncPrivateMenus(
   people: { exec: readonly number[]; brief: readonly number[]; reminders: boolean; calendarAdmin?: number; ideasOwner?: number; feedback?: boolean },
 ): Promise<boolean> {
   let written = false;
-  const everyone = people.feedback === true ? [...memberMenu, feedbackEntry] : memberMenu;
+  const everyone = people.feedback === true ? [...memberMenu, ...feedbackEntries] : memberMenu;
   try {
     written = await syncMenu(api, { type: 'all_private_chats' }, everyone);
   } catch (error) {

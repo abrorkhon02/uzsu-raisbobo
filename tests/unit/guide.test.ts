@@ -74,7 +74,7 @@ describe('the RaisBobo guide', () => {
   it('lists every tool of the exec tier, in order, with its literal line', () => {
     expect(offeredToolNames('exec', FULL)).toEqual([
       'list_issues', 'get_issue', 'list_teams', 'list_people', 'list_team_members', 'list_projects', 'get_project', 'list_views', 'linear_invite', 'set_due_date', 'set_state', 'assign', 'update_issue', 'linear_batch', 'add_comment', 'create_issue', 'status_round', 'status_round_report',
-      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'save_to_knowledge', 'find_people', 'mention_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new', 'read_google_file', 'search_mail', 'get_mail',
+      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'save_to_knowledge', 'find_people', 'mention_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'schedule_skill', 'list_routines', 'stop_routine', 'whats_new', 'read_google_file', 'search_mail', 'get_mail',
     ]);
     expect(abilityLines(guideText('exec', FULL))).toEqual(EXEC_ABILITIES);
     expect(guideText('exec', FULL).split('\n').filter((line) => line.startsWith('**'))).toEqual(EXEC_SECTIONS);

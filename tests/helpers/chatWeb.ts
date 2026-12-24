@@ -21,7 +21,7 @@ export interface Started {
   close: () => Promise<void>;
 }
 
-export interface ChatServerOptions extends Pick<HarnessOptions, 'calendar' | 'notion' | 'knowledgeIndex' | 'notionSources'> {
+export interface ChatServerOptions extends Pick<HarnessOptions, 'calendar' | 'notion' | 'knowledgeIndex' | 'notionSources' | 'defaultModel' | 'brief'> {
   register: AccessRegister;
   webSearchDailyPerUser?: number;
   /** The Notion pages; the knowledge tools are on with them. */
@@ -49,6 +49,8 @@ export async function startChatServer(options: ChatServerOptions): Promise<Start
     ...(options.transcribe === undefined ? {} : { transcribe: options.transcribe }),
     ...(options.code === undefined ? {} : { code: options.code }),
     ...(options.pages === true ? { pages: PAGES } : {}),
+    ...(options.defaultModel === undefined ? {} : { defaultModel: options.defaultModel }),
+    ...(options.brief === undefined ? {} : { brief: options.brief }),
     ...(options.newcomers === undefined ? {} : { newcomers: options.newcomers }),
     ...(options.calendar === undefined ? {} : { calendar: options.calendar }),
     ...(options.notion === undefined ? {} : { notion: options.notion }),

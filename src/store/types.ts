@@ -3,6 +3,7 @@ import type { BatchResult } from '../services/batchPages';
 import type { EndedRow } from '../services/cardEnd';
 import type { TokenCounts } from '../model/cost';
 import type { NoteStore } from '../notes/types';
+import type { ScheduleStore, SkillStore } from '../skills/types';
 import type { ReminderStore } from '../reminders/storeTypes';
 
 /** The last Verify application already handled by the alert job. */
@@ -544,7 +545,8 @@ export interface PollAnswer {
 
 export type ReminderRepeat = 'none' | 'daily' | 'weekly';
 export type ReminderTier = 'exec' | 'member';
-export type ReminderStatus = 'active' | 'sent' | 'canceled' | 'missed';
+/** `off`: a private reminder its person switched off, kept to be switched on again. */
+export type ReminderStatus = 'active' | 'sent' | 'canceled' | 'missed' | 'off';
 
 /** The job-run keys of the patch notes. */
 export const PATCH_NOTE_PREFIX = 'patch-note:';
@@ -976,6 +978,10 @@ export interface AnswerPagePurge {
 export interface Store extends ReminderStore {
   /** The notes Rais keeps about each person. */
   readonly notes: NoteStore;
+  /** The skills people wrote. */
+  readonly skills: SkillStore;
+  /** When skills run by themselves. */
+  readonly schedules: ScheduleStore;
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
   /** Removes an action whose card could not be posted. */
@@ -1448,7 +1454,17 @@ export interface Store extends ReminderStore {
   rescheduleChatReminder(id: string, claimedAt: Date, nextDueAt: Date): Promise<void>;
   markChatReminderMissed(id: string, claimedAt: Date): Promise<void>;
   countActiveChatReminders(scope: { chatId: number } | { createdBy: number }): Promise<number>;
-  /** Deletes finished (sent, canceled, missed) reminders created before the date; returns the count. */
+  /** The person's own private reminders that may still come: the active ones, and those they switched off. Soonest first. */
+  privateReminders(userId: number): Promise<ChatReminder[]>;
+  /**
+   * Switches one of them off with null, or on again, due at `dueAt`. `gone`: the person has no such reminder in the other
+   * state. `full`: their private chat has `limit` active ones already, also when several are switched on at once.
+   */
+  switchPrivateReminder(userId: number, id: string, dueAt: Date | null, limit: number): Promise<'ok' | 'gone' | 'full'>;
+  /**
+   * Deletes finished (sent, canceled, missed) reminders created before the date, and with them those switched off whose
+   * only time was before it; returns the count.
+   */
   purgeChatReminders(before: Date): Promise<number>;
   /** Inserts or updates a forum topic name of a chat; with `keepExisting` an existing row is left as it is. */
   saveForumTopic(topic: SaveForumTopic): Promise<void>;

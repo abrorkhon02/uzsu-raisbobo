@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { noNotes } from './memoryNoteStore';
+import { MemoryScheduleStore } from './memoryScheduleStore';
+import { MemorySkillStore } from './memorySkillStore';
 import { MemoryReminderStore } from './memoryReminderStore';
 import { profileName, profileUsername } from '../../src/membership/profile';
 import { normalizeName } from '../../src/people';
@@ -127,6 +129,8 @@ function cardOf(actions: Iterable<PendingAction>, message: { chatId: number; mes
 /** In-memory Store with the same rules as the database. */
 export class MemoryStore extends MemoryReminderStore implements Store {
   readonly notes = noNotes;
+  readonly skills = new MemorySkillStore();
+  readonly schedules = new MemoryScheduleStore(this.skills);
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];
   readonly usage: UsageEntry[] = [];
@@ -1939,10 +1943,25 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(n);
   }
 
+  privateReminders(userId: number): Promise<ChatReminder[]> {
+    const found = [...this.chatReminders.values()]
+      .filter((r) => (r.status === 'active' || r.status === 'off') && r.chatId === userId && r.createdBy === userId)
+      .sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.id.localeCompare(b.id));
+    return Promise.resolve(structuredClone(found));
+  }
+
+  async switchPrivateReminder(userId: number, id: string, dueAt: Date | null, limit: number): Promise<'ok' | 'gone' | 'full'> {
+    const r = this.chatReminders.get(id);
+    if (r === undefined || r.chatId !== userId || r.createdBy !== userId || r.status !== (dueAt === null ? 'active' : 'off')) return 'gone';
+    if (dueAt !== null && (await this.countActiveChatReminders({ chatId: userId })) >= limit) return 'full';
+    Object.assign(r, { claimedAt: null, ...(dueAt === null ? { status: 'off' } : { status: 'active', dueAt, attempts: 0 }) });
+    return 'ok';
+  }
+
   purgeChatReminders(before: Date): Promise<number> {
     let purged = 0;
     for (const [id, r] of this.chatReminders) {
-      if (r.status !== 'active' && r.createdAt < before) {
+      if (r.status !== 'active' && r.createdAt < before && (r.status !== 'off' || (r.repeat === 'none' && r.dueAt < before))) {
         this.chatReminders.delete(id);
         purged += 1;
       }

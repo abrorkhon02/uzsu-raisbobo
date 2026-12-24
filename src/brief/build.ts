@@ -5,9 +5,10 @@ import type { LinearClient, LinearIssue } from '../linear/types';
 import type { Recipient } from '../reminders/directory';
 import type { Pick } from '../text';
 import { readGitHub, readHealth, readLinear } from './collect';
+import { briefCard } from './card';
 import { formatBrief } from './format';
 import { readMail, type BriefMailOptions } from './mail';
-import type { BriefCounts, BriefData, BriefProvider, BriefResult } from './types';
+import type { BriefCounts, BriefData, BriefProvider, BriefResult, BriefToday } from './types';
 
 export interface BriefBuilderOptions {
   linear: LinearClient;
@@ -21,6 +22,8 @@ export interface BriefBuilderOptions {
   pick: Pick;
   /** The MAIL section; absent when mail is off. */
   mail?: BriefMailOptions;
+  /** The recipient's meetings of today; undefined while the calendar is off. */
+  today?: (recipientId: number, now: Date) => Promise<BriefToday | undefined>;
   /** The tasks the reader put off until today. */
   snoozed?: (reader: Recipient, now: Date) => Promise<LinearIssue[]>;
   /** The people the last reminder run could not reach, for the owner's brief only. */
@@ -37,16 +40,17 @@ export function createBriefBuilder(options: BriefBuilderOptions): BriefProvider 
   return {
     async build(recipientId: number): Promise<BriefResult> {
       const now = clock();
-      const [linear, github, health, mail, unreached] = await Promise.all([
+      const [linear, github, health, mail, unreached, today] = await Promise.all([
         readLinear(options.linear, () => options.reader(recipientId), now, options.snoozed),
         readGitHub(options.github, options.repos, now),
         readHealth(options.health, now),
         options.mail ? readMail(options.mail, recipientId) : Promise.resolve(null),
         // The line is an extra: a failed read of it leaves the brief as it is.
         options.unreached?.owner === recipientId ? options.unreached.names(now).catch(() => []) : Promise.resolve([]),
+        options.today?.(recipientId, now).catch((): BriefToday => ({ meetings: [], complete: false, uk: false })),
       ]);
-      const data: BriefData = { linear, github, health, mail, unreached };
-      return { message: formatBrief(data, now, options.pick), counts: countBrief(data), tasksRead: linear !== null && linear.workspaces.some((workspace) => workspace.matched) };
+      const data: BriefData = { linear, github, health, mail, unreached, ...(today === undefined ? {} : { today }) };
+      return { message: formatBrief(data, now, options.pick), card: briefCard(data, now), counts: countBrief(data), tasksRead: linear !== null && linear.workspaces.some((workspace) => workspace.matched) };
     },
   };
 }

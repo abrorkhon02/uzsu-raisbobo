@@ -16,6 +16,8 @@ const MAX_QUERY_CHARS = 100;
 const REST_MS = 100;
 const SLOW_MS = 300;
 const EXIT_MS = 100;
+/** The names the server keeps for a skill of one's own. */
+const SKILL_NAME = /^[\p{L}\p{M}\p{N}_-]{1,24}$/u;
 /** An unseen mark that opens the tag of a chosen kind in the field. */
 export const MARK = '\u2063';
 
@@ -27,7 +29,6 @@ const KINDS = {
   team: { name: 'Teams', one: 'Team', icon: 'team', hint: 'name' },
   group: { name: 'Groups', one: 'Group', icon: 'chat', hint: 'name' },
 };
-const SKILL_ICONS = { tasks: 'tick', summary: 'chat', meeting: 'cal', reminder: 'bell', person: 'person', issue: 'issue', news: 'spark' };
 
 const isKind = (kind) => typeof kind === 'string' && Object.hasOwn(KINDS, kind);
 const cut = (text) => (text.length > CUT ? `${text.slice(0, CUT - 1).trimEnd()}…` : text);
@@ -147,8 +148,8 @@ export function askOf(value, caret, tag = null) {
     return at < 0 || caret < end ? null : { type: 'in', kind: tag, at, q: value.slice(end, caret).trim() };
   }
   const before = value.slice(0, caret);
-  // The command that opens the feedback form is not the start of a skill: Enter sends it at once.
-  if (feedbackWords(value) !== null) return null;
+  // Words for the feedback form are not the start of a skill.
+  if (feedbackWords(value) !== null && !/^\/feedback$/i.test(value)) return null;
   const slash = /^\/([^\n]*)$/.exec(before);
   if (slash !== null) return { type: 'slash', at: 0, q: slash[1] };
   const mention = mentionAt(before);
@@ -211,12 +212,76 @@ export function mentionItems(body, { q, kind }, picks = []) {
   return [...head, ...order.flatMap((item) => found.filter((row) => row.kind === item).map((row) => thingRow(row, KINDS[item].name))), ...search];
 }
 
-/** The skills whose title has a word that starts with what follows the slash. */
+const typedName = (words) => words.normalize('NFC').toLowerCase();
+
+/**
+ * The skills of the "/" list: those whose name starts with what follows the slash, or whose sentence, title or line has
+ * a word that does. A skill without a title is the person's own.
+ */
 export function skillItems(skills, q) {
-  const wanted = q.toLowerCase();
+  const wanted = typedName(q);
+  const says = (words) => typeof words === 'string' && ` ${typedName(words)}`.includes(` ${wanted}`);
   return skills
-    .filter((skill) => wanted === '' || ` ${skill.title.toLowerCase()}`.includes(` ${wanted}`))
-    .map((skill) => ({ type: 'skill', skill, name: skill.title, icon: SKILL_ICONS[skill.id] ?? 'spark', meta: '', group: 'Skills' }));
+    .filter((skill) => wanted === '' || skill.name.startsWith(wanted) || [skill.text, skill.title, skill.line].some(says))
+    .map((skill) => {
+      const own = skill.title === undefined;
+      return { type: 'skill', skill, own, name: `/${skill.name}`, meta: (own ? skill.text : skill.line) ?? '', group: own ? 'Yours' : 'Built in' };
+    });
+}
+
+/** The commands the page answers itself by opening a page or the list: nothing of them is sent. The server keeps their names, `also` included, from skills. */
+export const PAGE_COMMANDS = [
+  { name: 'feedback', line: 'Give feedback' },
+  { name: 'cases', also: ['my-cases', 'my_cases', 'mycases'], line: 'Your sent feedback' },
+  { name: 'memory', also: ['my-memory'], line: 'What Rais remembers' },
+  { name: 'chat', also: ['new-chat'], line: 'New chat' },
+  { name: 'routines', also: ['my-routines'], line: 'What runs by itself' },
+  { name: 'skills', also: ['my-skills', 'my_skills', 'commands'], line: 'Everything Rais can do' },
+];
+
+/** The page's own commands in the "/" list, of those in `open`. Routines has its place under the list, and `/skills` is the list itself. */
+export function pageItems(open, q) {
+  const wanted = typedName(q);
+  return PAGE_COMMANDS.filter(({ name, also = [], line }) => {
+    if (!open.includes(name) || name === 'routines' || (name === 'skills' && wanted === '')) return false;
+    return wanted === '' || [name, ...also].some((word) => word.startsWith(wanted)) || ` ${typedName(line)}`.includes(` ${wanted}`);
+  }).map(({ name, line }) => ({ type: 'page', page: name, name: `/${name}`, meta: line, group: 'Built in' }));
+}
+
+/** The page command a text is, of those in `open`; null for any other text, one with words behind the command included. */
+export function pageCommand(open, value) {
+  const typed = /^\s*\/(\S+)\s*$/.exec(value)?.[1];
+  const found = typed === undefined ? undefined : PAGE_COMMANDS.find(({ name, also = [] }) => [name, ...also].includes(typedName(typed)));
+  return found !== undefined && open.includes(found.name) ? found.name : null;
+}
+
+/** The rows of the "/" list with the one whose exact name was typed first, its group ahead of the other. */
+export function exactFirst(list, q) {
+  const wanted = typedName(q).trim();
+  const exact = list.find((row) => (row.type === 'skill' && row.skill.name === wanted) || (row.type === 'page' && pageCommand([row.page], `/${wanted}`) === row.page));
+  if (exact === undefined) return list;
+  const rest = list.filter((row) => row !== exact);
+  return [exact, ...rest.filter((row) => row.group === exact.group), ...rest.filter((row) => row.group !== exact.group)];
+}
+
+/** The "/name" a message begins with, followed by nothing or a space; null where it begins otherwise. */
+export const commandStart = (text) => /^\/\S+(?=\s|$)/.exec(text)?.[0] ?? null;
+
+/** The skill of the list that a message begins with; a command is read without regard to case. */
+export function skillStarting(skills, text) {
+  const name = commandStart(text)?.slice(1).toLowerCase();
+  return name === undefined ? undefined : skills?.find((skill) => skill.name === name);
+}
+
+/** A name for a skill made of a sent message: its longest word, numbered where `skills` has the name; "" without a word. */
+export function suggestedName(text, skills) {
+  const words = text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const longest = words.reduce((best, word) => ([...word].length > [...best].length ? word : best), '');
+  const base = [...longest].slice(0, 16).join('');
+  if (base === '') return '';
+  let name = base;
+  for (let at = 2; skills.some((skill) => skill.name === name); at += 1) name = `${base}${at}`;
+  return name;
 }
 
 // The page
@@ -249,18 +314,62 @@ function marked(name, q) {
 
 const touch = () => globalThis.matchMedia?.('(pointer:coarse)').matches === true;
 
+/** A command's name with the start that was typed marked. */
+function command(name, q) {
+  const typed = typedName(q);
+  if (typed === '' || !name.startsWith(`/${typed}`)) return [name];
+  return [make('mark', {}, name.slice(0, typed.length + 1)), name.slice(typed.length + 1)];
+}
+
+/** The "/" list: a grid, so that a row of one's own can carry its pencil. "New skill" stays under the rows that scroll. */
+function commandGrid(list, q) {
+  const rows = list.map((item, at) => {
+    const words =
+      item.type === 'new'
+        ? [glyph('plus'), make('span', { class: 'n' }, item.name)]
+        : item.type === 'routines'
+          ? [glyph('clock'), make('span', { class: 'n' }, item.name), make('span', { class: 'to' }, glyph('chevron', 16))]
+          : [make('span', { class: 'n cm' }, ...command(item.name, q)), make('span', { class: 'd' }, item.meta)];
+    const pencil = item.own
+      ? make('div', { role: 'gridcell' }, make('button', { type: 'button', class: 'rowbtn', id: `at-e${at}`, 'data-edit': at, tabindex: '-1', 'aria-label': `Edit ${item.name}` }, glyph('edit')))
+      : null;
+    const cell = make('div', { class: 'opt', role: 'gridcell', id: `at-o${at}`, 'data-i': at }, ...words);
+    return { item, node: make('div', { class: 'optrow', role: 'row', 'aria-selected': 'false' }, cell, pencil) };
+  });
+  const under = (name) => rows.filter(({ item }) => item.group === name).map(({ node }) => node);
+  // In the order of the list, which the arrows and the marked row follow.
+  const groups = [...new Set(list.map((item) => item.group).filter((group) => group !== undefined))]
+    .map((name) => ({ name, held: under(name) }))
+    .filter(({ held }) => held.length > 0)
+    .map(({ name, held }) => make('div', { role: 'rowgroup', 'aria-label': name }, make('div', { class: 'glabel', 'aria-hidden': 'true' }, name), ...held));
+  const adds = rows.filter(({ item }) => item.type === 'routines' || item.type === 'new').map(({ node }) => node);
+  return make(
+    'div',
+    { role: 'grid', id: 'at-list', 'aria-label': 'Commands' },
+    groups.length === 0 ? null : make('div', { class: 'scroll', role: 'presentation', tabindex: '-1' }, ...groups),
+    adds.length === 0 ? null : make('div', { class: 'atfoot', role: 'rowgroup' }, ...adds),
+  );
+}
+
 /**
  * The lists and chips of the composer. `closed()` says that no list may show now; `run(text)` sends a skill's message as
  * it is; `changed()` hears a change of the field or the chips that the page did not type; `question(id)` is a row of the
- * chat on screen.
+ * chat on screen; `pages()` names the page commands open now and `openPage(name)` answers one; `openSkill(seed)` is asked for the sheet of a skill: an own one with its id, name and text, or a new
+ * one, with the name typed when no skill matched it.
  */
-export function mentionBox({ root, composer, pill, text, attach, msgs, calls, say, closed, run, changed, question, webApp, closeMenu, layers }) {
+export function mentionBox({ root, composer, pill, text, attach, msgs, calls, say, closed, run, changed, question, webApp, closeMenu, layers, openSkill, pages, openPage, skillsRead }) {
   let picks = [];
   let tag = null;
   /** The skill whose `start` was put into the field, while the field still begins with it. */
   let stem = null;
   let dismissed = null;
   let active = null;
+  /** Whether an arrow has chosen a row since the field last changed. */
+  let arrowed = false;
+  /** The page commands that answer when typed. Routines and New chat do so where no list offers them, as in a thread. */
+  const typable = () => [...pages(), 'chat', 'routines'];
+  /** Whether the keyboard stands on the pencil of the marked row. */
+  let onPencil = false;
   let items = [];
   /** Whether the list on screen is one that could not be read. */
   let broken = false;
@@ -281,6 +390,11 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   let learning = null;
   let drawnPicks = [];
   let drawn = '';
+  // The skills last read, by which the field and the sent messages know a command also while the list is closed.
+  let named = null;
+  let namesAsked = false;
+  let reading = null;
+  let lacking = false;
 
   const chips = make('div', { class: 'chips', hidden: true });
   pill.prepend(chips);
@@ -332,27 +446,68 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   /** Whether the message is no more than the start of a skill, alone or with a lone "@" behind it. */
   const atStem = () => stem !== null && wordsOf(text.value).trimEnd().replace(/\s*@$/, '') === stem.start.trimEnd();
 
-  // The tag, and what a skill's start still lacks, are drawn by a copy of the field behind it, so the field itself stays
-  // plain text.
+  /** The skills, read once however many ask at a time; null where they could not be. */
+  const readSkills = () => {
+    if (reading !== null) return reading;
+    namesAsked = true;
+    const mine = calls.skills().then(({ status, body }) => {
+      const list = status === 200 && Array.isArray(body?.skills) ? body.skills.filter((skill) => typeof skill?.name === 'string') : null;
+      if (mine !== reading) return list;
+      reading = null;
+      if (list !== null) {
+        named = list;
+        drawMirror();
+        skillsRead();
+      }
+      return list;
+    });
+    reading = mine;
+    return mine;
+  };
+  /** Reads the skills where nothing did yet; a failed read leaves plain text. */
+  const needSkills = () => {
+    if (!namesAsked) void readSkills();
+  };
+
+  // The command, the tag and what a skill's start still lacks are drawn by a copy of the field behind it, so the field
+  // itself stays plain text. Under a command the field's own letters are clear and the copy shows them all.
   const drawMirror = () => {
+    if (text.value.startsWith('/')) needSkills();
     const at = tag === null ? -1 : text.value.indexOf(MARK);
     const lacks = tag === null && atStem() && !text.value.trimEnd().endsWith('@') ? (stem.hint ?? '') : '';
-    mirror.hidden = at < 0 && lacks === '';
+    const command = skillStarting(named, text.value) === undefined ? '' : commandStart(text.value);
+    lacking = lacks !== '';
+    text.classList.toggle('cmd', command !== '');
+    mirror.classList.toggle('cmd', command !== '');
+    mirror.hidden = at < 0 && lacks === '' && command === '';
     if (mirror.hidden) return text.removeAttribute('aria-description');
+    const painted = (words) => (command !== '' && words.startsWith(command) ? [make('span', { class: 'cmdw' }, command), words.slice(command.length)] : [words]);
     const over = { left: `${text.offsetLeft}px`, top: `${text.offsetTop}px`, width: `${text.clientWidth}px`, padding: globalThis.getComputedStyle(text).padding };
-    if (lacks !== '') {
-      mirror.replaceChildren(text.value, ...(/\s$/.test(text.value) ? [] : [' ']), make('em', { class: 'lacks' }, lacks));
+    if (lacking) {
+      mirror.replaceChildren(...painted(text.value), ...(/\s$/.test(text.value) ? [] : [' ']), make('em', { class: 'lacks' }, lacks));
       Object.assign(mirror.style, over, { height: 'auto' });
       return text.setAttribute('aria-description', lacks);
+    }
+    Object.assign(mirror.style, over, { height: `${text.offsetHeight}px` });
+    if (at < 0) {
+      // A line break at the end is a line of the field, and of the copy only with something in it.
+      mirror.replaceChildren(...painted(text.value), ...(text.value.endsWith('\n') ? ['\u200b'] : []));
+      mirror.scrollTop = text.scrollTop;
+      return text.removeAttribute('aria-description');
     }
     const kind = KINDS[tag];
     const rest = text.value.slice(at + tagText(tag).length);
     const label = make('b', {}, make('i', {}, `${MARK}\u00a0\u00a0\u00a0\u00a0`, glyph(kind.icon, 16)), kind.one);
-    mirror.replaceChildren(text.value.slice(0, at), label, rest, ...(rest.trim() === '' ? [make('em', {}, `${rest === '' ? ' ' : ''}${kind.hint}`)] : []));
-    Object.assign(mirror.style, over, { height: `${text.offsetHeight}px` });
+    mirror.replaceChildren(...painted(text.value.slice(0, at)), label, rest, ...(rest.trim() === '' ? [make('em', {}, `${rest === '' ? ' ' : ''}${kind.hint}`)] : []));
     mirror.scrollTop = text.scrollTop;
     text.setAttribute('aria-description', `Searching in ${kind.one}`);
   };
+  // The field eases to its height, and the copy follows it.
+  if (typeof globalThis.ResizeObserver === 'function') {
+    new globalThis.ResizeObserver(() => {
+      if (!mirror.hidden) drawMirror();
+    }).observe(text);
+  }
 
   const drawChips = () => {
     const names = picks.map((pick) => pick.name);
@@ -381,6 +536,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   };
   const closePanel = () => {
     items = [];
+    onPencil = false;
     unlink();
     if (panel === null) return;
     const leaving = panel;
@@ -433,12 +589,17 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   };
 
   const paintActive = () => {
-    const options = panel === null ? [] : [...panel.querySelectorAll('[role="option"]')];
-    options.forEach((option, at) => option.setAttribute('aria-selected', String(at === active)));
+    const options = panel === null ? [] : [...panel.querySelectorAll('.opt')];
+    // A command's row is marked as a whole, its pencil included.
+    options.forEach((option, at) => (option.closest('.optrow') ?? option).setAttribute('aria-selected', String(at === active)));
     const current = options[active];
+    const pencil = current?.closest('.optrow')?.querySelector('.rowbtn') ?? null;
+    if (pencil === null) onPencil = false;
+    for (const node of panel?.querySelectorAll('.rowbtn') ?? []) node.classList.toggle('at', onPencil && node === pencil);
     if (current === undefined) return text.removeAttribute('aria-activedescendant');
-    text.setAttribute('aria-activedescendant', current.id);
+    text.setAttribute('aria-activedescendant', (onPencil ? pencil : current).id);
     const scroll = current.closest('.scroll');
+    if (scroll === null) return;
     const row = current.getBoundingClientRect();
     const box = scroll.getBoundingClientRect();
     if (active === 0) scroll.scrollTop = 0;
@@ -454,12 +615,14 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     // A failed list marks no row, so that Enter asks again. A list without rows yet leaves the choice to the first that come.
     if (failed) active = -1;
     else if (list.length === 0) active = null;
-    else if (active === null || active >= list.length) active = touch() ? -1 : 0;
+    // "New skill" standing for no match is not marked, so that Enter still sends what was typed.
+    else if (active === null || active >= list.length) active = touch() || (q !== '' && list.every((row) => row.type === 'new')) ? -1 : 0;
     if (panel !== null && shows === drawn) {
       paintActive();
       return fit();
     }
     drawn = shows;
+    onPencil = false;
     const opt = (row, at) =>
       make(
         'div',
@@ -468,7 +631,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
         make('span', { class: 'n' }, ...(row.type === 'search' ? [row.name] : marked(row.name, q))),
         row.say === undefined ? null : make('span', { class: 'vh' }, `, ${row.say}`),
         row.meta ? make('span', { class: secondClass('m', row.meta) }, row.meta) : null,
-        row.type === 'kind' || isKind(row.skill?.pick) ? make('span', { class: 'to' }, glyph('chevron', 16)) : null,
+        row.type === 'kind' ? make('span', { class: 'to' }, glyph('chevron', 16)) : null,
       );
     const groups = [];
     list.forEach((row, at) => {
@@ -484,7 +647,9 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     if (failed) line = make('div', { class: 'fail' }, glyph('alert', 18), make('span', {}, 'Couldn’t search'), make('button', { type: 'button', 'data-retry': true }, 'Try again'));
     else if (empty === null) line = make('div', { class: 'empty' }, make('i', { class: 'spin', role: 'img', 'aria-label': 'Searching' }));
     else if (list.length === 0) line = make('div', { class: 'empty' }, empty);
-    const rows = list.length === 0 ? null : make('div', { class: 'scroll', role: 'listbox', id: 'at-list', 'aria-label': label, tabindex: '-1' }, ...listed);
+    let rows = null;
+    if (list.length > 0) rows = type === 'slash' ? commandGrid(list, q) : make('div', { class: 'scroll', role: 'listbox', id: 'at-list', 'aria-label': label, tabindex: '-1' }, ...listed);
+    text.setAttribute('aria-haspopup', type === 'slash' ? 'grid' : 'listbox');
     // Choosing a kind narrows the same list, so it does not open again.
     const shownAs = type === 'slash' ? 'slash' : 'at';
     const enter = panel === null || panelKind !== shownAs;
@@ -501,7 +666,10 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     paintActive();
     if (failed) tell('Couldn’t search');
     // The last rows, still standing while the next are asked for, are not counted again over what was just said.
-    else if (empty !== null && !pending) tell(list.length === 0 ? empty : `${list.length} ${list.length === 1 ? 'suggestion' : 'suggestions'}`);
+    else if (empty !== null && !pending) {
+      const found = list.filter((row) => row.type !== 'new').length;
+      tell(found === 0 ? empty : `${found} ${found === 1 ? 'suggestion' : 'suggestions'}`);
+    }
   };
 
   /** Asks for the rows. A bare "@" and a kind just chosen are asked at once, a changed query after a short rest. */
@@ -540,9 +708,9 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
         update();
       }
     }, SLOW_MS);
-    const { status, body } = await calls.skills();
+    const list = await readSkills();
     if (skills !== mine) return;
-    if (status === 200 && Array.isArray(body?.skills)) mine.list = body.skills.filter((skill) => typeof skill?.title === 'string');
+    if (list !== null) mine.list = list;
     else mine.failed = true;
     update();
   };
@@ -559,10 +727,22 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       forget();
       if (skills === null) void loadSkills();
       if (skills.list === null && !skills.failed && !skills.slow) return closePanel();
-      const list = skills.list === null ? [] : skillItems(skills.list, st.q);
-      // Ordinary text that starts with a slash is left alone.
-      if ((skills.list !== null || skills.failed) && list.length === 0 && /\s/.test(st.q)) return closePanel();
-      return drawPanel({ type: 'slash', label: 'Skills', q: st.q, list, failed: skills.failed, empty: skills.list === null && !skills.failed ? null : 'No match' });
+      const open = pages();
+      const found = [...(skills.list === null ? [] : skillItems(skills.list, st.q)), ...pageItems(open, st.q)];
+      const spaced = /\s/.test(st.q);
+      // A known command with its words behind it, and ordinary text that starts with a slash, are left alone.
+      const first = typedName(st.q.split(/\s/, 1)[0]);
+      if (spaced && skills.list?.some((skill) => skill.name === first)) return closePanel();
+      if (spaced && found.length === 0 && (skills.list !== null || skills.failed)) return closePanel();
+      const list = exactFirst(found, st.q);
+      const routines = pageCommand(open, `/${typedName(st.q).trim()}`) === 'routines';
+      if (open.includes('routines') && (routines || 'routines'.startsWith(typedName(st.q)))) list.push({ type: 'routines', name: 'Routines' });
+      if (skills.list !== null && (st.q === '' || found.length === 0)) {
+        list.push({ type: 'new', name: 'New skill', seed: found.length === 0 && SKILL_NAME.test(typedName(st.q)) ? { name: st.q } : {} });
+      }
+      // Routines has no row of its own name, so the line under the list is the marked one when that is typed.
+      if (routines && active === null && !touch() && !skills.failed) active = list.findIndex((row) => row.type === 'routines');
+      return drawPanel({ type: 'slash', label: 'Commands', q: st.q, list, failed: skills.failed, empty: skills.list === null && !skills.failed ? null : 'No match' });
     }
     skills = null;
     const kind = st.kind ?? null;
@@ -607,6 +787,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
 
   const change = () => {
     active = null;
+    arrowed = false;
     changed();
     update();
   };
@@ -650,6 +831,26 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     change();
   };
 
+  /** Takes the typed "/..." out of the field and asks for the sheet of a skill. */
+  const toSheet = (seed) => {
+    text.focus({ preventScroll: true });
+    put(text.value.slice(text.selectionStart), 0);
+    change();
+    openSkill(seed);
+  };
+  const editSkill = (at) => {
+    const { id, name, text: sentence } = items[at].skill;
+    toSheet({ id, name, text: sentence });
+  };
+
+  /** Answers a command of the page: `rest` stays in the field, and `/skills` puts the "/" that shows the whole list ahead of it. */
+  const toPage = (name, rest = text.value.slice(text.selectionStart)) => {
+    if (name === 'skills') put(`/${rest}`, 1);
+    else put(rest, 0);
+    change();
+    if (name !== 'skills') openPage(name);
+  };
+
   const choose = (at) => {
     const row = items[at];
     if (row === undefined || stale) return;
@@ -666,11 +867,19 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       const rest = text.value.slice(text.selectionStart);
       return tagAt(before, row.kind, rest);
     }
+    if (row.type === 'new') return toSheet(row.seed);
+    if (row.type === 'routines' || row.type === 'page') return toPage(row.page ?? 'routines');
     const { skill } = row;
+    if (row.own) {
+      // The loaded list stays: it knows the name now in the field, which closes the list.
+      const typed = `/${skill.name} `;
+      put(typed + text.value.slice(text.selectionStart).trimStart(), typed.length);
+      return change();
+    }
     skills = null;
     if (typeof skill.run === 'string') {
       // Held in the field while another send is under way.
-      const value = run(skill.run) ? '' : skill.run;
+      const value = run(`/${skill.name}`) ? '' : `/${skill.name}`;
       put(value, value.length);
       return change();
     }
@@ -777,8 +986,10 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     if (event.target.closest('.atpanel, .chips') !== null) event.preventDefault();
   });
   composer.addEventListener('click', (event) => {
-    const option = event.target.closest('.atpanel [role="option"]');
+    const option = event.target.closest('.atpanel .opt');
     if (option !== null) return choose(Number(option.dataset.i));
+    const pencil = event.target.closest('[data-edit]');
+    if (pencil !== null) return editSkill(Number(pencil.dataset.edit));
     if (event.target.closest('[data-retry]') !== null) return retry();
     const drop = event.target.closest('[data-drop]');
     if (drop !== null) return remove(Number(drop.dataset.drop));
@@ -823,6 +1034,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     if (stem !== null && !text.value.startsWith(stem.start.trimEnd())) stem = null;
     if (event.data === '/' || event.data === '@' || askOf(text.value, text.selectionStart, tag)?.at !== dismissed) dismissed = null;
     active = null;
+    arrowed = false;
     closeCard();
     update();
   });
@@ -857,8 +1069,12 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
         return;
       }
       const enter = event.key === 'Enter' && !event.shiftKey;
+      const typed = pageCommand(typable(), text.value);
+      // On a computer Enter runs a command typed in full, whatever rows the list holds, unless an arrow chose another.
+      // Feedback counts before the page knows whether it is on: a private word must never go to a skill instead.
+      if (enter && (typed !== null || feedbackWords(text.value) !== null) && !arrowed && !onPencil && !touch()) return;
       // Half a name is not a message: until the first rows or the skills are there, Enter waits with them.
-      if (enter && (pending || (skills !== null && skills.list === null && !skills.failed))) return take();
+      if (enter && typed === null && (pending || (skills !== null && skills.list === null && !skills.failed))) return take();
       if (panel === null) return;
       if (broken && !(active >= 0)) {
         if (enter) {
@@ -874,8 +1090,26 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       if (count > 0 && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
         take();
         const down = event.key === 'ArrowDown';
+        arrowed = true;
         active = active < 0 ? (down ? 0 : count - 1) : (active + (down ? 1 : count - 1)) % count;
+        onPencil = false;
         return paintActive();
+      }
+      // Right at the end of the field goes to the pencil of the marked row, Left goes back.
+      const plain = !(event.shiftKey || event.altKey || event.ctrlKey || event.metaKey);
+      if (event.key === 'ArrowRight' && plain && !onPencil && items[active]?.own === true && text.selectionStart === text.value.length) {
+        take();
+        onPencil = true;
+        return paintActive();
+      }
+      if (event.key === 'ArrowLeft' && plain && onPencil) {
+        take();
+        onPencil = false;
+        return paintActive();
+      }
+      if (onPencil && (enter || (event.key === 'Tab' && !event.shiftKey))) {
+        take();
+        return editSkill(active);
       }
       const mentioning = panelKind === 'at';
       if (event.key === 'Tab' && !event.shiftKey && count > 0 && active >= 0 && !(mentioning && pending)) {
@@ -883,7 +1117,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
         return choose(active);
       }
       // Without a row to take, a "/" is ordinary text and goes; an "@" search, or a list with no row marked, stays.
-      if (enter && (mentioning || count > 0)) {
+      if (enter && (mentioning || active >= 0 || items.some((row) => row.type !== 'new'))) {
         take();
         if (active >= 0) choose(active);
       }
@@ -907,6 +1141,31 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   }
 
   return {
+    /** Puts words in the field, with the caret behind them. */
+    write: (words) => {
+      put(words, words.length);
+      change();
+    },
+    /** Puts the name of a skill into the empty field, ready to send; a draft that stands there stays as it is. */
+    stand: (name) => {
+      if (text.value.trim() !== '') return;
+      const typed = `/${name} `;
+      put(typed, typed.length);
+      change();
+    },
+    /** Forgets the loaded skills, after one was saved or deleted, and reads again those the page shows. */
+    skillsChanged: () => {
+      skills = null;
+      named = null;
+      reading = null;
+      if (namesAsked) void readSkills();
+      skillsRead();
+      update();
+    },
+    /** The skills last read; null before the first read. */
+    skillList: () => named,
+    readSkills: () => (named === null ? readSkills() : Promise.resolve(named)),
+    needSkills,
     isOpen: () => panel !== null || card !== null,
     close: () => (card !== null ? closeCard(true) : dismiss()),
     /** Draws again after the chat changed: a locked or uploading composer has no list. */
@@ -936,7 +1195,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     /** The height the field needs to show what a skill's start lacks; 0 without it. */
     lacksHeight: () => {
       drawMirror();
-      return tag === null && !mirror.hidden ? mirror.scrollHeight : 0;
+      return tag === null && lacking ? mirror.scrollHeight : 0;
     },
     /** Puts picks back ahead of any made since. */
     give: (given) => {
@@ -965,6 +1224,13 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       stem = null;
       drawChips();
       update();
+    },
+    /** Answers the page command that is all the field holds; false when it holds anything else. */
+    command: () => {
+      const name = pageCommand(typable(), text.value);
+      // All the field holds is the command, wherever the caret stands in it.
+      if (name !== null) toPage(name, '');
+      return name !== null;
     },
     /** Takes the tag out of the field, before its text is sent or kept. */
     settle: () => {

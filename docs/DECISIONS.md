@@ -893,8 +893,57 @@ Overrules: the button to the private chat in D-112.
 
 Decision: all cases of the Toaster, open and closed, are imported into Rais in one evening, and the Toaster then only leads to Rais. The same people read each case as before. An anonymous case keeps its key and gets no sender and no time. What Rais has no field for goes below the text. Nobody is told again of what happened before the move. `/start feedback` opens the question of `/feedback`, so the link from the Toaster takes one press.
 Why: owner, 2026-12-24, "Toaster, move it fully". Cases that are still open keep their readers, their senders and their keys, so the Toaster does not have to run on for them.
-Status: the import and `/start feedback` are built 2026-12-24. The handover is built in the repository of the Toaster. The move itself is open. The Toaster keeps its own copies until the owner decides on their deletion.
+Status: the import and `/start feedback` are built 2026-12-24. The handover is built in the repository of the Toaster. The move itself is postponed by the owner on 2026-12-24 ("we can skip that part", "for now") and starts only when the owner names it again. The Toaster keeps its own copies until the owner decides on their deletion.
 Overrules: Must 7 of the feedback plan (D-111), by which the Toaster ran on until its open cases were closed.
+
+### D-121 2026-12-24 A skill is a name and a sentence
+
+Decision: people write skills as a name and a plain sentence and send them as `/name`. There is no command language and no code editor. A skill is private to its person and works in the app and the private Telegram chat, never in a group.
+Why: owner, 2026-12-24, "it feels like sending commands", "Setting up skills must be as easy as possible for everyone". The drawing was approved the same day ("Proceed").
+Status: built 2026-12-24.
+Overrules: the reading of 2026-12-23 by which skills were runnable code.
+
+### D-122 2026-12-24 Scheduling is said to Rais, and Routines lists it
+
+Decision: a skill is scheduled by telling Rais when it runs. The Routines page lists the daily brief, the scheduled skills and the private reminders, each with a switch. Execs may schedule three skills each. A run only looks things up and answers in the own private chat.
+Why: owner, 2026-12-24, "Yes" to scheduling by telling Rais with the Routines page and the daily brief of the first drawing.
+Status: built 2026-12-24.
+Overrules: nothing.
+
+### D-123 2026-12-24 Skills run on Haiku
+
+Decision: every skill is answered by Haiku, the built-in ones and scheduled runs included. Other questions of execs stay on Sonnet while the monthly API credits cover it, and go to Haiku when they end.
+Why: owner, 2026-12-24, "ofc use haiku for skills", "the fact that I have 200$ API creds is what allows use to use sonnet instead". Ten daily runs cost about 1 USD a month (estimate).
+Status: built 2026-12-24. A comparison in the lab on invented data gave 14 of 15 good answers each, at 0.022 USD with Haiku and 0.347 USD with Sonnet. Haiku answered two Uzbek requests in English.
+Overrules: nothing.
+
+### D-124 2026-12-24 Order up to release 0.5
+
+Decision: the Toaster's cases move first, then skills with the daily brief and Routines, then the app opens first everywhere, then release 0.5 with a feature list and a video for testers.
+Why: owner, 2026-12-24, "I would add them before making the video".
+Status: in progress.
+Overrules: release 0.5 and the video before these features (2026-12-23).
+
+### D-126 2026-12-24 The "/" list shows everything Rais can do
+
+Decision: the "/" list shows every capability the person can use, sending feedback and one's cases included. `/skills` shows the whole list, in the app and in the private Telegram chat. `/cases`, `/my-cases` and spellings like them open one's cases.
+Why: owner, 2026-12-24, "All functionalities of the app must be able to be looked up using /skills", "/cases /my-cases etc should all lead and show cases". Rais recommended `/feedback`, which the list did not suggest, and could not say how a case is checked.
+Status: built 2026-12-24.
+Overrules: nothing.
+
+### D-127 2026-12-24 A jump from a quote marks the quoted words
+
+Decision: a press on a quote or a reply marks the quoted words, or the one card that was replied to, and not the whole message.
+Why: owner, 2026-12-24, "a whole msg is accented instead of the actual quote".
+Status: built 2026-12-24.
+Overrules: the mark on the whole message.
+
+### D-128 2026-12-24 Facts about people and accounts the task and feedback features rest on
+
+Decision: the shared account @uzsu_germany belongs to the executives and counts like a bot in the member check. The Deadline Goose is obsolete, Rais has taken over its reminders. The Finance and Cooperation executive post is vacant until a successor is named, its reminders wait until then.
+Why: owner, 2026-12-24, "Only us, that's our own exec acc", "Goose is obsolete now, right?", "Madina is out of fincoop exec position".
+Status: in force. The successor is open.
+Overrules: the Finance and Cooperation holder on the Notion structure page, which is corrected once the successor is decided.
 
 ### D-125 2026-12-24 A recap is a heading and a short summary
 
@@ -902,6 +951,13 @@ Decision: a recap reads "Summary of your conversation in the app", then in one o
 Why: owner, 2026-12-24, after the first recap in real use. It was headed "Main chat", told the conversation again as "the person asked, the assistant said", and broke off in the middle of a word.
 Status: built 2026-12-24.
 Overrules: the form of the recap in #172 (D-115): the chat title as the heading, one line of at most 200 characters, the first sentence of the answer for a short question.
+
+### D-129 2026-12-24 The access key of an anonymous case is an optional extra
+
+Decision: an anonymous report is done when it is sent. The key to read replies stands below as an offer, "Want to read replies? Keep this key.", and closing the page asks nothing.
+Why: owner, 2026-12-24, "as landed as optional thing".
+Status: built 2026-12-24.
+Overrules: the question before closing about a key that was not copied (D-111).
 
 ### D-130 2026-12-24 People for a task come from the register, and a list of cards can be cancelled
 
@@ -972,3 +1028,10 @@ Decision: "Do all 6" becomes "Confirm all", "One by one" becomes "Check each", "
 Why: owner, 2026-12-24, on a picture of the list, and on the blue border around "7 skipped, nothing changed".
 Status: built 2026-12-24.
 Overrules: the button texts in D-104 and D-130.
+
+### D-140 2026-12-24 Nothing is released while Rais is being shown
+
+Decision: Rais was shown live to the Superheroes in the app on the evening of 2026-12-24, as a preview. No release runs between the announcement of a preview and the owner's word that it is over.
+Why: the owner announced the preview ("is in 10 mins, live chat app"). The pause of releases was set by the project chat, since a restart would interrupt it.
+Status: in force. The "/" commands wait for the owner's word.
+Overrules: nothing.

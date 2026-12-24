@@ -857,7 +857,7 @@ Feedback goes through Rais (D-111), in `src/feedback/`. It is on while `config/f
 - `/feedback` with the text behind it, or alone; then the next message within 30 minutes is the text. The command as a caption, a text that is too long and a card that could not be made leave that wait open too. Another command, a press on an open card or on a button of a sent case ends it. It is open to everybody who writes to Rais, also to people he does not serve. In a group it is answered with the way to the private chat. `/start feedback` does the same, which Telegram sends when somebody opens a link to Rais with `?start=feedback` and presses Start. So one press starts the chat, without which no news about a case can arrive, and opens the question.
 - The model calls `propose_feedback` when a message itself is feedback, an idea for UzSU or a complaint. It names the kind, the country and the persons. The text is what the person typed in the messages of that turn, never the model's words. The card ends the turn, and the model gets one card for a person on a Berlin day; after that the turn ends with the line that `/feedback` with the text sends it. A photo, a recording or a caption among the messages gets no card, only the way to `/feedback`. A draft card that is open stays, is posted again below, and the person is told to send or cancel it first.
 
-**The draft card.** It shows kind, country, whom the case concerns, "Seen by" and the text. The kind, the country, a person, "Anonymous" and "UzSU Global only" are changed with buttons, and "Send" stands there only while the case has a reader. A name that fits several register entries is asked about, with at most six to choose from. One that fits none can be kept as written and then counts as a person without a known Telegram id, unless one of its words, of three letters or more, begins a word in the name of somebody of UzSU Global, or the name of one of them is not known at that moment: then the case counts as about that person, or it would go to them. Such a case goes to the readers of feedback about UzSU Global, so each of them whose name the written one fits, or whose own name is not known at that moment, counts as concerned too and does not read it. A register entry without a Telegram id, or with one that came from a username, is compared in the same way; the leaders its name may mean then stand in for the person without a known id, so the case has readers. The readers' card shows the name as the sender wrote it, never whom it may mean; with such a name on the card, every name stands there as the sender named it. A nickname or another spelling is not noticed. A card concerns at most five persons. The draft lives in memory only, so a restart closes the card. While Telegram has not confirmed the last change of the card, "Send" draws it again instead of sending.
+**The draft card.** It shows kind, country, whom the case concerns, "Seen by" and the text. The kind, the country, a person, "Anonymous" and "UzSU Global only" are changed with buttons, and "Send" stands there only while the case has a reader. A name that fits several register entries is asked about, with at most six to choose from. One that fits none can be kept as written and then counts as a person without a known Telegram id, unless one of its words, of three letters or more, begins a word in the name of somebody of UzSU Global, or the name of one of them is not known at that moment: then the case counts as about that person, or it would go to them. Such a case goes to the readers of feedback about UzSU Global, so each of them whose name the written one fits, or whose own name is not known at that moment, counts as concerned too and does not read it. A register entry without a Telegram id, or with one that came from a username, is compared in the same way; the leaders its name may mean then stand in for the person without a known id, so the case has readers. The readers' card shows the name as the sender wrote it, never whom it may mean; with such a name on the card, every name stands there as the sender named it. A nickname or another spelling is not noticed. A card concerns at most five persons. The draft lives in memory only, so a restart closes the card. While Telegram has not confirmed the last change of the card, "Send" draws it again instead of sending. An anonymous report is confirmed with "Sent anonymously. Rais cannot write to you about it.", and its access key follows as an extra: "Optional: keep this key to read replies here. It is shown only once." (D-129).
 
 **Who sees names of the register.** Only a person Rais serves, asked of Telegram at the moment of each look; a check that fails counts as no. Anybody else is asked nothing about a name: it is kept as written without a look into the register, so the reply is the same whether the register holds it or not. UzSU Global reads the case, or, when the name may mean one of them, the readers of feedback about UzSU Global. In place of the readers' names that person's card says which group reads it, such as "the Star Chamber".
 
@@ -937,9 +937,9 @@ Then, always:
 **Storage.** `feedback_cases` (with the Telegram ids of the persons concerned, whether one is not known, and their common country, and at most five names as the sender wrote them, for persons whose account is not known; only the readers see these), `feedback_senders`, `feedback_events`, `feedback_copies` and `feedback_notices`.
 
 **The pages of the Mini App.** The plus menu holds "Feedback" and "My cases" while `conversations` answers `feedback: true` (`site/chat/assets/feedbackForm.js`, `feedbackCases.js`, `feedbackShared.js`).
-- The form asks for text, kind, whom it is about, who sees it and whether it is anonymous. `/feedback` typed in the field opens it with the words behind the command, and nothing goes to the chat. While the form holds other words or a key, or something of it is being sent, the words of the command stay in the field and the form opens as it was. The server knows the command in every form as well, a spoken one included, and answers `{state: 'feedback'}`: nothing is stored, no model is asked, and the page opens the form. The answer page leads to the chat with the form open and empty, and the words stay in its own field. After "Send" a named case ends in a toast that leads to "My cases"; an anonymous one shows its access key once.
+- The form asks for text, kind, whom it is about, who sees it and whether it is anonymous. `/feedback` typed in the field opens it with the words behind the command, and nothing goes to the chat. While the form holds other words or a key, or something of it is being sent, the words of the command stay in the field and the form opens as it was. The server knows the command in every form as well, a spoken one included, and answers `{state: 'feedback'}`: nothing is stored, no model is asked, and the page opens the form. The answer page leads to the chat with the form open and empty, and the words stay in its own field. After "Send" a named case ends in a toast that leads to "My cases". An anonymous one ends on a page headed "Sent" that offers its access key as an optional extra, "Want to read replies? Keep this key.", shown once, with "Copy key" and "Done" (D-129).
 - "Seen by" shortens the entries to first names only when the server says `named: true`, which it does when every entry is a person's name.
-- Leaving asks first while an access key is not copied, or an anonymous text or added details are not sent. This holds for the back button, Escape, Telegram's own back button and another page or conversation from the menu. While something could be lost or a send runs, Telegram asks before it closes the app and vertical swipes are off. A send that runs asks nothing inside the app, and the key of its case is offered when it arrives.
+- Leaving asks first while an anonymous text or added details are not sent. A key that was not copied asks nothing and does not hold Telegram (D-129). This holds for the back button, Escape, Telegram's own back button and another page or conversation from the menu. While something could be lost, a send runs or a key waits that was not on the page yet, Telegram asks before it closes the app and vertical swipes are off. A send that runs asks nothing inside the app, and the key of its case is offered when it arrives.
 - While a page of feedback is open, a pasted or dropped file is not taken. Past the daily limit of questions the plus menu still leads to "Feedback" and "My cases".
 - Every filled-in form has a random request id. A retry of the same report keeps it, so a lost answer never makes two cases; an edited report gets a new one.
 - "My cases" lists the named cases. "Open with a key" opens an anonymous one. Both allow details, answers and "Withdraw". A change that fails after its case was left is said in a toast, unless the offer to undo a delete stands there.
@@ -1774,6 +1774,8 @@ of a list are `steps.js`, how one action is drawn is `items.js`).
 - Check each shows one action at a time. On a list of Linear changes Do it and Skip only mark a step, and the last mark sends the card once, with `without`, or as `skip` when every step was skipped. While words stand in the field of a step, or a change of the card is on its way, nothing is sent: the page goes to the step with the words, or stays where it is, and with that a button "Do 2" comes at the end of the card. It takes no press while the words stand or the change is on its way, as Do it does, and then sends the marks. Typing and deleting words never changes the height of the card. The button goes when a mark is taken back, the marks are sent or the card is replaced. The shown action is kept by its id and step, not by its place. When it goes, the next one is shown and takes no press for a moment.
 - A card that ends closes to one line that reads what was done ("2 of 3 tasks created in Linear", "Not confirmed in Linear"). With `results` it opens to a list of them, with links; without, it is no button.
 - A card that comes without a title says its state only. It changes a card the page holds and is never shown as a new one. A list with an item that cannot be read gives no choice of steps and runs as a whole.
+- A press on a quote or a reply goes to its message and lights up the quoted words. A reply to one card lights up that card.
+  Where the browser cannot mark words, the block they stand in lights up.
 - The button that jumps to the end of the chat is hidden while it would lie over a control of a card.
 
 **Reactions.** A message of the Mini App chat holds at most one emoji from one
@@ -1905,7 +1907,11 @@ whole bars with the player's own ticks.
 | Call | Body | Answer |
 | --- | --- | --- |
 | `mentions` | `query`, `kind?` | `{ rows: [{ kind, id, name, second?, namesake? }], kinds, search? }`, at most 8 rows and kinds together. `query` is a string of at most 100 characters; `kind` is `person`, `page`, `runbook`, `team` or `group`. Anything else is a 400. |
-| `skills` | none | `{ skills: [{ id, title, line, run }] }` or with `start` in place of `run`: `run` is a message sent as it is, `start` a text put into the field to be finished, with a `hint` of what is missing or the kind of thing to `pick` next. |
+| `skills` | none | `{ skills: [...] }`, the person's own first, `{ id, name, text }` by name, then the built-in ones, `{ id, name, title, line, run }` or with `start` in place of `run`: `run` is a message that needs no more words, `start` a text to be finished, with a `hint` of what is missing or the kind of thing to `pick` next. |
+| `skill_save` | `id?`, `name`, `text`, `schedule?` | `{ state: "ok", skill: { id, name, text } }`, `taken`, `full` (20 a person) or `gone` (the skill of that `id` is not there). `schedule` is `{ days, time, on }`, for a new skill only: what `skill_delete` gave back, so that Undo restores it. The answer then carries `schedule` too, with `on: false` when three others run by now, or null below exec. A name or text that cannot be kept, or a text with the access key of a feedback case, is a 400. |
+| `skill_delete` | `id` | `{ state: "ok", schedule }` or `gone`. `schedule` is `{ days, time, on }`, or null when the skill never ran by itself. |
+| `routines` | none | `{ brief, skills, reminders }`. `brief` is `{ on, hour, next }`, or null for who gets none. `skills` holds `{ id, name, days, time, next, on, paused }`, `days` as 1 (Monday) to 7 and `time` in Berlin; empty below exec. `reminders` holds the private ones still to come, `{ id, text, repeat, at, next, on }`. |
+| `routine_switch` | `kind`, `on`, `id?` | `{ state: "ok" }`, `gone`, `full` or `passed` (a one-time reminder whose time has gone by: it stays switched off, and the list no longer names it). `kind` is `brief`, `skill` or `reminder`; all but the brief need an `id`. |
 
 - With no word and no kind, `rows` holds up to 3 things the person picked in their last 10 questions with picks and may
   still name, and `kinds` the kinds in which they have anything.
@@ -1936,17 +1942,75 @@ for the kinds, and a 429 is not waited out. `send` judges every pick by the tier
 a picked group. A tier or list that cannot be read is 503 `{"state":"busy"}`, never an empty list, and so is a list with a
 fitting group Telegram could not be asked about, or a "/" list whose chat summary hangs on such a group.
 
-`skills` lists what the person's next question could do, by the tools it would be offered:
+**Skills.** A skill is a name and a sentence. A message that starts with `/name` asks Rais the sentence, with the words
+typed behind the name added to it: `/monday only UK`. The code is `src/skills/` (names, storage, `resolveSkill`) and
+`src/mentions/skills.ts` (the built-in ones). There is no command language.
+
+- A name is one word of up to 24 letters, digits, `-` or `_` in any script, kept in lower case. The names of the built-in
+  skills and of every bot command are `taken`. A sentence has up to 1,000 characters.
+- A skill is private to the person who wrote it. It works in the app and in the private Telegram chat, never in a group.
+  In Telegram a command of the bot stays that command. A name nobody knows, or of a skill deleted meanwhile, is an
+  ordinary message.
+- The message is stored as it was typed; only the model reads the sentence. The sentence counts as the person's own words
+  and gives no right a typed question would not have. `history` marks such a question with `skill: { id, name }`, judged by
+  the person's skills of now. A spoken message and the words that change a card run no skill.
+- A skill is answered by Haiku, for execs too and however long it is, the built-in ones included.
+- Saves and deletes share a limit of 60 in the window of the other limits. Logs carry no name and no sentence.
+
+**Everything in the "/" list.** The list also holds what the app does without the model: `/feedback`, `/cases`, `/memory`,
+`/chat`, `/routines` and `/skills`. `/cases`, `/my-cases` and spellings like them open the person's own cases, and
+`/skills` shows the whole list. Sent on its own, such a command opens its page and sends no message.
+In the private Telegram chat `/skills` answers with the list as text: the person's own skills first, then the built-in
+ones their rank opens and, while feedback is on, `/feedback` and `/cases`. `/memory`, `/chat`, `/routines` and `/skills`
+itself are left out there. When a group cannot be checked and no other one opens a summary, the list comes without
+`/summary`. `/cases` says where the cases are. Neither calls the model. The exec `/help` names `/skills`.
+
+**Skills that run by themselves.** An exec tells Rais in the own private chat, "run /monday every Monday at 9", and it is
+set at once (`schedule_skill`, `list_routines`, `stop_routine` in `src/skills/routineTools.ts`). There is no form for it.
+A person has at most 3. The code is `src/skills/schedule.ts` and `src/skills/due.ts`.
+
+- A schedule is weekdays and one Berlin time. Every minute the due ones run, three at a time, as the question `/name` of
+  their person in the main chat, on Haiku, and the answer goes to the private Telegram chat.
+- A run only looks things up: `SCHEDULED_TOOLS` is the list, `web_search` is on it, and every other tool is refused by the
+  runner too. A card, a message to somebody else or a change never comes out of a run.
+- The access of the person is asked of Telegram before each run. Who is no exec any more gets no run, and the schedule goes
+  off without a word. A lookup that failed is tried again, switches nothing off and does not count as a failed date.
+- The date is over before the answer is sent, so an answer never comes twice. A date more than 6 hours past is skipped.
+  A run is tried 3 times; then the person is told the next date. After 3 dates in a row without an answer, or when the chat
+  cannot be reached, it is paused.
+- Deleting a skill deletes its schedule. Undo saves both again; when three others run by then, it comes back switched off.
+
+A private reminder that is switched on again counts toward the person's limit of private reminders.
+
+The Routines page lists the morning brief, the scheduled skills and the private reminders, each with a switch. A switched
+off reminder has the status `off` in `chat_reminders`; the brief's switch is `memory_settings.brief`. `/brief` still answers
+who has switched the morning message off.
+
+**The brief in the app.** `/brief` answers there with Markdown of its own (`src/brief/card.ts`): the date, then Today (the
+meetings of the person, asked for or invited to, that have not ended), Due today, Late, Next 3 days, Stuck, To review and
+Also, at most 8 rows each. The date line ends with an invisible word joiner, by which the server knows the card: it stands
+whole in the main chat, while any other answer that opens with a date heading folds like the rest. The page draws the answer to that skill as a card (`site/chat/assets/brief.js`); after any other
+question the same text is an ordinary answer. The Telegram message lists the meetings too.
+
+`skills` lists the built-in ones by the tools the person's next question would be offered:
 
 | Skill | Tool | Given |
 | --- | --- | --- |
-| My tasks | `list_issues` | sent as it is |
-| Summarize a chat | `summarize_chat` | into the field, with the list of groups for an exec; only when at least one group is in the person's summary scope |
-| Schedule a meeting | `create_meeting` | into the field; only while a Google account is connected |
-| Set a reminder | `set_reminder` | into the field |
-| Find a person | `find_people` | into the field |
-| Create a Linear issue | `create_issue` | into the field |
-| What's new | `whats_new` | sent as it is |
+| `/brief` | none, no model | sent as it is; only for the people `/brief` answers in Telegram, and not under an answer |
+| `/tasks` | `list_issues` | sent as it is |
+| `/summary` | `summarize_chat` | needs words, with the list of groups for an exec; only when at least one group is in the person's summary scope |
+| `/search` | `search_knowledge` | needs words |
+| `/meeting` | `create_meeting` | needs words; only while a Google account is connected |
+| `/meetings` | `list_meetings` | sent as it is |
+| `/mail` | `search_mail` | needs words |
+| `/remind` | `set_reminder` | needs words |
+| `/reminders` | `list_reminders` | sent as it is |
+| `/find` | `find_people` | needs words |
+| `/issue` | `create_issue` | needs words |
+| `/projects` | `list_projects` | sent as it is |
+| `/idea` | `propose_idea` | needs words |
+| `/details` | `open_my_details` | sent as it is |
+| `/new` | `whats_new` | sent as it is |
 
 **Picks.** `send` takes `mentions`, at most 5, each `{ kind, id }` or `{ search, kind? }`; a repeated pick (a page and
 a runbook of one id are the same), more than 5 or a malformed one is a 400, and so is a send of picks with no text, file

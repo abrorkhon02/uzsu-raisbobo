@@ -32,6 +32,7 @@ import { feedbackCalls } from './feedbackCalls';
 import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
 import { Conversations, isMessageId, parseConversation, type NewConversationTarget, type OpenConversation } from './conversations';
 import { mentionCalls, type MentionAction } from './mentionCalls';
+import { routineCalls, type RoutineAction } from './routineCalls';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 import { typedBy } from '../notes/said';
 import { noteLines, type ShownNoteLine } from '../notes/shown';
@@ -54,7 +55,7 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | ConversationAction | NoteAction;
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | ConversationAction | NoteAction;
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, a note whose text breaks a rule, or a malformed request. */
 /** Nothing can be decided or run now. `crowded`: the person has RUNNING_MAX turns running already. */
@@ -88,6 +89,8 @@ export const REACT_LIMIT = 60;
 export const UPLOAD_LIMIT = 30;
 /** Recordings one person may send within LIMIT_WINDOW_MS, refused and repeated ones included. */
 export const VOICE_LIMIT = 30;
+/** Skills one person may save and delete, and switches of what comes by itself, within LIMIT_WINDOW_MS. */
+export const SKILL_LIMIT = 60;
 /** Changes one person may make to the notes about them on the page within LIMIT_WINDOW_MS. */
 export const NOTE_LIMIT = 60;
 /** Searches for a person, looks with an access key and changes of cases one person may make on the feedback pages within LIMIT_WINDOW_MS. */
@@ -253,6 +256,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const mayUpload = perPerson(UPLOAD_LIMIT);
   const mayVoice = perPerson(VOICE_LIMIT);
   const mayNote = perPerson(NOTE_LIMIT);
+  const maySkill = perPerson(SKILL_LIMIT);
   const mayFeedback = perPerson(FEEDBACK_LIMIT);
   const conversations = new Conversations(answer, now);
   const waiting = new WaitingFiles(() => now().getTime());
@@ -293,8 +297,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     ended.then(leave, leave);
   };
 
-  const { calls: fieldCalls, picksNow, rowPicks } = mentionCalls({ answer });
   const holdsKey = async (texts: readonly string[]): Promise<boolean> => (await deps.feedback?.holdsKey(texts)) ?? false;
+  const { calls: fieldCalls, picksNow, rowPicks, rowSkills } = mentionCalls({ answer, holdsKey, mayChange: (userId) => maySkill(userId, now().getTime()) });
+  const routines = routineCalls({ answer, mayChange: (userId) => maySkill(userId, now().getTime()) });
   const notes = noteCalls({ answer, now, holdsKey, mayChange: (userId) => mayNote(userId, now().getTime()) });
   const feedback = deps.feedback === undefined ? null : feedbackCalls({ answer, desk: deps.feedback, now, mayCall: (userId) => mayFeedback(userId, now().getTime()) });
   const calls = conversationCalls({
@@ -741,12 +746,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // message that arrives during the read stays new.
     const row = before === undefined ? target.row : undefined;
     const read = shownAnswers(answer, { userId, conversationId: target.id, tier: () => tier.kind }, rows, decision, now);
-    const [limit, details, { summaries, shown, unproven, shut, shutQuotes }, sources, mentions, memory] = await Promise.all([
+    const [limit, details, { summaries, shown, unproven, shut, shutQuotes }, sources, mentions, skills, memory] = await Promise.all([
       tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
       before === undefined && owes(),
       read,
       read.then(({ shown }) => rowSources(userId, rows, tier.kind, decision, shown)),
       rowPicks(userId, rows, tier.kind),
+      rowSkills(userId, rows, tier.kind),
       rowMemory(userId, rows),
       row !== undefined && markSeen(userId, row),
     ]);
@@ -774,6 +780,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
             ...(row.reaction === undefined ? {} : { reaction: row.reaction }),
             ...sources.get(row.messageId),
             ...(mentions.has(row.messageId) ? { mentions: mentions.get(row.messageId) } : {}),
+            ...(skills.has(row.messageId) ? { skill: skills.get(row.messageId) } : {}),
             ...(row.card ? { card: true } : {}),
             // A shut answer is sent as a summary that does not open, which the page already shows without its text and its buttons.
             ...summaryFields(state === undefined ? summaries.get(row.messageId) : { state }),
@@ -1029,7 +1036,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'confirm') return confirm(userId, body);
       if (action === 'react') return react(userId, body);
       if (action === 'targets') return targets(userId);
-      if (action === 'mentions' || action === 'skills') return fieldCalls[action](userId, body);
+      if (action === 'mentions' || action === 'skills' || action === 'skill_save' || action === 'skill_delete') return fieldCalls[action](userId, body);
+      if (action === 'routines' || action === 'routine_switch') return routines[action](userId, body);
       if (isNoteAction(action)) return notes[action](userId, body);
       return calls[action](userId, body);
     },

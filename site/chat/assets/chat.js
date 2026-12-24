@@ -4,11 +4,12 @@
 
 import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
+import { cut, skillSheet, TEXT_MAX } from './skillSheet.js?v=5e3d45300097';
 import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
-import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=eb104f593706';
+import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=4a4feb8aeece';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
-import { sourceLayers, sourceRow } from './sources.js?v=e4e1e1d716b6';
-import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=1dc253674eca';
+import { sourceLayers, sourceRow } from './sources.js?v=194a698bdcdb';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=16021a93e540';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=9dbb219c69f9';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
@@ -19,31 +20,34 @@ import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
-import { memoryPage } from './notes.js?v=b34ebdb2e130';
-import { feedbackForm } from './feedbackForm.js?v=553e4b8638f3';
-import { feedbackCases } from './feedbackCases.js?v=4ec8e7b7c7c6';
-import { chatCalls, conversationStore } from './conversations.js?v=df831bee5e9d';
-import { threadViews } from './thread.js?v=2405f026ca6b';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=db60fb5be933';
+import { memoryPage } from './notes.js?v=00a5fd78781e';
+import { routinesPage } from './routines.js?v=8150c523fbec';
+import { briefBlocks, isBrief } from './brief.js?v=3020f5fcfa04';
+import { feedbackForm } from './feedbackForm.js?v=3ab1a4a117e3';
+import { feedbackCases } from './feedbackCases.js?v=b84480887256';
+import { chatCalls, conversationStore } from './conversations.js?v=3e65b2960e87';
+import { threadViews } from './thread.js?v=0316baaa10fa';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=1a23a314c616';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=61d88d0d7429';
+import { DELETE_FAILED, navigation } from './menu.js?v=1a9f4b2a180a';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=fd58d9955ea7';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=c93610c956bb';
 import { cardsView } from './cards.js?v=2cccf0b08675';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=6fa58435a820';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=15d6cba90a7f';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=9ff861097eb7';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
-export { quoteOf } from './quote.js?v=1dc253674eca';
+export { quoteOf } from './quote.js?v=16021a93e540';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
 const DETAILS_PATH = '/app/details';
 const DETAILS_PARAM = 'details';
 const MEMORY_PARAM = 'memory';
+const CASES_PARAM = 'cases';
 const FOLLOW_UP = 'Ask a follow-up';
 const RETRY_MS = 4000;
 const MAX_RETRY_MS = 60000;
@@ -160,6 +164,8 @@ function rowFrom(value) {
   }
   const picks = value.role === 'user' ? readPicks(value.mentions) : [];
   if (picks.length > 0) row.mentions = picks;
+  // The server says which message started a skill.
+  if (value.role === 'user' && typeof value.skill?.id === 'string' && typeof value.skill.name === 'string') row.skill = { id: value.skill.id, name: value.skill.name };
   if (value.role === 'user' && value.reply !== null && typeof value.reply === 'object') {
     const { messageId, quote } = value.reply;
     const quoteOk = typeof quote === 'string' && quote !== '' && quote === quote.trim() && quote.length <= MAX_QUOTE_CHARS;
@@ -229,7 +235,7 @@ const shownState = (state) => (state.hidden === undefined || state.hidden.length
  * since, `blank()` whether its field is empty, `onScreen()` whether this chat is the one shown,
  * `arriving()` whether its newest answer is still coming into view there: the page calls `goOn` once that is over.
  */
-export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, onScreen = () => true, arriving = () => false, held = () => false, sending = () => {}, gone = () => false, placed = () => Promise.resolve(null), fileKey, keyed = () => {}, commanded = () => {} }) {
+export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, onScreen = () => true, arriving = () => false, held = () => false, sending = () => {}, gone = () => false, placed = () => Promise.resolve(null), fileKey, keyed = () => {}, commanded = () => {}, skillNamed = () => undefined }) {
   let state = {
     phase: 'loading',
     rows: [],
@@ -252,6 +258,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     reply: null,
     menu: null,
     highlight: null,
+    highlightPart: null,
     form: null,
     unstored: false,
     reactions: {},
@@ -984,7 +991,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // A check may have read this send already, after a lost reply or on a retry: its rows never show twice.
     const known = answered && state.rows.some((row) => row.id === body.answer.id);
     const stored = new Set([body.question.id, ...replies.map((row) => row.id)]);
-    const drawn = state.rows.filter((row) => !stored.has(row.id)).flatMap((row) => (row.id === localId ? [answeredPicks({ id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...reaction }, mentions, body.question.mentions, body.dropped), ...replies.map(rowFrom)] : [row]));
+    const drawn = state.rows.filter((row) => !stored.has(row.id)).flatMap((row) => (row.id === localId ? [answeredPicks({ id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...(row.skill === undefined ? {} : { skill: row.skill }), ...reaction }, mentions, body.question.mentions, body.dropped), ...replies.map(rowFrom)] : [row]));
     // A reload of the chat meanwhile may have taken the bubble; its answer shows all the same.
     if (rowOf(localId) === undefined) drawn.push(...replies.map(rowFrom));
     // With no answer, what was noted is shown at the question.
@@ -1034,7 +1041,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const bar = barWith(barNow(before), files, voice, mentions);
     const reply = replyUnder(bar);
     if (bar?.said !== undefined) cardWords.set(`l-${clientId}`, bar.said);
-    const local = { id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true, ...(voice === undefined ? {} : { voice }), ...picksOf(mentions), ...(files.length > 0 ? { files } : {}), ...(reply === undefined ? {} : { reply }) };
+    // A skill the page knows shows as one at once; a stored row says so itself.
+    const skill = skillNamed(voice === undefined ? text : (voice.caption ?? ''));
+    const local = { ...(skill === undefined ? {} : { skill: { id: skill.id, name: skill.name } }), id: `l-${clientId}`, role: 'user', at: now().toISOString(), markdown: text, local: true, ...(voice === undefined ? {} : { voice }), ...picksOf(mentions), ...(files.length > 0 ? { files } : {}), ...(reply === undefined ? {} : { reply }) };
     return { local, reply };
   };
 
@@ -1075,6 +1084,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       menu: null,
       picker: null,
       highlight: null,
+      highlightPart: null,
     }, 'end');
     return { followUp, reply };
   };
@@ -1413,13 +1423,14 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     await deliverReaction(row.id, job);
   };
 
-  const jumpTo = (id) => {
+  /** Marks a message: as one, its card number `part`, or nothing of its own where the `'words'` in it are marked. */
+  const jumpTo = (id, part = null) => {
     const row = rowOf(id);
     if (row === undefined) return;
-    set({ highlight: row.id, menu: null });
+    set({ highlight: row.id, highlightPart: part, menu: null });
   };
 
-  const clearHighlight = () => state.highlight !== null && set({ highlight: null });
+  const clearHighlight = () => state.highlight !== null && set({ highlight: null, highlightPart: null });
 
   const fetchTargets = async (answerId) => {
     const { status, body } = await api.targets();
@@ -1827,6 +1838,7 @@ function toolbar(row, state, options) {
     'div',
     { class: 'pick on', role: 'toolbar', 'aria-label': 'Message actions' },
     el('button', { class: 'ib', type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
+    ...(savesAsSkill(row) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Save as skill', title: 'Save as skill', 'data-action': 'save-skill', 'data-id': String(row.id) }, icon('bolt'))] : []),
     ...(isMessage(row) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Delete', 'data-action': 'delete', 'data-id': String(row.id) }, icon('trash'))] : []),
   );
 }
@@ -1873,12 +1885,34 @@ function quoteBlock(reply, state) {
 
 const voiceClasses = (row) => (row.voice === undefined ? [] : ['voice', ...(row.voice.url === undefined ? ['stored'] : [])]);
 
-/** What a question's bubble holds besides quote and files: its text, or its recording and the caption it came with. */
-function ownWords(row) {
-  if (row.voice === undefined) return row.markdown === '' ? [] : [userText(row.markdown)];
-  const caption = row.voice.caption ?? '';
-  return [voiceRow(row.voice), ...(caption === '' ? [] : [userText(caption)])];
+/** The words the person typed: of a recording those that came with it. */
+const typedOf = (row) => (row.voice === undefined ? row.markdown : (row.voice.caption ?? ''));
+
+/** The "/name" that started a skill: a chip for one of the person's own, pressed while it exists; bold for a built-in one. */
+function skillChip(id, start, skills) {
+  const own = skills?.find((skill) => skill.title === undefined && skill.id === id);
+  // The ids of a person's skills are uuids; a built-in one is told apart before the list is read.
+  if (own === undefined) return el('span', { class: id.includes('-') ? 'cmdtag' : 'cm0' }, start);
+  return el('button', { class: 'cmdtag', type: 'button', 'aria-label': `Edit /${own.name}`, 'data-action': 'skill-edit', 'data-id': own.id }, start);
 }
+
+function saidText(row, words, skills) {
+  const start = row.skill === undefined ? null : commandStart(words);
+  if (start === null) return userText(words);
+  const rest = userText(words.slice(start.length));
+  return el('p', null, skillChip(row.skill.id, start, skills), ...rest.children);
+}
+
+/** What a question's bubble holds besides quote and files: its text, or its recording and the caption it came with. */
+function ownWords(row, skills) {
+  if (row.voice === undefined) return row.markdown === '' ? [] : [saidText(row, row.markdown, skills)];
+  const caption = typedOf(row);
+  return [voiceRow(row.voice), ...(caption === '' ? [] : [saidText(row, caption, skills)])];
+}
+
+/** Whether a message can be kept as a skill: typed words alone. What a quote, a file or a pick added to them would be missing. */
+const savesAsSkill = (row) =>
+  typedOf(row).trim() !== '' && row.skill === undefined && row.reply === undefined && row.mentions === undefined && (row.files ?? []).length === 0;
 
 /** The words of a recording, under its bubble. */
 const wordsUnder = (row) => {
@@ -1887,7 +1921,7 @@ const wordsUnder = (row) => {
   return [...droppedLine(row), { ...line, attrs: { ...line.attrs, 'data-id': String(row.id) } }];
 };
 
-function userBubble(row, state) {
+function userBubble(row, state, skills) {
   const selected = state.selected === row.id;
   const quote = row.reply?.quote;
   const classes = ['me', ...voiceClasses(row)];
@@ -1899,7 +1933,7 @@ function userBubble(row, state) {
     classes.push('media');
     children.push(...bubbleFiles(row.files));
   }
-  children.push(...pickRow(row), ...ownWords(row));
+  children.push(...pickRow(row), ...ownWords(row, skills));
   if (selected) children.push(toolbar(row, state));
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
 }
@@ -1927,14 +1961,20 @@ function answerBubble(row, state, withRow, options) {
   let taken = [];
   // Two sections or more stand as cards, the text before them as a bubble.
   const deck = readBlocks(row.markdown).filter((block) => block.opener !== undefined).length > 1;
+  const brief = isBrief(options.question, row);
   const blocks = drawNumbered(row.markdown, row, (text) => {
     taken = [];
-    const drawn = deck ? cardsOf(text).map(richCard) : readBlocks(text).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener)))));
+    const drawn = brief ? briefBlocks(text) : deck ? cardsOf(text).map(richCard) : readBlocks(text).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener)))));
     return takeSources(drawn, taken);
   });
   // The tables of a card are laid out as in a thread; those of a bubble scroll sideways.
   const wide = !deck && blocks.some(isTable);
+  const lit = state.highlight === row.id;
   const children = deck ? blocks.map((node) => (node.attrs.class === 'rais' ? { ...node, children: node.children.map(namedTable) } : node)) : blocks.map(namedTable);
+  if (lit && typeof state.highlightPart === 'number') {
+    const part = children.filter((node) => /\b(rais|card)\b/.test(node.attrs?.class ?? ''))[state.highlightPart];
+    if (part !== undefined) children[children.indexOf(part)] = { ...part, attrs: { ...part.attrs, class: `${part.attrs.class} hl` } };
+  }
   const line = sourceRow(lineSources(row, taken));
   if (line !== null) children.push(line);
   // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
@@ -1942,8 +1982,9 @@ function answerBubble(row, state, withRow, options) {
   if (selectable) children.push(toolbar(row, state, options));
   const classes = ['ai'];
   if (deck) classes.push('deck');
+  if (brief) classes.push('brief');
   if (wide) classes.push('wide');
-  if (state.highlight === row.id) classes.push('hl');
+  if (lit && state.highlightPart === null) classes.push('hl');
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(selectable ? { 'data-action': 'select', tabindex: '0' } : {}) }, ...children);
 }
 
@@ -1959,13 +2000,13 @@ const errorCard = (attrs) =>
 
 const removeButton = (row) => el('button', { class: 'ib', type: 'button', 'aria-label': 'Remove unsent message', 'data-action': 'unsent-remove', 'data-id': String(row.id) }, icon('close'));
 
-function failedBlock(row, state) {
+function failedBlock(row, state, skills) {
   const failure = failureOf(state, row);
   const quote = row.reply?.quote;
   const quoted = quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply, state)] : [];
   const files = row.files?.length > 0 ? bubbleFiles(row.files) : [];
   const classes = ['me', ...voiceClasses(row), ...(quoted.length > 0 ? ['reply'] : []), ...(files.length > 0 ? ['media'] : [])];
-  const bubble = el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...quoted, ...files, ...pickRow(row), ...ownWords(row));
+  const bubble = el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...quoted, ...files, ...pickRow(row), ...ownWords(row, skills));
   // The server broke on the way: the question arrived, and the card says so.
   if (failure.broke === true) return el('div', { class: 'broke mw' }, bubble, ...wordsUnder(row), el('div', { class: 'again' }, removeButton(row)), errorCard({ 'data-action': 'retry', 'data-id': String(row.id), ...(canRetry(state, failure) ? {} : { disabled: '' }) }));
   return el(
@@ -2027,6 +2068,7 @@ function messageNodes(state, ctx, options) {
   // While its files go up the question is not with Rais yet.
   const thinking = thinks(state) ? [THINKING(state.run)] : [];
   let previous = null;
+  let asked = null;
   const newest = state.rows.findLast((row) => row.role === 'rais' && !spots.hidden.has(row.id));
   for (const row of state.rows) {
     if (row.local === true && tail.length > 0) {
@@ -2044,14 +2086,15 @@ function messageNodes(state, ctx, options) {
     }
     previous = row;
     if (failureOf(state, row) !== undefined) {
-      nodes.push(failedBlock(row, state));
+      nodes.push(failedBlock(row, state, ctx.skills));
       place(spots.after.get(row.id));
       continue;
     }
     const reaction = reactionIn(state, row);
     const chip = reaction === undefined ? [] : [chipRow(row, reaction)];
     if (row.role === 'user') {
-      const bubble = userBubble(row, state);
+      asked = row;
+      const bubble = userBubble(row, state, ctx.skills);
       nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip, ...wordsUnder(row), ...memoryLines(row));
       place(spots.after.get(row.id));
       // Questions that were not sent may stand below the one Rais is answering.
@@ -2065,7 +2108,7 @@ function messageNodes(state, ctx, options) {
       const under = actions ?? (row.thread === undefined ? null : el('div', { class: 'foot' }, threadWay(row)));
       // The button stands right under the answer, where the line of its thread comes; actions without one follow the cards.
       const close = row.thread === undefined ? [] : [under];
-      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, withRow, options), ...chip, ...memoryLines(row), ...close);
+      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, withRow, { ...options, question: asked }), ...chip, ...memoryLines(row), ...close);
       place(spots.after.get(row.id));
       if (actions !== null && row.thread === undefined) nodes.push(actions);
     }
@@ -2411,10 +2454,10 @@ function bezierEase(curve) {
   };
 }
 
-/** Whether this launch asks for Memory, once per launch as for a page. */
-function opensMemory(webApp, storage) {
-  if (webApp?.initDataUnsafe?.start_param !== MEMORY_PARAM || storage === undefined) return false;
-  const launch = `${MEMORY_PARAM}@${webApp.initDataUnsafe.auth_date}`;
+/** Whether this launch asks for the page `param` names, once per launch as for an answer page. */
+function launchedFor(param, webApp, storage) {
+  if (webApp?.initDataUnsafe?.start_param !== param || storage === undefined) return false;
+  const launch = `${param}@${webApp.initDataUnsafe.auth_date}`;
   try {
     if (storage.getItem(STARTED_KEY) === launch) return false;
     storage.setItem(STARTED_KEY, launch);
@@ -2514,7 +2557,7 @@ function boot() {
     }
   };
   const watch = watchChanges(checkNow, () => hidden() || Date.now() >= signedUntil, () => showsRun(chat.state.run, Date.now()) || cardsBusy(chat.state.decks ?? []));
-  const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, skills: mention.skillList() });
   /** The images a mounted tree may load: the avatar and the pictures the chat holds. */
   const sources = () => [AVATAR_SRC, ...(chat === null ? [] : allFiles(chat.state)).flatMap((file) => (file.url === undefined ? [] : [file.url]))];
   const build = (nodes) => {
@@ -2800,6 +2843,41 @@ function boot() {
     question: (id) => chat.state.rows.find((row) => String(row.id) === id),
     closeMenu: () => plusMenu.close(),
     layers: () => syncBack?.(),
+    openSkill: (seed) => skill.open(seed),
+    pages: () => pageNames(),
+    openPage: (name) => openPage(name),
+    // The commands in the sent messages and in the waiting one turn into buttons where the skill is the person's own.
+    skillsRead: () => {
+      if (chat?.state.phase !== 'ready') return;
+      list.sync(viewOf(chat.state).msgs.nodes, listId);
+      if (chat.state.waiting !== null) waitRow.put(build([nextRow(chat.state.waiting)])[0], { still: true });
+    },
+  });
+  const nextRow = (waiting) => {
+    const skills = mention.skillList();
+    const said = skillStarting(skills, waiting.voice === undefined ? waiting.text : '');
+    return waitingRow(waiting, said === undefined ? undefined : skillChip(said.id, commandStart(waiting.text), skills));
+  };
+  const skill = skillSheet({
+    root,
+    calls,
+    say,
+    toast: { offer: (offer, keyboard) => menu?.offer(offer, keyboard) },
+    webApp,
+    reduced,
+    newId,
+    changed: () => {
+      holdPage?.();
+      routines.cover(skill.isOpen());
+      syncBack?.();
+    },
+    // A new skill stands in the field; an edited one leaves it as it was.
+    saved: (name) => {
+      mention.skillsChanged();
+      routines.reread();
+      if (name !== null) mention.stand(name);
+    },
+    focus: () => (routines.isOpen() ? routines.refocus() : text.focus({ preventScroll: true })),
   });
   /** The chat a recording was made in, which is where it goes. */
   let recordingFor = null;
@@ -2862,6 +2940,7 @@ function boot() {
     // A feedback page covers the chat: a file pasted or dropped there is not for it.
     !feedback.isOpen() &&
     !cases.isOpen() &&
+    !routines.isOpen() &&
     // A recording in a new conversation becomes its first question.
     !(!entry.main && entry.id === null && recorder.active());
   /**
@@ -3459,7 +3538,7 @@ function boot() {
     waitingDrawn = waiting;
     waitingOf = chat;
     const focused = waitSlot.contains(document.activeElement) ? document.activeElement.getAttribute('data-action') : null;
-    waitRow.put(waiting === null ? null : build([waitingRow(waiting)])[0], { still: !same, ms: turned ? 160 : 200 });
+    waitRow.put(waiting === null ? null : build([nextRow(waiting)])[0], { still: !same, ms: turned ? 160 : 200 });
     if (focused === null) return;
     const control = waitSlot.querySelector(`[data-action="${focused}"]`);
     if (control === null) focusField();
@@ -3537,10 +3616,9 @@ function boot() {
   };
 
   /** Scrolls a message into the clear area below the header: tall ones align to the top, short ones centre there. */
-  const jumpToRow = (target) => {
+  const jumpToRow = (target, rect = target.getBoundingClientRect()) => {
     const still = landing || reduced();
     const box = msgs.getBoundingClientRect();
-    const rect = target.getBoundingClientRect();
     const top = rect.top - motion.shift(target) - box.top + msgs.scrollTop;
     const foot = 16;
     const free = msgs.clientHeight - CLEAR - foot;
@@ -3551,11 +3629,66 @@ function boot() {
     msgs.scrollTo({ top: to, behavior: still ? 'auto' : 'smooth' });
   };
 
+  let wordsLit = 0;
+  /** The boxes over quoted words, where the browser cannot highlight them. */
+  let wordBoxes = null;
+  const dimWords = () => {
+    window.clearTimeout(wordsLit);
+    for (const node of msgs.querySelectorAll('.words')) node.classList.remove('words');
+    globalThis.CSS?.highlights?.delete('quoted');
+    wordBoxes?.remove();
+    wordBoxes = null;
+  };
+  /** Boxes over the lines of the range, outside the message, kept on the words as the list moves. */
+  const boxWords = (host, range) => {
+    const layer = document.createElement('div');
+    layer.className = 'quotemarks';
+    stage.appendChild(layer);
+    wordBoxes = layer;
+    let drawn = '';
+    const draw = () => {
+      if (wordBoxes !== layer) return;
+      if (!host.isConnected) return dimWords();
+      const base = layer.getBoundingClientRect();
+      const rects = [...range.getClientRects()].map(({ left, top, width, height }) => [left - base.left, top - base.top, width, height]);
+      if (JSON.stringify(rects) !== drawn) {
+        drawn = JSON.stringify(rects);
+        layer.replaceChildren(
+          ...rects.map(([left, top, width, height]) => {
+            const box = document.createElement('i');
+            Object.assign(box.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+            return box;
+          }),
+        );
+      }
+      window.requestAnimationFrame(draw);
+    };
+    draw();
+  };
+  /** Marks the quoted words in a message, for as long as a message jumped to. */
+  const lightWords = (host, range) => {
+    dimWords();
+    if (globalThis.CSS?.highlights === undefined) boxWords(host, range);
+    else {
+      // Read so that a second jump starts the mark over.
+      void host.offsetWidth;
+      host.classList.add('words');
+      globalThis.CSS.highlights.set('quoted', new globalThis.Highlight(range));
+    }
+    wordsLit = window.setTimeout(dimWords, 1800);
+  };
+
   let answerLit = 0;
-  /** Shows the answer the thread follows, marked for as long as a message jumped to. */
-  const jumpToAnswer = () => {
+  /** Shows what a question quotes of the answer the thread follows, marked for as long as a message jumped to. */
+  const jumpToAnswer = (quote) => {
     const answer = msgs.querySelector('.ans');
     if (answer === null) return;
+    const found = quotedIn(answer, quote, false);
+    if (found?.range !== undefined) {
+      jumpToRow(answer, found.range.getBoundingClientRect());
+      lightWords(answer, found.range);
+      return;
+    }
     jumpToRow(answer);
     window.clearTimeout(answerLit);
     answer.classList.remove('hl');
@@ -3563,6 +3696,19 @@ function boot() {
     void answer.offsetWidth;
     answer.classList.add('hl');
     answerLit = window.setTimeout(() => answer.classList.remove('hl'), 1800);
+  };
+
+  /** Shows what a question quotes of a message of this chat. */
+  const jumpToQuote = (id, quote) => {
+    const row = chat.state.rows.find((item) => String(item.id) === id);
+    const host = [...msgs.querySelectorAll('.ai[data-id]')].find((node) => node.dataset.id === id);
+    const found = row === undefined || host === undefined ? null : quotedIn(host, quote, quote === quoteOf(plainTextOf(row.markdown)));
+    // A second jump to the same message changes nothing by itself, so the highlight starts over.
+    chat.clearHighlight();
+    chat.jumpTo(id, found === null ? null : (found.card ?? 'words'));
+    if (found?.range === undefined) return;
+    jumpToRow(host, found.range.getBoundingClientRect());
+    lightWords(host, found.range);
   };
 
   /** Whether the field of this page has been drawn: what it starts with just shows. */
@@ -3717,6 +3863,8 @@ function boot() {
   const render = (state) => {
     said = null;
     draw(state);
+    // Which chip is a button takes the skills, read once a chat shows one.
+    if (state.rows.some((row) => row.skill !== undefined)) mention.needSkills();
     const news = waitingNews;
     waitingNews = null;
     // One live region: what else this draw said goes first, so that neither line is lost.
@@ -4036,8 +4184,9 @@ function boot() {
       if (hlScrolled !== state.highlight) {
         hlScrolled = state.highlight;
         const targetEl = [...msgs.querySelectorAll('.me[data-id], .ai[data-id]')].find((node) => node.dataset.id === String(state.highlight));
-        if (targetEl instanceof globalThis.HTMLElement) {
-          jumpToRow(targetEl);
+        // Quoted words bring themselves into view.
+        if (targetEl instanceof globalThis.HTMLElement && state.highlightPart !== 'words') {
+          jumpToRow(targetEl, (targetEl.querySelector('.hl') ?? targetEl).getBoundingClientRect());
         }
       }
       if (hlTimer === 0) {
@@ -4226,7 +4375,7 @@ function boot() {
     // A chat that is not on screen has its typed text kept on its entry.
     const field = () => (item === entry ? text : { value: item.draft });
     const seed = () => ({ limit: store.main.chat.state.limit, details: store.main.chat.state.details });
-    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', onScreen: () => item === entry, arriving: () => item === entry && arriving(), held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, placed: (at) => quoteIn(item, at), fileKey: () => (fileKeys += 1), keyed: (words) => keyedIn(words), commanded: (words) => commandedIn(item, words) });
+    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', onScreen: () => item === entry, arriving: () => item === entry && arriving(), held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, placed: (at) => quoteIn(item, at), fileKey: () => (fileKeys += 1), keyed: (words) => keyedIn(words), commanded: (words) => commandedIn(item, words), skillNamed: (words) => skillStarting(mention.skillList(), words) });
     item.chat = made;
     let last = made.state;
     made.subscribe((state) => {
@@ -4349,6 +4498,52 @@ function boot() {
     },
     focusElse: () => document.getElementById('menubtn')?.focus({ preventScroll: true }),
   });
+  /** Opens the sheet of one of the person's own skills: null when the list could not be read, false when it is not in it. */
+  const editSkill = async (id, still) => {
+    const find = (list) => list?.find((own) => own.title === undefined && own.id === id);
+    let list = await mention.readSkills();
+    // Saved since the list was read, such as by a card in the chat.
+    if (list !== null && find(list) === undefined) {
+      mention.skillsChanged();
+      list = await mention.readSkills();
+    }
+    const own = find(list);
+    if (list === null) return null;
+    if (own === undefined) return false;
+    if (still()) skill.open({ id: own.id, name: own.name, text: own.text });
+    return true;
+  };
+  const routines = routinesPage({
+    root,
+    behind: [root.querySelector('.hdr'), stage, composer].filter((node) => node !== null),
+    api: calls,
+    reduced,
+    toast: (words) => menu?.tell(words),
+    edit: editSkill,
+    stand: (name) => {
+      mention.stand(name);
+      text.focus({ preventScroll: true });
+    },
+    drafted: () => text.value.trim() !== '',
+    // A sentence start for the empty field; a draft that stands there stays as it is.
+    write: (words) => {
+      text.focus({ preventScroll: true });
+      if (text.value.trim() === '') mention.write(words);
+    },
+    opened: () => {
+      closeSmall();
+      clear(routines);
+    },
+    moved: () => {
+      holdPage?.();
+      syncBack?.();
+    },
+    // A phone would bring its keyboard up.
+    focusElse: () => {
+      if (globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches === true) text.focus({ preventScroll: true });
+      else document.getElementById('menubtn')?.focus({ preventScroll: true });
+    },
+  });
   const feedback = feedbackForm({
     root,
     behind: [root.querySelector('.hdr'), stage, composer].filter((node) => node !== null),
@@ -4385,7 +4580,7 @@ function boot() {
     focusElse: () => document.getElementById('menubtn')?.focus({ preventScroll: true }),
   });
   /** Opening one page closes the others; false when one of them asks first, and runs `then` once it has gone. */
-  const clear = (keep, then) => [notes, feedback, cases].filter((page) => page !== keep).every((page) => page.close({ refocus: false, then }) !== false);
+  const clear = (keep, then) => [notes, feedback, cases, routines].filter((page) => page !== keep).every((page) => page.close({ refocus: false, then }) !== false);
   /** What a choice in the side menu leaves: the pages over the chat. */
   const pages = {
     ...notes,
@@ -4402,7 +4597,7 @@ function boot() {
   };
   /** Opens the form with the words of a command, unless a page is over the chat or the form holds others: then they go back. */
   const commandedIn = (item, words) => {
-    const covered = notes.isOpen() || feedback.isOpen() || cases.isOpen();
+    const covered = notes.isOpen() || feedback.isOpen() || cases.isOpen() || routines.isOpen();
     if (words === '' || (!covered && feedback.free())) return feedback.open({ text: words, from: text });
     const field = item === entry ? text : null;
     const written = field === null ? (item.draft ?? '') : field.value;
@@ -4488,7 +4683,7 @@ function boot() {
   const zoomed = () => (globalThis.visualViewport?.scale ?? 1) > 1;
   globalThis.visualViewport?.addEventListener?.('resize', () => root.classList.toggle('zoomed', zoomed()));
   /** A finger at the left edge pulls the menu in, but in a thread, over a sheet, while recording, zoomed in or with text selected. */
-  const edgeIsFree = () => !notes.isOpen() && !feedback.isOpen() && !cases.isOpen() && !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
+  const edgeIsFree = () => !notes.isOpen() && !feedback.isOpen() && !cases.isOpen() && !routines.isOpen() && !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
   /** A pull of the menu closes what a tap on its button closes. */
   const closeSmall = () => {
     sourcesLayer.close(false);
@@ -4512,9 +4707,9 @@ function boot() {
   });
 
   holdPage = pageHold({
-    sheet: () => linkQuestion.stops() ?? sourcesLayer.stops() ?? feedback.stops() ?? cases.stops() ?? notes.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
+    sheet: () => linkQuestion.stops() ?? sourcesLayer.stops() ?? feedback.stops() ?? cases.stops() ?? notes.stops() ?? skill.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
-    page: () => notes.isOpen() || feedback.isOpen() || cases.isOpen(),
+    page: () => notes.isOpen() || feedback.isOpen() || cases.isOpen() || routines.isOpen(),
     behindBoth: [root.querySelector('.hdr'), stage, composer],
     // On a wide window the menu's two buttons stand outside the header.
     behindSheet: ['drawer', 'navpop', 'toastw', 'menubtn', 'newchat'].map((id) => document.getElementById(id)),
@@ -4546,12 +4741,14 @@ function boot() {
     layers: [
       { open: linkQuestion.isOpen, close: linkQuestion.close },
       { open: sourcesLayer.isOpen, close: () => sourcesLayer.close() },
+      { open: skill.isOpen, close: skill.close },
       { open: mention.isOpen, close: mention.close },
       { open: plusMenu.isOpen, close: () => plusMenu.back() },
       ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename]),
       ...feedback.layers,
       ...cases.layers,
       ...notes.layers,
+      ...routines.layers,
       { open: () => chat.state.sheet !== null, close: () => chat.closeSheet() },
       { open: () => chat.state.menu !== null, close: closeMore },
       { open: () => chat.state.picker !== null, close: closeReactions },
@@ -4627,7 +4824,22 @@ function boot() {
   waitSlot.addEventListener('mousedown', (event) => {
     if (event.target.closest?.('[data-action="waiting-remove"]')) event.preventDefault();
   });
+  /** The page commands that lead somewhere now: feedback where it is on, what a thread has no place for outside it. */
+  const pageNames = () => [
+    ...(store.feedback() === true ? ['feedback', 'cases'] : []),
+    'memory',
+    ...(threads.isThread(entry) ? [] : ['chat', 'routines']),
+    'skills',
+  ];
+  const openPage = (name) => {
+    if (name === 'feedback') return feedback.open({ from: text });
+    if (name === 'cases') return cases.open({ from: text });
+    if (name === 'memory') return pages.open(text);
+    if (name === 'routines') return routines.open();
+    return fresh();
+  };
   const submit = () => {
+    if (mention.command()) return;
     // The command opens the form with the words after it, and nothing of it is sent, queued or kept.
     const words = feedbackWords(text.value);
     if (words !== null && store.feedback() !== false) {
@@ -4877,6 +5089,17 @@ function boot() {
     }
     else if (action === 'file-remove') chat.removeFile(id);
     else if (action === 'file-cancel') chat.cancelFile(id);
+    else if (action === 'skill-edit') {
+      const own = mention.skillList()?.find((item) => item.title === undefined && item.id === id);
+      if (own !== undefined) skill.open({ id: own.id, name: own.name, text: own.text });
+    } else if (action === 'save-skill') {
+      const row = chat.state.rows.find((item) => String(item.id) === id);
+      if (row === undefined) return;
+      // As much as the sheet takes, never half of a character.
+      const words = cut(typedOf(row), TEXT_MAX);
+      chat.select(row.id);
+      void mention.readSkills().then((skills) => skill.open({ name: suggestedName(words, skills ?? []), text: words }));
+    }
     else if (action === 'copy') {
       const row = chat.state.rows.find((item) => String(item.id) === id);
       if (row === undefined) return;
@@ -4914,11 +5137,8 @@ function boot() {
     } else if (action === 'cancel-reply') {
       chat.cancelReply();
       text.focus();
-    } else if (action === 'quote-jump') {
-      // A second jump to the same message changes nothing by itself, so the highlight starts over.
-      chat.clearHighlight();
-      chat.jumpTo(id);
-    } else if (action === 'answer-jump') jumpToAnswer();
+    } else if (action === 'quote-jump') jumpToQuote(id, target.querySelector('.q-t').textContent);
+    else if (action === 'answer-jump') jumpToAnswer(target.querySelector('.q-t').textContent);
     else if (action === 'quote-sel' || action === 'reply-sel') {
       const picked = selPop.take();
       if (picked === null) return;
@@ -5166,7 +5386,8 @@ function boot() {
   webApp?.onEvent?.('activated', refreshList);
   store.main.chat.freeRoom();
   // Opened last, so that nothing the launch still shows closes it.
-  if (opensMemory(webApp, storage)) notes.open(null);
+  if (launchedFor(MEMORY_PARAM, webApp, storage)) notes.open(null);
+  if (store.feedback() !== false && launchedFor(CASES_PARAM, webApp, storage)) cases.open({ from: null });
 }
 
 if (typeof document !== 'undefined' && document.getElementById('root') !== null) boot();

@@ -35,7 +35,8 @@ export class HttpGitHubClient implements GitHubClient {
       const title = typeof pull.title === 'string' ? pull.title : null;
       const createdAt = typeof pull.created_at === 'string' ? pull.created_at : null;
       if (number === null || title === null || createdAt === null) return [];
-      return [{ number, title, draft: pull.draft === true, createdAt }];
+      const author = asObject(pull.user)?.login;
+      return [{ number, title, draft: pull.draft === true, createdAt, ...(typeof author === 'string' ? { author } : {}) }];
     });
   }
 

@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { BriefProvider } from '../../src/brief/types';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import type { KnowledgePage, MentionPick } from '../../src/store/types';
 import { signed, type Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, MINUTE, TG } from '../helpers/harness';
-import { privateText } from '../helpers/telegram';
-import { AMINA, answered, ask, BEK, BUSY, call, conversations, exchange, failLookups, heard, long, MAIN_ROW, MEMBER, MEMBERS, outcome, REFUSED, seed, speak, start, TRIP } from '../helpers/webConversations';
+import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
+import { AMINA, answered, ask, BEK, BUSY, call, conversations, exchange, failLookups, heard, long, MAIN_ROW, MEMBER, MEMBERS, outcome, REFUSED, register, seed, speak, start, TRIP } from '../helpers/webConversations';
 
 /** Every person, page and group here is invented. */
 const OFFICER = TG.member.id;
@@ -226,7 +227,7 @@ describe('the "/" list call', () => {
   const ids = async (server: Started, userId: number): Promise<string[]> => (JSON.parse((await call(server, 'skills', {}, userId)).body) as { skills: { id: string }[] }).skills.map((skill) => skill.id);
 
   it('gives an exec without a leading role the exec skills but no chat summary', async () => {
-    expect(await ids(await world(), AMINA)).toEqual(['tasks', 'reminder', 'person', 'issue', 'news']);
+    expect(await ids(await world(), AMINA)).toEqual(['tasks', 'search', 'reminder', 'reminders', 'person', 'issue', 'projects', 'idea', 'news']);
   });
 
   it('gives a member only what a member may ask for, ready to send or to finish', async () => {
@@ -234,8 +235,11 @@ describe('the "/" list call', () => {
       200,
       {
         skills: [
-          { id: 'reminder', title: 'Set a reminder', line: 'A private message at the right time', start: 'Remind me to ', hint: 'what and when' },
-          { id: 'news', title: "What's new", line: 'The latest changes to Rais', run: "What's new?" },
+          { id: 'search', name: 'search', title: 'Search UzSU documents', line: 'Search UzSU documents', start: 'Search the UzSU documents for ', hint: 'topic' },
+          { id: 'reminder', name: 'remind', title: 'Set a reminder', line: 'Set a reminder', start: 'Remind me to ', hint: 'what and when' },
+          { id: 'reminders', name: 'reminders', title: 'My reminders', line: 'Your reminders', run: 'What are my reminders?' },
+          { id: 'idea', name: 'idea', title: 'Suggest an idea for Rais', line: 'Idea for Rais', start: 'I have an idea for Rais: ', hint: 'your idea' },
+          { id: 'news', name: 'new', title: "What's new", line: "What's new", run: "What's new?" },
         ],
       },
     ]);
@@ -532,5 +536,155 @@ describe('picks in the history', () => {
     await ask(server, 'when is it?', { mentions: [OPEN] });
     server.h.failStore('findRegisterPersonByContact');
     expect(await picksOf(server, AMINA)).toEqual([undefined]);
+  });
+});
+
+describe('a skill', () => {
+  const HAIKU = 'claude-haiku-5-5';
+  const SONNET = 'claude-sonnet-5-6';
+  const SENTENCE = 'List what changed in every country this week';
+
+  interface Saved {
+    state: string;
+    skill?: { id: string; name: string; text: string };
+  }
+  const save = async (server: Started, body: object, userId = AMINA): Promise<Saved> => JSON.parse((await call(server, 'skill_save', body, userId)).body) as Saved;
+  const monday = async (server: Started, words = SENTENCE): Promise<string> => (await save(server, { name: 'Monday', text: words })).skill!.id;
+  const modelsOf = ({ h }: Started): string[] => h.model.requests.map(({ model }) => model);
+  /** The newest question as each model request carries it, behind any earlier messages. */
+  const asked = ({ h }: Started): unknown[] => h.model.requests.map(({ messages }) => messages.flatMap(({ role, content }) => (role === 'user' ? (content as { text?: string }[]).flatMap((block) => block.text ?? []) : [])).at(-1));
+  const questions = async (server: Started): Promise<unknown[]> => {
+    const { rows } = JSON.parse((await call(server, 'history', {})).body) as { rows: { role: string; markdown: string; skill?: unknown }[] };
+    return rows.filter(({ role }) => role === 'user').map(({ markdown, skill }) => ({ markdown, skill }));
+  };
+
+  it('is saved, listed ahead of the built-in ones, renamed and deleted by its person', async () => {
+    const server = await start();
+    const id = await monday(server);
+    const list = async (): Promise<unknown> => (JSON.parse((await call(server, 'skills', {})).body) as { skills: unknown[] }).skills[0];
+    expect(await list()).toEqual({ id, name: 'monday', text: SENTENCE });
+
+    expect(await save(server, { name: 'monday', text: 'Again' })).toEqual({ state: 'taken' });
+    expect(await save(server, { name: 'issue', text: 'Again' })).toEqual({ state: 'taken' });
+    expect((await call(server, 'skill_save', { name: 'two words', text: 'Again' })).status).toBe(400);
+    expect(await save(server, { id, name: 'week', text: 'The week' })).toEqual({ state: 'ok', skill: { id, name: 'week', text: 'The week' } });
+    expect(outcome(await call(server, 'skill_delete', { id }))).toEqual([200, { state: 'ok', schedule: null }]);
+    expect(await list()).toMatchObject({ id: 'tasks' });
+    expect(server.h.logs.join('')).not.toMatch(/monday|List what changed|The week/);
+  });
+
+  it('of another person is neither listed, changed, deleted nor run', async () => {
+    const server = await start();
+    const id = await monday(server);
+    server.h.model.script(text('Which Monday?'));
+
+    expect(await save(server, { id, name: 'monday', text: 'Mine now' }, BEK)).toEqual({ state: 'gone' });
+    expect(outcome(await call(server, 'skill_delete', { id }, BEK))).toEqual([200, { state: 'gone' }]);
+    expect((await call(server, 'skills', {}, BEK)).body).not.toContain('monday');
+    answered(await ask(server, '/monday', {}, BEK));
+
+    expect(promptOf(server).at(-1)).toBe('/monday');
+    expect(await server.h.rawStore.skills.list(AMINA)).toEqual([{ id, name: 'monday', text: SENTENCE }]);
+  });
+
+  it('is stored as typed and asked as its sentence with the extra words', async () => {
+    const server = await start();
+    const id = await monday(server);
+    server.h.model.script(text('Two things.'));
+
+    answered(await ask(server, '/monday only UK'));
+
+    expect(promptOf(server).at(-1)).toBe(`${SENTENCE} only UK`);
+    expect(await questions(server)).toEqual([{ markdown: '/monday only UK', skill: { id, name: 'monday' } }]);
+  });
+
+  it('runs on Haiku for an exec however long it is, a built-in one too', async () => {
+    const server = await start({ defaultModel: SONNET });
+    await monday(server, 'long '.repeat(190));
+    server.h.model.script(text('One.'), text('Two.'), text('Three.'));
+
+    answered(await ask(server, '/monday'));
+    answered(await ask(server, '/tasks', { clientId: 'client-0002' }));
+    answered(await ask(server, '/issue book the hall', { clientId: 'client-0003' }));
+
+    expect(modelsOf(server)).toEqual([HAIKU, HAIKU, HAIKU]);
+    expect(asked(server).slice(1)).toEqual(['What are my open tasks?', 'Create a Linear issue: book the hall']);
+  });
+
+  it('runs in the private Telegram chat and never in a group', async () => {
+    const server = await start({ defaultModel: SONNET });
+    await monday(server);
+    server.h.model.script(text('Two things.'), text('Which Monday?'));
+
+    await server.h.send(privateText(TG.amina, '/monday only UK'));
+    await server.h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} /monday only UK`));
+
+    expect(asked(server)).toEqual([`${SENTENCE} only UK`, '/monday only UK']);
+    expect(modelsOf(server)).toEqual([HAIKU, SONNET]);
+  });
+
+  it('deleted before the send is an unknown word', async () => {
+    const server = await start({ defaultModel: SONNET });
+    await call(server, 'skill_delete', { id: await monday(server) });
+    server.h.model.script(text('Which Monday?'));
+
+    answered(await ask(server, '/monday'));
+
+    expect(promptOf(server).at(-1)).toBe('/monday');
+    expect(modelsOf(server)).toEqual([SONNET]);
+    expect(await questions(server)).toEqual([{ markdown: '/monday', skill: undefined }]);
+  });
+
+  it('sent again after a failed turn answers the stored question', async () => {
+    const server = await start();
+    const id = await monday(server);
+    await server.h.rawStore.recordChatMessage({ chatId: AMINA, conversationId: null, threadId: null, messageId: await server.h.rawStore.allocateChatMessageId(AMINA), senderId: AMINA, senderName: '', chatTitle: null, date: server.h.now.value, text: '/monday' });
+    server.h.model.script(text('Two things.'));
+
+    answered(await ask(server, '/monday'));
+
+    expect(await questions(server)).toEqual([{ markdown: '/monday', skill: { id, name: 'monday' } }]);
+  });
+
+  it('/brief shows the brief without a model call, to its recipients only', async () => {
+    const url = 'https://linear.app/uzsu/issue/OPS-1';
+    // A busy day with titles that look like markup or addresses, longer than an answer may be before it moves to a page.
+    const markdown = [
+      '### Monday, 2 November\u2060',
+      `#### Late\n- [Fix it](${url}) *3 days*\n- [\\[DE\\] Book the room](${url})\n- [Update node.js](${url})\n- [Renew studentsunion.uz mail](${url})\n- [Fix \\*all\\* \\[here\\](https:\u2060//bad.example)](${url})`,
+      `#### To review\n${Array.from({ length: 8 }, (_, index) => `- [${'A long title '.repeat(12)}${index}](${url})`).join('\n')}`,
+    ].join('\n\n');
+    const brief: BriefProvider = {
+      build: () =>
+        Promise.resolve({
+          message: { summary: 'For Telegram', details: [], linearUrl: null },
+          card: { markdown },
+          counts: { overdue: 0, dueToday: 0, dueSoon: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 },
+          tasksRead: true,
+        }),
+    };
+    const server = await start({ brief, pages: true, register: { ...register, brief: [AMINA] } });
+    server.h.model.script(text('Ask Amina.'));
+    const first = async (userId: number): Promise<unknown> => (JSON.parse((await call(server, 'skills', {}, userId)).body) as { skills: { name: string }[] }).skills[0]!.name;
+
+    expect([await first(AMINA), await first(BEK)]).toEqual(['brief', 'tasks']);
+    const answer = answered(await ask(server, '/brief')).answer;
+    expect([markdown.length > 1500, answer?.markdown, answer?.pageId ?? null]).toEqual([true, markdown, null]);
+    const row = (JSON.parse((await call(server, 'history', {})).body) as { rows: { markdown: string; firstPart?: string; thread?: string }[] }).rows.at(-1)!;
+    expect([row.markdown, row.firstPart, row.thread]).toEqual([markdown, undefined, undefined]);
+    expect(server.h.model.requests).toHaveLength(0);
+    answered(await ask(server, '/brief', {}, BEK));
+    expect(promptOf(server).at(-1)).toBe('/brief');
+  });
+
+  it('a long answer that opens with a date heading folds like any other', async () => {
+    const server = await start();
+    const markdown = `### Monday, 2 November\n\n${Array.from({ length: 30 }, (_, index) => `- Point ${index} of the talk about the hall and the boats`).join('\n')}`;
+    server.h.model.script(text(markdown));
+
+    answered(await ask(server, 'What was said on Monday?'));
+
+    const row = (JSON.parse((await call(server, 'history', {})).body) as { rows: { firstPart?: string; thread?: string }[] }).rows.at(-1)!;
+    expect([row.firstPart?.startsWith('### Monday, 2 November'), row.thread]).toEqual([true, 'button']);
   });
 });

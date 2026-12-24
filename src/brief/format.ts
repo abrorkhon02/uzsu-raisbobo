@@ -4,7 +4,8 @@ import type { HealthLine } from '../health/checks';
 import { expandableQuote } from '../format/html';
 import { safeUrl } from '../reminders/html';
 import { DAYS_BEFORE } from '../reminders/dates';
-import { escapeHtml, type Pick } from '../text';
+import { escapeHtml, singleLine, type Pick } from '../text';
+import { meetingTime } from './card';
 import type { BriefCountry, BriefData, BriefGitHubSection, BriefIssueLine, BriefLink, BriefLinearSection, BriefMailSection, BriefMessage } from './types';
 
 const dateParts = new Intl.DateTimeFormat('en-GB', {
@@ -38,7 +39,8 @@ export function formatBrief(data: BriefData, now: Date, pick: Pick): BriefMessag
   const health = healthBlock(data.health);
   const rows = [linear.lines, mail?.lines ?? null, github?.lines ?? null, health.lines].flatMap((block) => block ?? []);
   const quietNames = [...linear.quiet, ...(mail?.quiet ? [briefText.headings.mail] : []), ...(github?.quiet ? [briefText.headings.github] : []), ...(health.quiet ? [briefText.headings.health] : [])];
-  const sections = [head, rows.join('\n'), quietNames.length === 0 ? '' : `${quietNames.join(', ')}: ${briefText.quiet}`, unreachedLine(data.unreached ?? [])].filter((part) => part !== '');
+  const meetings = (data.today?.meetings ?? []).map((meeting) => `${bold(meetingTime(meeting, data.today?.uk === true))} ${escapeHtml(singleLine(meeting.title))}`);
+  const sections = [head, meetings.join('\n'), rows.join('\n'), quietNames.length === 0 ? '' : `${quietNames.join(', ')}: ${briefText.quiet}`, unreachedLine(data.unreached ?? [])].filter((part) => part !== '');
   return {
     summary: sections.join('\n\n'),
     details: teamDetails(data),

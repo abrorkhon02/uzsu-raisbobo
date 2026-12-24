@@ -1,7 +1,7 @@
 import { escapeText } from '../format/html';
 import { OFFICER_DAILY_CHANGES } from '../linear/officerScope';
 import { MEMORY_DAYS } from '../memory/constants';
-import { memberToolList, officerToolList, toolList, type ToolName } from '../tools/definitions';
+import { memberToolList, officerToolList, ROUTINE_TOOL_NAMES, toolList, type ToolName } from '../tools/definitions';
 
 // The guide RaisBobo gives when asked to introduce himself, what he can do or
 // how he works. The abilities are built from the tool lists actually offered
@@ -62,8 +62,8 @@ const GROUP_TITLES: Record<GuideTier, Record<GuideGroup, string>> = {
   },
 };
 
-/** The guide is built without the idea inbox and the details form: their tools have no line. open_chat_file and Rais's notes about the person have none either: the introduction is full. */
-export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'propose_feedback' | 'open_my_details' | 'list_missing_details' | 'open_chat_file' | 'remember' | 'forget_notes'>, GuideLine> = {
+/** The guide is built without the idea inbox and the details form: their tools have no line. open_chat_file, the routines and Rais's notes about the person have none either: the introduction is full. */
+export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'propose_feedback' | 'open_my_details' | 'list_missing_details' | 'open_chat_file' | 'remember' | 'forget_notes' | 'schedule_skill' | 'list_routines' | 'stop_routine'>, GuideLine> = {
   list_issues: { group: 'linear', ability: 'Tasks and deadlines for you, a person or a team', example: 'What is due this week for me?' },
   get_issue: { group: 'linear', ability: 'One issue in full', example: 'What is the status of OPS-12?' },
   list_teams: { group: 'linear', ability: 'The Linear teams', example: 'Which teams do we have?' },
@@ -154,7 +154,7 @@ export function guideLines(tier: GuideTier, config: GuideConfig): GuideLine[] {
     // The model calls it unprompted; the introduction does not list it.
     if (name === 'propose_idea' || name === 'propose_feedback' || name === 'open_my_details' || name === 'list_missing_details') continue;
     // The introduction is at the length of one message.
-    if (name === 'open_chat_file') continue;
+    if (name === 'open_chat_file' || ROUTINE_TOOL_NAMES.has(name)) continue;
     if (name === 'search_knowledge' && !config.notion) {
       lines.push(SAVED_FACTS_LINE);
       continue;

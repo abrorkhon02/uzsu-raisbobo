@@ -185,7 +185,7 @@ describe('the brief text', () => {
     const message = formatBrief(
       {
         linear: collectLinear([], TODAY, NOW),
-        github: { configured: true, repos: [{ repo: 'owner/repo', ok: true, open: 0, drafts: 0, oldestDays: null, branch: 'main', ciFailing: false }] },
+        github: { configured: true, repos: [{ repo: 'owner/repo', ok: true, open: 0, drafts: 0, oldestDays: null, branch: 'main', ciFailing: false, reviews: [] }] },
         health: [],
         mail: { mailboxes: [{ label: 'Info', unread: { unread: 4, waiting: 0 } }] },
       },
@@ -247,7 +247,7 @@ describe('the brief text', () => {
     const message = formatBrief(
       {
         linear: collectLinear(issues, TODAY, NOW),
-        github: { configured: true, repos: [{ repo: 'uzsu_web', ok: true, open: 3, drafts: 0, oldestDays: 5, branch: 'main', ciFailing: false }] },
+        github: { configured: true, repos: [{ repo: 'uzsu_web', ok: true, open: 3, drafts: 0, oldestDays: 5, branch: 'main', ciFailing: false, reviews: [] }] },
         health: [],
         mail: { mailboxes: [{ label: 'Info', unread: { unread: 12, waiting: 2 } }] },
       },

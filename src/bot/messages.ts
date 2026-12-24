@@ -1,12 +1,12 @@
 import { Composer, type InlineKeyboard } from 'grammy';
 import type { Message, MessageEntity, UserFromGetMe } from 'grammy/types';
-import { TIER_RANK, type Access, type Tier } from '../access';
+import { MembershipUnknown, TIER_RANK, type Access, type Tier } from '../access';
 import { accessSummary } from '../accessRegister';
 import { MAX_MESSAGE_CHARS, NO_CHANGE, type Assistant, type Reply } from '../assistant';
 import { sendBrief } from '../brief/send';
 import type { BriefProvider } from '../brief/types';
 import { berlinDate, type Clock } from '../clock';
-import { assistantHelp, line, whatsNewPageFor } from '../copy';
+import { allSkills, assistantHelp, casesHint, line, whatsNewPageFor } from '../copy';
 import { FILE_QUESTION, MAX_TURN_BYTES, type AttachedFile } from '../model/files';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
 import { tookSpoken } from '../feedback/chat';
@@ -23,7 +23,7 @@ import type { People, Person } from '../people';
 import { placementOptions, type Placement } from '../services/actions';
 import type { LinearClient } from '../linear/types';
 import type { OfficerScopes } from '../linear/officerScope';
-import { pageLink } from '../pages/answerPages';
+import { pageLink, raisUrl } from '../pages/answerPages';
 import { drawnFromChats, joinOrigins } from '../pages/pageAccess';
 import { normalizeThreadId } from '../statusRoundRules';
 import { resolveStatusReply, type StatusAudience, type StatusReply } from '../statusRound';
@@ -37,6 +37,9 @@ import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
 import { bothStatuses, type LiveWork } from './liveWork';
 import type { GroupAnswers } from './answers';
+import { skillsOf } from '../mentions/skills';
+import { CASES_NAMES, LIST_NAMES, readCommand } from '../skills/names';
+import { resolveSkill, type ResolvedSkill } from '../skills/resolve';
 import { askAssistant, followUpBlock, SILENT_STATUS } from './answerTurn';
 import type { AnswerDelivery } from './answerDelivery';
 import { keepAnswer } from './keepAnswer';
@@ -98,6 +101,8 @@ export interface MessageHandlerOptions {
   linkTargets: TelegramTargets;
   /** Answer pages: the public host and the Mini App short name. Absent or without a host, long answers stay chat messages. */
   pages?: { origin: string; shortName?: string };
+  /** Whether feedback cases are on: `/cases` answers only then. */
+  feedback: boolean;
   /** The running answers the Mini App shows. */
   work: LiveWork;
 }
@@ -983,7 +988,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
     const register = tier === 'exec' && turn.facts.pings?.closed !== true ? turn.facts.pings : undefined;
     const links: LinkPolicy = {
       telegram: withBotUsername(options.linkTargets, ctx.me.username),
-      asker: turn.text,
+      asker: turn.facts.askerText ?? turn.text,
       open: true,
       turnUrls: new Set([...reply.turnUrls, ...turn.askerLinks]),
       ...(reply.pointedUrls === undefined ? {} : { pointedUrls: reply.pointedUrls }),
@@ -1079,7 +1084,7 @@ function liveStatus(turn: Turn): LiveStatusHandle {
 }
 
 /**
- * The text of a private command that calls no model: /start, an exec's /help and the owner's /access; null for
+ * The text of a private command that calls no model: /start, /skills, /cases, an exec's /help and the owner's /access; null for
  * everything else. `person` is the exec of an exec turn, null in the member tier.
  */
 function fixedCommand(turn: Turn, person: Person | null): (() => string | Promise<string>) | null {
@@ -1087,6 +1092,11 @@ function fixedCommand(turn: Turn, person: Person | null): (() => string | Promis
   if (!turn.isPrivate) return null;
   const { command } = splitCommand(turn.text);
   if (command === 'start') return () => line(person === null ? 'memberStart' : 'start', options.pick);
+  // Typed on a phone, a command may carry the bot's name. With words behind it, it is a question like any other.
+  const typed = readCommand(turn.text.replace(/^(\/[^\s@]+)@\w+/, '$1'));
+  const name = typed?.rest === '' ? typed.name : '';
+  if (LIST_NAMES.has(name)) return () => skillList(turn);
+  if (CASES_NAMES.has(name) && options.feedback) return () => casesHint(raisUrl(turn.ctx.me.username, options.pages?.shortName), options.pages?.shortName !== undefined);
   if (person === null) return null;
   if (command === 'help') return () => assistantHelp(options.briefRecipients.includes(person.telegramId), options.calendarAdmin === person.telegramId);
   if (command === 'access' && person.telegramId === options.access.register.owner) {
@@ -1094,6 +1104,22 @@ function fixedCommand(turn: Turn, person: Person | null): (() => string | Promis
   }
   return null;
 }
+
+/** Everything this person can send: their own skills, then the built-in ones their rank opens, then what the bot answers itself. */
+async function skillList({ options, asker }: Turn): Promise<string> {
+  const reader = { userId: asker.id, rank: asker.rank };
+  const [own, offered] = await Promise.all([options.store.skills.list(asker.id), options.assistant.toolNames(reader)]);
+  const builtIn = await skillsOf(options, reader, offered).catch((error: unknown) => {
+    // Whether a chat may be summed up could not be checked: the list comes without that row, not as silence.
+    if (!(error instanceof MembershipUnknown)) throw error;
+    return skillsOf(options, reader, new Set([...offered].filter((tool) => tool !== 'summarize_chat')));
+  });
+  return allSkills(own, builtIn, options.feedback);
+}
+
+/** The skill a message of the private chat runs; none in a group. */
+const skillIn = async ({ options, isPrivate, chat, text }: Turn, rank: AnswerRank): Promise<ResolvedSkill | undefined> =>
+  isPrivate ? resolveSkill(options, { userId: chat.id, rank }, text, 'telegram') : undefined;
 
 async function handle(turn: Turn, person: Person): Promise<void> {
   const { ctx, options, placement, text, isPrivate, chat } = turn;
@@ -1115,7 +1141,8 @@ async function handle(turn: Turn, person: Person): Promise<void> {
     // Anyone else, and the group, falls through to the ordinary answer.
   }
   const deep = command === 'deep';
-  const typed = deep ? rest : text;
+  const skill = await skillIn(turn, 'exec');
+  const typed = deep ? rest : (skill?.asked ?? text);
   // The asker's own words of this turn, without quotes or forwards: what an invite's recipient must be named in.
   turn.facts.askerText = typed;
   // An empty /deep asks nothing, so its canned reply is not kept; an empty mention's is.
@@ -1139,6 +1166,7 @@ async function handle(turn: Turn, person: Person): Promise<void> {
       text: framed.text,
       ...(framed.instruction === undefined ? {} : { followUpInstruction: framed.instruction }),
       deep,
+      onDefaultModel: skill !== undefined,
       ...(framed.replyContext === null ? {} : { replyContext: framed.replyContext }),
       files,
       context: { tier: 'exec', asker: person, placement, conversationId: null, chat, turn: turn.facts },
@@ -1160,7 +1188,8 @@ async function handleMember(turn: Turn, askerId: number, officer: boolean): Prom
   const { command, rest } = splitCommand(text);
 
   const deep = command === 'deep';
-  const typed = deep ? rest : text;
+  const skill = await skillIn(turn, officer ? 'officer' : 'member');
+  const typed = deep ? rest : (skill?.asked ?? text);
   turn.facts.askerText = typed;
   if (nothingAsked(turn, typed)) return sender(turn, !deep)(line('emptyMention', options.pick));
   // Too long is refused before any file or recording is downloaded, transcribed or counted against the member's daily cap.

@@ -8,6 +8,8 @@ import type { BatchResult } from '../services/batchPages';
 import type { EndedRow } from '../services/cardEnd';
 import { profileName, profileUsername } from '../membership/profile';
 import { PrismaNoteStore, purgeNotesOf } from '../notes/prismaNoteStore';
+import { PrismaScheduleStore } from '../skills/prismaScheduleStore';
+import { PrismaSkillStore } from '../skills/prismaSkillStore';
 import { normalizeName } from '../people';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
@@ -239,10 +241,14 @@ const PENDING_MEMBER: Prisma.MemberWhereInput = { doneAt: null, leftAt: null };
 
 export class PrismaStore extends PrismaReminderStore implements Store {
   readonly notes: PrismaNoteStore;
+  readonly skills: PrismaSkillStore;
+  readonly schedules: PrismaScheduleStore;
 
   constructor(prisma: PrismaClient) {
     super(prisma);
     this.notes = new PrismaNoteStore(prisma);
+    this.skills = new PrismaSkillStore(prisma);
+    this.schedules = new PrismaScheduleStore(prisma);
   }
 
   async createPending(action: NewPendingAction): Promise<void> {
@@ -1667,8 +1673,33 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return Number(rows[0]?.n ?? 0);
   }
 
+  async privateReminders(userId: number): Promise<ChatReminder[]> {
+    const rows = await this.prisma.$queryRaw<ReminderRow[]>`
+      SELECT ${REMINDER_COLUMNS} FROM "chat_reminders"
+      WHERE "status" IN ('active', 'off') AND "chat_id" = ${BigInt(userId)} AND "created_by" = ${BigInt(userId)} ORDER BY "due_at", "id"`;
+    return rows.map(toReminder);
+  }
+
+  switchPrivateReminder(userId: number, id: string, dueAt: Date | null, limit: number): Promise<'ok' | 'gone' | 'full'> {
+    const user = BigInt(userId);
+    const change = dueAt === null ? Prisma.sql`"status" = 'off'` : Prisma.sql`"status" = 'active', "due_at" = ${dueAt}, "attempts" = 0`;
+    const mine = Prisma.sql`"id" = ${id}::uuid AND "chat_id" = ${user} AND "created_by" = ${user} AND "status" = ${dueAt === null ? 'active' : 'off'}`;
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('private_reminders', ${user}))`;
+      if (dueAt !== null) {
+        const [found] = await tx.$queryRaw<{ active: bigint }[]>`
+          SELECT (SELECT count(*) FROM "chat_reminders" WHERE "chat_id" = ${user} AND "status" = 'active') AS "active" FROM "chat_reminders" WHERE ${mine}`;
+        if (found === undefined) return 'gone';
+        if (Number(found.active) >= limit) return 'full';
+      }
+      return (await tx.$executeRaw`UPDATE "chat_reminders" SET ${change}, "claimed_at" = NULL WHERE ${mine}`) > 0 ? 'ok' : 'gone';
+    });
+  }
+
   purgeChatReminders(before: Date): Promise<number> {
-    return this.prisma.$executeRaw`DELETE FROM "chat_reminders" WHERE "status" <> 'active' AND "created_at" < ${before}`;
+    return this.prisma.$executeRaw`
+      DELETE FROM "chat_reminders"
+      WHERE "status" <> 'active' AND "created_at" < ${before} AND ("status" <> 'off' OR ("repeat" = 'none' AND "due_at" < ${before}))`;
   }
 
   async createCalendarLinkRequest(request: NewCalendarLinkRequest): Promise<CalendarLinkRequest> {

@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
+import { PrismaScheduleStore } from '../../src/skills/prismaScheduleStore';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ActionLogEntry, NewPendingAction } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
@@ -273,6 +274,98 @@ describe('PrismaStore pending actions', () => {
     await store.deletePending(a.id);
 
     expect(await store.getPending(a.id)).toBeNull();
+  });
+});
+
+describe('PrismaStore skills', () => {
+  it('keeps 20 of a person when several are saved at once', async () => {
+    const save = (name: string, userId = BIG_USER) => store.skills.create(userId, { name, text: 'Say hello' }, T0);
+    for (let index = 0; index < 15; index += 1) await save(`skill-${index}`);
+    await save('monday', 77);
+
+    // The table takes no row until all ten saves wait, so every one that reads before it holds the person's lock sees 15.
+    let saving: ReturnType<typeof save>[] = [];
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`LOCK TABLE "skills" IN SHARE MODE`;
+        saving = Array.from({ length: 10 }, (_, index) => save(`more-${index}`));
+        const waiting = () => prisma.$queryRaw`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "wait_event_type" = 'Lock'`;
+        await vi.waitFor(async () => expect(await waiting()).toHaveLength(10), 5_000);
+      },
+      { timeout: 15_000 },
+    );
+    const saved = await Promise.all(saving);
+
+    expect(saved.filter((skill) => skill === 'full')).toHaveLength(5);
+    expect(await store.skills.list(BIG_USER)).toHaveLength(20);
+  });
+});
+
+describe('PrismaStore skill schedules', () => {
+  const words = (name: string) => ({ name, days: [1], minuteOfDay: 540, dueAt: T0 });
+  const waiting = () => prisma.$queryRaw<unknown[]>`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "wait_event_type" = 'Lock'`;
+
+  it('keeps 3 on of a person when four are set at once', async () => {
+    const names = ['monday', 'tuesday', 'wednesday', 'thursday'];
+    for (const name of names) await store.skills.create(BIG_USER, { name, text: 'Say hello' }, T0);
+
+    // The table takes no row until all four wait, so every one that reads before it holds the person's lock sees none on.
+    let setting: ReturnType<typeof store.schedules.set>[] = [];
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`LOCK TABLE "skill_schedules" IN SHARE MODE`;
+        setting = names.map((name) => store.schedules.set(BIG_USER, words(name), T0));
+        await vi.waitFor(async () => expect(await waiting()).toHaveLength(4), 5_000);
+      },
+      { timeout: 15_000 },
+    );
+    const states = (await Promise.all(setting)).map(({ state }) => state);
+
+    expect(states.toSorted()).toEqual(['full', 'set', 'set', 'set']);
+    expect(await store.schedules.list(BIG_USER)).toHaveLength(3);
+  });
+
+  it('switches on no more private reminders than the limit when several are pressed at once', async () => {
+    const at = new Date(T0.getTime() + 86_400_000);
+    const ids: string[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      const { id } = await store.createChatReminder({ chatId: BIG_USER, threadId: null, createdBy: BIG_USER, createdByTier: 'exec', text: `Call ${index}`, dueAt: at, repeat: 'none', createdAt: T0 });
+      await store.switchPrivateReminder(BIG_USER, id, null, 2);
+      ids.push(id);
+    }
+
+    // The table takes no row until all four wait, so every one that counts before it holds the person's lock sees none on.
+    let pressed: ReturnType<typeof store.switchPrivateReminder>[] = [];
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`LOCK TABLE "chat_reminders" IN SHARE MODE`;
+        pressed = ids.map((id) => store.switchPrivateReminder(BIG_USER, id, at, 2));
+        await vi.waitFor(async () => expect(await waiting()).toHaveLength(4), 5_000);
+      },
+      { timeout: 15_000 },
+    );
+
+    expect((await Promise.all(pressed)).toSorted()).toEqual(['full', 'full', 'ok', 'ok']);
+  });
+
+  it('gives a due schedule to one of two ticks that claim at once', async () => {
+    await store.schedules.set(BIG_USER, { ...words('monday'), text: 'Say hello' }, T0);
+
+    // The first tick's claim is not committed yet while the second one looks for what is due.
+    let second: ReturnType<typeof store.schedules.claimDue> | undefined;
+    const first = await prisma.$transaction(
+      async (tx) => {
+        const claimed = await new PrismaScheduleStore(tx as PrismaClient).claimDue(T0, 3);
+        let settled = false;
+        second = store.schedules.claimDue(T0, 3).finally(() => (settled = true));
+        await vi.waitFor(async () => expect(settled || (await waiting()).length === 1).toBe(true), 5_000);
+        return claimed;
+      },
+      { timeout: 15_000 },
+    );
+
+    expect(first.map(({ name }) => name)).toEqual(['monday']);
+    expect(await second).toEqual([]);
   });
 });
 

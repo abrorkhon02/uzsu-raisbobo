@@ -345,6 +345,20 @@ describe('a thread as a view in its chat', () => {
     expect(lineLabels(page)).toEqual(['Thread, 2 messages']);
   });
 
+  it('answers /routines and /chat typed in a thread on the page, and sends neither to Rais', async () => {
+    const page = await open(world());
+    await page.click(fullAnswer(page, 2));
+
+    await ask(page, '/routines');
+    const routines = [page.find('.rtpage').inert, page.byId('text').value, bodies(page, SEND)];
+    await page.back();
+    await wait(400);
+    await ask(page, '/chat');
+
+    expect(routines).toEqual([false, '', []]);
+    expect([heading(page), shown(page), page.byId('text').value, bodies(page, SEND)]).toEqual([null, [], '', []]);
+  });
+
   it('shows what a thread held before when the server takes a question into it', async () => {
     const server = world([venue]);
     // The list is still on its way, so the page does not know the answer has a thread.

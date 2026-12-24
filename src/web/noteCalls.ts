@@ -2,6 +2,7 @@ import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { noteText } from '../notes/text';
 import { NOTES_MAX, type Note } from '../notes/types';
 import type { ChatOutcome } from './chat';
+import type { AnswerRank } from '../store/types';
 
 export interface NoteCallDeps {
   answer: Pick<AnswerTurnDeps, 'store' | 'access'>;
@@ -15,14 +16,14 @@ export interface NoteCallDeps {
 export type NoteAction = 'notes' | 'noteedit' | 'notedelete' | 'noterestore' | 'notesclear' | 'noteswitch' | 'noteundo';
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const isId = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
+export const isId = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 const REFUSED: ChatOutcome = { kind: 'refused' };
 
 /** Runs a call for a person who holds a tier now. */
-export async function admitted(access: Pick<AnswerTurnDeps['access'], 'provenTier'>, userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> {
+export async function admitted(access: Pick<AnswerTurnDeps['access'], 'provenTier'>, userId: number, work: (rank: AnswerRank) => Promise<ChatOutcome>): Promise<ChatOutcome> {
   const tier = await access.provenTier(userId, { fresh: true });
   if (tier === null) return { kind: 'busy' };
-  return tier.kind === 'none' ? REFUSED : work();
+  return tier.kind === 'none' ? REFUSED : work(tier.kind);
 }
 
 function shownNote({ id, text, at, version, source }: Note): Record<string, unknown> {

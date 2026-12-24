@@ -123,6 +123,13 @@ describe('a named case', () => {
     expect(JSON.stringify(await prisma.chatMessage.findMany({ select: { text: true } }))).not.toContain(WORDS);
   });
 
+  it.each(['/cases', '/my-cases', `/cases@${BOT_INFO.username}`])('is found by %s in the private chat, without a model call', async (typed) => {
+    const h = await world();
+    await h.send(privateText(TG.dilnoza, typed));
+    expect(sentTo(h, TG.dilnoza.id)).toEqual(['Your sent feedback is in the app: press +, then My cases.']);
+    expect(h.model.requests).toEqual([]);
+  });
+
   it('about a member of the group sends the group nothing and the other members a private message each', async () => {
     const h = await world();
     await h.send(privateText(TG.dilnoza, `/feedback ${WORDS}`));
@@ -360,7 +367,7 @@ it('an anonymous case leaves its sender in no feedback table, log line or delive
   expect(await prisma.chatMessage.count()).toBe(0);
   expect(h.model.requests).toHaveLength(0);
   expect(h.tg.isDeleted(TG.stranger.id, shown.messageId)).toBe(true);
-  expect(shows(h, TG.stranger.id)).toMatch(/^Sent anonymously\. Your access key, shown only once:\n\S+\nRais cannot write to you about it\. Send the key here to read replies\.$/);
+  expect(shows(h, TG.stranger.id)).toMatch(/^Sent anonymously\. Rais cannot write to you about it\.\nOptional: keep this key to read replies here\. It is shown only once\.\n\S+$/);
 });
 
 describe('what belongs to feedback', () => {
@@ -403,7 +410,7 @@ describe('what belongs to feedback', () => {
     await h.send(privateText(TG.dilnoza, `/feedback ${WORDS}`));
     await h.press(TG.dilnoza, card(h, TG.dilnoza.id), '⬜️ Anonymous');
     await h.press(TG.dilnoza, card(h, TG.dilnoza.id), 'Send');
-    const key = shows(h, TG.dilnoza.id).split('\n').at(1)!;
+    const key = shows(h, TG.dilnoza.id).split('\n').at(-1)!;
     await h.send(privateText(TG.dilnoza, `My key is ${key.replaceAll('-', ' ')}`));
     expect(sentTo(h, TG.dilnoza.id).at(-2)).toContain('Anonymous, 8 Nov 2026');
     await prisma.$executeRawUnsafe('ALTER TABLE "feedback_cases" RENAME COLUMN "access_key_hash" TO "renamed_by_test"');
@@ -439,7 +446,7 @@ describe('what belongs to feedback', () => {
     await h.send(privateText(TG.bek, `/feedback ${WORDS}`));
     await h.press(TG.bek, card(h, TG.bek.id), '⬜️ Anonymous');
     await h.press(TG.bek, card(h, TG.bek.id), 'Send');
-    said = `My key is ${shows(h, TG.bek.id).split('\n').at(1)!.replaceAll('-', ', ')}.`;
+    said = `My key is ${shows(h, TG.bek.id).split('\n').at(-1)!.replaceAll('-', ', ')}.`;
     await speaks(privateChat(TG.bek));
     expect(sentTo(h, TG.bek.id).slice(-2)).toEqual([expect.stringContaining('Anonymous, 8 Nov 2026'), 'Your message holds more than the key, so I left it. Delete it when you no longer need it.']);
     await speaks(groupChat(GROUP_ID), `${BOT_MENTION} hear this`);
@@ -915,6 +922,18 @@ describe('what its sender does with a sent case', () => {
   }
   const later = (h: Harness, ms: number): void => void (h.now.value = new Date(h.now.value.getTime() + ms));
 
+  it('its access key goes into no new skill: schedule_skill is refused and nothing is stored', async () => {
+    const h = await inGroups();
+    const key = await sendAnonymously(h, TG.stranger);
+    h.model.script(tool('schedule_skill', { name: 'followup', days: ['mon'], time: '09:00', text: `Read the replies of ${key}` }), text('Not that.'));
+
+    await h.send(privateText(TG.bek, 'Every Monday at 9 check on my case, call it followup'));
+
+    expect(h.model.toolResults(h.model.requests.length - 1).map(({ content }) => JSON.parse(content as string) as unknown)).toEqual([{ error: 'Not saved: a skill holds no access key of a feedback case. Repeat nothing of it.' }]);
+    expect(await h.rawStore.skills.list(TG.bek.id)).toEqual([]);
+    expect(await h.rawStore.schedules.list(TG.bek.id)).toEqual([]);
+  });
+
   it('a named one: news of a reply, the card without a reader or a note, details, and a withdrawal after a second press', async () => {
     const h = await inGroups();
     const ref = await sendCase(h, TG.stranger);
@@ -964,7 +983,7 @@ describe('what its sender does with a sent case', () => {
   it('an anonymous one: opened by the key, which then stands in no message, log or row; after a restart it is asked for again', async () => {
     const h = await inGroups();
     const key = await sendAnonymously(h, TG.stranger);
-    expect(shows(h, TG.stranger.id)).toBe(`Sent anonymously. Your access key, shown only once:\n${key}\nRais cannot write to you about it. Send the key here to read replies.`);
+    expect(shows(h, TG.stranger.id)).toBe(`Sent anonymously. Rais cannot write to you about it.\nOptional: keep this key to read replies here. It is shown only once.\n${key}`);
     const [ref, before] = [await reference(), h.tg.calls.length];
     await cases.reply(BEK, ref, 'We talk to them');
     const typed = privateText(TG.stranger, `\u201C${spaced(key)}\u201D.`);

@@ -6,7 +6,7 @@
 import { el, icon, keepsOpen, keepsVertical } from './common.js?v=98a0073fd3a5';
 import {
   button, caller, countryName, FADE, field, HOLDS_KEY, kindOf, LIMIT, line, make, movement, NOT_SENT, pageHead, question, TOO_LONG,
-} from './feedbackShared.js?v=f787bc8d3155';
+} from './feedbackShared.js?v=b652448ab28e';
 
 /** Where a case stands, in the words and icons its sender reads. */
 const STATES = {

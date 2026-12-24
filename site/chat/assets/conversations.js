@@ -5,7 +5,7 @@
 
 import { caller } from './common.js?v=98a0073fd3a5';
 import { uploadRequest } from './files.js?v=9dbb219c69f9';
-import { voiceRequest } from './voice.js?v=fd58d9955ea7';
+import { voiceRequest } from './voice.js?v=c93610c956bb';
 
 const UNLOAD_LIMIT_MS = 5000;
 const CHECK_LIMIT_MS = 20000;
@@ -229,8 +229,14 @@ export function chatCalls(initData, told = () => {}) {
     list: () => within(CHECK_LIMIT_MS, '/api/chat/conversations', {}),
     mentions: (asked) => within(CHECK_LIMIT_MS, '/api/chat/mentions', asked),
     skills: () => within(CHECK_LIMIT_MS, '/api/chat/skills', {}),
+    skillSave: ({ id, name, text, schedule }) => within(CHECK_LIMIT_MS, '/api/chat/skill_save', { id, name, text, schedule }),
+    skillDelete: (id) => within(CHECK_LIMIT_MS, '/api/chat/skill_delete', { id }),
+    /** The words of a recording, which is not sent. */
+    voice: (blob, clientId, type) => voice(blob, clientId, type),
     /** One call of the Memory page, such as `notes` or `noteedit`. */
     note: (action, body) => within(CHECK_LIMIT_MS, `/api/chat/${action}`, body),
+    /** One call of the Routines page, `routines` or `routine_switch`. */
+    routine: (action, body) => within(CHECK_LIMIT_MS, `/api/chat/${action}`, body),
     /** One call of the feedback pages; `op` names it. */
     feedback: (op, fields) => within(CHECK_LIMIT_MS, '/api/chat/feedback', { op, ...fields }),
     rename: (id, title) => call('/api/chat/rename', { conversation: id, title }),

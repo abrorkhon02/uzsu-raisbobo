@@ -3,7 +3,7 @@ import { splitHtml } from './format/split';
 import { formatNoteDate, noteByVersion, PATCH_NOTES, type PatchNote } from './patchNotes';
 import type { ToolName } from './tools/definitions';
 import { priorityLabel } from './linear/types';
-import { escapeHtml, TELEGRAM_MAX_TEXT, visibleLength, type Pick } from './text';
+import { escapeHtml, TELEGRAM_MAX_TEXT, truncate, visibleLength, type Pick } from './text';
 import { MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_TEXT_FILE_BYTES } from './model/files';
 import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES } from './model/transcribe';
 
@@ -244,6 +244,18 @@ export const briefText = {
   quiet: 'all quiet',
   unreadable: 'could not be read',
   openLinear: 'Open Linear',
+  /** The brief as the app shows it. */
+  card: {
+    today: 'Today',
+    late: 'Late',
+    soon: (days: number): string => `Next ${days} days`,
+    review: 'To review',
+    also: 'Also',
+    nothing: 'Nothing is waiting for you today.',
+    meetingsOpen: 'Not every meeting could be checked',
+    unmatched: 'Some Linear tasks are missing, your account was not found there',
+    unreached: (names: string): string => `Reminders did not reach ${names}`,
+  },
 } as const;
 
 export const toast = {
@@ -452,10 +464,25 @@ export function assistantHelp(withBrief: boolean, withCalendar = false): string 
     ...(withBrief ? ['/brief: the morning brief now'] : []),
     '/tasks: your open tasks',
     ...(withCalendar ? ['/calendar: connect or check the Rais Google account'] : []),
+    '/skills: everything you can send',
     '/whatsnew: what is new in Rais (or a version such as 0.1)',
     '/help: this message',
   ].join('\n');
 }
+
+/** What /skills shows in the private chat (Telegram HTML): the person's own skills, the built-in ones and the bot's own commands. */
+export function allSkills(own: readonly { name: string; text: string }[], builtIn: readonly { name: string; line: string }[], withFeedback: boolean): string {
+  const rows = (list: readonly { name: string; line: string }[]): string => list.map(({ name, line }) => `/${escapeHtml(name)}: ${escapeHtml(truncate(line, 80))}`).join('\n');
+  const commands = [
+    ...builtIn,
+    ...(withFeedback ? [{ name: 'feedback', line: 'Give feedback' }, { name: 'cases', line: 'Your sent feedback' }] : []),
+  ];
+  return [...(own.length === 0 ? [] : [`<b>Yours</b>\n${rows(own.map(({ name, text }) => ({ name, line: text })))}`]), `<b>Built in</b>\n${rows(commands)}`].join('\n\n');
+}
+
+/** Where /cases leads in the private chat (Telegram HTML): a link that opens them, or the way there without one. */
+export const casesHint = (url: string | undefined, inApp: boolean): string =>
+  url === undefined || !inApp ? 'Your sent feedback is in the app: press +, then My cases.' : `<a href="${url}?startapp=cases">Open your sent feedback</a>`;
 
 /** The first words of the live status while Rais starts working; one is picked. */
 export const statusIntro = [
@@ -616,6 +643,9 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   set_reminder: 'Prepare a reminder',
   list_reminders: 'List reminders',
   cancel_reminder: 'Cancel a reminder',
+  schedule_skill: 'Schedule a skill',
+  list_routines: 'List routines',
+  stop_routine: 'Stop a routine',
   remember: 'Update memory',
   forget_notes: 'Update memory',
   create_meeting: 'Prepare a meeting',

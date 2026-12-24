@@ -1,3 +1,4 @@
+import { isBriefCard } from '../brief/card';
 import { shownText, titleCount } from '../format/quotedWords';
 import { hasTable, isListItem } from './answerPages';
 
@@ -74,7 +75,7 @@ export function answerShapes(answers: readonly ReadAnswer[], main: boolean): Map
     const ignored = offered !== undefined && (offered.threadAt === undefined || offered.threadAt > at);
     offered = undefined;
     if (text === undefined) shapes.set(id, { whole: false });
-    else if (!main) shapes.set(id, { whole: true });
+    else if (!main || isBriefCard(text)) shapes.set(id, { whole: true });
     else if (isLong(text)) shapes.set(id, { whole: false, thread: 'button' });
     else {
       if (!ignored && isOfferable(text)) offered = answer;

@@ -2,7 +2,7 @@
 // the plain text of a full answer, in which a quote is a place (start and end) wherever its words may not be stored.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { cards } from './markdown.js?v=eb104f593706';
+import { cards } from './markdown.js?v=4a4feb8aeece';
 import { MAX_QUOTE_CHARS } from './handoff.js?v=a2e088128397';
 
 const EDGE = 8;
@@ -97,8 +97,36 @@ export function quoteAt(text, { start, end }) {
   return quoteOf(text.slice(start, end));
 }
 
-// The pop-up
+/**
+ * What a jump back to a quote marks in the message drawn in `host`: `range`, the quoted words; `card`, the one card of
+ * several in which they begin, for a reply to the `whole` message or where words cannot be highlighted; null where the
+ * message is marked as one.
+ */
+export function quotedIn(host, quote, whole) {
+  const want = quote.replace(/\s/g, '');
+  const places = [];
+  let ink = '';
+  for (const node of textNodes(host))
+    for (const { index, 0: sign } of node.data.matchAll(/\S/gu)) {
+      for (let unit = 0; unit < sign.length; unit += 1) places.push({ node, from: index, to: index + sign.length });
+      ink += sign;
+    }
+  const at = want === '' ? -1 : ink.indexOf(want);
+  if (at === -1) return null;
+  const first = places[at];
+  const last = places[at + want.length - 1];
+  const parts = [...host.querySelectorAll('.rais, .card')];
+  const card = parts.length > 1 ? parts.findIndex((part) => part.contains(first.node)) : -1;
+  if (!whole && (card === -1 || globalThis.CSS?.highlights !== undefined)) {
+    const range = document.createRange();
+    range.setStart(first.node, first.from);
+    range.setEnd(last.node, last.to);
+    return { range };
+  }
+  return card === -1 ? null : { card };
+}
 
+// The pop-up
 const elementOf = (node) => (node instanceof Element ? node : node.parentElement);
 
 /**
