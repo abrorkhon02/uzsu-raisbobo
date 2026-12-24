@@ -121,6 +121,19 @@ describe('two or more actions of a turn', () => {
     expect(foot(page)).toEqual(['One by one', 'Cancel']);
   });
 
+  it('keep the buttons as they were while Cancel is on its way, also beside a card that did not get through', async () => {
+    const { server, page } = await listOf(mixed());
+    server.confirm = () => ok({ cards: [{ id: 'OPS-1', state: 'failed', again: true }, ...['OPS-2', 'OPS-3', 'OPS-4'].map((id) => ({ id, state: 'done' }))] });
+    await page.press('Do 4');
+    await pass(1000);
+    const before = foot(page);
+    server.confirm = () => new Promise(() => undefined);
+
+    await page.press('Cancel');
+
+    expect([before, foot(page)]).toEqual([['Try again', 'One by one', 'Cancel'], ['Try again', 'One by one', 'Cancel']]);
+  });
+
   it('skip only the row left out once the others are done', async () => {
     const { page } = await listOf();
     await page.press('Leave out: Create OPS-2');

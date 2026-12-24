@@ -2737,10 +2737,16 @@ with both qualified choices, never resolved to the first match. Issue results
 name their `workspace`, so a qualified identifier is a round trip. An unscoped
 issue list interleaves the workspaces round-robin before cutting to the limit,
 so a large workspace cannot crowd the others out. An exec's proposed assignee is
-found by `people.json` (exact name or @username), else the people register, looked
-up in the target workspace by e-mail, else the active Linear users by name. Two
-people who fit are refused and both named, never guessed and never shown by
-e-mail, and a different surname is a different person. The user found inside the
+found by @username, or by name among everyone `people.json` and the people register
+hold, looked up in the target workspace by e-mail; the names in Linear are read only
+when that finds no account. Every name held for a person counts. Two people who
+could both get the task are refused and both named, with the @username where one is
+known, never guessed and never shown by e-mail. A name held exactly goes to its
+person when no one else who fits has an account. A different surname and a different
+Telegram account are a different person. Somebody known by a first name alone is meant
+by a full name nobody else carries, and the card shows the name Rais holds; when only
+Linear knows that first name, Rais asks. A list that gives some new tasks to people
+says "nobody assigned" (in the app "Assignee: Nobody") on the others. The user found inside the
 target workspace is reused for the write, with no second lookup across every
 workspace; the person must be an active user there before the confirmation card
 is posted. An officer assigns only members of the target team. A team, user or id error from the composite
