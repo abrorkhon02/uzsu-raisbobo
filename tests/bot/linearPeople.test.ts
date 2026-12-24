@@ -1,6 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
-import { inviteStatus } from '../../src/copy';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import type { Transcriber } from '../../src/model/transcribe';
 import { LinearError, type LinearProject, type LinearUser, type LinearView } from '../../src/linear/types';
@@ -330,7 +329,7 @@ describe('linear_invite', () => {
     ]);
   });
 
-  it('keeps the per-target lines and adds the fixed no-admin line when every target is refused for rights', async () => {
+  it('keeps the per-target lines and adds the line of a refusal when every target is refused', async () => {
     const { h, linear } = await setup();
     await say(h, 'execPrivate', `add ${MALIKA.email} to OPS and Winter hall`, { name: 'linear_invite', input: { person: MALIKA.email, team: 'OPS', project: 'Winter hall' } });
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
@@ -340,12 +339,25 @@ describe('linear_invite', () => {
     await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(
-      `Could not add Malika Yusupova (${MALIKA.email}) to team Operations.\nCould not add Malika Yusupova (${MALIKA.email}) to project Winter hall.\n${inviteStatus.refused(null)}`,
+      `Could not add Malika Yusupova (${MALIKA.email}) to team Operations.\nCould not add Malika Yusupova (${MALIKA.email}) to project Winter hall.\n⚠️ Linear refused this. Nothing changed.`,
     );
     expect(await h.actionLog()).toEqual([
       { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'team:Operations', outcome: 'failed' },
       { telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: 'project:Winter hall', outcome: 'failed' },
     ]);
+  });
+
+  it('does not say that nothing changed when the answer to one of two adds was lost', async () => {
+    const { h, linear } = await setup();
+    await say(h, 'execPrivate', `add ${MALIKA.email} to OPS and Winter hall`, { name: 'linear_invite', input: { person: MALIKA.email, team: 'OPS', project: 'Winter hall' } });
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    linear.failNext = new LinearError('Linear returned GraphQL errors', 'FORBIDDEN');
+    linear.failOn.addProjectMember = new LinearError('no answer', 'NETWORK', { mayHaveWritten: true });
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    const text = h.tg.message(TG.amina.id, card.messageId).text;
+    expect([text.split('\n').length, text.includes('Nothing changed')]).toEqual([2, false]);
   });
 
   it('cuts a per-target audit identifier to the 32-character column', async () => {
@@ -411,6 +423,7 @@ describe('linear_invite', () => {
     expect(card.text).toBe(`Invite to Linear\n\nNewcomer Test (${NEW_EMAIL})\nTeam: Operations\nRole: admin`);
     await h.press(TG.amina, card, '✅ Do it');
     expect(linear.mutations).toEqual([{ method: 'inviteToWorkspace', args: [{ email: NEW_EMAIL, role: 'admin', teamId: 'team-ops' }] }]);
+    expect(h.logs.join('')).toMatch(/"event":"linear_invite_sent"[^}]*"role":"admin"/);
   });
 
   it('refuses a project for a person with no account yet, and a person with an account but no target', async () => {
@@ -456,6 +469,7 @@ describe('linear_invite', () => {
     await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`Newcomer Test (${NEW_EMAIL}): ⚠️ Linear refused this. Nothing changed.`);
+    expect(h.logs.join('')).toContain('"code":"FORBIDDEN","said":"FORBIDDEN"');
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'linear_invite', linearIdentifier: null, outcome: 'failed' }]);
   });
 

@@ -234,7 +234,7 @@ export function trayItem(file) {
       { class: file.allow === true ? 'pend err wide' : 'pend err', role: 'listitem', 'data-id': file.key },
       el('span', { class: 'tile err', 'aria-hidden': 'true' }, icon('alert')),
       el('span', { class: 'file-t' }, el('span', { class: 'file-n' }, file.name), el('span', { class: 'file-m' }, file.error)),
-      ...(file.allow === true ? [el('button', { class: 'allow', type: 'button', 'data-action': 'mic-allow' }, 'Allow')] : []),
+      ...(file.allow === true ? [el('button', { class: 'allow', type: 'button', 'data-action': 'mic-allow', 'aria-label': 'Allow microphone' }, 'Allow')] : []),
       removeButton(file),
     );
   }

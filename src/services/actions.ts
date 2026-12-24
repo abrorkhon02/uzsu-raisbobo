@@ -120,7 +120,7 @@ class AccessLapsed extends Error {
   override readonly name = 'AccessLapsed';
 }
 
-/** A Linear invite card the press ends without a change: the workspace key is not an admin key. */
+/** A Linear invite card the press ends without a change: Linear refused it. */
 class InviteRejection extends Error {
   constructor(
     readonly note: 'refused',
@@ -1236,7 +1236,11 @@ export class ActionService {
     // Invites are proposed only in a private chat, whose id is positive; a card of any other chat never runs.
     if (row.chatId <= 0) throw new Error('a Linear invite is run only from a private chat');
     try {
-      return await executeAction(this.options.linear, payload, writeGate(this.gateDeps(row, lookups), row, payload, role));
+      const result = await executeAction(this.options.linear, payload, writeGate(this.gateDeps(row, lookups), row, payload, role));
+      if (payload.userId === null && (result.note === undefined || result.note === 'invited_as_member')) {
+        this.options.logger.info({ event: 'linear_invite_sent', card: row.id, workspace: payload.workspace, role: result.note === undefined ? payload.role : 'member' }, 'linear invite sent');
+      }
+      return result;
     } catch (error) {
       const cause = error instanceof InviteTargetsFailed ? error.first : error;
       if (cause instanceof LinearError && cause.code === 'ACCESS_LAPSED') throw new AccessLapsed();

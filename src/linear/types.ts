@@ -206,7 +206,7 @@ export interface ProjectAddResult {
 }
 
 /** 'pending': an open invite for the address exists; 'existing': a user with the address exists. Neither sends a new invite. */
-export type InviteOutcome = 'invited' | 'pending' | 'existing';
+export type InviteOutcome = 'invited' | 'invited_as_member' | 'pending' | 'existing';
 
 /**
  * Why a new issue or comment was looked up under its id and found there. `refused`: Linear refused the create, so an
@@ -281,7 +281,8 @@ export interface LinearClient {
    */
   addProjectMember(projectId: string, userId: string, authorize?: Authorize): Promise<ProjectAddResult>;
   /**
-   * Invites an email address to the workspace, into a team when one is given.
+   * Invites an email address to the workspace, into a team when one is given. Answers 'invited_as_member' when an admin
+   * was asked for and the workspace has left the Free plan.
    * No invite is sent when the address already has a pending invite or a user.
    */
   inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome>;

@@ -310,7 +310,7 @@ export class WorkspaceLinearClient implements LinearClient {
   }
 
   /** The workspace of this label; without one, the only workspace there is. */
-  private named(label: string | undefined): (typeof this.workspaces)[number] {
+  private named(label: string | undefined): WorkspaceEntry {
     const workspace = label === undefined ? (this.workspaces.length === 1 ? this.workspaces[0] : undefined) : this.byLabelLower.get(label.toLowerCase());
     if (workspace === undefined) throw unknownWorkspace(label ?? '');
     return workspace;

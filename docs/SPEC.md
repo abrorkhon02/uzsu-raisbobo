@@ -2685,9 +2685,9 @@ next message no longer replies to its source; the model then says that without a
   On the Free plan everybody in a Linear workspace is an admin, so a new person joins as one there and the card says
   "Role: admin" (D-152). The plan is read when the card is made and again right before the invite is sent. Only a workspace
   Linear itself reports without a subscription and without a running trial counts as Free: on any other plan the invite
-  goes out as a member's, also from a card that said admin, and when Linear does not say the plan nothing is sent. A guest
+  goes out as a member's, also from a card that said admin (its result then says so), and when Linear does not say the plan nothing is sent. A guest
   invite to a Free workspace is refused with the reason, since the plan has no guests.
-  Logs carry the event, the workspace label and whether the person was an existing user,
+  Logs carry the event, the workspace label, the role and whether the person was an existing user,
   never an address. The card is stored in the chat memory with addresses redacted, and so is
   every later text of the card: the pending edit, the result edit and the fallback result message.
   Invites are private-only (R1): in a group the tool answers "Invites work in a private chat with
@@ -2781,8 +2781,8 @@ next message no longer replies to its source; the model then says that without a
   team <T>.", "<person> is already in project <P>.", "Could not add <person> to project <P>.")
   (a lost answer reads as above) and writes one `action_log` row per target with identifier `team:<name>` or `project:<name>`
   cut to 32 characters and that target's outcome. The card fails only when every target failed (R6): the failed card then
-  still shows one "Could not add ..." line per target (followed by the fixed no-admin line when
-  the first error was a permission refusal) and each target gets its own `action_log` row marked
+  still shows one "Could not add ..." line per target (followed by the line of a refusal when
+  the first error was one and no answer was lost) and each target gets its own `action_log` row marked
   failed or unconfirmed. A workspace invite keeps one row without an identifier.
 
   Accepted residual: `projectUpdate.memberIds` replaces the member list, so a member added by

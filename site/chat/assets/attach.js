@@ -1,6 +1,6 @@
 // The composer's two parts for files: the tray of chosen files and the menu of the plus button.
 
-import { trayItem } from './files.js?v=3f4b201fef75';
+import { trayItem } from './files.js?v=1eb2172d92c2';
 
 /** Draws the tray for the files given; chips are kept from one draw to the next, so only a new one enters. */
 export function trayDrawing({ tray, trayslot, add, build, reduced, focusField, say }) {
