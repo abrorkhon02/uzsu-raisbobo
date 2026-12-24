@@ -3008,6 +3008,7 @@ export class ToolRunner {
       teamId: choice.team.id,
       teamName: choice.team.name,
       teamWorkspace: choice.workspaceCount > 1 ? choice.workspace : null,
+      ...(choice.nameShared ? { teamNameShared: true } : {}),
       title: value.title,
       description: value.description && value.description.length > 0 ? value.description : null,
       ...(source === null ? {} : { sourceUrl: source }),
@@ -3202,11 +3203,17 @@ export class ToolRunner {
    * their own teams, and a team that is not theirs gets the same answer as
    * one that does not exist.
    */
-  private async findTeam(keyOrName: string, scope: TeamScope | null = null): Promise<{ team: LinearTeam; workspace: string | null; workspaceCount: number }> {
+  private async findTeam(keyOrName: string, scope: TeamScope | null = null): Promise<{ team: LinearTeam; workspace: string | null; workspaceCount: number; nameShared: boolean }> {
     const wanted = keyOrName.trim().toLowerCase();
     const all = await this.options.linear.listTeams();
     const workspaces = new Set(all.map((team) => workspaceOf(team.id)).filter((label): label is string => label !== null));
     const teams = scope === null ? all : all.filter((team) => scope.teamIds.has(team.id));
+    const found = (team: LinearTeam) => ({
+      team,
+      workspace: workspaceOf(team.id),
+      workspaceCount: workspaces.size,
+      nameShared: all.some((other) => workspaceOf(other.id) !== workspaceOf(team.id) && other.name.trim().toLowerCase() === team.name.trim().toLowerCase()),
+    });
     const notFound = (): ToolInputError => {
       if (scope === null) return new ToolInputError(`no team "${truncate(keyOrName, 64)}"`, 'call list_teams for the keys');
       const yours = teams.map((team) => (workspaces.size > 1 ? `${workspaceOf(team.id) ?? '?'}:${team.key}` : team.key));
@@ -3234,8 +3241,7 @@ export class ToolRunner {
         (team) => (workspaceOf(team.id) ?? '').toLowerCase() === prefix && team.key.toLowerCase() === key,
       );
       if (matches.length === 0) throw notFound();
-      const team = matches[0]!;
-      return { team, workspace: workspaceOf(team.id), workspaceCount: workspaces.size };
+      return found(matches[0]!);
     }
     const byKey = teams.filter((team) => team.key.toLowerCase() === wanted);
     const matches = byKey.length > 0 ? byKey : teams.filter((team) => team.name.toLowerCase() === wanted);
@@ -3244,8 +3250,7 @@ export class ToolRunner {
       const choices = matches.map((team) => (workspaceOf(team.id) ?? '?') + ':' + team.key);
       throw new ToolInputError(`team "${truncate(keyOrName, 64)}" is in more than one workspace; use ${choices.join(' or ')}`);
     }
-    const team = matches[0]!;
-    return { team, workspace: workspaceOf(team.id), workspaceCount: workspaces.size };
+    return found(matches[0]!);
   }
 
   private newReads(): BuildReads {

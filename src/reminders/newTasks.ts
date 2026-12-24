@@ -296,13 +296,17 @@ export class NewTaskService {
     const { store, clock, logger } = this.options;
     const { person, entry } = member;
     const claimed: T[] = [];
-    const release = async (of: readonly News[]): Promise<void> => {
-      for (const { issue } of of) await store.releaseSeen(person.id, issue.id);
+    const forEach = async (of: readonly News[], act: (issueId: string) => Promise<unknown>): Promise<void> => {
+      for (const { issue } of of) {
+        await act(issue.id).catch((error: unknown) => {
+          logError(logger, error, 'new_task_settle_failed');
+          summary.failures += 1;
+        });
+      }
     };
+    const release = (of: readonly News[]): Promise<void> => forEach(of, (issueId) => store.releaseSeen(person.id, issueId));
     // Once the private message is settled, a task that leaves the person and comes back is new, and posted again.
-    const settle = async (of: readonly News[]): Promise<void> => {
-      for (const { issue } of of) await store.pruneJobRuns(newPostKey(person.id, issue.id), new Date(clock().getTime() + 1));
-    };
+    const settle = (of: readonly News[]): Promise<void> => forEach(of, (issueId) => store.pruneJobRuns(newPostKey(person.id, issueId), new Date(clock().getTime() + 1)));
     for (const one of news) {
       // A slot that cannot be taken holds back its own task only; the ones already taken are still told.
       try {

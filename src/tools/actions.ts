@@ -122,6 +122,8 @@ const createIssueFields = {
   teamName: z.string(),
   /** The workspace label, shown on the card only when several are configured. */
   teamWorkspace: z.string().nullable().optional(),
+  /** Another workspace has a team of the same name, so a list card names the workspace too. */
+  teamNameShared: z.boolean().optional(),
   title: z.string().min(1),
   description: z.string().nullable(),
   /** Link to the Telegram message the issue was made from, built by code; written to the issue description, not shown on the card. */
@@ -678,15 +680,9 @@ function extraFacts(step: CreateStep): string[] {
   ].filter((fact): fact is string => fact !== null);
 }
 
-/** Names the team of a new task, with its workspace only when another team on the card has the same name. */
-function teamNamer(steps: readonly BatchStep[]): (step: CreateStep) => string {
-  const teams = steps.filter(isCreate);
-  return (step) => {
-    const name = shown(step.teamName);
-    const twin = teams.some((other) => other.teamId !== step.teamId && shown(other.teamName) === name);
-    return twin && step.teamWorkspace ? `${shown(step.teamWorkspace, 32)}: ${name}` : name;
-  };
-}
+/** The team of a new task, with its workspace only when another workspace has a team of the same name. */
+const teamOf = ({ teamName, teamWorkspace, teamNameShared }: CreateStep): string =>
+  teamNameShared && teamWorkspace ? `${shown(teamWorkspace, 32)}: ${shown(teamName)}` : shown(teamName);
 
 /** Everything two new tasks must share to read as one task for several people. */
 const taskKey = (step: CreateStep): string =>
@@ -731,7 +727,6 @@ function listStep(askerName: string, step: BatchStep, today: string | undefined,
 function listCardParts(payload: BatchPayload, today: string | undefined, page: BatchPage | undefined): CardParts {
   const { steps } = payload;
   const from = page?.from ?? 0;
-  const teamOf = teamNamer(steps);
   const card = (heading: string, lines: (string | null)[]): CardParts => ({
     header: `${heading}${page !== undefined && page.pages > 1 ? updateIssuesStatus.cardPage(page.index + 1, page.pages) : ''}`,
     issue: lines.filter((line): line is string => line !== null).join('\n'),

@@ -192,12 +192,18 @@ describe('two Linear workspaces', () => {
     expect(it.mutations).toEqual([]);
   });
 
-  it('names a workspace on a list card only when two of its teams have the same name', async () => {
+  it('names the workspace on a list card only when another workspace has a team of the same name', async () => {
     const twins = await createHarness({ linearClient: sharedKey().linear });
     twins.model.script(tool('linear_batch', { steps: [{ action: 'create', team: 'IT:OPS', title: 'Buy tea' }, { action: 'create', team: 'OPS:OPS', title: 'Buy cups' }] }), text('Proposed.'));
     await twins.send(privateText(TG.amina, 'two tasks'));
 
     expect(twins.tg.cardsIn(TG.amina.id)[0]!.text).toBe(['2 new tasks', '1. Buy tea', 'no date · IT: Operations', '2. Buy cups', 'no date · OPS: Operations'].join('\n'));
+
+    const one = await createHarness({ linearClient: sharedKey().linear });
+    one.model.script(tool('linear_batch', { steps: [{ action: 'create', team: 'OPS:OPS', title: 'Buy tea' }, { action: 'create', team: 'OPS:OPS', title: 'Buy cups' }] }), text('Proposed.'));
+    await one.send(privateText(TG.amina, 'two tasks'));
+
+    expect(one.tg.cardsIn(TG.amina.id)[0]!.text).toBe(['2 new tasks', 'OPS: Operations', '1. Buy tea', 'no date', '2. Buy cups', 'no date'].join('\n'));
 
     const it = workspace('it', 'IT', 'Germany IT', { users: [AMINA] });
     const hr = workspace('hr', 'HR', 'People Ops', { users: [AMINA] });

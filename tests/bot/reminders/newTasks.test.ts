@@ -552,12 +552,14 @@ describe('a new task of someone who can be written to', () => {
   const task = { id: 'new1', identifier: 'OPS-9', title: 'Order the banners' };
 
   it.each([
-    ['Done', 'd'],
-    ['Got it', 'g'],
-  ])('is posted anew and links the new post when the task comes back after %s was pressed and it was closed', async (_button, action) => {
+    ['Done', 'd', false],
+    ['Got it', 'g', false],
+    ['Done, with the private message refused,', 'd', true],
+  ])('is posted anew and links the new post when the task comes back after %s was pressed and it was closed', async (_button, action, refused) => {
     await reachable();
     listsOpenOnly();
     assign(task);
+    if (refused) h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long', TG.amina.id);
     await h.app.poll();
     await press(h, TG.amina, h.tg.latestIn(GROUP.chatId, GROUP.opsTopic), `${action}:${qid('new1')}`);
     assign({ ...task, state: STATES.done });
@@ -591,6 +593,25 @@ describe('a new task of someone who can be written to', () => {
     expect(privately().map((m) => m.buttons)).toEqual([[{ text: 'Open in group', url: linkTo(posts()[0]!.messageId) }]]);
   });
 
+  it('keeps its only post when an older one in another group is taken down before the private message arrives', async () => {
+    await reachable();
+    const amina = await h.store.findPersonByEmail('amina.karimova@example.org');
+    const old = { chatId: -100999, messageId: 7, personId: amina!.id, issueId: qid('new1'), kind: 'NEW_TASK' as const, identifier: 'OPS-9', title: 'Order the banners', url: 'https://linear.app/example/issue/OPS-9', postedAt: new Date(h.now.value.getTime() - 3_600_000) };
+    await h.store.recordHonk(old);
+    await h.store.markHonkHandled(old.chatId, old.messageId, new Date(h.now.value.getTime() + 3_600_000));
+    assign(task);
+    h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long', TG.amina.id);
+    await h.app.poll();
+    expect(posts()).toHaveLength(1);
+    h.tg.calls.length = 0;
+
+    await h.app.poll();
+    await h.app.poll();
+
+    expect(posts()).toEqual([]);
+    expect(privately()).toHaveLength(1);
+  });
+
   it('is told although the slot of another task of the same poll cannot be taken, which is told at the next', async () => {
     await reachable();
     assign(task);
@@ -608,6 +629,21 @@ describe('a new task of someone who can be written to', () => {
 
     expect(await h.app.newTasks.run()).toMatchObject({ posted: 0, announced: 1, failures: 0 });
     expect(privately().map((m) => [m.text.includes('OPS-9'), m.text.includes('OPS-10')])).toEqual([[true, false], [false, true]]);
+  });
+
+  it('is told at the next poll when the slot of another task cannot be given back after a refusal', async () => {
+    await reachable();
+    assign(task);
+    assign({ id: 'new2', identifier: 'OPS-10', title: 'Print flyers' });
+    h.tg.failNext('sendMessage', 400, 'Bad Request: message is too long', TG.amina.id);
+    const release = h.store.releaseSeen.bind(h.store);
+    h.store.releaseSeen = (personId, issueId) => (issueId === qid('new1') ? Promise.reject(new Error('database down')) : release(personId, issueId));
+    await h.app.newTasks.run();
+    h.tg.calls.length = 0;
+
+    await h.app.newTasks.run();
+
+    expect(privately().map((m) => [m.text.includes('OPS-9'), m.text.includes('OPS-10')])).toEqual([[false, true]]);
   });
 
   it('asks only once whether the person is in the group for several tasks of one poll', async () => {

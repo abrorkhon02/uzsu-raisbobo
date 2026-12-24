@@ -196,8 +196,8 @@ person gets no tier.
   title, the title cut at 120 characters and without e-mail addresses.
 - In Telegram the card says once what its steps share, under a heading that is not bold,
   and folds each description and comment into an expandable quote. A task names its
-  team without the workspace key, unless another team on the card has the same name.
-  Due days carry their weekday ("Sun 27 Dec"), and a task without one says "no date".
+  team without the workspace key, unless another workspace has a team of the same name.
+  The due day of a new task carries its weekday ("Sun 27 Dec"), and a task without one says "no date".
   - The same new task for several people (at least two steps, all creates, equal in
     everything but the owner, somebody named and nobody twice) is headed "New task for
     N people", counting the named ones, then the title in bold, one line with team, day
@@ -216,7 +216,7 @@ person gets no tier.
   The app lists one line per step, as "Create in Team: title, owner, due day". A card longer than one Telegram message stays one
   message shown page by page: pages are cut by size (the 4096 limit less a 300
   character margin, measured for the pending card, the plain fallback and the result
-  card, each raw and after the link rule) and never inside a step. The header reads
+  card, each raw and after the link rule) and never inside a step. The first line is the
   heading followed by "· page P of M"; Previous and Next buttons (`act:pg:<id>:<page>`)
   edit the message to that page, ahead of the confirm button and Cancel, which act on every step.
   Only the person who asked may turn pages, and a page press leaves no audit row. Another page
@@ -1390,7 +1390,7 @@ facts that exist. `before` is the old value of a change as it was when the card 
 was none or none is known. `leftOut: true` marks a step the person left out of a card that runs. An invited address is
 masked, no other e-mail address stands in a `title` of `items`, in the old title of a change or in the same words in `lines` (`withoutAddresses` in
 `src/tools/actions.ts`; the card in Telegram keeps them), a message to forget is named without its text, and every string has the link rule applied. The `state` of an open card is `waiting` or `running`, and
-`doAll` says whether Do all may run the card. A card that appears, starts or ends changes the `mark`. A card shows
+`doAll` says whether Confirm all may run the card. A card that appears, starts or ends changes the `mark`. A card shows
 only while the rank its row is stored with is open to the asker, as for every row of the history, and while the asker
 may still press it.
 
@@ -1415,7 +1415,7 @@ through that group), kept for one minute.
 **Confirming cards in the app.** `POST /api/chat/confirm` presses cards of the person's private chat
 (`src/services/confirmCards.ts`), in one of two forms.
 
-- `{ initData, cards?: [ids], skip?: [ids] }` is Do all: "Cancel" on every card of `skip`, then "Do it" on every card
+- `{ initData, cards?: [ids], skip?: [ids] }` is Confirm all: "Cancel" on every card of `skip`, then "Do it" on every card
   of `cards`, one at a time in the order named. Each list takes at most 100 cards from an exec and 10 from anyone else.
 - `{ initData, own: id }` is "Do it" on exactly one card. Together with `cards` or `skip` it is a 400.
 
@@ -1429,7 +1429,7 @@ and answers `skipped`. Who may run a card is decided by all its steps: one of mo
 an exec, and a list with a comment in it stays a card for `own`, whatever is left out.
 
 Every card goes through the press of the Telegram button: the same fresh access checks, the same single claim, the same
-edit of the chat message. A card that fails stops no other. Do all leaves out the kinds with their own yes, which are
+edit of the chat message. A card that fails stops no other. Confirm all leaves out the kinds with their own yes, which are
 the cards that write to people or into a chat, or delete something: Linear comments (a list of changes with a comment in
 it too), invites, polls, pins, ideas, saved facts, forgetting a message, meetings with invitees, and changing or
 cancelling a meeting. These need `own`; named in `cards`, a waiting one answers `refused`. A card that saves a fact asks
@@ -1754,7 +1754,7 @@ tokens.
 | The page is reloaded | its words are a draft in its conversation, never sent by the page. Files and recordings do not outlast the page |
 
 - `/api/chat/send` returns `unanswered: true` with every kind of question when the turn ended with a fixed line in place of an answer, also on a replay. The line of a chat summary that was refused or failed is one; the line that a chat has no messages in the days asked for, or the question which chat is meant, is not. It is left out when the turn had changed something or posted a card before it failed.
-- A card takes no Do it while a change of it is on its way, since the press would run the old version: while words stand in its field, its reply bar is in the composer, it is in the waiting message, it is being answered or it stands as not sent, and after the answer until the cards are read again. This holds for a single card, for the list and for the keyboard. In a list the row shows the clock and is not counted in "Do N", which reads "Do all" and takes no press when no row is left to do. Once the change is taken back the card can be pressed again. A reload forgets that a change was on its way: the card can be pressed at once.
+- A card takes no Do it while a change of it is on its way, since the press would run the old version: while words stand in its field, its reply bar is in the composer, it is in the waiting message, it is being answered or it stands as not sent, and after the answer until the cards are read again. This holds for a single card, for the list and for the keyboard. In a list the row shows the clock and is not counted in "Do N", which reads "Confirm all" and takes no press when no row is left to do. Once the change is taken back the card can be pressed again. A reload forgets that a change was on its way: the card can be pressed at once.
 - Skip stays possible all that time. Words typed in the field of a skipped card go to the composer, as do those on a card that ended elsewhere or was replaced; while a change of another card is in the composer they stand in the chat as a question not sent. A change already sent or waiting goes on.
 - A skip that did not get through leaves the card as it was, waiting or left out, and says "Not skipped". It never offers Try again, which would run the card.
 - The words are kept in `sessionStorage` under `rais.waiting`, each with the ids of its conversation; a quote of an answer that a thread follows is kept by its place only.
@@ -1765,13 +1765,13 @@ which cards stand together and what a read, a press or a change makes of them ar
 of a list are `steps.js`, how one action is drawn is `items.js`).
 
 - One action is one card: a quiet line saying what will happen and where, the title, the text up to four lines with "Show more", the facts with the old value of a change, the field "Change something", then Do it and Skip. An act that cannot be taken back has a red button that names it ("Cancel meeting").
-- Two or more actions, also the steps of one list of Linear changes, are a plain list, with a count above only when they are of different kinds. The x of a row leaves it out and gives it back, a tap opens it in place. A row that opens is scrolled into view: what it opened stands above the pinned buttons, and of a row taller than the view the title stands below the header. A row already in view stays, closing one and a redraw scroll nothing, the reader's own scroll stops the move, and with reduced motion it is made at once. The row of a new task names its assignee and its due date, or its team when it has neither. "Do all 3" becomes "Do 2" when one is left out. "Cancel" stands below from the start, skips every action still open, those left out and those that ask first included, and is the only button once every row is left out; it is not there while the actions run. The buttons stay at the end of the view above the composer while a long list scrolls.
-- The field always stands above Do it and Skip. While words stand in it Do it, Do all and One by one take no press; in a list both buttons also keep their places and take no press while every card left waits for its new version. Escape empties it. Sent, the words are a reply to the card message and the call names the card in `change`; they stand under the title of the step they are for, with a line "Leave out: <title>" for every other step the person left out, and the step itself is no longer left out.
+- Two or more actions, also the steps of one list of Linear changes, are a plain list, with a count above only when they are of different kinds. The x of a row leaves it out and gives it back, a tap opens it in place. A row that opens is scrolled into view: what it opened stands above the pinned buttons, and of a row taller than the view the title stands below the header. A row already in view stays, closing one and a redraw scroll nothing, the reader's own scroll stops the move, and with reduced motion it is made at once. The row of a new task names its assignee and its due date, or its team when it has neither. "Confirm all 3" becomes "Do 2" when one is left out. "Cancel" stands below from the start, skips every action still open, those left out and those that ask first included, and is the only button once every row is left out; it is not there while the actions run. The buttons stay at the end of the view above the composer while a long list scrolls.
+- The field always stands above Do it and Skip. While words stand in it Do it, Confirm all and Check each take no press; in a list both buttons also keep their places and take no press while every card left waits for its new version. Escape empties it. Sent, the words are a reply to the card message and the call names the card in `change`; they stand under the title of the step they are for, with a line "Leave out: <title>" for every other step the person left out, and the step itself is no longer left out.
 - A change is on its way while it is in the reply bar or the waiting message, is being answered, stands as not sent, or was answered and the cards are not read yet. Its card takes no Do it, and a list card also keeps its steps as they are: none is left out or brought back, and the marks send nothing, a skip of all of them included. When the card is replaced meanwhile the change names the new version, in `change` and in the reply; only a retry of a send that may be stored goes word for word as the first. With files or as a recording the message is a plain reply without `change` and lets go of the card. While the waiting message holds a file, words typed on a card stay in its field.
 - A card is swapped for a new one, in its place, only along `replacedBy`, and the steps left out go with it where exactly one step of the new version has the same `what` and title; a card of one action left out stays left out as a whole. A new version that a check brought before the old card ended stands on its own until then, and moves into the old one's place with those marks. With `replaced` alone the old card goes and the new one is a card of its own. A card that ran or was skipped is never swapped.
 - When a card joins a deck on screen or takes another's place there, the deck takes no tap for a moment, as a list as well as one by one.
-- Cards with their own yes are rows of the list too. Do all leaves them, and they are asked one at a time after it. A list that holds one card only runs as a whole, with `own` when that card needs its own yes.
-- One by one shows one action at a time. On a list of Linear changes Do it and Skip only mark a step, and the last mark sends the card once, with `without`, or as `skip` when every step was skipped. While words stand in the field of a step, or a change of the card is on its way, nothing is sent: the page goes to the step with the words, or stays where it is, and with that a button "Do 2" comes at the end of the card. It takes no press while the words stand or the change is on its way, as Do it does, and then sends the marks. Typing and deleting words never changes the height of the card. The button goes when a mark is taken back, the marks are sent or the card is replaced. The shown action is kept by its id and step, not by its place. When it goes, the next one is shown and takes no press for a moment.
+- Cards with their own yes are rows of the list too. Confirm all leaves them, and they are asked one at a time after it. A list that holds one card only runs as a whole, with `own` when that card needs its own yes.
+- Check each shows one action at a time. On a list of Linear changes Do it and Skip only mark a step, and the last mark sends the card once, with `without`, or as `skip` when every step was skipped. While words stand in the field of a step, or a change of the card is on its way, nothing is sent: the page goes to the step with the words, or stays where it is, and with that a button "Do 2" comes at the end of the card. It takes no press while the words stand or the change is on its way, as Do it does, and then sends the marks. Typing and deleting words never changes the height of the card. The button goes when a mark is taken back, the marks are sent or the card is replaced. The shown action is kept by its id and step, not by its place. When it goes, the next one is shown and takes no press for a moment.
 - A card that ends closes to one line that reads what was done ("2 of 3 tasks created in Linear", "Not confirmed in Linear"). With `results` it opens to a list of them, with links; without, it is no button.
 - A card that comes without a title says its state only. It changes a card the page holds and is never shown as a new one. A list with an item that cannot be read gives no choice of steps and runs as a whole.
 - The button that jumps to the end of the chat is hidden while it would lie over a control of a card.

@@ -239,10 +239,11 @@ export class HonkService {
             }
           }
           const moved = issue !== null && !(isAssignedTo(issue, assignee) && shownIn(issue, honk));
-          if (!moved && (honk.state === 'handled' || (issue !== null && isOpen(issue, doneStateName)))) continue;
-          tally(await this.remove(honk, moved ? 'moved' : 'closed'));
-          // The post about it as a new task is over too: a task that comes back is posted again.
-          await store.pruneJobRuns(newPostKey(honk.personId, honk.issueId), new Date(clock().getTime() + 1));
+          if (!moved && issue !== null && isOpen(issue, doneStateName)) continue;
+          // Its announcement as a new task is over too: a task that comes back is posted again. A newer post keeps its claim.
+          await store.pruneJobRuns(newPostKey(honk.personId, honk.issueId), new Date(honk.postedAt.getTime() + 1));
+          // A pressed post of a closed task still shows who did it until it is due.
+          if (moved || honk.state !== 'handled') tally(await this.remove(honk, moved ? 'moved' : 'closed'));
         }
       }
     }
