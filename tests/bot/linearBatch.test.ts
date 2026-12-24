@@ -977,6 +977,19 @@ describe('who a task is given to', () => {
     expect(`${/Assign to (.*?)(?: \(|\n)/.exec(`${card!.text}\n`)![1]!.toLowerCase()} ${(args[1] as { assigneeId: string }).assigneeId.slice(3)}`).toBe(given);
   });
 
+  it('never gives a task asked for by @username to an entry of people.json with the same name and another Telegram account', async () => {
+    const other = { name: 'Umid Karimov', telegramId: 6, linearEmail: 'umid@x.example' };
+    const target = await createHarness({ people: [other] });
+    target.linear.users.push({ id: 'lu-umid', name: other.name, email: other.linearEmail });
+    await target.rawStore.insertRegisterPerson({ name: other.name, telegramId: 5, telegramUsername: 'umid_a', source: 'card', now: target.now.value });
+    target.model.script(tool('assign', { identifier: 'OPS-12', person: '@umid_a' }), text('No account.'));
+
+    await target.send(privateText(TG.amina, 'give it away'));
+
+    expect(target.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(JSON.parse(target.model.toolResults(1)[0]!.content as string)).toMatchObject({ error: 'Umid Karimov has no active account in that Linear workspace' });
+  });
+
   it('puts six people named in full on one card with six owners', async () => {
     const people = ['Zarina Yusupova', 'Otabek Rahimov', 'Madina Saidova', 'Jasur Tursunov', 'Nilufar Ergasheva', 'Timur Aliyev'];
     for (const [index, name] of people.entries()) await known(name, `p${index}`);

@@ -16,7 +16,7 @@ import { createLogger, type Logger } from '../../src/logger';
 import type { Mailbox } from '../../src/mail/config';
 import type { MailClient } from '../../src/mail/types';
 import type { Transcriber } from '../../src/model/transcribe';
-import { People } from '../../src/people';
+import { People, type Person } from '../../src/people';
 import type { PrismaRecapStore } from '../../src/recaps/recapStore';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ActionLogEntry, Store } from '../../src/store/types';
@@ -181,6 +181,8 @@ export interface Harness {
 }
 
 export interface HarnessOptions {
+  /** Entries of people.json beside the usual ones. */
+  people?: readonly Person[];
   now?: Date;
   monthlyBudgetUsd?: number;
   briefTimeoutMs?: number;
@@ -273,7 +275,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     store,
     logger,
     groupChatId: GROUP_ID,
-    people: PEOPLE,
+    people: options.people === undefined ? PEOPLE : new People([...PEOPLE.all, ...options.people]),
     knowledge: options.knowledge ?? null,
     memberKnowledge: options.memberKnowledge ?? null,
     notion: options.notion ?? false,
