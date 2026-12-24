@@ -107,7 +107,7 @@ export class LabLinear extends FakeLinear {
 }
 
 export function labLinear(now: Date): LabLinear {
-  const users: LinearUser[] = LAB_PEOPLE.filter((each) => each.linear).map((each) => ({ id: `lab-user-${each.key}`, name: each.name, email: each.email }));
+  const users: LinearUser[] = LAB_PEOPLE.flatMap(({ key, linearName, email }) => (linearName === null ? [] : [{ id: `lab-user-${key}`, name: linearName, email }]));
   const states = Object.fromEntries(TEAMS.map((team) => [team.id, statesOf(team.id)]));
   const numbers = [0, 0, 0];
   const issues = ROWS.map(([at, title, state, who, due, priority, description], row): LinearIssue => {
@@ -152,7 +152,7 @@ export function labLinear(now: Date): LabLinear {
     users,
     issues,
     labels: LABELS,
-    members: { 'lab-ops': by('anora', 'bahrom'), 'lab-it': by('jahon', 'sardor', 'anora'), 'lab-uk': by('malika', 'kamola') },
+    members: { 'lab-ops': by('anora', 'bahrom', 'dilshod'), 'lab-it': by('jahon', 'sardor', 'anora', 'sardorn'), 'lab-uk': by('malika', 'kamola') },
     projects: [
       project('spring-festival', 'Spring Festival', TEAMS[0]!, 'Bahrom Mashqov', 88, 0.3, 'Everything for the festival: hall, food, stage, tickets.'),
       project('digital-card', 'Digital member card', TEAMS[1]!, 'Jahon Sinovov', 40, 0.45, 'A card on the phone that a shop can check.'),

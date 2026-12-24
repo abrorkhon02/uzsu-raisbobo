@@ -111,7 +111,7 @@ describe('a change sent from a row of the list', () => {
     const after = foot(page);
     await page.press('Do 2');
 
-    expect(after).toEqual([['Do 2', false], ['One by one', false]]);
+    expect(after).toEqual([['Do 2', false], ['One by one', false], ['Cancel', false]]);
     expect(page.calls()).toEqual([{ cards: ['OPS-2', 'OPS-3'] }]);
   });
 });

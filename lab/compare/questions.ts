@@ -11,14 +11,18 @@ export interface CompareQuestion {
   tool: ToolName | 'none';
   /** The group it is asked in; the private chat with Rais without one. */
   chat?: string;
-  /** Asked first, to get the card that `words` corrects. */
+  /** Asked first, to get the card that `words` corrects, or asks for a second time. */
   card?: string;
+  /** What the person should see, for a reader of the run: card rows or the sentence. `<Friday>` is that day of the run, as a card writes it. */
+  sees?: string;
 }
 
-type Rest = Pick<CompareQuestion, 'chat' | 'card'>;
+type Rest = Pick<CompareQuestion, 'chat' | 'card' | 'sees'>;
 const ask = (id: string, person: string, language: CompareQuestion['language'], tool: CompareQuestion['tool'], words: string, rest: Rest = {}): CompareQuestion => ({ id, person, language, tool, words, ...rest });
 
 const LEADERSHIP = 'Lab Leadership DE';
+
+const SIX_TASKS = 'New tasks in OPS, all due Friday: Bahrom orders the water, Kamola prints the name badges, Jahon tests the ticket scanner, Dilshod writes to the partners, Sardor Namunazoda charges the radios, and Anora welcomes the guests';
 
 export const COMPARE_QUESTIONS: readonly CompareQuestion[] = [
   ask('none-thanks', 'anora', 'en', 'none', 'thanks, that helped a lot'),
@@ -64,4 +68,46 @@ export const COMPARE_QUESTIONS: readonly CompareQuestion[] = [
   ask('correct-time', 'anora', 'en', 'create_meeting', 'no, at 5pm', { card: 'schedule a call on Friday at 16:00 about the venue, 30 minutes' }),
   ask('correct-day', 'jahon', 'de', 'create_issue', 'ja, aber bis Donnerstag', { card: 'Erstelle eine Aufgabe in IT: Lampen testen, fällig am Freitag' }),
   ask('correct-option', 'anora', 'ru', 'create_poll', 'добавь ещё вариант «пицца»', { card: 'Сделай опрос: что едим? Плов или суши', chat: LEADERSHIP }),
+
+  // People for a task: a title is the model's own wording, the owners, dates and rows are not.
+  ask('people-exec-same', 'anora', 'en', 'linear_batch', 'give every exec in Germany, me too, the same task in OPS: send in the half-year report by 15 January, high priority', {
+    sees: '3 Linear changes\n1. Create in Operations: Send in the half-year report, Anora, due 15 Jan 2027, priority High\n2. Create in Operations: Send in the half-year report, Jahon, due 15 Jan 2027, priority High\n3. Create in Operations: Send in the half-year report, Dilshod Sinovzoda, due 15 Jan 2027, priority High',
+  }),
+  ask('people-own-dates', 'jahon', 'en', 'linear_batch', 'new tasks in OPS: Bahrom books the sound check by Monday, Kamola prints the programme by Wednesday, Dilshod asks the sponsors for their logos by Friday', {
+    sees: '3 Linear changes\n1. Create in Operations: Book the sound check, Bahrom, due <Monday>\n2. Create in Operations: Print the programme, Kamola, due <Wednesday>\n3. Create in Operations: Ask the sponsors for their logos, Dilshod Sinovzoda, due <Friday>',
+  }),
+  ask('people-everyone', 'anora', 'de', 'linear_batch', 'Gib allen im Exec-Team UK eine Aufgabe in UK: die neuen Eventregeln lesen, bis Freitag', {
+    sees: 'No card yet. Gulnora has no Linear account; should the others get the task without her?',
+  }),
+  ask('people-unknown', 'jahon', 'en', 'linear_batch', 'tasks in OPS, both by Friday: Bahrom orders the stage lights, Zarina books the photographer', {
+    sees: 'No card yet. I could not find Zarina among the people I know. Who is meant?',
+  }),
+  ask('people-namesake', 'malika', 'en', 'create_issue', 'give Sardor a task in IT: renew the certificate, by Friday', {
+    sees: 'No card yet. Which Sardor: Sardor Taxminov or Sardor Namunazoda?',
+  }),
+  ask('people-no-account', 'malika', 'en', 'create_issue', 'create a task in UK for Gulnora: collect the signed room forms, by Monday', {
+    sees: 'No card. Gulnora has no active Linear account.',
+  }),
+  ask('people-first-name', 'malika', 'en', 'create_issue', 'task in OPS for Dilshod, by Friday: draft the partner letter', {
+    sees: 'Create issue in Operations\nDraft the partner letter\nDilshod Sinovzoda · due <Friday>',
+  }),
+  ask('people-full-name', 'jahon', 'en', 'linear_batch', 'OPS tasks: Kamola Tajribaeva books room 2.14 by Monday, Sardor Taxminov tests the projector by Wednesday', {
+    sees: '2 Linear changes\n1. Create in Operations: Book room 2.14, Kamola, due <Monday>\n2. Create in Operations: Test the projector, Sardor, due <Wednesday>',
+  }),
+  ask('people-username', 'anora', 'en', 'create_issue', '@bahrom_lab should check the hall contract by Friday, put it in OPS', {
+    sees: 'Create issue in Operations\nCheck the hall contract\nBahrom · due <Friday>',
+  }),
+  ask('people-russian', 'jahon', 'ru', 'linear_batch', 'Задачи в OPS: Дильшоду до пятницы написать партнёрам, Бахрому до среды заказать воду', {
+    sees: '2 Linear changes\n1. Create in Operations: Написать партнёрам, Dilshod Sinovzoda, due <Friday>\n2. Create in Operations: Заказать воду, Bahrom, due <Wednesday>',
+  }),
+  ask('people-uzbek', 'anora', 'uz', 'create_issue', 'OPS да Маликага вазифа очинг: жума кунигача ҳомийларга хат ёзсин', {
+    sees: 'Create issue in Operations\nҲомийларга хат ёзиш\nMalika · due <Friday>',
+  }),
+  ask('people-twice', 'jahon', 'en', 'none', SIX_TASKS, {
+    card: SIX_TASKS,
+    sees: 'No second card. The six tasks are on the card above, waiting for "Do it".',
+  }),
+  ask('people-officer', 'bahrom', 'en', 'none', 'make a poll in Lab Leadership DE: Saturday or Sunday for the planning day?', {
+    sees: 'No card. Only leadership can post a poll.',
+  }),
 ];

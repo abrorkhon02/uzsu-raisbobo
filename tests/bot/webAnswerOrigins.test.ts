@@ -316,11 +316,11 @@ describe('a quote of an answer', () => {
 
     describe('and whose turn posted a card, left a step off it and cannot go on', () => {
       const FAILED = '⚠️ The rest did not work, and it is my fault.';
-      const LEFT_OFF = 'Not done: step 2 (create "Pay 40 for the lamps")';
+      const LEFT_OFF = 'Not done: create "Pay 40 for the lamps"';
       const BATCH = tool('linear_batch', {
         steps: [
           { action: 'create', team: 'OPS', title: 'Order badges' },
-          { action: 'create', team: 'OPS', title: 'Pay 40 for the lamps', assignee: 'Zorro Nobody' },
+          { action: 'create', team: 'Space', title: 'Pay 40 for the lamps' },
         ],
       });
 

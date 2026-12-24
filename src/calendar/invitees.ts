@@ -313,7 +313,7 @@ function cardName({ name, registerName, entry }: KnownPerson): string {
 }
 
 /** Self-named Telegram profiles without an email are left out of register name matching: they cannot be invited, and their names must not make a real name ambiguous. */
-function nameable(person: RegisterPerson): boolean {
+export function nameable(person: RegisterPerson): boolean {
   return !(person.source === 'telegram' && person.email === null);
 }
 

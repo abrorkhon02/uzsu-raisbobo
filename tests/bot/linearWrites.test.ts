@@ -629,27 +629,28 @@ describe('steps that did not go through are never out of sight', () => {
   it('keeps the first paragraph of a long reply in sight after the step left off the card', async () => {
     const h = await createHarness();
     h.model.script(
-      tool('linear_batch', { steps: [{ action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' }, { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' }, { action: 'create', team: 'OPS', title: 'Homework', assignee: 'Zorro Nobody' }] }),
+      tool('linear_batch', { steps: [{ action: 'update', identifier: 'OPS-12', due_date: '2026-11-30' }, { action: 'update', identifier: 'OPS-13', due_date: '2026-11-30' }, { action: 'create', team: 'Space', title: 'Homework' }] }),
       text(`Two deadlines are on the card.\n\n${'The hall opens at nine and closes at six. '.repeat(20)}`),
     );
 
     await h.send(privateText(TG.amina, 'please'));
 
-    const reply = h.tg.textsTo(TG.amina.id).find((sent) => sent.startsWith('Not done: step 3'))!;
-    expect(reply.split('\n').slice(0, 4)).toEqual(['Not done: step 3 (create "Homework"): no person "Zorro Nobody"', 'Two deadlines are on the card.', '', 'Details:']);
+    const reply = h.tg.textsTo(TG.amina.id).find((sent) => sent.startsWith('Not done: create "Homework"'))!;
+    expect(reply.split('\n').slice(0, 4)).toEqual(['Not done: create "Homework": no team "Space"', 'Two deadlines are on the card.', '', 'Details:']);
   });
 
   it('names every step left off the card of an officer, past the 1200 characters their details may have', async () => {
-    const { h, propose } = await officer();
+    const { h, linear, propose } = await officer();
+    linear.labels['team-ops'] = ['Venue', 'Forms', 'Outreach'].map((name) => ({ id: `label-${name}`, name: `${name} work of the winter meetup volunteers` }));
     const title = (n: number): string => `Collect the signed membership forms of circle number ${n} before Friday`;
-    const steps = Array.from({ length: 10 }, (_, index) => ({ action: 'create', team: 'OPS', title: title(index + 1), ...(index === 0 ? {} : { assignee: `The volunteer who looked after the winter meetup desk ${index + 1}` }) }));
+    // Half of the steps fail, the most a card is still posted with; every label gives its own reason.
+    const steps = Array.from({ length: 10 }, (_, index) => ({ action: 'create', team: 'OPS', title: title(index + 1), ...(index < 5 ? {} : { labels: [`Desk of the volunteer who looks after circle ${index + 1}`] }) }));
 
     await propose('linear_batch', { steps });
 
-    const reply = h.tg.textsTo(GROUP_ID).slice(-2).join('\n');
-    const named = reply.split('\n').flatMap((line) => /^Not done: step (\d+) \(/.exec(line)?.[1] ?? []);
-    expect(named).toEqual(['2', '3', '4', '5', '6', '7', '8', '9', '10']);
-    expect(reply.length).toBeGreaterThan(1200);
+    const notes = h.tg.textsTo(GROUP_ID).slice(-2).join('\n').split('\n').filter((line) => line.startsWith('Not done: '));
+    expect(notes.map((line) => /^Not done: create "(.*?)": no label/.exec(line)?.[1])).toEqual([6, 7, 8, 9, 10].map(title));
+    expect(notes.join('\n').length).toBeGreaterThan(1200);
   });
 });
 
@@ -671,7 +672,7 @@ describe('the words Rais is told to use', () => {
 
   it('asks for "will have no owner" for a task proposed without anyone', async () => {
     expect(await field('create_issue', 'assignee')).toBe(
-      'A person name from list_people, or an @username of a registered person. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.',
+      'The name or @username of the person the task is for, never only in its title. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.',
     );
   });
 });

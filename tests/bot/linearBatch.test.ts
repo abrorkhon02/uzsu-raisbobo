@@ -112,12 +112,12 @@ describe('linear_batch for an exec', () => {
     expect(shown.buttons.map((button) => button.text)).toEqual(['Open OPS-101', 'Open OPS-12', 'Open OPS-13']);
   });
 
-  it('keeps the steps that resolve on the card and names the one whose assignee is unknown', async () => {
+  it('keeps the steps that resolve on the card and names by its words the one whose team is unknown', async () => {
     h.model.script(
       tool('linear_batch', {
         steps: [
           { action: 'create', team: 'OPS', title: 'Homework for Bek', assignee: 'Bek', no_due_date: true },
-          { action: 'create', team: 'OPS', title: 'Homework for Zorro', assignee: 'Zorro Nobody', no_due_date: true },
+          { action: 'create', team: 'Space', title: 'Homework for Zorro', no_due_date: true },
           { action: 'create', team: 'OPS', title: 'Homework for Amina', assignee: 'Amina', no_due_date: true },
         ],
       }),
@@ -129,10 +129,10 @@ describe('linear_batch for an exec', () => {
     expect(card.text).toBe(
       ['2 Linear changes', '', '1. Create in Operations: Homework for Bek, Bek', '2. Create in Operations: Homework for Amina, Amina'].join('\n'),
     );
-    expect(h.tg.textsTo(TG.amina.id)[1]).toBe('Not done: step 2 (create "Homework for Zorro"): no person "Zorro Nobody"');
+    expect(h.tg.textsTo(TG.amina.id)[1]).toBe('Not done: create "Homework for Zorro": no team "Space"');
     expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toMatchObject({
-      not_on_card: ['Not done: step 2 (create "Homework for Zorro"): no person "Zorro Nobody"'],
-      hints: ['call list_people for the names'],
+      not_on_card: ['Not done: create "Homework for Zorro": no team "Space"'],
+      hints: ['call list_teams for the keys'],
     });
   });
 
@@ -358,7 +358,7 @@ describe('linear_batch card limit by tier', () => {
     const cards = h.tg.cardsIn(TG.amina.id);
     expect(cards).toHaveLength(1);
     expect(cards[0]!.text.startsWith('100 Linear changes')).toBe(true);
-    expect(h.tg.textsTo(TG.amina.id)[1]).toBe('20 more steps are not on this card; send them in your next message.');
+    expect(h.tg.textsTo(TG.amina.id)[1]).toBe('20 more changes are not on this card; send them in your next message.');
 
     await h.press(TG.amina, cards[0]!, DO_IT);
 
@@ -370,7 +370,7 @@ describe('linear_batch card limit by tier', () => {
     target.model.script(tool('linear_batch', { steps: tasks(14) }), text('The card holds 10 tasks because you are a member, so 4 tasks are not on it.\n\nThe festival is on 14 March.'));
     await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} please`));
 
-    expect(target.tg.textsTo(GROUP_ID).at(-1)).toBe('4 more steps are not on this card; send them in your next message.\nThe festival is on 14 March.');
+    expect(target.tg.textsTo(GROUP_ID).at(-1)).toBe('4 more changes are not on this card; send them in your next message.\nThe festival is on 14 March.');
   });
 
   it.each([
@@ -386,7 +386,7 @@ describe('linear_batch card limit by tier', () => {
     await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} please`));
 
     // A "Not done:" line may go out alone, without the text beside it.
-    expect(target.tg.textsTo(GROUP_ID).at(-1)!.split('\n').slice(0, 2)).toEqual(['4 more steps are not on this card; send them in your next message.', line]);
+    expect(target.tg.textsTo(GROUP_ID).at(-1)!.split('\n').slice(0, 2)).toEqual(['4 more changes are not on this card; send them in your next message.', line]);
   });
 
   it('tells the model that the bot adds the note on the steps left and that the answer must not mention them', async () => {
@@ -396,7 +396,7 @@ describe('linear_batch card limit by tier', () => {
 
     expect(JSON.parse(target.model.toolResults(1)[0]!.content as string)).toEqual({
       status: 'awaiting_confirmation',
-      not_on_card: ['4 more steps are not on this card; send them in your next message.'],
+      not_on_card: ['4 more changes are not on this card; send them in your next message.'],
       note: 'The lines in not_on_card are added in front of your answer by the bot. Do not mention them: write nothing about steps that are not on the card, did not fit or were not done, how many they are, or how many steps a card holds. Something you did not put in the call yourself still gets its own "Not done:" line.',
     });
   });
@@ -423,7 +423,16 @@ describe('linear_batch card limit by tier', () => {
     target.model.script(tool('linear_batch', { steps: tasks(13) }), text(`${line}\n\nThe other 3 are not on the card.`));
     await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} please`));
 
-    expect(target.tg.textsTo(GROUP_ID).at(-1)).toBe(`3 more steps are not on this card; send them in your next message.\n${line}`);
+    expect(target.tg.textsTo(GROUP_ID).at(-1)).toBe(`3 more changes are not on this card; send them in your next message.\n${line}`);
+  });
+
+  it('says that 1 change waits in the singular', async () => {
+    const { target, officer } = await officerHarness();
+    target.model.script(tool('linear_batch', { steps: tasks(11) }), text('Card is waiting.'));
+
+    await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} please`));
+
+    expect(target.tg.textsTo(GROUP_ID).at(-1)).toBe('1 more change is not on this card; send it in your next message.');
   });
 
   it('puts 10 of 100 steps on an officer card and says 90 wait', async () => {
@@ -435,7 +444,7 @@ describe('linear_batch card limit by tier', () => {
     expect(card.text.startsWith('10 Linear changes\n\n1. Create in Operations: Task 1\n')).toBe(true);
     expect(card.text.endsWith('10. Create in Operations: Task 10')).toBe(true);
     expect(card.buttons.map((button) => button.text)).toEqual([DO_IT, 'Cancel']);
-    expect(target.tg.textsTo(GROUP_ID).at(-1)).toBe('90 more steps are not on this card; send them in your next message.');
+    expect(target.tg.textsTo(GROUP_ID).at(-1)).toBe('90 more changes are not on this card; send them in your next message.');
 
     await target.press(officer, card, DO_IT);
 
@@ -815,5 +824,192 @@ describe('linear_batch pages after the asker lost the exec tier', () => {
 
     expect(h.tg.toasts.at(-1)).toBe(toast.expired);
     expect(h.tg.message(TG.amina.id, card.messageId).text.split('\n')[0]).toBe('30 Linear changes · page 1 of 2');
+  });
+});
+
+describe('who a task is given to', () => {
+  /** A person the register holds, with their account in Linear. The name there is another one, so only the e-mail or the register can find it. */
+  async function known(name: string, id: string, telegramUsername?: string): Promise<void> {
+    const email = `${id}@uzsu.example`;
+    await h.rawStore.insertRegisterPerson({ name, email, ...(telegramUsername === undefined ? {} : { telegramUsername }), source: 'card', now: h.now.value });
+    h.linear.users.push({ id: `lu-${id}`, name: id, email });
+  }
+
+  const toolError = (): string => (JSON.parse(h.model.toolResults(1)[0]!.content as string) as { error: string }).error;
+
+  it.each([
+    ['a full name, for a people.json entry that holds the first name only', 'Amina Karimova', 'lu-amina', true],
+    ['a name only the register holds', 'Zarina Yusupova', 'lu-zed', false],
+    ['the @username of a person only the register holds', '@zarina_y', 'lu-zed', false],
+  ])('finds the account by %s', async (_, person, assigneeId, readsNames) => {
+    await known('Zarina Yusupova', 'zed', 'zarina_y');
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters', assignee: person, no_due_date: true }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'a task please'));
+
+    await h.press(TG.amina, h.tg.cardsIn(TG.amina.id)[0]!, DO_IT);
+
+    expect(h.linear.mutations[0]).toMatchObject({ method: 'createIssue', args: [{ assigneeId }] });
+    // The names in Linear are a read of every workspace, so they wait until the register has no account to give.
+    expect(h.linear.reads.includes('listUsers')).toBe(readsNames);
+  });
+
+  it('refuses a name two people could carry and names both, without an address', async () => {
+    await known('Samira Sabirova', 'samira-s');
+    await known('Samira Kadyrova', 'samira-k');
+    h.model.script(tool('assign', { identifier: 'OPS-12', person: 'Samira' }), text('Which Samira?'));
+
+    await h.send(privateText(TG.amina, 'give OPS-12 to Samira'));
+
+    expect(toolError()).toBe('Samira could be Samira Kadyrova or Samira Sabirova; find_people looks up names and @usernames');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  it('asks which one when a first name of people.json is also that of someone who could get the task, and only then', async () => {
+    await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: TG.amina.id, source: 'people', now: h.now.value });
+    await h.rawStore.insertRegisterPerson({ name: 'Bek Karimov', email: 'bek.k@uzsu.example', source: 'card', now: h.now.value });
+    await h.rawStore.insertRegisterPerson({ name: 'Amina Sabirova', email: 'amina.s@uzsu.example', source: 'card', now: h.now.value });
+    h.linear.users.push({ id: 'lu-amina-s', name: 'Amina Sabirova', email: 'amina.s@uzsu.example' });
+    h.model.script(tool('assign', { identifier: 'OPS-12', person: 'Amina' }), text('Which Amina?'));
+    await h.send(privateText(TG.amina, 'give OPS-12 to Amina'));
+
+    expect(toolError()).toBe('Amina could be Amina (@aminak) or Amina Sabirova; find_people looks up names and @usernames');
+
+    // The other Bek has no account in Linear.
+    h.model.script(tool('assign', { identifier: 'OPS-13', person: 'Bek' }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'give OPS-13 to Bek'));
+
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([expect.stringContaining('Assign to Bek')]);
+  });
+
+  it('says on a card with owners which task has nobody', async () => {
+    const steps = [
+      { action: 'create', team: 'OPS', title: 'Order badges', assignee: 'Bek', no_due_date: true },
+      { action: 'create', team: 'OPS', title: 'Order tea', no_due_date: true },
+    ];
+    h.model.script(tool('linear_batch', { steps }), text('Card is waiting.'));
+
+    await h.send(privateText(TG.amina, 'two tasks'));
+
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['2 Linear changes\n\n1. Create in Operations: Order badges, Bek\n2. Create in Operations: Order tea, nobody assigned']);
+  });
+
+  it('never takes the account of a namesake with another surname', async () => {
+    h.linear.users[0] = { id: 'lu-amina', name: 'Amina Sabirova', email: 'amina@uzsu.example' };
+    h.model.script(tool('assign', { identifier: 'OPS-13', person: 'Amina Karimova' }), text('Not found.'));
+
+    await h.send(privateText(TG.amina, 'give OPS-13 to Amina Karimova'));
+
+    expect(toolError()).toBe('I could not find Amina Karimova among the people I know; find_people looks up names and @usernames');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  it('names the person on the card by the register name when Linear calls the account by its address', async () => {
+    await known('Zarina Yusupova', 'zed');
+    h.linear.users.at(-1)!.name = 'zed@uzsu.example';
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters', assignee: 'Zarina Yusupova', no_due_date: true }), text('Card is waiting.'));
+
+    await h.send(privateText(TG.amina, 'a task please'));
+
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['Create issue in Operations\n\nPrint posters\nZarina Yusupova']);
+  });
+
+  /** Register names, Linear users and what comes of a written name: the name on the card, or the refusal. */
+  type Case = [string, { register?: { name: string; email?: string; source?: 'telegram'; telegramId?: number; telegramUsername?: string }[]; linear?: { name: string; email: string }[]; written: string; given?: string; refused?: string }];
+  const cases: Case[] = [
+    ['someone only Linear knows', { linear: [{ name: 'Jasur Tursunov', email: 'j@x.example' }], written: 'Jasur Tursunov', given: 'jasur tursunov j@x.example' }],
+    ['a name the register spells another way than Linear', { register: [{ name: 'Oyatulloh Rahimov', email: 'o@x.example' }], linear: [{ name: 'Oyatullo Rahimov', email: 'o@x.example' }], written: 'Oyatullo Rahimov', given: 'oyatulloh rahimov o@x.example' }],
+    ['a person held under another address than in Linear', { register: [{ name: 'Umid Karimov', email: 'private@x.example' }], linear: [{ name: 'Umid Karimov', email: 'umid@x.example' }], written: 'Umid Karimov', given: 'umid karimov umid@x.example' }],
+    ['the only one known by that first name', { register: [{ name: 'Umid', email: 'umid@x.example' }], linear: [{ name: 'Umid', email: 'umid@x.example' }], written: 'Umid Karimov', given: 'umid umid@x.example' }],
+    ['a first name in Linear alone, when somebody else is known by it', { register: [{ name: 'Jasur Karimov' }], linear: [{ name: 'Jasur', email: 'j@x.example' }], written: 'Jasur', refused: 'Jasur could be Jasur or Jasur Karimov' }],
+    ['a full name whose person has no account, never the account of a namesake', { register: [{ name: 'Jasur Karimov' }], linear: [{ name: 'Jasur', email: 'j@x.example' }], written: 'Jasur Karimov', refused: 'Jasur Karimov has no active account in that Linear workspace' }],
+    ['a one-word name of the register, beside a longer one without an account', { register: [{ name: 'Jasur', email: 'j@x.example' }, { name: 'Jasur Karimov' }], linear: [{ name: 'Jasur', email: 'j@x.example' }], written: 'Jasur', given: 'jasur j@x.example' }],
+    ['a @username whose person Linear holds under another address', { register: [{ name: 'Umid Karimov', telegramId: 5, telegramUsername: 'umid_a' }], linear: [{ name: 'Umid Karimov', email: 'umid@x.example' }], written: '@umid_a', given: 'umid karimov umid@x.example' }],
+    ['a @username whose person has no account, never the account of somebody else of that name', { register: [{ name: 'Umid Karimov', telegramId: 5, telegramUsername: 'umid_a' }, { name: 'Umid Karimov Aliyevich', telegramId: 6, telegramUsername: 'umid_b', email: 'umid@x.example' }], linear: [{ name: 'Umid Karimov', email: 'umid@x.example' }], written: '@umid_a', refused: 'Umid Karimov has no active account in that Linear workspace' }],
+    ['a @username whose person has no account, beside a longer name in Linear', { register: [{ name: 'Umid Karimov', telegramId: 5, telegramUsername: 'umid_a' }], linear: [{ name: 'Umid Karimov Aliyevich', email: 'umid@x.example' }], written: '@umid_a', refused: 'Umid Karimov has no active account in that Linear workspace' }],
+    ['two people of one full name with their own Telegram accounts, one of them in Linear', { register: [{ name: 'Umid Karimov', telegramId: 5 }, { name: 'Karimov Umid', telegramId: 6, email: 'umid@x.example' }], linear: [{ name: 'Umid Karimov', email: 'umid@x.example' }], written: 'Umid Karimov', refused: 'Umid Karimov could be Karimov Umid or Umid Karimov' }],
+    ['a name with an initial, which another full name could be', { register: [{ name: 'Jasur N.' }, { name: 'Jasur Nazarov', email: 'j@x.example' }], linear: [{ name: 'Jasur Nazarov', email: 'j@x.example' }], written: 'Jasur N', refused: 'Jasur N could be Jasur Nazarov or Jasur N.' }],
+    ['a full name of which only Linear knows the first', { linear: [{ name: 'Jasur', email: 'j@x.example' }], written: 'Jasur Karimov', refused: 'Jasur Karimov could be Jasur' }],
+    ['two Linear users of one name', { linear: [{ name: 'Jasur Tursunov', email: 'j@x.example' }, { name: 'Jasur Karimov', email: 'k@x.example' }], written: 'Jasur', refused: 'Jasur could be Jasur Tursunov or Jasur Karimov' }],
+    ['a name somebody only gave their own Telegram profile', { register: [{ name: 'Jasur Tursunov', source: 'telegram' }], written: 'Jasur Tursunov', refused: 'I could not find Jasur Tursunov among the people I know' }],
+    ['an address, which is not said again', { linear: [{ name: 'Jasur Tursunov', email: 'j@x.example' }], written: 'jasur@x.example', refused: 'I could not find that address among the people I know' }],
+  ];
+  it.each(cases)('settles %s', async (_, { register = [], linear = [], written, given, refused }) => {
+    for (const entry of register) expect(await h.rawStore.insertRegisterPerson({ source: 'card', ...entry, now: h.now.value })).not.toBeNull();
+    for (const user of linear) h.linear.users.push({ id: `lu ${user.email}`, ...user });
+    h.model.script(tool('assign', { identifier: 'OPS-12', person: written }), text('Fine.'));
+
+    await h.send(privateText(TG.amina, 'give it away'));
+
+    const card = h.tg.cardsIn(TG.amina.id)[0];
+    if (refused !== undefined) {
+      expect(toolError().split(';')[0]).toBe(refused);
+      expect(card).toBeUndefined();
+      return;
+    }
+    await h.press(TG.amina, card!, DO_IT);
+    const { args } = h.linear.mutations[0]!;
+    expect(`${/Assign to (.*?)(?: \(|\n)/.exec(`${card!.text}\n`)![1]!.toLowerCase()} ${(args[1] as { assigneeId: string }).assigneeId.slice(3)}`).toBe(given);
+  });
+
+  it('puts six people named in full on one card with six owners', async () => {
+    const people = ['Zarina Yusupova', 'Otabek Rahimov', 'Madina Saidova', 'Jasur Tursunov', 'Nilufar Ergasheva', 'Timur Aliyev'];
+    for (const [index, name] of people.entries()) await known(name, `p${index}`);
+    const steps = people.map((assignee, index) => ({ action: 'create', team: 'OPS', title: `Desk ${index + 1}`, assignee, no_due_date: true }));
+    h.model.script(tool('linear_batch', { steps }), text('Card is waiting.'));
+
+    await h.send(privateText(TG.amina, 'a desk for each'));
+
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([
+      [
+        '6 Linear changes',
+        '',
+        '1. Create in Operations: Desk 1, Zarina Yusupova',
+        '2. Create in Operations: Desk 2, Otabek Rahimov',
+        '3. Create in Operations: Desk 3, Madina Saidova',
+        '4. Create in Operations: Desk 4, Jasur Tursunov',
+        '5. Create in Operations: Desk 5, Nilufar Ergasheva',
+        '6. Create in Operations: Desk 6, Timur Aliyev',
+      ].join('\n'),
+    ]);
+  });
+
+  it('posts no card when a person is not found, and names everyone missing in one sentence', async () => {
+    const steps = [...['Bek', 'Zorro Nobody', 'Nadia Nowhere', 'Amina'].map((assignee) => ({ action: 'create', team: 'OPS', title: `Task for ${assignee}`, assignee, no_due_date: true })), { action: 'comment', identifier: 'OPS-999', text: 'Done.' }];
+    h.model.script(tool('linear_batch', { steps }), text('Who are they?'));
+
+    await h.send(privateText(TG.amina, 'four tasks'));
+
+    expect(toolError()).toBe(
+      'No card yet: I could not find Zorro Nobody or Nadia Nowhere among the people I know. Not done: comment on OPS-999: no issue OPS-999 in Linear. Correct the names, find_people helps, and call again now with every step. Ask the person only when that does not settle it, and never leave an owner out on your own.',
+    );
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  it('names in one note, by their words, the changes left off for one reason', async () => {
+    const steps = [
+      { action: 'create', team: 'OPS', title: 'Order badges' },
+      { action: 'create', team: 'Space', title: 'Poster' },
+      { action: 'create', team: 'Space', title: 'Flyer' },
+      { action: 'create', team: 'OPS', title: 'Order tea' },
+    ];
+    h.model.script(tool('linear_batch', { steps }), text('Card is waiting.'));
+
+    await h.send(privateText(TG.amina, 'four tasks'));
+
+    expect(h.tg.textsTo(TG.amina.id)[1]).toBe('Not done: create "Poster" and create "Flyer": no team "Space"');
+  });
+
+  it('posts no card when more than half of the changes cannot be resolved', async () => {
+    const steps = [
+      { action: 'create', team: 'OPS', title: 'Order badges' },
+      { action: 'update', identifier: 'OPS-999', due_date: '2026-11-30' },
+      { action: 'comment', identifier: 'OPS-999', text: 'Done.' },
+    ];
+    h.model.script(tool('linear_batch', { steps }), text('Which issue?'));
+
+    await h.send(privateText(TG.amina, 'three changes'));
+
+    expect(toolError()).toBe('Only a few changes could be resolved, so no card was posted. Not done: change OPS-999 and comment on OPS-999: no issue OPS-999 in Linear');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
   });
 });

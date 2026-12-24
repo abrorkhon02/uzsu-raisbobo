@@ -152,13 +152,13 @@ describe('numbers in an answer', () => {
     const { h, port } = await start();
     const steps = [
       { action: 'create', team: 'OPS', title: 'Order keys' },
-      { action: 'create', team: 'OPS', title: 'Order tea', assignee: 'Zorro Nobody' },
+      { action: 'create', team: 'Space', title: 'Order tea' },
     ];
     h.model.script(readAll, tools({ name: 'linear_batch', input: { steps } }), text(`Book a room [[s1]]. It is free [[s2]].\n\nThe card waits for you.${ALL}`));
     const answer = await live(h, port, TG.amina.id);
     const opened = answer.pageId === undefined ? answer : await openedPage(h, port, TG.amina.id, answer.pageId);
 
-    const note = 'Not done: step 2 (create "Order tea"): no person "Zorro Nobody"';
+    const note = 'Not done: create "Order tea": no team "Space"';
     expect(opened.markdown.startsWith(`${note}\nBook a room. It is free.`)).toBe(true);
     expect(opened.marks).toEqual([{ at: note.length + 12, n: 1 }, { at: note.length + 24, n: 2 }]);
   });

@@ -1058,7 +1058,7 @@ describe('a turn that opened a file', () => {
   it('keeps the line on a step left off a card out once the chat of the file is lost', async () => {
     const h = await harness();
     const ref = await postTranscript(h);
-    const steps = [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'OPS', title: 'Order lanyards', assignee: 'Zorro Nobody' }];
+    const steps = [{ action: 'create', team: 'OPS', title: 'Order badges' }, { action: 'create', team: 'Space', title: 'Order lanyards' }];
     h.model.script(tool('linear_batch', { steps }), search('ops meeting transcript'), open(ref), afterLeaving(h, search('hall')));
 
     await h.send(privateText(TG.amina, FIND));

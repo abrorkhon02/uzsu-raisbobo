@@ -184,6 +184,13 @@ describe('the lines of a waiting card', () => {
   });
 });
 
+it('says Nobody for the new task without a person in a list that gives the others to someone', async () => {
+  const step = { action: 'create', title: 'Order tea', description: null, teamId: 'team-ops', teamName: 'Operations', dueDate: null };
+  const card = await listed({ kind: 'linear_batch', ...ASKER, steps: [{ ...step, assigneeId: 'lu-bek', assigneeName: 'Bek' }, { ...step, assigneeId: null, assigneeName: null }] });
+
+  expect((card.items as { facts: unknown[] }[]).map(({ facts }) => facts[1])).toEqual([{ label: 'Assignee', value: 'Bek' }, { label: 'Assignee', value: 'Nobody' }]);
+});
+
 describe('an address in what an action is about', () => {
   const [WITH, WITHOUT] = ['Ask bek@example.test', 'Ask [redacted email]'];
   const SOURCE = { sourceChatId: MEMBERS, sourceMessageId: 5, sourceRevision: 0, sourceDate: '2026-11-07T09:00:00.000Z' };

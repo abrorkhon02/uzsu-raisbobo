@@ -47,6 +47,7 @@ import {
   topicForTeam,
 } from '../statusRound';
 import { groupMessageUrl, mentionToken } from '../format/links';
+import { AssigneeFinder, handleOf, joinedNames, missClauses, personWithHandle, type AssigneeMiss } from './assignee';
 import { dueDateFor } from './dueDates';
 import { countEmptyLookup } from './emptyLookups';
 import { GUEST_CHECK_FAILED, guestMeetings, NOT_A_GUEST } from './guestMeetings';
@@ -589,6 +590,29 @@ class ToolInputError extends Error {
   }
 }
 
+/** A person an exec named who cannot be given a task. */
+class AssigneeError extends ToolInputError {
+  constructor(
+    readonly miss: AssigneeMiss,
+    workspace: boolean,
+  ) {
+    super(missClauses([miss], workspace).join(), miss.reason === 'no_account' ? undefined : 'find_people looks up names and @usernames');
+  }
+}
+
+/** What the model does with a batch that names somebody who cannot be found. */
+const CORRECT_NAMES =
+  'Correct the names, find_people helps, and call again now with every step. Ask the person only when that does not settle it, and never leave an owner out on your own.';
+
+/** What list_people tells an exec beside the names. */
+const MORE_PEOPLE = 'Not everyone: any name or @username in the people register can be given to the Linear tools as well.';
+
+/** What the steps of one call read once: the labels of a team and the people who can be assigned. */
+interface BuildReads {
+  labels: Map<string, Promise<LinearLabel[]>>;
+  assignees: AssigneeFinder;
+}
+
 /** An update step of a linear_batch call, which buildIssueUpdate resolves like an update_issue call. */
 type BatchUpdateInput = Extract<ToolInput<'linear_batch'>['steps'][number], { action: 'update' }>;
 
@@ -598,7 +622,7 @@ function stepWhat(step: ToolInput<'linear_batch'>['steps'][number]): string {
     case 'create':
       return `create "${truncate(singleLine(step.title), 80)}"`;
     case 'update':
-      return step.identifier;
+      return `change ${step.identifier}`;
     case 'comment':
       return `comment on ${step.identifier}`;
   }
@@ -965,7 +989,7 @@ export class ToolRunner {
             }),
         });
       case 'list_people':
-        if (scope === null) return ok({ people: this.options.people.all.map((p) => p.name) });
+        if (scope === null) return ok({ people: this.options.people.all.map((p) => p.name), note: MORE_PEOPLE });
         return ok({ people: (await this.membersOf([...scope.teamIds])).map((member) => this.memberName(member)), note: OWN_TEAMS_ONLY });
       case 'list_team_members': {
         const { team } = await this.findTeam((input as ToolInput<'list_team_members'>).team, reach);
@@ -1293,9 +1317,9 @@ export class ToolRunner {
       if (wanted === 'unassigned') query.unassigned = true;
       else if (scope !== null) query.assigneeId = await this.officerAssigneeFilter(input.assignee, scope);
       else {
-        const person = wanted === 'me' ? this.options.people.byTelegramId(askerId) : this.person(input.assignee);
-        if (!person) throw new ToolInputError('No person for you in the people register; give a person name, "unassigned", or leave assignee out.');
-        query.assigneeId = (await this.linearUser(person)).id;
+        const own = wanted === 'me' ? this.options.people.byTelegramId(askerId) : undefined;
+        if (wanted === 'me' && !own) throw new ToolInputError('No person for you in the people register; give a person name, "unassigned", or leave assignee out.');
+        query.assigneeId = (await this.execAssignee(own?.name ?? input.assignee, null, this.newReads())).id;
       }
     }
     if (input.team !== undefined) query.teamId = (await this.findTeam(input.team, scope)).team.id;
@@ -2841,17 +2865,20 @@ export class ToolRunner {
 
   /**
    * The payload of a Linear write, with every id resolved now. An exec
-   * (`scope` null) reaches every team and assigns people from people.json; an
+   * (`scope` null) reaches every team and assigns anyone Rais knows; an
    * officer reaches only their own teams and assigns only members of the
    * target team.
    */
-  /** The assignee of a change: an officer's team member, or a people.json entry in the target workspace. */
-  private async assigneeFor(person: string, team: LinearTeam, scope: OfficerScope | null): Promise<{ id: string; name: string }> {
-    if (scope !== null) return this.officerMember(person, team, scope);
-    const handle = handleOf(person);
-    const known = handle === null ? this.person(person) : this.personByUsername(person, handle);
-    const user = await this.requireUserInWorkspace(known, team.id);
-    return { id: user.id, name: known.name };
+  /** The assignee of a change: an officer's team member, or for an exec anyone Rais knows in the target workspace. */
+  private async assigneeFor(person: string, team: LinearTeam, scope: OfficerScope | null, reads: BuildReads): Promise<{ id: string; name: string }> {
+    return scope === null ? this.execAssignee(person, team, reads) : this.officerMember(person, team, scope);
+  }
+
+  /** The Linear user an exec names; the resolved user is the one the action stores, so the write looks nobody up again. */
+  private async execAssignee(person: string, team: LinearTeam | null, reads: BuildReads): Promise<{ id: string; name: string }> {
+    const result = await reads.assignees.find(person, team);
+    if ('miss' in result) throw new AssigneeError(result.miss, team !== null);
+    return { id: result.user.id, name: result.name };
   }
 
   /** The resolved payload of one issue update: the issue, its team state and any assignee, all read now. */
@@ -2859,17 +2886,17 @@ export class ToolRunner {
     askerName: string,
     input: ToolInput<'update_issue'> | BatchUpdateInput,
     scope: OfficerScope | null,
-    labelCache: Map<string, Promise<LinearLabel[]>> = new Map(),
+    reads: BuildReads = this.newReads(),
   ): Promise<Extract<ActionPayload, { kind: 'update_issue' }>> {
     const { identifier, state, due_date, person, priority, title, add_labels, remove_labels } = input;
     const issue = await this.findIssue(identifier, scope);
     const change: Partial<Extract<ActionPayload, { kind: 'update_issue' }>> = {};
     if (title !== undefined) change.newTitle = title;
     if (add_labels !== undefined || remove_labels !== undefined) {
-      let pending = labelCache.get(issue.team.id);
+      let pending = reads.labels.get(issue.team.id);
       if (pending === undefined) {
         pending = this.options.linear.listTeamLabels(issue.team.id);
-        labelCache.set(issue.team.id, pending);
+        reads.labels.set(issue.team.id, pending);
       }
       const available = await pending;
       const carried = new Set(issue.labelIds ?? []);
@@ -2908,7 +2935,7 @@ export class ToolRunner {
         change.assigneeId = null;
         change.assigneeName = null;
       } else {
-        const user = await this.assigneeFor(person, issue.team, scope);
+        const user = await this.assigneeFor(person, issue.team, scope, reads);
         change.assigneeId = user.id;
         change.assigneeName = user.name;
       }
@@ -2937,7 +2964,7 @@ export class ToolRunner {
         if (person.toLowerCase() === 'nobody') {
           return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: null, assigneeName: null, ...this.assigneeBefore(issue) };
         }
-        const user = await this.assigneeFor(person, issue.team, scope);
+        const user = await this.assigneeFor(person, issue.team, scope, this.newReads());
         return { kind: 'assign', askerName, ...this.ref(issue, askerName), assigneeId: user.id, assigneeName: user.name, ...this.assigneeBefore(issue) };
       }
       case 'update_issue':
@@ -2963,13 +2990,14 @@ export class ToolRunner {
     value: ToolInput<'create_issue'>,
     scope: OfficerScope | null,
     context: ToolContext | null,
+    reads: BuildReads = this.newReads(),
   ): Promise<Extract<ActionPayload, { kind: 'create_issue' }>> {
     const choice = await this.findTeam(value.team, scope);
     const source = value.from_reply === true && context !== null ? sourceLink(context) : null;
     let assigneeId: string | null = null;
     let assigneeName: string | null = null;
     if (value.assignee !== undefined) {
-      const user = await this.assigneeFor(value.assignee, choice.team, scope);
+      const user = await this.assigneeFor(value.assignee, choice.team, scope, reads);
       assigneeId = user.id;
       assigneeName = user.name;
     }
@@ -2996,33 +3024,43 @@ export class ToolRunner {
    * an exec, its first MAX_MEMBER_BATCH_CARD_STEPS for a member or an officer,
    * each resolved and checked now with the rules of its single tool. The limit
    * follows the asker's tier here, never the model's input. A step that cannot
-   * be resolved is left off the card with a note naming it and why; steps past
-   * the card's limit get one note saying how many wait. When no step
-   * resolves, nothing is proposed and every reason is returned. A card longer
+   * be resolved is left off the card with a note naming it by its words, never
+   * by a number, and why, one note for all steps with the same reason; steps past the card's limit get one
+   * note saying how many wait. When more than half of the steps do not
+   * resolve, or an exec named a person who cannot be found, nothing is
+   * proposed and every reason is returned. A card longer
    * than one Telegram message is shown page by page; a single step too long
    * for a page refuses the call.
    */
   private async buildBatch(input: ToolInput<'linear_batch'>, askerName: string, scope: OfficerScope | null, context: ToolContext): Promise<Proposal> {
     const onCard = input.steps.slice(0, context.tier === 'exec' ? MAX_BATCH_CARD_STEPS : MAX_MEMBER_BATCH_CARD_STEPS);
     const steps: BatchStep[] = [];
-    const notes: string[] = [];
+    /** The steps left off, by the reason. */
+    const leftOff = new Map<string, string[]>();
+    const misses: AssigneeMiss[] = [];
     const hints = new Set<string>();
-    const labelCache = new Map<string, Promise<LinearLabel[]>>();
+    const reads = this.newReads();
     let askDue = false;
-    for (const [index, step] of onCard.entries()) {
+    for (const step of onCard) {
       try {
-        steps.push(await this.buildStep(askerName, step, scope, context, labelCache));
+        steps.push(await this.buildStep(askerName, step, scope, context, reads));
         if (step.action === 'create' && lacksDueDate(step)) askDue = true;
       } catch (error) {
         const reason = stepProblem(error);
         if (reason === null) throw error;
-        notes.push(`Not done: step ${index + 1} (${stepWhat(step)}): ${reason.problem}`);
+        if (error instanceof AssigneeError) {
+          misses.push(error.miss);
+          continue;
+        }
+        leftOff.set(reason.problem, [...(leftOff.get(reason.problem) ?? []), stepWhat(step)]);
         if (reason.hint !== undefined) hints.add(reason.hint);
       }
     }
-    if (steps.length === 0) throw new ToolInputError(`No step could be resolved, so nothing was proposed. ${notes.join(' ')}`, hints.size === 0 ? undefined : [...hints].join('; '));
+    const notes = [...leftOff].map(([problem, off]) => `Not done: ${joinedNames(off, 'and')}: ${problem}`);
+    if (misses.length > 0) throw new ToolInputError(`No card yet: ${[`${missClauses(misses, true).join('. ')}.`, ...notes.map((note) => `${note}.`)].join(' ')} ${CORRECT_NAMES}`);
+    if (steps.length * 2 < onCard.length) throw new ToolInputError(`${steps.length === 0 ? 'Nothing' : 'Only a few changes'} could be resolved, so no card was posted. ${notes.join(' ')}`, hints.size === 0 ? undefined : [...hints].join('; '));
     const left = input.steps.length - onCard.length;
-    if (left > 0) notes.push(`${left} more ${left === 1 ? 'step is' : 'steps are'} not on this card; send them in your next message.`);
+    if (left > 0) notes.push(`${left} more ${left === 1 ? 'change is' : 'changes are'} not on this card; send ${left === 1 ? 'it' : 'them'} in your next message.`);
     const payload: BatchPayload = { kind: 'linear_batch', askerName, steps };
     // Every page must fit as posted, as its result is shown once pressed and as plain text, each raw and with the delivery link rule.
     if (this.options.actions.batchPageStarts(payload) === null) {
@@ -3037,15 +3075,15 @@ export class ToolRunner {
     step: ToolInput<'linear_batch'>['steps'][number],
     scope: OfficerScope | null,
     context: ToolContext,
-    labelCache: Map<string, Promise<LinearLabel[]>>,
+    reads: BuildReads,
   ): Promise<BatchStep> {
     switch (step.action) {
       case 'create': {
-        const { kind: _kind, askerName: _askerName, ...fields } = await this.buildCreate(askerName, step, scope, context);
+        const { kind: _kind, askerName: _askerName, ...fields } = await this.buildCreate(askerName, step, scope, context, reads);
         return { action: 'create', ...fields };
       }
       case 'update': {
-        const { kind: _kind, askerName: _askerName, ...fields } = await this.buildIssueUpdate(askerName, step, scope, labelCache);
+        const { kind: _kind, askerName: _askerName, ...fields } = await this.buildIssueUpdate(askerName, step, scope, reads);
         return { action: 'update', ...fields };
       }
       case 'comment': {
@@ -3210,33 +3248,8 @@ export class ToolRunner {
     return { team, workspace: workspaceOf(team.id), workspaceCount: workspaces.size };
   }
 
-  /**
-   * A proposed assignee must be an active Linear user in the target
-   * workspace; the resolved user is the one the action stores, so no second
-   * lookup across every workspace is made.
-   */
-  private async requireUserInWorkspace(person: Person, teamId: string): Promise<LinearUser> {
-    const user = await this.options.linear.findUserInWorkspace(person.linearEmail, teamId);
-    if (user === null) throw new ToolInputError(`${person.name} is not in that Linear workspace`);
-    return user;
-  }
-
-  private person(name: string): Person {
-    const person = this.options.people.byPersonName(name);
-    if (!person) throw new ToolInputError(`no person "${truncate(name, 64)}"`, 'call list_people for the names');
-    return person;
-  }
-
-  private personByUsername(written: string, handle: string): Person {
-    const person = personWithHandle(this.options.people, handle);
-    if (!person) throw new ToolInputError(`no person "${truncate(written, 64)}"`, 'call list_people for the names');
-    return person;
-  }
-
-  private async linearUser(person: Person): Promise<LinearUser> {
-    const user = await this.options.linear.findUserByEmail(person.linearEmail);
-    if (!user) throw new ToolInputError(`${person.name} has no active Linear account`);
-    return user;
+  private newReads(): BuildReads {
+    return { labels: new Map(), assignees: new AssigneeFinder(this.options) };
   }
 }
 
@@ -3377,17 +3390,6 @@ function projectInScope(project: LinearProject, scope: TeamScope): boolean {
 function threadNotFound(error: unknown): boolean {
   const record = error as { error_code?: unknown; description?: unknown } | null;
   return record?.error_code === 400 && typeof record.description === 'string' && /thread not found/i.test(record.description);
-}
-
-/** The lower-case username of a written `@handle`, else null. */
-function handleOf(written: string): string | null {
-  const trimmed = written.trim();
-  return trimmed.startsWith('@') ? trimmed.slice(1).toLowerCase() : null;
-}
-
-/** The people.json entry whose Telegram username is this handle. */
-function personWithHandle(people: People, handle: string): Person | undefined {
-  return people.all.find((p) => p.telegramUsername?.replace(/^@/, '').toLowerCase() === handle);
 }
 
 /**

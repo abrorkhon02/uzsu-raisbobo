@@ -26,7 +26,7 @@ describe('two or more actions of a turn', () => {
   it('open as one list with no summary card in between', async () => {
     const page = await open(world(mixed()));
 
-    expect([page.kard().querySelector('h3')!.textContent, foot(page), page.slides().length]).toEqual(['6 actions', ['Do 4', 'One by one'], 0]);
+    expect([page.kard().querySelector('h3')!.textContent, foot(page), page.slides().length]).toEqual(['6 actions', ['Do 4', 'One by one', 'Cancel'], 0]);
   });
 
   it('list the ones that ask first with the others and leave them out of the count', async () => {
@@ -34,7 +34,7 @@ describe('two or more actions of a turn', () => {
 
     expect(rows(page).map(([title]) => title)).toEqual(['Create OPS-1', 'Create OPS-2', 'Create OPS-3', 'Create OPS-4', 'Post the poll', 'Pin the note']);
     expect(page.kard().querySelectorAll('.rows .rs').map((node) => node.textContent).slice(3, 5)).toEqual(['New task · Operations', 'Post a poll, asks you first']);
-    expect(foot(page)).toEqual(['Do 4', 'One by one']);
+    expect(foot(page)).toEqual(['Do 4', 'One by one', 'Cancel']);
   });
 
   it('say who a new task is for and when it is due', async () => {
@@ -58,9 +58,9 @@ describe('two or more actions of a turn', () => {
     const { page } = await listOf();
 
     await page.press('Leave out: Create OPS-2');
-    expect([rows(page)[1], foot(page)]).toEqual([['Create OPS-2', 'left'], ['Do 3', 'One by one']]);
+    expect([rows(page)[1], foot(page)]).toEqual([['Create OPS-2', 'left'], ['Do 3', 'One by one', 'Cancel']]);
     await page.press('Bring back: Create OPS-2');
-    expect([rows(page)[1], foot(page)]).toEqual([['Create OPS-2', 'waiting'], ['Do all 4', 'One by one']]);
+    expect([rows(page)[1], foot(page)]).toEqual([['Create OPS-2', 'waiting'], ['Do all 4', 'One by one', 'Cancel']]);
     await page.press('Leave out: Create OPS-3');
     await page.press('Do 3');
 
@@ -77,20 +77,61 @@ describe('two or more actions of a turn', () => {
 
     await key(fieldOfRow(page, 0), 'Escape');
 
-    expect(typed).toEqual([['Do all 4', 'One by one'], [true, true], false]);
+    expect(typed).toEqual([['Do all 4', 'One by one', 'Cancel'], [true, true, false], false]);
     expect(still).toEqual(['Make it Friday', '']);
-    expect(disabled(page)).toEqual([false, false]);
+    expect(disabled(page)).toEqual([false, false, false]);
     expect(page.calls()).toEqual([]);
+  });
+
+  it('are all cancelled at once from the start, with those left out and those that ask first', async () => {
+    const { server, page } = await listOf(mixed());
+    await page.press('Leave out: Create OPS-2');
+    server.confirm = () => new Promise(() => undefined);
+
+    await page.press('Cancel');
+
+    expect(page.calls()).toEqual([{ skip: ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4', 'poll', 'pin'] }]);
+    expect([foot(page), disabled(page)]).toEqual([['Do 3', 'One by one', 'Cancel'], [true, true, true]]);
+  });
+
+  it('have no Cancel while they run', async () => {
+    const { server, page } = await listOf();
+    server.confirm = () => new Promise(() => undefined);
+
+    await page.press('Leave out: Create OPS-2');
+    await page.press('Do 3');
+
+    expect(foot(page)).toEqual(['Do 3', 'One by one']);
   });
 
   it('skip everything once every row is left out', async () => {
     const { page } = await listOf();
     for (const name of ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4']) await page.press(`Leave out: Create ${name}`);
-    expect(foot(page)).toEqual(['Skip all']);
+    expect(foot(page)).toEqual(['Cancel']);
 
-    await page.press('Skip all');
+    await page.press('Cancel');
 
     expect(page.calls()).toEqual([{ skip: ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'] }]);
+  });
+
+  it('keep One by one while a card that asks first is still open, with every row left out', async () => {
+    const { page } = await listOf(mixed());
+    for (const name of ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4']) await page.press(`Leave out: Create ${name}`);
+
+    expect(foot(page)).toEqual(['One by one', 'Cancel']);
+  });
+
+  it('keep the buttons as they were while Cancel is on its way, also beside a card that did not get through', async () => {
+    const { server, page } = await listOf(mixed());
+    server.confirm = () => ok({ cards: [{ id: 'OPS-1', state: 'failed', again: true }, ...['OPS-2', 'OPS-3', 'OPS-4'].map((id) => ({ id, state: 'done' }))] });
+    await page.press('Do 4');
+    await pass(1000);
+    const before = foot(page);
+    server.confirm = () => new Promise(() => undefined);
+
+    await page.press('Cancel');
+
+    expect([before, foot(page)]).toEqual([['Try again', 'One by one', 'Cancel'], ['Try again', 'One by one', 'Cancel']]);
   });
 
   it('skip only the row left out once the others are done', async () => {
@@ -98,9 +139,9 @@ describe('two or more actions of a turn', () => {
     await page.press('Leave out: Create OPS-2');
     await page.press('Do 3');
     await pass(1000);
-    expect(foot(page)).toEqual(['Skip 1']);
+    expect(foot(page)).toEqual(['Cancel']);
 
-    await page.press('Skip 1');
+    await page.press('Cancel');
 
     expect(page.calls()).toEqual([{ cards: ['OPS-1', 'OPS-3', 'OPS-4'] }, { skip: ['OPS-2'] }]);
   });
@@ -108,20 +149,20 @@ describe('two or more actions of a turn', () => {
   it.each([
     ['refused', () => ({ status: 503, body: { state: 'busy' } })],
     ['lost', () => Promise.reject(new Error('offline'))],
-  ])('stay left out when Skip all was %s, and Skip all skips once more', async (_name, confirm) => {
+  ])('stay left out when Cancel was %s, and Cancel skips once more', async (_name, confirm) => {
     const { server, page } = await listOf();
     const names = ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'];
     for (const name of names) await page.press(`Leave out: Create ${name}`);
     server.confirm = confirm;
 
-    await page.press('Skip all');
+    await page.press('Cancel');
     const first = [rows(page), foot(page)];
     await checked();
     const later = [rows(page), foot(page)];
     const line = page.kard().querySelector('.rows .rs')!.textContent;
-    await page.press('Skip all');
+    await page.press('Cancel');
 
-    const left = [names.map((name) => [`Create ${name}`, 'left']), ['Skip all']];
+    const left = [names.map((name) => [`Create ${name}`, 'left']), ['Cancel']];
     expect([first, later, line]).toEqual([left, left, 'Not skipped · Left out']);
     expect(page.calls()).toEqual([{ skip: names }, { skip: names }]);
   });
@@ -130,12 +171,12 @@ describe('two or more actions of a turn', () => {
     const { server, page } = await listOf();
     for (const name of ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4']) await page.press(`Leave out: Create ${name}`);
     server.confirm = () => Promise.reject(new Error('offline'));
-    await page.press('Skip all');
+    await page.press('Cancel');
 
     await page.press('Bring back: Create OPS-2');
     await checked();
 
-    expect([rows(page)[1], foot(page)]).toEqual([['Create OPS-2', 'waiting'], ['Do 1', 'One by one']]);
+    expect([rows(page)[1], foot(page)]).toEqual([['Create OPS-2', 'waiting'], ['Do 1', 'One by one', 'Cancel']]);
     expect(page.calls()).toEqual([{ skip: ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'] }]);
   });
 
@@ -163,7 +204,7 @@ describe('two or more actions of a turn', () => {
     await page.press('Show list');
 
     expect(rows(page).map(([, state]) => state)).toEqual(['done', 'done', 'done', 'done', 'waiting', 'waiting']);
-    expect(foot(page)).toEqual(['One by one']);
+    expect(foot(page)).toEqual(['One by one', 'Cancel']);
   });
 
   it('keep a changed row in the list and count it in the closing line that comes by itself', async () => {

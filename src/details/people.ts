@@ -22,6 +22,9 @@ export interface KnownPerson extends Pick<RegisterPerson, 'name' | 'email' | 'ro
   account: number | null;
 }
 
+/** What tells a person from a namesake. */
+type NamedPerson = Pick<KnownPerson, 'name' | 'registerName' | 'telegramUsername'>;
+
 /** Submitted forms by Telegram id. */
 export type Forms = ReadonlyMap<number, MemberDetails>;
 
@@ -91,13 +94,13 @@ export function holdersOf(email: string, people: readonly KnownPerson[]): KnownP
 }
 
 /** The names to show for several people, in order: equal ones carry the register's name or the @username, never an email. */
-export function tellApart(people: readonly KnownPerson[]): string[] {
+export function tellApart(people: readonly NamedPerson[]): string[] {
   const plain = people.map((person) => nameWords(person.name).join(' '));
   return people.map((person, index) => (plain.filter((name) => name === plain[index]).length > 1 ? markedName(person) : person.name));
 }
 
 /** The name with what tells the person from a namesake: no register entry, the register's name or the @username. */
-function markedName(person: KnownPerson): string {
+function markedName(person: NamedPerson): string {
   const mark = markOf(person);
   return mark === null ? person.name : `${person.name} (${mark})`;
 }
@@ -159,7 +162,7 @@ export async function findablePeople(
   return [...people, ...byForm.filter(({ account }) => account !== null && teamMembers.has(account))].slice(0, limit);
 }
 
-function markOf(person: KnownPerson): string | null {
+function markOf(person: NamedPerson): string | null {
   if (person.registerName === null) return 'not in the register';
   if (person.registerName !== person.name) return `registered as ${person.registerName}`;
   return person.telegramUsername === null ? null : `@${person.telegramUsername}`;

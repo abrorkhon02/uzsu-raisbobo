@@ -173,13 +173,18 @@ person gets no tier.
 - `linear_batch`: one card, each step a create, an update or a comment (the tool
   accepts 2 to 120 steps). The card holds up to 100 steps for an exec and up to 10
   for a member or an officer; the limit follows the asker's tier in the card builder,
-  never the model's input. A step that does not resolve (unknown person, team or
-  issue) is left off the card and named in the reply as "Not done: step N (...):
-  reason". These lines lead the reply and are never cut by the cap on an answer's details.
+  never the model's input. A step that does not resolve (unknown team or issue, or for an
+  officer a person outside the team) is left
+  off the card and named in the reply by its words, never by a number, one line per
+  reason: "Not done: create "Poster" and comment on OPS-3: reason" (an update reads
+  "change OPS-3"). These lines lead the reply and are never cut by the cap on an answer's details.
+  When more than half of the steps do not resolve, or an exec named a person who cannot
+  be found, no card is posted and every reason goes back to the model, the missing
+  people in one sentence with the names per reason.
   An officer's tool description and prompt state the officer's own limit and name no group of people.
   The tool result tells the model that the bot adds these lines and that the answer says nothing about them. Code never
   drops a line of the answer for saying that something does not fit.
-  Steps past the tier's limit are named as "N more steps are not on this
+  Steps past the tier's limit are named as "N more changes are not on this
   card; send them in your next message." A line of the model's own answer that names that
   number of steps as left and the card again is dropped, so the note stands once; a line that only holds the number
   ("OPS-3 is not on the card") and any "Not done:" line stay. What the model may call to put a step right (`hints`) is
@@ -1740,7 +1745,7 @@ which cards stand together and what a read, a press or a change makes of them ar
 of a list are `steps.js`, how one action is drawn is `items.js`).
 
 - One action is one card: a quiet line saying what will happen and where, the title, the text up to four lines with "Show more", the facts with the old value of a change, the field "Change something", then Do it and Skip. An act that cannot be taken back has a red button that names it ("Cancel meeting").
-- Two or more actions, also the steps of one list of Linear changes, are a plain list, with a count above only when they are of different kinds. The x of a row leaves it out and gives it back, a tap opens it in place. A row that opens is scrolled into view: what it opened stands above the pinned buttons, and of a row taller than the view the title stands below the header. A row already in view stays, closing one and a redraw scroll nothing, the reader's own scroll stops the move, and with reduced motion it is made at once. The row of a new task names its assignee and its due date, or its team when it has neither. "Do all 3" becomes "Do 2" when one is left out, and "Skip all" when none is left. The buttons stay at the end of the view above the composer while a long list scrolls.
+- Two or more actions, also the steps of one list of Linear changes, are a plain list, with a count above only when they are of different kinds. The x of a row leaves it out and gives it back, a tap opens it in place. A row that opens is scrolled into view: what it opened stands above the pinned buttons, and of a row taller than the view the title stands below the header. A row already in view stays, closing one and a redraw scroll nothing, the reader's own scroll stops the move, and with reduced motion it is made at once. The row of a new task names its assignee and its due date, or its team when it has neither. "Do all 3" becomes "Do 2" when one is left out. "Cancel" stands below from the start, skips every action still open, those left out and those that ask first included, and is the only button once every row is left out; it is not there while the actions run. The buttons stay at the end of the view above the composer while a long list scrolls.
 - The field always stands above Do it and Skip. While words stand in it Do it, Do all and One by one take no press; in a list both buttons also keep their places and take no press while every card left waits for its new version. Escape empties it. Sent, the words are a reply to the card message and the call names the card in `change`; they stand under the title of the step they are for, with a line "Leave out: <title>" for every other step the person left out, and the step itself is no longer left out.
 - A change is on its way while it is in the reply bar or the waiting message, is being answered, stands as not sent, or was answered and the cards are not read yet. Its card takes no Do it, and a list card also keeps its steps as they are: none is left out or brought back, and the marks send nothing, a skip of all of them included. When the card is replaced meanwhile the change names the new version, in `change` and in the reply; only a retry of a send that may be stored goes word for word as the first. With files or as a recording the message is a plain reply without `change` and lets go of the card. While the waiting message holds a file, words typed on a card stay in its field.
 - A card is swapped for a new one, in its place, only along `replacedBy`, and the steps left out go with it where exactly one step of the new version has the same `what` and title; a card of one action left out stays left out as a whole. A new version that a check brought before the old card ended stands on its own until then, and moves into the old one's place with those marks. With `replaced` alone the old card goes and the new one is a card of its own. A card that ran or was skipped is never swapped.
@@ -2376,8 +2381,9 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
 
 Read tools (run immediately):
 
-- `list_issues`: filters `assignee` (`me`, a person name from `people.json`, or
-  `unassigned`), `team` (team key, team name, or `WORKSPACE:KEY`), `state`
+- `list_issues`: filters `assignee` (`me`, a person Rais knows, or
+  `unassigned`; an exec may name anyone as for a proposed assignee, an officer only
+  members of their teams), `team` (team key, team name, or `WORKSPACE:KEY`), `state`
   (`open` default, or `all`), `due_within_days` (0 to 60), `query` (2 to 64
   characters, at most 6 distinct words; every word must appear in the title or
   the description, in any order). Scans up to 500 matches. The first 100
@@ -2390,7 +2396,9 @@ Read tools (run immediately):
   to 1500 characters.
 - `list_teams`: key and name of each Linear team, with the workspace label the
   composite client gives its ids.
-- `list_people`: names from `people.json` (no ids, no emails).
+- `list_people`: names from `people.json` (no ids, no emails), with a note to an exec
+  that any name or @username in the people register can be given to the Linear tools
+  as well; an officer gets the members of their own teams.
 - `list_team_members(team)`: the members of one team (team key or name, `WORKSPACE:KEY`
   as elsewhere): name and `active` flag, deactivated users included. No emails. A name is the
   people.json name when the email is known there, else the Linear name.
@@ -2708,10 +2716,20 @@ match wins over name matches, and a key shared by two workspaces is refused
 with both qualified choices, never resolved to the first match. Issue results
 name their `workspace`, so a qualified identifier is a round trip. An unscoped
 issue list interleaves the workspaces round-robin before cutting to the limit,
-so a large workspace cannot crowd the others out. A proposed assignee is
-resolved inside the target workspace and reused for the write, with no second
-lookup across every workspace; the person must be an active user there before
-the confirmation card is posted. A team, user or id error from the composite
+so a large workspace cannot crowd the others out. An exec's proposed assignee is
+found by @username, or by name among everyone `people.json` and the people register
+hold, looked up in the target workspace by e-mail; the names in Linear are read only
+when that finds no account. Every name held for a person counts. Two people who
+could both get the task are refused and both named, with the @username where one is
+known, never guessed and never shown by e-mail. A name held exactly goes to its
+person when no one else who fits has an account. A different surname and a different
+Telegram account are a different person. Somebody known by a first name alone is meant
+by a full name nobody else carries, and the card shows the name Rais holds; when only
+Linear knows that first name, Rais asks. A list that gives some new tasks to people
+says "nobody assigned" (in the app "Assignee: Nobody") on the others. The user found inside the
+target workspace is reused for the write, with no second lookup across every
+workspace; the person must be an active user there before the confirmation card
+is posted. An officer assigns only members of the target team. A team, user or id error from the composite
 client comes back as a specific `is_error` result rather than a generic
 failure.
 

@@ -763,6 +763,8 @@ const identifierProperty = {
 
 const CONFIRM_NOTE =
   'Nothing changes yet: the bot posts a confirmation card and the change happens only when the person who asked presses "Do it" on it.';
+/** The button of a card with several steps reads differently in the app and in Telegram. */
+const BATCH_CONFIRM_NOTE = 'Nothing changes yet: the bot posts a confirmation card and nothing happens before the person who asked confirms it. Never name its button.';
 
 const EXEC_BATCH_LIMIT = `The card holds the first ${MAX_BATCH_CARD_STEPS} steps for an exec and the first ${MAX_MEMBER_BATCH_CARD_STEPS} for anyone else`;
 /** An officer is told their own limit only: a second group of people in the text ends up in answers as what they are called. */
@@ -777,7 +779,7 @@ export const TOOLS: Anthropic.Tool[] = [
       properties: {
         assignee: {
           type: 'string',
-          description: '"me" for the person asking, a person name from list_people, or "unassigned". Leave out for anyone.',
+          description: '"me" for the person asking, the name or @username of a person, or "unassigned". Leave out for anyone.',
         },
         team: {
           type: 'string',
@@ -890,7 +892,7 @@ export const TOOLS: Anthropic.Tool[] = [
       type: 'object',
       properties: {
         identifier: identifierProperty,
-        person: { type: 'string', description: 'A person name from list_people, or "nobody" to remove the assignee.' },
+        person: { type: 'string', description: 'The name or @username of a person, or "nobody" to remove the assignee.' },
       },
       required: ['identifier', 'person'],
     },
@@ -907,7 +909,7 @@ export const TOOLS: Anthropic.Tool[] = [
         remove_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'Label names to remove.' },
         state: { type: 'string', enum: [...STATE_CHOICES] },
         due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD, or null to clear the due date. Leave out to keep it.' },
-        person: { type: 'string', description: 'A person name from list_people, or "nobody" to remove the assignee. Leave out to keep it.' },
+        person: { type: 'string', description: 'The name or @username of a person, or "nobody" to remove the assignee. Leave out to keep it.' },
         priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'The new priority. Leave out to keep it.' },
       },
       required: ['identifier'],
@@ -915,7 +917,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'linear_batch',
-    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. ${EXEC_BATCH_LIMIT}; the reply names any step that could not be resolved or did not fit, so write nothing about them. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. ${CONFIRM_NOTE}`,
+    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. ${EXEC_BATCH_LIMIT}; the reply names any step that could not be resolved or did not fit, so write nothing about them. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. ${BATCH_CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {
@@ -932,14 +934,14 @@ export const TOOLS: Anthropic.Tool[] = [
               team: { type: 'string', description: 'For create: team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS.' },
               title: { type: 'string', maxLength: MAX_TITLE_CHARS, description: 'For create: the title. For update: the new title; leave out to keep it.' },
               description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS, description: 'For create only.' },
-              assignee: { type: 'string', description: 'For create: a person name from list_people, or an @username of a registered person. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.' },
+              assignee: { type: 'string', description: 'For create: the name or @username of the person the task is for, never only in its title. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.' },
               from_reply: { type: 'boolean', description: 'For create: true only when the issue is made from the message the person replied to.' },
               labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For create: label names, as Linear has them.' },
               add_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For update: label names to add.' },
               remove_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For update: label names to remove.' },
               state: { type: 'string', enum: [...STATE_CHOICES], description: 'For update.' },
               due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD. For update, null clears the due date; leave out to keep it.' },
-              person: { type: 'string', description: 'For update: a person name from list_people, or "nobody" to remove the assignee.' },
+              person: { type: 'string', description: 'For update: the name or @username of a person, or "nobody" to remove the assignee.' },
               no_due_date: { type: 'boolean', description: 'For create: as in create_issue.' },
               priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'For create or update.' },
               text: { type: 'string', maxLength: MAX_COMMENT_CHARS, description: 'For comment: the comment text.' },
@@ -972,7 +974,7 @@ export const TOOLS: Anthropic.Tool[] = [
         team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS.' },
         title: { type: 'string', maxLength: MAX_TITLE_CHARS },
         description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS },
-        assignee: { type: 'string', description: 'A person name from list_people, or an @username of a registered person. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.' },
+        assignee: { type: 'string', description: 'The name or @username of the person the task is for, never only in its title. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.' },
         due_date: { type: 'string', description: 'YYYY-MM-DD.' },
         no_due_date: { type: 'boolean', description: 'true only when the asker said there is no date, or named none after being asked.' },
         priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'Leave out for no priority.' },

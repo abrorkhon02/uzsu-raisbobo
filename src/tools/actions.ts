@@ -376,6 +376,9 @@ export type BatchPayload = Extract<ActionPayload, { kind: 'linear_batch' }>;
 /** One step of a linear_batch card, as the card and the press show it. */
 export type BatchStep = BatchPayload['steps'][number];
 
+/** Whether a list gives some of its new tasks to people: one without a person then says so, since the asker may have named one. */
+const givesOwners = ({ steps }: BatchPayload): boolean => steps.some((step) => step.action === 'create' && step.assigneeName !== null);
+
 /** The single-change payload one batch step runs as at the press: the same checks and the same Linear call as its own card. */
 export function stepPayload(askerName: string, step: BatchStep): Extract<ActionPayload, { kind: 'create_issue' | 'update_issue' | 'add_comment' }> {
   switch (step.action) {
@@ -626,12 +629,12 @@ function commentText(askerName: string, body: string): string {
  * create step's description and a comment follow in full in a quote, as on
  * their single-change cards.
  */
-function batchStepLine(askerName: string, step: BatchStep, today: string | undefined): string {
+function batchStepLine(askerName: string, step: BatchStep, today: string | undefined, owned: boolean): string {
   switch (step.action) {
     case 'create': {
       const facts = [
         shown(step.title, MAX_TITLE_ON_CARD),
-        step.assigneeName === null ? null : shown(step.assigneeName),
+        step.assigneeName === null ? (owned ? 'nobody assigned' : null) : shown(step.assigneeName),
         step.dueDate === null ? null : `due ${dayLabel(step.dueDate, today)}`,
         step.priority ? `priority ${priorityLabel(step.priority) ?? String(step.priority)}` : null,
         step.labelNames && step.labelNames.length > 0 ? `${labelWord(step.labelNames)} ${step.labelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}` : null,
@@ -672,11 +675,12 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage): Ca
       return { header: updateChangeLines(payload, today).join('\n'), issue: issueLine(payload), detail: null, block: null };
     case 'linear_batch': {
       const from = page?.from ?? 0;
+      const owned = givesOwners(payload);
       return {
         header: `${payload.steps.length} Linear ${payload.steps.length === 1 ? 'change' : 'changes'}${page !== undefined && page.pages > 1 ? updateIssuesStatus.cardPage(page.index + 1, page.pages) : ''}`,
         issue: payload.steps
           .slice(from, page?.to)
-          .map((step, index) => `${from + index + 1}. ${batchStepLine(payload.askerName, step, today)}`)
+          .map((step, index) => `${from + index + 1}. ${batchStepLine(payload.askerName, step, today, owned)}`)
           .join('\n'),
         detail: null,
         block: null,
@@ -999,10 +1003,11 @@ function withoutAddresses(payload: ActionPayload): ActionPayload {
 /** One card's action as data, with no e-mail address in a title. A list of Linear changes has one item per step, in the order of the step numbers. */
 export function cardItems(payload: ActionPayload, today: string): CardItem[] {
   if (payload.kind !== 'linear_batch') return [cardItem(withoutAddresses(payload), today)];
-  return withoutAddresses(payload).steps.map((step, index) => ({ ...cardItem(stepPayload(payload.askerName, step), today), ...(isLeftOut(payload, index) ? { leftOut: true as const } : {}) }));
+  const owned = givesOwners(payload);
+  return withoutAddresses(payload).steps.map((step, index) => ({ ...cardItem(stepPayload(payload.askerName, step), today, owned), ...(isLeftOut(payload, index) ? { leftOut: true as const } : {}) }));
 }
 
-function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string): CardItem {
+function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, owned = false): CardItem {
   switch (payload.kind) {
     case 'set_due_date':
       return issueChangeItem(payload, { dueDate: payload.dueDate, dueDateBefore: payload.dueDateBefore }, today);
@@ -1021,7 +1026,7 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string):
         ...textOf(payload.description),
         facts: [
           ...fact('Team', `${payload.teamWorkspace ? `${shown(payload.teamWorkspace, 32)}: ` : ''}${shown(payload.teamName)}`),
-          ...fact('Assignee', payload.assigneeName === null ? null : shown(payload.assigneeName)),
+          ...fact('Assignee', payload.assigneeName === null ? (owned ? 'Nobody' : null) : shown(payload.assigneeName)),
           ...fact('Due', payload.dueDate === null ? null : dayLabel(payload.dueDate, today)),
           ...fact('Priority', payload.priority ? priorityName(payload.priority) : null),
           ...labelsFact('Labels', payload.labelNames),

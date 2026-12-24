@@ -902,3 +902,10 @@ Decision: a recap reads "Summary of your conversation in the app", then in one o
 Why: owner, 2026-12-24, after the first recap in real use. It was headed "Main chat", told the conversation again as "the person asked, the assistant said", and broke off in the middle of a word.
 Status: built 2026-12-24.
 Overrules: the form of the recap in #172 (D-115): the chat title as the heading, one line of at most 200 characters, the first sentence of the answer for a short question.
+
+### D-130 2026-12-24 People for a task come from the register, and a list of cards can be cancelled
+
+Decision: for the exec team, the person a task is for is found by the e-mail of the register in the Linear workspace of the task, and by the name in Linear when the register has nobody. Rais asks when two people fit and never shows an e-mail. When a person of a request for several tasks is not found, no card opens until that is settled. A list of cards carries "Cancel" from the start, under "Do" and "One by one", and it skips every card still open. It replaces "Skip all". A single card keeps "Skip".
+Why: owner, 2026-12-24. Tasks for exec members failed because Rais only knew nine names, although the register and Linear know them all, and a list with failed rows could only be left card by card.
+Status: built 2026-12-24.
+Overrules: "Skip all" at the end of a list.
