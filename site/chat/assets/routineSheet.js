@@ -8,6 +8,7 @@ export const GONE = 'Already deleted';
 export const CHANGED = 'Changed in the meantime';
 const KEPT = '20 routines is the limit';
 const FAILED = 'That did not work. Try again.';
+const NOT_SAVED = 'Couldn’t save. Try again.';
 
 const DAYS = [['Mo', 'Monday'], ['Tu', 'Tuesday'], ['We', 'Wednesday'], ['Th', 'Thursday'], ['Fr', 'Friday'], ['Sa', 'Saturday'], ['Su', 'Sunday']];
 const IDEAS = [['sun', 'Brief me on my tasks for the day'], ['chat', 'Sum up a chat from the day before'], ['warn', 'List what is late in my team']];
@@ -94,15 +95,16 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
       mine.done?.();
       return;
     }
-    if (view !== mine) return;
-    busy(false);
-    if (state === 'gone' || state === 'changed') {
+    const why = { full: FULL, kept_full: KEPT, gone: GONE, changed: CHANGED }[state];
+    const over = state === 'gone' || state === 'changed';
+    if (over) saved();
+    if (view === mine) {
+      busy(false);
+      if (!over) return tell(why ?? FAILED);
       shut({ keep: false });
-      saved();
-      toast.tell(state === 'gone' ? GONE : CHANGED);
-      return;
     }
-    tell({ full: FULL, kept_full: KEPT }[state] ?? FAILED);
+    // The sheet is closed, now or before the answer came, and can no longer say it.
+    toast.tell(why ?? NOT_SAVED);
   };
 
   /** A deleted routine is offered back as it was. Asked by key, the focus goes to Undo, as what it stood on is gone. */

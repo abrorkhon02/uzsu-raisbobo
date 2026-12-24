@@ -255,6 +255,21 @@ describe('the form of a routine', () => {
     expect(words(page).value).toBe('Sum up the boats');
   });
 
+  it('says that a save failed also when the form was closed before the answer', async () => {
+    let answer: (reply: Reply) => void = () => {};
+    const page = await openRoutines([LATE], { '/api/chat/routine_change': () => new Promise<Reply>((resolve) => (answer = resolve)) });
+    await tapRow(page, 'o1');
+    await save(page);
+    await page.click(page.find('.sheet.routine [aria-label="Close"]'));
+    await settle();
+    const silent = toast(page).includes('Couldn’t save. Try again.');
+
+    answer({ status: 500, body: {} });
+    await flush();
+
+    expect([sheet(page), silent, toast(page).includes('Couldn’t save. Try again.')]).toEqual([null, false, true]);
+  });
+
   it('sends a new routine under one id until it is saved or its words are emptied', async () => {
     const replies: Reply[] = [{ status: 500, body: {} }, { status: 500, body: {} }, ok({ state: 'ok', routine: made }), ok({ state: 'ok', routine: made }), { status: 500, body: {} }, ok({ state: 'ok', routine: made })];
     const page = await openRoutines([], { '/api/chat/routine_create': () => replies.shift()! });
