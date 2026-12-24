@@ -15,6 +15,7 @@ import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=22ceab49f190';
 import { longTexts } from './fold.js?v=3541a342c526';
 import { messageJump, takePlace } from './launchPlace.js?v=f13635a3d24a';
+import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
@@ -3721,6 +3722,8 @@ function boot() {
     // One live region: what else this draw said goes first, so that neither line is lost.
     if (news !== null) say(said === null ? news : `${said.replace(/\.$/, '')}. ${news}`);
     launchJump?.step();
+    // Only once the chat is open: somebody without access is not asked.
+    if (state.phase === 'ready') askToWrite(webApp, lastingStore());
   };
   const draw = (state) => {
     const was = drawn;
