@@ -73,7 +73,7 @@ describe('an officer known only from the register', () => {
     h.now.value = new Date('2026-10-29T08:00:00.000Z');
     await h.app.reminders.run();
 
-    expect(h.tg.textsTo(NODIR.id)[1]).toBe('👴 PSST. Back from yesterday.\nOPS-7 Order the badges\nOperations · No deadline');
+    expect(h.tg.textsTo(NODIR.id)[1]).toBe('🕵️ PSST. Back from yesterday.\nOPS-7 Order the badges\nOperations · No deadline');
   });
 
   it('gets no more reminders of a task after Stop', async () => {

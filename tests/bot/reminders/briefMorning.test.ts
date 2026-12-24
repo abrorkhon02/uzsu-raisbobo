@@ -92,7 +92,7 @@ const refuse = (): Promise<void> => Promise.reject(new Error('refused'));
 const toAmina = (h: Harness): string[] => h.tg.textsTo(TG.amina.id);
 /** The text under the greeting. */
 const body = (text: string): string => text.split('\n').slice(2).join('\n');
-const REMINDER = '👴 PSST. Due in 3 days.\nOPS-1 Book the hall\nOperations · Sat 31 Oct';
+const REMINDER = '🕵️ PSST. Due in 3 days.\nOPS-1 Book the hall\nOperations · Sat 31 Oct';
 
 describe('the brief', () => {
   it('shows a task due in three days and stands for the reminder', async () => {

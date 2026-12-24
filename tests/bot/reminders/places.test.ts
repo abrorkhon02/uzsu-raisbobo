@@ -1,9 +1,11 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../../src/accessRegister';
-import { parseDepartments, placeOf } from '../../../src/reminders/departments';
+import { homeTeam, parseDepartments, placeOf } from '../../../src/reminders/departments';
 import { postKey } from '../../../src/reminders/reminders';
 import { createHarness, jobStatus, LINEAR_IDS, makeIssue, press, seedLinear, STATES, testPrisma, TG, usingPrisma, type Harness } from '../../helpers/reminderHarness';
 import { FakeLinear } from '../../helpers/reminderLinear';
+import { text } from '../../helpers/fakeModel';
+import { BOT_MENTION, groupText } from '../../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -299,5 +301,24 @@ describe('the settings form for one group', () => {
     expect(summary).toMatchObject({ posted: 0, sent: 1 });
     expect(h.tg.messagesTo(DE_EXEC)).toEqual([]);
     expect(h.tg.lastTextTo(TG.amina.id)).toContain('Book the hall');
+  });
+});
+
+describe('the team of a new task set in a leadership group', () => {
+  it('is the board of the exec group of the same country, and of no other chat', () => {
+    const config = parseDepartments(SETTINGS);
+    expect([STAR_CHAMBER, SUPREME_COUNCIL, UK_EXEC, DE_EXEC, TG.amina.id].map((chat) => homeTeam(config, chat))).toEqual(['UK_EXEC:UZC', 'DE_IT:UZSP', null, null, null]);
+  });
+
+  it('is told to the model in the Star Chamber and not in the exec group', async () => {
+    const { h } = await world();
+    const told = async (chatId: number): Promise<string[]> => {
+      h.model.script(text('Who takes it?'));
+      await h.send(groupText(TG.amina, chatId, `${BOT_MENTION} make a task to call the venue`));
+      return JSON.stringify(h.model.requests.at(-1)!.messages).match(/goes to the team [A-Z_:]+/g) ?? [];
+    };
+
+    expect(await told(STAR_CHAMBER)).toEqual(['goes to the team UK_EXEC:UZC']);
+    expect(await told(UK_EXEC)).toEqual([]);
   });
 });

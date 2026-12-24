@@ -75,7 +75,7 @@ describe('Got it', () => {
     h.now.value = new Date('2026-10-31T08:00:00.000Z'); // the due date, 09:00
     await h.app.reminders.run();
 
-    expect(ops()).toEqual(['👴 Psst. Due today\nAmina\nOPS-1 Book the hall\nTeam: Operations · Due: 31 Oct']);
+    expect(ops()).toEqual(['🕵️ Psst. Due today\nAmina\nOPS-1 Book the hall\nTeam: Operations · Due: 31 Oct']);
   });
 
   it('shows no date when Linear does not answer, and no deadline for a task without one', async () => {
@@ -135,7 +135,7 @@ describe('Tomorrow', () => {
     await h.app.reminders.run();
     await h.app.reminders.run();
 
-    expect(ops()).toEqual(['👴 Psst. Snoozed from yesterday:\nAmina\nOPS-1 Book the hall\nTeam: Operations · Due: 31 Oct']);
+    expect(ops()).toEqual(['🕵️ Psst. Snoozed from yesterday:\nAmina\nOPS-1 Book the hall\nTeam: Operations · Due: 31 Oct']);
     const sent = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic)[0]!;
     expect(sent.payload.disable_notification).toBe(true);
     expect(h.tg.message(GROUP.chatId, sent.messageId!).buttons).toHaveLength(6);
@@ -174,7 +174,7 @@ describe('Tomorrow', () => {
     nextDay();
     await h.app.reminders.run();
 
-    expect(ops()).toEqual(['👴 Psst. Due today\nAmina\nOPS-9 Order the banners\nTeam: Operations · Due: 29 Oct']);
+    expect(ops()).toEqual(['🕵️ Psst. Due today\nAmina\nOPS-9 Order the banners\nTeam: Operations · Due: 29 Oct']);
     expect(await snoozes()).toEqual([]);
   });
 

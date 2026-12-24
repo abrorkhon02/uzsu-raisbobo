@@ -687,10 +687,10 @@ export function memberCappedLine(limit: number, pick: Pick): string {
 /** The introduction posted when RaisBobo is added to a group. */
 export const intro = {
   execLead: (notion: boolean): string =>
-    `👴 Assalomu alaykum, leadership. I'm Rais Bobo, Rais for short. ${notion ? 'I read your Notion, ' : 'I '}keep an eye on your Linear, and touch nothing until you press the button. Everything I can do is below; it's a long list, I've lived a long time.`,
+    `🕵️ Assalomu alaykum, leadership. I'm Rais Bobo, Rais for short. ${notion ? 'I read your Notion, ' : 'I '}keep an eye on your Linear, and touch nothing until you press the button. Everything I can do is below; it's a long list, I've lived a long time.`,
   memberLead:
-    "👴 Assalomu alaykum. I'm Rais Bobo, Rais for short. Ask me anything about UzSU and I'll answer briefly, which at my age is a miracle. Everything I can do is below.",
-  doorOnlyLead: "👴 Assalomu alaykum. I'm Rais Bobo, Rais for short. I mind the door here, and I'm watching.",
+    "🕵️ Assalomu alaykum. I'm Rais Bobo, Rais for short. Ask me anything about UzSU and I'll answer briefly, which at my age is a miracle. Everything I can do is below.",
+  doorOnlyLead: "🕵️ Assalomu alaykum. I'm Rais Bobo, Rais for short. I mind the door here, and I'm watching.",
   howToAsk: "In here, mention me or reply to one of my messages, otherwise I assume you're talking to someone younger.",
 };
 

@@ -3986,8 +3986,8 @@ with a reason code (`no_database_url` or `no_routes_file`), or
 
 RaisBobo replaces the Deadline Goose. The behaviour is the Goose's, ported one
 to one; only the speaker changed: the Goose's honk is a psst. `🪿 HONK.` became
-`👴 PSST.`, `🪿 Honk.` became `👴 Psst.` and `Nothing open. 🪿` became
-`Nothing open. 👴`. All other wording of the group posts is the Goose's. In the
+`🕵️ PSST.`, `🪿 Honk.` became `🕵️ Psst.` and `Nothing open. 🪿` became
+`Nothing open. 🕵️`. All other wording of the group posts is the Goose's. In the
 morning each task of a configured Linear board is posted in the group of that
 board, and each person gets one private message.
 
@@ -4025,6 +4025,11 @@ converter (see "Answer format").
   | Either board, with the label `leadership` (any case) | DE: Supreme Council. UK: Star Chamber |
   | Either board, person listed in `leadershipFor` | the leadership group of that country |
   | Any other board (`UZS`, `DEOP`, `DEINF`, `UKOPER`, `UKIT`, `UKINF` and every other) | private message only, never one of these groups |
+
+  A new Linear issue an exec asks for in a leadership group goes to the board of the exec
+  group of the same country (`homeTeam`), told to the model as a note before the question:
+  the Star Chamber gives UK_EXEC:UZC, the Supreme Council DE_IT:UZSP. A team the person
+  names goes first. Where `REMINDERS_MODE` is `off` there is no such note.
 
   The label decides before the person. The country is the prefix of the workspace
   label. The person is the assignee in Linear, by the email of that account. A task
@@ -4441,7 +4446,7 @@ now RaisBobo's. Decision 150(a) is the basis.
   A group or supergroup of the access register gets the exec or the member introduction by its kind. The
   member chat always gets the member introduction, with the `HOW_TO_ASK` line and the abilities quote
   when it answers questions (it is a registered members group), and only
-  `👴 Assalomu alaykum. I'm RaisBobo, the grandpa of UzSU. I mind the door here, and I'm watching.`
+  `🕵️ Assalomu alaykum. I'm RaisBobo, the grandpa of UzSU. I mind the door here, and I'm watching.`
   when the door is its only job. The introduction is recorded as an answer, so a reply to it is a question.
   The exec lead names Notion only when Notion is configured; mail abilities are never listed.
 - When RaisBobo is added to any other group or supergroup it posts the wrong-door line and leaves, even
@@ -4587,7 +4592,7 @@ Popup, out-of-date button (one line): `This button is out of date.`
 
 `/pending` header: `Not done yet: {count}`; overflow line: `and {count} more`.
 
-Introduction, posted once in the member group when RaisBobo is added: the member introduction, or `👴 Assalomu alaykum. I'm RaisBobo, the grandpa of UzSU. I mind the door here, and I'm watching.` when the chat answers no questions. It replaces the old arrival line.
+Introduction, posted once in the member group when RaisBobo is added: the member introduction, or `🕵️ Assalomu alaykum. I'm RaisBobo, the grandpa of UzSU. I mind the door here, and I'm watching.` when the chat answers no questions. It replaces the old arrival line.
 
 Wachter farewell: `🚪 Wachter just left the building. Didn't greet anyone on the way out either. Consistent to the end.`
 

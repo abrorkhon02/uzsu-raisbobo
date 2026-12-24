@@ -123,7 +123,7 @@ describe('a new assignment', () => {
 
     await h.app.poll();
 
-    expect(ops()).toEqual(['👴 Psst. New task for you:\nAmina\nOPS-9 Order the banners\nTeam: Operations\nDue: Tue 3 Nov']);
+    expect(ops()).toEqual(['🕵️ Psst. New task for you:\nAmina\nOPS-9 Order the banners\nTeam: Operations\nDue: Tue 3 Nov']);
     const post = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic).find((c) => !String(c.payload.text).startsWith('<b>📋'))!;
     expect(post.payload.disable_notification).toBe(true);
     const message = h.tg.message(GROUP.chatId, post.messageId!);
@@ -160,7 +160,7 @@ describe('a new assignment', () => {
     await h.app.poll();
     // Dilnoza had no tasks when seeded, so hers is new.
     expect(h.tg.textsIn(GROUP.chatId, GROUP.financeTopic)).toEqual([
-      '👴 Psst. New task for you:\nDilnoza\nFIN-1 Close the books\nTeam: Operations\nNo deadline',
+      '🕵️ Psst. New task for you:\nDilnoza\nFIN-1 Close the books\nTeam: Operations\nNo deadline',
     ]);
     expect(ops()).toEqual([]);
   });

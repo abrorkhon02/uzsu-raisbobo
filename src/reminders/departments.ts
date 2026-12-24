@@ -219,6 +219,20 @@ export function homesOf(config: DepartmentsConfig, email: string): Place[] {
   return uniquePlaces(config.groups.flatMap((group) => group.boards.map(({ workspace }) => homeIn(config, group, workspace, email))));
 }
 
+/**
+ * The Linear team, as WORKSPACE:KEY, that takes a new task set in this chat: in a leadership group the board of its
+ * country's exec group. Null in every other chat.
+ */
+export function homeTeam(config: DepartmentsConfig, chatId: number): string | null {
+  const country = COUNTRIES.find((code) => config.leadership[code]?.chatId === chatId);
+  if (country === undefined) return null;
+  const board = config.groups
+    .filter(({ departments }) => departments.length > 0)
+    .flatMap(({ boards }) => boards)
+    .find(({ workspace }) => workspaceCountry(workspace) === country);
+  return board?.team === undefined ? null : `${board.workspace}:${board.team}`;
+}
+
 /** Every place of the settings. */
 export function allPlaces(config: DepartmentsConfig): Place[] {
   return uniquePlaces([
