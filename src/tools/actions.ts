@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionStatus, personStatus, pollStatus, reminderStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
 import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
-import { cardDateTime } from '../clock';
+import { cardDateTime, weekdayDateTime } from '../clock';
 import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
@@ -1273,7 +1273,7 @@ export function cardResultText(
     case 'unpin_message':
       return pollStatus.done[payload.kind];
     case 'chat_reminder':
-      return reminderStatus.done;
+      return reminderStatus.done(weekdayDateTime(new Date(payload.dueAt)));
     case 'send_idea':
       return ideaStatus.done;
     case 'meeting_create': {
@@ -1480,7 +1480,7 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
     case 'unpin_message':
       return pollCardStatus(payload.kind, state, isPollNote(note) ? note : undefined);
     case 'chat_reminder':
-      return reminderCardStatus(state, isReminderNote(note) ? note : undefined);
+      return reminderCardStatus(payload.dueAt, state, isReminderNote(note) ? note : undefined);
     case 'send_idea':
       return ideaCardStatus(state);
     case 'meeting_create':
@@ -1568,9 +1568,9 @@ function meetingCardStatus(state: CardState, note: MeetingNote | undefined): str
   return cardStatus[state];
 }
 
-/** A reminder card says it is set, or in plain words why not. */
-function reminderCardStatus(state: CardState, note: ReminderNote | undefined): string | null {
-  if (state === 'done') return reminderStatus.done;
+/** A reminder card says where and when the reminder comes, or in plain words why none is set. */
+function reminderCardStatus(dueAt: string, state: CardState, note: ReminderNote | undefined): string | null {
+  if (state === 'done') return reminderStatus.done(weekdayDateTime(new Date(dueAt)));
   if (state === 'failed') return note === undefined ? reminderStatus.failed : reminderStatus.rejected[note];
   if (state === 'interrupted') return reminderStatus.interrupted;
   return cardStatus[state];

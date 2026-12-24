@@ -54,13 +54,16 @@ describe('parseDepartments', () => {
   const ops = { key: 'ops', name: 'Operations', emoji: '🛠', topicId: 11, members: ['amina@example.org'] };
   const finance = { key: 'finance', name: 'Finance', emoji: '💶', topicId: 12, members: ['dilnoza@example.org'] };
   const valid = { chatId: -1001000000300, departments: [ops, finance] };
+  /** What the form for one group stands for: no leadership group; without a workspace it shows no task. */
+  const oneGroup = { groups: [{ chatId: -1001000000300, boards: [], departments: [ops, finance], leadershipFor: [] }], leadership: {} };
 
   it('accepts a valid file', () => {
-    expect(parseDepartments(valid)).toEqual(valid);
+    expect(parseDepartments(valid)).toEqual(oneGroup);
+    expect(parseDepartments({ ...valid, workspace: 'DE_IT' })).toEqual({ ...oneGroup, groups: [{ ...oneGroup.groups[0], boards: [{ workspace: 'DE_IT' }] }] });
   });
 
   it('requires the chat id to equal GROUP_CHAT_ID when it is given', () => {
-    expect(parseDepartments(valid, -1001000000300)).toEqual(valid);
+    expect(parseDepartments(valid, -1001000000300)).toEqual(oneGroup);
     expect(() => parseDepartments(valid, -1001000000999)).toThrow(/chatId must equal GROUP_CHAT_ID/);
   });
 
@@ -96,7 +99,7 @@ describe('loadDepartments', () => {
   const dir = mkdtempSync(join(tmpdir(), 'departments-'));
 
   it('returns null when the file does not exist: the reminder features are off', () => {
-    expect(loadDepartments(-1001, join(dir, 'absent.json'))).toBeNull();
+    expect(loadDepartments(-1001, [-1001], join(dir, 'absent.json'))).toBeNull();
   });
 
   it('reads a valid file for the same group', () => {
@@ -105,16 +108,40 @@ describe('loadDepartments', () => {
       path,
       JSON.stringify({ chatId: -1001, departments: [{ key: 'ops', name: 'Ops', emoji: 'x', topicId: 2, members: ['a@example.org'] }] }),
     );
-    expect(loadDepartments(-1001, path)?.chatId).toBe(-1001);
+    expect(loadDepartments(-1001, [-1001], path)?.groups.map(({ chatId }) => chatId)).toEqual([-1001]);
   });
 
   it('refuses a file for another group, a broken file and an invalid one', () => {
     const path = join(dir, 'broken.json');
     writeFileSync(path, JSON.stringify({ chatId: -1002, departments: [{ key: 'ops', name: 'Ops', emoji: 'x', topicId: 2, members: ['a@example.org'] }] }));
-    expect(() => loadDepartments(-1001, path)).toThrow(/chatId must equal GROUP_CHAT_ID/);
+    expect(() => loadDepartments(-1001, [-1001], path)).toThrow(/chatId must equal GROUP_CHAT_ID/);
     writeFileSync(path, '{ not json');
-    expect(() => loadDepartments(-1001, path)).toThrow(/not valid JSON/);
+    expect(() => loadDepartments(-1001, [-1001], path)).toThrow(/not valid JSON/);
     writeFileSync(path, '{"chatId": -1001, "departments": []}');
-    expect(() => loadDepartments(-1001, path)).toThrow(ConfigError);
+    expect(() => loadDepartments(-1001, [-1001], path)).toThrow(ConfigError);
+  });
+
+  it('refuses settings that could show a task to the wrong people', () => {
+    const path = join(dir, 'audience.json');
+    const load = (settings: unknown, register: number[]) => {
+      writeFileSync(path, JSON.stringify(settings));
+      return () => loadDepartments(-1001, register, path);
+    };
+    const exec = {
+      chatId: -1001,
+      boards: [{ workspace: 'DE_IT', team: 'UZSP' }],
+      departments: [{ key: 'ops', name: 'Ops', emoji: 'x', topicId: 2, members: ['a@example.org'] }],
+    };
+    const single = { chatId: -1002, boards: [{ workspace: 'DE_OPS', team: 'DEOP' }], topic: { key: 'field', name: 'Task Mgmt', topicId: 3 } };
+
+    expect(load({ groups: [exec, single] }, [-1001, -1002])).toThrow(
+      new ConfigError('config/departments.json: a group with one topic for all its tasks is not supported yet'),
+    );
+    expect(load({ groups: [exec], leadership: { DE: { chatId: -1001 } } }, [-1001])).toThrow(
+      new ConfigError('config/departments.json: leadership.DE.chatId: must not be one of the groups'),
+    );
+    expect(load({ groups: [exec], leadership: { DE: { chatId: -1003 } } }, [-1001])).toThrow(
+      new ConfigError('config/departments.json: every chatId must be a group of kind exec in the access register'),
+    );
   });
 });

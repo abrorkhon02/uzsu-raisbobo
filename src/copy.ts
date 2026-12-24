@@ -386,7 +386,8 @@ export const pollStatus = {
 
 /** The status line of a reminder card that has ended. */
 export const reminderStatus = {
-  done: 'Reminder set.',
+  /** A reminder card is posted only in a group, and the reminder comes in the topic it was set in. */
+  done: (when: string): string => `✅ Rais posts it here on ${when}.`,
   failed: '⚠️ Not confirmed. Ask again.',
   interrupted: '⚠️ Interrupted, nothing confirmed. Ask for the list of reminders before asking again.',
   rejected: {

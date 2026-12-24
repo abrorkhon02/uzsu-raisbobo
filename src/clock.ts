@@ -173,6 +173,16 @@ export function cardDateTime(instant: Date, uk = false): string {
   return `${berlin} (${londonFormatter.format(instant)} UK${p.hour === 0 ? ', the day before' : ''})`;
 }
 
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
+/** An instant in Berlin time with its weekday, as "Fri 29 Jan 2027, 10:00". */
+export function weekdayDateTime(instant: Date): string {
+  const p = berlinParts(instant);
+  const two = (n: number): string => String(n).padStart(2, '0');
+  const weekday = WEEKDAYS[new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay()]!;
+  return `${weekday} ${p.day} ${MONTHS[p.month - 1]} ${p.year}, ${two(p.hour)}:${two(p.minute)}`;
+}
+
 /** Berlin time of day and UTC offset of an instant, as "HH:MM, UTC+01:00". */
 export function berlinClockLabel(instant: Date): string {
   const p = berlinParts(instant);

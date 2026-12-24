@@ -335,12 +335,14 @@ describe('PrismaStore job runs, mail cursors and knowledge pages', () => {
     expect(await store.claimJobRun('knowledge:2026-11-08', T0)).toBe(false);
   });
 
-  it('keeps a running patch-note row at startup and deletes other running rows', async () => {
+  it('keeps the running rows of patch notes and group posts at startup and deletes other running rows', async () => {
     await store.claimJobRun('patch-note:2026-12-17-1', T0);
+    await store.claimJobRun('reminder-post:2026-11-08:7001:MAIN:i1', T0);
     await store.claimJobRun('brief:2026-11-08', T0);
 
     expect(await store.releaseInterruptedJobRuns()).toBe(1);
     expect(await store.jobRunStatus('patch-note:2026-12-17-1')).toBe('running');
+    expect(await store.jobRunStatus('reminder-post:2026-11-08:7001:MAIN:i1')).toBe('running');
     expect(await store.jobRunStatus('brief:2026-11-08')).toBeNull();
   });
 

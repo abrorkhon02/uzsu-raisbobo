@@ -7,6 +7,7 @@ import { addDays } from './dates';
 import type { Recipient } from './directory';
 import { firstName, isAssignedTo, isOpen, isRemoved } from './issues';
 import { listKeyboard, reminderKeyboard, walkKeyboard } from './keyboards';
+import type { TaskPosts } from './posts';
 import type { IsoDate, PersonRecord, ReminderKind, ReminderRecord } from './types';
 
 export interface WalkDeps {
@@ -14,6 +15,7 @@ export interface WalkDeps {
   linear: LinearClient;
   logger: Logger;
   doneStateName: string;
+  posts: Pick<TaskPosts, 'links'>;
 }
 
 /** The person whose list it is, with the email of their tasks in Linear. */
@@ -70,7 +72,7 @@ export class Walk {
       }
       const { issue } = looked;
       return {
-        text: copy.walkText(place + 1, tasks.length, { issue, kind: kindNow(task, issue, today) }, today, lines),
+        text: copy.walkText(place + 1, tasks.length, { issue, kind: kindNow(task, issue, today) }, today, lines, await this.deps.posts.links(walker, [issue])),
         keyboard: walkKeyboard(place + 1 < tasks.length ? place + 1 : null, { issueId: issue.id, url: issue.url }),
       };
     }
@@ -94,7 +96,7 @@ export class Walk {
     const open = looked.flatMap(({ task, issue }) => (issue === null ? [] : [{ kind: kindNow(task, issue, today), issue }]));
     if (open.length === 0) return { text: copy.listEmptyText };
     const [first] = open;
-    return { text: copy.privateReminderText(open, today), keyboard: open.length === 1 ? reminderKeyboard(first!.issue.id, first!.issue.url) : listKeyboard() };
+    return { text: copy.privateReminderText(open, today, [], await this.deps.posts.links(walker, open.map(({ issue }) => issue))), keyboard: open.length === 1 ? reminderKeyboard(first!.issue.id, first!.issue.url) : listKeyboard() };
   }
 
   /** The person's own earlier presses: mutes by reason, and the tasks put off until after today. */

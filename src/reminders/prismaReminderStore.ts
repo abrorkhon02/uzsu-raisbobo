@@ -223,12 +223,10 @@ export abstract class PrismaReminderStore implements ReminderStore {
 
   async findMessageOwner(chatId: number, messageId: number): Promise<PersonRecord | null> {
     const chat = BigInt(chatId);
-    const reminder = await this.prisma.sentReminder.findFirst({
-      where: { chatId: chat, messageId },
-      select: { personId: true },
-    });
+    const where = { chatId: chat, messageId };
     const personId =
-      reminder?.personId ??
+      (await this.prisma.honk.findUnique({ where: { chatId_messageId: where }, select: { personId: true } }))?.personId ??
+      (await this.prisma.sentReminder.findFirst({ where, select: { personId: true } }))?.personId ??
       (await this.prisma.seenIssue.findFirst({ where: { chatId: chat, messageId }, select: { personId: true } }))?.personId;
     if (!personId) return null;
     const row = await this.prisma.reminderPerson.findUnique({ where: { id: personId } });
@@ -322,8 +320,9 @@ export abstract class PrismaReminderStore implements ReminderStore {
       };
     }
     const seen = await this.prisma.seenIssue.findUnique({ where: { personId_issueId: { personId, issueId } } });
-    if (!seen?.identifier || seen.title === null || !seen.url || !seen.teamName) return null;
-    return { issueId, identifier: seen.identifier, title: seen.title, url: seen.url, teamName: seen.teamName };
+    if (seen?.identifier && seen.title !== null && seen.url && seen.teamName) return { issueId, identifier: seen.identifier, title: seen.title, url: seen.url, teamName: seen.teamName };
+    const post = await this.prisma.honk.findFirst({ where: { personId, issueId }, orderBy: { postedAt: 'desc' } });
+    return post === null ? null : { issueId, identifier: post.identifier, title: post.title, url: post.url, teamName: '' };
   }
 
   async seedSeen(personId: string, issueIds: readonly string[], at: Date): Promise<void> {

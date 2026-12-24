@@ -457,7 +457,7 @@ describe('Stop reminding', () => {
     expect(shown.buttons).toEqual([]);
     expect(h.tg.answers).toEqual([{ text: 'Reminders are off for this task.', alert: false }]);
     expect(h.linear.writes).toEqual([]);
-    expect(h.linear.callsOf('getIssue')).toEqual([]);
+    expect(h.linear.callsOf('getIssue')).toEqual([['i1'], ['i1']]); // right before the post, and whether the group may still show the task
     const person = (await personOf(h, TG.amina));
     expect(await h.store.mutedIssueIds(person.id)).toEqual(new Set([qid('i1')]));
   });

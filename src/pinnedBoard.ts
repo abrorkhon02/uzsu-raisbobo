@@ -21,7 +21,8 @@ export interface PinnedBoardOptions {
   api: Pick<Api, 'sendMessage' | 'editMessageText' | 'pinChatMessage'>;
   /** The stored message is gone, so a new one is posted. */
   onGone?: () => void;
-  onPinRefused?: (error: unknown) => void;
+  /** Called at every refused try. */
+  onPinRefused?: (error: unknown, messageId: number) => void;
 }
 
 export type BoardOutcome = { result: 'posted' | 'edited' | 'unchanged'; pinned: boolean };
@@ -77,7 +78,7 @@ async function pin({ api, onPinRefused }: PinnedBoardOptions, chatId: number, me
     return true;
   } catch (error) {
     if (isAlreadyPinned(error)) return true;
-    onPinRefused?.(error);
+    onPinRefused?.(error, messageId);
     return false;
   }
 }

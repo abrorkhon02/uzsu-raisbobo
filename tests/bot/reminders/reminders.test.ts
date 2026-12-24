@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { RETRY_DELAY_MS, runKey } from '../../../src/reminders/reminders';
+import { postKey, RETRY_DELAY_MS, runKey } from '../../../src/reminders/reminders';
 import {
   createHarness,
   DEPARTMENTS_CONFIG,
@@ -303,14 +303,17 @@ describe('no reminder is sent twice', () => {
     expect(restarted.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toEqual([]);
   });
 
-  it('records the delivery with the message id', async () => {
+  it('records the private message as the reminder and the post in the group beside it', async () => {
+    h = await createHarness({ started: [TG.amina] });
     assign({ id: 'i1', dueDate: DUE_TODAY });
     await h.app.reminders.run();
     const person = (await personOf(h, TG.amina));
     const record = (await h.store.findLatestReminder(person.id, qid('i1')))!;
     expect(record).toMatchObject({ kind: 'DUE', dueDate: DUE_TODAY, identifier: 'OPS-1', teamName: 'Operations' });
-    expect(record.messageId).toBe(h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic)[0]!.messageId);
-    expect(record.chatId).toBe(GROUP.chatId);
+    expect(record.messageId).toBe(h.tg.messagesTo(TG.amina.id)[0]!.messageId);
+    expect(record.chatId).toBe(TG.amina.id);
+    const post = h.tg.messagesIn(GROUP.chatId, GROUP.opsTopic)[0]!;
+    expect(await h.store.listLiveHonks(person.id, qid('i1'))).toMatchObject([{ chatId: GROUP.chatId, messageId: post.messageId, kind: 'DUE', identifier: 'OPS-1' }]);
     expect(record.sentAt).not.toBeNull();
   });
 
@@ -389,8 +392,8 @@ describe('delivery failures', () => {
   it('goes on with the other tasks when one cannot be recorded', async () => {
     assign({ id: 'bad', identifier: 'OPS-1', dueDate: DUE_TODAY });
     assign({ id: 'good', identifier: 'OPS-2', dueDate: DUE_TODAY });
-    const original = h.store.claimReminder.bind(h.store);
-    h.store.claimReminder = (data) => (data.issueId === qid('bad') ? Promise.reject(new Error('value too long')) : original(data));
+    const original = h.store.claimJobRun.bind(h.store);
+    h.store.claimJobRun = (key, at) => (key === postKey('2026-10-28', TG.amina.id, qid('bad')) ? Promise.reject(new Error('value too long')) : original(key, at));
     expect(await h.app.reminders.run()).toMatchObject({ posted: 1, failures: 1 });
     expect(texts()).toHaveLength(1);
     expect(texts()[0]).toContain('OPS-2');

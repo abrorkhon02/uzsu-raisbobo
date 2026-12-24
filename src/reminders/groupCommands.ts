@@ -6,7 +6,7 @@ import { tasksAfterDetails } from './tasksGate';
 import { logError, type Logger } from '../logger';
 import type { BoardService } from './boards';
 import * as copy from './copy';
-import type { DepartmentsConfig } from './departments';
+import { allPlaces, taskChats, type DepartmentsConfig } from './departments';
 import { HTML_OPTIONS } from './html';
 import type { ExecGate, Member } from './members';
 import type { MemberCommands, Outcome } from './memberCommands';
@@ -30,24 +30,25 @@ export interface GroupCommandOptions {
 }
 
 /**
- * The commands of the department group: /pause, /resume, /tasks, /board and
+ * The commands of the groups that show tasks: /pause, /resume, /tasks, /board and
  * /help, in any topic including General, each acting on the person who sent
  * it. With the access register /pause and /resume serve everybody who may use
  * the bot, the others only an exec right now; from anyone else, and from
  * people nobody knows, the command is ignored without an answer. The command message is deleted at
  * once. Answers are silent, in the topic of the command, and deleted by an
  * in-memory timer; a timer lost in a restart leaves its answer in the group.
- * The lasting ⏸ and ▶️ lines of /pause and /resume are posted in the topic of
- * the sender's department, not necessarily the topic of the command.
+ * The ⏸ and ▶️ lines of /pause and /resume are posted in the sender's own
+ * topics, not necessarily the topic of the command.
  */
 export function groupCommands(options: GroupCommandOptions): Composer<BotContext> {
   const { config, boards, members, logger, details, execGate, mayUse } = options;
   const composer = new Composer<BotContext>();
-  const group = composer.chatType(['group', 'supergroup']).filter((ctx) => ctx.chat?.id === config.chatId);
+  const chats = taskChats(config);
+  const group = composer.chatType(['group', 'supergroup']).filter((ctx) => chats.includes(ctx.chat.id));
 
   /** Answers silently in the topic of the command and removes the answer after `lifetimeMs`. */
   async function answer(ctx: BotContext, text: string, lifetimeMs: number, replyMarkup?: InlineKeyboard): Promise<void> {
-    const chatId = config.chatId;
+    const chatId = ctx.chat!.id;
     try {
       const sent = await ctx.api.sendMessage(chatId, text, {
         ...HTML_OPTIONS,
@@ -74,14 +75,14 @@ export function groupCommands(options: GroupCommandOptions): Composer<BotContext
     }
   }
 
-  const execOnly = async (userId: number): Promise<boolean> => execGate === undefined || (await execGate(userId, config.chatId)) === 'allowed';
+  const execOnly = async (userId: number, chatId: number): Promise<boolean> => execGate === undefined || (await execGate(userId, chatId)) === 'allowed';
   const anyUser = async (userId: number): Promise<boolean> => execGate === undefined || (await mayUse(userId)) === 'allowed';
 
   /** Runs `act` for a sender whom `allowed` lets through; strangers get no answer at all. */
-  function command(name: string, act: (ctx: BotContext, member: Member) => Promise<void>, allowed = execOnly): void {
+  function command(name: string, act: (ctx: BotContext, member: Member) => Promise<void>, allowed: (userId: number, chatId: number) => Promise<boolean> = execOnly): void {
     group.command(name, async (ctx) => {
       await removeCommand(ctx);
-      if (!ctx.from || !(await allowed(ctx.from.id))) return;
+      if (!ctx.from || !(await allowed(ctx.from.id, ctx.chat.id))) return;
       const connected = await members.connect(ctx);
       if (!connected.ok) {
         // A stranger is ignored without any answer.
@@ -97,7 +98,7 @@ export function groupCommands(options: GroupCommandOptions): Composer<BotContext
    * when there was no line, the answer is kept.
    */
   async function answerPauseCommand(ctx: BotContext, outcome: Outcome): Promise<void> {
-    if (outcome.lineTopic !== null && outcome.lineTopic === ctx.message?.message_thread_id) return;
+    if (outcome.lines.some(({ chatId, topicId }) => chatId === ctx.chat?.id && topicId === ctx.message?.message_thread_id)) return;
     await answer(ctx, outcome.answer, ANSWER_LIFETIME_MS);
   }
 
@@ -108,22 +109,22 @@ export function groupCommands(options: GroupCommandOptions): Composer<BotContext
   command('resume', async (ctx, member) => answerPauseCommand(ctx, await members.resume(ctx, member)), anyUser);
   command('tasks', async (ctx, member) => {
     const threadId = ctx.message?.message_thread_id;
-    const target = { audience: { kind: 'origin', askerId: ctx.from!.id, chatId: config.chatId, rank: 'exec' }, placement: threadId === undefined ? {} : { threadId } } as const;
+    const target = { audience: { kind: 'origin', askerId: ctx.from!.id, chatId: ctx.chat!.id, rank: 'exec' }, placement: threadId === undefined ? {} : { threadId } } as const;
     await tasksAfterDetails({ details, execGate }, target, async () => {
-      const reply = await members.tasks(member, 'group');
+      const reply = await members.tasks(member, ctx.chat!.id);
       await answer(ctx, reply.text, LIST_LIFETIME_MS, reply.keyboard);
     });
   });
   command('help', async (ctx) => answer(ctx, copy.groupHelp, LIST_LIFETIME_MS));
   command('board', async (ctx) => {
     const topicId = ctx.message?.message_thread_id;
-    const department = config.departments.find((d) => d.topicId === topicId);
-    if (!department) {
+    const place = allPlaces(config).find((candidate) => candidate.chatId === ctx.chat?.id && candidate.topicId === topicId);
+    if (!place) {
       await answer(ctx, copy.boardHint, ANSWER_LIFETIME_MS);
       return;
     }
     try {
-      await boards.refreshDepartment(department.key);
+      await boards.refreshPlace(place.key);
     } catch (error) {
       logError(logger, error, 'board_command_failed');
     }

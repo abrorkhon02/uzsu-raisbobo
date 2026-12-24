@@ -2,10 +2,14 @@ import { GrammyError } from 'grammy';
 import type { Api } from 'grammy';
 import type { Clock } from '../clock';
 import { KeyedLock } from '../keyedLock';
-import type { LinearClient } from '../linear/types';
+import type { LinearClient, LinearIssue } from '../linear/types';
 import { logError, type Logger } from '../logger';
+import type { People } from '../people';
 import type { Store } from '../store/types';
-import { closedHonkText, replacedHonkText } from './copy';
+import { closedHonkText, movedHonkText, replacedHonkText } from './copy';
+import { placeOf, type DepartmentsConfig } from './departments';
+import { reminderDirectory } from './directory';
+import type { LinearUsers } from './dueReads';
 import { HTML_OPTIONS } from './html';
 import { isAssignedTo, isOpen, listAssigned } from './issues';
 import type { HonkRecord } from './types';
@@ -15,7 +19,8 @@ export const HANDLED_LIFETIME_MS = 24 * 60 * 60 * 1000;
 /** Rows of removed honks are kept this long, then forgotten. */
 const GONE_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
-export type RemovalReason = 'handled' | 'replaced' | 'closed';
+/** `moved`: the task may not be shown in the chat any more, so no word of it may stay. */
+export type RemovalReason = 'handled' | 'replaced' | 'closed' | 'moved';
 /** deleted: the message is gone. shrunk: Telegram refused the delete, the message was cut to one line (for a handled honk, its buttons were removed). gone: it was not there. failed: nothing worked. retry: a transient error, tried again at the next poll. */
 export type Removal = 'deleted' | 'shrunk' | 'gone' | 'failed' | 'retry';
 
@@ -33,6 +38,11 @@ export interface HonkServiceOptions {
   logger: Logger;
   clock: Clock;
   doneStateName: string;
+  /** Where each task may be shown. */
+  config: DepartmentsConfig;
+  people: People;
+  /** The Linear users, which tie a person to the assignee of their tasks. */
+  users: Pick<LinearUsers, 'read'>;
 }
 
 const NOT_FOUND = /message to (delete|edit) not found|message_id_invalid|message can't be found/i;
@@ -50,18 +60,26 @@ function isDefinitive(error: unknown): boolean {
   return error instanceof GrammyError && error.error_code < 500 && error.error_code !== 429;
 }
 
+function shrunkText(honk: HonkRecord, reason: RemovalReason): string {
+  if (reason === 'moved') return movedHonkText;
+  return reason === 'closed' ? closedHonkText(honk) : replacedHonkText(honk);
+}
+
 const isNewer = (a: HonkRecord, b: HonkRecord): boolean =>
   a.postedAt.getTime() === b.postedAt.getTime() ? a.messageId > b.messageId : a.postedAt.getTime() > b.postedAt.getTime();
 
-/** Every live honk except the newest of its person and task. */
-function supersededHonks(live: readonly HonkRecord[]): HonkRecord[] {
+/** Every live honk except the newest of its person and task, with the reason it goes: one in another chat than the newest has moved. */
+function supersededHonks(live: readonly HonkRecord[]): { honk: HonkRecord; reason: RemovalReason }[] {
   const newest = new Map<string, HonkRecord>();
   for (const honk of live) {
     const key = `${honk.personId}:${honk.issueId}`;
     const current = newest.get(key);
     if (!current || isNewer(honk, current)) newest.set(key, honk);
   }
-  return live.filter((honk) => newest.get(`${honk.personId}:${honk.issueId}`) !== honk);
+  return live.flatMap((honk) => {
+    const latest = newest.get(`${honk.personId}:${honk.issueId}`)!;
+    return latest === honk ? [] : [{ honk, reason: latest.chatId === honk.chatId ? 'replaced' : 'moved' }];
+  });
 }
 
 /**
@@ -70,7 +88,8 @@ function supersededHonks(live: readonly HonkRecord[]): HonkRecord[] {
  * Every such message is a row. A message lives until it is handled (the
  * person pressed a button: removed 24 hours later), replaced (a newer message
  * about the same task for the same person is posted: removed at once), or its
- * task leaves the person's open work (removed at the next poll). Removing is
+ * task leaves the person's open work or may no longer be shown in the chat
+ * (removed at the next poll). Removing is
  * a delete; when Telegram refuses (for example past 48 hours) the message is
  * cut to one line instead. Everything is rows with due times, so a restart
  * loses nothing.
@@ -98,8 +117,8 @@ export class HonkService {
   private async recordAndReplace(honk: Omit<HonkRecord, 'state' | 'removeAfter'>): Promise<void> {
     const { store } = this.options;
     await store.recordHonk(honk);
-    for (const previous of supersededHonks(await store.listLiveHonks(honk.personId, honk.issueId))) {
-      await this.remove(previous, 'replaced');
+    for (const { honk: previous, reason } of supersededHonks(await store.listLiveHonks(honk.personId, honk.issueId))) {
+      await this.remove(previous, reason);
     }
   }
 
@@ -130,7 +149,7 @@ export class HonkService {
     // Telegram refuses the delete (older than 48 hours, or no right to delete): cut the message down instead.
     try {
       if (reason === 'handled') await api.editMessageReplyMarkup(honk.chatId, honk.messageId, {});
-      else await api.editMessageText(honk.chatId, honk.messageId, reason === 'closed' ? closedHonkText(honk) : replacedHonkText(honk), HTML_OPTIONS);
+      else await api.editMessageText(honk.chatId, honk.messageId, shrunkText(honk, reason), HTML_OPTIONS);
       return 'shrunk';
     } catch (editError) {
       if (isNotModified(editError)) return 'shrunk';
@@ -140,14 +159,27 @@ export class HonkService {
     }
   }
 
+  /** The assignee email of each person by the email of their state, where the register ties them to one; null when Linear does not answer. */
+  private async assigneeEmails(): Promise<Map<string, string> | null> {
+    const { store, people, users, logger } = this.options;
+    try {
+      const { recipients } = await reminderDirectory({ store, people, users: await users.read() });
+      return new Map(recipients.map(({ entry, assigneeEmail }) => [entry.linearEmail.toLowerCase(), assigneeEmail]));
+    } catch (error) {
+      logError(logger, error, 'honk_users_failed');
+      return null;
+    }
+  }
+
   /**
    * Removes the handled messages whose 24 hours are up, every live message
    * but the newest about one task for one person, and the live ones whose
-   * task is completed, canceled, in the done state, deleted or no longer
-   * assigned to the person. Run at startup and with every poll.
+   * task is completed, canceled, in the done state, deleted, no longer
+   * assigned to the person or no longer to be shown in the chat. Handled ones
+   * go early for the last two reasons only. Run at startup and with every poll.
    */
   async sweep(): Promise<HonkSweepSummary> {
-    const { store, linear, logger, clock, doneStateName } = this.options;
+    const { store, linear, logger, clock, doneStateName, config } = this.options;
     const now = clock();
     const summary: HonkSweepSummary = { deleted: 0, shrunk: 0, gone: 0, failed: 0 };
     const tally = (result: Removal): void => {
@@ -161,38 +193,45 @@ export class HonkService {
 
     let live = await store.listAllLiveHonks();
     const superseded = supersededHonks(live);
-    for (const honk of superseded) tally(await this.remove(honk, 'replaced'));
-    const dropped = new Set(superseded);
+    for (const { honk, reason } of superseded) tally(await this.remove(honk, reason));
+    const dropped = new Set(superseded.map(({ honk }) => honk));
     live = live.filter((honk) => !dropped.has(honk));
-    if (live.length > 0) {
+    // Handled and not yet due: still to be seen, so the rule of places holds for them too.
+    const pressed = await store.listHandledHonksDue(new Date(now.getTime() + HANDLED_LIFETIME_MS));
+    if (live.length + pressed.length > 0) {
       const people = new Map((await store.listPeople()).map((person) => [person.id, person]));
       const byPerson = new Map<string, HonkRecord[]>();
-      for (const honk of live) byPerson.set(honk.personId, [...(byPerson.get(honk.personId) ?? []), honk]);
+      for (const honk of [...live, ...pressed]) byPerson.set(honk.personId, [...(byPerson.get(honk.personId) ?? []), honk]);
+      const assignees = await this.assigneeEmails();
       for (const [personId, honks] of byPerson) {
         const person = people.get(personId);
         if (!person) {
           for (const honk of honks) await store.markHonkGone(honk.chatId, honk.messageId);
           continue;
         }
-        let openIds: Set<string>;
+        if (assignees === null) continue;
+        const assignee = assignees.get(person.email) ?? person.email;
+        const shownIn = (issue: LinearIssue, { chatId }: HonkRecord): boolean => placeOf(config, issue)?.chatId === chatId;
+        let assigned: Map<string, LinearIssue>;
         try {
-          const issues = await listAssigned(linear, person.email);
-          openIds = new Set(issues.filter((issue) => isOpen(issue, doneStateName)).map((issue) => issue.id));
+          assigned = new Map((await listAssigned(linear, assignee)).map((issue) => [issue.id, issue]));
         } catch (error) {
           logError(logger, error, 'honk_issue_fetch_failed');
           continue;
         }
         for (const honk of honks) {
-          if (openIds.has(honk.issueId)) continue;
-          // Absent from the list: make sure with the issue itself before a message is removed.
-          try {
-            const issue = await linear.getIssue(honk.issueId);
-            if (issue && isAssignedTo(issue, person.email) && isOpen(issue, doneStateName)) continue;
-          } catch (error) {
-            logError(logger, error, 'honk_issue_fetch_failed');
-            continue;
+          let issue = assigned.get(honk.issueId) ?? null;
+          if (issue === null || !isOpen(issue, doneStateName)) {
+            // Not in the person's open work: make sure with the issue itself before a message is removed.
+            try {
+              issue = await linear.getIssue(honk.issueId);
+            } catch (error) {
+              logError(logger, error, 'honk_issue_fetch_failed');
+              continue;
+            }
           }
-          tally(await this.remove(honk, 'closed'));
+          if (issue !== null && !(isAssignedTo(issue, assignee) && shownIn(issue, honk))) tally(await this.remove(honk, 'moved'));
+          else if (honk.state !== 'handled' && (issue === null || !isOpen(issue, doneStateName))) tally(await this.remove(honk, 'closed'));
         }
       }
     }

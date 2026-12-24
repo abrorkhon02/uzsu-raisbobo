@@ -116,9 +116,9 @@ describe('linear_batch for an exec', () => {
     h.model.script(
       tool('linear_batch', {
         steps: [
-          { action: 'create', team: 'OPS', title: 'Homework for Bek', assignee: 'Bek' },
-          { action: 'create', team: 'OPS', title: 'Homework for Zorro', assignee: 'Zorro Nobody' },
-          { action: 'create', team: 'OPS', title: 'Homework for Amina', assignee: 'Amina' },
+          { action: 'create', team: 'OPS', title: 'Homework for Bek', assignee: 'Bek', no_due_date: true },
+          { action: 'create', team: 'OPS', title: 'Homework for Zorro', assignee: 'Zorro Nobody', no_due_date: true },
+          { action: 'create', team: 'OPS', title: 'Homework for Amina', assignee: 'Amina', no_due_date: true },
         ],
       }),
       text('Written by the model.'),
@@ -248,6 +248,47 @@ async function officerHarness(): Promise<{ target: Harness; linear: FakeLinear; 
   await target.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: officer.id, linearId: olim.id, source: 'card', now: target.now.value });
   return { target, linear, officer };
 }
+
+describe('a new task with an owner and no due date', () => {
+  const task = { team: 'OPS', title: 'Print posters', assignee: 'Bek' };
+  const askedOnce = async (name: string, input: unknown) => {
+    h.model.script(tool(name, input), text('By when?'));
+    await h.send(privateText(TG.amina, 'please'));
+    return h.model.toolResults(1)[0]!;
+  };
+
+  it('posts no card and tells the model to ask by when', async () => {
+    const result = await askedOnce('create_issue', task);
+
+    expect(result.is_error).toBeFalsy();
+    const body = JSON.parse(result.content as string) as { status: string; note: string };
+    expect(body.status).toBe('not_proposed');
+    expect(body.note).toContain('"By when?"');
+    expect(body.note).toContain('without a date nobody is reminded');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(h.linear.mutations).toEqual([]);
+  });
+
+  it('posts the card when the asker has no date', async () => {
+    await askedOnce('create_issue', { ...task, no_due_date: true });
+
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([expect.stringContaining('Print posters')]);
+  });
+
+  it('asks one question for a batch and posts no card, not even for its dated step', async () => {
+    const result = await askedOnce('linear_batch', {
+      steps: [
+        { action: 'create', ...task },
+        { action: 'create', ...task, title: 'Book the room' },
+        { action: 'create', ...task, title: 'Order food', due_date: '2026-12-22' },
+      ],
+    });
+
+    expect(JSON.parse(result.content as string)).toMatchObject({ status: 'not_proposed' });
+    expect(h.model.toolResults(1)).toHaveLength(1);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+});
 
 describe('linear_batch for an officer', () => {
   it('stops before the third step when access is revoked after the second, and says so on the card', async () => {

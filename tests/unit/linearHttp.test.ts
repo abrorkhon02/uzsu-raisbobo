@@ -247,15 +247,17 @@ describe('HttpLinearClient', () => {
     expect(sent[0]!.query).toContain('isGroup');
   });
 
-  it('reads the labels of an issue and bounds the nested connection', async () => {
-    const { linear, sent } = client([json({ data: { issue: { ...ISSUE, labels: { nodes: [{ id: 'l1', name: 'Event' }, { id: 'l3', name: 'design' }, { name: 'bad' }] } } } }), json({ data: { issue: ISSUE } })]);
+  it('reads the labels of an issue, bounds the nested connection and gives no names when there are more', async () => {
+    const { linear, sent } = client([json({ data: { issue: { ...ISSUE, labels: { nodes: [{ id: 'l1', name: 'Event' }, { id: 'l3', name: 'design' }, { name: 'bad' }] } } } }), json({ data: { issue: ISSUE } }), json({ data: { issue: { ...ISSUE, labels: { nodes: [{ id: 'l1', name: 'Event' }], pageInfo: { hasNextPage: true } } } } })]);
 
     const issue = await linear.getIssue('OPS-12');
     const plain = await linear.getIssue('OPS-12');
+    const cut = await linear.getIssue('OPS-12');
 
     expect(issue).toMatchObject({ labels: ['Event', 'design'], labelIds: ['l1', 'l3'] });
     expect(plain).not.toHaveProperty('labels');
-    expect(sent[0]!.query).toContain('labels(first: 20) { nodes { id name } }');
+    expect(cut).not.toHaveProperty('labels');
+    expect(sent[0]!.query).toContain('labels(first: 50) { nodes { id name } pageInfo { hasNextPage } }');
   });
 
   it('sends the title and the label delta of an update, and the labels of a new issue', async () => {

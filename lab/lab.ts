@@ -12,6 +12,7 @@ import type { Mailbox } from '../src/mail/config';
 import type { ModelClient } from '../src/model/client';
 import { buildKeyterms, elevenLabsTranscriber, type Transcriber } from '../src/model/transcribe';
 import { syncKnowledge } from '../src/notion/sync';
+import { parseDepartments } from '../src/reminders/departments';
 import { findRecipient } from '../src/reminders/directory';
 import { scheduleEvery } from '../src/scheduler';
 import { PrismaStore } from '../src/store/prismaStore';
@@ -148,13 +149,13 @@ export async function startLab(settings: LabSettings, logger: Logger, parts: Lab
     reminders: {
       mode: 'all',
       workspaces: [linear],
-      departments: {
+      departments: parseDepartments({
         chatId: CHATS.leadership,
         departments: [
           { key: 'operations', name: 'Operations', emoji: '🛠', topicId: 2, members: [lab('bahrom').email, lab('anora').email] },
           { key: 'it', name: 'IT', emoji: '💻', topicId: 3, members: [lab('jahon').email, lab('sardor').email] },
         ],
-      },
+      }),
       doneStateName: 'In Review',
       reminderHour: 9,
     },

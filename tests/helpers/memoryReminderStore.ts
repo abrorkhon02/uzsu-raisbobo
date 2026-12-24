@@ -159,7 +159,7 @@ export class MemoryReminderStore implements ReminderStore {
 
   findMessageOwner(chatId: number, messageId: number): Promise<PersonRecord | null> {
     const reminder = this.reminders.find((r) => r.chatId === chatId && r.messageId === messageId);
-    const personId = reminder?.personId ?? this.announced.get(`${chatId}:${messageId}`);
+    const personId = this.honks.get(`${chatId}:${messageId}`)?.personId ?? reminder?.personId ?? this.announced.get(`${chatId}:${messageId}`);
     return Promise.resolve(this.reminderPeople.find((p) => p.id === personId) ?? null);
   }
 
@@ -238,7 +238,10 @@ export class MemoryReminderStore implements ReminderStore {
         const { identifier, title, url, teamName } = reminder;
         return { issueId, identifier, title, url, teamName };
       }
-      return this.seen.get(personId)?.get(issueId) ?? null;
+      const seen = this.seen.get(personId)?.get(issueId);
+      if (seen) return seen;
+      const post = [...this.honks.values()].filter((h) => h.personId === personId && h.issueId === issueId).sort((a, b) => b.postedAt.getTime() - a.postedAt.getTime())[0];
+      return post === undefined ? null : { issueId, identifier: post.identifier, title: post.title, url: post.url, teamName: '' };
     });
   }
 

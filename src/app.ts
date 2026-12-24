@@ -493,6 +493,7 @@ export function createApp(options: AppOptions): App {
         // Without config/access.json only the people of people.json are written to.
         mayUse: (userId: number) =>
           register.on ? access.useStatus(userId, { fresh: true }) : Promise.resolve(options.people.byTelegramId(userId) ? 'allowed' : 'denied'),
+        inChat: (userId: number, chatId: number) => access.probeMember(userId, chatId),
         details,
         // Without config/access.json the reminders keep their people.json rules.
         ...(register.on

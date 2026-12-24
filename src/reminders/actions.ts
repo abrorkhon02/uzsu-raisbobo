@@ -9,7 +9,7 @@ import type { People, Person } from '../people';
 import type { Store } from '../store/types';
 import * as copy from './copy';
 import { addDays, berlinDate } from './dates';
-import type { DepartmentsConfig } from './departments';
+import { placeOf, taskChats, type DepartmentsConfig } from './departments';
 import { personByStateEmail, personByTelegramId, findRecipient, reminderDirectory } from './directory';
 import type { LinearUsers } from './dueReads';
 import { HANDLED_LIFETIME_MS } from './honks';
@@ -18,6 +18,7 @@ import { firstName, isOpen, isRemoved, snapshotOf } from './issues';
 import { DONE_PREFIX, GOT_IT_PREFIX, LIST_DATA, SNOOZE_PREFIX, STOP_PREFIX, WALK_PREFIX } from './keyboards';
 import { memberOf, type Member } from './members';
 import type { IssueSnapshot, ReminderRecord } from './types';
+import type { TaskPosts } from './posts';
 import { Walk, type Screen, type Walker } from './walk';
 
 export interface ActionOptions {
@@ -27,8 +28,10 @@ export interface ActionOptions {
   logger: Logger;
   doneStateName: string;
   clock: Clock;
-  /** The department group, where reminders are posted. */
+  /** The groups where reminders are posted. */
   departments: DepartmentsConfig;
+  /** The links to the posts about the tasks of a private message. */
+  posts: Pick<TaskPosts, 'links'>;
   /** The Linear users, which tie an assignee to a person of the register. */
   users: Pick<LinearUsers, 'read'>;
   /** With the access register: whether a person may use the bot right now, asked past the cache; anyone else gets an empty answer. */
@@ -47,17 +50,16 @@ const REMINDER_BUTTON = new RegExp(`^(?:${[DONE_PREFIX, GOT_IT_PREFIX, SNOOZE_PR
 /**
  * The buttons under a reminder or a new-task message: Done, Got it,
  * Tomorrow and Stop for this task, and the way through a list of several
- * tasks. They sit in private chats and in the department group (the
- * Superheroes group). Only the person the task is assigned to may use them,
+ * tasks. They sit in private chats and in the groups that show tasks. Only the person the task is assigned to may use them,
  * matched by Telegram id through the people register, and only while they may
  * use the bot.
  */
 export function actionsComposer(options: ActionOptions): Composer<BotContext> {
-  const { store, linear, people, logger, doneStateName, departments, clock, users, mayUse } = options;
+  const { store, linear, people, logger, doneStateName, departments, clock, users, posts, mayUse } = options;
   const composer = new Composer<BotContext>();
   // Two presses of Done on one issue must not both write to Linear.
   const lock = new KeyedLock();
-  const walk = new Walk({ store, linear, logger, doneStateName });
+  const walk = new Walk({ store, linear, logger, doneStateName, posts });
   /** Done presses this process carried out; a second press on one must not turn the page of a list or take the name off the line. */
   const doneHere = new Set<string>();
 
@@ -85,11 +87,13 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     return lock.run(`message:${message?.chat.id}:${message?.message_id}`, next);
   });
 
-  /** Reminders live in the department group and in private chats; a press anywhere else is stale. */
+  const chats = taskChats(departments);
+
+  /** Reminders live in the groups that show tasks and in private chats; a press anywhere else is stale. */
   async function target(ctx: BotContext): Promise<Target | null> {
     const message = ctx.callbackQuery?.message;
     const isPrivate = message?.chat.type === 'private';
-    if (!message || !(isPrivate || message.chat.id === departments.chatId)) {
+    if (!message || !(isPrivate || chats.includes(message.chat.id))) {
       await ctx.answerCallbackQuery({ text: copy.toast.stale });
       return null;
     }
@@ -147,9 +151,21 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     return found ? { ...found, person: owner.person } : null;
   }
 
+  /** Whether a group may still show the task. Without an answer from Linear the line stays as it was: the chat has read the title already. */
+  async function mayShow(where: Target, issueId: string): Promise<boolean> {
+    if (where.isPrivate) return true;
+    try {
+      const issue = await linear.getIssue(issueId);
+      return issue === null || placeOf(departments, issue)?.chatId === where.chatId;
+    } catch (error) {
+      logError(logger, error, 'reminder_place_failed');
+      return true;
+    }
+  }
+
   /** What a press leaves behind: in a list the next task under the line, otherwise the line alone. */
   async function settle(ctx: BotContext, where: Target, owner: Member, issueId: string, line: string): Promise<void> {
-    await edit(ctx, where, await afterPress(where, owner, issueId, line));
+    await edit(ctx, where, (await mayShow(where, issueId)) ? await afterPress(where, owner, issueId, line) : { text: copy.movedHonkText });
     await dismiss(where);
   }
 
