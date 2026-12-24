@@ -672,7 +672,7 @@ describe('the words Rais is told to use', () => {
 
   it('asks for "will have no owner" for a task proposed without anyone', async () => {
     expect(await field('create_issue', 'assignee')).toBe(
-      'A person name from list_people, or an @username of a registered person. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.',
+      'The name or @username of the person the task is for, never only in its title. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.',
     );
   });
 });

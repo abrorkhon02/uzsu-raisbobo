@@ -3048,13 +3048,16 @@ export class ToolRunner {
       } catch (error) {
         const reason = stepProblem(error);
         if (reason === null) throw error;
-        if (error instanceof AssigneeError) misses.push(error.miss);
+        if (error instanceof AssigneeError) {
+          misses.push(error.miss);
+          continue;
+        }
         leftOff.set(reason.problem, [...(leftOff.get(reason.problem) ?? []), stepWhat(step)]);
         if (reason.hint !== undefined) hints.add(reason.hint);
       }
     }
-    if (misses.length > 0) throw new ToolInputError(`No card yet: ${missClauses(misses, true).join('. ')}. ${CORRECT_NAMES}`);
     const notes = [...leftOff].map(([problem, off]) => `Not done: ${joinedNames(off, 'and')}: ${problem}`);
+    if (misses.length > 0) throw new ToolInputError(`No card yet: ${[`${missClauses(misses, true).join('. ')}.`, ...notes.map((note) => `${note}.`)].join(' ')} ${CORRECT_NAMES}`);
     if (steps.length * 2 < onCard.length) throw new ToolInputError(`${steps.length === 0 ? 'Nothing' : 'Only a few changes'} could be resolved, so no card was posted. ${notes.join(' ')}`, hints.size === 0 ? undefined : [...hints].join('; '));
     const left = input.steps.length - onCard.length;
     if (left > 0) notes.push(`${left} more ${left === 1 ? 'change is' : 'changes are'} not on this card; send ${left === 1 ? 'it' : 'them'} in your next message.`);

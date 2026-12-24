@@ -862,6 +862,35 @@ describe('who a task is given to', () => {
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
   });
 
+  it('asks which one when a first name of people.json is also that of someone who could get the task, and only then', async () => {
+    await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: TG.amina.id, source: 'people', now: h.now.value });
+    await h.rawStore.insertRegisterPerson({ name: 'Bek Karimov', email: 'bek.k@uzsu.example', source: 'card', now: h.now.value });
+    await h.rawStore.insertRegisterPerson({ name: 'Amina Sabirova', email: 'amina.s@uzsu.example', source: 'card', now: h.now.value });
+    h.linear.users.push({ id: 'lu-amina-s', name: 'Amina Sabirova', email: 'amina.s@uzsu.example' });
+    h.model.script(tool('assign', { identifier: 'OPS-12', person: 'Amina' }), text('Which Amina?'));
+    await h.send(privateText(TG.amina, 'give OPS-12 to Amina'));
+
+    expect(toolError()).toBe('Amina could be Amina or Amina Sabirova; find_people looks up names and @usernames');
+
+    // The other Bek has no account in Linear.
+    h.model.script(tool('assign', { identifier: 'OPS-13', person: 'Bek' }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'give OPS-13 to Bek'));
+
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([expect.stringContaining('Assign to Bek')]);
+  });
+
+  it('says on a card with owners which task has nobody', async () => {
+    const steps = [
+      { action: 'create', team: 'OPS', title: 'Order badges', assignee: 'Bek', no_due_date: true },
+      { action: 'create', team: 'OPS', title: 'Order tea', no_due_date: true },
+    ];
+    h.model.script(tool('linear_batch', { steps }), text('Card is waiting.'));
+
+    await h.send(privateText(TG.amina, 'two tasks'));
+
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['2 Linear changes\n\n1. Create in Operations: Order badges, Bek\n2. Create in Operations: Order tea, nobody assigned']);
+  });
+
   it('never takes the account of a namesake with another surname', async () => {
     h.linear.users[0] = { id: 'lu-amina', name: 'Amina Sabirova', email: 'amina@uzsu.example' };
     h.model.script(tool('assign', { identifier: 'OPS-13', person: 'Amina Karimova' }), text('Not found.'));
@@ -882,15 +911,36 @@ describe('who a task is given to', () => {
     expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['Create issue in Operations\n\nPrint posters\nZarina Yusupova']);
   });
 
-  it('does not take a Linear account named by a first name alone for one of two people with that name and no account of their own', async () => {
-    for (const name of ['Timur Aliyev', 'Timur Saidov']) await h.rawStore.insertRegisterPerson({ name, source: 'card', now: h.now.value });
-    h.linear.users.push({ id: 'lu-timur', name: 'Timur', email: 't@uzsu.example' });
-    h.model.script(tool('assign', { identifier: 'OPS-12', person: 'Timur Aliyev' }), text('Which Timur?'));
+  /** Register names, Linear users and what comes of a written name: the name on the card, or the refusal. */
+  type Case = [string, { register?: { name: string; email?: string; source?: 'telegram' }[]; linear?: { name: string; email: string }[]; written: string; given?: string; refused?: string }];
+  const cases: Case[] = [
+    ['someone only Linear knows', { linear: [{ name: 'Jasur Tursunov', email: 'j@x.example' }], written: 'Jasur Tursunov', given: 'jasur tursunov j@x.example' }],
+    ['a name the register spells another way than Linear', { register: [{ name: 'Oyatulloh Rahimov', email: 'o@x.example' }], linear: [{ name: 'Oyatullo Rahimov', email: 'o@x.example' }], written: 'Oyatullo Rahimov', given: 'oyatulloh rahimov o@x.example' }],
+    ['a person held under another address than in Linear', { register: [{ name: 'Umid Karimov', email: 'private@x.example' }], linear: [{ name: 'Umid Karimov', email: 'umid@x.example' }], written: 'Umid Karimov', given: 'umid karimov umid@x.example' }],
+    ['the only one known by that first name', { register: [{ name: 'Umid', email: 'umid@x.example' }], linear: [{ name: 'Umid', email: 'umid@x.example' }], written: 'Umid Karimov', given: 'umid umid@x.example' }],
+    ['a first name in Linear alone, when somebody else is known by it', { register: [{ name: 'Jasur Karimov' }], linear: [{ name: 'Jasur', email: 'j@x.example' }], written: 'Jasur', refused: 'Jasur could be Jasur or Jasur Karimov' }],
+    ['a full name whose person has no account, never the account of a namesake', { register: [{ name: 'Jasur Karimov' }], linear: [{ name: 'Jasur', email: 'j@x.example' }], written: 'Jasur Karimov', refused: 'Jasur Karimov has no active account in that Linear workspace' }],
+    ['a full name of which only Linear knows the first', { linear: [{ name: 'Jasur', email: 'j@x.example' }], written: 'Jasur Karimov', refused: 'Jasur Karimov could be Jasur' }],
+    ['two Linear users of one name', { linear: [{ name: 'Jasur Tursunov', email: 'j@x.example' }, { name: 'Jasur Karimov', email: 'k@x.example' }], written: 'Jasur', refused: 'Jasur could be Jasur Tursunov or Jasur Karimov' }],
+    ['a name somebody only gave their own Telegram profile', { register: [{ name: 'Jasur Tursunov', source: 'telegram' }], written: 'Jasur Tursunov', refused: 'I could not find Jasur Tursunov among the people I know' }],
+    ['an address, which is not said again', { linear: [{ name: 'Jasur Tursunov', email: 'j@x.example' }], written: 'jasur@x.example', refused: 'I could not find that address among the people I know' }],
+  ];
+  it.each(cases)('settles %s', async (_, { register = [], linear = [], written, given, refused }) => {
+    for (const { name, email, source = 'card' } of register) await h.rawStore.insertRegisterPerson({ name, ...(email === undefined ? {} : { email }), source, now: h.now.value });
+    for (const user of linear) h.linear.users.push({ id: `lu ${user.email}`, ...user });
+    h.model.script(tool('assign', { identifier: 'OPS-12', person: written }), text('Fine.'));
 
-    await h.send(privateText(TG.amina, 'give OPS-12 to Timur Aliyev'));
+    await h.send(privateText(TG.amina, 'give it away'));
 
-    expect(toolError()).toBe('Timur Aliyev could be Timur Aliyev or Timur Saidov; find_people looks up names and @usernames');
-    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    const card = h.tg.cardsIn(TG.amina.id)[0];
+    if (refused !== undefined) {
+      expect(toolError().split(';')[0]).toBe(refused);
+      expect(card).toBeUndefined();
+      return;
+    }
+    await h.press(TG.amina, card!, DO_IT);
+    const { args } = h.linear.mutations[0]!;
+    expect(`${/Assign to (.*?)(?: \(|\n)/.exec(`${card!.text}\n`)![1]!.toLowerCase()} ${(args[1] as { assigneeId: string }).assigneeId.slice(3)}`).toBe(given);
   });
 
   it('puts six people named in full on one card with six owners', async () => {
@@ -916,13 +966,13 @@ describe('who a task is given to', () => {
   });
 
   it('posts no card when a person is not found, and names everyone missing in one sentence', async () => {
-    const steps = ['Bek', 'Zorro Nobody', 'Nadia Nowhere', 'Amina'].map((assignee) => ({ action: 'create', team: 'OPS', title: `Task for ${assignee}`, assignee, no_due_date: true }));
+    const steps = [...['Bek', 'Zorro Nobody', 'Nadia Nowhere', 'Amina'].map((assignee) => ({ action: 'create', team: 'OPS', title: `Task for ${assignee}`, assignee, no_due_date: true })), { action: 'comment', identifier: 'OPS-999', text: 'Done.' }];
     h.model.script(tool('linear_batch', { steps }), text('Who are they?'));
 
     await h.send(privateText(TG.amina, 'four tasks'));
 
     expect(toolError()).toBe(
-      'No card yet: I could not find Zorro Nobody or Nadia Nowhere among the people I know. Correct the names, find_people helps, and call again now with every step. Ask the person only when that does not settle it, and never leave an owner out on your own.',
+      'No card yet: I could not find Zorro Nobody or Nadia Nowhere among the people I know. Not done: comment on OPS-999: no issue OPS-999 in Linear. Correct the names, find_people helps, and call again now with every step. Ask the person only when that does not settle it, and never leave an owner out on your own.',
     );
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
   });
