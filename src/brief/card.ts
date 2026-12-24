@@ -8,7 +8,7 @@ import type { BriefCard, BriefData, BriefIssueLine, BriefMeeting, BriefTeamGroup
 const LONDON = 'Europe/London';
 /** Rows of one section; the rest is a count. */
 const ROWS = 8;
-const SPECIAL = /[\\`*_[\]<>#~|]/g;
+const SPECIAL = /[\\`*_[\]>#~|]/g;
 
 const plain = (value: string): string => singleLine(value).replace(SPECIAL, '\\$&');
 const days = (count: number): string => `${count} ${count === 1 ? 'day' : 'days'}`;

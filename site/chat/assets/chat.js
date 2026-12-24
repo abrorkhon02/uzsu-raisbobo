@@ -22,6 +22,7 @@ import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=00a5fd78781e';
 import { routinesPage } from './routines.js?v=6ecaf948728b';
+import { briefBlocks, isBrief } from './brief.js?v=3020f5fcfa04';
 import { feedbackForm } from './feedbackForm.js?v=73e95e7a8326';
 import { feedbackCases } from './feedbackCases.js?v=b84480887256';
 import { chatCalls, conversationStore } from './conversations.js?v=7606390cef50';
@@ -1956,9 +1957,10 @@ function answerBubble(row, state, withRow, options) {
   let taken = [];
   // Two sections or more stand as cards, the text before them as a bubble.
   const deck = readBlocks(row.markdown).filter((block) => block.opener !== undefined).length > 1;
+  const brief = isBrief(options.question, row);
   const blocks = drawNumbered(row.markdown, row, (text) => {
     taken = [];
-    const drawn = deck ? cardsOf(text).map(richCard) : readBlocks(text).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener)))));
+    const drawn = brief ? briefBlocks(text) : deck ? cardsOf(text).map(richCard) : readBlocks(text).map((block) => (block.opener === undefined ? block.node : el('p', null, el('b', null, ...parseInline(block.opener)))));
     return takeSources(drawn, taken);
   });
   // The tables of a card are laid out as in a thread; those of a bubble scroll sideways.
@@ -1971,6 +1973,7 @@ function answerBubble(row, state, withRow, options) {
   if (selectable) children.push(toolbar(row, state, options));
   const classes = ['ai'];
   if (deck) classes.push('deck');
+  if (brief) classes.push('brief');
   if (wide) classes.push('wide');
   if (state.highlight === row.id) classes.push('hl');
   return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(selectable ? { 'data-action': 'select', tabindex: '0' } : {}) }, ...children);
@@ -2056,6 +2059,7 @@ function messageNodes(state, ctx, options) {
   // While its files go up the question is not with Rais yet.
   const thinking = thinks(state) ? [THINKING(state.run)] : [];
   let previous = null;
+  let asked = null;
   const newest = state.rows.findLast((row) => row.role === 'rais' && !spots.hidden.has(row.id));
   for (const row of state.rows) {
     if (row.local === true && tail.length > 0) {
@@ -2080,6 +2084,7 @@ function messageNodes(state, ctx, options) {
     const reaction = reactionIn(state, row);
     const chip = reaction === undefined ? [] : [chipRow(row, reaction)];
     if (row.role === 'user') {
+      asked = row;
       const bubble = userBubble(row, state, ctx.skills);
       nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip, ...wordsUnder(row), ...memoryLines(row));
       place(spots.after.get(row.id));
@@ -2094,7 +2099,7 @@ function messageNodes(state, ctx, options) {
       const under = actions ?? (row.thread === undefined ? null : el('div', { class: 'foot' }, threadWay(row)));
       // The button stands right under the answer, where the line of its thread comes; actions without one follow the cards.
       const close = row.thread === undefined ? [] : [under];
-      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, withRow, options), ...chip, ...memoryLines(row), ...close);
+      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, withRow, { ...options, question: asked }), ...chip, ...memoryLines(row), ...close);
       place(spots.after.get(row.id));
       if (actions !== null && row.thread === undefined) nodes.push(actions);
     }

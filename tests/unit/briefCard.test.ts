@@ -87,10 +87,10 @@ describe('the brief as the app shows it', () => {
 });
 
 describe('the meetings of the day', () => {
-  it('takes the own meetings of this Berlin day that have not ended, soonest first', async () => {
+  it('takes what is left of this Berlin day, asked for or invited to, soonest first', async () => {
     const store = new MemoryStore();
     const add = async (id: string, startAt: string, endAt: string, creatorTelegramId = 7001): Promise<void> => {
-      const meeting = { id, eventId: id, title: id, startAt: new Date(startAt), endAt: new Date(endAt), inviteeCount: 0, creatorTelegramId, chatId: 7001, threadId: null, createdAt: NOW };
+      const meeting = { id, eventId: id, title: id, startAt: new Date(startAt), endAt: new Date(endAt), inviteeCount: 1, creatorTelegramId, chatId: 7001, threadId: null, createdAt: NOW };
       await store.reserveCalendarMeeting(meeting, null);
       await store.activateCalendarMeeting(id, `https://meet.google.com/${id}`);
     };
@@ -98,10 +98,15 @@ describe('the meetings of the day', () => {
     await add('early', '2026-12-24T09:00:00Z', '2026-12-24T09:30:00Z');
     await add('ended', '2026-12-24T06:00:00Z', '2026-12-24T06:30:00Z');
     await add('tomorrow', '2026-12-24T23:00:00Z', '2026-12-24T23:30:00Z');
-    await add('of-another', '2026-12-24T10:00:00Z', '2026-12-24T10:30:00Z', 7002);
+    await add('invited', '2026-12-24T10:00:00Z', '2026-12-24T10:30:00Z', 7002);
+    await add('of-others', '2026-12-24T11:00:00Z', '2026-12-24T11:30:00Z', 7002);
+    await store.insertRegisterPerson({ name: 'Amina Example', source: 'people', now: NOW, telegramId: 7001, email: 'amina@example.org' });
+    const google: Pick<Meetings, 'event'> = {
+      event: (eventId) => Promise.resolve({ attendees: [{ email: eventId === 'invited' ? 'amina@example.org' : 'bek@example.org' }], complete: true, etag: 'e' }),
+    };
 
-    const today = await meetingsToday(store, {} as Meetings, 7001, NOW);
+    const today = await meetingsToday(store, google as Meetings, 7001, NOW);
 
-    expect(today.meetings.map(({ title }) => title)).toEqual(['early', 'late']);
+    expect(today.meetings.map(({ title }) => title)).toEqual(['early', 'invited', 'late']);
   });
 });
