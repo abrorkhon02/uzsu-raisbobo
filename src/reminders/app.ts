@@ -12,13 +12,14 @@ import type { People } from '../people';
 import type { Store } from '../store/types';
 import { actionsComposer } from './actions';
 import { BoardService } from './boards';
-import type { DepartmentsConfig } from './departments';
+import { NO_GROUPS, taskChats, type DepartmentsConfig } from './departments';
 import { LinearUsers } from './dueReads';
 import { groupCommands } from './groupCommands';
 import { HonkService } from './honks';
 import { createMemberCommands } from './memberCommands';
 import type { ExecGate } from './members';
 import { NewTaskService } from './newTasks';
+import { TaskPosts } from './posts';
 import { privateComposer } from './private';
 import { syncCommands } from './profile';
 import { ReminderService, type ReminderMode } from './reminders';
@@ -27,7 +28,7 @@ export interface RemindersOptions {
   mode: ReminderMode;
   /** The register's owner; the only person served in owner mode. */
   owner?: number;
-  /** The department topics (config/departments.json): boards, group commands and the way back for people without a private chat. Used in `all` mode only. */
+  /** The groups that show tasks (config/departments.json): posts, boards and commands. Used in `all` mode only. */
   departments: DepartmentsConfig | null;
   /** One client per Linear workspace. */
   workspaces: readonly LinearClient[];
@@ -58,6 +59,8 @@ export interface RemindersDeps extends RemindersOptions {
   /** The people who get the morning brief. */
   briefRecipients: readonly number[];
   mayUse: (telegramId: number) => Promise<AccessStatus>;
+  /** Whether a person is in a chat right now, asked of Telegram past the cache. */
+  inChat: (telegramId: number, chatId: number) => Promise<AccessStatus>;
   botUsername: () => string | undefined;
   people: People;
   logger: Logger;
@@ -99,31 +102,34 @@ export function createReminders(deps: RemindersDeps): Reminders {
   const { store, linear, people, logger, clock, api, mode, owner, groupChatId, doneStateName, reminderHour, details, execGate, botUsername, mayUse } = deps;
   // Without topics nothing is ever posted in the group, which is what owner mode promises.
   const labels = deps.workspaces.flatMap((workspace) => workspace.workspaceLabels?.() ?? []);
-  const label = deps.departments?.workspace;
-  const knownWorkspace = label !== undefined && labels.includes(label);
-  if (mode === 'all' && deps.departments !== null && !knownWorkspace) {
-    logger.warn({ event: 'group_posts_off', reason: label === undefined ? 'no_workspace' : 'unknown_workspace' }, 'nothing is posted in the group: config/departments.json names no known Linear workspace');
+  const configured = mode === 'all' ? (deps.departments ?? NO_GROUPS) : NO_GROUPS;
+  const known = configured.groups.filter(({ boards }) => boards.length > 0 && boards.every(({ workspace }) => labels.includes(workspace)));
+  for (const { boards } of configured.groups.filter((group) => !known.includes(group))) {
+    logger.warn({ event: 'group_posts_off', reason: boards.length === 0 ? 'no_workspace' : 'unknown_workspace' }, 'nothing is posted in a group: config/departments.json names no known Linear workspace for it');
   }
-  const inGroup = mode === 'all' && knownWorkspace;
-  const departments = inGroup && deps.departments !== null ? deps.departments : { chatId: groupChatId, departments: [] };
+  const departments = known.length > 0 ? { ...configured, groups: known } : NO_GROUPS;
+  const chats = taskChats(departments);
+  const inGroup = chats.length > 0;
   const shared = { store, linear, people, logger, doneStateName };
   const gate = execGate ? { execGate } : {};
+
+  const users = new LinearUsers(deps.workspaces, clock);
+  const honks = new HonkService({ store, linear, api, logger, clock, doneStateName, config: departments, people, users });
+  const posts = new TaskPosts({ store, api, logger, clock, config: departments, honks, inChat: deps.inChat, botUsername, ...gate });
 
   const boards = new BoardService({ store, linear, api, config: departments, people, doneStateName, logger, clock });
   const members = createMemberCommands({ ...shared, clock, reminderHour, departments });
 
-  const users = new LinearUsers(deps.workspaces, clock);
   const composer = new Composer<BotContext>();
   // In owner mode nobody else is served; without an owner that is nobody at all, since no Telegram id is 0.
   const only = mode === 'owner' ? (owner ?? 0) : undefined;
   const served = only === undefined ? composer : composer.filter((ctx) => ctx.from?.id === only);
-  served.use(actionsComposer({ ...shared, clock, departments, users, ...(execGate ? { mayUse } : {}) }));
+  served.use(actionsComposer({ ...shared, clock, departments, users, posts, ...(execGate ? { mayUse } : {}) }));
   if (inGroup) served.use(groupCommands({ config: departments, boards, members, logger, details, mayUse, ...gate }));
   served.use(privateComposer({ ...shared, clock, reminderHour, departments, details, mayUse, ...gate }));
 
-  const honks = new HonkService({ store, linear, api, logger, clock, doneStateName });
   const service = new ReminderService({
-    ...shared, honks, api, clock, reminderHour, departments, mode, botUsername, ...gate,
+    ...shared, posts, api, clock, reminderHour, departments, mode,
     ...(owner === undefined ? {} : { owner }),
     workspaces: deps.workspaces,
     briefRecipients: deps.briefRecipients,
@@ -131,7 +137,7 @@ export function createReminders(deps: RemindersDeps): Reminders {
     mayUse,
   });
   const newTasks = new NewTaskService({
-    ...shared, honks, api, clock, departments, botUsername, ...gate,
+    ...shared, posts, api, clock, departments, groupChatId, ...gate,
     users,
     ...(only === undefined ? {} : { only }),
   });
@@ -156,9 +162,9 @@ export function createReminders(deps: RemindersDeps): Reminders {
     newTasks,
     honks,
     poll,
-    syncCommands: () => syncCommands(api, inGroup ? departments.chatId : undefined),
+    syncCommands: () => syncCommands(api, chats),
     syncProfile: async () => {
-      await syncCommands(api, inGroup ? departments.chatId : undefined).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
+      await syncCommands(api, chats).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
     },
     idle: async () => {
       await Promise.all([service.idle(), polling]);

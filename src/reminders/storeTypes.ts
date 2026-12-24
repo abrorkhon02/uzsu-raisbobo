@@ -29,7 +29,7 @@ export interface ReminderStore {
    */
   clearPause(personId: string, expected?: Date): Promise<boolean>;
   /**
-   * The person whose reminder or announcement is the message in a group
+   * The person whose post, reminder or announcement is the message in a group
    * chat, or null when the bot posted no such message.
    */
   findMessageOwner(chatId: number, messageId: number): Promise<PersonRecord | null>;
@@ -81,8 +81,8 @@ export interface ReminderStore {
 
   /**
    * What a message about an issue was built from: the newest delivered
-   * reminder, else the announcement of the issue as a new task. Null when
-   * neither exists.
+   * reminder, else the announcement of the issue as a new task, else the
+   * newest post in a group, which knows no team name. Null when none exists.
    */
   findSnapshot(personId: string, issueId: string): Promise<IssueSnapshot | null>;
 

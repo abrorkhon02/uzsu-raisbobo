@@ -52,7 +52,7 @@ export interface LinearIssue {
   assigneeId: string | null;
   assigneeName: string | null;
   assigneeEmail: string | null;
-  /** Names of the labels on the issue. */
+  /** Names of all labels on the issue; absent when the source gave none or not all of them. */
   labels?: string[];
   /** Ids of the labels on the issue, for an update that adds or removes some. */
   labelIds?: string[];

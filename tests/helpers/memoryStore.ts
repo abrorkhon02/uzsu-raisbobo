@@ -11,7 +11,7 @@ import type { MailWatchState } from '../../src/mail/types';
 import type { BatchResult } from '../../src/services/batchPages';
 import type { EndedRow } from '../../src/services/cardEnd';
 import { titleOfStored, UNTITLED } from '../../src/conversationTitle';
-import { FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
+import { AT_MOST_ONCE_PREFIXES, FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from '../../src/store/types';
 import { isBefore } from '../../src/memory/history';
 import type {
   CalendarAccount,
@@ -462,7 +462,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   releaseInterruptedJobRuns(): Promise<number> {
     let count = 0;
     for (const [key, row] of this.jobRuns) {
-      if (row.status === 'running' && !key.startsWith('patch-note:')) {
+      if (row.status === 'running' && !AT_MOST_ONCE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
         this.jobRuns.delete(key);
         count += 1;
       }

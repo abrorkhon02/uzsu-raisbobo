@@ -17,10 +17,10 @@ const invoice = { id: 'a1', identifier: 'OPS-1', title: 'Pay the invoice', dueDa
 const hall = { id: 'a2', identifier: 'OPS-2', title: 'Book the hall', dueDate: '2026-10-31' };
 const flyers = { id: 'a3', identifier: 'OPS-3', title: 'Print flyers', dueDate: '2026-10-27' };
 
-const LIST = '👴 PSST. Three things of yours.\n\nToday\n• OPS-1 Pay the invoice · 28 Oct\n\nIn 3 days\n• OPS-2 Book the hall · 31 Oct\n\nLate\n• OPS-3 Print flyers · 27 Oct';
-const INVOICE = '👴 1 of 3. Due today.\nOPS-1 Pay the invoice\nOperations · Wed 28 Oct';
-const HALL = '👴 2 of 3. Due in 3 days.\nOPS-2 Book the hall\nOperations · Sat 31 Oct';
-const FLYERS = '👴 3 of 3. Is this one finished?\nOPS-3 Print flyers\nOperations · Tue 27 Oct\n\nIf not, maybe move the deadline in Linear.';
+const LIST = '👴 PSST. Three things of yours.\n\nToday\n• OPS-1 Pay the invoice · 28 Oct\nOpen in group\n\nIn 3 days\n• OPS-2 Book the hall · 31 Oct\nOpen in group\n\nLate\n• OPS-3 Print flyers · 27 Oct\nOpen in group';
+const INVOICE = '👴 1 of 3. Due today.\nOPS-1 Pay the invoice\nOperations · Wed 28 Oct\nOpen in group';
+const HALL = '👴 2 of 3. Due in 3 days.\nOPS-2 Book the hall\nOperations · Sat 31 Oct\nOpen in group';
+const FLYERS = '👴 3 of 3. Is this one finished?\nOPS-3 Print flyers\nOperations · Tue 27 Oct\nOpen in group\n\nIf not, maybe move the deadline in Linear.';
 
 /** Amina's morning message with three tasks. */
 async function morning(): Promise<Harness> {
@@ -91,7 +91,7 @@ describe('going through the list', () => {
 
     expect(shown(h).text).toBe(`✅ OPS-1 Pay the invoice · already closed\n📅 OPS-2 Book the hall · moved to Fri 6 Nov\n\n${FLYERS}`);
     await tap(h, 'Back to the list');
-    expect(shown(h).text).toBe('👴 PSST. Is this one finished?\nOPS-3 Print flyers\nOperations · Tue 27 Oct\n\nIf not, maybe move the deadline in Linear.');
+    expect(shown(h).text).toBe('👴 PSST. Is this one finished?\nOPS-3 Print flyers\nOperations · Tue 27 Oct\nOpen in group\n\nIf not, maybe move the deadline in Linear.');
   });
 
   it("never shows the new title of a task that went to somebody else", async () => {
@@ -169,6 +169,6 @@ describe('going through the list the day after', () => {
 
     await tap(h, 'Go through them');
 
-    expect(shown(h).text).toBe('👴 1 of 3. Is this one finished?\nOPS-1 Pay the invoice\nOperations · Wed 28 Oct\n\nIf not, maybe move the deadline in Linear.');
+    expect(shown(h).text).toBe('👴 1 of 3. Is this one finished?\nOPS-1 Pay the invoice\nOperations · Wed 28 Oct\nOpen in group\n\nIf not, maybe move the deadline in Linear.');
   });
 });

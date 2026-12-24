@@ -97,7 +97,7 @@ const ISSUE_FIELDS = `
   team { id key name }
   state { id name type position }
   assignee { id name email }
-  labels(first: 20) { nodes { id name } }
+  labels(first: 50) { nodes { id name } pageInfo { hasNextPage } }
   trashed
   archivedAt
 `;
@@ -996,12 +996,15 @@ function parseIssue(value: unknown): LinearIssue | null {
   };
 }
 
-function parseLabels(value: unknown): { labels: string[]; labelIds: string[] } | Record<string, never> {
-  const nodes = asObject(value)?.nodes;
+/** The names only when every label was read, because a missing one may decide who may see the issue. */
+function parseLabels(value: unknown): { labels?: string[]; labelIds?: string[] } {
+  const connection = asObject(value);
+  const nodes = connection?.nodes;
   if (!Array.isArray(nodes)) return {};
   const parsed = nodes.flatMap((node) => {
     const label = parseLabel(node);
     return label ? [label] : [];
   });
-  return { labels: parsed.map((label) => label.name), labelIds: parsed.map((label) => label.id) };
+  const complete = asObject(connection?.pageInfo)?.hasNextPage !== true;
+  return { ...(complete ? { labels: parsed.map((label) => label.name) } : {}), labelIds: parsed.map((label) => label.id) };
 }

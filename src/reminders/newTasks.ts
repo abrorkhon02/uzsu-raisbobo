@@ -6,18 +6,17 @@ import { People } from '../people';
 import type { Store } from '../store/types';
 import { newTaskText, privateNewTaskText } from './copy';
 import { isQuietHour } from './dates';
-import { departmentOf, isGroupTask, workspaceOf, type DepartmentEntry, type DepartmentsConfig } from './departments';
+import { workspaceOf, type DepartmentsConfig } from './departments';
 import { reminderDirectory, type Recipient } from './directory';
 import type { LinearUsers } from './dueReads';
-import type { HonkService } from './honks';
-import { isOpen, listAssigned, snapshotOf } from './issues';
+import { hasSameAssignee, isOpen, listAssigned, snapshotOf } from './issues';
 import { reminderKeyboard } from './keyboards';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
-import { sendInGroup, sendPrivately } from './privateSend';
+import type { TaskPosts } from './posts';
+import { sendPrivately } from './privateSend';
 import type { ExecGate, Member } from './members';
 import { liftDoneMutes } from './reminders';
 import { loadRoster } from './roster';
-import type { IssueSnapshot } from './types';
 
 export interface NewTaskServiceOptions {
   store: Store;
@@ -31,13 +30,13 @@ export interface NewTaskServiceOptions {
   logger: Logger;
   clock: Clock;
   doneStateName: string;
-  /** Where announcements go. */
+  /** The groups, for the line that ends a pause. */
   departments: DepartmentsConfig;
-  /** Keeps track of the messages posted, so that old ones are removed. */
-  honks: HonkService;
+  posts: TaskPosts;
+  /** The Superheroes group, whose exec rule decides who is served. */
+  groupChatId: number;
   /** With the access register: only execs in the reminders group are read from Linear and written to. */
   execGate?: ExecGate;
-  botUsername: () => string | undefined;
 }
 
 /** What one poll did, in counts only. */
@@ -47,7 +46,7 @@ export interface NewTaskSummary {
   paused: number;
   /** People left out because the access register denies them as an exec in the reminders group; a failed lookup counts under failures. */
   withheld: number;
-  /** Notices that reached nobody: the person has not started the bot, and the task cannot go to a department topic. */
+  /** Notices that reached nobody: the person has not started the bot, and the task has no place in a group. */
   unreached: number;
   /** People whose existing issues were recorded silently. */
   seeded: number;
@@ -55,7 +54,7 @@ export interface NewTaskSummary {
   unresolved: number;
   /** Private notices sent. */
   announced: number;
-  /** Notices posted in a department topic instead. */
+  /** Notices posted in a group instead. */
   posted: number;
   /** New tasks kept for later because of the quiet hours. */
   held: number;
@@ -64,8 +63,7 @@ export interface NewTaskSummary {
 
 /**
  * Announces an issue newly assigned to a person of config/people.json in
- * private, or, when they have not started the bot, in the topic of their
- * department. A person's first poll only
+ * private, or, when they have not started the bot, in the place of the task. A person's first poll only
  * records their current issues, so nobody is flooded; from then on an issue
  * the bot has not seen assigned to them is announced once. Announcing is
  * claim-then-send, like the reminders: the (person, issue) slot is taken
@@ -82,7 +80,7 @@ export class NewTaskService {
     const quiet = isQuietHour(now);
     const summary: NewTaskSummary = { people: 0, paused: 0, withheld: 0, unreached: 0, seeded: 0, unresolved: 0, announced: 0, posted: 0, held: 0, failures: 0 };
     const execGate = this.options.execGate;
-    const roster = await loadRoster({ store, people: only === undefined ? people : new People(people.all.filter((person) => person.telegramId === only)), logger, ...(execGate ? { gate: { execGate, chatId: departments.chatId } } : {}) });
+    const roster = await loadRoster({ store, people: only === undefined ? people : new People(people.all.filter((person) => person.telegramId === only)), logger, ...(execGate ? { gate: { execGate, chatId: this.options.groupChatId } } : {}) });
     summary.failures += roster.failures;
     summary.withheld += roster.withheld;
     const recipients = await this.recipients().catch((error: unknown) => {
@@ -92,14 +90,14 @@ export class NewTaskService {
     for (const member of roster.members) {
       summary.people += 1;
       try {
-        await endExpiredPause({ store, api: this.options.api, departments, logger }, member.person, member.entry, now);
+        const recipient = recipients?.get(member.entry.telegramId);
+        await endExpiredPause({ store, api: this.options.api, departments, logger }, member.person, member.entry, now, recipient?.assigneeEmail);
         if (recipients === null) {
           summary.failures += 1;
           continue;
         }
         // Someone Linear does not know has no tasks to record yet. Seeding them now would announce
         // every task they already have as new on the day their account appears, so wait for it.
-        const recipient = recipients.get(member.entry.telegramId);
         if (recipient === undefined) {
           summary.unresolved += 1;
           continue;
@@ -169,7 +167,7 @@ export class NewTaskService {
   }
 
   private async announce(member: Member, issue: LinearIssue, summary: NewTaskSummary): Promise<void> {
-    const { store, departments } = this.options;
+    const { store } = this.options;
     const { person, entry } = member;
     const snapshot = snapshotOf(issue);
     if (!(await store.claimSeen(person.id, snapshot))) return;
@@ -194,9 +192,7 @@ export class NewTaskService {
     }
     // Possibly delivered: never announced a second time.
     if (result.outcome === 'uncertain') return;
-    const department = departmentOf(departments, entry.linearEmail);
-    if (department && isGroupTask(departments, issue.id)) await this.postInGroup(member, department, issue, snapshot, summary);
-    else summary.unreached += 1;
+    await this.postInGroup(member, issue, summary);
   }
 
   /** The buttons under the message find their person through this record. */
@@ -206,23 +202,33 @@ export class NewTaskService {
     });
   }
 
-  private async postInGroup(member: Member, department: DepartmentEntry, issue: LinearIssue, snapshot: IssueSnapshot, summary: NewTaskSummary): Promise<void> {
-    const { store, clock, departments } = this.options;
+  /** The list the task came from may be minutes old, so the task is read again: only what Linear says now decides the place and the text. */
+  private async postInGroup(member: Member, listed: LinearIssue, summary: NewTaskSummary): Promise<void> {
+    const { store, posts, linear, logger, doneStateName } = this.options;
     const { person, entry } = member;
-    const { chatId } = departments;
-    const result = await sendInGroup(this.options, { chatId, topicId: department.topicId }, newTaskText(snapshot, issue.dueDate, mentionOf(entry)), snapshot);
-    if (result.outcome === 'sent') {
-      summary.posted += 1;
-      await this.recordNotice(person.id, issue.id, chatId, result.messageId);
-      const { identifier, title, url } = snapshot;
-      await this.options.honks.record({ chatId, messageId: result.messageId, personId: person.id, issueId: issue.id, kind: 'NEW_TASK', identifier, title, url, postedAt: clock() });
+    let issue: LinearIssue | null;
+    try {
+      issue = await linear.getIssue(listed.id);
+    } catch (error) {
+      logError(logger, error, 'new_task_read_failed');
+      await store.releaseSeen(person.id, listed.id);
+      summary.failures += 1;
       return;
     }
-    if (result.outcome === 'refused') {
+    if (issue === null || !isOpen(issue, doneStateName) || !hasSameAssignee(issue, listed)) return;
+    const place = posts.placeOf(issue);
+    const status = place === null ? 'denied' : await posts.admits(member, place);
+    if (place === null || status === 'denied') {
+      summary.unreached += 1;
+      return;
+    }
+    const { outcome } = status === 'unknown' ? ({ outcome: 'refused' } as const) : await posts.send(member, issue, place, 'NEW_TASK', newTaskText(snapshotOf(issue), issue.dueDate, mentionOf(entry)));
+    if (outcome === 'sent') summary.posted += 1;
+    if (outcome === 'refused') {
       await store.releaseSeen(person.id, issue.id);
       summary.failures += 1;
     }
     // A bot that was removed from the group is not asked again every five minutes, and a post that may be out is never repeated.
-    if (result.outcome === 'unreachable') summary.unreached += 1;
+    if (outcome === 'unreachable') summary.unreached += 1;
   }
 }

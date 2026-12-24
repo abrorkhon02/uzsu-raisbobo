@@ -1,20 +1,25 @@
 {
-  "chatId": -1001234567890,
-  "workspace": "MAIN",
-  "departments": [
+  "groups": [
     {
-      "key": "operations",
-      "name": "Operations",
-      "emoji": "🛠",
-      "topicId": 11,
-      "members": ["amina@example.org", "bek@example.org"]
+      "chatId": -1001111111111,
+      "boards": [{ "workspace": "DE_IT", "team": "UZSP" }],
+      "departments": [
+        { "key": "de_operations", "name": "Operations", "emoji": "🛠", "topicId": 11, "members": ["amina@example.org"] },
+        { "key": "de_infocom", "name": "InfoCom", "emoji": "📣", "topicId": 12, "members": ["dilnoza@example.org"] }
+      ],
+      "leadershipFor": ["lead.de@example.org"]
     },
     {
-      "key": "infocom",
-      "name": "InfoCom",
-      "emoji": "📣",
-      "topicId": 12,
-      "members": ["dilnoza@example.org"]
+      "chatId": -1002222222222,
+      "boards": [{ "workspace": "UK_EXEC", "team": "UZC" }],
+      "departments": [
+        { "key": "uk_operations", "name": "Operations", "emoji": "🛠", "topicId": 21, "members": ["bek@example.org"] }
+      ],
+      "leadershipFor": ["lead.uk@example.org"]
     }
-  ]
+  ],
+  "leadership": {
+    "DE": { "chatId": -1003333333333 },
+    "UK": { "chatId": -1004444444444, "topicId": 31 }
+  }
 }

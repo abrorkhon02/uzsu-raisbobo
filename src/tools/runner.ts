@@ -608,6 +608,8 @@ interface Proposal {
   left?: number;
   /** Due dates the card has another day for than the model named; told to the model alone. */
   moved?: string[];
+  /** A new task on it has an owner and no date: no card, the asker is asked first. */
+  askDue?: boolean;
 }
 
 /** The largest group whose members are given to the model before it answers. */
@@ -629,6 +631,15 @@ function stepProblem(error: unknown): { problem: string; hint?: string | undefin
 /** The fields of a tool result that hold a date; the model reads them as people do, and answers in that form. */
 const DATE_FIELDS: ReadonlySet<string> = new Set(['date', 'due', 'due_date', 'target_date', 'asked_at', 'answered_at']);
 const readableDates = (key: string, value: unknown): unknown => (typeof value === 'string' && DATE_FIELDS.has(key) ? readableDate(value) : value);
+
+/** A new task with an owner and no date is never reminded, so its card waits until the asker was asked once. One made from a reply does not wait: the next message no longer replies to its source. */
+const lacksDueDate = (task: Pick<ToolInput<'create_issue'>, 'assignee' | 'due_date' | 'no_due_date' | 'from_reply'>): boolean =>
+  task.assignee !== undefined && task.due_date === undefined && task.no_due_date !== true && task.from_reply !== true;
+
+const DUE_QUESTION = {
+  status: 'not_proposed',
+  note: "No card yet. Ask one question in the asker's language, such as \"By when?\", covering every new task without a date, and add in a few words that without a date nobody is reminded. Call again with due_date, or with no_due_date true when they have no date or name none.",
+} as const;
 
 const ok = (value: unknown, links?: readonly string[]): ToolOutcome => ({ content: JSON.stringify(value, readableDates), isError: false, ...(links === undefined || links.length === 0 ? {} : { links }) });
 const fail = (message: string): ToolOutcome => ({ content: JSON.stringify({ error: message }), isError: true });
@@ -2710,7 +2721,8 @@ export class ToolRunner {
   private async buildProposal(name: ToolName, input: unknown, askerName: string, scope: OfficerScope | null, context: ToolContext): Promise<Proposal> {
     const { taken, moved } = this.withDueDates(name, input);
     if (name === 'linear_batch') return { ...(await this.buildBatch(taken as ToolInput<'linear_batch'>, askerName, scope, context)), moved };
-    return { payload: await this.buildPayload(name, taken, askerName, scope, context), notes: [], moved };
+    const payload = await this.buildPayload(name, taken, askerName, scope, context);
+    return { payload, notes: [], moved, askDue: name === 'create_issue' && lacksDueDate(taken as ToolInput<'create_issue'>) };
   }
 
   /**
@@ -2743,7 +2755,8 @@ export class ToolRunner {
    * leads with them; without a turn the model is told to name them itself.
    */
   private async postProposal(proposal: Proposal, context: ToolContext): Promise<ToolOutcome> {
-    const { payload, notes, hints = [], left = 0, moved = [] } = proposal;
+    const { payload, notes, hints = [], left = 0, moved = [], askDue = false } = proposal;
+    if (askDue) return ok(DUE_QUESTION);
     const cards = context.turn?.cards;
     const posted = await this.post(payload, context);
     const outcome = moved.length === 0 || posted.isError ? posted : ok({ ...(JSON.parse(String(posted.content)) as object), due_dates: moved, due_dates_note: DUE_DATES_NOTE });
@@ -2957,9 +2970,11 @@ export class ToolRunner {
     const notes: string[] = [];
     const hints = new Set<string>();
     const labelCache = new Map<string, Promise<LinearLabel[]>>();
+    let askDue = false;
     for (const [index, step] of onCard.entries()) {
       try {
         steps.push(await this.buildStep(askerName, step, scope, context, labelCache));
+        if (step.action === 'create' && lacksDueDate(step)) askDue = true;
       } catch (error) {
         const reason = stepProblem(error);
         if (reason === null) throw error;
@@ -2975,7 +2990,7 @@ export class ToolRunner {
     if (this.options.actions.batchPageStarts(payload) === null) {
       throw new ToolInputError('A step is too long to show on a card. Shorten its text and propose the changes again. Nothing was proposed.');
     }
-    return { payload, notes, hints: [...hints], left };
+    return { payload, notes, hints: [...hints], left, askDue };
   }
 
   /** One linear_batch step resolved by the builder of its single tool. */

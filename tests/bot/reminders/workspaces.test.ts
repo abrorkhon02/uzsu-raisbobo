@@ -75,11 +75,14 @@ describe('reminders over two workspaces', () => {
     inMain('1');
     inDesign('1');
 
-    expect(await h.app.reminders.run()).toMatchObject({ sent: 1, posted: 0, failures: 0 });
+    expect(await h.app.reminders.run()).toMatchObject({ sent: 1, posted: 1, failures: 0 });
 
     const texts = h.tg.textsTo(TG.amina.id);
     expect(texts).toHaveLength(1);
     expect(texts[0]!.match(/(OPS|DES)-\d/g)!.sort()).toEqual(['DES-1', 'OPS-1']);
+    // Only the workspace of the group is posted there.
+    expect(ops()).toHaveLength(1);
+    expect(ops()[0]).toContain('OPS-1');
   });
 
   it('keep a person of a workspace that cannot be read waiting, and send nothing for them', async () => {

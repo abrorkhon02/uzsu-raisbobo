@@ -71,6 +71,7 @@ export function makeIssue(spec: IssueSpec): LinearIssue {
     assigneeId,
     assigneeName: assigneeId ? (LINEAR_USERS[assigneeId]?.name ?? 'Someone') : null,
     assigneeEmail: assigneeId ? (LINEAR_USERS[assigneeId]?.email ?? null) : null,
+    labels: [],
     description: null,
     trashed: spec.trashed ?? false,
     archivedAt: spec.archivedAt ?? null,

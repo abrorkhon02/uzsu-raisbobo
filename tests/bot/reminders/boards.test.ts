@@ -205,7 +205,9 @@ describe('pinning', () => {
       await h.app.poll();
     }
     expect((await h.store.getBoard('ops'))!.pinned).toBe(false);
-    expect(h.logs.join('').match(/board_pin_failed/g)!.length).toBeGreaterThanOrEqual(6);
+    expect(h.tg.calls.filter((c) => c.method === 'pinChatMessage' && c.failed)).toHaveLength(6);
+    // One line per board, not one per try.
+    expect(h.logs.join('').match(/board_pin_failed/g)).toHaveLength(2);
     advance(5 * 60 * 1000);
     await h.app.poll();
     expect((await h.store.getBoard('ops'))!.pinned).toBe(true);

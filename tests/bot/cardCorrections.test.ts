@@ -203,7 +203,7 @@ describe('a card that corrects a waiting one', () => {
     const steps = [
       { action: 'create', team: 'OPS', title: 'Order badges' },
       { action: 'create', team: 'OPS', title: 'Order lanyards' },
-      { action: 'create', team: 'OPS', title: 'Order tape', assignee: 'Bek' },
+      { action: 'create', team: 'OPS', title: 'Order tape', assignee: 'Bek', no_due_date: true },
     ];
     h.model.script(tool('linear_batch', { steps }), text(''));
     await h.send(groupText(TG.member, GROUP_ID, `${BOT_MENTION} create tasks badges, lanyards, and tape for Bek`));

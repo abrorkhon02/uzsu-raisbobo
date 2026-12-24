@@ -63,8 +63,9 @@ async function main(): Promise<void> {
   const logger = createLogger(env.LOG_LEVEL);
   // A missing routes file turns application alerts off; a malformed one stops the start
   // (checked in loadRuntimeConfig, where every team lead must be an exec with the register).
-  // A missing departments file turns the boards and the posts in the group off; a malformed one, or one for another group, stops the start.
-  const departments = loadDepartments(env.GROUP_CHAT_ID);
+  // A missing departments file turns the boards and the posts in the group off; a malformed one, or one that names a chat other than an exec group, stops the start.
+  const execChats = register.groups.filter(({ kind }) => kind === 'exec').map(({ chatId }) => chatId);
+  const departments = loadDepartments(env.GROUP_CHAT_ID, execChats);
   // The calendar needs all three settings; a missing one turns it off, a malformed one stops the start.
   const calendarConfig = loadCalendarConfig(env);
 

@@ -1,6 +1,7 @@
 import { berlinDate, type IsoDate } from '../clock';
 import type { GitHubClient } from '../github/types';
 import type { HealthChecker, HealthLine } from '../health/checks';
+import { workspaceCountry } from '../linear/country';
 import type { LinearClient, LinearIssue } from '../linear/types';
 import { addDays, DAYS_BEFORE } from '../reminders/dates';
 import type { Recipient } from '../reminders/directory';
@@ -104,8 +105,6 @@ export function collectLinear(
   };
 }
 
-const COUNTRY_LABEL = /^(DE|UK)_/i;
-
 /** The country of an issue from its workspace label, the prefix of the merged id (DE_IT:..., UK_EXEC:...). */
 export function issueCountry(issue: LinearIssue): BriefCountry | null {
   return idCountry(issue.id);
@@ -113,9 +112,7 @@ export function issueCountry(issue: LinearIssue): BriefCountry | null {
 
 function idCountry(id: string): BriefCountry | null {
   const at = id.indexOf(':');
-  if (at <= 0) return null;
-  const match = COUNTRY_LABEL.exec(id.slice(0, at));
-  return match ? (match[1]!.toUpperCase() as BriefCountry) : null;
+  return at <= 0 ? null : workspaceCountry(id.slice(0, at));
 }
 
 /** Counts per country that has open issues, or an empty list when any issue has no known country. */

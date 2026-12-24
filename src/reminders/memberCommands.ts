@@ -7,12 +7,12 @@ import type { People } from '../people';
 import type { Store } from '../store/types';
 import * as copy from './copy';
 import { addDays, berlinDate, berlinInstant } from './dates';
-import { isGroupTask, type DepartmentsConfig } from './departments';
+import { placeOf, type DepartmentsConfig } from './departments';
 import { isOpen, listAssigned, orderTasks } from './issues';
 import { personByTelegramId } from './directory';
 import { tasksKeyboard } from './keyboards';
 import { memberOf, type Member } from './members';
-import { mentionOf, postInTopic } from './pauses';
+import { mentionOf, postInHomes, type PostedLine } from './pauses';
 
 export const MIN_PAUSE_DAYS = 1;
 export const MAX_PAUSE_DAYS = 14;
@@ -29,10 +29,10 @@ export interface MemberCommandOptions {
   departments: DepartmentsConfig;
 }
 
-/** The answer to /pause or /resume, and the topic the lasting ⏸ or ▶️ line went to (null when none was posted). */
+/** The answer to /pause or /resume, and where the ⏸ or ▶️ line went. */
 export interface Outcome {
   answer: string;
-  lineTopic: number | null;
+  lines: PostedLine[];
 }
 
 /** The sender as a member, or the line a private chat answers a stranger. */
@@ -40,9 +40,9 @@ export type Connected = { ok: true; member: Member } | { ok: false; reason: 'str
 
 /**
  * What /pause, /resume and /tasks do for the sender. The private chat and the
- * department group share these: each returns the text of its answer and the
+ * groups share these: each returns the text of its answer and the
  * caller decides how it is sent. The pause and resume lines in the sender's
- * department topic are posted here, wherever the command came from.
+ * own topics are posted here, wherever the command came from.
  */
 export function createMemberCommands(options: MemberCommandOptions) {
   const { store, linear, people, logger, clock, doneStateName, reminderHour, departments } = options;
@@ -62,24 +62,24 @@ export function createMemberCommands(options: MemberCommandOptions) {
     const parsed = text === '' ? 7 : /^(\d{1,2})d?$/i.exec(text)?.[1];
     const days = Number(parsed);
     if (parsed === undefined || !Number.isInteger(days) || days < MIN_PAUSE_DAYS || days > MAX_PAUSE_DAYS) {
-      return { answer: copy.pauseUsage, lineTopic: null };
+      return { answer: copy.pauseUsage, lines: [] };
     }
     // The pause ends at the reminder hour on the end date, Berlin time.
     const endDate = addDays(berlinDate(clock()), days);
     await store.setPause(person.id, berlinInstant(endDate, reminderHour));
-    const lineTopic = await postInTopic(pauseDeps(ctx), entry, copy.pausedPost(mentionOf(entry), endDate));
-    return { answer: copy.pauseConfirmed(endDate, reminderHour), lineTopic };
+    const lines = await postInHomes(pauseDeps(ctx), entry, copy.pausedPost(mentionOf(entry), endDate));
+    return { answer: copy.pauseConfirmed(endDate, reminderHour), lines };
   }
 
   async function resume(ctx: BotContext, member: Member): Promise<Outcome> {
     const { person, entry } = member;
-    if (!(await store.clearPause(person.id))) return { answer: copy.notPaused, lineTopic: null };
-    const lineTopic = await postInTopic(pauseDeps(ctx), entry, copy.resumedPost(mentionOf(entry)));
-    return { answer: copy.resumeConfirmed, lineTopic };
+    if (!(await store.clearPause(person.id))) return { answer: copy.notPaused, lines: [] };
+    const lines = await postInHomes(pauseDeps(ctx), entry, copy.resumedPost(mentionOf(entry)));
+    return { answer: copy.resumeConfirmed, lines };
   }
 
-  /** The member's open tasks, soonest deadline first, with the URL buttons of the listed ones; shown in the group, only those of its workspace. */
-  async function tasks(member: Member, shown: 'private' | 'group' = 'private'): Promise<{ text: string; keyboard?: InlineKeyboard }> {
+  /** The member's open tasks, soonest deadline first, with the URL buttons of the listed ones; shown in a group, only those that have their place there. */
+  async function tasks(member: Member, shownIn?: number): Promise<{ text: string; keyboard?: InlineKeyboard }> {
     let issues: LinearIssue[];
     try {
       issues = await listAssigned(linear, member.person.email);
@@ -87,7 +87,7 @@ export function createMemberCommands(options: MemberCommandOptions) {
       logError(logger, error, 'tasks_fetch_failed');
       return { text: copy.tasksLinearDown };
     }
-    const open = orderTasks(issues.filter((issue) => isOpen(issue, doneStateName) && (shown === 'private' || isGroupTask(departments, issue.id))));
+    const open = orderTasks(issues.filter((issue) => isOpen(issue, doneStateName) && (shownIn === undefined || placeOf(departments, issue)?.chatId === shownIn)));
     if (open.length === 0) return { text: copy.tasksNone };
     const listed = open.slice(0, copy.MAX_TASKS_LISTED);
     const keyboard = tasksKeyboard(listed);
