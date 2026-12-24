@@ -893,7 +893,7 @@ Overrules: the button to the private chat in D-112.
 
 Decision: all cases of the Toaster, open and closed, are imported into Rais in one evening, and the Toaster then only leads to Rais. The same people read each case as before. An anonymous case keeps its key and gets no sender and no time. What Rais has no field for goes below the text. Nobody is told again of what happened before the move. `/start feedback` opens the question of `/feedback`, so the link from the Toaster takes one press.
 Why: owner, 2026-12-24, "Toaster, move it fully". Cases that are still open keep their readers, their senders and their keys, so the Toaster does not have to run on for them.
-Status: the import and `/start feedback` are built 2026-12-24. The handover is built in the repository of the Toaster. The move itself is open. The Toaster keeps its own copies until the owner decides on their deletion.
+Status: the import and `/start feedback` are built 2026-12-24. The handover is built in the repository of the Toaster. The move itself is postponed by the owner on 2026-12-24 ("we can skip that part", "for now") and starts only when the owner names it again. The Toaster keeps its own copies until the owner decides on their deletion.
 Overrules: Must 7 of the feedback plan (D-111), by which the Toaster ran on until its open cases were closed.
 
 ### D-121 2026-12-24 A skill is a name and a sentence
@@ -1028,3 +1028,10 @@ Decision: "Do all 6" becomes "Confirm all", "One by one" becomes "Check each", "
 Why: owner, 2026-12-24, on a picture of the list, and on the blue border around "7 skipped, nothing changed".
 Status: built 2026-12-24.
 Overrules: the button texts in D-104 and D-130.
+
+### D-140 2026-12-24 Nothing is released while Rais is being shown
+
+Decision: Rais was shown live to the Superheroes in the app on the evening of 2026-12-24, as a preview. No release runs between the announcement of a preview and the owner's word that it is over.
+Why: the owner announced the preview ("is in 10 mins, live chat app"). The pause of releases was set by the project chat, since a restart would interrupt it.
+Status: in force. The "/" commands wait for the owner's word.
+Overrules: nothing.
