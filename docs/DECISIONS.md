@@ -1035,3 +1035,10 @@ Decision: Rais was shown live to the Superheroes in the app on the evening of 20
 Why: the owner announced the preview ("is in 10 mins, live chat app"). The pause of releases was set by the project chat, since a restart would interrupt it.
 Status: in force. The "/" commands wait for the owner's word.
 Overrules: nothing.
+
+### D-142 2026-12-24 A routine is work Rais does at a set time
+
+Decision: a routine is a request in the person's own words with days and a time. It needs no skill. The daily brief is one of them, with its own days and time per person. Execs may run five at once. "Only when it matters" keeps a routine quiet when there is nothing to tell. In the chat Rais shows a card with Save, Edit and Cancel. Reminders leave the Routines page and get their own, where they can be deleted.
+Why: owner, 2026-12-24, "why is a routine is a reminder?", "we need a proper routines like: 1. Send me morning briefs at 9 AM everyday about my tasks for the day 2. Send me summaries of Superheroes chat everyday what happened the day before", "yes build the routines as drawn, plus only when it matters".
+Status: not started. Later, not decided: posting a routine to a group, watching a chat, preparing actions, preparation before each meeting, sharing a routine.
+Overrules: D-122 where it lists reminders under Routines, needs a skill for a schedule, sets a schedule without a card and allows three.
