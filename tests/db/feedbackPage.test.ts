@@ -5,6 +5,7 @@ import { parseFeedback } from '../../src/feedback/circles';
 import type { Transcriber } from '../../src/model/transcribe';
 import { startWebServer, type WebServer } from '../../src/web/server';
 import { post, signed, TOKEN } from '../helpers/chatWeb';
+import { text } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MINUTE, PEOPLE, START_TIME, testPrisma, TG, type Harness } from '../helpers/harness';
 import { BOT_INFO, plainText, privateText } from '../helpers/telegram';
 import { chat, OGG, raw, TRIP } from '../helpers/webConversations';
@@ -78,6 +79,11 @@ async function world({ on = true, transcribe }: { on?: boolean; transcribe?: Tra
   return { h, cases, ask, port: server.port };
 }
 
+/** Records a voice message as the page does and returns what the send of it says. */
+async function speak({ h, port }: World, userClientId: string): Promise<{ clientId: string; voice: true }> {
+  expect((await raw({ h, port, clockReads: { count: 0 }, close: () => Promise.resolve() }, 'voice', { 'x-client-id': userClientId, 'x-voice-type': 'audio/ogg' }, OGG)).status).toBe(200);
+  return { clientId: userClientId, voice: true };
+}
 /** The cards in a chat, without the board of its open cases. */
 const cardsIn = (h: Harness, chatId: number): string[] => h.tg.messagesTo(chatId).map(({ payload }) => plainText(String(payload.text))).filter((text) => !text.includes('Closed in the last 30 days:'));
 /** Every row of every table, as text. */
@@ -100,7 +106,7 @@ it('a named case about somebody goes with the name of its sender to the readers 
 
   const form = { ...FORM, persons: [{ id }] };
   const [, seen] = await ask(TG.dilnoza, { op: 'readers', ...form });
-  expect(seen).toEqual({ readers: ['Amina Testova', 'Admin Testova'], shown: expect.stringMatching(/^[\w-]{43}$/) as string });
+  expect(seen).toEqual({ readers: ['Amina Testova', 'Admin Testova'], named: true, shown: expect.stringMatching(/^[\w-]{43}$/) as string });
   const sent = await ask(TG.dilnoza, { op: 'send', request: REQUEST, ...form, text: WORDS, anonymous: false, shown: seen.shown });
   const { reference } = await prisma.feedbackCase.findFirstOrThrow();
   expect(sent).toEqual([200, { state: 'sent', reference }]);
@@ -152,7 +158,7 @@ it('a case is not stored while the page shows other readers than those of now, o
   const send = (shown: unknown) => ask(TG.dilnoza, { op: 'send', request: REQUEST, ...FORM, text: WORDS, anonymous: false, shown });
   const [, others] = await ask(TG.bek, { op: 'readers', ...FORM });
   const [, own] = await ask(TG.dilnoza, { op: 'readers', ...FORM });
-  expect(await send(others.shown)).toEqual([200, { state: 'readers_changed', readers: ['Bek Testova', 'Dilnoza Testova'], shown: own.shown }]);
+  expect(await send(others.shown)).toEqual([200, { state: 'readers_changed', readers: ['Bek Testova', 'Dilnoza Testova'], named: true, shown: own.shown }]);
 
   h.tg.setStatus(DE_TEAM, TG.amina.id, 'member');
   h.tg.memberCounts.set(DE_TEAM, 4);
@@ -220,12 +226,9 @@ it('a case opens, takes details and is withdrawn by its key or by the reference 
 
 it('an access key that is spoken starts no turn and is stored nowhere, its recording is let go, and a look that fails counts as a key', async () => {
   let said = 'The boat is open from 10am till 12pm';
-  const { h, ask, port } = await world({ transcribe: () => Promise.resolve({ text: said, seconds: 3 }) });
-  const speak = async (clientId: string) => {
-    expect((await raw({ h, port, clockReads: { count: 0 }, close: () => Promise.resolve() }, 'voice', { 'x-client-id': clientId, 'x-voice-type': 'audio/ogg' }, OGG)).status).toBe(200);
-    return { clientId, voice: true };
-  };
-  const unheard = await speak('client-0001');
+  const there = await world({ transcribe: () => Promise.resolve({ text: said, seconds: 3 }) });
+  const { h, ask } = there;
+  const unheard = await speak(there, 'client-0001');
   await prisma.$executeRawUnsafe('ALTER TABLE "feedback_cases" RENAME COLUMN "access_key_hash" TO "renamed_by_test"');
   try {
     expect(await ask(TG.amina, unheard, 'send')).toEqual([200, { state: 'access_key' }]);
@@ -235,11 +238,27 @@ it('an access key that is spoken starts no turn and is stored nowhere, its recor
   const [, { shown }] = await ask(TG.amina, { op: 'readers', ...FORM });
   const [, { key }] = await ask(TG.amina, { op: 'send', request: REQUEST, ...FORM, text: WORDS, anonymous: true, shown });
   said = `My key is ${[...String(key).replaceAll('-', '')].join(', ')}.`;
-  const spoken = await speak('client-0002');
+  const spoken = await speak(there, 'client-0002');
   expect(await ask(TG.amina, { ...spoken, new: 'chat' }, 'send')).toEqual([200, { state: 'access_key' }]);
   expect((await ask(TG.amina, { ...spoken, new: 'chat' }, 'send'))[1]).toEqual({ state: 'voice_gone' });
   expect([await prisma.chatMessage.count(), await prisma.conversation.count()]).toEqual([0, 0]);
   expect(h.model.requests).toEqual([]);
+});
+
+it('the feedback command, typed or spoken, is for neither the chat nor the model, and an ordinary question while feedback is off', async () => {
+  const there = await world({ transcribe: () => Promise.resolve({ text: '/feedback fix the door', seconds: 3 }) });
+  const { h, ask } = there;
+  expect(await ask(TG.amina, { clientId: REQUEST, text: '/feedback@rais_bot fix the door', new: 'chat' }, 'send')).toEqual([200, { state: 'feedback' }]);
+  const spoken = await speak(there, 'client-0001');
+  expect(await ask(TG.amina, { ...spoken, new: 'chat' }, 'send')).toEqual([200, { state: 'feedback' }]);
+  expect((await ask(TG.amina, { ...spoken, new: 'chat' }, 'send'))[1]).toEqual({ state: 'voice_gone' });
+  expect([await prisma.chatMessage.count(), await prisma.conversation.count()]).toEqual([0, 0]);
+  expect(h.model.requests).toEqual([]);
+
+  const off = await world({ on: false });
+  off.h.model.script(text('Noted.'));
+  expect(await off.ask(TG.amina, { clientId: REQUEST, text: '/feedback fix the door' }, 'send')).toMatchObject([200, { answer: { markdown: 'Noted.' } }]);
+  expect(JSON.stringify(off.h.model.requests.map(({ messages }) => messages))).toContain('/feedback fix the door');
 });
 
 it('an access key is refused in a note and in the title of a chat, which stay as they were', async () => {

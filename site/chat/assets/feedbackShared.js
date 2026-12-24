@@ -2,7 +2,7 @@
 // the lines of errors and the question before something is lost. Trees are mounted by the Markdown module and fields are
 // created here, so what a person writes reaches a page only as a field value or a text node.
 
-import { el, icon } from './common.js?v=4c3843422647';
+import { el, icon } from './common.js?v=98a0073fd3a5';
 import { mount } from './markdown.js?v=1dfb22f56072';
 import { CALM_MS, CURVE } from './motion.js?v=22ceab49f190';
 
@@ -70,7 +70,7 @@ export const question = ({ titleId, head, text, stay: [stayAction, stayLabel], g
       'div',
       { class: 'dlg', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
       el('h2', { id: titleId }, head),
-      el('p', null, text),
+      ...(text === undefined ? [] : [el('p', null, text)]),
       el('div', { class: 'row2' }, button('mb sec', stayAction, [stayLabel]), button('mb dang', goAction, [goLabel])),
     ),
   ),

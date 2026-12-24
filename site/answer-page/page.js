@@ -2,15 +2,16 @@
 // (the shared Markdown module) and mounted with createElement, createElementNS, setAttribute and
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
+import { feedbackWords } from './common.js?v=98a0073fd3a5';
 import './press.js?v=0d2309d2454c';
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { cards, mount as mountTree } from './markdown.js?v=1dfb22f56072';
-import { FOLLOWUP_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
+import { FOLLOWUP_KEY, followUpEntry, keyShaped, takeFromChat } from './handoff.js?v=a2e088128397';
 import { pageHold } from './layers.js?v=25f450368393';
-import { sourceLayers, sourceRow } from './sources.js?v=ed88ac5e53e9';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=47f17b1e8293';
+import { sourceLayers, sourceRow } from './sources.js?v=ed479fa147f0';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=777fabfb504c';
 
-export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=3566f8853dde';
+export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=a2e088128397';
 
 const AVATAR_SRC = '/a/assets/rais.png';
 
@@ -105,6 +106,27 @@ export function submitFollowUp(storage, pageId, value, hash, replace = (url) => 
   }
   replace(`/app${hash}`);
   return 'sent';
+}
+
+/** Sends the reader to the chat with the feedback form open. Only that much is stored, never what was written. */
+export function openFeedback(storage, hash, go = (url) => location.assign(url)) {
+  try {
+    storage.setItem(FOLLOWUP_KEY, JSON.stringify({ feedback: true }));
+  } catch {
+    return 'refused';
+  }
+  go(`/app${hash}`);
+  return 'sent';
+}
+
+/** Whether feedback is on for this person; null when that cannot be told. */
+async function feedbackOn(initData) {
+  try {
+    const response = await fetch('/api/chat/conversations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ initData }) });
+    return response.status === 200 ? (await response.json()).feedback === true : null;
+  } catch {
+    return null;
+  }
 }
 
 function isAnswer(value) {
@@ -250,11 +272,28 @@ function boot() {
   if (composer !== null && field !== null && send !== null) {
     const status = document.getElementById('followup-status');
     // A follow-up the WebView refuses to hand over stays in the field, marked as not sent until it changes.
-    const submit = () => {
-      if (submitFollowUp(storage, id, field.value, location.hash, (url) => location.replace(url), quoted?.at) !== 'refused') return;
+    const unsent = () => {
       composer.classList.add('failed');
       field.setAttribute('aria-invalid', 'true');
       if (status !== null) status.textContent = 'Follow-up wasn’t sent';
+    };
+    let asking = false;
+    const submit = async () => {
+      if (asking) return;
+      const value = field.value;
+      const command = feedbackWords(value) !== null;
+      if (command || keyShaped(value) !== null) {
+        asking = true;
+        const on = await feedbackOn(webApp?.initData ?? '');
+        asking = false;
+        if (field.value !== value) return;
+        // While feedback is on neither is handed over through storage: the command opens the form empty, and a key stays.
+        if (on !== false) {
+          if (!(on === true && command && openFeedback(storage, location.hash) === 'sent')) unsent();
+          return;
+        }
+      }
+      if (submitFollowUp(storage, id, value, location.hash, (url) => location.replace(url), quoted?.at) === 'refused') unsent();
     };
     composer.addEventListener('submit', (event) => {
       event.preventDefault();

@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { AnswerTurnDeps } from '../bot/answerTurn';
-import type { FeedbackDesk } from '../feedback/desk';
+import { namesPeople, type FeedbackDesk } from '../feedback/desk';
 import { factsOf } from '../feedback/draftCard';
 import { isReference } from '../feedback/keys';
 import { NAME_MIN, type Concerned } from '../feedback/people';
@@ -126,7 +126,10 @@ export function feedbackCalls({ answer, desk, now, mayCall }: FeedbackCallDeps):
     return factsOf({ ...draft, body: text, concerned: found });
   };
 
-  const seenBy = async (person: number, facts: CaseFacts, readers: Readers): Promise<Body> => ({ readers: await desk.readerNames(person, facts, readers), shown: sealOf(person, readers.readers) });
+  const seenBy = async (person: number, facts: CaseFacts, readers: Readers): Promise<Body> => {
+    const names = await desk.readerNames(person, facts, readers);
+    return { readers: names, named: namesPeople(names), shown: sealOf(person, readers.readers) };
+  };
 
   const sendOnce = async (sender: Sender, draft: Draft, text: string, anonymous: boolean, shown: string): Promise<ChatOutcome> => {
     const { telegramId } = sender;

@@ -1,6 +1,6 @@
 import type { Logger } from '../logger';
 import type { RegisterPerson, Store } from '../store/types';
-import { ROUTE_LABELS } from './copy';
+import { feedbackCopy, ROUTE_LABELS } from './copy';
 import type { DailyLimit } from './dailyLimit';
 import type { FeedbackDelivery } from './delivery';
 import { codeOf } from './errorCode';
@@ -21,6 +21,12 @@ export interface FeedbackDeskOptions {
   delivery: Pick<FeedbackDelivery, 'deliver'>;
   logger: Logger;
   background: (work: () => Promise<void>) => void;
+}
+
+/** Whether every entry of a reader list names a person: a role, or the line for one without a known name, does not. */
+export function namesPeople(readers: readonly string[]): boolean {
+  const others: readonly string[] = [...Object.values(ROUTE_LABELS), feedbackCopy.unnamedReader];
+  return readers.every((reader) => !others.includes(reader));
 }
 
 /** The rules of giving feedback and of keeping one's own cases that hold in the private chat and in the Mini App alike. */

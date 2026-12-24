@@ -2,8 +2,10 @@
 // lists hold, then the part of the page that shows it. A pick carries kind and id, or the words of a search. A name the
 // server told is shown and never sent, stored or logged.
 
-import { el, icon } from './common.js?v=4c3843422647';
+import { el, feedbackWords, icon } from './common.js?v=98a0073fd3a5';
 import { openLink, webAddress } from './links.js?v=52288b8c5115';
+
+export { feedbackWords };
 
 export const MAX_PICKS = 5;
 const MAX_ROWS = 8;
@@ -151,12 +153,6 @@ export function askOf(value, caret, tag = null) {
   if (slash !== null) return { type: 'slash', at: 0, q: slash[1] };
   const mention = mentionAt(before);
   return mention === null ? null : { type: 'at', ...mention };
-}
-
-/** The words after `/feedback` in a field, which open the feedback form instead of being sent; null for any other. */
-export function feedbackWords(value) {
-  const command = /^\s*\/feedback(?:\s+([\s\S]*))?$/i.exec(value);
-  return command === null ? null : (command[1] ?? '').trim();
 }
 
 /** The message in a field: without the tag of a chosen kind and what is typed under it. */

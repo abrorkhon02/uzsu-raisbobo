@@ -44,7 +44,7 @@ export type Belonging =
   /** Not feedback. Another command also ends the wait for a text or a name; `underQuestion`: it came under a question about a case, which stays out of it. */
   | { as: 'none'; otherCommand: boolean; underQuestion?: true };
 
-const COMMAND = /^\/feedback(?:@(\w+))?(?!\w)/i;
+export const COMMAND = /^\/feedback(?:@(\w+))?(?!\w)/i;
 /** What may stand between the command and the text. */
 const SEPARATORS = /^[\s:;,.!?\-\u2013\u2014]+/;
 

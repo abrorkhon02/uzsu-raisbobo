@@ -3,10 +3,10 @@
 // reaches the page only as a field value or a text node. Text, names and access keys live in memory only: none is
 // stored, logged or put into the address.
 
-import { el, icon } from './common.js?v=4c3843422647';
+import { el, icon, keepsOpen, keepsVertical } from './common.js?v=98a0073fd3a5';
 import {
   button, caller, COUNTRIES, countryName, FADE, field, HOLDS_KEY, KINDS, kindOf, LIMIT, line, make, movement, NOT_SENT, pageHead, question, TOO_LONG,
-} from './feedbackShared.js?v=157fecca6bb0';
+} from './feedbackShared.js?v=6a34f61b65d6';
 
 const FIND_AFTER_MS = 300;
 /** The fewest letters the register is searched with. */
@@ -23,7 +23,8 @@ const NO_SEARCH = 'Couldn’t search';
 
 const firstName = (name) => name.trim().split(/\s+/)[0];
 const LIST = new Intl.ListFormat('en-GB', { type: 'conjunction' });
-const firstNames = (names) => LIST.format(names.map(firstName));
+/** Who reads, in one line. Only the names of people are cut to the first; anything else is shown whole. */
+const inLine = ({ names, named }) => LIST.format(named ? names.map(firstName) : names);
 const initials = (name) =>
   name
     .trim()
@@ -37,9 +38,12 @@ const blank = () => ({ text: '', kind: 'FEEDBACK', country: null, persons: [], g
 /**
  * `api.feedback(op, fields)` is the call; `behind` what the page slides over; `toast` says words in the app's one toast, with
  * `{ done: true }` for what worked;
- * `mine` opens "My cases"; `opened` closes what else stands open; `moved` follows every change of what is open here.
+ * `mine` opens "My cases"; `opened` closes what else stands open, and is false when that asks first and runs `then`
+ * once it has gone; `covered` is whether another page holds unsent words; `moved` follows every change of what is open
+ * here.
  */
-export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, moved, focusElse }) {
+export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, covered, moved, focusElse }) {
+  const webApp = globalThis.Telegram?.WebApp ?? null;
   const { layer, slide: slidePage } = movement({ behind, reduced });
   const call = caller(api);
 
@@ -109,7 +113,8 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     persons: state.form.persons.map(({ id, name }) => (id === undefined ? { name } : { id })),
   });
 
-  const namesOf = (reply) => (reply.status === 200 && Array.isArray(reply.body?.readers) ? reply.body.readers.filter((name) => typeof name === 'string') : null);
+  const readersOf = (reply) =>
+    reply.status === 200 && Array.isArray(reply.body?.readers) ? { names: reply.body.readers.filter((name) => typeof name === 'string'), named: reply.body.named === true } : null;
 
   const askReaders = async () => {
     const turn = ++readersTurn;
@@ -120,8 +125,8 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     if (state.setup === null) return;
     const reply = await call('readers', draft());
     if (turn !== readersTurn) return;
-    const names = namesOf(reply);
-    if (names !== null) state.readers = { status: 'ok', names, shown: String(reply.body.shown) };
+    const readers = readersOf(reply);
+    if (readers !== null) state.readers = { status: 'ok', ...readers, shown: String(reply.body.shown) };
     else state.readers = { status: reply.body?.state === 'no_reader' ? 'none' : 'failed', names: [], shown: '' };
     paint();
     if (state.pick === 'seen') drawPick();
@@ -157,7 +162,7 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
 
   const seenRow = () => {
     const { status, names } = state.readers;
-    if (status === 'ok') return row('fb-seen', 'Seen by', [faces(names), el('span', { class: 'tx' }, firstNames(names))], names.join(', '));
+    if (status === 'ok') return row('fb-seen', 'Seen by', [faces(names), el('span', { class: 'tx' }, inLine(state.readers))], names.join(', '));
     if (state.setupFailed || status === 'failed') return row('fb-reload', 'Seen by', [el('span', { class: 'tx warn' }, NO_NAMES)], NO_NAMES);
     if (status === 'none') return row('fb-seen', 'Seen by', [el('span', { class: 'tx warn' }, NO_READER)], NO_READER);
     return row('fb-seen', 'Seen by', [el('span', { class: 'fbwait', 'aria-busy': 'true', 'aria-label': 'Loading' })], null);
@@ -208,6 +213,7 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     else send.removeAttribute('aria-disabled');
     if (state.busy) send.setAttribute('aria-busy', 'true');
     else send.removeAttribute('aria-busy');
+    hold();
   };
 
   const drawKey = () => {
@@ -217,11 +223,13 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
         : [
             make(el('span', { class: 'fbtile', 'aria-hidden': 'true' }, icon('key', 28))),
             make(el('h3', null, 'Your access key')),
-            make(el('code', { class: 'fbcode' }, state.key)),
+            make(el('code', { class: 'fbcode', id: 'fbcode' }, state.key)),
             make(button('mb sec', 'fb-copy', [icon('copy', 18), 'Copy key'])),
-            make(el('p', null, 'The only way back to this report. It is shown once.')),
+            make(el('p', { id: 'fbonce' }, 'The only way back to this report. It is shown once.')),
           ]),
     );
+    // With the button that takes the key, the key and that it is shown once are read out.
+    keyView.querySelector('[data-action="fb-copy"]')?.setAttribute('aria-describedby', 'fbcode fbonce');
   };
 
   /* ---- The picker ---- */
@@ -242,14 +250,14 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
 
   const seenOptions = () => {
     const { globalOnly } = state.form;
-    const mine = state.readers.status === 'ok' ? state.readers.names : null;
+    const mine = state.readers.status === 'ok' ? state.readers : null;
     const usual = globalOnly ? state.other : mine;
     const narrow = globalOnly ? mine : state.other;
     return [
-      option('fb-scope', 'usual', !globalOnly, usual === null ? 'Usual readers' : firstNames(usual), {
-        sub: usual === null ? null : usual.length === 1 ? '1 person' : `${usual.length} people`,
+      option('fb-scope', 'usual', !globalOnly, usual === null ? 'Usual readers' : inLine(usual), {
+        sub: usual === null ? null : usual.names.length === 1 ? '1 person' : `${usual.names.length} people`,
       }),
-      option('fb-scope', 'global', globalOnly, 'UzSU Global only', { sub: narrow === null ? null : firstNames(narrow) }),
+      option('fb-scope', 'global', globalOnly, 'UzSU Global only', { sub: narrow === null ? null : inLine(narrow) }),
     ];
   };
 
@@ -339,9 +347,9 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
   const askOther = async () => {
     if (state.setup === null) return;
     const turn = readersTurn;
-    const names = namesOf(await call('readers', draft(!state.form.globalOnly)));
-    if (turn !== readersTurn || names === null) return;
-    state.other = names;
+    const other = readersOf(await call('readers', draft(!state.form.globalOnly)));
+    if (turn !== readersTurn || other === null) return;
+    state.other = other;
     if (state.pick === 'seen') drawPick();
   };
 
@@ -362,25 +370,47 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     if (refocus) refocusRow();
   };
 
-  const openAsk = () => {
+  /** What the question's way out goes on to, when leaving was for somewhere else. */
+  let leaving;
+
+  /** What leaving the page would lose: the key that was not copied, or an anonymous report. A send that runs has nothing to discard. */
+  const atRisk = () => {
+    if (state.busy) return null;
+    if (state.key !== null && !state.copied) return 'key';
+    return state.form.anonymous && state.form.text.trim() !== '' ? 'text' : null;
+  };
+
+  /** While something would be lost, or is on its way, Telegram asks before it closes and takes no swipe for its own. */
+  const hold = () => {
+    const on = state.busy || atRisk() !== null;
+    keepsOpen(webApp, on, 'feedback');
+    keepsVertical(webApp, on, 'feedback');
+  };
+
+  const openAsk = (risk, then) => {
+    leaving = then;
     if (state.asking) return;
     state.asking = true;
-    ask.replaceChildren(
-      ...question({ titleId: 'fbasktitle', head: 'Close without copying the key?', text: 'It cannot be shown again.', stay: ['fb-stay', 'Go back'], go: ['fb-drop-key', 'Close'] }),
-    );
+    const words =
+      risk === 'key'
+        ? { head: 'Close without copying the key?', text: 'It cannot be shown again.', stay: ['fb-stay', 'Go back'], go: ['fb-drop-key', 'Close'] }
+        : { head: 'Discard this report?', stay: ['fb-stay', 'Keep writing'], go: ['fb-discard', 'Discard'] };
+    ask.replaceChildren(...question({ titleId: 'fbasktitle', ...words }));
     page.inert = true;
     layer(ask, true, FADE);
     moved();
     ask.querySelector('[data-action="fb-stay"].mb').focus({ preventScroll: true });
   };
 
-  const closeAsk = () => {
+  const closeAsk = ({ refocus = true } = {}) => {
     if (!state.asking) return;
     state.asking = false;
     layer(ask, false, FADE);
     page.inert = !state.open;
     moved();
-    keyView.querySelector('[data-action="fb-copy"]')?.focus({ preventScroll: true });
+    if (!refocus) return;
+    if (state.key !== null) keyView.querySelector('[data-action="fb-copy"]')?.focus({ preventScroll: true });
+    else area.focus({ preventScroll: true });
   };
 
   const hide = (refocus) => {
@@ -392,25 +422,36 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     state.copied = false;
     drawKey();
     slide(false);
-    root.classList.remove('feedbackon');
+    hold();
     moved();
     if (!refocus) return;
     if (opener?.isConnected === true) opener.focus({ preventScroll: true });
     if (opener === null || document.activeElement !== opener) focusElse();
   };
 
-  /** Leaves the page; false when a key that was not copied is asked about first. */
-  const close = ({ refocus = true } = {}) => {
+  /** Takes the page off. An anonymous text is not kept behind a closed page; one on its way stays until its answer is known. */
+  const leave = (refocus) => {
+    hide(refocus);
+    if (state.form.anonymous && !state.busy) fresh();
+  };
+
+  /** Leaves the page; false when something would be lost and is asked about first. `then` runs if it is given up. */
+  const close = ({ refocus = true, then } = {}) => {
     if (!state.open) return true;
-    if (state.key !== null && !state.copied) {
+    const risk = atRisk();
+    if (risk !== null) {
       closePick({ refocus: false });
-      openAsk();
+      openAsk(risk, then);
       return false;
     }
-    hide(refocus);
-    // An anonymous text is not kept behind a closed page; one on its way stays until its answer is known.
-    if (state.form.anonymous && !state.busy) fresh();
+    leave(refocus);
     return true;
+  };
+
+  const discard = () => {
+    const then = leaving;
+    leave(then === undefined);
+    then?.();
   };
 
   /** One step back: the question, then the picker, then the page. False when there is nothing to leave. */
@@ -424,12 +465,10 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
 
   const show = (from) => {
     if (state.open) return;
-    opened();
     state.open = true;
     opener = from ?? null;
     paint();
     slide(true);
-    root.classList.add('feedbackon');
     moved();
     grow();
     body.scrollTop = 0;
@@ -437,10 +476,12 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
 
   /** Opens the form, with `text` in place of what was half written when words are given. */
   const open = ({ text = '', from = document.activeElement } = {}) => {
+    if (!state.open && !opened(() => open({ text, from }))) return;
     const words = text.trim();
-    if (words !== '' && state.key === null && !state.busy) {
+    if (words !== '' && words !== state.form.text && state.key === null && !state.busy) {
       state.form.text = words;
       state.errors.text = null;
+      edited();
     }
     if (area.value !== state.form.text) area.value = state.form.text;
     const wasOpen = state.open;
@@ -467,6 +508,7 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     readersTurn += 1;
     area.value = '';
     grow();
+    hold();
   };
 
   const submit = async () => {
@@ -493,7 +535,7 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     if (answer === 'readers_changed') {
       readersTurn += 1;
       state.other = null;
-      state.readers = { status: 'ok', names: namesOf(reply) ?? [], shown: String(reply.body.shown) };
+      state.readers = { status: 'ok', ...(readersOf(reply) ?? { names: [], named: false }), shown: String(reply.body.shown) };
       return failed('rows', CHANGED);
     }
     if (answer === 'no_reader') {
@@ -513,11 +555,18 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
       toast('Sent', { done: true, act: { label: 'My cases', run: mine } });
       return;
     }
-    // The key is shown once, so the page comes back for it if it was left while the send ran.
+    // The key is shown once, so the page comes back for it if it was left while the send ran. Unsent words on another
+    // page are not covered for it: the way to it is offered instead.
     closePick({ refocus: false });
+    closeAsk({ refocus: false });
     state.key = key;
     state.copied = false;
     drawKey();
+    hold();
+    if (!state.open && (covered() || !opened(() => open({ from: null })))) {
+      toast('Sent', { done: true, act: { label: 'Open', run: () => open({ from: null }) } });
+      return;
+    }
     const wasOpen = state.open;
     show(null);
     if (wasOpen) paint();
@@ -534,6 +583,7 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     }
     if (state.key !== key) return;
     state.copied = true;
+    hold();
     toast('Copied', { done: true });
   };
 
@@ -558,7 +608,8 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     find.value = '';
     drawPeople();
     changed();
-    if (!find.hidden) find.focus({ preventScroll: true });
+    // With the last person who may be added the field goes, and the way on is what is left.
+    (find.hidden ? sheet.querySelector('.fbclose') : find)?.focus({ preventScroll: true });
   };
 
   const actions = {
@@ -567,7 +618,8 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     'fb-send': () => submit(),
     'fb-copy': () => copyKey(),
     'fb-stay': () => closeAsk(),
-    'fb-drop-key': () => hide(true),
+    'fb-drop-key': () => discard(),
+    'fb-discard': () => discard(),
     'fb-kind': () => openPick('kind'),
     'fb-about': () => state.setup !== null && openPick('about'),
     'fb-seen': () => state.readers.status !== 'loading' && openPick('seen'),
@@ -622,6 +674,7 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     state.errors.text = null;
     edited();
     if (said) paint();
+    else hold();
     grow();
   });
 

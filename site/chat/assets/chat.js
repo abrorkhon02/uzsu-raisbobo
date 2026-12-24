@@ -3,39 +3,39 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import './press.js?v=0d2309d2454c';
-import { applyTheme, centered, el, icon } from './common.js?v=4c3843422647';
+import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
 import { linkOf, openLink } from './links.js?v=52288b8c5115';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=1dfb22f56072';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=7da7c9a7e478';
-import { sourceLayers, sourceRow } from './sources.js?v=ed88ac5e53e9';
-import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=47f17b1e8293';
-import { DRAFT_KEY, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, STARTED_KEY, sessionStore, takeFollowUp } from './handoff.js?v=3566f8853dde';
-import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=54dca3ed000a';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
+import { sourceLayers, sourceRow } from './sources.js?v=ed479fa147f0';
+import { answerText, placeOf, quoteAt, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=777fabfb504c';
+import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine } from './files.js?v=9dbb219c69f9';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=22ceab49f190';
-import { longTexts } from './fold.js?v=33e3d15dc6ad';
+import { longTexts } from './fold.js?v=3541a342c526';
 import { readingPlace } from './place.js?v=cd97092d4cff';
-import { attachMenu, trayDrawing } from './attach.js?v=9f6db6a16321';
-import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1cec92883e2f';
-import { memoryPage } from './notes.js?v=420d2e72d008';
-import { feedbackForm } from './feedbackForm.js?v=f608325ae539';
-import { feedbackCases } from './feedbackCases.js?v=cadda8cf83a7';
-import { chatCalls, conversationStore } from './conversations.js?v=3cb7b0d3fe5d';
-import { threadViews } from './thread.js?v=b70cbe9f8f05';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=cb8934f80f99';
+import { attachMenu, trayDrawing } from './attach.js?v=504fab588812';
+import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
+import { memoryPage } from './notes.js?v=67fac16da392';
+import { feedbackForm } from './feedbackForm.js?v=40484271ab2c';
+import { feedbackCases } from './feedbackCases.js?v=e6a3a470fa6f';
+import { chatCalls, conversationStore } from './conversations.js?v=df831bee5e9d';
+import { threadViews } from './thread.js?v=f6ce6bee12c2';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=cb10aa5f1288';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=cb3b72e9339d';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=963756307cc3';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=2f619771bebd';
+import { DELETE_FAILED, navigation } from './menu.js?v=80ca705a3262';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=fd58d9955ea7';
 import { cardsView } from './cards.js?v=eb134e6e646b';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=4a37b94168e3';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=f7671ed2118b';
 
-export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=3566f8853dde';
-export { icon } from './common.js?v=4c3843422647';
-export { quoteOf } from './quote.js?v=47f17b1e8293';
+export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
+export { icon } from './common.js?v=98a0073fd3a5';
+export { quoteOf } from './quote.js?v=777fabfb504c';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -227,7 +227,7 @@ const shownState = (state) => (state.hidden === undefined || state.hidden.length
  * since, `blank()` whether its field is empty, `onScreen()` whether this chat is the one shown,
  * `arriving()` whether its newest answer is still coming into view there: the page calls `goOn` once that is over.
  */
-export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, onScreen = () => true, arriving = () => false, held = () => false, sending = () => {}, gone = () => false, placed = () => Promise.resolve(null), fileKey, keyed = () => {} }) {
+export function createChat({ api, newId, now, urls = globalThis.URL, fits = () => true, blank = () => true, onScreen = () => true, arriving = () => false, held = () => false, sending = () => {}, gone = () => false, placed = () => Promise.resolve(null), fileKey, keyed = () => {}, commanded = () => {} }) {
   let state = {
     phase: 'loading',
     rows: [],
@@ -251,6 +251,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     menu: null,
     highlight: null,
     form: null,
+    unstored: false,
     reactions: {},
     picker: null,
     tray: [],
@@ -910,12 +911,21 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (over()) return;
     // A message that holds an access key is kept nowhere on the server, and nowhere here: it leaves the list, its files go
     // back to the tray, and the key is taken to where it opens its report.
-    if (status === 200 && body !== null && typeof body === 'object' && body.state === 'access_key') {
+    const taken = status === 200 && body !== null && typeof body === 'object' ? body.state : undefined;
+    // The words of a recording are gone with it, and there is nothing to give back.
+    if (taken === 'access_key' || taken === 'feedback') {
       // Nothing is left unsent, so what waits behind it goes on as after an answer.
       const on = state.waiting?.stage === 'waiting' ? { waiting: { ...state.waiting, stage: 'due' } } : {};
-      set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, tray: [...files, ...state.tray], ...on });
+      const rest = taken === 'access_key' && voice === undefined ? besidesKey(text) : '';
+      if (rest === '') set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, tray: [...files, ...state.tray], ...on });
+      else {
+        set({ pending: { ...state.pending, text: rest } });
+        // With no key to cut out of them, the words may still hold it.
+        withdraw({ back: files, draftPage: pageId ?? state.draftPage, ...on, ...(keyShaped(text) === null ? { unstored: true } : {}) });
+      }
       goOn();
-      return keyed(keyIn(text));
+      if (taken === 'access_key') return keyed(keyIn(text));
+      return commanded(feedbackWords(voice?.words ?? text) ?? '');
     }
     // Refused because the conversation is being deleted: the question stays, to be sent again once it is restored.
     if ((status === 403 || isRemoved(status, body)) && gone()) return fail();
@@ -994,6 +1004,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // The server put the question into a thread this page already had: what was said there before is read too.
     const joined = body.conversation?.joined === true;
     if (joined) patch.hasMore = true;
+    // A message that waited went by itself, and may have left those words where they were.
+    if (state.unstored && state.pending?.waited === undefined && spent({ ...state, ...patch })) patch.unstored = false;
     set(patch, 'end', { steps: body.steps });
     if (joined) await loadOlder();
     goOn();
@@ -1309,6 +1321,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   /** The answer page belongs to the kept text: an emptied field has no follow-up left. */
   const dropPage = () => state.draftPage !== null && set({ draftPage: null });
 
+  /** Whether nothing of the words that came back from a refusal is left: not in the field, on its way, waiting or failed. */
+  const spent = (next) => next.pending === null && next.waiting === null && next.failed.length === 0 && blank();
+  /** The field was emptied, so the mark on those words may go. */
+  const emptied = () => state.unstored && spent(state) && set({ unstored: false });
+
   const toggleMenu = (id) => {
     const row = rowOf(id);
     if (row === undefined || row.role !== 'rais') return;
@@ -1543,6 +1560,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     cancelReply,
     keep,
     dropPage,
+    emptied,
     toggleMenu,
     closeMenu,
     togglePicker,
@@ -2285,22 +2303,34 @@ const OPEN_KEY = 'rais.open';
 const storedBar = (reply) => (reply?.summary === true ? { ...reply, quote: '' } : reply);
 
 /**
- * What an access key looks like written out: four groups of four letters or digits with dashes, or the same with spaces or
- * in one piece when there is a digit in it, since four short words look like that too.
+ * The key in a message the server refused for it: written with its dashes before any other look, else the message itself
+ * when it is short. The punctuation of a transcript goes, since a key with it does not open its report.
  */
-const KEY_SHAPED = /(?<![a-z0-9])(?:[a-z0-9]{4}(?:\s*\p{Pd}\s*[a-z0-9]{4}){3}|(?=(?:[a-z]\s*){0,15}\d)[a-z0-9]{4}(?:\s*[a-z0-9]{4}){3})(?![a-z0-9])/iu;
-/** The key in a message the server refused for it: written with its dashes before any other look, else the message itself when it is short. */
-const keyIn = (text) => (/[a-z0-9]{4}(?:-[a-z0-9]{4}){3}/i.exec(text) ?? KEY_SHAPED.exec(text))?.[0] ?? (text.trim().length > 64 ? '' : text.trim());
+const keyIn = (text) => (/[a-z0-9]{4}(?:-[a-z0-9]{4}){3}/i.exec(text)?.[0] ?? keyShaped(text)?.replace(/[,.;:]+/g, '')) ?? (text.trim().length > 64 ? '' : text.trim());
+/** What a message held besides its key, which is the person's to keep; empty when that is punctuation alone. */
+function besidesKey(text) {
+  // Where the key cannot be told apart, a long message is kept as it is rather than lost.
+  if (keyShaped(text) === null) return text.trim().length > 64 ? text : '';
+  let rest = text;
+  for (let key = keyShaped(rest); key !== null; key = keyShaped(rest)) rest = rest.replace(key, '');
+  return /[\p{L}\p{N}]/u.test(rest) ? rest.replace(/[^\S\n]{2,}/g, ' ').trim() : '';
+}
+
+/**
+ * Whether words of the chat `held` may go into storage: never an access key, and nothing while the chat holds words
+ * that came back from a refusal for a key that could not be told apart.
+ */
+const mayStore = (held, words) => held?.state.unstored !== true && keyShaped(words) === null;
 
 /**
  * Keeps a message that is not sent yet while the details form is open or its files go up: its text, quoted reply and
  * answer page. The words of a chat summary are never stored: a reply to one keeps only the message it names. The bar of
  * a quote of the answer a thread follows holds only its place in it.
  */
-function keepDraft(storage, draft) {
+function keepDraft(storage, draft, held) {
   try {
     // What is written for the feedback form is never stored, and neither is an access key.
-    if (feedbackWords(draft.text) !== null || KEY_SHAPED.test(draft.text)) return void storage?.removeItem(DRAFT_KEY);
+    if (feedbackWords(draft.text) !== null || !mayStore(held, draft.text)) return void storage?.removeItem(DRAFT_KEY);
     storage?.setItem(DRAFT_KEY, JSON.stringify({ ...draft, reply: storedBar(draft.reply) }));
   } catch {
     // Storage refuses: the message stays in this page only.
@@ -2398,9 +2428,12 @@ function personOf(webApp) {
 function boot() {
   const storage = sessionStore();
   // A follow-up waiting from an answer page runs in the chat even when the launch link also names a page to open.
-  let followUp = takeFollowUp(storage);
+  const handed = takeFollowUp(storage);
+  // Or the page sent the person on to the feedback form; what was written stays on that page, unstored.
+  const toForm = handed?.feedback === true;
+  let followUp = toForm ? null : handed;
   const target = launchTarget(globalThis.Telegram?.WebApp ?? null, location.hash, storage);
-  if (target !== null && followUp === null) {
+  if (target !== null && handed === null) {
     location.replace(target);
     return;
   }
@@ -2779,14 +2812,7 @@ function boot() {
     // The field may hold the draft of another chat by now.
     closed: () => autosize({ instant: true }),
     // While a recording is held, closing the Mini App asks first.
-    holding: (on) => {
-      try {
-        if (on) webApp?.enableClosingConfirmation?.();
-        else webApp?.disableClosingConfirmation?.();
-      } catch {
-        // Older clients lack the calls.
-      }
-    },
+    holding: (on) => keepsOpen(webApp, on, 'voice'),
     hold: () => {
       recordingFor = chat;
       chat.holdSend();
@@ -2821,6 +2847,9 @@ function boot() {
     chat.state.draftPage === null &&
     chat.state.sheet === null &&
     !unnamed() &&
+    // A feedback page covers the chat: a file pasted or dropped there is not for it.
+    !feedback.isOpen() &&
+    !cases.isOpen() &&
     // A recording in a new conversation becomes its first question.
     !(!entry.main && entry.id === null && recorder.active());
   /**
@@ -3713,7 +3742,7 @@ function boot() {
     if (changed.length === 1 && changed[0] === 'sealing') {
       if (state.failed.length > 0) list.sync(viewOf(state).msgs.nodes, listId);
       syncSend();
-      add.disabled = chat.state.limit || chat.state.phase !== 'ready' || unnamed();
+      syncPlus(chat.state);
       mic.disabled = unnamed();
       return;
     }
@@ -3897,7 +3926,7 @@ function boot() {
     syncWaiting(state);
     syncField({ bare: state.draftPage !== null || inThread, words: inThread ? FOLLOW_UP : asked.placeholder });
     text.setAttribute('aria-label', inThread ? FOLLOW_UP : asked.label);
-    add.disabled = screen.composer.locked || unnamed();
+    syncPlus(state);
     mic.disabled = unnamed();
     if (add.hidden || add.disabled || screen.gate) plusMenu.close();
     drawTray(state.tray);
@@ -3950,7 +3979,7 @@ function boot() {
       if (state.form.text !== '') text.value = text.value.trim() === '' ? state.form.text : `${state.form.text}\n${text.value}`;
       mention.give(state.form.mentions);
       mention.settle();
-      keepDraft(storage, { text: text.value, mentions: pickBody(mention.picks()), reply: chat.state.reply, pageId: chat.state.draftPage, ...homeOf(entry) });
+      keepDraft(storage, { text: text.value, mentions: pickBody(mention.picks()), reply: chat.state.reply, pageId: chat.state.draftPage, ...homeOf(entry) }, chat);
       autosize();
       syncSend();
       location.assign(`${DETAILS_PATH}${location.hash}`);
@@ -4042,7 +4071,7 @@ function boot() {
     const items = store.all().filter((item) => !item.removed).flatMap((item) => {
       const waiting = lockedIn(item) ?? item.kept ?? item.chat?.state.waiting ?? null;
       // A message that may hold an access key waits in memory only.
-      if (waiting === null || waiting.text === '' || KEY_SHAPED.test(waiting.text)) return [];
+      if (waiting === null || waiting.text === '' || !mayStore(item.chat, waiting.text)) return [];
       const { text: words, bar, pageId, mentions } = waiting;
       return [{ text: words, mentions: pickBody(mentions), reply: storedBar(bar), pageId, ...homeOf(item) }];
     });
@@ -4087,7 +4116,7 @@ function boot() {
     item.waiting = waiting;
     if (waiting !== null) {
       draftOwner = item;
-      keepDraft(storage, { ...item.chat.unsent(), ...homeOf(item) });
+      keepDraft(storage, { ...item.chat.unsent(), ...homeOf(item) }, item.chat);
     } else if (draftOwner === item) takeDraft(storage);
   };
   /**
@@ -4125,9 +4154,15 @@ function boot() {
       if (item.id !== null && item !== entry) refreshList();
     });
   };
+  /** The plus: shut with the field, but past the daily limit it still leads to feedback, and to nothing else. */
+  const syncPlus = (state) => {
+    for (const node of attach.querySelectorAll('button')) if (node.dataset.action?.startsWith('attach-')) node.disabled = state.limit;
+    add.disabled = state.phase !== 'ready' || (state.limit && store.feedback() !== true) || unnamed();
+  };
   /** The plus menu offers feedback and the cases only while the server says it is on. */
   const offerFeedback = () => {
     for (const node of root.querySelectorAll('[data-action="feedback-open"], [data-action="cases-open"]')) node.hidden = store.feedback() !== true;
+    if (chat !== null) syncPlus(chat.state);
   };
   const refreshList = () =>
     void store.refresh((item) => item === entry).then(() => {
@@ -4173,7 +4208,7 @@ function boot() {
     // A chat that is not on screen has its typed text kept on its entry.
     const field = () => (item === entry ? text : { value: item.draft });
     const seed = () => ({ limit: store.main.chat.state.limit, details: store.main.chat.state.details });
-    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', onScreen: () => item === entry, arriving: () => item === entry && arriving(), held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, placed: (at) => quoteIn(item, at), fileKey: () => (fileKeys += 1), keyed: (words) => cases.openKey(words, { from: text }) });
+    const made = createChat({ api: calls.forEntry(item, seed), newId, now: () => new Date(), fits: (value) => joined(field(), value) !== null, blank: () => field().value.trim() === '', onScreen: () => item === entry, arriving: () => item === entry && arriving(), held: () => item !== entry || hidden() || selecting(), sending: () => menu?.settle(), gone: () => item.removed || item.restoring === true, placed: (at) => quoteIn(item, at), fileKey: () => (fileKeys += 1), keyed: (words) => keyedIn(words), commanded: (words) => feedback.open({ text: words, from: text }) });
     item.chat = made;
     let last = made.state;
     made.subscribe((state) => {
@@ -4287,8 +4322,7 @@ function boot() {
     },
     opened: () => {
       closeSmall();
-      feedback.close({ refocus: false });
-      cases.close({ refocus: false });
+      clear(notes);
     },
     moved: () => {
       menu?.draw();
@@ -4304,11 +4338,11 @@ function boot() {
     reduced,
     toast: (words, options) => menu?.tell(words, options),
     mine: () => cases.open({ from: document.getElementById('add') }),
-    opened: () => {
+    opened: (then) => {
       closeSmall();
-      notes.close({ refocus: false });
-      cases.close({ refocus: false });
+      return clear(feedback, then);
     },
+    covered: () => cases.holds(),
     moved: () => {
       holdPage?.();
       syncBack?.();
@@ -4320,10 +4354,9 @@ function boot() {
     behind: [root.querySelector('.hdr'), stage, composer].filter((node) => node !== null),
     api: calls,
     reduced,
-    opened: () => {
+    opened: (then) => {
       closeSmall();
-      notes.close({ refocus: false });
-      feedback.close({ refocus: false });
+      return clear(cases, then);
     },
     moved: () => {
       holdPage?.();
@@ -4331,14 +4364,21 @@ function boot() {
     },
     focusElse: () => document.getElementById('menubtn')?.focus({ preventScroll: true }),
   });
+  /** Opening one page closes the others; false when one of them asks first, and runs `then` once it has gone. */
+  const clear = (keep, then) => [notes, feedback, cases].filter((page) => page !== keep).every((page) => page.close({ refocus: false, then }) !== false);
   /** What a choice in the side menu leaves: the pages over the chat. */
   const pages = {
     ...notes,
-    close: (options) => {
-      notes.close(options);
-      feedback.close(options);
-      cases.close(options);
+    open: (from) => {
+      if (clear(notes, () => pages.open(from))) notes.open(from);
     },
+    close: ({ then } = {}) => clear(null, then),
+  };
+  /** An access key typed or said in the chat opens its report, but never over a feedback page: then it is offered. */
+  const keyedIn = (words) => {
+    const open = () => cases.openKey(words, { from: text });
+    if (!feedback.isOpen() && !cases.isOpen()) return open();
+    menu?.tell('That was an access key', { act: { label: 'Open', run: open } });
   };
   const show = (next, { exact = false, quiet = false } = {}) => {
     pages.close({ refocus: false });
@@ -4576,7 +4616,10 @@ function boot() {
     submit();
   });
   text.addEventListener('input', () => {
-    if (text.value.trim() === '') chat.dropPage();
+    if (text.value.trim() === '') {
+      chat.dropPage();
+      chat.emptied();
+    }
     autosize();
     syncSend();
   });
@@ -5022,6 +5065,7 @@ function boot() {
     }
   }
   noteOpen();
+  if (toForm) feedback.open({ from: text });
   // A chat brought back by the browser's own history still holds its text, so the kept copy is spent.
   globalThis.addEventListener?.('pageshow', (event) => {
     if (event.persisted !== true) return;

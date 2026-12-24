@@ -1,7 +1,7 @@
 // How an open chat stays in step with the server: when the page checks for news, and how a new read of the history is
 // merged into the rows on screen. No page state and no DOM here; chat.js holds both.
 
-import { refreshedMemory } from './memory.js?v=1cec92883e2f';
+import { refreshedMemory } from './memory.js?v=1b0e19f225c3';
 
 /** How often an open chat checks for news, how much slower once the reader has been away, and how far failures stretch it. */
 const CHECK_MS = 4000;

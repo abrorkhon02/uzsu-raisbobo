@@ -26,6 +26,7 @@ import { conversationTitle, wordsOfStored } from '../conversationTitle';
 import { FILE_QUESTION } from '../model/files';
 import { hasCodeBlock } from '../format/html';
 import type { FeedbackDesk } from '../feedback/desk';
+import { COMMAND } from '../feedback/ownership';
 import type { Sender } from '../feedback/types';
 import { feedbackCalls } from './feedbackCalls';
 import { conversationCalls, conversationName, type ConversationAction } from './conversationCalls';
@@ -460,9 +461,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // The turn asks with the transcript looked at here, and never with one that is heard after it.
     const waitsIn = starts ? null : target.id;
     const spoken = voice ? voices.heard(userId, waitsIn, clientId) : undefined;
-    if (await holdsKey([spoken?.transcript ?? typed])) {
+    const words = (spoken?.transcript ?? typed).trim();
+    // The command of the feedback form is for neither the chat nor the model: the page opens the form with the words behind it.
+    const taken = (await holdsKey([words])) ? 'access_key' : feedback !== null && COMMAND.test(words) ? 'feedback' : null;
+    if (taken !== null) {
       if (voice) voices.letGo(userId, clientId);
-      return (await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : { kind: 'ok', body: { state: 'access_key' } };
+      return (await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : { kind: 'ok', body: { state: taken } };
     }
     const { id: conversationId, origin } = target;
     if (origin !== undefined && fileIds.length > 0) return { kind: 'bad_request' };

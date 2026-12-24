@@ -3,10 +3,10 @@
 // while their view is open: none is stored, logged or put into the address, and they reach the page only as a field value
 // or a text node.
 
-import { el, icon } from './common.js?v=4c3843422647';
+import { el, icon, keepsOpen, keepsVertical } from './common.js?v=98a0073fd3a5';
 import {
   button, caller, countryName, FADE, field, HOLDS_KEY, kindOf, LIMIT, line, make, movement, NOT_SENT, pageHead, question, TOO_LONG,
-} from './feedbackShared.js?v=157fecca6bb0';
+} from './feedbackShared.js?v=6a34f61b65d6';
 
 /** Where a case stands, in the words and icons its sender reads. */
 const STATES = {
@@ -41,13 +41,14 @@ const tile = (name, size) => el('span', { class: name === 'clock' || name === 'd
 const caseOf = (reply) => (reply.status === 200 && reply.body?.state === 'done' && reply.body.case !== null && typeof reply.body.case === 'object' ? reply.body.case : null);
 
 /**
- * `api.feedback(op, fields)` is the call; `behind` what the page slides over; `opened` closes what else stands open;
- * `moved` follows every change of what is open here.
+ * `api.feedback(op, fields)` is the call; `behind` what the page slides over; `opened` closes what else stands open, and
+ * is false when that asks first and runs `then` once it has gone; `moved` follows every change of what is open here.
  */
 export function feedbackCases({ root, behind, api, reduced, opened, moved, focusElse }) {
   const { layer, slide, swap } = movement({ behind, reduced });
   const call = caller(api);
   const wide = () => globalThis.matchMedia?.('(min-width: 872px)').matches === true;
+  const webApp = globalThis.Telegram?.WebApp ?? null;
 
   const page = make(el('section', { class: 'fbpage fbmine' }));
   const ask = make(el('div', { class: 'fbdlg' }));
@@ -233,6 +234,20 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
     moreField.readOnly = state.sending;
     busyWhen(moreSend, state.sending, state.withdrawing);
     busyWhen(withdraw, state.withdrawing, state.sending);
+    hold();
+  };
+
+  /** Sends of details that run, also of a case that was left since. */
+  let sends = 0;
+
+  /** Details written on the case on screen and not sent, which leaving it would lose. A send that runs has nothing to discard. */
+  const unsent = () => !state.sending && view() === 'case' && !foot.hidden && moreField.value.trim() !== '';
+
+  /** While words would be lost, or are on their way, Telegram asks before it closes and takes no swipe for its own. */
+  const hold = () => {
+    const on = sends > 0 || unsent();
+    keepsOpen(webApp, on, 'cases');
+    keepsVertical(webApp, on, 'cases');
   };
 
   const drawList = () => redraw(views.list, listTrees());
@@ -275,6 +290,7 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
     state.withdrawing = false;
     state.footError = null;
     moreField.value = '';
+    hold();
   };
 
   const dropKey = () => {
@@ -378,9 +394,12 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
     const text = moreField.value.trim();
     if (text === '') return moreField.focus({ preventScroll: true });
     state.sending = true;
+    sends += 1;
     state.footError = null;
     paint();
     const reply = await change('details', { text });
+    sends -= 1;
+    hold();
     if (reply === null) return;
     state.sending = false;
     if (caseOf(reply) !== null) moreField.value = '';
@@ -389,19 +408,10 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
     if (view() === 'case' && foot.hidden && foot.contains(document.activeElement)) title.focus({ preventScroll: true });
   };
 
-  const openAsk = () => {
-    if (state.asking || state.sending || state.withdrawing || state.shown.status !== 'ok') return;
-    state.asking = true;
-    const { reference } = state.proof;
-    ask.replaceChildren(
-      ...question({
-        titleId: 'fbcasktitle',
-        head: reference === undefined ? 'Withdraw this report?' : `Withdraw case ${reference}?`,
-        text: 'It closes, and the readers see it as withdrawn.',
-        stay: ['fbc-stay', 'Keep it'],
-        go: ['fbc-withdraw', 'Withdraw'],
-      }),
-    );
+  /** The question of this page: whether to withdraw the case, or to give up words that were not sent. */
+  const raise = (asking, words) => {
+    state.asking = asking;
+    ask.replaceChildren(...question({ titleId: 'fbcasktitle', ...words }));
     // The question joins the chat when it is first asked, so that one question stands on the page at a time.
     if (ask.isConnected !== true) root.append(ask);
     page.inert = true;
@@ -410,13 +420,41 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
     ask.querySelector('[data-action="fbc-stay"].mb').focus({ preventScroll: true });
   };
 
+  const openAsk = () => {
+    if (state.asking || state.sending || state.withdrawing || state.shown.status !== 'ok') return;
+    const { reference } = state.proof;
+    raise('withdraw', {
+      head: reference === undefined ? 'Withdraw this report?' : `Withdraw case ${reference}?`,
+      text: 'It closes, and the readers see it as withdrawn.',
+      stay: ['fbc-stay', 'Keep it'],
+      go: ['fbc-withdraw', 'Withdraw'],
+    });
+  };
+
+  /** What the discard goes on to. */
+  let leaving;
+
+  const openDiscard = (then) => {
+    leaving = then;
+    if (state.asking !== 'discard') raise('discard', { head: 'Discard your words?', stay: ['fbc-stay', 'Keep writing'], go: ['fbc-discard', 'Discard'] });
+  };
+
   const closeAsk = ({ refocus = true } = {}) => {
-    if (!state.asking) return;
+    const asked = state.asking;
+    if (!asked) return;
     state.asking = false;
     layer(ask, false, FADE);
     page.inert = !state.open;
     moved();
-    if (refocus) withdraw.focus({ preventScroll: true });
+    if (refocus) (asked === 'discard' ? moreField : withdraw).focus({ preventScroll: true });
+  };
+
+  const discard = () => {
+    if (state.asking !== 'discard') return;
+    closeAsk({ refocus: false });
+    moreField.value = '';
+    hold();
+    leaving();
   };
 
   const confirmWithdraw = async () => {
@@ -436,7 +474,6 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
 
   /** Brings the page in on `trail`. */
   const show = (trail, from) => {
-    opened();
     state.open = true;
     opener = from ?? null;
     state.trail = trail;
@@ -463,8 +500,13 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
     views.list.replaceChildren();
   };
 
-  const close = ({ refocus = true } = {}) => {
-    if (!state.open) return;
+  /** Leaves the page; false when unsent words are asked about first. `then` runs if they are given up. */
+  const close = ({ refocus = true, then } = {}) => {
+    if (!state.open) return true;
+    if (unsent()) {
+      openDiscard(then ?? (() => close({ refocus })));
+      return false;
+    }
     state.open = false;
     forget();
     state.trail = [];
@@ -473,23 +515,25 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
     if (leaving.length === 0) wipe();
     else Promise.allSettled(leaving.map((run) => run.finished)).then(wipe);
     moved();
-    if (!refocus) return;
+    if (!refocus) return true;
     if (opener?.isConnected === true) opener.focus({ preventScroll: true });
     if (opener === null || document.activeElement !== opener) focusElse();
+    return true;
   };
 
   /** One step back: the question, then the view, then the page. False when there is nothing to leave. */
   const back = () => {
     if (!state.open) return false;
     if (state.asking) closeAsk();
-    else if (state.trail.length > 1) pop();
-    else close();
+    else if (state.trail.length <= 1) close();
+    else if (unsent()) openDiscard(pop);
+    else pop();
     return true;
   };
 
   /** Opens the list. */
   const open = ({ from = document.activeElement } = {}) => {
-    if (state.open) return;
+    if (state.open || !opened(() => open({ from }))) return;
     show(['list'], from);
     title.focus({ preventScroll: true });
     loadList();
@@ -497,6 +541,8 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
 
   /** Opens the key entry with `key` in its field, over the chat or over the list that stands open. */
   const openKey = (key, { from = document.activeElement } = {}) => {
+    if (unsent()) return openDiscard(() => openKey(key, { from }));
+    if (!state.open && !opened(() => openKey(key, { from }))) return;
     closeAsk({ refocus: false });
     dropCase();
     views.case.replaceChildren();
@@ -529,6 +575,7 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
     'fbc-ask': () => openAsk(),
     'fbc-stay': () => closeAsk(),
     'fbc-withdraw': () => confirmWithdraw(),
+    'fbc-discard': () => discard(),
   };
 
   const onClick = (event) => {
@@ -544,6 +591,7 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
     paint();
   });
   moreField.addEventListener('input', () => {
+    hold();
     if (state.footError === null) return;
     state.footError = null;
     paint();
@@ -563,6 +611,7 @@ export function feedbackCases({ root, behind, api, reduced, opened, moved, focus
     close,
     back,
     isOpen: () => state.open,
+    holds: unsent,
     /** The controls of the question while it is up, which holds Tab and the page behind it. */
     stops: () => (state.asking ? [...ask.querySelectorAll('button')] : null),
     /** What can be open, the topmost first, for Telegram's Back and Escape. */

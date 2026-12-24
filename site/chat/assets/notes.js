@@ -2,10 +2,10 @@
 // thread. Trees are mounted by the Markdown module and the edit field is created here, so the text of a note reaches
 // the page only as a text node or a field value. Nothing of a note is stored or logged.
 
-import { el, icon } from './common.js?v=4c3843422647';
+import { el, icon } from './common.js?v=98a0073fd3a5';
 import { mount } from './markdown.js?v=1dfb22f56072';
 import { CALM_MS, CURVE } from './motion.js?v=22ceab49f190';
-import { NOTE_CHANGED, NOTE_FULL } from './memory.js?v=1cec92883e2f';
+import { NOTE_CHANGED, NOTE_FULL } from './memory.js?v=1b0e19f225c3';
 
 const IN_MS = 320;
 const OUT_MS = 240;
