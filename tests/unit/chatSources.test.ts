@@ -846,8 +846,10 @@ describe('a popover while the page moves', () => {
   });
 
   it('stays while the person scrolls inside the question over it', async () => {
-    const { page } = await opened();
-    await press(page, dialog(page)!.querySelectorAll('a')[1]!);
+    const page = await chat();
+    layout({ current: { top: 300, bottom: 320 } });
+    await press(page, numbers(bubble(page))[1]!);
+    await press(page, dialog(page)!.querySelector('a')!);
     const ask = question(page.doc.body)!;
 
     fire(ask, 'wheel');
