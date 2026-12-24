@@ -628,12 +628,14 @@ Once, on an evening between 20:00 and 09:00 Berlin, so that no reminder of a wai
 
 Before that evening
 - The release with `import:toaster` runs, and `config/feedback.json` is in place.
-- Compare the readers with `config/routing.json` of the Toaster. `countries.DE.team` is the chat and topic of `team`. The members of `countries.DE.confidential` are all in `sensitiveReviewers`. Everybody in `global` is in `globalReviewers`, and also in `sensitiveReviewers` and in the team chat, since UzSU Global reads any case whose group cannot be read.
+- Compare the readers with `config/routing.json` of the Toaster. `countries.DE.team` is the chat and topic of `team`. The members of `countries.DE.confidential` are all in `sensitiveReviewers`. Everybody in `global` is in `globalReviewers`, and also in `sensitiveReviewers` and in the team chat, since UzSU Global reads any case whose group cannot be read. Stop when one of these does not hold.
+- The log of Rais shows no `feedback_members_unread` in the last 20 minutes. Otherwise the cards of that group go to UzSU Global alone.
 
-1. Stop the Toaster, so that nothing changes there any more.
+1. Stop the Toaster, so that nothing changes there any more. The count has to be 0, since news the Toaster still owes a sender is not taken over. Otherwise start it, wait two minutes and stop it again.
 
 ```sh
 sudo -u feedbackbot -i pm2 stop uzsu-feedback-bot
+sudo -u postgres psql -XAtq -d uzsu_feedback_test -c "SELECT count(*) FROM case_events WHERE push_pending"
 ```
 
 2. Export into a file that only `raisbobo` can read.
@@ -644,16 +646,16 @@ sudo -u postgres env PGTZ=UTC psql -XAtq -v ON_ERROR_STOP=1 -d uzsu_feedback_tes
 SELECT json_build_object(
   'cases', (SELECT coalesce(json_agg(c), '[]') FROM (
     SELECT id, reference, access_key_hash, anonymous, type, department, region, sentiment, status, body, solution,
-           route_key, submitted_on, submitted_at, closed_on, event_seq, submitter_id FROM cases) c),
+           route_key, submitted_on, submitted_at, closed_on, event_seq, submitter_id FROM cases ORDER BY id) c),
   'submitters', (SELECT coalesce(json_agg(s), '[]') FROM (
-    SELECT id, telegram_user_id, chat_id, username, display_name FROM submitters) s),
+    SELECT id, telegram_user_id, chat_id, username, display_name FROM submitters ORDER BY id) s),
   'events', (SELECT coalesce(json_agg(e), '[]') FROM (
     SELECT id, case_id, seq, kind, text, from_status, to_status, actor_reviewer_id, actor_name, occurred_on, occurred_at
-    FROM case_events) e));
+    FROM case_events ORDER BY id) e));
 SQL
 ```
 
-3. Count in the Toaster and make the dry run. The numbers have to agree. A refusal names the place in the file and the rule; then nothing is imported, and the Toaster is started again as it was.
+3. Count in the Toaster and make the dry run. The numbers have to agree. A refusal names the place in the file and the rule; then nothing is imported, the export is deleted as in step 8, and the Toaster is started again as it was.
 
 ```sh
 sudo -u postgres psql -X -d uzsu_feedback_test <<'SQL'
@@ -671,7 +673,7 @@ sudo -u raisbobo -i sh -c 'cd ~/app && npm run -s import:toaster -- ~/toaster.js
 
 5. Start the Toaster in handover, as its own DEPLOY says.
 
-6. Wait for the cards. The tick of each minute sends them. Go on when both numbers are 0. A number that stays belongs to a card that cannot be sent, of which the operator is told; go on without it, and it gets its reminder like any other card.
+6. Wait for the cards. The tick of each minute sends them. Go on when both numbers are 0. When `cases` stays above 0, the members of a group could not be read (`feedback_members_unread` in the log), and UzSU Global has the cards of that group for now. Repair that before going on. When only `cards` stays above 0, a card could not be sent and the operator is told.
 
 ```sh
 sudo -u postgres psql -X -d raisbobo <<'SQL'
@@ -697,11 +699,12 @@ SQL
 sudo rm /home/raisbobo/toaster.json
 ```
 
-The way back deletes the imported cases with their senders, events and cards from the database and starts the Toaster with its old setting. What people did with these cases in Rais is lost, and the cards of Rais stay in Telegram with buttons that answer "Not available", so delete them by hand.
+The way back deletes the imported cases with their senders, events and cards from the database and starts the Toaster with its old setting. What people did with these cases in Rais is lost. The first query counts it by kind, to compare with the same count in `case_events` of the Toaster, and a case withdrawn in Rais would be open there again. Stop the Toaster first, delete the export if it is still there, and start the Toaster without `HANDOVER_BOT` last. Its cards have no buttons after the handover until each case is touched again. The cards of Rais stay in Telegram with buttons that answer "Not available", so delete them by hand.
 
 ```sh
 ids=$(sudo -u postgres psql -XAtq -d uzsu_feedback_test -c "SELECT string_agg(quote_literal(id), ',') FROM cases")
 sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d raisbobo <<SQL
+SELECT kind, count(*) FROM feedback_events WHERE case_id IN ($ids) GROUP BY 1 ORDER BY 1;
 BEGIN;
 DELETE FROM feedback_cases WHERE id IN ($ids);
 DELETE FROM feedback_senders s WHERE NOT EXISTS (SELECT 1 FROM feedback_cases c WHERE c.sender_id = s.id);
