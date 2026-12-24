@@ -2026,14 +2026,17 @@ has the id `brief`, no title, text or skill, and is never paused or quiet. Chang
 | Call | Body | Answer |
 | --- | --- | --- |
 | `routines` | none | `{ routines, mayPlan }`, the brief first for who gets one, then the others by name. Below exec the list is empty and `mayPlan` is false. |
-| `routine_create` | `text` (1 to 1,000) or `skill` (the id of an own skill), `days`, `time`, `quiet?` | `{ state: "ok", routine }`, `full`, `kept_full` or `gone` (not a skill of theirs). A skill that has a routine gets it changed and switched on. Both `text` and `skill` is a 400; below exec a 403. |
-| `routine_change` | `id` or `brief`, `days`, `time`, `quiet?`, `text?` | `{ state: "ok", routine }` or `gone`. `text` for a skill routine, and `text` or `quiet` for the brief, is a 400. |
+| `routine_create` | `text` (1 to 1,000) or `skill` (the id of an own skill), `days`, `time`, `quiet?`, `id?` (a UUID the page keeps for one new routine), `card?` | `{ state: "ok", routine }`, `full`, `kept_full` or `gone` (not a skill of theirs). A known `id`, or a skill that has a routine, brings that one to what is sent and switches it on, so a Save sent twice makes one. Both `text` and `skill`, or an `id` of somebody else, is a 400; below exec a 403. |
+| `routine_change` | `id` or `brief`, `days`, `time`, `quiet?`, `text?`, `on?` (true from the form of a card), `card?` | `{ state: "ok", routine }`, `gone` or `full`. What is the same already stays untouched; with the same days and time a run that is due still comes, with the new words. `text` for a skill routine, and `text` or `quiet` for the brief, is a 400. |
 | `routine_delete` | `id` | `{ state: "ok", routine }` or `gone`. The skill stays. The brief cannot be deleted. |
 | `routine_restore` | `routine`, as `routine_delete` gave it | `{ state: "ok", routine }` (off when five others are on), `kept_full` or `gone`. |
-| `routine_switch` | `id` or `brief`, `on` | `{ state }`: `ok`, `gone` or `full`. |
+| `routine_switch` | `id` or `brief`, `on` | `{ state }`: `ok`, `gone` or `full`. A reminder is not switched here, a 400. |
 | `reminders` | none | `{ reminders: [{ id, text, repeat, at, next, on }] }`, the person's private ones, for every tier. |
 | `reminder_switch` | `id`, `on` | `{ state }`: `ok`, `gone`, `full` (the person's limit of private reminders) or `passed` (a one-time reminder whose time has gone by: it stays off, and the list no longer names it). |
 | `reminder_delete` | `id` | `{ state }`: `ok` or `gone`. |
+
+`card` names the waiting card whose form was saved: once the routine is stored, that card ends as saved, in the app and in
+Telegram. When the save is refused it keeps waiting.
 
 A title written by the form is the answer of the default model within 4 s, else the first words; it is written again when
 the text changes.
@@ -4345,7 +4348,8 @@ The posts in the groups go out either way.
   first takes the morning, by finishing the recipient's brief claim of the day, so no brief follows it: the other parts
   of that brief (GitHub, health, mail) are not sent that day. With nothing to send, the brief stays free to come later.
 - Brief switched off, not on that weekday, or set later than 30 minutes after `REMINDER_HOUR`: the reminder goes at its
-  own hour and takes nothing from the brief, so a later brief still comes.
+  own hour and takes nothing from the brief, so a later brief still comes. Only a task without a due date that was put
+  off until today is told by the reminder alone.
 - Brief sent but its Linear part could not be read, or no Linear user matched: the
   recipient's `brief:<date>:<telegram id>:tasks-open` row is written and the
   reminder brings the tasks.
