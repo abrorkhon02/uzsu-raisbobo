@@ -61,8 +61,8 @@ export function skillSheet({ root, calls, say, toast, webApp, reduced, newId, ch
   };
 
   const check = () => {
-    const { save, name, text, busy, mic } = view;
-    save.disabled = busy || mic !== 'idle' || clean(name.value) === '' || text.value.trim() === '';
+    const { save, name, text, taken, busy, mic } = view;
+    save.disabled = busy || !taken.hidden || mic !== 'idle' || clean(name.value) === '' || text.value.trim() === '';
   };
 
   const tidy = () => {
@@ -199,6 +199,7 @@ export function skillSheet({ root, calls, say, toast, webApp, reduced, newId, ch
     }
     if (state === 'taken') {
       mark(true);
+      check();
       mine.name.focus({ preventScroll: true });
       say(TAKEN);
       return;
@@ -230,14 +231,13 @@ export function skillSheet({ root, calls, say, toast, webApp, reduced, newId, ch
     tell('');
     check();
     const state = stateOf(await calls.skillDelete(mine.id));
-    if (state === 'ok') {
+    // "gone": deleted elsewhere already, which is what was asked for.
+    if (state === 'ok' || state === 'gone') {
       if (view === mine) shut({ keep: false });
       saved(null);
       offerBack(mine.skill.name, mine.skill.text, `/${mine.skill.name} deleted`);
       return;
     }
-    // Deleted elsewhere: the list is read again.
-    if (state === 'gone') saved(null);
     if (view !== mine) return;
     mine.busy = false;
     mine.trash.disabled = false;

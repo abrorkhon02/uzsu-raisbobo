@@ -4,7 +4,7 @@
 
 import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
-import { skillSheet } from './skillSheet.js?v=f44e3aeb6f20';
+import { skillSheet } from './skillSheet.js?v=904668c378c4';
 import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=4a4feb8aeece';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
@@ -1832,7 +1832,7 @@ function toolbar(row, state, options) {
     'div',
     { class: 'pick on', role: 'toolbar', 'aria-label': 'Message actions' },
     el('button', { class: 'ib', type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
-    ...(savesAsSkill(row, state) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Save as skill', title: 'Save as skill', 'data-action': 'save-skill', 'data-id': String(row.id) }, icon('slash'))] : []),
+    ...(savesAsSkill(row, state) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Save as skill', title: 'Save as skill', 'data-action': 'save-skill', 'data-id': String(row.id) }, icon('bolt'))] : []),
     ...(isMessage(row) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Delete', 'data-action': 'delete', 'data-id': String(row.id) }, icon('trash'))] : []),
   );
 }

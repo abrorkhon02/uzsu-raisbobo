@@ -1427,9 +1427,11 @@ button.cmdtag:active{transform:scale(.97)}
 .sk-mic.rec{color:var(--danger)}
 .sk-mic:disabled{cursor:default}
 .sk-stop{width:14px;height:14px;border-radius:3px;background:currentColor}
+/* The box around a field carries the ring. */
+.ui .sk-box :is(input,textarea):focus-visible{outline:0}
 /* The room for a line is kept, so nothing moves when one comes. */
-.sk-line{flex:none;min-height:20px;margin:6px 4px 0;color:var(--danger);font:400 14px/20px var(--sans)}
-.sk-bar{flex:none;display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s4) calc(var(--s2) + var(--safe))}
+.sk-line{flex:none;min-height:20px;margin:4px 4px 0;color:var(--danger);font:400 14px/20px var(--sans)}
+.sk-bar{flex:none;display:flex;align-items:center;gap:var(--s2);padding:0 var(--s4) calc(var(--s2) + var(--safe))}
 .sk-trash{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:var(--card);color:var(--danger);cursor:pointer}
 .sk-save{flex:1;height:44px;padding:0 20px;border:0;border-radius:22px;background:var(--accent);color:var(--on-accent);font:600 15px/20px var(--sans);cursor:pointer}
 .sk-save:disabled:not([aria-busy]){background:var(--card);color:var(--muted);cursor:default}
