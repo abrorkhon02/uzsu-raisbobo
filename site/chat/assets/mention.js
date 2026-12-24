@@ -1071,7 +1071,8 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       const enter = event.key === 'Enter' && !event.shiftKey;
       const typed = pageCommand(typable(), text.value);
       // On a computer Enter runs a command typed in full, whatever rows the list holds, unless an arrow chose another.
-      if (enter && typed !== null && !arrowed && !onPencil && !touch()) return;
+      // Feedback counts before the page knows whether it is on: a private word must never go to a skill instead.
+      if (enter && (typed !== null || feedbackWords(text.value) !== null) && !arrowed && !onPencil && !touch()) return;
       // Half a name is not a message: until the first rows or the skills are there, Enter waits with them.
       if (enter && typed === null && (pending || (skills !== null && skills.list === null && !skills.failed))) return take();
       if (panel === null) return;

@@ -149,6 +149,10 @@ describe('the feedback pages', () => {
     await act(page, 'fb-copy');
     expect(clipboard).toEqual(['K7QM-2XPA-9RTD-4HWE']);
 
+    // A second tap meant for Send, in whose place Done now stands.
+    await act(page, 'fb-done');
+    expect(page.find('.fbpage').hidden).toBe(false);
+    await vi.advanceTimersByTimeAsync(600);
     await act(page, 'fb-done');
 
     expect([page.find('.fbpage').hidden, page.doc.body.querySelector('#fbasktitle')]).toEqual([true, null]);
@@ -429,6 +433,7 @@ describe('the feedback pages', () => {
     release(ok({ state: 'sent', key: KEY }));
     await flush();
     expect([page.find('.fbpage').hidden, said(page, '.fbcode'), held.closing]).toEqual([false, 'K7QM-2XPA-9RTD-4HWE', false]);
+    await vi.advanceTimersByTimeAsync(600);
     await act(page, 'fb-done');
 
     await fromMenu(page, 'cases-open');
@@ -448,6 +453,34 @@ describe('the feedback pages', () => {
     release({ status: 500, body: null });
     await flush();
     expect(page.doc.body.querySelectorAll('.toast span').map((node) => node.textContent)).toContain('Not sent. Try again.');
+  });
+
+  it('holds Telegram for a key that came while another page held words, until the key has been on the page', async () => {
+    let release: (reply: Reply) => void = () => {};
+    const mine = { reference: 'F-12', kind: 'IDEA', status: 'RECEIVED', text: 'A shared calendar', day: '2026-03-10' };
+    const page = await open({
+      send: () => new Promise((resolve) => (release = resolve)),
+      cases: () => ok({ cases: [mine] }),
+      case: () => ok({ state: 'done', case: { ...mine, entries: [] } }),
+    });
+    const held = telegramHolds();
+    await fromMenu(page, 'feedback-open');
+    await act(page, 'fb-anon');
+    await write(page, 'The roof');
+    await act(page, 'fb-send');
+    await page.back();
+    await fromMenu(page, 'cases-open');
+    await press(page, '[data-action="fbc-case"]');
+    await page.type(page.find('.fbans input'), 'It is broken again');
+    release(ok({ state: 'sent', key: KEY }));
+    await flush();
+    const covered = page.find('.fbpage').hidden;
+    await page.type(page.find('.fbans input'), '');
+    expect([covered, held.closing]).toEqual([true, true]);
+
+    await press(page, '.toast .onward');
+
+    expect([said(page, '.fbcode'), held.closing]).toEqual(['K7QM-2XPA-9RTD-4HWE', false]);
   });
 
   it('keeps what came back from a refusal with no key to cut out of it in the page only, until the field is emptied or sent', async () => {

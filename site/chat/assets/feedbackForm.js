@@ -381,12 +381,16 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
   /** What the question's way out goes on to, when leaving was for somewhere else. */
   let leaving;
 
+  /** When the key came up. */
+  let keyShownAt = 0;
+
   /** Whether leaving the page would lose an anonymous report. A send that runs has nothing to discard. */
   const atRisk = () => !state.busy && state.form.anonymous && state.form.text.trim() !== '';
 
   /** While something would be lost, or is on its way, Telegram asks before it closes and takes no swipe for its own. */
   const hold = () => {
-    const on = state.busy || atRisk();
+    // A key nobody has seen yet counts too; once it was on the page, keeping it is optional.
+    const on = state.busy || atRisk() || (state.key !== null && !state.open);
     keepsOpen(webApp, on, 'feedback');
     keepsVertical(webApp, on, 'feedback');
   };
@@ -567,7 +571,13 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     const wasOpen = state.open;
     show(null);
     if (wasOpen) paint();
+    keyShownAt = Date.now();
     keyView.querySelector('[data-action="fb-copy"]').focus({ preventScroll: true });
+  };
+
+  /** Done stands where Send stood: a second tap on Send must not close the key it brought. */
+  const doneWithKey = () => {
+    if (Date.now() - keyShownAt >= 600) close();
   };
 
   const copyKey = async () => {
@@ -608,7 +618,7 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
 
   const actions = {
     'fb-back': () => back(),
-    'fb-done': () => close(),
+    'fb-done': doneWithKey,
     'fb-send': () => submit(),
     'fb-copy': () => copyKey(),
     'fb-stay': () => closeAsk(),

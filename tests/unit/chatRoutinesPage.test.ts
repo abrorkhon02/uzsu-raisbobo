@@ -97,16 +97,15 @@ describe('the Routines page', () => {
     expect([toast(page).includes('Couldn’t save. Try again.'), rows(page).map(([name]) => name)]).toEqual([true, ['Daily brief']]);
   });
 
-  it('keeps a reminder whose time has passed, and says so', async () => {
+  it('says that the time of a reminder has passed, and lists it no more', async () => {
+    let reads = 0;
     const page = await open(null, {
-      '/api/chat/routines': () => ok(lists({ brief: BRIEF, reminders: [HOURS] })),
+      '/api/chat/routines': () => ok(lists({ brief: BRIEF, reminders: (reads += 1) === 1 ? [HOURS] : [] })),
       '/api/chat/routine_switch': () => ok({ state: 'passed' }),
     });
-    const before = rows(page);
-
     await page.click(page.doc.body.querySelectorAll('.swbtn')[1]!);
 
-    expect([rows(page), toast(page).includes('Its time has passed')]).toEqual([before, true]);
+    expect([rows(page).map(([name]) => name), toast(page).includes('Its time has passed')]).toEqual([['Daily brief'], true]);
   });
 
   it('takes a reminder that was deleted elsewhere off the list, even when the list cannot be read again', async () => {

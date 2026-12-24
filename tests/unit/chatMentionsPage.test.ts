@@ -447,9 +447,12 @@ describe('the "/" list', () => {
     ['/chat', 'the row of its name stands first', {}, ['/chat', '/summary'], '/chat', true],
     ['/feedback', 'an own skill holds the word', {}, ['/feedback', '/cases', '/digest'], '/feedback', false],
     ['/routines', 'an own skill holds the word', { '/api/chat/skills': () => ok({ skills: [{ id: 's3', name: 'recap', text: 'Sum the routines of the week.' }] }) }, ['/recap', 'Routines'], 'Routines', true],
+    ['/feedback', 'the page does not know yet whether feedback is on', { '/api/chat/conversations': () => ({ status: 500, body: null }) }, ['/digest'], '/digest', false],
     ['/chat', 'the skills did not load', { '/api/chat/skills': () => ({ status: 500, body: null }) }, ['/chat'], undefined, true],
   ])('runs %s on Enter when it is typed in full and %s', async (typed, _when, serve, offered, marked, formShut) => {
     const page = await server({ ...rivals, ...serve }).open({ finePointer: true });
+    // The page announces the emptied field with an event of its own, which the stand-in DOM cannot dispatch.
+    Object.assign(field(page), { dispatchEvent: (event: Event) => fire(field(page), event.type) });
     await typeOn(page, typed);
     const shown = [rows(page), markedRow(page)];
 
