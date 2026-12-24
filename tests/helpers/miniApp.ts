@@ -33,6 +33,8 @@ export interface OpenOptions {
   authDate?: string;
   /** The Telegram id of the person the launch names. */
   userId?: number;
+  /** Their first name, without which the menu has no row for them. */
+  userName?: string;
   /** Telegram's question whether the bot may write, in a client that can ask; the person has not allowed it yet. */
   requestWriteAccess?: () => void;
   /** A mouse rather than a finger. */
@@ -130,7 +132,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   const events = new Map<string, Array<() => void>>();
   const webApp = {
     initData: 'query_id=TEST',
-    initDataUnsafe: { ...(options.startParam === undefined ? {} : { start_param: options.startParam }), ...(options.authDate === undefined ? {} : { auth_date: options.authDate }), ...(options.userId === undefined ? {} : { user: { id: options.userId } }) },
+    initDataUnsafe: { ...(options.startParam === undefined ? {} : { start_param: options.startParam }), ...(options.authDate === undefined ? {} : { auth_date: options.authDate }), ...(options.userId === undefined ? {} : { user: { id: options.userId, ...(options.userName === undefined ? {} : { first_name: options.userName }) } }) },
     colorScheme: 'light',
     viewportHeight: options.telegramHeight,
     ...(options.requestWriteAccess === undefined ? {} : { isVersionAtLeast: () => true, requestWriteAccess: options.requestWriteAccess }),

@@ -1258,6 +1258,7 @@ button.cmdtag:active{transform:scale(.97)}
 .msk.big{height:56px}
 .msk.big::after{display:none}
 .msk.big::before{top:23px;width:36%}
+.mloading .stwait{animation:skPulse 1.4s ease-in-out infinite alternate}
 .mloading .msk{animation:skPulse 1.4s ease-in-out infinite alternate}
 .mempop .popm{position:absolute;top:52px;right:12px;width:204px;padding:6px;border-radius:18px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 10px 24px -8px rgba(0,0,0,.5);transform-origin:right top;animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
 .popm button{display:flex;align-items:center;gap:10px;width:100%;height:44px;padding:0 12px;border:0;border-radius:12px;background:none;cursor:pointer;font:500 15px/20px var(--sans)}
@@ -1295,7 +1296,24 @@ button.cmdtag:active{transform:scale(.97)}
 .rempty .mb{padding:0 20px}
 .atpanel .atfoot .opt>.to{display:grid;margin-left:auto}
 
-/* The person's row at the foot of the menu, which opens Memory */
+/* Settings: rows in groups, each with its state at the end. */
+.stpage .mbody{padding-right:max(14px,calc((100% - 640px)/2));padding-left:max(14px,calc((100% - 640px)/2))}
+.ui .sthead{margin:16px 6px 6px;color:var(--muted);font:600 13px/18px var(--sans)}
+.ui .sthead:first-child{margin-top:0}
+.stcard{overflow:hidden;border-radius:16px;background:var(--card)}
+.strow{position:relative;display:flex;align-items:center;gap:var(--s3);width:100%;min-width:0;min-height:54px;padding:8px var(--s3)}
+.ui button.strow{border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
+.strow:first-child{border-radius:16px 16px 0 0}
+.strow:last-child{border-radius:0 0 16px 16px}
+.strow:only-child{border-radius:16px}
+.strow+.strow::before{content:"";position:absolute;top:0;right:0;left:60px;height:1px;background:var(--line)}
+.ui .strow:focus-visible{outline-offset:-2px}
+.stname{flex:1 0 auto;font:500 16px/22px var(--sans)}
+.stval{overflow:hidden;min-width:0;color:var(--muted);font:400 14px/20px var(--sans);text-overflow:ellipsis;white-space:nowrap}
+.strow>svg{flex:none;margin-left:-6px;color:var(--muted)}
+.stbar{width:96px;height:10px;border-radius:5px;background:color-mix(in srgb,var(--text) 14%,var(--card))}
+@media (hover:hover) and (pointer:fine){.ui button.strow:hover{background:var(--hover)}}
+/* The person's row at the foot of the menu, which opens Settings */
 .merow{display:flex;align-items:center;gap:10px;flex:none;width:100%;height:56px;margin:var(--s1) 0 var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);text-align:left;cursor:pointer}
 .merow .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:var(--you);color:var(--you-ink);font:600 13px/18px var(--sans)}
 .merow .t{flex:1;min-width:0;display:grid}
@@ -1304,13 +1322,13 @@ button.cmdtag:active{transform:scale(.97)}
 .merow>svg{color:var(--muted)}
 @media (hover:hover) and (pointer:fine){.merow:hover{background:var(--hover)}}
 .merow.on{background:var(--mark)}
-/* Memory is what is on screen, so no chat is marked beside it. */
+/* Settings is what is on screen, so no chat is marked beside it. */
 .drawer:has(>.merow.on) :is(.mainrow.on,.trow.on){--fill:var(--card)}
 .drawer:has(>.merow.on) .trow.on{--fill:transparent}
 @media (prefers-reduced-motion:reduce){
   .mempop .popm,.dlg{animation:fadeIn .12s linear both}
   .sw,.sw::after{transition:none}
-  .mloading .msk{animation:none}
+  .mloading :is(.msk,.stwait){animation:none}
 }
 
 /* The feedback form: a page over the chat, its short sheet with one choice, and the question before a key is lost. */
@@ -1407,7 +1425,7 @@ button.cmdtag:active{transform:scale(.97)}
 
 /* "My cases": the list, one case and the key entry, on the same page as the form. */
 .fbmine [hidden]{display:none!important}
-@media (max-width:389px){.fbmine .mhead{grid-template-columns:84px minmax(0,1fr) 84px}}
+@media (max-width:389px){.fbmine .mhead{grid-template-columns:88px minmax(0,1fr) 88px}}
 .fbmine .fbfoot{gap:var(--s1)}
 .fbcases{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);margin:0;padding:0;list-style:none}
 .fbcases .msk{height:68px}

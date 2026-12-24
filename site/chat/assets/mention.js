@@ -236,6 +236,7 @@ export const PAGE_COMMANDS = [
   { name: 'memory', also: ['my-memory'], line: 'What Rais remembers' },
   { name: 'chat', also: ['new-chat'], line: 'New chat' },
   { name: 'routines', also: ['my-routines'], line: 'What runs by itself' },
+  { name: 'settings', line: 'Settings' },
   { name: 'skills', also: ['my-skills', 'my_skills', 'commands'], line: 'Everything Rais can do' },
 ];
 

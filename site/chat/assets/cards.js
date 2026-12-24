@@ -4,7 +4,7 @@ import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=1f37af9ad
 import { kit, rehome } from './draw.js?v=04346e32d293';
 import { iconOf, itemNodes, measure, metaOf, sayOf, shortOf, yesOf } from './items.js?v=4eccf822f3fa';
 import { linkAttributes, webAddress } from './links.js?v=05b81d165018';
-import { berlin, whenOf } from './routines.js?v=9b4fb6fa4afd';
+import { berlin, whenOf } from './routines.js?v=6240b646e73e';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
 
 /** Taps are ignored while a card is on its way, so a double tap never answers the next one. */

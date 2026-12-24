@@ -71,7 +71,7 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
  * closes the popovers and menus of the page as it does. `keepingPlace` makes a change that re-wraps the chat and leaves
  * the reader where they were.
  */
-export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack, person, memory, keepingPlace }) {
+export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack, person, settings, keepingPlace }) {
   const byId = (id) => document.getElementById(id);
   const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
@@ -368,20 +368,20 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
         ),
         make('div', { class: 'dlist' }),
       );
-      // The person's row opens Memory.
+      // The person's row opens Settings.
       if (person !== null) {
         drawer.appendChild(
           make(
             'button',
-            { class: 'merow', type: 'button', 'data-nav': 'memory' },
+            { class: 'merow', type: 'button', 'data-nav': 'settings' },
             make('span', { class: 'pic', 'aria-hidden': 'true' }, person.initials),
-            make('span', { class: 't' }, make('b', {}, person.name), make('small', {}, 'Memory')),
+            make('span', { class: 't' }, make('b', {}, person.name), make('small', {}, 'Settings')),
             glyph('chevron', 18),
           ),
         );
       }
     }
-    drawer.querySelector('.merow')?.classList.toggle('on', beside() && memory.isOpen());
+    drawer.querySelector('.merow')?.classList.toggle('on', beside() && settings.isOpen());
     drawSearch();
     drawList();
   };
@@ -842,7 +842,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
 
   /** Leaves what is on screen for another; false while a page over the chat asks first, after which `then` is done. */
   const leaveForAnother = (then) => {
-    if (memory.close({ refocus: false, then }) === false) {
+    if (settings.close({ refocus: false, then }) === false) {
       // The menu gives way to the question.
       void closeMenu(false);
       return false;
@@ -869,10 +869,10 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
 
   const act = (target, keyboard) => {
     const { nav, key } = target.dataset;
-    if (nav === 'memory') {
+    if (nav === 'settings') {
       const from = wide ? target : menubtn;
       if (!wide) void closeMenu(false);
-      memory.open(from);
+      settings.open(from);
     } else if (nav === 'menu' && wide) void turnSide();
     else if (nav === 'menu') openMenu();
     else if (nav === 'close') void closeMenu();

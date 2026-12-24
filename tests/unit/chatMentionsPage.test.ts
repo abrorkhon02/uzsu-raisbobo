@@ -316,7 +316,7 @@ describe('a search in the "@" list', () => {
 describe('Enter in the message field', () => {
   it.each([
     ['an "@" search', '@fer', ['Ferry timetable', 'Search for “fer”']],
-    ['the skills', '/', ['/remind', '/summary', '/memory', '/chat', 'Routines', 'Reminders', 'New skill']],
+    ['the skills', '/', ['/remind', '/summary', '/memory', '/chat', '/settings', 'Routines', 'Reminders', 'New skill']],
   ])('sends nothing while the first answer to %s is on its way', async (_, typed, offer) => {
     const answers: Array<() => void> = [];
     const held = (reply: (body: Record<string, unknown>) => Reply) => (body: Record<string, unknown>) => (body.query === '' ? reply(body) : new Promise<Reply>((resolve) => answers.push(() => resolve(reply(body)))));
@@ -404,6 +404,7 @@ describe('the "/" list', () => {
       ['/summary', 'Sum up a chat', ''],
       ['/memory', 'What Rais remembers', ''],
       ['/chat', 'New chat', ''],
+      ['/settings', 'Settings', ''],
       ['Routines', '', ''],
       ['Reminders', '', ''],
       ['New skill', '', ''],
@@ -417,7 +418,7 @@ describe('the "/" list', () => {
     await enter(page);
     await flush();
 
-    expect([rows(page), sends(page)]).toEqual([['/monday', '/remind', '/summary', '/memory', '/chat', 'Routines', 'Reminders', 'New skill'], []]);
+    expect([rows(page), sends(page)]).toEqual([['/monday', '/remind', '/summary', '/memory', '/chat', '/settings', 'Routines', 'Reminders', 'New skill'], []]);
   });
 
   it('narrows by the start of a name and by a word of the sentence, the title or the line', async () => {

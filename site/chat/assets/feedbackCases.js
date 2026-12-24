@@ -44,7 +44,7 @@ const caseOf = (reply) => (reply.status === 200 && reply.body?.state === 'done' 
  * `api.feedback(op, fields)` is the call; `behind` what the page slides over; `toast` says words in the app's one toast; `opened` closes what else stands open, and
  * is false when that asks first and runs `then` once it has gone; `moved` follows every change of what is open here.
  */
-export function feedbackCases({ root, behind, api, reduced, toast, opened, moved, focusElse }) {
+export function feedbackCases({ root, behind, home, api, reduced, toast, opened, moved, focusElse }) {
   const { layer, slide, swap } = movement({ behind, reduced });
   const call = caller(api);
   const wide = () => globalThis.matchMedia?.('(min-width: 872px)').matches === true;
@@ -218,7 +218,7 @@ export function feedbackCases({ root, behind, api, reduced, toast, opened, moved
     if (at === null) return;
     title.textContent = headOf();
     page.setAttribute('aria-label', headOf());
-    backName.textContent = { list: 'Cases', key: 'Back' }[state.trail.at(-2)] ?? 'Chat';
+    backName.textContent = { list: 'Cases', key: 'Back' }[state.trail.at(-2)] ?? state.home;
     for (const [name, node] of Object.entries(views)) node.hidden = name !== at;
 
     line(keyError, state.keyError);
@@ -481,6 +481,7 @@ export function feedbackCases({ root, behind, api, reduced, toast, opened, moved
   const show = (trail, from) => {
     state.open = true;
     opener = from ?? null;
+    state.home = home();
     state.trail = trail;
     marks.length = 0;
     paint();

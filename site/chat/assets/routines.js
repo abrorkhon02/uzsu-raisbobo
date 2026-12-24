@@ -87,16 +87,17 @@ const skeleton = () =>
  * A page of switchable rows. `spec` says what it lists: its `read` call and the items `itemsOf` finds in the reply, the
  * `row` of one, the `flip` call of its switch, and its words. The rest is as for `routinesPage`.
  */
-function listPage(spec, { root, behind, reduced, toast, write, opened, moved, focusElse }) {
+function listPage(spec, { root, behind, home, reduced, toast, write, opened, moved, focusElse }) {
   const make = (tree) => mount(document, tree);
   const page = make(el('section', { class: `rtpage ${spec.cls}`, 'aria-labelledby': `${spec.cls}-title` }));
   page.hidden = true;
-  page.append(make(el('header', { class: 'mhead' }, button('mback', 'rt-back', [icon('back'), 'Chat']), el('h2', { id: `${spec.cls}-title` }, spec.title))), make(el('div', { class: 'mbody' })));
+  page.append(make(el('header', { class: 'mhead' }, button('mback', 'rt-back', [icon('back'), el('span', null, 'Chat')]), el('h2', { id: `${spec.cls}-title` }, spec.title))), make(el('div', { class: 'mbody' })));
   root.append(page);
   const title = page.querySelector('h2');
   // Focused when the page comes in, and left out of Tab's round.
   title.setAttribute('tabindex', '-1');
   const body = page.querySelector('.mbody');
+  const back = page.querySelector('.mback span');
 
   const state = { open: false, load: 'loading', data: null, adds: true };
   /** Switches pressed and not yet answered: what each shows, and which press that was. */
@@ -232,6 +233,7 @@ function listPage(spec, { root, behind, reduced, toast, write, opened, moved, fo
     pressed = null;
     shape = '';
     Object.assign(state, { open: true, load: 'loading', data: null });
+    back.textContent = home();
     page.hidden = false;
     page.inert = false;
     draw();

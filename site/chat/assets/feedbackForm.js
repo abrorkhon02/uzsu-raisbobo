@@ -42,7 +42,7 @@ const blank = () => ({ text: '', kind: 'FEEDBACK', country: null, persons: [], g
  * once it has gone; `covered` is whether another page holds unsent words; `moved` follows every change of what is open
  * here.
  */
-export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, covered, moved, focusElse }) {
+export function feedbackForm({ root, behind, home, api, reduced, toast, mine, opened, covered, moved, focusElse }) {
   const webApp = globalThis.Telegram?.WebApp ?? null;
   const { layer, slide: slidePage } = movement({ behind, reduced });
   const call = caller(api);
@@ -467,6 +467,7 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     if (state.open) return;
     state.open = true;
     opener = from ?? null;
+    page.querySelector('.mback span').textContent = home();
     // Opened by a typed command, the page gives the focus back to the field only with a mouse: a phone would bring its keyboard up.
     if (opener?.matches?.('textarea') && globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches !== true) opener = null;
     paint();
