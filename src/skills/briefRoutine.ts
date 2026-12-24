@@ -11,7 +11,7 @@ export interface BriefFacts {
 
 type BriefStore = Pick<Store, 'routines' | 'jobRunStatus'>;
 
-/** When the morning brief of a person comes; `next` null while it is off. */
+/** When the morning brief of a person comes; `next` is null while it is off. */
 export interface BriefState {
   on: boolean;
   days: readonly number[];

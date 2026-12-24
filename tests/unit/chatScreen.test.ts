@@ -255,6 +255,7 @@ describe('chat screen: history', () => {
       'reread',
       'retry',
       'retryTargets',
+      'savedCard',
       'seeCard',
       'select',
       'send',

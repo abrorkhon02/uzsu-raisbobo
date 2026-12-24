@@ -1091,3 +1091,24 @@ Decision: the video of Rais is recorded right after the routines are live.
 Why: owner, 2026-12-24, "can we record the video after that finally? PROMO TIME".
 Status: not started. The audience is open.
 Overrules: D-124 where the app opening first everywhere comes before the video.
+
+### D-149 2026-12-24 One Settings page
+
+Decision: a Settings page, opened from the person's name in the menu, holds everything: "My tasks" on top, what runs by itself (morning brief, routines, reminders), what is about the person (memory, details, Google Calendar) and more (skills, what Rais can do, "My feedback", giving feedback). Members see it without the parts for execs. "My cases" becomes "My feedback", and the word "cases" goes from the app.
+Why: owner, 2026-12-24, "host all settings and possibilities here too!", "yes build the settings page as drawn; put my tasks (call tasks not cases everywhere) to up top".
+Status: not started. The drawing is approved.
+Overrules: the Memory page as the only page behind the name.
+
+### D-150 2026-12-24 The video follows the Settings page
+
+Decision: the video, 90 seconds in phone format with calm motion graphics, is made after the Settings page and shows it.
+Why: owner, 2026-12-24, "video after the settings page we'll show it tehre too".
+Status: not started.
+Overrules: the order in D-148.
+
+### D-151 2026-12-24 One task on several boards, and a shorter list
+
+Decision: the same new task for people on several boards is one card with a line of names per board. A list that comes back shorter because the person took something out replaces the card it came from. A title or nickname counts only while a note or the current message asks for it.
+Why: owner, 2026-12-24, "we could've formatted it better", "it should've canceled the earlier version of the confirm card here", "I had removed memory of addressing my your highness it still does tho".
+Status: built with the routines, 2026-12-24.
+Overrules: D-132 where different boards made a numbered list.

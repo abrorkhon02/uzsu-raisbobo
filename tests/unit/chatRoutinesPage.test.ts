@@ -5,6 +5,7 @@ import { flush, openPage, type OpenOptions, type Page, type Reply } from '../hel
 // The Routines page, its form and the Reminders page: the real page opens them from the "/" list and calls the app.
 
 const ok = (body: unknown = {}): Reply => ({ status: 200, body });
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
 const routine = (own: Record<string, unknown>) => ({ id: 'o1', kind: 'own', title: 'Late tasks', text: 'List what is late in my team', skill: null, days: [1, 2, 3, 4, 5], time: '09:00', next: '2026-12-28T08:00:00.000Z', on: true, paused: false, quiet: false, ...own });
 const BRIEF = routine({ id: 'brief', kind: 'brief', title: null, text: null, days: EVERY_DAY, time: '08:00', next: '2026-12-25T07:00:00.000Z' });
@@ -194,7 +195,7 @@ describe('the form of a routine', () => {
     await settle();
 
     expect(busy).toEqual(['Save', 'true', true]);
-    expect(sent(page, 'routine_create')).toEqual([{ text: 'Sum up the boats', days: [1, 2, 3, 4, 5, 6], time: '09:00', quiet: true }]);
+    expect(sent(page, 'routine_create')).toEqual([{ id: expect.stringMatching(UUID) as string, text: 'Sum up the boats', days: [1, 2, 3, 4, 5, 6], time: '09:00', quiet: true }]);
     expect([sheet(page), names(page)]).toEqual([null, ['Boats']]);
   });
 
@@ -254,6 +255,32 @@ describe('the form of a routine', () => {
     expect(words(page).value).toBe('Sum up the boats');
   });
 
+  it('sends a new routine under one id until it is saved or its words are emptied', async () => {
+    const replies: Reply[] = [{ status: 500, body: {} }, { status: 500, body: {} }, ok({ state: 'ok', routine: made }), ok({ state: 'ok', routine: made }), { status: 500, body: {} }, ok({ state: 'ok', routine: made })];
+    const page = await openRoutines([], { '/api/chat/routine_create': () => replies.shift()! });
+    const write = async (said: string): Promise<void> => {
+      if (sheet(page) === null) await newRoutine(page);
+      await page.type(words(page), said);
+      await save(page);
+    };
+
+    // The answer is lost twice, and the sheet is closed and opened again before the third try.
+    await write('Sum up the boats');
+    await write('Sum up the boats');
+    await page.click(page.find('.sh-x'));
+    await settle();
+    await newRoutine(page);
+    await save(page);
+    await write('List what is late');
+    await write('Count the flags');
+    await page.type(words(page), '');
+    await write('Count the badges');
+
+    const ids = sent(page, 'routine_create').map((body) => (body as unknown as { id: string }).id);
+    // Which of the calls went under the id of which: three tries of the first, then each routine under its own.
+    expect(ids.map((id) => ids.indexOf(id))).toEqual([0, 0, 0, 3, 4, 5]);
+  });
+
   it('opens a routine filled and saves the change under its id', async () => {
     const page = await openRoutines([LATE], { '/api/chat/routine_change': () => ok({ state: 'ok', routine: LATE }) });
     await tapRow(page, 'o1');
@@ -310,6 +337,49 @@ describe('the form of a routine', () => {
     expect(sent(page, 'routine_delete')).toEqual([{ id: 'o1' }]);
     expect(sent(page, 'routine_restore')).toEqual([{ routine: deleted }]);
     expect(names(page)).toEqual(['Late tasks']);
+  });
+});
+
+describe('the card of a routine', () => {
+  const CARD = '0a8c2c56-8a0f-4d6b-9c3e-6f0d5b1a2e37';
+  /** The chat with this routine on a waiting card; the server has not ended it yet when the page asks again. */
+  const withCard = (asked: Record<string, unknown>, serve: Serve = {}): Promise<Page> => {
+    const { id, kind, title, text, skill, days, time, quiet } = asked;
+    const item = { step: 1, what: 'Save a routine', title: 'Boats', text: 'Sum up the boats', facts: [{ label: 'When', value: 'Daily 8:00' }] };
+    const card = { id: CARD, messageId: 102, state: 'waiting', kind: 'save_routine', title: 'Boats', lines: [], doAll: false, items: [item], routine: { id, kind, title, text, skill, days, time, quiet } };
+    const rows = [{ id: 101, role: 'user', at: '2026-12-24T11:00:00.000Z', markdown: 'Sum up the boats every day' }, { id: 102, role: 'rais', at: '2026-12-24T11:00:01.000Z', markdown: 'Boats', card: true }];
+    return chat({ '/api/chat/history': () => ok({ rows, cards: [card], mark: 'm', answering: false }), ...serve });
+  };
+  const press = (page: Page, name: string) => page.click(page.find('.kard').querySelectorAll('.btns button').find((button) => button.textContent === name)!);
+  /** The one line a card gives way to, once it has shown its end. */
+  const line = async (page: Page): Promise<string> => {
+    await vi.waitFor(() => page.find('.kard .sum'), { timeout: 5000, interval: 100 });
+    return page.find('.kard .sum').textContent;
+  };
+
+  it.each([
+    ['routine_create', routine({ id: null, title: 'Boats', text: 'Sum up the boats', days: EVERY_DAY, time: '08:00' }), { id: CARD, card: CARD, text: 'Sum up the boats', days: EVERY_DAY, time: '07:30', quiet: false }],
+    ['routine_change', { ...LATE, on: false }, { id: 'o1', card: CARD, on: true, text: 'List what is late in my team', days: [1, 2, 3, 4, 5], time: '07:30', quiet: false }],
+    ['routine_change', BRIEF, { id: 'brief', card: CARD, on: true, days: EVERY_DAY, time: '07:30' }],
+  ])('sends one %s that names the card when the form behind Edit is saved, and reads as saved', async (action, asked, body) => {
+    const page = await withCard(asked, { [`/api/chat/${action}`]: () => ok({ state: 'ok', routine: LATE }) });
+
+    await press(page, 'Edit');
+    await page.type(page.find('.rs-time input'), '07:30');
+    await save(page);
+
+    expect([sent(page, 'routine_create'), sent(page, 'routine_change')].flat()).toEqual([body]);
+    expect(sent(page, 'confirm')).toEqual([]);
+    expect([sheet(page), await line(page)]).toEqual([null, 'Routine saved']);
+  });
+
+  it('reads as closed once it was cancelled', async () => {
+    const page = await withCard(LATE, { '/api/chat/confirm': () => ok({ cards: [{ id: CARD, messageId: 102, state: 'skipped', ended: true }] }) });
+
+    await press(page, 'Cancel');
+
+    expect(sent(page, 'confirm')).toEqual([{ skip: [CARD] }]);
+    expect(await line(page)).toBe('Closed');
   });
 });
 

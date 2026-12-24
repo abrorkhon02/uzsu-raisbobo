@@ -26,8 +26,8 @@ const headingOf = ({ id, kind, title }) => {
  */
 export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, uuid, changed, saved }) {
   let view = null;
-  /** The words of a new routine that was closed unsaved. */
-  let kept = '';
+  /** The words of a new routine that was closed unsaved, and the id it has: a save whose answer was lost may have made it. */
+  let kept = { text: '', id: null };
   let serial = 0;
 
   /** `exit` is how a sheet that was pulled leaves. */
@@ -35,7 +35,7 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
     const mine = view;
     if (mine === null) return;
     view = null;
-    if (keep && mine.fresh) kept = mine.text.value;
+    if (keep && mine.fresh) kept = { text: mine.text.value, id: mine.id };
     mine.mic?.drop();
     mine.frame.leave(exit);
     // What the page held behind the sheet is free before the focus goes back into it.
@@ -87,7 +87,7 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
     const state = stateOf(await calls.routine(...bodyOf(mine)));
     // A sheet closed in the meantime takes nothing back: what was saved is saved.
     if (state === 'ok') {
-      if (mine.fresh) kept = '';
+      if (kept.id === mine.id) kept = { text: '', id: null };
       if (view === mine) shut({ keep: false });
       saved();
       mine.done?.();
@@ -157,7 +157,7 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
       const fresh = seed.id === null && seed.kind === 'own' && seed.text === '';
       const owns = seed.kind === 'own';
       const text = owns ? make('textarea', { id: `${at}-text`, rows: '3', maxlength: String(TEXT_MAX) }) : null;
-      if (text !== null) text.value = fresh ? kept : cut(seed.text ?? '', TEXT_MAX);
+      if (text !== null) text.value = fresh ? kept.text : cut(seed.text ?? '', TEXT_MAX);
       const mic = text === null ? null : dictation({
         calls,
         newId,
@@ -209,8 +209,8 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
       );
       const frame = frameOf(title, form);
       const { layer, sheet } = frame;
-      // One id for the whole sheet: a save whose answer was lost and is sent again makes no second routine, nor does the card.
-      view = { seed, id: card ?? uuid(), card, fresh, frame, text, mic, ideas, days, time, quiet, line, trash, save, busy: false, done, back };
+      // One id as long as the words stand: a save whose answer was lost and is sent again makes no second routine, nor does the card.
+      view = { seed, id: card ?? (fresh && kept.text.trim() !== '' ? kept.id : uuid()), card, fresh, frame, text, mic, ideas, days, time, quiet, line, trash, save, busy: false, done, back };
       check();
 
       layer.addEventListener('click', (event) => {
@@ -238,6 +238,8 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
       });
       form.addEventListener('input', () => {
         if (view?.frame !== frame) return;
+        // Words written after these were emptied are another routine.
+        if (fresh && text.value.trim() === '') view.id = uuid();
         tell('');
         check();
       });

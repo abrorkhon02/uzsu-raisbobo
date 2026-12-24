@@ -486,6 +486,71 @@ describe('PrismaStore routines', () => {
     expect(await store.routines.claimDue(new Date('2026-11-08T12:10:00.000Z'), 3)).toEqual([]);
     expect(await store.routines.claimDue(new Date('2026-11-08T12:10:00.001Z'), 3)).toMatchObject([{ skill: { name: 'monday' }, attempts: 2 }]);
   });
+
+  describe('with a run under way', () => {
+    const NEXT = new Date('2026-11-16T08:00:00.000Z');
+    const times = { days: [1], minuteOfDay: 540, dueAt: NEXT };
+    /** The id of a routine due at T0 whose run took it then. */
+    const claimed = async (): Promise<string> => {
+      const made = await store.routines.create(BIG_USER, written('Hello'), 'refuse', T0);
+      if (typeof made === 'string') throw new Error(made);
+      expect(await store.routines.claimDue(T0, 1)).toMatchObject([{ id: made.id, claimedAt: T0, attempts: 1 }]);
+      return made.id;
+    };
+    const kept = async () => (await store.routines.list(BIG_USER)).map(({ dueAt, claimedAt, enabled, text }) => ({ dueAt, claimedAt, enabled, text }));
+
+    it('the run that holds the claim moves the date on and settles once', async () => {
+      const id = await claimed();
+
+      expect(await store.routines.advance(id, T0, NEXT)).toBe(true);
+      expect(await kept()).toEqual([{ dueAt: NEXT, claimedAt: T0, enabled: true, text: 'Say hello' }]);
+      expect(await store.routines.settle(id, T0, { dueAt: NEXT, failures: 0 })).toBe(true);
+      expect(await store.routines.settle(id, T0, { dueAt: T0, failures: 1 })).toBe(false);
+
+      expect(await kept()).toEqual([{ dueAt: NEXT, claimedAt: null, enabled: true, text: 'Say hello' }]);
+    });
+
+    it('a change that says what is there already leaves the claim and the date', async () => {
+      const id = await claimed();
+
+      expect(await store.routines.change(BIG_USER, id, { ...times, quiet: false, words: { title: 'Hello', text: 'Say hello' }, on: true }, T0)).toMatchObject({ id, dueAt: T0, claimedAt: T0, attempts: 1 });
+
+      expect(await kept()).toEqual([{ dueAt: T0, claimedAt: T0, enabled: true, text: 'Say hello' }]);
+      expect(await store.routines.advance(id, T0, NEXT)).toBe(true);
+    });
+
+    it.each([
+      ['a newer claim', (id: string) => store.routines.claimDue(new Date(T0.getTime() + 11 * MINUTE), 1).then(([again]) => expect(again?.id).toBe(id)), { dueAt: T0, claimedAt: new Date('2026-11-08T12:11:00.000Z'), enabled: true, text: 'Say hello' }],
+      ['a switch-off', (id: string) => store.routines.switch(BIG_USER, id, null, T0), { dueAt: T0, claimedAt: null, enabled: false, text: 'Say hello' }],
+      ['new words', (id: string) => store.routines.change(BIG_USER, id, { ...times, words: { title: 'Bye', text: 'Say bye' } }, T0), { dueAt: T0, claimedAt: null, enabled: true, text: 'Say bye' }],
+      ['another time', (id: string) => store.routines.change(BIG_USER, id, { ...times, minuteOfDay: 600 }, T0), { dueAt: NEXT, claimedAt: null, enabled: true, text: 'Say hello' }],
+    ])('%s ends its claim, and neither its date nor its outcome is written', async (_what, end, left) => {
+      const id = await claimed();
+      await end(id);
+
+      const wrong = new Date('2026-12-01T08:00:00.000Z');
+      expect([await store.routines.advance(id, T0, wrong), await store.routines.settle(id, T0, { dueAt: wrong, failures: 3, off: 'failed' })]).toEqual([false, false]);
+
+      expect(await kept()).toEqual([left]);
+    });
+
+    it('new words that arrive while the run moves the date on do not bring the old date back', async () => {
+      const id = await claimed();
+
+      let changing: ReturnType<typeof store.routines.change> | undefined;
+      await prisma.$transaction(
+        async (tx) => {
+          expect(await new PrismaRoutineStore(tx as PrismaClient).advance(id, T0, NEXT)).toBe(true);
+          changing = store.routines.change(BIG_USER, id, { ...times, dueAt: new Date('2026-12-01T08:00:00.000Z'), words: { title: 'Bye', text: 'Say bye' } }, T0);
+          await vi.waitFor(async () => expect(await waiting()).toHaveLength(1), 5_000);
+        },
+        { timeout: 15_000 },
+      );
+
+      expect(await changing).toMatchObject({ text: 'Say bye', dueAt: NEXT });
+      expect(await kept()).toEqual([{ dueAt: NEXT, claimedAt: null, enabled: true, text: 'Say bye' }]);
+    });
+  });
 });
 
 describe('PrismaStore job runs, mail cursors and knowledge pages', () => {

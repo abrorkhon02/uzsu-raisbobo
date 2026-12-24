@@ -1112,11 +1112,11 @@ describe('the Telegram card of several new tasks', () => {
 
   it('shows the same new task on two boards once, with one line of names for each board', async () => {
     const people = ['Nodira', 'Farrux', 'Laylo', 'Sardor'];
-    const teams = ['OPS', 'FIN', 'OPS', 'FIN'];
+    const teams = ['OPS', 'IT', 'OPS', 'IT'];
 
-    const card = await proposed(people, people.map((assignee, index) => ({ action: 'create', team: teams[index], title: 'Test task', assignee })));
+    const card = await proposed(people, people.map((assignee, index) => ({ action: 'create', team: teams[index], title: 'Test task', assignee, no_due_date: true })));
 
-    expect(card.html).toBe(['New task for 4 people', '<b>Test task</b>', 'no date', '', '<b>Operations:</b> Nodira, Laylo', '<b>Finance:</b> Farrux, Sardor'].join('\n'));
+    expect(card.html).toBe(['New task for 4 people', '<b>Test task</b>', 'no date', '', '<b>Operations:</b> Nodira, Laylo', '<b>Germany IT:</b> Farrux, Sardor'].join('\n'));
     expect(card.buttons.map((button) => button.text)).toEqual(['✅ Create 4', 'Cancel']);
   });
 

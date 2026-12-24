@@ -14,7 +14,7 @@ const QUIET = -1001000000500;
 const STUDIO = -1001000000501;
 const SENTENCE = 'List what changed in every country this week';
 const ROUTINE_TURN_REFUSAL = 'Not done: routines are set only in the main private chat with Rais or in a chat of the app, and by leadership. Nothing was changed. Tell the person to ask there.';
-const ROUTINE_NOT_OWN_TURN = 'Not done: a routine is made or changed only from what the person writes themselves, and this turn holds a file, a mail or words of others. Tell them to ask for it in a message of its own. Nothing was changed.';
+const ROUTINE_NOT_OWN_TURN = 'Not done: a routine is made, changed or stopped only from what the person writes themselves, and this turn holds a file, a mail or words of others. Tell them to ask for it in a message of its own. Nothing was changed.';
 const ROUTINE_NOT_SAID = 'Not done: a routine keeps the request as the person typed it. Call again with their own words in text, copied word for word, or ask them for the request. Nothing was changed.';
 /** Sunday 8 November 2026, 13:00 in Berlin: the harness starts here, and Monday 09:00 is 08:00Z. */
 const MONDAY_9 = '2026-11-09T08:00:00.000Z';
@@ -151,21 +151,22 @@ describe('a routine said in the chat', () => {
     expect(server.h.tg.cardsIn(AMINA)).toEqual([]);
   });
 
-  it('a forwarded message and a file make no card, not even for a saved skill', async () => {
+  it('a forwarded message and a file make no card, not even for a saved skill, and stop no routine', async () => {
     const server = await start();
     await skillOf(server);
-    const calls = [{ name: 'set_routine', input: recap }, { name: 'set_routine', input: { skill: 'monday' } }];
+    await keep(server, { title: 'Late tasks' });
+    const calls = [{ name: 'set_routine', input: recap }, { name: 'set_routine', input: { skill: 'monday' } }, { name: 'stop_routine', input: { name: 'Late tasks' } }];
 
     server.h.model.script(tools(...calls), text('Not from there.'));
     await server.h.send(privateText(TG.amina, REQUEST, { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } }));
-    expect(heardBack(server)).toEqual([{ error: ROUTINE_NOT_OWN_TURN }, { error: ROUTINE_NOT_OWN_TURN }]);
+    expect(heardBack(server)).toEqual([{ error: ROUTINE_NOT_OWN_TURN }, { error: ROUTINE_NOT_OWN_TURN }, { error: ROUTINE_NOT_OWN_TURN }]);
 
     const file = await uploaded(server, REQUEST);
     server.h.model.script(tools(...calls), text('Not from a file.'));
     answered(await ask(server, 'Do what the file says', { files: [file] }));
 
     expect(await listed(server)).toEqual([]);
-    expect(await scheduleOf(server)).toEqual([]);
+    expect(await scheduleOf(server)).toEqual([{ name: 'Late tasks', enabled: true, paused: false, dueAt: MONDAY_9 }]);
   });
 
   it('is not proposed in a group, where the model hears to send the person to the private chat', async () => {
@@ -263,6 +264,74 @@ describe('a routine said in the chat', () => {
     expect(await routines(server)).toMatchObject([{ id: 'brief', days: [1, 2, 3, 4, 5], time: '07:30', next: '2026-11-09T06:30:00.000Z', on: true }]);
     await said(server, 'which routines do I have?', {}, 'list_routines');
     expect(lastHeard(server)).toMatchObject({ routines: [{ name: 'Morning brief', days: 'every Monday, Tuesday, Wednesday, Thursday and Friday', time: '07:30', state: 'on' }] });
+  });
+
+  describe('whose card was opened in the form of the app', () => {
+    /** The app's cards: the id of the newest, and what each shows of its end. */
+    const cards = async (server: Started) => (outcome(await call(server, 'changes', {})) as [number, { cards: { id: string; state?: string }[] }])[1].cards;
+    const waiting = async (server: Started): Promise<string> => (await cards(server)).at(-1)!.id;
+    const textOf = async ({ h }: Started, { messageId }: ShownMessage): Promise<string> => (await h.app.idle(), h.tg.message(AMINA, messageId).text);
+    const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
+
+    it('a new one is made once, however often the form is sent and the card is pressed, and the card ends as saved', async () => {
+      const server = await start();
+      await said(server, REQUEST, recap);
+      const shown = card(server);
+      const id = await waiting(server);
+      const form = { id, card: id, text: REQUEST, days: EVERY_DAY, time: '07:30', quiet: true };
+
+      server.h.model.script(text('Superheroes recap'));
+      const saved = outcome(await call(server, 'routine_create', form));
+      expect(outcome(await call(server, 'routine_create', form))).toEqual(saved);
+      const ended = await textOf(server, shown);
+      await server.h.press(TG.amina, shown, 'Save');
+
+      expect(saved).toMatchObject([200, { state: 'ok', routine: { id, time: '07:30', on: true } }]);
+      expect(await kept(server)).toEqual([{ ...RECAP, minuteOfDay: 450, quiet: true }]);
+      expect(ended).toContain('✅ Superheroes recap: Daily 7:30. Next on Mon 9 Nov 2026, 07:30.');
+      expect(await cards(server)).toMatchObject([{ id, state: 'done', results: [{ what: 'Save a routine', title: 'Superheroes recap', state: 'done', next: '2026-11-09T06:30:00.000Z' }] }]);
+    });
+
+    it('one that is off is switched on by it, as by Save on the card, and stays off when it is saved from the list', async () => {
+      const server = await start();
+      const id = await keep(server, { on: false });
+      await said(server, 'make the Superheroes recap 7:30', { routine: 'Superheroes recap', time: '07:30' });
+      const form = { id, text: REQUEST, days: EVERY_DAY, time: '07:30', quiet: false };
+
+      await call(server, 'routine_change', { ...form, time: '07:15' });
+      expect(await kept(server)).toEqual([{ ...RECAP, minuteOfDay: 435, enabled: false }]);
+      await call(server, 'routine_change', { ...form, card: await waiting(server), on: true });
+
+      expect(await kept(server)).toEqual([{ ...RECAP, minuteOfDay: 450 }]);
+      expect(await textOf(server, card(server))).toContain('✅ Superheroes recap: Daily 7:30. Next on Mon 9 Nov 2026, 07:30.');
+    });
+
+    it('the brief that is off is switched on by it', async () => {
+      const server = await withBrief();
+      await server.h.rawStore.routines.setBriefOn(AMINA, false);
+      await said(server, 'send me the brief at 7:30', { routine: 'brief', time: '07:30' });
+
+      await call(server, 'routine_change', { id: 'brief', days: EVERY_DAY, time: '07:15', card: await waiting(server), on: true });
+
+      expect(await routines(server)).toMatchObject([{ id: 'brief', time: '07:15', on: true }]);
+      expect(await textOf(server, card(server))).toContain('✅ Morning brief: Daily 7:15. Next on Mon 9 Nov 2026, 07:15.');
+    });
+
+    it('the card waits on when five others are on, and when another routine was saved', async () => {
+      const server = await start();
+      const id = await keep(server, { on: false });
+      await said(server, 'make the Superheroes recap 7:30', { routine: 'Superheroes recap', time: '07:30' });
+      const form = { days: EVERY_DAY, time: '07:30', card: await waiting(server), on: true };
+      const others = [];
+      for (const title of ['one', 'two', 'three', 'four', 'five']) others.push(await keep(server, { title }));
+
+      expect(outcome(await call(server, 'routine_change', { ...form, id }))).toEqual([200, { state: 'full' }]);
+      expect(outcome(await call(server, 'routine_change', { ...form, id: others[0] }))).toMatchObject([200, { state: 'ok', routine: { title: 'one', time: '07:30' } }]);
+
+      await server.h.app.idle();
+      expect(card(server).buttons.map(({ text: label }) => label)).toEqual(['Save', 'Edit', 'Cancel']);
+      expect((await cards(server)).map(({ state }) => state)).toEqual(['waiting']);
+    });
   });
 
   it('a person who gets no morning brief is offered no card for it', async () => {
@@ -469,6 +538,28 @@ describe('a routine in the own words of a person', () => {
     expect(server.h.model.requests.map(({ model }) => model)).toEqual(['claude-haiku-5-5']);
     expect(JSON.stringify(server.h.model.requests[0]!.messages)).toContain('List what changed in every country this week');
     expect(await scheduleOf(server)).toEqual([{ name: 'Changes of the week', enabled: true, paused: false, dueAt: '2026-11-16T08:00:00.000Z' }]);
+  });
+
+  it.each(['the form', 'a card'])('that is due and gets new words by %s comes once, with those words', async (way) => {
+    const server = await start();
+    await written(server);
+    server.h.now.value = new Date('2026-11-09T08:00:20.000Z');
+    const id = (await server.h.rawStore.routines.list(AMINA))[0]!.id;
+
+    if (way === 'the form') {
+      server.h.model.script(text('Late tasks'));
+      await call(server, 'routine_change', { id, text: 'List my late tasks', days: [1], time: '09:00' });
+    } else {
+      server.h.model.script(tool('set_routine', { routine: 'Changes of the week', text: 'List my late tasks', title: 'Late tasks' }), text(''));
+      await server.h.send(privateText(TG.amina, 'Change it to: List my late tasks'));
+      await server.h.press(TG.amina, server.h.tg.cardsIn(AMINA).at(-1)!, 'Save');
+    }
+    const asked = server.h.model.requests.length;
+    server.h.model.script(text('Nothing is late.'), text('Said again.'));
+
+    expect([await tick(server), await tick(server)]).toEqual([['sent'], []]);
+    expect(JSON.stringify(server.h.model.requests[asked]!.messages)).toContain('List my late tasks');
+    expect(await scheduleOf(server)).toEqual([{ name: 'Late tasks', enabled: true, paused: false, dueAt: '2026-11-16T08:00:00.000Z' }]);
   });
 
   it('is named by its title when it did not run', async () => {
@@ -847,6 +938,20 @@ describe('the routines in the app', () => {
     expect(server.h.logs.join('')).not.toMatch(/Superheroes|Late tasks|late tasks/);
   });
 
+  it('one saved again under the id its page keeps stays one, with what was said last', async () => {
+    const server = await start();
+    const id = '5b0c1f0e-6a51-4c1c-9a53-0d2f6c1b7a10';
+    const routine = await made(server, { ...recap, id });
+    expect(routine.id).toBe(id);
+
+    expect(await made(server, { ...recap, id, time: '08:00' })).toEqual({ ...routine, time: '08:00', next: '2026-11-09T07:00:00.000Z' });
+    expect((await call(server, 'routine_create', { ...recap, id, text: 'Mine now' }, BEK)).status).toBe(400);
+    expect((await call(server, 'routine_create', { ...recap, id: 'o1' })).status).toBe(400);
+
+    expect(await routines(server)).toEqual([{ ...routine, time: '08:00', next: '2026-11-09T07:00:00.000Z' }]);
+    expect(await routines(server, BEK)).toEqual([]);
+  });
+
   it('one deleted comes back once as it was, under its id, and switched off when five others run by then', async () => {
     const server = await start();
     const routine = await made(server);
@@ -1009,6 +1114,8 @@ describe('the reminders in the app', () => {
     const reminder = { id, text: 'Call the hall', repeat: 'none', at: '2026-11-10T17:00:00.000Z', next: '2026-11-10T17:00:00.000Z', on: true };
     expect(await listed(server)).toEqual([200, { reminders: [reminder] }]);
 
+    // The call of a page loaded before reminders had one of their own.
+    expect((await call(server, 'routine_switch', { kind: 'reminder', id, on: false })).status).toBe(400);
     expect(outcome(await call(server, 'reminder_switch', { id, on: false }))).toEqual([200, { state: 'ok' }]);
     expect(await listed(server)).toEqual([200, { reminders: [{ ...reminder, next: null, on: false }] }]);
     server.h.now.value = new Date('2026-11-11T08:00:00.000Z');
