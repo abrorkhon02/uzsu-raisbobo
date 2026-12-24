@@ -22,7 +22,7 @@ import { withoutOldFaces } from './format/oldFaces';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { Citations, markedSources, movedMarks, type MarkedText } from './format/citations';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, teamNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock, NOTES_BLOCK, NOTES_OFF, NOTHING_NEW, QUIET_RUN_RULE, ROUTINE_ELSEWHERE, SCHEDULED_RUN_RULE } from './model/prompt';
+import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, teamNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock, MANNER_RULE, NOTES_BLOCK, NOTES_OFF, NOTHING_NEW, QUIET_RUN_RULE, ROUTINE_ELSEWHERE, SCHEDULED_RUN_RULE } from './model/prompt';
 import { languageOf } from './language';
 import type { People } from './people';
 import { namesOwnCard, NO_CARD_POSTED } from './model/cardClaims';
@@ -698,6 +698,7 @@ export class Assistant {
       { type: 'text', text: turn.preamble },
       ...(country === null ? [] : [{ type: 'text' as const, text: countryNote(country) }]),
       ...(notes.block === null ? [] : [{ type: 'text' as const, text: notes.block }]),
+      ...(notes.on && (history?.messages.length ?? 0) > 0 ? [{ type: 'text' as const, text: MANNER_RULE }] : []),
       ...context.map((block) => ({ type: 'text' as const, text: block })),
       ...(turn.replyContext === undefined ? [] : [{ type: 'text' as const, text: turn.replyContext }]),
       ...(turn.context.turn?.statusContext === undefined ? [] : [{ type: 'text' as const, text: turn.context.turn.statusContext }]),
@@ -1217,15 +1218,15 @@ export class Assistant {
    * What the turn gets of Rais's notes about the asker, nothing outside their private chat: the notes or the word that
    * they are off, and the tools to change them, which a thread, a follow-up and a scheduled run go without.
    */
-  private async notesAbout({ context, userId }: Turn): Promise<{ block: string | null; tools: Anthropic.Tool[] }> {
-    const none = { block: null, tools: [] };
+  private async notesAbout({ context, userId }: Turn): Promise<{ block: string | null; on: boolean; tools: Anthropic.Tool[] }> {
+    const none = { block: null, on: false, tools: [] };
     if (!inOwnPrivateChat(context)) return none;
     try {
       const { enabled, notes } = await this.options.store.notes.list(userId);
-      if (!enabled) return { block: NOTES_OFF, tools: [] };
+      if (!enabled) return { block: NOTES_OFF, on: false, tools: [] };
       const lines = notes.map((note) => `${shortNoteId(note)}, ${berlinDate(note.at)}, ${JSON.stringify(note.text)}`);
       const readOnly = context.turn?.thread === true || context.turn?.followUpContext !== undefined || context.turn?.scheduled === true;
-      return { block: lines.length === 0 ? null : `${NOTES_BLOCK}\n${lines.join('\n')}`, tools: readOnly ? [] : NOTE_TOOLS };
+      return { block: lines.length === 0 ? null : `${NOTES_BLOCK}\n${lines.join('\n')}`, on: true, tools: readOnly ? [] : NOTE_TOOLS };
     } catch (error) {
       logError(this.options.logger, error, 'notes_read_failed');
       return none;
@@ -1410,7 +1411,7 @@ export class Assistant {
   private async askHistory(input: unknown, turn: Turn, lookups: Lookups): Promise<ToolOutcome> {
     const fail = (error: string) => ({ content: JSON.stringify({ error }), isError: true });
     const parsed = inputSchemas.ask_chat_history.safeParse(input ?? {});
-    if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
+    if (!parsed.success) return { ...fail(`invalid input: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`), badCall: true };
     if (lookups.historyCalls >= MAX_HISTORY_CALLS) return fail(HISTORY_LIMIT_NOTICE);
     lookups.historyCalls += 1;
     const { question, range } = parsed.data;
@@ -1440,7 +1441,7 @@ export class Assistant {
   private async askSummary(input: unknown, turn: Turn): Promise<ToolOutcome | { summary: Extract<Ending, SummaryReply | SummaryLine>; answered?: true } | null> {
     const fail = (error: string) => ({ content: JSON.stringify({ error }), isError: true });
     const parsed = inputSchemas.summarize_chat.safeParse(input ?? {});
-    if (!parsed.success) return fail(`invalid input: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
+    if (!parsed.success) return { ...fail(`invalid input: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`), badCall: true };
     const { register, store, logger, clock } = this.options;
     const askerId = turn.context.tier === 'exec' ? turn.context.asker.telegramId : turn.context.askerId;
     const isExec = turn.context.tier === 'exec';

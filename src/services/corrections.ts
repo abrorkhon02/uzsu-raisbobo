@@ -129,9 +129,9 @@ const ASKS_TO_ADD = new RegExp(word("add|adding|hinzu\\p{L}*|füg\\p{L}*|ergänz
 const JOINING = word('and|plus|und|и|va|ва|hamda|ҳамда');
 const JOINS = new RegExp(JOINING, 'iu');
 const OPENS_JOINING = new RegExp(`^[^\\p{L}\\p{N}]*${JOINING}`, 'iu');
-/** Wording that takes something out of a list: "remove Oyatullo", "without the badges". */
+/** Wording that takes something out of a list: "remove Oyatullo", "without the badges". The Uzbek ending "siz" is "without" after a name, and "you" after a verb ("qilasiz"). */
 const TAKES_OUT = new RegExp(
-  word("remove|delete|drop|without|except|exclude|leave out|take out|entfern\\p{L}*|streich\\p{L}*|lösch\\p{L}*|ohne|außer|убер\\p{L}*|удал\\p{L}*|без|кроме|olib tashla\\p{L}*|o[ʻʼ'‘’`]?chir\\p{L}*|[\\p{L}ʻʼ'‘’`]+siz"),
+  word("remove|delete|drop|without|except|exclude|leave out|take out|(?:leave|take) \\p{L}+ out|entfern\\p{L}*|streich\\p{L}*|lösch\\p{L}*|ohne|außer|убер\\p{L}*|удал\\p{L}*|без|кроме|olib tashla\\p{L}*|o[ʻʼ'‘’`]?chir\\p{L}*|[\\p{L}ʻʼ'‘’`]+(?<![ay])siz|олиб ташла\\p{L}*|ўчир\\p{L}*|\\p{L}+(?<![аяй])сиз"),
   'iu',
 );
 /** Shortest title word that tells what a message is about. */
@@ -196,11 +196,11 @@ function covers(next: ActionPayload, old: ActionPayload): { named: boolean } | n
   return all ? { named: before.named } : null;
 }
 
-/** Whether `next` is the list of new tasks `old` with some of them left out: each of its tasks is there, for the same person on the same board. */
+/** Whether `next` is the list of new tasks `old` with some of them left out: each of its tasks is there, for the same person on the same board and day. */
 function leavesOut(next: ActionPayload, old: ActionPayload): boolean {
   const tasks = (payload: ActionPayload): string[] | null => {
     const steps = stepsOf(payload);
-    return steps.every((step) => step.kind === 'create_issue') ? steps.map((step) => JSON.stringify([plain(step.title), step.teamId, step.assigneeId])) : null;
+    return steps.every((step) => step.kind === 'create_issue') ? steps.map((step) => JSON.stringify([plain(step.title), step.teamId, step.assigneeId, step.dueDate, step.description])) : null;
   };
   const left = tasks(old);
   const kept = tasks(next);

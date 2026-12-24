@@ -292,6 +292,22 @@ describe('a routine said in the chat', () => {
       expect(await cards(server)).toMatchObject([{ id, state: 'done', results: [{ what: 'Save a routine', title: 'Superheroes recap', state: 'done', next: '2026-11-09T06:30:00.000Z' }] }]);
     });
 
+    it('the newer card ends with it when the saved one was replaced meanwhile', async () => {
+      const server = await start();
+      await said(server, REQUEST, recap);
+      const first = await waiting(server);
+      await said(server, 'no, at 8:00', { ...recap, time: '08:00' });
+      const newer = card(server);
+      expect(await waiting(server)).not.toBe(first);
+
+      server.h.model.script(text('Superheroes recap'));
+      await call(server, 'routine_create', { id: first, card: first, text: REQUEST, days: EVERY_DAY, time: '07:30', quiet: false });
+      await server.h.press(TG.amina, newer, 'Save');
+
+      expect(await kept(server)).toEqual([{ ...RECAP, minuteOfDay: 450 }]);
+      expect(await textOf(server, newer)).toContain('✅ Superheroes recap: Daily 7:30.');
+    });
+
     it('one that is off is switched on by it, as by Save on the card, and stays off when it is saved from the list', async () => {
       const server = await start();
       const id = await keep(server, { on: false });
@@ -562,6 +578,19 @@ describe('a routine in the own words of a person', () => {
     expect(await scheduleOf(server)).toEqual([{ name: 'Late tasks', enabled: true, paused: false, dueAt: '2026-11-16T08:00:00.000Z' }]);
   });
 
+  it('that is due still comes when another day joins its days', async () => {
+    const server = await start();
+    await written(server);
+    server.h.now.value = new Date('2026-11-09T08:00:20.000Z');
+    const id = (await server.h.rawStore.routines.list(AMINA))[0]!.id;
+
+    await call(server, 'routine_change', { id, text: SENTENCE, days: [1, 6], time: '09:00' });
+    server.h.model.script(text('Nothing changed.'));
+
+    expect(await tick(server)).toEqual(['sent']);
+    expect(await scheduleOf(server)).toMatchObject([{ dueAt: '2026-11-14T08:00:00.000Z' }]);
+  });
+
   it('is named by its title when it did not run', async () => {
     const server = await start();
     await written(server);
@@ -631,6 +660,7 @@ describe('a routine that speaks only when it matters', () => {
     ['a web search failed', 'retry', [searched({ type: 'web_search_tool_result_error', error_code: 'unavailable' })]],
     ['a web search worked', 'silent', [searched([])]],
     ['a wrong call was put right in the next round', 'silent', [tool('list_issues', { assignee: 5 }), tool('list_issues', { assignee: 'me' }), text(NOTHING)]],
+    ['an issue was not there and another one was read', 'retry', [tool('get_issue', { identifier: 'OPS-999' }), tool('get_issue', { identifier: 'OPS-12' }), text(NOTHING)]],
     ['a wrong call was never put right', 'retry', [tools({ name: 'list_issues', input: { assignee: 5 } }, { name: 'list_issues', input: { assignee: 'me' } }), text(NOTHING)]],
     ['a chat summary was left out beside another look-up', 'retry', [tools({ name: 'list_issues', input: { assignee: 'me' } }, { name: 'summarize_chat', input: { chat: 'DE InfoCom' } }), text('Bek paints on Friday.'), text(NOTHING)]],
   ])('when it has nothing to tell and %s ends as %s', async (_what, end, steps) => {

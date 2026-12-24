@@ -63,14 +63,17 @@ describe('a card that corrects a waiting one', () => {
     ['I dont like it, remove Oyat', 0],
     ['also remove Oyat', 0],
     ['Oyatsiz qiling', 0],
+    ['leave Oyat out', 0],
     ['the same for Laylo and Farrux', 2],
-  ])('a list of new tasks that comes back shorter: "%s" leaves %i buttons on the longer one', async (words, buttons) => {
+    ['Laylo va Farrux uchun qilasiz', 2],
+    ['also the same for Laylo and Farrux, without a rush', 2, { due_date: '2026-11-30', no_due_date: undefined }],
+  ])('a list of new tasks that comes back shorter: "%s" leaves %i buttons on the longer one', async (words: string, buttons: number, other: object = {}) => {
     const h = await createHarness();
     for (const name of ['Laylo', 'Farrux', 'Oyat']) h.linear.users.push({ id: `lu-${name}`, name, email: `${name.toLowerCase()}@uzsu.example` });
-    const listed = (names: readonly string[]) => ({ steps: names.map((assignee) => ({ action: 'create', team: 'OPS', title: 'Test task', assignee, no_due_date: true })) });
+    const listed = (names: readonly string[], more = {}) => ({ steps: names.map((assignee) => ({ action: 'create', team: 'OPS', title: 'Test task', assignee, no_due_date: true, ...more })) });
     await propose(h, 'a test task for Laylo, Farrux and Oyat', 'linear_batch', listed(['Laylo', 'Farrux', 'Oyat']));
 
-    await propose(h, words, 'linear_batch', listed(['Laylo', 'Farrux']));
+    await propose(h, words, 'linear_batch', listed(['Laylo', 'Farrux'], other));
 
     expect(shown(h).map((card) => card.buttons)).toEqual([buttons, 2]);
   });

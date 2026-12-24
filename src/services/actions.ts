@@ -652,34 +652,39 @@ export class ActionService {
     return null;
   }
 
+  /** The person's own card of this id, or the one that took its place, followed to the end. */
+  private async newestVersion(telegramUserId: number, cardId: string): Promise<PendingAction | null> {
+    const { store } = this.options;
+    let row = await store.getPending(cardId);
+    const seen = new Set([cardId]);
+    while (row !== null && row.telegramUserId === telegramUserId && wasReplaced(row)) {
+      const next = replacedBy(row);
+      if (next === undefined || seen.has(next)) return null;
+      seen.add(next);
+      row = await store.getPending(next);
+    }
+    return row?.telegramUserId === telegramUserId ? row : null;
+  }
+
   /**
    * The card a message of the Mini App changes, read when its turn begins: the asker's own waiting card of the private
    * chat, or the one that took its place, followed to the end. Null for any other id, and for a card that is not open to
    * the asker now by the rule of `openCards`: the message is then an ordinary question.
    */
   async cardUnderChange(telegramUserId: number, cardId: string): Promise<CardUnderChange | null> {
-    const { store, access, clock } = this.options;
-    let id = cardId;
-    let row = await store.getPending(id);
-    const seen = new Set([id]);
-    while (row !== null && row.telegramUserId === telegramUserId && wasReplaced(row)) {
-      const next = replacedBy(row);
-      if (next === undefined || seen.has(next)) return null;
-      seen.add(next);
-      id = next;
-      row = await store.getPending(id);
-    }
-    if (row === null || row.telegramUserId !== telegramUserId || row.chatId !== telegramUserId || row.cardMessageId === null) return null;
+    const { access, clock } = this.options;
+    const row = await this.newestVersion(telegramUserId, cardId);
+    if (row === null || row.chatId !== telegramUserId || row.cardMessageId === null) return null;
     if (row.state !== 'pending' || row.expiresAt <= clock()) return null;
     const payload = parsePayload(row.payload);
     const proven = await access.provenTier(telegramUserId, { fresh: true });
     if (payload === null || proven === null || proven.kind === 'none') return null;
     const role = this.privateRole(proven.kind, row.kind);
     if (role === null || !withinTier(payload, role === 'exec')) return null;
-    const origins = await this.originsOf(id, row.chatId, row.cardMessageId);
+    const origins = await this.originsOf(row.id, row.chatId, row.cardMessageId);
     if (origins === undefined || !rankReaches(proven.kind, origins.rank ?? 'member') || (await this.judgeFor(telegramUserId)(origins)) !== 'open') return null;
     return {
-      cardId: id,
+      cardId: row.id,
       titles: this.shownTitles(payload),
       kind: row.kind,
       card: this.shownWords(payload),
@@ -1297,8 +1302,8 @@ export class ActionService {
    */
   async endSavedCard(telegramUserId: number, cardId: string, saved: SavedRoutine): Promise<{ after?: () => Promise<void> }> {
     const { store, clock, logger } = this.options;
-    const row = await store.getPending(cardId);
-    if (row === null || row.telegramUserId !== telegramUserId || row.chatId !== telegramUserId || row.state !== 'pending') return {};
+    const row = await this.newestVersion(telegramUserId, cardId);
+    if (row === null || row.chatId !== telegramUserId || row.state !== 'pending') return {};
     const asked = parsePayload(row.payload);
     if (asked?.kind !== 'save_routine') return {};
     const { days, minuteOfDay, quiet, title, text } = saved;
@@ -1306,13 +1311,13 @@ export class ActionService {
     if (!about) return {};
     const times = { days: [...days], minuteOfDay, quiet, nextAt: saved.dueAt.toISOString() };
     const payload: RoutinePayload = asked.of === 'own' ? { ...asked, ...times, title: title ?? asked.title, text: text ?? asked.text } : { ...asked, ...times };
-    if (!(await store.claimPending(cardId, clock(), payload))) return {};
+    if (!(await store.claimPending(row.id, clock(), payload))) return {};
     const end = cardEnd({ state: 'done' });
     const results = builtResults(logger, () => cardResults(payload, { end, outcome: 'done' }, berlinDate(clock())));
-    const kept = await finishKeeping(this.options, cardId, 'done', { end, ...(results === null ? {} : { results }) });
+    const kept = await finishKeeping(this.options, row.id, 'done', { end, ...(results === null ? {} : { results }) });
     await this.log(telegramUserId, row, payload, 'done');
-    if (!kept) await this.quietly('payload_clear_failed', () => store.clearPayload(cardId, end));
-    logger.info({ event: 'action_done', id: cardId, kind: payload.kind }, 'action done');
+    if (!kept) await this.quietly('payload_clear_failed', () => store.clearPayload(row.id, end));
+    logger.info({ event: 'action_done', id: row.id, kind: payload.kind }, 'action done');
     return { after: () => this.editCard(row, payload, 'done') };
   }
 

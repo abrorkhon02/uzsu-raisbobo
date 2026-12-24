@@ -115,7 +115,7 @@ export interface ToolOutcome {
   isError: boolean;
   /** A search of stored messages that found none. */
   empty?: true;
-  /** The call itself was wrong, so nothing was looked up; the model can repair it. */
+  /** The call itself was wrong or its name fits several things, so nothing was looked up; the model can repair it. Never for a thing that is not there or not open to the person. */
   badCall?: true;
   /**
    * Addresses in the result that Rais built or the API returned as structured fields (an issue's url, a page's url, a
@@ -609,6 +609,9 @@ class ToolInputError extends Error {
   }
 }
 
+/** A name that fits several things: the model gives the full one and calls again. */
+class NotUniqueError extends ToolInputError {}
+
 /** A person an exec named who cannot be given a task. */
 class AssigneeError extends ToolInputError {
   constructor(
@@ -913,7 +916,7 @@ export class ToolRunner {
       if (WRITE_TOOLS.has(name)) return await this.propose(name, parsed.data, context);
       return await this.read(name, parsed.data, context);
     } catch (error) {
-      if (error instanceof ToolInputError) return { ...fail(error.message), badCall: true };
+      if (error instanceof ToolInputError) return { ...fail(error.message), ...(error instanceof NotUniqueError ? { badCall: true } : {}) };
       if (error instanceof MailError) {
         this.options.logger.error(
           { event: 'mail_tool_failed', label: error.label, err: { name: error.errorClass } },
@@ -1153,7 +1156,7 @@ export class ToolRunner {
     const matches = exact.length > 0 ? exact : found;
     if (matches.length === 0) throw this.projectNotFound(name);
     if (matches.length > 1) {
-      throw new ToolInputError(`more than one project matches "${truncate(name, 64)}": ${matches.slice(0, 8).map((project) => project.name).join(', ')}; give the full name`);
+      throw new NotUniqueError(`more than one project matches "${truncate(name, 64)}": ${matches.slice(0, 8).map((project) => project.name).join(', ')}; give the full name`);
     }
     return matches[0]!;
   }
@@ -3241,7 +3244,7 @@ export class ToolRunner {
     if (own.length === 0) return null;
     if (own.length > 1) {
       const choices = own.map((team) => `${workspaceOf(team.id) ?? '?'}:${identifier}`);
-      throw new ToolInputError(`${truncate(identifier, 64)} is in more than one of your teams; use ${choices.join(' or ')}`);
+      throw new NotUniqueError(`${truncate(identifier, 64)} is in more than one of your teams; use ${choices.join(' or ')}`);
     }
     const label = workspaceOf(own[0]!.id);
     return linear.getIssue(label === null ? identifier : `${label}:${identifier}`);
@@ -3300,7 +3303,7 @@ export class ToolRunner {
     if (matches.length === 0) throw notFound();
     if (matches.length > 1) {
       const choices = matches.map((team) => (workspaceOf(team.id) ?? '?') + ':' + team.key);
-      throw new ToolInputError(`team "${truncate(keyOrName, 64)}" is in more than one workspace; use ${choices.join(' or ')}`);
+      throw new NotUniqueError(`team "${truncate(keyOrName, 64)}" is in more than one workspace; use ${choices.join(' or ')}`);
     }
     return found(matches[0]!);
   }
@@ -3465,7 +3468,7 @@ function pickMember(members: readonly LinearUser[], name: string, scope: Officer
   const byKnown = known === undefined ? undefined : members.find((member) => sameEmail(member, known.linearEmail));
   if (byKnown) return byKnown;
   const byName = members.filter((member) => member.name.toLowerCase() === wanted || people.byEmail(member.email)?.name.toLowerCase() === wanted);
-  if (byName.length > 1) throw new ToolInputError(`more than one member is named "${truncate(name, 64)}"; give their email`);
+  if (byName.length > 1) throw new NotUniqueError(`more than one member is named "${truncate(name, 64)}"; give their email`);
   return byName[0] ?? members.find((member) => member.email.toLowerCase() === wanted);
 }
 

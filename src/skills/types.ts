@@ -1,3 +1,6 @@
+import { berlinDate } from '../clock';
+import { runsOn } from './due';
+
 /** The skills one person may keep. */
 export const SKILLS_MAX = 20;
 export const SKILL_TEXT_MAX = 1000;
@@ -81,12 +84,14 @@ export interface RoutineChange {
 }
 
 /**
- * A routine as a change leaves it, or null when it is like that already. With the same days and time a routine that is on
- * keeps its date, so that a run that is due comes, once and with the new words. Both stores decide by this, with the
+ * A routine as a change leaves it, or null when it is like that already. With the same time a routine that is on keeps its date while
+ * that day is still among the days, so that a run that is due comes, once and with the new words. Both stores decide by this, with the
  * routine held still.
  */
 export function changedRoutine(routine: Routine, { days, minuteOfDay, dueAt, quiet = routine.quiet, words, on }: RoutineChange): Routine | null {
   const sameTimes = days.join() === routine.days.join() && minuteOfDay === routine.minuteOfDay;
+  // The day of a run that is due stays when it is still among the days.
+  const dayStays = routine.enabled && minuteOfDay === routine.minuteOfDay && runsOn(days, berlinDate(routine.dueAt));
   const sameWords = words === undefined || (words.title === routine.title && words.text === routine.text);
   if (sameTimes && sameWords && quiet === routine.quiet && (on !== true || routine.enabled)) return null;
   return {
@@ -94,7 +99,7 @@ export function changedRoutine(routine: Routine, { days, minuteOfDay, dueAt, qui
     days,
     minuteOfDay,
     quiet,
-    dueAt: sameTimes && routine.enabled ? routine.dueAt : dueAt,
+    dueAt: dayStays && routine.dueAt < dueAt ? routine.dueAt : dueAt,
     ...(on === true ? { enabled: true, paused: false } : {}),
     failures: 0,
     attempts: 0,
