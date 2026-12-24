@@ -200,6 +200,13 @@ it('a case opens, takes details and is withdrawn by its key or by the reference 
   const entries = [{ by: 'team', text: 'We will be shorter', day: '2026-11-08' }, { by: 'you', text: 'Twice this month', day: '2026-11-08' }];
   expect(await ask(TG.stranger, { op: 'details', key, text: 'Twice this month' })).toEqual([200, { state: 'done', case: { ...open, entries } }]);
   expect(await ask(TG.stranger, { op: 'case', key })).toEqual([200, { state: 'done', case: { ...open, entries } }]);
+  const typed = { clientId: REQUEST, text: `What about ${String(key)}?` };
+  expect(await ask(TG.dilnoza, typed, 'send')).toEqual([200, { state: 'access_key' }]);
+  expect(await ask(TG.dilnoza, { ...typed, new: 'chat' }, 'send')).toEqual([200, { state: 'access_key' }]);
+  expect(await ask(TG.stranger, typed, 'send')).toEqual([200, { state: 'access_key' }]);
+  expect(await ask(TG.hidden, typed, 'send')).toEqual(REFUSED);
+  expect(await prisma.chatMessage.count()).toBe(0);
+  expect(h.model.requests).toEqual([]);
   const byReference = { op: 'withdraw', reference };
   expect(await ask(TG.dilnoza, byReference)).toEqual([200, { state: 'done', case: { ...open, reference, anonymous: false, status: 'WITHDRAWN', entries: [] } }]);
   expect(await ask(TG.dilnoza, byReference)).toEqual([200, { state: 'closed' }]);

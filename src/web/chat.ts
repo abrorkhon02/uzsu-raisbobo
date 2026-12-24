@@ -454,6 +454,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const decision = newDecision(answer);
     const target: OpenConversation | NewConversationTarget | ChatOutcome = starts ? await conversations.begin(userId, clientId, body, decision) : await conversations.open(userId, body.conversation, decision);
     if ('kind' in target) return target;
+    // An access key would join its anonymous case to the person who writes it here: nothing of the message is kept or read by the model.
+    if (deps.feedback !== undefined && (await deps.feedback.holdsKey([typed]))) {
+      return (await answer.access.tier(userId, { fresh: true })).kind === 'none' ? { kind: 'refused' } : { kind: 'ok', body: { state: 'access_key' } };
+    }
     const { id: conversationId, origin } = target;
     if (origin !== undefined && fileIds.length > 0) return { kind: 'bad_request' };
     const followedPage = starts ? undefined : pageId;
