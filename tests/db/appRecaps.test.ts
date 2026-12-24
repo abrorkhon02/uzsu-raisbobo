@@ -1,11 +1,11 @@
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { answerTurn } from '../../src/bot/answerTurn';
 import { UNDO_MS } from '../../src/memory/constants';
 import { PrismaRecapStore } from '../../src/recaps/recapStore';
 import { PAGES } from '../helpers/chatWeb';
 import { text, tool, type Step } from '../helpers/fakeModel';
-import { createHarness, GROUP_ID, MINUTE, START_TIME, testPrisma, TG, type Harness } from '../helpers/harness';
+import { createHarness, GROUP_ID, MEMBER_GROUP_ID, MINUTE, START_TIME, testPrisma, TG, type Harness } from '../helpers/harness';
 import { privateText, type ApiCall } from '../helpers/telegram';
 
 // The recap of a sitting in the Mini App: the real bot, web turns and tables, a scripted model and the offline Telegram.
@@ -27,19 +27,35 @@ const register: AccessRegister = {
   members: null,
 };
 
+afterEach(() => void vi.restoreAllMocks());
 afterAll(() => prisma.$disconnect());
 
 /** The bot with its recaps on, and their first tick done. */
-async function world(): Promise<Harness> {
-  const h = await createHarness({ register, pages: PAGES, recaps: new PrismaRecapStore(prisma) });
+async function world(access: AccessRegister = register): Promise<Harness> {
+  const h = await createHarness({ register: access, pages: PAGES, recaps: new PrismaRecapStore(prisma) });
   await h.app.recaps!.tick();
   return h;
 }
 
-async function ask(h: Harness, question = 'When is the regatta?', conversationId: string | null = null, answer: readonly Step[] = [text('On Sunday.')]): Promise<void> {
+async function ask(h: Harness, question = 'When is the regatta?', conversationId: string | null = null, answer: readonly Step[] = [text('On Sunday.')], userId = AMINA): Promise<void> {
   h.model.script(...answer);
-  const result = await answerTurn(h.app.answerDeps, { userId: AMINA, conversationId, senderName: 'Amina', text: question });
+  const result = await answerTurn(h.app.answerDeps, { userId, conversationId, senderName: 'Amina', text: question });
   expect(result.kind).toBe('answered');
+}
+
+/** A question whose turn is put off by failed lookups: it is stored without an answer, and asked again it is taken over. */
+async function askUnanswered(h: Harness, question: string, conversationId: string): Promise<void> {
+  h.model.script(() => {
+    // The answer of a moment ago is no longer remembered, and Telegram gives no new one.
+    h.now.value = new Date(h.now.value.getTime() + MINUTE + 1);
+    h.tg.onCall = (method) => {
+      if (method === 'getChatMember') h.tg.failNext('getChatMember', 500, 'Internal Server Error', GROUP_ID);
+    };
+    return text('Never kept.');
+  });
+  const result = await answerTurn(h.app.answerDeps, { userId: AMINA, conversationId, senderName: 'Amina', text: question });
+  h.tg.onCall = null;
+  expect(result.kind).toBe('busy');
 }
 
 const chat = (h: Harness, id: string, title: string): Promise<unknown> =>
@@ -122,7 +138,7 @@ describe('the recap of a sitting in the app', () => {
     expect(recaps(h)[0]!.payload.reply_markup).toEqual(buttons(`https://rais.example.org/app?chat=${CHAT}&message=${FIRST_QUESTION}`));
   });
 
-  it('is edited to cover the next sitting while it is the last thing in the chat', async () => {
+  it('is edited to cover each next sitting while it is the last thing in the chat', async () => {
     const h = await world();
     await ask(h);
     await later(h, 15 * MINUTE);
@@ -133,6 +149,13 @@ describe('the recap of a sitting in the app', () => {
     expect(edits(h).map(({ payload }) => payload)).toEqual([
       { chat_id: AMINA, message_id: recaps(h)[0]!.messageId, text: '<b>Main chat</b>\nAnd who steers?', ...HTML, reply_markup: buttons(`https://rais.example.org/app?message=${FIRST_QUESTION}`) },
     ]);
+
+    await ask(h, 'Who brings the oars?');
+    await later(h, 15 * MINUTE);
+    expect(recaps(h)).toHaveLength(1);
+    expect(wordCalls(h).at(-1)!.messages[0]!.content).toBe(
+      '<chats>\n[{"chat":1,"exchanges":[{"question":"When is the regatta?","answer":"On Sunday."},{"question":"And who steers?","answer":"On Sunday."},{"question":"Who brings the oars?","answer":"On Sunday."}]}]\n</chats>',
+    );
   });
 
   it('is sent anew when Telegram no longer has the earlier one', async () => {
@@ -205,6 +228,83 @@ describe('the recap of a sitting in the app', () => {
 
     expect(edits(h).filter(({ payload }) => payload.message_id === recaps(h)[0]!.messageId)).toEqual([]);
     expect(recaps(h).map(({ payload }) => payload.reply_markup)).toEqual([FIRST_QUESTION, SECOND_QUESTION].map((id) => buttons(`https://rais.example.org/app?message=${id}`)));
+  });
+
+  it('is not edited after something was written while its own words were made', async () => {
+    const h = await world();
+    await ask(h);
+    await ask(h, 'And who steers?');
+    h.model.script(async () => {
+      await h.app.bot.api.sendMessage(AMINA, 'Reminder');
+      await h.app.idle();
+      return text('1: The regatta is on Sunday.');
+    });
+    await later(h, 15 * MINUTE);
+    expect(said(h)).toEqual(['<b>Main chat</b>\nThe regatta is on Sunday.']);
+    await ask(h, 'Who brings the oars?', null, [text('Dilnoza does.')]);
+    await later(h, 15 * MINUTE);
+
+    expect(edits(h)).toEqual([]);
+    expect(said(h)).toEqual(['<b>Main chat</b>\nThe regatta is on Sunday.', '<b>Main chat</b>\nDilnoza does.']);
+  });
+
+  it.each<[string, boolean, string[]]>([
+    ['joins the recap before it', false, ['<b>Main chat</b>\nOn Sunday.', '<b>Boats</b>\nThe red one.\n<b>Main chat</b>\nOn Sunday.']],
+    ['is told alone when that recap is sealed', true, ['<b>Main chat</b>\nOn Sunday.', '<b>Boats</b>\nThe red one.']],
+  ])('of a question asked before the last recap and answered after it %s', async (_title, sealed, texts) => {
+    const h = await world();
+    await chat(h, CHAT, 'Boats');
+    await askUnanswered(h, 'Which boat?', CHAT);
+    await later(h, MINUTE);
+    await ask(h);
+    await later(h, 15 * MINUTE);
+    if (sealed) await h.app.bot.api.sendMessage(AMINA, 'Reminder');
+    await ask(h, 'Which boat?', CHAT, [text('The red one.')]);
+    // The question stored before is the one answered.
+    expect(await prisma.chatMessage.count({ where: { text: 'Which boat?' } })).toBe(1);
+    if (!sealed) h.model.script(text('1: The red one.\n2: On Sunday.'));
+    await later(h, 15 * MINUTE);
+
+    expect([...recaps(h), ...edits(h)].map(({ payload }) => payload.text)).toEqual(texts);
+    // The button of a recap added to stays; that of a new one leads to the question, not to its answer.
+    expect([...recaps(h), ...edits(h)].at(-1)!.payload.reply_markup).toEqual(
+      buttons(sealed ? `https://rais.example.org/app?chat=${CHAT}&message=${FIRST_QUESTION}` : `https://rais.example.org/app?message=${SECOND_QUESTION}`),
+    );
+  });
+
+  it.each<[string, (h: Harness) => void, object, string]>([
+    ['closed when its words could not be read', () => void vi.spyOn(PrismaRecapStore.prototype, 'exchanges').mockRejectedValueOnce(new Error('store unavailable')), { closed: 1, uncertain: 0 }, 'closed'],
+    ['uncertain when nobody can say how its send ended', (h) => h.tg.throwNext('sendMessage'), { closed: 0, uncertain: 1 }, 'claimed'],
+  ])('is counted as %s, and is not tried again', async (_title, breakIt, counts, state) => {
+    const h = await world();
+    await ask(h);
+    h.logs.length = 0;
+    breakIt(h);
+    await later(h, 15 * MINUTE);
+    await later(h, MINUTE);
+
+    const lines = h.logs.map((line) => JSON.parse(line) as Record<string, unknown>).filter(({ event }) => event === 'app_recaps');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ sent: 0, edited: 0, ...counts });
+    expect((await prisma.appRecap.findMany()).map((row) => row.state)).toEqual([state]);
+  });
+
+  it('is sent and kept before a shutdown ends that began while its words were made, and no other sitting is claimed', async () => {
+    const h = await world({ ...register, exec: [AMINA, TG.bek.id] });
+    await ask(h);
+    await ask(h, 'And who steers?');
+    await later(h, 1);
+    await ask(h, 'Who brings the oars?', null, [text('Dilnoza does.')], TG.bek.id);
+    let atEnd: Promise<unknown> = Promise.resolve();
+    h.model.script(() => {
+      // Read at once as the shutdown ends: what comes later would meet a closed store.
+      atEnd = h.app.shutdown().then(() => [said(h), h.logs.filter((line) => line.includes('"app_recaps"')).map((line) => (JSON.parse(line) as { sent: number }).sent)]);
+      return text('1: The regatta is on Sunday.');
+    });
+    await later(h, 15 * MINUTE);
+
+    expect(await atEnd).toEqual([['<b>Main chat</b>\nThe regatta is on Sunday.'], [1]]);
+    expect((await prisma.appRecap.findMany()).map(({ userId, state, messageId }) => [Number(userId), state, messageId])).toEqual([[AMINA, 'sent', messageIds(h)[0]]]);
   });
 
   it('leaves a message whose seal failed alone', async () => {
@@ -314,10 +414,62 @@ describe('the words of a recap', () => {
       await chat(h, id, `Topic ${n}`);
       await ask(h, `What about ${n}?`, id);
     }
-    h.model.script(text('1: First.\n2: Second.\n3: Third.'));
+    h.model.script(text('1: Third.\n2: Fourth.\n3: Fifth.'));
     await later(h, 15 * MINUTE);
 
-    expect(said(h)).toEqual(['<b>Topic 1</b>\nFirst.\n<b>Topic 2</b>\nSecond.\n<b>Topic 3</b>\nThird.\nand 2 more chats']);
+    expect(said(h)).toEqual(['<b>Topic 3</b>\nThird.\n<b>Topic 4</b>\nFourth.\n<b>Topic 5</b>\nFifth.\nand 2 more chats']);
+  });
+
+  it('name the three chats used last when a sitting joins, and only what is deleted in those takes the message away', async () => {
+    const h = await world();
+    const topic = (n: number): string => `cccccccc-cccc-4ccc-8ccc-cccccccccc0${n}`;
+    for (const n of [1, 2, 3, 4]) await chat(h, topic(n), `Topic ${n}`);
+    for (const n of [1, 2, 3]) {
+      await ask(h, `What about ${n}?`, topic(n));
+      await later(h, MINUTE);
+    }
+    h.model.script(text('1: First.\n2: Second.\n3: Third.'));
+    await later(h, 15 * MINUTE);
+    await ask(h, 'What about 4?', topic(4));
+    await later(h, MINUTE);
+    await ask(h, 'And 1 again?', topic(1));
+    h.model.script(text('1: First again.\n2: Third.\n3: Fourth.'));
+    await later(h, 15 * MINUTE);
+
+    expect(edits(h).map(({ payload }) => payload.text)).toEqual(['<b>Topic 1</b>\nFirst again.\n<b>Topic 3</b>\nThird.\n<b>Topic 4</b>\nFourth.\nand 1 more chat']);
+
+    await remove(h, SECOND_QUESTION, topic(2));
+    await later(h, MINUTE);
+    expect(deletions(h)).toEqual([]);
+    const fourth = await prisma.chatMessage.findFirstOrThrow({ where: { text: 'What about 4?' } });
+    await remove(h, fourth.messageId, topic(4));
+    await later(h, MINUTE);
+    expect(deletions(h)).toEqual(messageIds(h));
+  });
+
+  it('leave out what was answered in a rank the person has lost since, and are paid for by the rank they have', async () => {
+    const h = await world({
+      ...register,
+      groups: [...register.groups, { key: 'members', chatId: MEMBER_GROUP_ID, country: 'DE', kind: 'members' }],
+      members: { dailyRequests: 5, maxAnswerTokens: 400 },
+    });
+    h.tg.setStatus(MEMBER_GROUP_ID, AMINA, 'member');
+    await ask(h, 'Why does the treasurer resign?', null, [text('The treasurer resigns in May.')]);
+    await ask(h, 'Create a task for the treasurer', null, CARD);
+    h.tg.setStatus(GROUP_ID, AMINA, 'left');
+    await ask(h, 'When is the regatta?');
+    await ask(h, 'And who steers?');
+    await h.app.idle();
+    expect((await prisma.chatMessage.findMany({ where: { replyTo: { not: null } }, orderBy: { sentAt: 'asc' } })).map(({ tier, card }) => [tier, card]).sort()).toEqual([['exec', false], ['exec', true], ['member', false], ['member', false]]);
+    const booked = await prisma.usageRecord.count();
+    h.model.script(text('1: The regatta is on Sunday.'));
+    await later(h, 15 * MINUTE);
+
+    expect(said(h)).toEqual(['<b>Main chat</b>\nThe regatta is on Sunday.']);
+    expect(wordCalls(h).map(({ messages }) => messages[0]!.content)).toEqual([
+      '<chats>\n[{"chat":1,"exchanges":[{"question":"When is the regatta?","answer":"On Sunday."},{"question":"And who steers?","answer":"On Sunday."}]}]\n</chats>',
+    ]);
+    expect((await prisma.usageRecord.findMany({ orderBy: { id: 'asc' }, skip: booked })).map(({ pool }) => pool)).toEqual(['member']);
   });
 
   it.each<[string, (h: Harness) => unknown]>([

@@ -6,6 +6,7 @@ CREATE TABLE "app_recaps" (
     "message_id" INTEGER,
     "first_message_id" INTEGER NOT NULL,
     "last_message_id" INTEGER NOT NULL,
+    "first_answer_at" TIMESTAMPTZ(3) NOT NULL,
     "last_at" TIMESTAMPTZ(3) NOT NULL,
     "told_message_ids" INTEGER[] NOT NULL DEFAULT ARRAY[]::INTEGER[],
     "state" VARCHAR(8) NOT NULL,

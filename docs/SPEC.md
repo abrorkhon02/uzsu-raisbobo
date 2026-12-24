@@ -1964,14 +1964,21 @@ call. Code: `src/recaps/`; the words come from `recapText` (`text.ts`).
 
 **When one comes.** A sitting is everything asked in the app, in the main chat, separate chats and threads, up to 15 minutes
 of quiet. A tick every minute sends its recap once the last answer is 15 minutes old, also when the app is still open, and
-waits while an answer of that person is being written in any conversation. It comes without a sound. An answer older than 24
+waits while an answer of that person is being written in any conversation. What belongs to a sitting goes by when its answer
+came, so a question sent again later is told with the sitting that answered it. It comes without a sound. An answer older than 24
 hours gets no recap, so a long stop is not followed by a flood, and nothing from before the first run is told. Each sitting is claimed
 before its recap is made, so it is told once: a send that failed, or ended unknown, is not tried again. There is no tick at
 startup, since a word written meanwhile must first be read.
 
-**What it says.** For each chat its title in bold and one line of at most 200 characters under it, in the order of first use, for at most three chats;
-"and 2 more chats" counts the others. The button "Open chat" opens the app at the first message of the sitting; its address
-holds ids only.
+**When Rais stops.** A shutdown waits for the recap on its way, until it is sent and kept or taken away. From then on no further
+sitting is claimed and no further recap is taken away; the next start does both. A crash, or a stop the host cuts off (PM2 after
+30 seconds), leaves a small gap: a sitting that was claimed is not told, and the id of a message sent a moment before is not
+known, so a deletion in the app does not reach that message.
+
+**What it says.** For each chat its title in bold and one line of at most 200 characters under it, in the order of first use, for at most three chats.
+With more, the three used last are named, so a sitting that is added is always seen; "and 2 more chats" counts the others. The
+button "Open chat" opens the app at the first question of the sitting, for a recap that was added to that of its first sitting; its
+address holds ids only.
 - One short question (up to 160 characters) with one short answer (up to 400, without a page) is told by the first sentence of the
   answer, without a model call.
 - Otherwise one call of the brief model writes a line for each chat, from at most 20,000 characters, the newest first. When it
@@ -2001,12 +2008,15 @@ words from counts too.
   conversation as deleted.
 
 **Stored.** `app_recaps` holds the Telegram id of the person, the message id of the recap, the ids of the rows it covers and tells,
-its state and times, never a word. A recap added to holds the rows of both sittings. Rows older than 30 days are
+its state and times, among them when the first and the last answer it covers came, never a word. A recap added to covers both
+sittings and tells the rows of the chats it names; while nobody can say whether the edit arrived, those of the words before it
+too. Rows older than 30 days are
 deleted by the tick; from then on a deletion in the app no longer reaches the message.
 
-**Cost.** One call a sitting at most, about 0.0015 USD, from the pool of the person's rank: about 1.40 USD a month at 30 sittings a day (estimate).
+**Cost.** One call a sitting, about 0.0015 USD, and a second one when the recap it was to join can no longer be edited once the words for both are made. It is paid from the pool of the person's rank: about 1.40 USD a month at 30 sittings a day (estimate).
 
-**Logs.** `app_recaps` (sent, edited, closed, uncertain) and `app_recaps_taken_away` (deleted, replaced, failed) carry counts,
+**Logs.** `app_recaps` (sent, edited, closed, uncertain; an error before the send or the edit is closed, uncertain is only for
+those two) and `app_recaps_taken_away` (deleted, replaced, failed) carry counts,
 errors their class and code only.
 
 ## Cross-chat summaries
@@ -2946,7 +2956,8 @@ is kept apart, see "Feedback"):
   conversation a thread started from, and when it was created, last written to,
   seen and deleted.
 - `AppRecap` (table `app_recaps`): the recap of one sitting in the Mini App: Telegram user id, message id of the recap, the
-  ids of the `chat_messages` rows it covers and tells, state, and when it was claimed, sent and sealed. No text. Deleted
+  ids of the `chat_messages` rows it covers and tells, state, when the first and the last answer it
+  covers came, and when it was claimed, sent and sealed. No text. Deleted
   after 30 days by the minute tick of the recaps. See "Recaps of the app".
 - `Idea` (table `ideas`): id, created at, asker Telegram id, chat id, tier
   (`exec`, `officer` or `member`), title (up to 80 characters), summary (up to

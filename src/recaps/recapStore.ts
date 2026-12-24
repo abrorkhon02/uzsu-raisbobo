@@ -17,10 +17,11 @@ export const KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 /** The job run that keeps when the recaps first ran: nothing from before is recapped. */
 const FIRST_RUN_KEY = 'app-recaps-first-run';
 
-/** What one person asked in the Mini App in one go. The ids are those of chat_messages. */
+/** What one person was answered in the Mini App in one go. The ids are those of chat_messages. */
 export interface Sitting {
   userId: number;
-  first: { messageId: number; at: Date; /** Null for the main chat. */ conversationId: string | null };
+  /** The question asked first, and when the first answer came: a question sent again is older than the sitting that answers it. */
+  first: { messageId: number; /** Null for the main chat. */ conversationId: string | null; answeredAt: Date };
   last: { messageId: number; at: Date };
 }
 
@@ -38,11 +39,13 @@ export interface Exchange {
   answerIds: number[];
   cards: (Omit<AnswerOrigins, 'rank'> & { messageId: number; rank: AnswerRank })[];
   askedAt: Date;
+  /** When the last of its answers came. */
+  answeredAt: Date;
   /** Null for the main chat. `titleFrom` is the question its title holds the words of, which may be older than the sitting; null for any other title. */
   conversation: { id: string; title: string; titleFrom: number | null } | null;
 }
 
-/** The most questions of a sitting a recap is made from; the newest count. */
+/** The most questions of a sitting a recap is made from; those answered last count. */
 const MAX_EXCHANGES = 200;
 
 /** A recap that tells something deleted since. */
@@ -53,16 +56,16 @@ export interface OutdatedRecap {
   messageId: number;
 }
 
-export interface ClaimedRecap {
-  id: string;
-  open: OpenRecap | null;
-}
-
 const before = (now: Date, ms: number): Date => new Date(now.getTime() - ms);
 
 /** The recaps in Postgres. They hold ids and times, never a word of what was asked. */
 export class PrismaRecapStore {
   constructor(private readonly prisma: PrismaClient) {}
+
+  /** Keeps when the recaps first ran. Without it nothing is due. */
+  async begin(now: Date): Promise<void> {
+    await this.prisma.jobRun.createMany({ data: [{ key: FIRST_RUN_KEY, status: 'finished', claimedAt: now, finishedAt: now }], skipDuplicates: true });
+  }
 
   /**
    * The sittings no recap covers yet whose last answer is QUIET_MS old. A web answer is an answer row of a private chat
@@ -70,8 +73,7 @@ export class PrismaRecapStore {
    * the card's row alone: a Telegram message in the main chat, whatever conversation asked, that replies to a web question.
    */
   async due(now: Date): Promise<Sitting[]> {
-    await this.prisma.jobRun.createMany({ data: [{ key: FIRST_RUN_KEY, status: 'finished', claimedAt: now, finishedAt: now }], skipDuplicates: true });
-    const rows = await this.prisma.$queryRaw<{ user_id: bigint; first_id: number; first_at: Date; first_conversation: string | null; last_id: number; last_at: Date }[]>`
+    const rows = await this.prisma.$queryRaw<{ user_id: bigint; first_id: number; first_conversation: string | null; first_answer_at: Date; last_id: number; last_at: Date }[]>`
       WITH "answers" AS (
         SELECT a."chat_id", a."message_id", a."sent_at", c."id" AS "conversation_id",
           COALESCE(q."message_id", a."message_id") AS "first_id", COALESCE(q."sent_at", a."sent_at") AS "first_at"
@@ -86,7 +88,7 @@ export class PrismaRecapStore {
       SELECT "chat_id" AS "user_id",
         (array_agg("first_id" ORDER BY "first_at", "first_id"))[1] AS "first_id",
         (array_agg("conversation_id"::text ORDER BY "first_at", "first_id"))[1] AS "first_conversation",
-        min("first_at") AS "first_at",
+        min("sent_at") AS "first_answer_at",
         (array_agg("message_id" ORDER BY "sent_at" DESC, "message_id" DESC))[1] AS "last_id",
         max("sent_at") AS "last_at"
       FROM "answers" GROUP BY "chat_id"
@@ -94,15 +96,15 @@ export class PrismaRecapStore {
       ORDER BY max("sent_at")`;
     return rows.map((row) => ({
       userId: Number(row.user_id),
-      first: { messageId: row.first_id, at: row.first_at, conversationId: row.first_conversation },
+      first: { messageId: row.first_id, conversationId: row.first_conversation, answeredAt: row.first_answer_at },
       last: { messageId: row.last_id, at: row.last_at },
     }));
   }
 
-  /** What was asked and answered in the app from the first to the last covered row, oldest first. What was deleted since is left out. */
+  /** What was answered in the app from the first to the last covered answer, in the order it was asked. What was deleted since is left out. */
   async exchanges({ userId, first, last }: Sitting): Promise<Exchange[]> {
-    const rows = await this.prisma.$queryRaw<{ question_id: number; asked_at: Date; answer_ids: number[]; cards: Exchange['cards']; conversation_id: string | null; title: string | null; title_chosen: boolean | null; named_id: number | null; named_text: string | null }[]>`
-      SELECT q."message_id" AS "question_id", q."sent_at" AS "asked_at",
+    const rows = await this.prisma.$queryRaw<{ question_id: number; asked_at: Date; answered_at: Date; answer_ids: number[]; cards: Exchange['cards']; conversation_id: string | null; title: string | null; title_chosen: boolean | null; named_id: number | null; named_text: string | null }[]>`
+      SELECT q."message_id" AS "question_id", q."sent_at" AS "asked_at", max(a."sent_at") AS "answered_at",
         COALESCE(array_agg(a."message_id" ORDER BY a."message_id") FILTER (WHERE NOT a."card"), '{}') AS "answer_ids",
         COALESCE(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
           'messageId', a."message_id",
@@ -115,15 +117,17 @@ export class PrismaRecapStore {
       LEFT JOIN LATERAL (
         SELECT n."message_id", n."text" FROM "chat_messages" n WHERE n."conversation_id" = c."id" AND n."reply_to" IS NULL ORDER BY n."sent_at", n."message_id" LIMIT 1) f ON TRUE
       WHERE a."chat_id" = ${BigInt(userId)} AND (a."message_id" < 0 OR a."card") AND a."asker_id" IS NOT NULL AND q."message_id" < 0 AND c."deleted_at" IS NULL
-        AND q."sent_at" >= ${first.at} AND a."sent_at" <= ${last.at}
+        AND a."sent_at" BETWEEN ${first.answeredAt} AND ${last.at}
       GROUP BY q."message_id", q."sent_at", c."id", c."title", c."title_chosen", f."message_id", f."text"
-      ORDER BY q."sent_at" DESC, q."message_id" DESC
+      ORDER BY max(a."sent_at") DESC, q."sent_at" DESC, q."message_id" DESC
       LIMIT ${MAX_EXCHANGES}`;
-    return rows.reverse().map((row) => ({
+    rows.sort((a, b) => a.asked_at.getTime() - b.asked_at.getTime() || a.question_id - b.question_id);
+    return rows.map((row) => ({
       questionId: row.question_id,
       answerIds: row.answer_ids,
       cards: row.cards,
       askedAt: row.asked_at,
+      answeredAt: row.answered_at,
       conversation:
         row.conversation_id === null
           ? null
@@ -135,14 +139,14 @@ export class PrismaRecapStore {
     }));
   }
 
-  /** Takes the sitting for this process, with the recap it may join; null when it is taken already. */
-  async claim({ userId, first, last }: Sitting, now: Date): Promise<ClaimedRecap | null> {
+  /** Takes the sitting for this process, as the id of its recap; null when it is taken already. */
+  async claim({ userId, first, last }: Sitting, now: Date): Promise<string | null> {
     const id = randomUUID();
     const { count } = await this.prisma.appRecap.createMany({
-      data: [{ id, userId: BigInt(userId), firstMessageId: first.messageId, lastMessageId: last.messageId, lastAt: last.at, state: 'claimed', claimedAt: now }],
+      data: [{ id, userId: BigInt(userId), firstMessageId: first.messageId, lastMessageId: last.messageId, firstAnswerAt: first.answeredAt, lastAt: last.at, state: 'claimed', claimedAt: now }],
       skipDuplicates: true,
     });
-    return count === 0 ? null : { id, open: await this.openRecap(userId, id, now) };
+    return count === 0 ? null : id;
   }
 
   /** The newest recap but the `claimed` one, when it may be edited at `now`. One whose send ended unknown may stand below the last known message, so nothing joins then. */
@@ -152,30 +156,30 @@ export class PrismaRecapStore {
     if (newest.sealedAt !== null || newest.sentAt <= before(now, EDIT_WINDOW_MS)) return null;
     const row = await this.prisma.chatMessage.findFirst({
       where: { chatId: BigInt(userId), messageId: newest.firstMessageId, OR: [{ conversationId: null }, { conversation: { deletedAt: null } }] },
-      select: { conversationId: true, sentAt: true },
+      select: { conversationId: true },
     });
     // The place its button leads to is gone, so the new sitting gets a message of its own.
-    return row === null ? null : { id: newest.id, messageId: newest.messageId, first: { messageId: newest.firstMessageId, at: row.sentAt, conversationId: row.conversationId } };
+    return row === null ? null : { id: newest.id, messageId: newest.messageId, first: { messageId: newest.firstMessageId, conversationId: row.conversationId, answeredAt: newest.firstAnswerAt } };
   }
 
   async sent(id: string, messageId: number, told: readonly number[], now: Date): Promise<void> {
     await this.prisma.appRecap.update({ where: { id }, data: { state: 'sent', messageId, toldMessageIds: [...told], sentAt: now } });
   }
 
-  /** The message of `open` is about to tell these rows too. Kept before the edit, whose end may stay unknown. */
+  /** The message of `open` is about to tell these rows. Kept beside the earlier ones before the edit, whose end may stay unknown. */
   async tells(open: OpenRecap, told: readonly number[]): Promise<void> {
     await this.prisma.$executeRaw`
       UPDATE "app_recaps" SET "told_message_ids" = ARRAY(SELECT DISTINCT unnest("told_message_ids" || ${[...told]}::integer[])) WHERE "id" = ${open.id}::uuid`;
   }
 
-  /** The message of `open` now covers the claimed sitting too. A seal set on either meanwhile holds. */
-  async joined(id: string, open: OpenRecap): Promise<void> {
+  /** The message of `open` now covers the claimed sitting too, and tells these rows alone. A seal set on either meanwhile holds. */
+  async joined(id: string, open: OpenRecap, told: readonly number[]): Promise<void> {
     await this.prisma.$executeRaw`
       WITH "earlier" AS (
-        UPDATE "app_recaps" SET "state" = 'merged' WHERE "id" = ${open.id}::uuid RETURNING "message_id", "first_message_id", "told_message_ids", "sent_at", "sealed_at"
+        UPDATE "app_recaps" SET "state" = 'merged' WHERE "id" = ${open.id}::uuid RETURNING "message_id", "first_message_id", "first_answer_at", "sent_at", "sealed_at"
       )
       UPDATE "app_recaps" r SET "state" = 'sent', "message_id" = e."message_id", "first_message_id" = e."first_message_id",
-        "told_message_ids" = e."told_message_ids", "sent_at" = e."sent_at", "sealed_at" = COALESCE(r."sealed_at", e."sealed_at")
+        "first_answer_at" = e."first_answer_at", "told_message_ids" = ${[...told]}::integer[], "sent_at" = e."sent_at", "sealed_at" = COALESCE(r."sealed_at", e."sealed_at")
       FROM "earlier" e WHERE r."id" = ${id}::uuid`;
   }
 

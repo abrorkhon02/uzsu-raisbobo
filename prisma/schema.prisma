@@ -1072,6 +1072,8 @@ model AppRecap {
   // The first and the last row of chat_messages it covers. No foreign keys: either may be gone before the recap.
   firstMessageId Int       @map("first_message_id")
   lastMessageId  Int       @map("last_message_id")
+  // When the first and the last answer it covers came. An answer between them is covered, whenever its question was asked.
+  firstAnswerAt  DateTime  @map("first_answer_at") @db.Timestamptz(3)
   lastAt         DateTime  @map("last_at") @db.Timestamptz(3)
   // The rows of chat_messages its message tells: questions, answers and cards. One of them deleted takes the message away.
   toldMessageIds Int[]     @default([]) @map("told_message_ids")

@@ -8,7 +8,7 @@ import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import type { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import { sendFailure } from '../reminders/privateSend';
-import type { ClaimedRecap, OpenRecap, OutdatedRecap, PrismaRecapStore, Sitting } from './recapStore';
+import type { OpenRecap, OutdatedRecap, PrismaRecapStore, Sitting } from './recapStore';
 import { recapText, type RecapTextDeps, type RecapWords } from './text';
 
 export const RECAP_TICK_MS = 60 * 1000;
@@ -47,6 +47,11 @@ type Removal = 'deleted' | 'replaced' | 'failed';
 export class AppRecaps {
   /** Set while a recap is sent, so that its own message does not seal it. */
   private readonly own = new AsyncLocalStorage<true>();
+  /** Settles with the tick begun last; one tick runs at a time. */
+  private running: Promise<void> = Promise.resolve();
+  private stopping = false;
+  /** Whether this process has kept when the recaps first ran. */
+  private begun = false;
 
   constructor(private readonly deps: RecapsDeps) {}
 
@@ -70,8 +75,24 @@ export class AppRecaps {
     background(() => store.seal(userId, clock()).catch((error: unknown) => logError(logger, error, 'app_recap_seal_failed')));
   }
 
-  async tick(): Promise<void> {
-    await this.deps.store.purge(this.deps.clock());
+  tick(): Promise<void> {
+    const result = this.running.then(() => this.run());
+    this.running = result.catch(() => undefined);
+    return result;
+  }
+
+  /** Before the store closes: what is on its way is finished and kept, and nothing further is claimed or taken away. */
+  async stop(): Promise<void> {
+    this.stopping = true;
+    await this.running;
+  }
+
+  private async run(): Promise<void> {
+    const { store, clock } = this.deps;
+    if (this.stopping) return;
+    if (!this.begun) await store.begin(clock());
+    this.begun = true;
+    await store.purge(clock());
     // Before the recaps that are due, so that none of them joins one that goes.
     await this.takeAwayOutdated();
     await this.sendDue();
@@ -82,6 +103,7 @@ export class AppRecaps {
     const { store, clock, logger } = this.deps;
     const counts: Record<Removal, number> = { deleted: 0, replaced: 0, failed: 0 };
     for (const recap of await store.outdated(clock())) {
+      if (this.stopping) break;
       counts[await this.takeAway(recap)] += 1;
       // However it ended: it is never tried again.
       await store.close(recap.id);
@@ -114,49 +136,60 @@ export class AppRecaps {
     const counts: Record<Outcome, number> = { sent: 0, edited: 0, closed: 0, uncertain: 0 };
     const due = await store.due(clock());
     for (const sitting of due) {
+      if (this.stopping) break;
       // The turns of the separate conversations run under the main chat's key and their id.
       const key = privateTurnKey(sitting.userId, null);
       if (lock.busy(key) || lock.busyUnder(`${key}:`)) continue;
       try {
-        const claimed = await store.claim(sitting, clock());
-        if (claimed !== null) counts[await this.deliver(sitting, claimed)] += 1;
+        const id = await store.claim(sitting, clock());
+        if (id !== null) counts[await this.deliver(sitting, id)] += 1;
       } catch (error) {
-        // A claimed sitting stays claimed: its message may be out, so it is not tried again.
+        // The store failed: a sitting that was claimed stays so, and is not tried again.
         logError(logger, error, 'app_recap_failed');
       }
     }
     if (Object.values(counts).some((count) => count > 0)) logger.info({ event: 'app_recaps', ...counts }, 'app recaps');
   }
 
-  private async deliver(sitting: Sitting, { id, open }: ClaimedRecap): Promise<Outcome> {
-    const { store, words, logger } = this.deps;
+  private async deliver(sitting: Sitting, id: string): Promise<Outcome> {
+    const { store, words, clock, logger } = this.deps;
+    const { userId, first } = sitting;
     const wordsOf = (covered: Sitting): Promise<RecapWords | null> => recapText({ ...words, store }, covered);
     try {
-      if (open !== null && (await this.join(id, open, sitting.userId, await wordsOf({ ...sitting, first: open.first })))) return 'edited';
+      const open = await store.openRecap(userId, id, clock());
+      const joined = open === null ? null : await this.join(id, open, userId, await wordsOf({ ...sitting, first: open.first }));
+      if (joined !== null) return joined;
       // A message of its own tells this sitting alone, so words made for both are made again.
       const told = await wordsOf(sitting);
-      if (told === null) {
-        await store.close(id);
-        return 'closed';
-      }
-      await this.send(id, sitting.userId, told, sitting.first);
-      return 'sent';
+      if (told !== null) return await this.shown(() => this.send(id, userId, told, first));
     } catch (error) {
       logError(logger, error, 'app_recap_not_delivered');
-      if (sendFailure(error) === 'uncertain') return 'uncertain';
-      await store.close(id);
-      return 'closed';
+    }
+    await store.close(id);
+    return 'closed';
+  }
+
+  /** Runs the call that shows the words and the write that keeps it. Only its end may be unknown; an error before it, or a refusal, shows nothing. */
+  private async shown<T>(call: () => Promise<T>): Promise<T | 'uncertain'> {
+    try {
+      return await call();
+    } catch (error) {
+      if (sendFailure(error) !== 'uncertain') throw error;
+      logError(this.deps.logger, error, 'app_recap_not_delivered');
+      return 'uncertain';
     }
   }
 
-  /** Edits the earlier recap to these words; false when it may not be edited any more. The words took a while, so that is read again directly before. */
-  private async join(id: string, open: OpenRecap, userId: number, told: RecapWords | null): Promise<boolean> {
+  /** Edits the earlier recap to these words; null when it may not be edited any more. The words took a while, so that is read again directly before. */
+  private async join(id: string, open: OpenRecap, userId: number, told: RecapWords | null): Promise<Outcome | null> {
     const { store, clock } = this.deps;
-    if (told === null || (await store.openRecap(userId, id, clock()))?.id !== open.id) return false;
+    if (told === null || (await store.openRecap(userId, id, clock()))?.id !== open.id) return null;
     await store.tells(open, told.rowIds);
-    if (!(await this.edit(userId, open.messageId, told.html, open.first))) return false;
-    await store.joined(id, open);
-    return true;
+    return this.shown(async () => {
+      if (!(await this.edit(userId, open.messageId, told.html, open.first))) return null;
+      await store.joined(id, open, told.rowIds);
+      return 'edited' as const;
+    });
   }
 
   /** False when Telegram no longer has the message. */
@@ -170,10 +203,11 @@ export class AppRecaps {
     return true;
   }
 
-  private async send(id: string, userId: number, { html, rowIds }: RecapWords, first: Sitting['first']): Promise<void> {
+  private async send(id: string, userId: number, { html, rowIds }: RecapWords, first: Sitting['first']): Promise<Outcome> {
     const { api, store, clock, logger } = this.deps;
     const messageId = await this.own.run(true, () => sendHtmlPart(api, logger, userId, html, { disable_notification: true, reply_markup: this.openChat(first) }));
     await store.sent(id, messageId, rowIds, clock());
+    return 'sent';
   }
 
   /** The button that opens the Mini App at a message. Ids only. */

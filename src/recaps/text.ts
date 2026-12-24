@@ -49,6 +49,8 @@ interface Words {
 interface Chat {
   title: string;
   words: Words[];
+  /** When its last answer came. */
+  usedAt: number;
   /** The rows its title and words come from. */
   rowIds: number[];
 }
@@ -71,7 +73,7 @@ export interface RecapWords {
 export async function recapText(deps: RecapTextDeps, sitting: Sitting): Promise<RecapWords | null> {
   const told = await read(deps, sitting);
   if (told === null) return null;
-  const chats = told.chats.slice(0, MAX_CHATS);
+  const chats = namedOf(told.chats);
   const answered = chats.filter(hasAnswer);
   if (answered.length === 0) return compose(deps, told, shortQuestion);
   const all = told.chats.flatMap(({ words }) => words);
@@ -83,6 +85,13 @@ export async function recapText(deps: RecapTextDeps, sitting: Sitting): Promise<
   if (lines === null || JSON.stringify(now.chats) !== JSON.stringify(told.chats)) return compose(deps, now, shortQuestion);
   let next = 0;
   return compose(deps, now, (chat) => (hasAnswer(chat) ? lines[next++]! : shortQuestion(chat)));
+}
+
+/** The chats a recap names, those used last, in the order they come in. */
+function namedOf(chats: readonly Chat[]): Chat[] {
+  // Of two used at the same time the later one counts as used last.
+  const last = new Set([...chats].reverse().sort((a, b) => b.usedAt - a.usedAt).slice(0, MAX_CHATS));
+  return chats.filter((chat) => last.has(chat));
 }
 
 /** Whether there is an answer to tell; a chat of nothing but action cards is told by its newest question. */
@@ -107,7 +116,7 @@ async function read({ store, access, memory }: RecapTextDeps, sitting: Sitting):
     if (open.length === 0) continue;
     const { title, titleFrom } = asked[0]!.conversation ?? { title: recapCopy.mainChat, titleFrom: null };
     const rowIds = open.flatMap(({ exchange }) => [exchange.questionId, ...exchange.answerIds, ...exchange.cards.map(({ messageId }) => messageId)]);
-    chats.push({ title, words: open.flatMap(({ words }) => (typeof words === 'string' ? [] : [words])), rowIds: [...new Set([...(titleFrom === null ? [] : [titleFrom]), ...rowIds])] });
+    chats.push({ title, words: open.flatMap(({ words }) => (typeof words === 'string' ? [] : [words])), usedAt: Math.max(...open.map(({ exchange }) => exchange.answeredAt.getTime())), rowIds: [...new Set([...(titleFrom === null ? [] : [titleFrom]), ...rowIds])] });
   }
   return chats.length === 0 ? null : { reader, chats };
 }
@@ -181,7 +190,7 @@ function shortQuestion({ title, words }: Chat): string | null {
 
 /** The message: each chat with what `lineOf` says of it, for those that may be told by more than their title. */
 function compose({ links }: RecapTextDeps, { chats }: Told, lineOf: (chat: Chat) => string | null): RecapWords {
-  const named = chats.slice(0, MAX_CHATS);
+  const named = namedOf(chats);
   const lines = named.flatMap((chat) => {
     const line = chat.words.length === 0 ? null : lineOf(chat);
     return [`<b>${escapeHtml(chat.title)}</b>`, ...(line === null ? [] : [escapeHtml(line)])];

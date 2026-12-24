@@ -645,6 +645,7 @@ export function createApp(options: AppOptions): App {
 
   const shutdown = async (): Promise<void> => {
     stopping = true;
+    const recapsStopped = recaps?.stop();
     await bot.stop().catch((error: unknown) => logError(logger, error, 'bot_stop_failed'));
     // A burst still waiting for its quiet time is answered now, not lost.
     messages.flushBursts();
@@ -652,6 +653,7 @@ export function createApp(options: AppOptions): App {
     await idle();
     await sweeping;
     await reminders?.idle();
+    await recapsStopped;
   };
 
   const recover = async (): Promise<void> => {
