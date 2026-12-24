@@ -22,18 +22,18 @@ import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NO
 import { memoryPage } from './notes.js?v=b34ebdb2e130';
 import { feedbackForm } from './feedbackForm.js?v=553e4b8638f3';
 import { feedbackCases } from './feedbackCases.js?v=4ec8e7b7c7c6';
-import { chatCalls, conversationStore } from './conversations.js?v=df831bee5e9d';
-import { threadViews } from './thread.js?v=2405f026ca6b';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=db60fb5be933';
+import { chatCalls, conversationStore } from './conversations.js?v=517b36ca4059';
+import { threadViews } from './thread.js?v=454336ca0d85';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, wordsOf as typedWords } from './mention.js?v=f8dac88e4c89';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=61d88d0d7429';
+import { DELETE_FAILED, navigation } from './menu.js?v=dabc01f25877';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=fd58d9955ea7';
 import { cardsView } from './cards.js?v=83f9006d51a6';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=593a26d7d04f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=ee8a3309320e';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=15d6cba90a7f';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=004be358e1b9';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
@@ -2800,6 +2800,7 @@ function boot() {
     question: (id) => chat.state.rows.find((row) => String(row.id) === id),
     closeMenu: () => plusMenu.close(),
     layers: () => syncBack?.(),
+    openSkill: () => {},
   });
   /** The chat a recording was made in, which is where it goes. */
   let recordingFor = null;

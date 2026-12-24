@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cardsNamed, oneByOne, world as cardWorld } from '../helpers/cardWorld';
 import { fire, pressDown } from '../helpers/fakeDom';
@@ -20,9 +21,12 @@ const PAGES = [
 const offered = (body: Record<string, unknown>): Reply => ok({ rows: PAGES.filter(({ name }) => body.query !== '' && name.toLowerCase().startsWith(String(body.query).toLowerCase())), kinds: body.query === '' ? ['page'] : [] });
 
 const SKILLS = [
-  { id: 'reminder', title: 'Set a reminder', line: '', start: 'Remind me to ', hint: 'what and when' },
-  { id: 'summary', title: 'Summarize a chat', line: '', start: 'Summarize ', pick: 'group' },
+  { id: 'reminder', name: 'remind', title: 'Set a reminder', line: 'Set a reminder', start: 'Remind me to ', hint: 'what and when' },
+  { id: 'summary', name: 'summary', title: 'Summarize a chat', line: 'Sum up a chat', start: 'Summarize ', pick: 'group' },
 ];
+/** A skill of the person's own, which the server lists ahead of the built-in ones. */
+const MONDAY = { id: 's1', name: 'monday', text: 'Write my update from monday to friday.' };
+const withOwn = { '/api/chat/skills': () => ok({ skills: [MONDAY, ...SKILLS] }) };
 
 /** The answer to a question stored as `id`. */
 const stored = (id: number, answer: string, question: Record<string, unknown> = {}): Reply =>
@@ -76,7 +80,7 @@ const list = (page: Page) => page.byId('composer').querySelectorAll('.atpanel').
 const rows = (page: Page) => list(page)?.querySelectorAll('.n').map((node) => node.textContent) ?? [];
 /** The line in the place of the rows. */
 const line = (page: Page) => list(page)?.querySelector('.empty')?.textContent;
-const take = (page: Page) => page.click(page.find('[role="option"]', list(page)));
+const take = (page: Page) => page.click(page.find('.opt', list(page)));
 const queries = (page: Page) => page.requests.filter(({ path }) => path === '/api/chat/mentions').map(({ body }) => (body as { query: string }).query);
 /** Types more behind what the field holds and lets the query rest. */
 async function typeOn(page: Page, more: string): Promise<void> {
@@ -312,7 +316,7 @@ describe('a search in the "@" list', () => {
 describe('Enter in the message field', () => {
   it.each([
     ['an "@" search', '@fer', ['Ferry timetable', 'Search for “fer”']],
-    ['the skills', '/', ['Set a reminder', 'Summarize a chat']],
+    ['the skills', '/', ['/remind', '/summary', 'New skill']],
   ])('sends nothing while the first answer to %s is on its way', async (_, typed, offer) => {
     const answers: Array<() => void> = [];
     const held = (reply: (body: Record<string, unknown>) => Reply) => (body: Record<string, unknown>) => (body.query === '' ? reply(body) : new Promise<Reply>((resolve) => answers.push(() => resolve(reply(body)))));
@@ -383,6 +387,89 @@ describe('Enter in the message field', () => {
     await enter(page);
 
     expect([composing, [field(page).value, chips(page)], sends(page)]).toEqual([['Read @fer', []], ['Read ', ['Ferry timetable']], []]);
+  });
+});
+
+describe('the "/" list', () => {
+  it('shows own skills first with their sentence and a pencil, then the built-in ones with their line', async () => {
+    const page = await server(withOwn).open();
+
+    await page.type(field(page), '/');
+    await flush();
+
+    const shown = list(page)!.querySelectorAll('.optrow').map((row) => [row.querySelector('.n')!.textContent, row.querySelector('.d')?.textContent ?? '', row.querySelector('.rowbtn')?.getAttribute('aria-label') ?? '']);
+    expect(shown).toEqual([
+      ['/monday', 'Write my update from monday to friday.', 'Edit /monday'],
+      ['/remind', 'Set a reminder', ''],
+      ['/summary', 'Sum up a chat', ''],
+      ['New skill', '', ''],
+    ]);
+  });
+
+  it('narrows by the start of a name and by a word of the sentence, the title or the line', async () => {
+    const page = await server(withOwn).open();
+    const offered: string[][] = [];
+
+    for (const typed of ['/mo', '/fri', '/chat', '/summary']) {
+      await page.type(field(page), typed);
+      await flush();
+      offered.push(rows(page));
+    }
+
+    expect(offered).toEqual([['/monday'], ['/monday'], ['/summary'], ['/summary']]);
+  });
+
+  it('puts an own skill into the field as its command, closes, and sends what is typed', async () => {
+    const page = await server(withOwn).open({ finePointer: true });
+    await typeOn(page, '/mon');
+
+    await enter(page);
+    const picked = [field(page).value, rows(page), sends(page)];
+    await enter(page);
+
+    expect([picked, sends(page).map(({ text }) => text)]).toEqual([['/monday ', [], []], ['/monday']]);
+  });
+
+  const monday = { id: 's1', name: 'monday', text: 'Write my update from monday to friday.' };
+  it.each([
+    ['its pencil, pressed', '/mon', (page: Page) => page.click(page.find('[data-edit]', list(page))), monday],
+    [
+      'its pencil, reached by Right and taken by Enter',
+      '/mon',
+      async (page: Page) => {
+        fire(field(page), 'keydown', { key: 'ArrowRight' });
+        await enter(page);
+      },
+      monday,
+    ],
+    ['"New skill" after a name no skill has', '/zzz', take, { name: 'zzz' }],
+  ])('asks for the sheet by %s and clears the field', async (_, typed, act, seed) => {
+    const seeds: unknown[] = [];
+    // The sheet is not on the page yet, so what it would be handed is taken at the option of the message field. The
+    // page imports the module under its stamped address, which is the one to stand in for.
+    const stamped = /mention\.js\?v=\w+/.exec(readFileSync('site/chat/assets/chat.js', 'utf8'))![0];
+    vi.doMock(`../../site/chat/assets/${stamped}`, async (load) => {
+      const real = await load<{ mentionBox: (options: object) => unknown }>();
+      return { ...real, mentionBox: (options: object) => real.mentionBox({ ...options, openSkill: (asked: unknown) => seeds.push(asked) }) };
+    });
+    const page = await server(withOwn).open({ finePointer: true });
+    await typeOn(page, typed);
+
+    await act(page);
+    await flush();
+
+    expect([seeds, field(page).value, sends(page)]).toEqual([[seed], '', []]);
+    vi.doUnmock(`../../site/chat/assets/${stamped}`);
+  });
+
+  it('leaves "New skill" alone and unmarked when nothing matches, so that Enter sends the text', async () => {
+    const page = await server(withOwn).open({ finePointer: true });
+    await typeOn(page, '/zzz');
+    const offer = [rows(page), list(page)!.querySelector('.optrow')!.getAttribute('aria-selected')];
+
+    await enter(page);
+
+    expect([offer, sends(page).map(({ text }) => text)]).toEqual([[['New skill'], 'false'], ['/zzz']]);
   });
 });
 

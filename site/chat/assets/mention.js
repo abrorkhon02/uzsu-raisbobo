@@ -16,6 +16,8 @@ const MAX_QUERY_CHARS = 100;
 const REST_MS = 100;
 const SLOW_MS = 300;
 const EXIT_MS = 100;
+/** The names the server keeps for a skill of one's own. */
+const SKILL_NAME = /^[\p{L}\p{M}\p{N}_-]{1,24}$/u;
 /** An unseen mark that opens the tag of a chosen kind in the field. */
 export const MARK = '\u2063';
 
@@ -27,7 +29,6 @@ const KINDS = {
   team: { name: 'Teams', one: 'Team', icon: 'team', hint: 'name' },
   group: { name: 'Groups', one: 'Group', icon: 'chat', hint: 'name' },
 };
-const SKILL_ICONS = { tasks: 'tick', summary: 'chat', meeting: 'cal', reminder: 'bell', person: 'person', issue: 'issue', news: 'spark' };
 
 const isKind = (kind) => typeof kind === 'string' && Object.hasOwn(KINDS, kind);
 const cut = (text) => (text.length > CUT ? `${text.slice(0, CUT - 1).trimEnd()}…` : text);
@@ -211,12 +212,21 @@ export function mentionItems(body, { q, kind }, picks = []) {
   return [...head, ...order.flatMap((item) => found.filter((row) => row.kind === item).map((row) => thingRow(row, KINDS[item].name))), ...search];
 }
 
-/** The skills whose title has a word that starts with what follows the slash. */
+const typedName = (words) => words.normalize('NFC').toLowerCase();
+
+/**
+ * The skills of the "/" list: those whose name starts with what follows the slash, or whose sentence, title or line has
+ * a word that does. A skill without a title is the person's own.
+ */
 export function skillItems(skills, q) {
-  const wanted = q.toLowerCase();
+  const wanted = typedName(q);
+  const says = (words) => typeof words === 'string' && ` ${typedName(words)}`.includes(` ${wanted}`);
   return skills
-    .filter((skill) => wanted === '' || ` ${skill.title.toLowerCase()}`.includes(` ${wanted}`))
-    .map((skill) => ({ type: 'skill', skill, name: skill.title, icon: SKILL_ICONS[skill.id] ?? 'spark', meta: '', group: 'Skills' }));
+    .filter((skill) => wanted === '' || skill.name.startsWith(wanted) || [skill.text, skill.title, skill.line].some(says))
+    .map((skill) => {
+      const own = skill.title === undefined;
+      return { type: 'skill', skill, own, name: `/${skill.name}`, meta: (own ? skill.text : skill.line) ?? '', group: own ? 'Yours' : 'Built in' };
+    });
 }
 
 // The page
@@ -249,18 +259,55 @@ function marked(name, q) {
 
 const touch = () => globalThis.matchMedia?.('(pointer:coarse)').matches === true;
 
+/** A command's name with the start that was typed marked. */
+function command(name, q) {
+  const typed = typedName(q);
+  if (typed === '' || !name.startsWith(`/${typed}`)) return [name];
+  return [make('mark', {}, name.slice(0, typed.length + 1)), name.slice(typed.length + 1)];
+}
+
+/** The "/" list: a grid, so that a row of one's own can carry its pencil. "New skill" stays under the rows that scroll. */
+function commandGrid(list, q) {
+  const rows = list.map((item, at) => {
+    const words =
+      item.type === 'new'
+        ? [glyph('plus'), make('span', { class: 'n' }, item.name)]
+        : [make('span', { class: 'n cm' }, ...command(item.name, q)), make('span', { class: 'd' }, item.meta)];
+    const pencil = item.own
+      ? make('div', { role: 'gridcell' }, make('button', { type: 'button', class: 'rowbtn', id: `at-e${at}`, 'data-edit': at, tabindex: '-1', 'aria-label': `Edit ${item.name}` }, glyph('edit')))
+      : null;
+    const cell = make('div', { class: 'opt', role: 'gridcell', id: `at-o${at}`, 'data-i': at }, ...words);
+    return { item, node: make('div', { class: 'optrow', role: 'row', 'aria-selected': 'false' }, cell, pencil) };
+  });
+  const under = (name) => rows.filter(({ item }) => item.group === name).map(({ node }) => node);
+  const groups = ['Yours', 'Built in']
+    .map((name) => ({ name, held: under(name) }))
+    .filter(({ held }) => held.length > 0)
+    .map(({ name, held }) => make('div', { role: 'rowgroup', 'aria-label': name }, make('div', { class: 'glabel', 'aria-hidden': 'true' }, name), ...held));
+  const adds = rows.filter(({ item }) => item.type === 'new').map(({ node }) => node);
+  return make(
+    'div',
+    { role: 'grid', id: 'at-list', 'aria-label': 'Commands' },
+    groups.length === 0 ? null : make('div', { class: 'scroll', role: 'presentation', tabindex: '-1' }, ...groups),
+    adds.length === 0 ? null : make('div', { class: 'atfoot', role: 'rowgroup' }, ...adds),
+  );
+}
+
 /**
  * The lists and chips of the composer. `closed()` says that no list may show now; `run(text)` sends a skill's message as
  * it is; `changed()` hears a change of the field or the chips that the page did not type; `question(id)` is a row of the
- * chat on screen.
+ * chat on screen; `openSkill(seed)` is asked for the sheet of a skill: an own one with its id, name and text, or a new
+ * one, with the name typed when no skill matched it.
  */
-export function mentionBox({ root, composer, pill, text, attach, msgs, calls, say, closed, run, changed, question, webApp, closeMenu, layers }) {
+export function mentionBox({ root, composer, pill, text, attach, msgs, calls, say, closed, run, changed, question, webApp, closeMenu, layers, openSkill }) {
   let picks = [];
   let tag = null;
   /** The skill whose `start` was put into the field, while the field still begins with it. */
   let stem = null;
   let dismissed = null;
   let active = null;
+  /** Whether the keyboard stands on the pencil of the marked row. */
+  let onPencil = false;
   let items = [];
   /** Whether the list on screen is one that could not be read. */
   let broken = false;
@@ -381,6 +428,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   };
   const closePanel = () => {
     items = [];
+    onPencil = false;
     unlink();
     if (panel === null) return;
     const leaving = panel;
@@ -433,12 +481,17 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   };
 
   const paintActive = () => {
-    const options = panel === null ? [] : [...panel.querySelectorAll('[role="option"]')];
-    options.forEach((option, at) => option.setAttribute('aria-selected', String(at === active)));
+    const options = panel === null ? [] : [...panel.querySelectorAll('.opt')];
+    // A command's row is marked as a whole, its pencil included.
+    options.forEach((option, at) => (option.closest('.optrow') ?? option).setAttribute('aria-selected', String(at === active)));
     const current = options[active];
+    const pencil = current?.closest('.optrow')?.querySelector('.rowbtn') ?? null;
+    if (pencil === null) onPencil = false;
+    for (const node of panel?.querySelectorAll('.rowbtn') ?? []) node.classList.toggle('at', onPencil && node === pencil);
     if (current === undefined) return text.removeAttribute('aria-activedescendant');
-    text.setAttribute('aria-activedescendant', current.id);
+    text.setAttribute('aria-activedescendant', (onPencil ? pencil : current).id);
     const scroll = current.closest('.scroll');
+    if (scroll === null) return;
     const row = current.getBoundingClientRect();
     const box = scroll.getBoundingClientRect();
     if (active === 0) scroll.scrollTop = 0;
@@ -454,12 +507,14 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     // A failed list marks no row, so that Enter asks again. A list without rows yet leaves the choice to the first that come.
     if (failed) active = -1;
     else if (list.length === 0) active = null;
-    else if (active === null || active >= list.length) active = touch() ? -1 : 0;
+    // "New skill" standing for no match is not marked, so that Enter still sends what was typed.
+    else if (active === null || active >= list.length) active = touch() || (q !== '' && list.every((row) => row.type === 'new')) ? -1 : 0;
     if (panel !== null && shows === drawn) {
       paintActive();
       return fit();
     }
     drawn = shows;
+    onPencil = false;
     const opt = (row, at) =>
       make(
         'div',
@@ -468,7 +523,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
         make('span', { class: 'n' }, ...(row.type === 'search' ? [row.name] : marked(row.name, q))),
         row.say === undefined ? null : make('span', { class: 'vh' }, `, ${row.say}`),
         row.meta ? make('span', { class: secondClass('m', row.meta) }, row.meta) : null,
-        row.type === 'kind' || isKind(row.skill?.pick) ? make('span', { class: 'to' }, glyph('chevron', 16)) : null,
+        row.type === 'kind' ? make('span', { class: 'to' }, glyph('chevron', 16)) : null,
       );
     const groups = [];
     list.forEach((row, at) => {
@@ -484,7 +539,9 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     if (failed) line = make('div', { class: 'fail' }, glyph('alert', 18), make('span', {}, 'Couldn’t search'), make('button', { type: 'button', 'data-retry': true }, 'Try again'));
     else if (empty === null) line = make('div', { class: 'empty' }, make('i', { class: 'spin', role: 'img', 'aria-label': 'Searching' }));
     else if (list.length === 0) line = make('div', { class: 'empty' }, empty);
-    const rows = list.length === 0 ? null : make('div', { class: 'scroll', role: 'listbox', id: 'at-list', 'aria-label': label, tabindex: '-1' }, ...listed);
+    let rows = null;
+    if (list.length > 0) rows = type === 'slash' ? commandGrid(list, q) : make('div', { class: 'scroll', role: 'listbox', id: 'at-list', 'aria-label': label, tabindex: '-1' }, ...listed);
+    text.setAttribute('aria-haspopup', type === 'slash' ? 'grid' : 'listbox');
     // Choosing a kind narrows the same list, so it does not open again.
     const shownAs = type === 'slash' ? 'slash' : 'at';
     const enter = panel === null || panelKind !== shownAs;
@@ -501,7 +558,10 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     paintActive();
     if (failed) tell('Couldn’t search');
     // The last rows, still standing while the next are asked for, are not counted again over what was just said.
-    else if (empty !== null && !pending) tell(list.length === 0 ? empty : `${list.length} ${list.length === 1 ? 'suggestion' : 'suggestions'}`);
+    else if (empty !== null && !pending) {
+      const found = list.filter((row) => row.type !== 'new').length;
+      tell(found === 0 ? empty : `${found} ${found === 1 ? 'suggestion' : 'suggestions'}`);
+    }
   };
 
   /** Asks for the rows. A bare "@" and a kind just chosen are asked at once, a changed query after a short rest. */
@@ -542,7 +602,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     }, SLOW_MS);
     const { status, body } = await calls.skills();
     if (skills !== mine) return;
-    if (status === 200 && Array.isArray(body?.skills)) mine.list = body.skills.filter((skill) => typeof skill?.title === 'string');
+    if (status === 200 && Array.isArray(body?.skills)) mine.list = body.skills.filter((skill) => typeof skill?.name === 'string');
     else mine.failed = true;
     update();
   };
@@ -559,10 +619,17 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       forget();
       if (skills === null) void loadSkills();
       if (skills.list === null && !skills.failed && !skills.slow) return closePanel();
-      const list = skills.list === null ? [] : skillItems(skills.list, st.q);
-      // Ordinary text that starts with a slash is left alone.
-      if ((skills.list !== null || skills.failed) && list.length === 0 && /\s/.test(st.q)) return closePanel();
-      return drawPanel({ type: 'slash', label: 'Skills', q: st.q, list, failed: skills.failed, empty: skills.list === null && !skills.failed ? null : 'No match' });
+      const found = skills.list === null ? [] : skillItems(skills.list, st.q);
+      const spaced = /\s/.test(st.q);
+      // A known command with its words behind it, and ordinary text that starts with a slash, are left alone.
+      const first = typedName(st.q.split(/\s/, 1)[0]);
+      if (spaced && skills.list?.some((skill) => skill.name === first)) return closePanel();
+      if (spaced && found.length === 0 && (skills.list !== null || skills.failed)) return closePanel();
+      const list = [...found];
+      if (skills.list !== null && (st.q === '' || found.length === 0)) {
+        list.push({ type: 'new', name: 'New skill', seed: found.length === 0 && SKILL_NAME.test(typedName(st.q)) ? { name: st.q } : {} });
+      }
+      return drawPanel({ type: 'slash', label: 'Commands', q: st.q, list, failed: skills.failed, empty: skills.list === null && !skills.failed ? null : 'No match' });
     }
     skills = null;
     const kind = st.kind ?? null;
@@ -650,6 +717,18 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     change();
   };
 
+  /** Takes the typed "/..." out of the field and asks for the sheet of a skill. */
+  const toSheet = (seed) => {
+    text.focus({ preventScroll: true });
+    put(text.value.slice(text.selectionStart), 0);
+    change();
+    openSkill(seed);
+  };
+  const editSkill = (at) => {
+    const { id, name, text: sentence } = items[at].skill;
+    toSheet({ id, name, text: sentence });
+  };
+
   const choose = (at) => {
     const row = items[at];
     if (row === undefined || stale) return;
@@ -666,7 +745,14 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       const rest = text.value.slice(text.selectionStart);
       return tagAt(before, row.kind, rest);
     }
+    if (row.type === 'new') return toSheet(row.seed);
     const { skill } = row;
+    if (row.own) {
+      // The loaded list stays: it knows the name now in the field, which closes the list.
+      const typed = `/${skill.name} `;
+      put(typed + text.value.slice(text.selectionStart).trimStart(), typed.length);
+      return change();
+    }
     skills = null;
     if (typeof skill.run === 'string') {
       // Held in the field while another send is under way.
@@ -777,8 +863,10 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     if (event.target.closest('.atpanel, .chips') !== null) event.preventDefault();
   });
   composer.addEventListener('click', (event) => {
-    const option = event.target.closest('.atpanel [role="option"]');
+    const option = event.target.closest('.atpanel .opt');
     if (option !== null) return choose(Number(option.dataset.i));
+    const pencil = event.target.closest('[data-edit]');
+    if (pencil !== null) return editSkill(Number(pencil.dataset.edit));
     if (event.target.closest('[data-retry]') !== null) return retry();
     const drop = event.target.closest('[data-drop]');
     if (drop !== null) return remove(Number(drop.dataset.drop));
@@ -875,7 +963,24 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
         take();
         const down = event.key === 'ArrowDown';
         active = active < 0 ? (down ? 0 : count - 1) : (active + (down ? 1 : count - 1)) % count;
+        onPencil = false;
         return paintActive();
+      }
+      // Right at the end of the field goes to the pencil of the marked row, Left goes back.
+      const plain = !(event.shiftKey || event.altKey || event.ctrlKey || event.metaKey);
+      if (event.key === 'ArrowRight' && plain && !onPencil && items[active]?.own === true && text.selectionStart === text.value.length) {
+        take();
+        onPencil = true;
+        return paintActive();
+      }
+      if (event.key === 'ArrowLeft' && plain && onPencil) {
+        take();
+        onPencil = false;
+        return paintActive();
+      }
+      if (onPencil && (enter || (event.key === 'Tab' && !event.shiftKey))) {
+        take();
+        return editSkill(active);
       }
       const mentioning = panelKind === 'at';
       if (event.key === 'Tab' && !event.shiftKey && count > 0 && active >= 0 && !(mentioning && pending)) {
@@ -883,7 +988,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
         return choose(active);
       }
       // Without a row to take, a "/" is ordinary text and goes; an "@" search, or a list with no row marked, stays.
-      if (enter && (mentioning || count > 0)) {
+      if (enter && (mentioning || active >= 0 || items.some((row) => row.type !== 'new'))) {
         take();
         if (active >= 0) choose(active);
       }
@@ -907,6 +1012,11 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   }
 
   return {
+    /** Forgets the loaded skills, after one was saved or deleted. */
+    skillsChanged: () => {
+      skills = null;
+      update();
+    },
     isOpen: () => panel !== null || card !== null,
     close: () => (card !== null ? closeCard(true) : dismiss()),
     /** Draws again after the chat changed: a locked or uploading composer has no list. */
