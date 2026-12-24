@@ -4,11 +4,13 @@ import { syncPrivateMenus } from './commandMenu';
 import { createBriefBuilder } from './brief/build';
 import { BRIEF_INTERVAL_MS, createBriefTick } from './brief/schedule';
 import { sendBrief } from './brief/send';
+import { meetingsToday } from './brief/today';
 import type { BriefMessage } from './brief/types';
 import { CHAT_REMINDER_TICK_MS, runChatReminderTick } from './chatReminders';
 import { systemClock } from './clock';
 import { runScheduleTick, SCHEDULE_TICK_MS } from './skills/schedule';
 import { loadCalendarConfig } from './calendar/config';
+import type { Meetings } from './calendar/meetings';
 import { ConfigError, parseEnv } from './config';
 import { startWebServer, type WebServer } from './web/server';
 import { buildKeyterms, elevenLabsTranscriber } from './model/transcribe';
@@ -111,8 +113,11 @@ async function main(): Promise<void> {
     mailboxesFor: (askerId: number, chat: MailChat) =>
       mailAccess === null ? Promise.resolve([]) : mailAccess.mailboxesFor(askerId, chat),
   };
+  // The calendar belongs to the app, which is built after the brief.
+  let meetings: Meetings | null = null;
   const brief = createBriefBuilder({
     linear,
+    today: async (telegramId, now) => (meetings === null ? undefined : meetingsToday(store, meetings, telegramId, now)),
     reader: async (telegramId) => findRecipient({ store, people, users: await linearUsers.read() }, telegramId),
     github,
     repos: env.GITHUB_REPOS ?? [],
@@ -170,6 +175,7 @@ async function main(): Promise<void> {
         }),
   });
   mailAccess = app.mailAccess;
+  meetings = app.meetings;
 
   process.on('unhandledRejection', (error) => logError(logger, error, 'unhandled_rejection'));
   process.on('uncaughtException', (error) => {

@@ -648,7 +648,8 @@ describe('a skill', () => {
     const brief: BriefProvider = {
       build: () =>
         Promise.resolve({
-          message: { summary: '<b>Morning.</b> A &amp; B', details: [`<blockquote expandable><a href="${url}">OPS-1</a> Fix *all*</blockquote>`], linearUrl: null },
+          message: { summary: 'For Telegram', details: [], linearUrl: null },
+          card: { markdown: `### Monday, 2 November\n\n#### Late\n- [Fix it](${url}) *3 days*`, urls: new Set([url]) },
           counts: { overdue: 0, dueToday: 0, dueSoon: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 },
           tasksRead: true,
         }),
@@ -658,7 +659,7 @@ describe('a skill', () => {
     const first = async (userId: number): Promise<unknown> => (JSON.parse((await call(server, 'skills', {}, userId)).body) as { skills: { name: string }[] }).skills[0]!.name;
 
     expect([await first(AMINA), await first(BEK)]).toEqual(['brief', 'tasks']);
-    expect(answered(await ask(server, '/brief')).answer?.markdown).toBe(`**Morning.** A & B\n\n[OPS-1](${url}) Fix \\*all\\*`);
+    expect(answered(await ask(server, '/brief')).answer?.markdown).toBe(`### Monday, 2 November\n\n#### Late\n- [Fix it](${url}) *3 days*`);
     expect(server.h.model.requests).toHaveLength(0);
     answered(await ask(server, '/brief', {}, BEK));
     expect(promptOf(server).at(-1)).toBe('/brief');

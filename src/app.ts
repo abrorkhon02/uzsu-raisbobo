@@ -196,6 +196,8 @@ export interface App {
   shutdown: () => Promise<void>;
   /** The mail access rule; null when mail is not configured. */
   mailAccess: MailAccess | null;
+  /** Null while the calendar is off. */
+  meetings: Meetings | null;
   /** The one spend guard of the process; every model caller outside the app goes through it too. */
   spend: SpendLedger;
   /** The access rule: the register's tiers plus live group membership. */
@@ -665,7 +667,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, actions, recover, sweep, idle, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
+    bot, actions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
     answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

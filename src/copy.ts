@@ -241,6 +241,18 @@ export const briefText = {
   quiet: 'all quiet',
   unreadable: 'could not be read',
   openLinear: 'Open Linear',
+  /** The brief as the app shows it. */
+  card: {
+    today: 'Today',
+    late: 'Late',
+    soon: (days: number): string => `Next ${days} days`,
+    review: 'To review',
+    also: 'Also',
+    nothing: 'Nothing is waiting for you today.',
+    meetingsOpen: 'Not every meeting could be checked',
+    unmatched: 'Some Linear tasks are missing, your account was not found there',
+    unreached: (names: string): string => `Reminders did not reach ${names}`,
+  },
 } as const;
 
 export const toast = {

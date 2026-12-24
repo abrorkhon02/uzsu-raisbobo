@@ -13,6 +13,7 @@ afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
+const CARD = { markdown: 'brief', urls: new Set<string>() };
 const COUNTS = { overdue: 1, dueToday: 0, dueSoon: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 };
 const BUSY_DETAILS =
   '<blockquote expandable><b>Operations · Germany</b>\n<i>Overdue</i>\n• <a href="https://linear.app/uzsu/issue/DEOP-151">DEOP-151</a> Catering quote · Odil · 2 d late</blockquote>';
@@ -21,7 +22,7 @@ const BUSY: BriefMessage = {
   details: [BUSY_DETAILS],
   linearUrl: 'https://linear.app/uzsu',
 };
-const providerOf = (message: BriefMessage): BriefProvider => ({ build: () => Promise.resolve({ message, counts: COUNTS, tasksRead: true }) });
+const providerOf = (message: BriefMessage): BriefProvider => ({ build: () => Promise.resolve({ message, card: CARD, counts: COUNTS, tasksRead: true }) });
 
 const buttons = (message: ShownMessage): string[] => message.buttons.map((button) => button.text);
 
@@ -96,7 +97,7 @@ describe('the brief message', () => {
       logger: h.logger,
       hour: 0,
       recipients: [TG.amina.id],
-      build: () => Promise.resolve({ message: BUSY, counts: COUNTS, tasksRead: true }),
+      build: () => Promise.resolve({ message: BUSY, card: CARD, counts: COUNTS, tasksRead: true }),
       send: (recipientId, message) => sendBrief({ api: h.app.bot.api, logger: h.logger }, recipientId, message),
     });
 
@@ -174,7 +175,7 @@ describe('a long brief', () => {
         logger: h.logger,
         hour: 0,
         recipients: [TG.amina.id],
-        build: () => Promise.resolve({ message: long, counts: COUNTS, tasksRead: true }),
+        build: () => Promise.resolve({ message: long, card: CARD, counts: COUNTS, tasksRead: true }),
         send: (recipientId, message) => sendBrief({ api: h.app.bot.api, logger: h.logger }, recipientId, message),
       });
 
@@ -202,7 +203,7 @@ describe('a long brief', () => {
         logger: h.logger,
         hour: 0,
         recipients: [TG.amina.id],
-        build: () => Promise.resolve({ message, counts: COUNTS, tasksRead: true }),
+        build: () => Promise.resolve({ message, card: CARD, counts: COUNTS, tasksRead: true }),
         send: (recipientId, sent) => sendBrief({ api: h.app.bot.api, logger: h.logger }, recipientId, sent),
       });
 

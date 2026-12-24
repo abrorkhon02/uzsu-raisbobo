@@ -80,6 +80,8 @@ export interface BriefRepo {
   oldestDays: number | null;
   branch: string | null;
   ciFailing: boolean;
+  /** The open pull requests that are no drafts, newest first. */
+  reviews: { title: string; url: string; author?: string }[];
 }
 
 export interface BriefGitHubSection {
@@ -98,7 +100,24 @@ export interface BriefMailSection {
   mailboxes: BriefMailboxLine[];
 }
 
+/** One meeting of the recipient's day. */
+export interface BriefMeeting {
+  title: string;
+  startAt: Date;
+  meetLink: string | null;
+}
+
+export interface BriefToday {
+  meetings: BriefMeeting[];
+  /** False when a guest list could not be read, so a meeting may be missing. */
+  complete: boolean;
+  /** The recipient reads times of the UK. */
+  uk: boolean;
+}
+
 export interface BriefData {
+  /** Absent when the calendar is off. */
+  today?: BriefToday;
   /** Null when the whole Linear read failed. */
   linear: BriefLinearSection | null;
   github: BriefGitHubSection;
@@ -136,8 +155,15 @@ export interface BriefLink {
   url: string;
 }
 
+/** The brief as the app shows it, with the addresses it links. */
+export interface BriefCard {
+  markdown: string;
+  urls: ReadonlySet<string>;
+}
+
 export interface BriefResult {
   message: BriefMessage;
+  card: BriefCard;
   counts: BriefCounts;
   /** Whether the recipient's own tasks were read; when not, the reminder brings them. */
   tasksRead: boolean;

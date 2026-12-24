@@ -17,7 +17,6 @@ import type { ShownNoteChange } from '../notes/types';
 import type { Mentions, ReadPicks, ShownPick } from '../mentions/mentions';
 import { samePicks } from '../mentions/picks';
 import type { Person } from '../people';
-import { briefMarkdown } from '../brief/markdown';
 import { resolveSkill, type ResolvedSkill } from '../skills/resolve';
 import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, MentionPick, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
@@ -369,10 +368,9 @@ async function skillIn(deps: AnswerTurnDeps, { userId, text, voice, change, foll
 /** The brief as the answer of a turn: its links are its own, as those of an answer are its tools'. */
 async function briefReply({ logger }: Pick<AnswerTurnDeps, 'logger'>, brief: NonNullable<ResolvedSkill['brief']>, userId: number, live: LiveStatusHandle): Promise<Reply> {
   try {
-    const { message, counts } = await brief.build(userId);
+    const { card, counts } = await brief.build(userId);
     logger.info({ event: 'brief_sent', ...counts }, 'morning brief sent');
-    const { markdown, urls } = briefMarkdown(message);
-    return { kind: 'model', text: markdown, sources: [], turnUrls: urls };
+    return { kind: 'model', text: card.markdown, sources: [], turnUrls: card.urls };
   } finally {
     await live.stop();
   }

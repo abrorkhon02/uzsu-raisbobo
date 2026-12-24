@@ -3,6 +3,8 @@ export interface GitHubPullRequest {
   number: number;
   title: string;
   draft: boolean;
+  /** The login of who opened it. */
+  author?: string;
   /** ISO instant of creation. */
   createdAt: string;
 }
