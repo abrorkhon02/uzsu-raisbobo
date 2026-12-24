@@ -67,6 +67,8 @@ describe('the name of a skill', () => {
     ['/monday', null],
     ['', null],
     ['Issue', 'taken'],
+    ['feedback-notes', 'taken'],
+    ['feedbacks', { name: 'feedbacks' }],
   ])('reads %j', (typed, name) => {
     expect(skillName(typed)).toEqual(name);
   });

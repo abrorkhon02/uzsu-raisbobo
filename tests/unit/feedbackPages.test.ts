@@ -163,14 +163,17 @@ describe('the feedback pages', () => {
   it.each([
     ['brings no keyboard up on a phone', { coarsePointer: true }, false],
     ['may go back to the field with a mouse', { finePointer: true }, true],
-  ])('after a report opened by /feedback is sent, the page %s', async (_name, pointer, focused) => {
+  ])('after a report opened by /feedback is sent or left, the page %s', async (_name, pointer, focused) => {
     const page = await open({ send: () => ok({ state: 'sent', reference: 'F-14' }) }, {}, pointer);
-    await sendText(page, '/feedback');
-    await write(page, 'The lift is stuck');
+    const after = async (leave: () => Promise<void>): Promise<boolean[]> => {
+      await sendText(page, '/feedback');
+      await write(page, 'The lift is stuck');
+      await leave();
+      return [page.find('.fbpage').hidden, page.doc.activeElement === page.byId('text')];
+    };
 
-    await act(page, 'fb-send');
-
-    expect([page.find('.fbpage').hidden, page.doc.activeElement === page.byId('text')]).toEqual([true, focused]);
+    expect(await after(() => act(page, 'fb-send'))).toEqual([true, focused]);
+    expect(await after(() => page.back())).toEqual([true, focused]);
   });
 
   it('turns the Anonymous switch where it stands, so that it moves rather than jumps', async () => {

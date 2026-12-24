@@ -1370,8 +1370,8 @@ button.cmdtag:active{transform:scale(.97)}
 .fbopt[aria-checked="true"]{background:color-mix(in srgb,var(--text) 7%,var(--raise))}
 .fbopt[aria-checked="true"]>svg:last-child{visibility:visible}
 .ui .fbopt>svg:last-child{color:var(--ink)}
-.fbchosen{display:flex;flex-direction:column;gap:var(--s2);margin:var(--s2) 0 0;padding:0;list-style:none}
-.fbchosen[hidden]{display:none}
+.ui .fbchosen{display:flex;flex-direction:column;gap:var(--s2);margin:var(--s2) 0 0;padding:0;list-style:none}
+.ui .fbchosen[hidden]{display:none}
 .fbchosen li{display:flex;align-items:center;gap:var(--s2);padding-left:var(--s3);border-radius:14px;box-shadow:inset 0 0 0 1px var(--kline);font:500 16px/22px var(--sans)}
 .fbchosen li span{flex:1;min-width:0;overflow-wrap:anywhere}
 .fbx{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}

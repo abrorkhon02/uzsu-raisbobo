@@ -16,6 +16,9 @@ const PAGE_NAMES = [...CASES_NAMES, ...LIST_NAMES, 'memory', 'my-memory', 'chat'
 
 const TAKEN: ReadonlySet<string> = new Set([...BUILT_IN_NAMES, ...BOT_COMMANDS, ...PAGE_NAMES]);
 
+/** Whatever else follows `/feedback` is read as the words of a report, so such a name would never run. */
+const FEEDBACK_WORDS = /^feedback(?!\w)/;
+
 export const SKILL_NAME_MAX = 24;
 const NAME = /^[\p{L}\p{M}\p{N}_-]+$/u;
 const COMMAND = /^\/(\S+)(?:\s+|$)/u;
@@ -30,7 +33,7 @@ function nameOf(typed: string): string | null {
 export function skillName(typed: string): { name: string } | 'taken' | null {
   const name = nameOf(typed.trim());
   if (name === null) return null;
-  return TAKEN.has(name) ? 'taken' : { name };
+  return TAKEN.has(name) || FEEDBACK_WORDS.test(name) ? 'taken' : { name };
 }
 
 /** The name and the words behind it of a text that starts with "/name"; null for any other text. */

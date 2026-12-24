@@ -467,6 +467,8 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
     if (state.open) return;
     state.open = true;
     opener = from ?? null;
+    // Opened by a typed command, the page gives the focus back to the field only with a mouse: a phone would bring its keyboard up.
+    if (opener?.matches?.('textarea') && globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches !== true) opener = null;
     paint();
     slide(true);
     moved();
@@ -550,8 +552,6 @@ export function feedbackForm({ root, behind, api, reduced, toast, mine, opened, 
 
   const arrived = ({ key }) => {
     fresh();
-    // Opened by a typed command, the page gives the focus back to the field only with a mouse: a phone would bring its keyboard up.
-    if (opener?.matches?.('textarea') && globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches !== true) opener = null;
     if (typeof key !== 'string') {
       if (state.open) hide(true);
       toast('Sent', { done: true, act: { label: 'My cases', run: mine } });
