@@ -886,7 +886,7 @@ Overrules: nothing.
 
 Decision: the button under a task in a group opens the Mini App, not the private chat. Without a short name for the app it still opens the chat. The app asks once per device, through Telegram's own question, whether Rais may write, because somebody who never started the bot would get no private reminders.
 Why: owner, 2026-12-24. Telegram allows only links under a group message, and the link of the app opens it in one press.
-Status: built 2026-12-24.
+Status: released 2026-12-24 with #174.
 Overrules: the button to the private chat in D-112.
 
 ### D-120 2026-12-24 The Feedback Toaster moves to Rais with its cases

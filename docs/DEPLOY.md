@@ -671,10 +671,11 @@ sudo -u raisbobo -i sh -c 'cd ~/app && npm run -s import:toaster -- ~/toaster.js
 sudo -u raisbobo -i sh -c 'cd ~/app && npm run -s import:toaster -- ~/toaster.json --apply'
 ```
 
-5. Start the Toaster in handover. From here on it only leads to Rais. Its own DEPLOY, "Handover to another bot", says what it does.
+5. Start the Toaster in handover. From here on it only leads to Rais. Its own DEPLOY, "Handover to another bot", says what it does. The count has to be 1 before the start.
 
 ```sh
 echo 'HANDOVER_BOT=uzsu_raisbobo_bot' | sudo -u feedbackbot tee -a /home/feedbackbot/app-test/.env > /dev/null
+sudo grep -c '^HANDOVER_BOT=uzsu_raisbobo_bot$' /home/feedbackbot/app-test/.env
 sudo -u feedbackbot -i pm2 start uzsu-feedback-bot
 ```
 
@@ -704,7 +705,7 @@ SQL
 sudo rm /home/raisbobo/toaster.json
 ```
 
-The way back deletes the imported cases with their senders, events and cards from the database and starts the Toaster with its old setting. What people did with these cases in Rais is lost. The first query counts it by kind, to compare with the same count in `case_events` of the Toaster, and a case withdrawn in Rais would be open there again. Stop the Toaster first, delete the export if it is still there, and start the Toaster without `HANDOVER_BOT` last. Its cards have no buttons after the handover until each case is touched again. The cards of Rais stay in Telegram with buttons that answer "Not available", so delete them by hand.
+The way back deletes the imported cases with their senders, events and cards from the database and starts the Toaster with its old setting. What people did with these cases in Rais is lost. The first query counts it by kind, to compare with the same count in `case_events` of the Toaster, and a case withdrawn in Rais would be open there again. Stop the Toaster first, delete the export if it is still there, and start the Toaster without `HANDOVER_BOT` last (the last block). Its cards have no buttons after the handover until each case is touched again. The cards of Rais stay in Telegram with buttons that answer "Not available", so delete them by hand.
 
 ```sh
 ids=$(sudo -u postgres psql -XAtq -d uzsu_feedback_test -c "SELECT string_agg(quote_literal(id), ',') FROM cases")
@@ -715,6 +716,11 @@ DELETE FROM feedback_cases WHERE id IN ($ids);
 DELETE FROM feedback_senders s WHERE NOT EXISTS (SELECT 1 FROM feedback_cases c WHERE c.sender_id = s.id);
 COMMIT;
 SQL
+```
+
+```sh
+sudo -u feedbackbot sed -i '/^HANDOVER_BOT=/d' /home/feedbackbot/app-test/.env
+sudo -u feedbackbot -i pm2 start uzsu-feedback-bot
 ```
 
 ### Chat reminders tick
