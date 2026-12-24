@@ -932,9 +932,9 @@ export const TOOLS: Anthropic.Tool[] = [
               action: { type: 'string', enum: ['create', 'update', 'comment'] },
               identifier: { ...identifierProperty, description: 'The issue an update or comment step is about.' },
               team: { type: 'string', description: 'For create: team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS.' },
-              title: { type: 'string', maxLength: MAX_TITLE_CHARS, description: 'For create: the title. For update: the new title; leave out to keep it.' },
-              description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS, description: 'For create only.' },
-              assignee: { type: 'string', description: 'For create: the name or @username of the person the task is for, never only in its title. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.' },
+              title: { type: 'string', maxLength: MAX_TITLE_CHARS, description: 'For create: the title. When several people get the same task, write one title for all of them, with no names in it. For update: the new title; leave out to keep it.' },
+              description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS, description: 'For create only: what is to be done, as the asker would write it, never a report about them such as "the user wants".' },
+              assignee: { type: 'string', description: 'For create: the name or @username of the person the task is for, never only in its title. The same task for several people is one step per person, each with that person here. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.' },
               from_reply: { type: 'boolean', description: 'For create: true only when the issue is made from the message the person replied to.' },
               labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For create: label names, as Linear has them.' },
               add_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For update: label names to add.' },
@@ -944,7 +944,7 @@ export const TOOLS: Anthropic.Tool[] = [
               person: { type: 'string', description: 'For update: the name or @username of a person, or "nobody" to remove the assignee.' },
               no_due_date: { type: 'boolean', description: 'For create: as in create_issue.' },
               priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'For create or update.' },
-              text: { type: 'string', maxLength: MAX_COMMENT_CHARS, description: 'For comment: the comment text.' },
+              text: { type: 'string', maxLength: MAX_COMMENT_CHARS, description: 'For comment: the comment, as the asker would write it, never a report about them.' },
             },
             required: ['action'],
           },
@@ -960,7 +960,7 @@ export const TOOLS: Anthropic.Tool[] = [
       type: 'object',
       properties: {
         identifier: identifierProperty,
-        text: { type: 'string', maxLength: MAX_COMMENT_CHARS, description: 'The comment text.' },
+        text: { type: 'string', maxLength: MAX_COMMENT_CHARS, description: 'The comment, as the asker would write it, never a report about them such as "the user wants".' },
       },
       required: ['identifier', 'text'],
     },
@@ -973,7 +973,7 @@ export const TOOLS: Anthropic.Tool[] = [
       properties: {
         team: { type: 'string', description: 'Team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS.' },
         title: { type: 'string', maxLength: MAX_TITLE_CHARS },
-        description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS },
+        description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS, description: 'What is to be done, as the asker would write it, never a report about them such as "the user wants".' },
         assignee: { type: 'string', description: 'The name or @username of the person the task is for, never only in its title. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.' },
         due_date: { type: 'string', description: 'YYYY-MM-DD.' },
         no_due_date: { type: 'boolean', description: 'true only when the asker said there is no date, or named none after being asked.' },
@@ -1366,7 +1366,7 @@ export const CODE_TOOLS: Anthropic.Tool[] = [
 export const IDEA_TOOLS: Anthropic.Tool[] = [
   {
     name: 'propose_idea',
-    description: `Offer the asker to send a feature idea to the developer, as a card they may press. Call it whenever they ask you to do something no tool of yours does, errands included (book a train, order food, call someone), also when you can name a website or a person for it; never for a question or a request refused by policy (code, secrets, access). Call it once per request. Title at most ${MAX_IDEA_TITLE_CHARS} characters, neutral. Summary at most ${MAX_IDEA_SUMMARY_CHARS} characters, in English, with no personal data beyond what the asker wrote. At most ${MAX_IDEA_PROPOSALS_PER_DAY} per person per day.`,
+    description: `Offer the asker to send a feature idea to the developer, as a card they may press. Call it whenever they ask you to do something no tool of yours does, errands included (book a train, order food, call someone), also when you can name a website or a person for it; never for a question or a request refused by policy (code, secrets, access). Call it once per request. Title and summary are the person's own wish, written as they would say it, in their language. Title at most ${MAX_IDEA_TITLE_CHARS} characters. Summary one or two short sentences, at most ${MAX_IDEA_SUMMARY_CHARS} characters, saying what they want, and what for if they said it. Never "the user", "the bot" or "tool", and never what you cannot do. Example: title "Delete tasks from chat", summary "I want to delete a Linear task by asking Rais, with a card to confirm." No personal data beyond what the asker wrote. At most ${MAX_IDEA_PROPOSALS_PER_DAY} per person per day.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -1490,7 +1490,7 @@ export const MEETING_TOOLS: Anthropic.Tool[] = [
         title: { type: 'string', maxLength: MAX_MEETING_TITLE_CHARS },
         start: { type: 'string', description: 'ISO 8601 date and time with a UTC offset, for example 2026-12-18T18:00:00+01:00.' },
         duration_minutes: { type: 'integer', minimum: MIN_MEETING_MINUTES, maximum: MAX_MEETING_MINUTES },
-        description: { type: 'string', maxLength: MAX_MEETING_DESCRIPTION_CHARS },
+        description: { type: 'string', maxLength: MAX_MEETING_DESCRIPTION_CHARS, description: 'What the meeting is for, as the asker would write it, never a report about them such as "the user wants".' },
         invitees: { type: 'array', maxItems: MAX_MEETING_INVITEES, items: { type: 'string' }, description: `People to invite. ${INVITEE_ENTRY}` },
         meet_link: { type: 'string', maxLength: MAX_MEET_LINK_CHARS, description: 'A Google Meet link that already exists, when the person asks for this meeting to use it: the one in their message, the message they reply to or an earlier message of this chat. Copy it exactly, never write one yourself. Leave it out for a new room.' },
       },

@@ -4,6 +4,7 @@ import type { ChatReplyRef, PendingKind, StoredSource } from '../../src/store/ty
 import type { Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, MINUTE, TG } from '../helpers/harness';
+import { confirmLabel } from '../helpers/telegram';
 import { AMINA, answered, ask, BEK, BUSY, call, chat, DAY, exchange, failLookups, heard, MAIN_ROW, MEMBERS, outcome, page, PAGE_ID, REFUSED, register, REMOVED, speak, start, started, TRIP, TRIP_ROW, uploaded } from '../helpers/webConversations';
 
 // Answers without a page, drawn from a chat their reader may leave, over the HTTP routes of the web chat: what is left of
@@ -728,7 +729,7 @@ describe('a card drawn from a chat', () => {
       await gate;
       throw new Error('store unavailable');
     });
-    const press = s.h.press(TG.amina, s.h.tg.latestShown(AMINA), '✅ Do it');
+    const press = s.h.press(TG.amina, s.h.tg.latestShown(AMINA), confirmLabel(s.h.tg.latestShown(AMINA)));
     await arrived;
     leave(s);
     const read = new Promise<void>((resolve) => s.h.onStore('getPending', () => (resolve(), Promise.resolve())));
@@ -955,7 +956,7 @@ describe('a card drawn from a chat', () => {
     await ask(s, 'make a task of that', { reply: REPLY });
     leave(s);
 
-    await s.h.press(TG.amina, s.h.tg.latestShown(AMINA), '✅ Do it');
+    await s.h.press(TG.amina, s.h.tg.latestShown(AMINA), confirmLabel(s.h.tg.latestShown(AMINA)));
     await s.h.app.idle();
 
     // The second one is the note under the new task that says who asked for it.
@@ -972,7 +973,7 @@ describe('a card drawn from a chat', () => {
       const steps = Array.from({ length: 40 }, (_, i) => ({ action: 'create', team: 'OPS', title: `Lamp ${i + 1} ${'x'.repeat(80)}` }));
       s.h.model.script(tool('linear_batch', { steps }), text('Card is up.'));
       await ask(s, 'make tasks of that', { reply: REPLY });
-      if (ended) await s.h.press(TG.amina, s.h.tg.latestShown(AMINA), '✅ Do it');
+      if (ended) await s.h.press(TG.amina, s.h.tg.latestShown(AMINA), confirmLabel(s.h.tg.latestShown(AMINA)));
       await s.h.app.idle();
       return s;
     }

@@ -208,12 +208,15 @@ describe('the step line of an existing issue', () => {
     );
 
     const key = (identifier: string): string => `<a href="https://linear.app/example/issue/OPS-1">${identifier}</a>`;
-    expect(card.split('\n').slice(2)).toEqual([
-      `1. ${key('OPS-1')} Tea &lt;b&gt;&amp; kites&lt;/b&gt;: move to Done`,
-      `2. Comment on ${key('OPS-2')} Write to [redacted email]:`,
-      '<blockquote>Sent.</blockquote>',
-      `3. ${key('OPS-3')} ${'y'.repeat(119)}…: move to Done`,
-      `4. ${key('OPS-4')}: move to Done`,
+    expect(card.split('\n').slice(1)).toEqual([
+      `1. Change ${key('OPS-1')} <b>Tea &lt;b&gt;&amp; kites&lt;/b&gt;</b>`,
+      'Move to Done',
+      `2. Comment on ${key('OPS-2')} <b>Write to [redacted email]</b>`,
+      '<blockquote expandable>Sent.</blockquote>',
+      `3. Change ${key('OPS-3')} <b>${'y'.repeat(119)}…</b>`,
+      'Move to Done',
+      `4. Change ${key('OPS-4')}`,
+      'Move to Done',
     ]);
   });
 });

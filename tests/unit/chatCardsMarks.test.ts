@@ -60,7 +60,7 @@ describe('a step left out before a correction', () => {
 
     await corrected(server, [item('Print 300 posters'), item('Pay the deposit'), item('Send the call')]);
     const shown = rows(page);
-    await page.press('Do 2');
+    await page.press('Confirm 2');
 
     expect(shown).toEqual([['Print 300 posters', 'waiting'], ['Pay the deposit', 'left'], ['Send the call', 'waiting']]);
     expect(page.calls()).toEqual([{ cards: ['b2'], without: { b2: [2] } }]);
@@ -86,9 +86,9 @@ describe('a step left out before a correction', () => {
     await corrected(server, [item('Print posters', { facts: [{ label: 'Team', value: 'Operations' }, { label: 'Due', value: '20 January' }] }), item('Send the call')]);
     const again = await open(server);
     const lists = [page, again].map((each) => [rows(each).map(([title]) => title), foot(each)[0], each.decks().length]);
-    await again.press('Do all 2');
+    await again.press('Confirm all');
 
-    expect(lists).toEqual([[['Print posters', 'Send the call'], ['Do all 2', false], 1], [['Print posters', 'Send the call'], ['Do all 2', false], 1]]);
+    expect(lists).toEqual([[['Print posters', 'Send the call'], ['Confirm all', false], 1], [['Print posters', 'Send the call'], ['Confirm all', false], 1]]);
     expect(again.calls()).toEqual([{ cards: ['b2'] }]);
   });
 
@@ -109,9 +109,9 @@ describe('a change sent from a row of the list', () => {
 
     await change(page, 0, 'Friday');
     const after = foot(page);
-    await page.press('Do 2');
+    await page.press('Confirm 2');
 
-    expect(after).toEqual([['Do 2', false], ['One by one', false], ['Cancel', false]]);
+    expect(after).toEqual([['Confirm 2', false], ['Check each', false], ['Cancel', false]]);
     expect(page.calls()).toEqual([{ cards: ['OPS-2', 'OPS-3'] }]);
   });
 });
@@ -119,7 +119,7 @@ describe('a change sent from a row of the list', () => {
 describe('a list card with every step marked', () => {
   it('goes to the step whose words hold it, and Do 3 sends it once they are gone', async () => {
     const page = await open(world([batch()]));
-    await page.press('One by one');
+    await page.press('Check each');
     await step(page, 'Do it');
     await step(page, 'Do it');
     await back(page);
@@ -129,25 +129,25 @@ describe('a list card with every step marked', () => {
 
     await step(page, 'Do it');
     const holding = [page.title(), seen(page), live(page)];
-    const button = page.button('Do 3');
+    const button = page.button('Confirm 3');
     await page.click(button);
     const pressed = page.calls();
     await page.type(page.shown().querySelector('input')!, '');
-    const free = [page.button('Do 3') === button, live(page)];
+    const free = [page.button('Confirm 3') === button, live(page)];
     await page.click(button);
     await page.click(button);
     await settled();
 
-    expect(holding).toEqual(['Print posters', ['Do it', 'Skip', 'Do 3'], ['Skip']]);
+    expect(holding).toEqual(['Print posters', ['Do it', 'Skip', 'Confirm 3'], ['Skip']]);
     expect(pressed).toEqual([]);
-    expect(free).toEqual([true, ['Do it', 'Skip', 'Do 3']]);
+    expect(free).toEqual([true, ['Do it', 'Skip', 'Confirm 3']]);
     expect(page.calls()).toEqual([{ cards: ['b'] }]);
   });
 
   it('waits for a change on its way, and Do 3 sends it when that brings nothing new', async () => {
     const server = world([batch()]);
     const page = await open(server);
-    await page.press('One by one');
+    await page.press('Check each');
     await step(page, 'Do it');
     await step(page, 'Do it');
     await back(page);
@@ -156,22 +156,22 @@ describe('a list card with every step marked', () => {
     await settled();
     await step(page, 'Do it');
     await page.click(page.button('Send the change'));
-    await page.click(page.button('Do 3'));
+    await page.click(page.button('Confirm 3'));
     const during = [page.calls(), seen(page), live(page)];
 
     await answered(server);
     const after = live(page);
-    await page.tap('Do 3');
+    await page.tap('Confirm 3');
 
-    expect(during).toEqual([[], ['Do it', 'Skip', 'Do 3'], []]);
-    expect(after).toEqual(['Do it', 'Skip', 'Do 3']);
+    expect(during).toEqual([[], ['Do it', 'Skip', 'Confirm 3'], []]);
+    expect(after).toEqual(['Do it', 'Skip', 'Confirm 3']);
     expect(page.calls()).toEqual([{ cards: ['b'] }]);
   });
 
   /** Every step marked, with words in the field of the second one, which the page went to. */
   const heldPage = async (): Promise<CardPage> => {
     const page = await open(world([batch()]));
-    await page.press('One by one');
+    await page.press('Check each');
     await step(page, 'Do it');
     await step(page, 'Do it');
     await back(page);
@@ -188,7 +188,7 @@ describe('a list card with every step marked', () => {
     await settled();
 
     expect(marked).toEqual(['Send the call', ['Do it', 'Skip']]);
-    expect([page.title(), seen(page)]).toEqual(['Print posters', ['Do it', 'Skip', 'Do 3']]);
+    expect([page.title(), seen(page)]).toEqual(['Print posters', ['Do it', 'Skip', 'Confirm 3']]);
   });
 
   it('keeps its button, switched off again, when words are typed anew', async () => {
@@ -198,7 +198,7 @@ describe('a list card with every step marked', () => {
     await page.type(input, '');
     await page.type(input, 'Make it 400');
 
-    expect([seen(page), live(page)]).toEqual([['Do it', 'Skip', 'Do 3'], ['Skip']]);
+    expect([seen(page), live(page)]).toEqual([['Do it', 'Skip', 'Confirm 3'], ['Skip']]);
   });
 
   it('keeps its button in place when the mark of another step is changed', async () => {
@@ -207,7 +207,7 @@ describe('a list card with every step marked', () => {
     await back(page);
     await page.tap('Skip');
 
-    expect([page.title(), seen(page), live(page)]).toEqual(['Pay the deposit', ['Do it', 'Skip', 'Do 2'], ['Do it', 'Skip']]);
+    expect([page.title(), seen(page), live(page)]).toEqual(['Pay the deposit', ['Do it', 'Skip', 'Confirm 2'], ['Do it', 'Skip']]);
   });
 
   it('loses its button when a mark is taken back', async () => {
@@ -217,7 +217,7 @@ describe('a list card with every step marked', () => {
     await page.press('Leave out: Pay the deposit');
     await page.press('Bring back: Pay the deposit');
     await page.type(page.kard().querySelector('.rows input')!, '');
-    await page.press('One by one');
+    await page.press('Check each');
     await settled();
 
     expect([page.title(), seen(page), page.calls()]).toEqual(['Pay the deposit', ['Do it', 'Skip'], []]);
@@ -226,13 +226,13 @@ describe('a list card with every step marked', () => {
   it('is taken back with Do it when all were left out, and sent by its own button', async () => {
     const page = await open(world([batch(), card('OPS-9', 4)]));
     for (const name of ['Pay the deposit', 'Print posters', 'Send the call']) await page.press(`Leave out: ${name}`);
-    await page.press('One by one');
+    await page.press('Check each');
     await settled();
     await back(page);
 
     await step(page, 'Do it');
     const taken = [page.title(), page.calls()];
-    await page.tap('Do 1');
+    await page.tap('Confirm 1');
 
     expect(taken).toEqual(['Send the call', []]);
     expect(page.calls()).toEqual([{ cards: ['b'], without: { b: [1, 2] } }]);
@@ -242,7 +242,7 @@ describe('a list card with every step marked', () => {
 describe('the press of a list card', () => {
   it('is its own yes from one by one when the card asks first', async () => {
     const page = await open(world([batch({ doAll: false })]));
-    await page.press('One by one');
+    await page.press('Check each');
     await step(page, 'Do it');
     await step(page, 'Skip');
     await step(page, 'Do it');
@@ -254,7 +254,7 @@ describe('the press of a list card', () => {
     const server = world([batch({ doAll: false })]);
     server.confirm = () => ok({ cards: [{ id: 'b', state: 'failed', again: true }] });
     const page = await open(server);
-    await page.press('One by one');
+    await page.press('Check each');
     for (let at = 0; at < 3; at += 1) await step(page, 'Do it');
 
     await page.tap('Try again');
@@ -265,7 +265,7 @@ describe('the press of a list card', () => {
   it('is not given by a second tap right after a step was taken back', async () => {
     const page = await open(world([batch(), card('OPS-9', 4)]));
     for (const name of ['Pay the deposit', 'Print posters', 'Send the call']) await page.press(`Leave out: ${name}`);
-    await page.press('One by one');
+    await page.press('Check each');
     await settled();
     await back(page);
 

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import { berlinDate, type Clock } from '../clock';
-import { CANCEL_BUTTON, DO_IT_BUTTON, toast, updateIssuesStatus } from '../copy';
+import { CANCEL_BUTTON, DO_IT_BUTTON, createButton, doButton, toast, updateIssuesStatus } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { htmlToPlain } from '../format/html';
 import { filterLinks, filterPlainLinks, type LinkPolicy } from '../format/links';
@@ -110,9 +110,16 @@ function pageRow(keyboard: InlineKeyboard, id: string, index: number, pages: num
   return more ? keyboard.row() : keyboard;
 }
 
-/** The buttons of a card that waits: its page buttons when it has several pages (`pages`), Do it and Cancel. */
-export function pendingKeyboard(id: string, index: number, pages: number): InlineKeyboard {
-  return pageRow(new InlineKeyboard(), id, index, pages, true).text(DO_IT_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
+/** What the confirm button says: a list of Linear changes counts the steps the press runs, over all its pages. */
+function confirmLabel(payload: ActionPayload): string {
+  if (payload.kind !== 'linear_batch') return DO_IT_BUTTON;
+  const { steps } = payload;
+  return steps.every((step) => step.action === 'create') ? createButton(steps.length) : doButton(steps.length);
+}
+
+/** The buttons of a card that waits: its page buttons when it has several pages (`pages`), the confirm button and Cancel. */
+export function pendingKeyboard(id: string, payload: ActionPayload, index: number, pages: number): InlineKeyboard {
+  return pageRow(new InlineKeyboard(), id, index, pages, true).text(confirmLabel(payload), callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id));
 }
 
 /** Telegram's refusal of an edit that would leave the message as it already is. */
@@ -308,7 +315,7 @@ export class BatchPages {
       if (payload === null || payload.kind !== 'linear_batch' || starts === null || index >= starts.length || !withinTier(payload, exec)) return;
       const card = this.deps.shownCard(payload, berlinDate(clock()), batchPageAt(payload.steps.length, starts, index));
       try {
-        await editHtmlMessage(api, logger, row.chatId, row.cardMessageId, card.html, card.plain, { reply_markup: pendingKeyboard(id, index, starts.length) });
+        await editHtmlMessage(api, logger, row.chatId, row.cardMessageId, card.html, card.plain, { reply_markup: pendingKeyboard(id, payload, index, starts.length) });
       } catch (error) {
         if (!notModified(error)) logError(logger, error, 'card_page_failed');
       }

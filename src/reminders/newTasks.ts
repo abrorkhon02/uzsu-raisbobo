@@ -1,16 +1,19 @@
-import type { Api } from 'grammy';
+import type { Api, InlineKeyboard } from 'grammy';
+import type { AccessStatus } from '../access';
 import type { Clock } from '../clock';
+import { groupMessageUrl } from '../format/links';
 import type { LinearClient, LinearIssue } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import { People } from '../people';
 import type { Store } from '../store/types';
-import { newTaskText, privateNewTaskText } from './copy';
+import { newTaskText, privateNewTaskPostsText, privateNewTaskText } from './copy';
 import { isQuietHour } from './dates';
-import { workspaceOf, type DepartmentsConfig } from './departments';
+import { workspaceOf, type DepartmentsConfig, type Place } from './departments';
 import { reminderDirectory, type Recipient } from './directory';
 import type { LinearUsers } from './dueReads';
+import { newPostKey } from './honks';
 import { hasSameAssignee, isOpen, listAssigned, snapshotOf } from './issues';
-import { reminderKeyboard } from './keyboards';
+import { postKeyboard, reminderKeyboard } from './keyboards';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
 import type { TaskPosts } from './posts';
 import { sendPrivately } from './privateSend';
@@ -46,28 +49,48 @@ export interface NewTaskSummary {
   paused: number;
   /** People left out because the access register denies them as an exec in the reminders group; a failed lookup counts under failures. */
   withheld: number;
-  /** Notices that reached nobody: the person has not started the bot, and the task has no place in a group. */
+  /** Notices that reached nobody: the person has not started the bot, and the task has no post in a group. */
   unreached: number;
   /** People whose existing issues were recorded silently. */
   seeded: number;
   /** People who cannot be tied to one Linear user (yet), left as they are until they can. */
   unresolved: number;
-  /** Private notices sent. */
+  /** Private messages sent. */
   announced: number;
-  /** Notices posted in a group instead. */
+  /** Tasks posted in a group. */
   posted: number;
   /** New tasks kept for later because of the quiet hours. */
   held: number;
   failures: number;
 }
 
+/** A new task on its way to its person. */
+interface News {
+  issue: LinearIssue;
+  /**
+   * Its post in the group: standing, with its link; out or maybe out, with
+   * nothing to link; not there and to be tried again, when the group could not
+   * be asked or refused it; or not there.
+   */
+  post: { url: string } | 'maybe-out' | 'try-again' | 'none';
+}
+
+type Linked = News & { post: { url: string } };
+
+const isLinked = (one: News): one is Linked => typeof one.post === 'object';
+
+/** The private message about the tasks whose slots were taken. */
+type Compose<T extends News> = (claimed: readonly [T, ...T[]]) => { text: string; keyboard: InlineKeyboard | undefined };
+
 /**
- * Announces an issue newly assigned to a person of config/people.json in
- * private, or, when they have not started the bot, in the place of the task. A person's first poll only
- * records their current issues, so nobody is flooded; from then on an issue
- * the bot has not seen assigned to them is announced once. Announcing is
- * claim-then-send, like the reminders: the (person, issue) slot is taken
- * first and freed when the message was not delivered. Nothing is posted
+ * Announces issues newly assigned to a person of config/people.json: a silent
+ * post in the group of each task that has a place in a group the person is in,
+ * then a private message that links the posts, or the card with its buttons
+ * where there is no post to link. A person's first poll only records their
+ * current issues, so nobody is flooded; from then on an issue the bot has not
+ * seen assigned to them is announced once. The private message is
+ * claim-then-send, like the reminders: the (person, issue) slot is taken first
+ * and freed when the message was not delivered. Nothing is posted or sent
  * between 22:00 and 08:00 Berlin time; such issues stay unseen and go out at
  * the first poll after 08:00.
  */
@@ -151,6 +174,7 @@ export class NewTaskService {
     const keep = new Set(mine.map((issue) => issue.id));
     for (const id of seen) if (!answering.has(workspaceOf(id))) keep.add(id);
     await store.pruneSeen(person.id, [...keep]);
+    const fresh: LinearIssue[] = [];
     for (const issue of mine) {
       if (seen.has(issue.id)) continue;
       if (!isOpen(issue, doneStateName)) {
@@ -162,73 +186,157 @@ export class NewTaskService {
         summary.held += 1;
         continue;
       }
-      await this.announce(member, issue, summary);
+      fresh.push(issue);
+    }
+    await this.announce(member, fresh, summary);
+  }
+
+  /**
+   * The post in the group of each task first, then the private messages: one
+   * that links all the posts, and the card of each task without a link.
+   */
+  private async announce(member: Member, issues: readonly LinearIssue[], summary: NewTaskSummary): Promise<void> {
+    const { logger, posts } = this.options;
+    const news: News[] = [];
+    const asked = new Map<number, Promise<AccessStatus>>();
+    const inGroup = (place: Place): Promise<AccessStatus> => {
+      const status = asked.get(place.chatId) ?? posts.inGroup(member, place);
+      asked.set(place.chatId, status);
+      return status;
+    };
+    for (const listed of issues) {
+      try {
+        const one = await this.postFirst(member, listed, inGroup, summary);
+        if (one !== null) news.push(one);
+      } catch (error) {
+        logError(logger, error, 'new_task_post_failed');
+        summary.failures += 1;
+      }
+    }
+    const tell = async <T extends News>(about: readonly T[], compose: Compose<T>): Promise<void> => {
+      try {
+        await this.tell(member, about, compose, summary);
+      } catch (error) {
+        logError(logger, error, 'new_task_tell_failed');
+        summary.failures += 1;
+      }
+    };
+    const linked = news.filter(isLinked);
+    if (linked.length > 0) {
+      await tell(linked, (claimed) => ({
+        text: privateNewTaskPostsText(claimed.map(({ issue, post }) => ({ issue: snapshotOf(issue), dueDate: issue.dueDate, postUrl: post.url }))),
+        keyboard: claimed.length === 1 ? postKeyboard(claimed[0].post.url) : undefined,
+      }));
+    }
+    for (const one of news.filter((each) => !isLinked(each))) {
+      await tell([one], ([{ issue }]) => {
+        const snapshot = snapshotOf(issue);
+        return { text: privateNewTaskText(snapshot, issue.dueDate), keyboard: reminderKeyboard(issue.id, snapshot.url) };
+      });
     }
   }
 
-  private async announce(member: Member, issue: LinearIssue, summary: NewTaskSummary): Promise<void> {
-    const { store } = this.options;
+  /**
+   * Posts the task in its group when it has a place in one the person is in,
+   * and says what the private message is to link. The list the task came from
+   * may be minutes old, so the task is read again first: only what Linear says
+   * now decides the place and the text. Null: nothing is to be said now.
+   *
+   * The post has a claim of its own, so a later poll (a refused private
+   * message, a restart) finds the post and never makes a second one.
+   */
+  private async postFirst(member: Member, listed: LinearIssue, inGroup: (place: Place) => Promise<AccessStatus>, summary: NewTaskSummary): Promise<News | null> {
+    const { store, posts, linear, logger, clock, doneStateName } = this.options;
     const { person, entry } = member;
-    const snapshot = snapshotOf(issue);
-    if (!(await store.claimSeen(person.id, snapshot))) return;
-    const result = await sendPrivately(
-      this.options,
-      { telegramId: entry.telegramId, personId: person.id },
-      privateNewTaskText(snapshot, issue.dueDate),
-      reminderKeyboard(issue.id, snapshot.url),
-    ).catch(async (error: unknown) => {
-      await store.releaseSeen(person.id, issue.id);
-      throw error;
-    });
-    if (result.outcome === 'sent') {
-      summary.announced += 1;
-      await this.recordNotice(person.id, issue.id, entry.telegramId, result.messageId);
-      return;
-    }
-    if (result.outcome === 'refused') {
-      await store.releaseSeen(person.id, issue.id);
-      summary.failures += 1;
-      return;
-    }
-    // Possibly delivered: never announced a second time.
-    if (result.outcome === 'uncertain') return;
-    await this.postInGroup(member, issue, summary);
-  }
-
-  /** The buttons under the message find their person through this record. */
-  private async recordNotice(personId: string, issueId: string, chatId: number, messageId: number): Promise<void> {
-    await this.options.store.recordAnnouncement(personId, issueId, chatId, messageId).catch((error: unknown) => {
-      logError(this.options.logger, error, 'new_task_record_failed');
-    });
-  }
-
-  /** The list the task came from may be minutes old, so the task is read again: only what Linear says now decides the place and the text. */
-  private async postInGroup(member: Member, listed: LinearIssue, summary: NewTaskSummary): Promise<void> {
-    const { store, posts, linear, logger, doneStateName } = this.options;
-    const { person, entry } = member;
+    const unposted = (issue: LinearIssue): News => ({ issue, post: 'none' });
+    if (posts.placeOf(listed) === null) return unposted(listed);
     let issue: LinearIssue | null;
     try {
       issue = await linear.getIssue(listed.id);
     } catch (error) {
       logError(logger, error, 'new_task_read_failed');
-      await store.releaseSeen(person.id, listed.id);
       summary.failures += 1;
-      return;
+      return null;
     }
-    if (issue === null || !isOpen(issue, doneStateName) || !hasSameAssignee(issue, listed)) return;
+    if (issue === null || !isOpen(issue, doneStateName) || !hasSameAssignee(issue, listed)) return null;
     const place = posts.placeOf(issue);
-    const status = place === null ? 'denied' : await posts.admits(member, place);
-    if (place === null || status === 'denied') {
-      summary.unreached += 1;
+    if (place === null) return unposted(issue);
+    const status = await inGroup(place);
+    if (status === 'denied') return unposted(issue);
+    if (status === 'unknown') {
+      summary.failures += 1;
+      return { issue, post: 'try-again' };
+    }
+    const key = newPostKey(person.id, issue.id);
+    // A claim that cannot be taken belongs to a post that is out, or may be. Only then is a post that stands the one to link.
+    if (!(await store.claimJobRun(key, clock())) && !(await store.retryJobRun(key, clock()))) {
+      const url = await posts.urlOf(member, issue.id, place);
+      return { issue, post: url === null ? 'maybe-out' : { url } };
+    }
+    const result = await posts.send(member, issue, place, 'NEW_TASK', newTaskText(snapshotOf(issue), issue.dueDate, mentionOf(entry)));
+    if (result.outcome === 'sent') {
+      await store.finishJobRun(key, clock());
+      summary.posted += 1;
+      const url = groupMessageUrl(place.chatId, place.topicId ?? null, result.messageId);
+      return { issue, post: url === null ? 'maybe-out' : { url } };
+    }
+    if (result.outcome === 'uncertain') {
+      await store.finishJobRun(key, clock());
+      return { issue, post: 'maybe-out' };
+    }
+    await store.failJobRun(key);
+    // A bot that was removed from the group is not asked again every five minutes.
+    if (result.outcome === 'unreachable') return unposted(issue);
+    summary.failures += 1;
+    return { issue, post: 'try-again' };
+  }
+
+  /** One private message, claim-then-send: about several posted tasks, or the card of one task. */
+  private async tell<T extends News>(member: Member, news: readonly T[], compose: Compose<T>, summary: NewTaskSummary): Promise<void> {
+    const { store, clock, logger } = this.options;
+    const { person, entry } = member;
+    const claimed: T[] = [];
+    const forEach = async (of: readonly News[], act: (issueId: string) => Promise<unknown>): Promise<void> => {
+      for (const { issue } of of) {
+        await act(issue.id).catch((error: unknown) => {
+          logError(logger, error, 'new_task_settle_failed');
+          summary.failures += 1;
+        });
+      }
+    };
+    const release = (of: readonly News[]): Promise<void> => forEach(of, (issueId) => store.releaseSeen(person.id, issueId));
+    // Once the private message is settled, a task that leaves the person and comes back is new, and posted again.
+    const settle = (of: readonly News[]): Promise<void> => forEach(of, (issueId) => store.pruneJobRuns(newPostKey(person.id, issueId), new Date(clock().getTime() + 1)));
+    for (const one of news) {
+      // A slot that cannot be taken holds back its own task only; the ones already taken are still told.
+      try {
+        if (await store.claimSeen(person.id, snapshotOf(one.issue))) claimed.push(one);
+      } catch (error) {
+        logError(logger, error, 'new_task_claim_failed');
+        summary.failures += 1;
+      }
+    }
+    const [first, ...rest] = claimed;
+    if (first === undefined) return;
+    const { text, keyboard } = compose([first, ...rest]);
+    const result = await sendPrivately(this.options, { telegramId: entry.telegramId, personId: person.id }, text, keyboard).catch(async (error: unknown) => {
+      await release(claimed);
+      throw error;
+    });
+    if (result.outcome === 'refused') {
+      await release(claimed);
+      summary.failures += 1;
       return;
     }
-    const { outcome } = status === 'unknown' ? ({ outcome: 'refused' } as const) : await posts.send(member, issue, place, 'NEW_TASK', newTaskText(snapshotOf(issue), issue.dueDate, mentionOf(entry)));
-    if (outcome === 'sent') summary.posted += 1;
-    if (outcome === 'refused') {
-      await store.releaseSeen(person.id, issue.id);
-      summary.failures += 1;
+    if (result.outcome === 'sent') summary.announced += 1;
+    if (result.outcome !== 'unreachable') {
+      await settle(claimed);
+      return;
     }
-    // A bot that was removed from the group is not asked again every five minutes, and a post that may be out is never repeated.
-    if (outcome === 'unreachable') summary.unreached += 1;
+    // Cannot be written to in private: the post is the notice. A task without one is tried again, or counted.
+    const again = claimed.filter(({ post }) => post === 'try-again');
+    await release(again);
+    summary.unreached += claimed.filter(({ post }) => post === 'none').length;
+    await settle(claimed.filter((one) => !again.includes(one)));
   }
 }

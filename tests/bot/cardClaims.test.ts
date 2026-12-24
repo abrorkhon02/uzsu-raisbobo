@@ -43,6 +43,8 @@ describe('an answer that names a card when none was posted', () => {
   it.each([
     'I posted a card, press "Do it".',
     'Press "Do it" and it is set.',
+    'Press "Create 5" and they are made.',
+    'Press "Do 3" and it is set.',
     'The team gets it. Confirm the card to post it here.',
     'Drück „Do it“, dann steht es.',
     'Bitte bestätige die Karte.',

@@ -5,6 +5,7 @@ import { MAX_MEMBER_BATCH_CARD_STEPS } from '../../src/tools/definitions';
 import type { Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MINUTE, TG } from '../helpers/harness';
+import { confirmLabel } from '../helpers/telegram';
 import { AMINA, answered, ask, call, exchange, MAIN_ROW, outcome, register, start } from '../helpers/webConversations';
 
 // Steps of a linear_batch card left out at the press, over the HTTP route the page calls.
@@ -78,7 +79,7 @@ describe('steps left out of a card at the press', () => {
             if (method === 'answerCallbackQuery') resolve();
           };
         });
-        second = s.h.press(TG.amina, s.h.tg.message(AMINA, card.messageId), '✅ Do it');
+        second = s.h.press(TG.amina, s.h.tg.message(AMINA, card.messageId), confirmLabel(s.h.tg.message(AMINA, card.messageId)));
         await toasted;
       }
       return updateIssue(...args);

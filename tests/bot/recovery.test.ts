@@ -3,7 +3,7 @@ import { parseCallbackData } from '../../src/services/actions';
 import { createHarness, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { text, tool } from '../helpers/fakeModel';
 import type { MemoryStore } from '../helpers/memoryStore';
-import { callback, privateText } from '../helpers/telegram';
+import { callback, privateText, confirmLabel } from '../helpers/telegram';
 
 let h: Harness;
 beforeEach(async () => {
@@ -61,7 +61,7 @@ describe('an action left running by a stopped process', () => {
     h.failStore('finishWithResult');
     h.failStore('finishPending');
 
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Due date of OPS-12 moved to 30 Nov.');
     expect(await h.store.getPending(id)).toMatchObject({ state: 'running', payload: {} });
 
@@ -99,7 +99,7 @@ describe('an action left running by a stopped process', () => {
     h.onStore('claimPending', () => h.revoke(TG.amina));
     h.failStore('finishPending', 1);
     h.failStore('clearPayload', 1);
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
     expect(await h.store.getPending(id)).toMatchObject({ state: 'running' });
 
     await h.advance(5 * MINUTE);
@@ -128,7 +128,7 @@ describe('an action left running by a stopped process', () => {
     });
     h.failStore('finishPending', 1);
     h.failStore('logAction', 1);
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
     expect(lapsed).toBe(true);
     expect(await h.rawStore.getPending(id)).toMatchObject({ state: 'running' });
     expect(await h.actionLog()).toEqual([]);
@@ -146,7 +146,7 @@ describe('an action left running by a stopped process', () => {
     await h.app.recover();
     const shown = h.tg.message(TG.amina.id, card.messageId).text;
 
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect(h.linear.mutations).toEqual([]);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted' });
@@ -244,7 +244,7 @@ describe('an action this process is still running', () => {
     h.onStore('getPending', async () => {
       if ((await h.rawStore.getPending(id))?.state === 'running') throw new Error('store down');
     });
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
     h.onStore('getPending', null);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'running' });
 
@@ -300,7 +300,7 @@ describe('an action this process is still running', () => {
       if (row?.state === 'running') await h.rawStore.interruptPending(id, h.now.value);
     });
 
-    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, card, confirmLabel(card));
 
     expect(h.linear.mutations).toEqual([]);
     expect(await h.store.getPending(id)).toMatchObject({ state: 'interrupted', payload: {} });

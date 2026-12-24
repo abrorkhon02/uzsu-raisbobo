@@ -128,7 +128,7 @@ describe('a row opened in a list card', () => {
   it('brings the reason a row opens into view, down to the end of the view where no buttons are pinned', async () => {
     const { server, page, tap } = await laidOut();
     server.confirm = () => ({ status: 200, body: { cards: [{ id: 'b', state: 'failed' }] } });
-    await page.press('Do all 12');
+    await page.press('Confirm all');
     await pass(1000);
     page.msgs.scrollTop = 0;
 
@@ -143,7 +143,7 @@ describe('a row opened in a list card', () => {
     // The second card can be tried again, so the list stays once the reason has been read.
     const { server, page, tap } = await laidOut(260, [batch(), card('other', 4)]);
     server.confirm = () => ({ status: 200, body: { cards: [{ id: 'b', state: 'failed' }, { id: 'other', state: 'failed', again: true }] } });
-    await page.press('Do all 13');
+    await page.press('Confirm all');
     await pass(1000);
     await tap(5);
     // The reader has gone on until the row's title stands under the header.

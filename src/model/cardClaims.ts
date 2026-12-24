@@ -9,8 +9,8 @@ const CONFIRM_OR_PRESS = words(
   'confirm(?:s|ed|ing)?|press(?:es|ed|ing)?|bestätig(?:e|en|st|t)|drück(?:e|en|st|t)?|подтверди\\p{L}*|подтвержда\\p{L}*|наж(?:ми|ать|мёте|мете)\\p{L}*|tasdiqla\\p{L}*|bos(?:ing|ish|sangiz|ib)\\p{L}*',
 );
 const NEAR = '[^.!?\\n]*';
-/** The button on every card in its quotes, or a card and confirming or pressing in one sentence. */
-const OWN_CARD = new RegExp(`["“”„«'‘’]do it["“”»'‘’]|${CARD}${NEAR}${CONFIRM_OR_PRESS}|${CONFIRM_OR_PRESS}${NEAR}${CARD}`, 'iu');
+/** A card's button in its quotes, "Do it" or the count of a list card, or a card and confirming or pressing in one sentence. */
+const OWN_CARD = new RegExp(`["“”„«'‘’](?:do it|(?:create|do) \\d+)["“”»'‘’]|${CARD}${NEAR}${CONFIRM_OR_PRESS}|${CONFIRM_OR_PRESS}${NEAR}${CARD}`, 'iu');
 
 /** Whether an answer may be naming a confirmation card of Rais; it can be another card, which the model is then asked. */
 export function namesOwnCard(answer: string): boolean {

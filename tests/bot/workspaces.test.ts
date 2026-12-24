@@ -192,6 +192,28 @@ describe('two Linear workspaces', () => {
     expect(it.mutations).toEqual([]);
   });
 
+  it('names the workspace on a list card only when another workspace has a team of the same name', async () => {
+    const twins = await createHarness({ linearClient: sharedKey().linear });
+    twins.model.script(tool('linear_batch', { steps: [{ action: 'create', team: 'IT:OPS', title: 'Buy tea' }, { action: 'create', team: 'OPS:OPS', title: 'Buy cups' }] }), text('Proposed.'));
+    await twins.send(privateText(TG.amina, 'two tasks'));
+
+    expect(twins.tg.cardsIn(TG.amina.id)[0]!.text).toBe(['2 new tasks', '1. Buy tea', 'no date · IT: Operations', '2. Buy cups', 'no date · OPS: Operations'].join('\n'));
+
+    const one = await createHarness({ linearClient: sharedKey().linear });
+    one.model.script(tool('linear_batch', { steps: [{ action: 'create', team: 'OPS:OPS', title: 'Buy tea' }, { action: 'create', team: 'OPS:OPS', title: 'Buy cups' }] }), text('Proposed.'));
+    await one.send(privateText(TG.amina, 'two tasks'));
+
+    expect(one.tg.cardsIn(TG.amina.id)[0]!.text).toBe(['2 new tasks', 'OPS: Operations', '1. Buy tea', 'no date', '2. Buy cups', 'no date'].join('\n'));
+
+    const it = workspace('it', 'IT', 'Germany IT', { users: [AMINA] });
+    const hr = workspace('hr', 'HR', 'People Ops', { users: [AMINA] });
+    const apart = await createHarness({ linearClient: new WorkspaceLinearClient([{ label: 'IT', client: it }, { label: 'HR', client: hr }]) });
+    apart.model.script(tool('linear_batch', { steps: [{ action: 'create', team: 'IT', title: 'Buy tea' }, { action: 'create', team: 'HR', title: 'Buy cups' }] }), text('Proposed.'));
+    await apart.send(privateText(TG.amina, 'two tasks'));
+
+    expect(apart.tg.cardsIn(TG.amina.id)[0]!.text).toBe(['2 new tasks', '1. Buy tea', 'no date · Germany IT', '2. Buy cups', 'no date · People Ops'].join('\n'));
+  });
+
   it('posts a confirmation card that names the workspace when the team is qualified', async () => {
     const { linear } = sharedKey();
     const h = await createHarness({ linearClient: linear });

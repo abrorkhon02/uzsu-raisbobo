@@ -7,13 +7,12 @@ import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '.
 import { FakeLinear, USERS } from '../helpers/fakeLinear';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, callback, groupText, privateText, topicText } from '../helpers/telegram';
+import { BOT_MENTION, callback, groupText, privateText, topicText, confirmLabel } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
 });
 
-const DO_IT = '✅ Do it';
 const REPLACED = 'Replaced by the card below.';
 
 /** Amina writes `words` in her private chat and the model proposes one card; the card as it was posted. */
@@ -52,11 +51,11 @@ describe('a card that corrects a waiting one', () => {
       { text: 'Add to the people register', buttons: 2 },
     ]);
 
-    await h.press(TG.amina, old, DO_IT);
+    await h.press(TG.amina, old, confirmLabel(old));
     expect(h.tg.toasts).toEqual(['Already handled.']);
     expect(await teamOf(h, 'Zilola Karimova')).toEqual([]);
 
-    await h.press(TG.amina, corrected, DO_IT);
+    await h.press(TG.amina, corrected, confirmLabel(corrected));
     expect(await teamOf(h, 'Zilola Karimova')).toEqual(['InfoCom']);
   });
 
@@ -141,7 +140,7 @@ describe('a card that corrects a waiting one', () => {
   it('names a pressed card as done, and no card for a message that corrects nothing', async () => {
     const h = await createHarness();
     const card = await propose(h, 'add Timur Aliev to the people register: de, team events, role volunteer', 'update_person', { name: 'Timur Aliev', country: 'DE', team: 'Events', role: 'Volunteer' });
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
     h.model.script(text('ok'));
     await h.send(privateText(TG.amina, 'when is the next gala?'));
     expect(namedCard(h)).toEqual([]);
@@ -186,7 +185,7 @@ describe('a card that corrects a waiting one', () => {
     const h = await createHarness();
     const card = await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });
     h.linear.loseNextAnswer = true;
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
     expect(h.linear.mutations.map((mutation) => mutation.method)).toContain('createIssue');
     h.model.script(text('ok'));
 
@@ -208,7 +207,7 @@ describe('a card that corrects a waiting one', () => {
     h.model.script(tool('linear_batch', { steps }), text(''));
     await h.send(groupText(TG.member, GROUP_ID, `${BOT_MENTION} create tasks badges, lanyards, and tape for Bek`));
     linearClient.members['team-ops'] = ['lu-amina', 'lu-olim'];
-    await h.press(TG.member, h.tg.cardsIn(GROUP_ID).at(-1)!, DO_IT);
+    await h.press(TG.member, h.tg.cardsIn(GROUP_ID).at(-1)!, confirmLabel(h.tg.cardsIn(GROUP_ID).at(-1)!));
     expect(linearClient.mutations.filter((mutation) => mutation.method === 'createIssue').map((mutation) => (mutation.args[0] as { title: string }).title)).toEqual(['Order badges', 'Order lanyards']);
     h.model.script(text('ok'));
 
@@ -220,9 +219,9 @@ describe('a card that corrects a waiting one', () => {
   it('does not say that a cancelled meeting exists', async () => {
     const h = await withCalendar();
     const meeting = await propose(h, 'schedule Planning', 'create_meeting', { title: 'Planning', start: '2026-11-20T10:00:00+01:00', invitees: [] });
-    await h.press(TG.amina, meeting, DO_IT);
+    await h.press(TG.amina, meeting, confirmLabel(meeting));
     const cancel = await propose(h, 'cancel Planning', 'cancel_meeting', { meeting: 'Planning' });
-    await h.press(TG.amina, cancel, DO_IT);
+    await h.press(TG.amina, cancel, confirmLabel(cancel));
     h.model.script(text('ok'));
 
     await h.send(privateText(TG.amina, 'no, I meant the other one'));
@@ -237,7 +236,7 @@ describe('a card that corrects a waiting one', () => {
   async function correctedInGroup(h: Harness, name: string, input: unknown, correct: boolean): Promise<void> {
     h.model.script(tool(name, input), text(''));
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} please`));
-    await h.press(TG.amina, h.tg.cardsIn(GROUP_ID).at(-1)!, DO_IT);
+    await h.press(TG.amina, h.tg.cardsIn(GROUP_ID).at(-1)!, confirmLabel(h.tg.cardsIn(GROUP_ID).at(-1)!));
     if (!correct) return;
     h.model.script(text('ok'));
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} no, I meant the other one`));
@@ -262,7 +261,7 @@ describe('a card that corrects a waiting one', () => {
   it('says that a pressed invite may have gone through in part, and has it looked up first', async () => {
     const h = await createHarness();
     const card = await propose(h, 'add new.person@example.org to OPS', 'linear_invite', { person: 'new.person@example.org', team: 'OPS' });
-    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, confirmLabel(card));
     h.model.script(text('ok'));
 
     await h.send(privateText(TG.amina, 'no, I meant IT'));
@@ -385,7 +384,7 @@ describe('a card that corrects a waiting one', () => {
     let pressed: Promise<void> | undefined;
     h.tg.onCall = (called) => {
       if (called !== method || pressed !== undefined) return undefined;
-      pressed = h.deliver(callback(TG.amina, old.chatId, old.buttons.find((button) => button.text === DO_IT)!.data!, old.messageId, undefined, old.buttons));
+      pressed = h.deliver(callback(TG.amina, old.chatId, old.buttons.find((button) => button.text === confirmLabel(old))!.data!, old.messageId, undefined, old.buttons));
       return pressed;
     };
     await propose(h, 'no, infocom not events', 'update_person', { name: 'Zilola Karimova', team: 'InfoCom' });

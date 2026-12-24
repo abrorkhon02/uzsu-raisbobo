@@ -1,8 +1,8 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=593a26d7d04f';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=6fa58435a820';
 import { kit, rehome } from './draw.js?v=fe8506d033b4';
-import { iconOf, itemNodes, measure, metaOf, shortOf, yesOf } from './items.js?v=6ddc633ecdd6';
+import { iconOf, itemNodes, measure, metaOf, sayOf, shortOf, yesOf } from './items.js?v=4eccf822f3fa';
 import { linkAttributes, webAddress } from './links.js?v=05b81d165018';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
 
@@ -197,7 +197,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       const chosen = (name) => (goes(entry) || isOut(entry) ? { 'aria-pressed': String(name === (goes(entry) ? 'yes' : 'no')) } : {});
       const danger = yesOf(item.kind);
       const tick = (name) => (chosen(name)['aria-pressed'] === 'true' ? [svg('done', '16', '2.4', 'tick')] : []);
-      const yes = off(button(`yes${danger === undefined ? '' : ' danger'}`, `yes-${key}`, { ...chosen('yes'), ...(!skipping && busy ? { 'aria-busy': 'true' } : {}) }, ...tick('yes'), doc.createTextNode(danger ?? 'Do it')), busy);
+      const yes = off(button(`yes${danger === undefined ? '' : ' danger'}`, `yes-${key}`, { ...chosen('yes'), ...(!skipping && busy ? { 'aria-busy': 'true' } : {}) }, ...tick('yes'), doc.createTextNode(sayOf(item.kind))), busy);
       const no = off(button('no', `no-${key}`, { ...chosen('no'), ...(skipping ? { 'aria-busy': 'true' } : {}) }, ...tick('no'), doc.createTextNode('Skip')), busy);
       const told = item.notSkipped === true ? [words('p', { class: 'unskipped' }, `${NOT_SKIPPED}. ${SENTENCES.again[1]}.`)] : [];
       return [...told, field(key, busy), make('div', { class: 'btns' }, yes, no), ...(stepped(item) ? [button('yes sendmarks', `marks-${key}`, {})] : [])];
@@ -291,7 +291,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     // It stands as long as the hold does, so that words typed or deleted never move the field and the buttons over it.
     marks.hidden = !unsent(item) || record.marking;
     marks.disabled = held || !pressable(item);
-    marks.textContent = `Do ${going(item)}`;
+    marks.textContent = `Confirm ${going(item)}`;
   };
 
   const go = (record, to, focus) => {
@@ -391,14 +391,14 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     const typed = typedAny(record);
     // Nothing can be pressed while the only cards left wait for their new version, and the buttons keep their places.
     const held = open === 0 ? listed(before).filter((item) => item.state === 'waiting' && item.changing === 'sent') : [];
-    const one = (cls) => off(button(`${cls} one`, 'one', {}, doc.createTextNode('One by one')), running || skipping || typed || held.length > 0);
+    const one = (cls) => off(button(`${cls} one`, 'one', {}, doc.createTextNode('Check each')), running || skipping || typed || held.length > 0);
     const press = (cls, key, name, text, disabled) => off(button(cls, key, record.run?.by === name || (name === 'cancel' && skipping) ? { 'aria-busy': 'true' } : {}, doc.createTextNode(text)), disabled || running || skipping);
     const gone = listed(before).filter((item) => item.state === 'left');
     const onlyLeft = !running && open === 0 && gone.length > 0 && undecided(before.items).every(allOut);
     const all = entriesOf(listed(deck)).length;
     const doIt = () => {
       const count = running ? record.run.label : held.length > 0 ? entriesOf(held).filter((entry) => !isOut(entry)).length : open;
-      return press(`yes do`, 'do', 'do', count === all && all === entries.length ? `Do all ${count}` : `Do ${count}`, open === 0 || typed);
+      return press(`yes do`, 'do', 'do', count === all && all === entries.length ? 'Confirm all' : `Confirm ${count}`, open === 0 || typed);
     };
     const retry = () => press('yes retry', 'retry', 'retry', 'Try again', typed);
     const nothing = open === 0 && held.length === 0 && !onlyLeft && !running;

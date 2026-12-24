@@ -205,7 +205,7 @@ export type CardPage = Awaited<ReturnType<typeof open>>;
 export async function oneByOne(server: World): Promise<CardPage> {
   const page = await open(server);
   for (let index = 0; index < page.decks().length; index += 1) {
-    if (page.kard(index).querySelector('.rows') !== null) await page.press('One by one', index);
+    if (page.kard(index).querySelector('.rows') !== null) await page.press('Check each', index);
   }
   return page;
 }
