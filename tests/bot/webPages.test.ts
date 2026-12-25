@@ -9,6 +9,7 @@ import { AMINA, answered, ask as send, BEK, BUSY, call, DAY, MEMBER, MEMBERS, ou
 
 /** Every person and page here is invented. The harness starts on Sunday 8 November 2026, 13:00 in Berlin. */
 const EDITED = '2026-11-01T10:00:00.000Z';
+const MINUTE = 60_000;
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [TOP, START, TEAM, WEEK1, WEEK2, EVENTS, GALA, PICNIC, ACCOUNTS, INSTAGRAM, CODES, EMPTY, IDEAS, LOST] = Array.from({ length: 14 }, (_, n) => id(n + 1)) as [string, string, string, string, string, string, string, string, string, string, string, string, string, string];
 const [UK_TOP, UK_RENT] = [id(101), id(102)];
@@ -179,6 +180,47 @@ describe('the Notion pages in the app', () => {
     });
   });
 
+  it('close a page or database called an access register, however it is written, also through pages the listing lacks', async () => {
+    const { server, de } = await branches();
+    await registered(server, MEMBER, 'DE');
+    await registered(server, AMINA, 'DE');
+    const [plainPage, belowPage, list, row, hidden, belowHidden, stray, unplaced, ofUnplaced, loose, placed, ofPlaced] = Array.from({ length: 12 }, (_, n) => id(n + 60));
+    const above = (at: string, title: string, parent: NotionTreeNode['parent']): NotionTreeNode => ({ ...page(at, title, parent), unlisted: true });
+    de.tree!.push(
+      page(plainPage!, '🔑 ACCESS  Register 2026', under(TOP)),
+      page(belowPage!, 'Below a page', under(plainPage!)),
+      database(list!, 'Our access-register (old)', TOP),
+      page(row!, 'Row', rowOf(list!)),
+      above(hidden!, 'Access register', under(TOP)),
+      page(belowHidden!, 'Below an unlisted one', under(hidden!)),
+      page(stray!, 'Its parent is not known', under(id(98))),
+      above(unplaced!, '', { type: 'unknown' }),
+      page(ofUnplaced!, 'Below a trashed one', under(unplaced!)),
+      page(loose!, 'Loose', { type: 'workspace' }),
+      above(placed!, 'Placed', under(TOP)),
+      page(ofPlaced!, 'Below a placed one', under(placed!)),
+    );
+    const all = [plainPage!, belowPage!, row!, belowHidden!, stray!, ofUnplaced!, loose!, ofPlaced!, placed!];
+    const seen = async (userId: number): Promise<unknown[]> => {
+      const titles = [];
+      for (const at of all) titles.push(await opened(server, at, userId));
+      return titles;
+    };
+
+    expect(await seen(MEMBER)).toEqual([403, 403, 403, 403, 403, 403, 'Loose', 'Below a placed one', 403]);
+    expect(await seen(AMINA)).toEqual(['🔑 ACCESS Register 2026', 'Below a page', 'Row', 'Below an unlisted one', 'Its parent is not known', 'Below a trashed one', 'Loose', 'Below a placed one', 403]);
+    expect(server.h.logs.join('')).not.toContain('notion_access_register_missing');
+
+    // The shared top page itself may stand below one Notion does not know. A branch without a register is told once a read.
+    de.tree = [page(TOP, 'UzSU Germany', under(id(97))), page(START, 'Start here', under(TOP)), page(TEAM, 'Onboarding', under(TOP)), page(stray!, 'Its parent is not known', under(id(98)))];
+    server.h.now.value = new Date(server.h.now.value.getTime() + 10 * MINUTE);
+    expect([await opened(server, TOP), await opened(server, START), await opened(server, stray!)]).toEqual(['UzSU Germany', 'Start here', 403]);
+    const warned = server.h.logs.join('').split('\n').filter((line) => line.includes('notion_access_register_missing'));
+    expect(warned).toHaveLength(1);
+    expect(JSON.parse(warned[0]!)).toMatchObject({ event: 'notion_access_register_missing', workspace: 'DE' });
+    expect(warned[0]).not.toMatch(/UzSU Germany|Start here|Onboarding/);
+  });
+
   it('show the rows of a database newest first, each with its properties and the way on', async () => {
     const { server } = await branches();
     await registered(server, MEMBER, 'DE');
@@ -232,99 +274,76 @@ describe('the Notion pages in the app', () => {
     for (const query of ['x'.repeat(101), '  ', 7]) expect((await ask(server, 'pages_search', { query }))[0]).toBe(400);
   });
 
-  it('keep a settled page for a day, the tree and an unsettled page for ten minutes, and warm each home page', async () => {
+  it('keep a settled page for a day, the tree and an unsettled page for ten minutes, and show an edit once the tree tells of it', async () => {
     const { server, de } = await branches();
     await registered(server, MEMBER, 'DE');
     const { now } = server.h;
     const first = now.value.getTime();
-    const MINUTE = 60_000;
-    // Edited a minute before its first read: not settled yet, so only ten minutes.
-    de.tree = germany().map((node) => (node.id === WEEK1 ? { ...node, lastEditedTime: new Date(first - MINUTE) } : node));
-    const at = async (ms: number): Promise<unknown> => {
+    // Edited a minute before its first read: not settled yet.
+    const editedAt = (at: string, edited: Date): NotionTreeNode[] => germany().map((node) => (node.id === at ? { ...node, lastEditedTime: edited } : node));
+    de.tree = editedAt(WEEK1, new Date(first - MINUTE));
+    const readsAt = async (ms: number): Promise<string[]> => {
       now.value = new Date(first + ms);
-      const [, listed] = (await ask(server, 'pages')) as [number, { state: string; branches?: { stale?: true }[] }];
-      const [, read] = (await ask(server, 'notion_page', { id: START })) as [number, { state: string; stale?: true }];
-      return [listed.state, listed.branches?.[0]?.stale, read.state, read.stale];
+      de.viewReads.length = 0;
+      expect([await opened(server, START), await opened(server, WEEK1)]).toEqual(['Start here', 'Week 1']);
+      return [...de.viewReads];
     };
 
-    // The list reads the home page ahead, and the page asked for next takes that read.
-    now.value = new Date(first);
-    de.viewReads.length = 0;
-    const [, listed0] = (await ask(server, 'pages')) as [number, { state: string; branches?: { stale?: true }[] }];
-    const warmed = [...de.viewReads];
-    const [, read0] = (await ask(server, 'notion_page', { id: START })) as [number, { state: string; stale?: true }];
-    expect([listed0.state, listed0.branches?.[0]?.stale, read0.state, read0.stale, warmed, [...de.viewReads]]).toEqual(['ok', undefined, 'ok', undefined, ['tree', START], ['tree', START]]);
-    de.viewReads.length = 0;
-    await ask(server, 'pages');
-    expect(de.viewReads).toEqual([]);
+    expect(await readsAt(0)).toEqual(['tree', START, WEEK1]);
+    expect(await readsAt(10 * MINUTE - 1)).toEqual([]);
+    expect(await readsAt(10 * MINUTE)).toEqual(['tree', WEEK1]);
+    expect(await readsAt(DAY - 1)).toEqual(['tree']);
+    expect(await readsAt(DAY)).toEqual([START]);
+    de.tree = editedAt(START, new Date(first + DAY - 5 * MINUTE));
+    expect(await readsAt(DAY + 10 * MINUTE)).toEqual(['tree', START, WEEK1]);
+  });
 
-    expect(await opened(server, WEEK1)).toBe('Week 1');
-    expect(de.viewReads).toEqual([WEEK1]);
-    de.viewReads.length = 0;
-
-    // After ten minutes the tree is read again, the settled home page is not, and the unsettled page is.
-    expect(await at(10 * MINUTE)).toEqual(['ok', undefined, 'ok', undefined]);
-    expect(de.viewReads).toEqual(['tree']);
-    de.viewReads.length = 0;
-    expect(await opened(server, WEEK1)).toBe('Week 1');
-    expect(de.viewReads).toEqual([WEEK1]);
-    de.viewReads.length = 0;
-
-    // The settled home page is still served after a whole day away from Notion, then read anew when that day ends.
-    expect(await at(23 * 60 * MINUTE)).toEqual(['ok', undefined, 'ok', undefined]);
-    expect(de.viewReads).toEqual(['tree']);
-    de.viewReads.length = 0;
-    now.value = new Date(first + DAY);
-    de.viewReads.length = 0;
-    const [, listedDay] = (await ask(server, 'pages')) as [number, { state: string; branches?: { stale?: true }[] }];
-    const refreshed = [...de.viewReads];
-    const [, readDay] = (await ask(server, 'notion_page', { id: START })) as [number, { state: string; stale?: true }];
-    expect([listedDay.state, listedDay.branches?.[0]?.stale, readDay.state, readDay.stale, refreshed, [...de.viewReads]]).toEqual(['ok', undefined, 'ok', undefined, ['tree', START], ['tree', START]]);
-    de.viewReads.length = 0;
-
-    de.viewError = new NotionError('Notion could not be reached');
-    server.h.logs.length = 0;
-    expect(await at(DAY + 10 * MINUTE - 1)).toEqual(['ok', undefined, 'ok', undefined]);
-    expect(de.viewReads).toEqual([]);
-    expect(await at(DAY + 10 * MINUTE)).toEqual(['ok', true, 'ok', true]);
-    expect(de.viewReads).toEqual(['tree']);
-    de.viewReads.length = 0;
-    expect(await at(DAY + DAY)).toEqual(['ok', true, 'ok', true]);
-    expect(de.viewReads).toEqual(['tree', START]);
-    expect(server.h.logs.join('')).toContain('notion_page_failed');
-    de.viewReads.length = 0;
-    expect(await at(DAY + DAY + 1)).toEqual(['down', undefined, 'down', undefined]);
-
-    de.viewError = null;
-    expect(await at(DAY + DAY + MINUTE)).toEqual(['ok', undefined, 'ok', undefined]);
-    expect(de.viewReads).toEqual(['tree', START]);
-    de.viewReads.length = 0;
-
-    // An edit is shown as soon as the tree tells of it, however fresh the kept page is.
-    now.value = new Date(first + 2 * DAY + 6 * MINUTE);
-    expect(await opened(server, WEEK1)).toBe('Week 1');
-    de.tree = germany().map((node) => (node.id === WEEK1 ? { ...node, lastEditedTime: new Date('2026-11-10T12:00:00.000Z') } : node));
-    now.value = new Date(first + 2 * DAY + 11 * MINUTE);
-    de.viewReads.length = 0;
-    expect(await opened(server, WEEK1)).toBe('Week 1');
-    expect(de.viewReads).toEqual(['tree', WEEK1]);
-
-    // The list answers while the home page it reads ahead still waits for Notion.
-    now.value = new Date(first + 3 * DAY + 2 * MINUTE);
-    de.viewReads.length = 0;
+  it('read the home page ahead with the list, which does not wait for it', async () => {
+    const { server, de } = await branches();
+    await registered(server, MEMBER, 'DE');
+    let release = (): void => undefined;
     const listed = de.listTree.bind(de);
-    let release = (): void => {};
     de.listTree = async () => {
       const tree = await listed();
-      de.viewGate = new Promise<void>((resolve) => (release = resolve));
+      de.viewGate = new Promise((resolve) => (release = resolve));
       return tree;
     };
-    const [, pending] = (await ask(server, 'pages')) as [number, { state: string }];
-    const waited = [...de.viewReads];
+
+    expect((await ask(server, 'pages'))[0]).toBe(200);
+    expect(de.viewReads).toEqual(['tree', START]);
     release();
-    de.viewGate = Promise.resolve();
-    de.listTree = listed;
-    expect([pending.state, waited]).toEqual(['ok', ['tree', START]]);
+    expect(await opened(server, START)).toBe('Start here');
+    await ask(server, 'pages');
+    expect(de.viewReads).toEqual(['tree', START]);
+  });
+
+  it('are served as kept for a day while Notion does not answer, and the whole branch is left alone for 30 seconds', async () => {
+    const { server, de } = await branches();
+    await registered(server, MEMBER, 'DE');
+    const { now } = server.h;
+    const first = now.value.getTime();
+    const at = async (ms: number, page = START): Promise<unknown> => {
+      now.value = new Date(first + ms);
+      de.viewReads.length = 0;
+      const [, body] = (await ask(server, 'notion_page', { id: page })) as [number, { state: string; stale?: true }];
+      return [body.state, body.stale, ...de.viewReads];
+    };
+    expect(await at(0)).toEqual(['ok', undefined, 'tree', START]);
+
+    de.viewError = new NotionError('Notion could not be reached');
+    expect(await at(MINUTE, WEEK1)).toEqual(['down', undefined, WEEK1]);
+    expect(await at(MINUTE + 29_999, WEEK2)).toEqual(['down', undefined]);
+    expect(await at(MINUTE + 30_000, WEEK2)).toEqual(['down', undefined, WEEK2]);
+    expect(await at(10 * MINUTE)).toEqual(['ok', true, 'tree']);
+    expect(await at(DAY)).toEqual(['ok', true, 'tree']);
+    expect(await at(DAY + 1)).toEqual(['down', undefined]);
+    expect(server.h.logs.join('')).toContain('notion_tree_failed');
+
+    // An answer about one page says nothing of the others.
+    de.viewError = null;
+    de.readErrors.set(WEEK1, new NotionError('Notion answered HTTP 500', 500));
+    expect(await at(DAY + MINUTE, WEEK1)).toEqual(['down', undefined, 'tree', WEEK1]);
+    expect(await at(DAY + MINUTE, WEEK2)).toEqual(['ok', undefined, WEEK2]);
   });
 
   it('are read once for everybody who asks at the same time, two at most for one person', async () => {
@@ -387,7 +406,7 @@ describe('a page Ask Rais is pressed on', () => {
     return made;
   };
   const named = (...ids: string[]): { mentions: MentionPick[] } => ({ mentions: ids.map((at) => ({ kind: 'page', id: at })) });
-  const promptOf = ({ h }: Started): string[] => (h.model.requests.at(-1)!.messages[0]!.content as { text?: string }[]).flatMap((block) => block.text ?? []);
+  const promptOf = ({ h }: Started): string[] => (h.model.requests.at(-1)!.messages.at(-1)!.content as { text?: string }[]).flatMap((block) => block.text ?? []);
   const pickedLines = (server: Started): unknown[] =>
     promptOf(server)
       .filter((block) => block.startsWith('What the person picked with'))
@@ -420,6 +439,27 @@ describe('a page Ask Rais is pressed on', () => {
     expect(await h.rawStore.recentMentions(MEMBER, 5)).toEqual(named(WEEK2, GALA, id(50)).mentions);
     expect(JSON.stringify(await h.rawStore.getChatMessage(MEMBER, null, body.question.id))).not.toMatch(/lighthouse|raincoat|Week 2|Gala/);
     expect(h.logs.join('')).not.toMatch(/lighthouse|raincoat|Week 2|Gala/);
+  });
+
+  it('is told as last read for the app, else as stored when that is of the last edit, else live, else as stored', async () => {
+    const { server, de } = await world();
+    await server.h.rawStore.upsertKnowledgePage(knowledgePage({ id: WEEK1, text: 'Stored before the edit', editedAt: new Date('2026-10-01T10:00:00.000Z') }));
+    de.texts.set(WEEK1, 'Live after the edit');
+    de.texts.set(WEEK2, 'Live words');
+    const told = async (at: string, n: number): Promise<unknown> => {
+      server.h.model.script(text('Yes.'));
+      answered(await send(server, 'what is this?', { ...named(at), clientId: `client-010${n}` }, MEMBER));
+      return (pickedLines(server)[0] as { text: string }).text;
+    };
+
+    de.readErrors.set(WEEK1, new NotionError('Notion answered HTTP 500', 500));
+    expect(await told(WEEK1, 1)).toBe('Stored before the edit');
+    de.readErrors.clear();
+    server.h.now.value = new Date(server.h.now.value.getTime() + MINUTE);
+    expect(await told(WEEK1, 2)).toBe('Live after the edit');
+    expect(await told(WEEK2, 3)).toBe('Meet the lighthouse keepers');
+    expect(await opened(server, WEEK2)).toBe('Week 2');
+    expect(await told(WEEK2, 4)).toBe('Live words');
   });
 
   it('is left out like an unknown one when the app does not open it for the person', async () => {

@@ -5,7 +5,7 @@ import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=8a2ce4ac3ceb';
 import { linkOf, openLink } from './links.js?v=05b81d165018';
 import { mount } from './markdown.js?v=20ceb2654155';
-import { blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=c0e26e5772e9';
+import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=1b2c2b09afe6';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;
@@ -206,7 +206,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
   };
 
   const read = () => {
-    reading ??= api.routine('pages', {}).then(({ status, body }) => {
+    reading ??= askPages(api, 'pages', {}).then(({ status, body }) => {
       reading = null;
       if (status === 200 && body?.state === 'ok') {
         // A branch that does not answer keeps what was read of it.
@@ -225,7 +225,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
   const seek = () => {
     if (asked !== null || wanted === '') return;
     asked = wanted;
-    void api.routine('pages_search', { query: asked }).then(({ status, body }) => {
+    void askPages(api, 'pages_search', { query: asked }, () => asked === wanted).then(({ status, body }) => {
       const query = asked;
       asked = null;
       if (query !== wanted) {
@@ -296,7 +296,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
         drawGroup();
       },
       read: () =>
-        void api.routine('pages_group', { id: card.id }).then(({ status, body }) => {
+        void askPages(api, 'pages_group', { id: card.id }).then(({ status, body }) => {
           if (status === 200 && body?.state === 'ok') {
             groups.set(card.id, body);
             failed = false;

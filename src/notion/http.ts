@@ -11,6 +11,10 @@ export const MAX_BLOCK_DEPTH = 3;
 
 /** Most blocks between a page and the page that holds it. */
 const MAX_PARENT_BLOCKS = 8;
+/** Pages looked up above a listed one to find where it stands. */
+const MAX_PARENT_PAGES = 5;
+/** Requests one read of a page's blocks may take. */
+const MAX_PAGE_REQUESTS = 60;
 /** Blocks that only hold others. */
 const HOLDERS: ReadonlySet<string> = new Set(['column_list', 'column', 'synced_block']);
 
@@ -28,6 +32,13 @@ export interface HttpNotionOptions {
   /** Waits out rate limits and request spacing; tests pass one that does not wait. */
   sleep?: Sleep;
   endpoint?: string;
+}
+
+/** What one read of a page may still take; `cut` once something was left out. */
+interface BlockBudget {
+  left: number;
+  requests: number;
+  cut: boolean;
 }
 
 type SendOutcome =
@@ -68,11 +79,11 @@ export class HttpNotionClient implements NotionClient {
       const node = parseTreeNode(result);
       if (node !== null) nodes.push({ ...node, parent: await this.ownerOf(node.parent, owners) });
     }
-    return nodes;
+    return [...nodes, ...(await this.unlistedAbove(nodes, owners))];
   }
 
   async pageBlocks(id: string, max: number): Promise<{ nodes: NotionBlockNode[]; cut: boolean }> {
-    const budget = { left: max, cut: false };
+    const budget: BlockBudget = { left: max, requests: MAX_PAGE_REQUESTS, cut: false };
     return { nodes: await this.firstBlocks(id, 0, budget), cut: budget.cut };
   }
 
@@ -162,6 +173,37 @@ export class HttpNotionClient implements NotionClient {
     }
   }
 
+  /** The pages above listed ones that are not listed themselves, each asked for once. One that Notion does not know is left out. */
+  private async unlistedAbove(listed: readonly NotionTreeNode[], owners: Map<string, NotionParent>): Promise<NotionTreeNode[]> {
+    const nodes = new Map(listed.map((node) => [node.id, node]));
+    const absent = new Set<string>();
+    for (const node of listed) {
+      let at = node;
+      for (let step = 0; at.parent.type === 'page' && !nodes.has(at.parent.id) && !absent.has(at.parent.id); step += 1) {
+        const { id } = at.parent;
+        const above = step === MAX_PARENT_PAGES ? unplaced(id) : await this.unlistedPage(id, owners);
+        if (above === null) {
+          absent.add(id);
+          break;
+        }
+        nodes.set(id, above);
+        at = above;
+      }
+    }
+    return [...nodes.values()].slice(listed.length);
+  }
+
+  /** A page the listing lacks; without a place when it is in the trash or refused, null when Notion does not know it. */
+  private async unlistedPage(id: string, owners: Map<string, NotionParent>): Promise<NotionTreeNode | null> {
+    try {
+      const node = parseTreeNode(await this.request(`/pages/${encodeURIComponent(id)}`, { method: 'GET' }));
+      return node === null ? unplaced(id) : { ...node, id, parent: await this.ownerOf(node.parent, owners), unlisted: true };
+    } catch (error) {
+      if (!isOfOne(error)) throw error;
+      return error.status === 404 ? null : unplaced(id);
+    }
+  }
+
   /** The page or database a parent stands for: a page inside a column or a toggle names that block, whose own parents lead there. */
   private async ownerOf(parent: RawParent, known: Map<string, NotionParent>): Promise<NotionParent> {
     const passed: string[] = [];
@@ -180,7 +222,7 @@ export class HttpNotionClient implements NotionClient {
       try {
         at = parseParent((await this.request(`/blocks/${encodeURIComponent(at.id)}`, { method: 'GET' })).parent);
       } catch (error) {
-        if (!isRefusal(error)) throw error;
+        if (!isOfOne(error)) throw error;
         at = { type: 'unknown' };
       }
     }
@@ -189,9 +231,9 @@ export class HttpNotionClient implements NotionClient {
   }
 
   /** The blocks below `blockId` in reading order while the budget lasts. Columns and synced blocks only hold others and count as no level. */
-  private async firstBlocks(blockId: string, depth: number, budget: { left: number; cut: boolean }): Promise<NotionBlockNode[]> {
+  private async firstBlocks(blockId: string, depth: number, budget: BlockBudget): Promise<NotionBlockNode[]> {
     const nodes: NotionBlockNode[] = [];
-    for (const block of await this.listChildren(blockId, budget.left)) {
+    for (const block of await this.listChildren(blockId, budget)) {
       if (budget.left === 0) {
         budget.cut = true;
         break;
@@ -207,7 +249,7 @@ export class HttpNotionClient implements NotionClient {
       try {
         node.children = await this.firstBlocks(block.id, HOLDERS.has(block.type) ? depth : depth + 1, budget);
       } catch (error) {
-        if (!isRefusal(error)) throw error;
+        if (!isOfOne(error)) throw error;
       }
     }
     return nodes;
@@ -240,21 +282,29 @@ export class HttpNotionClient implements NotionClient {
     }
   }
 
-  /** The blocks right below this one, all of them or, with `enough`, no further request once there are more than that. */
-  private async listChildren(blockId: string, enough = Infinity): Promise<NotionBlock[]> {
+  /**
+   * The blocks right below this one, with a budget no further request once there are more than it takes. A copy of a
+   * synced block is left out: it can carry words of a page that is closed to the reader of this one.
+   */
+  private async listChildren(blockId: string, budget?: BlockBudget): Promise<NotionBlock[]> {
     const blocks: NotionBlock[] = [];
     let cursor: string | null = null;
     for (;;) {
+      if (budget?.requests === 0) {
+        budget.cut = true;
+        return blocks;
+      }
+      if (budget !== undefined) budget.requests -= 1;
       const query = new URLSearchParams({ page_size: String(PAGE_SIZE) });
       if (cursor !== null) query.set('start_cursor', cursor);
       const path = `/blocks/${encodeURIComponent(blockId)}/children?${query.toString()}`;
       const answer = await this.request(path, { method: 'GET' });
       for (const item of arrayOf(answer.results)) {
         const block = parseBlock(item);
-        if (block) blocks.push(block);
+        if (block && !isSyncedCopy(block)) blocks.push(block);
       }
       const next = nextCursor(answer);
-      if (next === null || next === cursor || blocks.length > enough) return blocks;
+      if (next === null || next === cursor || blocks.length > (budget?.left ?? Infinity)) return blocks;
       cursor = next;
     }
   }
@@ -332,6 +382,16 @@ function retryAfterSeconds(response: Response): number {
 
 /** A 403 or 404: the integration may not read this, or it is gone. */
 const isRefusal = (error: unknown): boolean => error instanceof NotionError && (error.status === 403 || error.status === 404);
+
+/** A 4xx answer about the one thing asked for; a refused token and a rate limit concern every request. */
+const isOfOne = (error: unknown): error is NotionError =>
+  error instanceof NotionError && error.status !== undefined && error.status >= 400 && error.status < 500 && error.status !== 401 && error.status !== 429;
+
+/** The original of a synced block names no source. */
+const isSyncedCopy = (block: NotionBlock): boolean => block.type === 'synced_block' && asRecord(block.synced_block)?.synced_from !== null;
+
+/** Stands for a page above a listed one whose own place is not known. */
+const unplaced = (id: string): NotionTreeNode => ({ kind: 'page', id, title: '', url: '', icon: null, parent: { type: 'unknown' }, lastEditedTime: new Date(0), values: [], unlisted: true });
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;

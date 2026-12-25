@@ -244,10 +244,20 @@ describe('the Pages page', () => {
     held[2]!(ok({ state: 'ok', items: [] }));
     await flush();
     const none = [viewWords(page)];
+    // One the server has no room for is asked for again after two seconds, once.
+    await page.type(field, 'full');
+    await vi.advanceTimersByTimeAsync(250);
+    held[3]!({ status: 429, body: null });
+    await vi.advanceTimersByTimeAsync(1999);
+    const waiting = [requests(), viewWords(page)];
+    await vi.advanceTimersByTimeAsync(1);
+    held[4]!({ status: 429, body: null });
+    await vi.advanceTimersByTimeAsync(5000);
+    const full = [requests(), viewWords(page)];
     await page.type(field, '');
     await vi.advanceTimersByTimeAsync(1000);
 
-    expect({ oneLetter, before, at, oneAtATime, stale, last, none, empty: [hero(), requests()] }).toEqual({
+    expect({ oneLetter, before, at, oneAtATime, stale, last, none, waiting, full, empty: [hero(), requests()] }).toEqual({
       oneLetter: [0, true],
       before: [0, ['loading']],
       at: [1, ['loading']],
@@ -255,7 +265,9 @@ describe('the Pages page', () => {
       stale: [['li', 'light'], ['loading']],
       last: [['Week 2']],
       none: [['Nothing found']],
-      empty: [true, 3],
+      waiting: [4, ['Nothing found']],
+      full: [5, ['Notion did not answer', 'Try again']],
+      empty: [true, 5],
     });
   });
 
@@ -397,13 +409,15 @@ describe('the Pages page', () => {
     });
   });
 
-  it('says a refused page is not there and reads a failed page again on Try again', async () => {
+  it('says a refused page is not there and reads a failed page again on Try again, one over the limit by itself', async () => {
+    vi.useFakeTimers();
     let reads = 0;
     const page = await chat({
       '/api/chat/pages': () => ok({ state: 'ok', branches: [{ ...GERMANY, pages: [START_CARD, WEEK2_CARD, LOST_CARD] }] }),
       '/api/chat/notion_page': ({ id: at }) => {
         if (at === LOST) return { status: 403, body: { state: 'not_available' } };
         reads += 1;
+        if (reads === 2) return { status: 429, body: null };
         return reads === 1 ? { status: 500, body: null } : pageReply(WEEK2, { title: 'Week 2', blocks: [{ type: 'text', text: [{ t: 'Second week' }] }] });
       },
     });
@@ -413,14 +427,18 @@ describe('the Pages page', () => {
     await page.click(row('Week 2'));
     const failed = viewWords(page);
     await page.click(topLayer(page).querySelector('[data-action="pg-retry"]')!);
+    await vi.advanceTimersByTimeAsync(1999);
+    const waiting = [viewWords(page), reads];
+    await vi.advanceTimersByTimeAsync(1);
     const read = [textOf(page, topLayer(page), '.pgh1'), textOf(page, topLayer(page), '.pgdocbody .pgtx')];
     await page.click(page.find('[data-action="pg-back"]', topLayer(page)));
     await page.click(row('Old notes'));
     const refused = [viewWords(page), topLayer(page).querySelector('.pgask')?.hidden ?? null];
     await page.click(page.find('[data-action="pg-back"]', topLayer(page)));
 
-    expect({ failed, read, refused, back: topLayer(page).querySelector('.pghero') !== null }).toEqual({
+    expect({ failed, waiting, read, refused, back: topLayer(page).querySelector('.pghero') !== null }).toEqual({
       failed: ['Notion did not answer', 'Try again'],
+      waiting: [['loading'], 2],
       read: ['Week 2', 'Second week'],
       refused: [['Nothing found'], true],
       back: true,

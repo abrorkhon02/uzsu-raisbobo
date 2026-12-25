@@ -1143,7 +1143,7 @@ Status: done, live since 2026-12-25.
 
 ### D-156 2026-12-25 The Notion pages are shown in the app
 
-Decision: the app shows the Notion pages as a part of their own, in the colorful look of the approved drawing (notion-pages-board-2). Every team member of a branch reads the pages of that branch, and Global reads both branches in full. Notion stays the place where they are written. Ask Rais opens to a member the pages the member can read in the app.
+Decision: the app shows the Notion pages as a part of their own, in the colorful look of the approved drawing (notion-pages-board-2). Every team member of a branch reads the pages of that branch, and Global reads both branches in full. Notion stays the place where they are written. Ask Rais opens to a member the pages the member can read in the app. An answer drawn from such a page may be posted to a chat by the person who asked, as with a task.
 Decided by: owner. Why: "show in the app Notion pages. That's it."; "for notion that's why we need eye candy"; "all team members of the branch ofc + global full, germany same + global full".
 Rules out: moving Notion pages into Linear, and a split of the pages by topic. Hosting the pages in Rais in place of Notion was considered and put aside the same day ("leave notion as is for now").
 Status: partial, 2026-12-25. Built on `feat/notion-view`, not released. Until the owner decides otherwise the access register is open to leadership only. Left for later: the short summary at the top of a page.

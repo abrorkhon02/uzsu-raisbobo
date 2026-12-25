@@ -8,6 +8,7 @@ import { openLink, webAddress } from './links.js?v=05b81d165018';
 /** A page read longer ago than this is read again when it is opened. */
 const FRESH_MS = 10 * 60_000;
 const COPIED_MS = 1500;
+const AGAIN_MS = 2000;
 /** An emoji at the start of a heading. */
 const EMOJI = /^(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F\u20E3|(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}(?=[\uFE0F\p{Emoji_Modifier}]))[\uFE0F\p{Emoji_Modifier}]*(?:\u200D\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]*)*)\s*/u;
 
@@ -21,6 +22,14 @@ export const nothing = () => el('div', { class: 'rempty' }, el('p', null, 'Nothi
 export const failure = () => el('div', { class: 'mcenter', role: 'alert' }, el('p', null, 'Notion did not answer'), el('button', { class: 'mb sec', type: 'button', 'data-action': 'pg-retry' }, 'Try again'));
 export const loading = (...trees) => el('div', { class: 'mloading pgwait', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...trees);
 export const blanks = (cls, count) => Array.from({ length: count }, () => el('span', { class: cls }));
+
+/** Asks for something of the Pages part; one the server has no room for (429) is asked for once more while it is still `wanted`. */
+export const askPages = async (api, action, body, wanted = () => true) => {
+  const first = await api.routine(action, body);
+  if (first.status !== 429) return first;
+  await new Promise((done) => globalThis.setTimeout(done, AGAIN_MS));
+  return wanted() ? api.routine(action, body) : first;
+};
 
 const addressOf = (id) => `https://www.notion.so/${id.replaceAll('-', '')}`;
 const plainOf = (spans) => spans.map(({ t }) => t).join('');
@@ -272,7 +281,7 @@ export function pageViews({ api, webApp, make, ask }) {
     const read = () => {
       const at = kept.get(card.id)?.at;
       if (at !== undefined && Date.now() - at < FRESH_MS) return;
-      void api.routine('notion_page', { id: card.id }).then(({ status, body }) => {
+      void askPages(api, 'notion_page', { id: card.id }).then(({ status, body }) => {
         if (status === 200 && body?.state === 'ok') {
           page = body.page;
           missed = null;

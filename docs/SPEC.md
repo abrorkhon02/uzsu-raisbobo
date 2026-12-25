@@ -2117,8 +2117,14 @@ made 30 times a minute by one person, and two reads of a page may run at once fo
 *Who reads what.* The register entry with the person's Telegram id decides, never one whose id was attached by username.
 DE reads the Germany workspace, UK the UK one, Global both; so does everybody with a role in `globalRoles` of
 `config/access.json`. The country is `registeredCountry`: an entry without its own takes the branch its Structure roles agree
-on. Without a country nobody reads anything. A database titled "Access register" and everything below it opens for the exec
-rank only, and so does what cannot be placed (below a database the listing lacks, or with a parent Notion does not tell). A
+on. Without a country nobody reads anything. A page or database whose title contains "access register", whatever the case,
+signs, emoji or words around it, and everything below it open for the exec rank only. When no title of a branch does, each
+read of its tree logs the warning `notion_access_register_missing` with the branch key. What cannot be placed is for the exec
+rank only too: below a database the listing lacks, or with a parent Notion does not tell. A parent page the listing lacks is
+looked up by id, up to a listed page or the workspace, at most 5 steps and each id once per read of the tree. It gives the
+place of what stands below it and its title counts for the rule above, but it is not shown itself. One in the trash, refused or
+not readable leaves what is below it to execs. Where Notion does not know the parent (404), the page below it is open only as
+the shared top page, which holds more than half of the tree. A
 page of another branch, one closed to the person, an unknown and a removed one all answer the one refusal. What is closed is
 in no list, count, search, relation or link either; where it stands on an open page, its title alone is shown.
 
@@ -2143,16 +2149,19 @@ shows the host name. The pill Ask Rais stands on a page that loaded and puts the
 keeping the draft.
 
 *Blocks.* `heading`, `text`, `bullet`, `number`, `todo`, `callout`, `quote`, `toggle`, `code`, `divider`, `table`, `file`,
-`page` and `link`, each field written by hand. Children go three levels deep, a page has 600 blocks at most, and `cut` says
-that there is more. Text is spans `{ t, b?, i?, s?, c?, a? }`; `a` is an http, https or mailto address, or `{ page, group? }`
+`page` and `link`, each field written by hand. Children go three levels deep, a page has 600 blocks at most and takes 60
+requests at most, and `cut` says that there is more. The copy of a synced block is left out, here and in the stored text, since
+it can carry words of a page the reader may not open; the original stands on its own page. Text is spans `{ t, b?, i?, s?, c?, a? }`; `a` is an http, https or mailto address, or `{ page, group? }`
 for a page or database the reader may open. A file has its name and kind, never its address.
 
 *Reading.* Everything is read live through the client's one queue and kept in memory only: the tree of a branch ten minutes;
 a page ten minutes and only while its edit time stays the same, or a day under that edit time when it was read at least two
 minutes after the edit; one read at a time for each however many ask. A successful `pages` call also reads the home page of
 each branch in the background, never waited for, only when it is not already kept, and its failure is only logged. When
-Notion does not answer, what was kept is served for a day with `stale: true`, and the next try comes after 30 seconds. A
-refusal (401, 403, 404) drops what was kept. An empty listing counts as no answer. Logs carry `notion_tree_failed` and
+Notion does not answer, what was kept is served for a day with `stale: true`, and the next try comes after 30 seconds; after
+a timeout or a network failure that holds for the whole branch, its tree and every page. A refusal (401, 403, 404) drops what
+was kept. A 4xx answer other than 401 and 429 about one block or one parent leaves out the content of that block or the place of
+that parent, never the whole page or tree. The app asks once more, two seconds after a 429. An empty listing counts as no answer. Logs carry `notion_tree_failed` and
 `notion_page_failed` with the error code and the number of cards; never a title, a text, an id or a search.
 
 **The brief in the app.** `/brief` answers there with Markdown of its own (`src/brief/card.ts`): the date, then Today (the
@@ -2210,7 +2219,8 @@ out of the words of a search.
 - A page or runbook pick also stands when the app's Notion pages open it for this person (their own branch, the access
   register for execs only, never an entry tied to the Telegram id by username alone); the "@" list, its search,
   `search_knowledge` and `get_knowledge_page` keep their rules. Its line holds the text cut at 6,000 characters with
-  `truncated`, the properties when there is no text, a live read when the page is not synced yet. The turn counts as
+  `truncated`, the properties when there is no text. The text is the one kept for the app while that is fresh, else the stored
+  one when it is of the page's last edit, else a live read, and the stored one again when that fails. The turn counts as
   holding other people's words. Notion down with nothing kept is 503 `busy`, the history waits 3 seconds and shows
   `unchecked`. Nothing of the page is stored or logged with the question.
 - The question's row keeps kind and id, or the words searched for and their kind (`chat_messages.mentions`), never a name.
@@ -3696,7 +3706,7 @@ Blocks render to plain text: paragraph, heading 1 to 3, bulleted and numbered
 list items, to_do (`[ ]` or `[x]`), toggle, quote, callout and code take their
 rich text; `child_page` renders "Page: <title>"; table rows render their cells
 joined by " | ". Other block types contribute no text, but their children
-still render. A `child_page` is synced as its own page and a
+still render. The copy of a synced block (`synced_from` set) is left out with its children. A `child_page` is synced as its own page and a
 `child_database`'s rows are not blocks of this page, so neither is expanded
 as a child. A heading starts with a blank line. Children are read up to
 three levels below the page, and the text is cut at 40,000 characters.

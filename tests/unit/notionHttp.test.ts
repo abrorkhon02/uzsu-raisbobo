@@ -148,7 +148,7 @@ describe('HttpNotionClient', () => {
     expect(sent.some((s) => s.url.includes('/blocks/d/children'))).toBe(false);
   });
 
-  it('does not expand a child page or a child database', async () => {
+  it('does not expand a child page or a child database, and leaves out the copy of a synced block', async () => {
     const { notion, sent } = client([
       json({
         results: [
@@ -167,6 +167,21 @@ describe('HttpNotionClient', () => {
     expect(text).toBe('Intro\nPage: Budget');
     expect(sent).toHaveLength(1);
     expect(sent.some((s) => s.url.includes('/blocks/b2/children') || s.url.includes('/blocks/b3/children'))).toBe(false);
+
+    const answers = () => [
+      json({
+        results: [textBlock('copy', 'synced_block', { synced_from: { type: 'block_id', block_id: 'elsewhere' } }, true), textBlock('original', 'synced_block', { synced_from: null }, true)],
+        has_more: false,
+        next_cursor: null,
+      }),
+      json({ results: [textBlock('own', 'paragraph', { rich_text: [{ plain_text: 'Own words' }] })], has_more: false, next_cursor: null }),
+    ];
+    const app = client(answers());
+    const sync = client(answers());
+
+    expect((await app.notion.pageBlocks('page', 600)).nodes.map(({ block, children }) => [block.id, ...children.map((child) => child.block.id)])).toEqual([['original', 'own']]);
+    expect(await sync.notion.pageText('page')).toBe('Own words');
+    expect([app, sync].map(({ sent }) => sent[1]!.url)).toEqual(Array(2).fill('https://api.notion.com/v1/blocks/original/children?page_size=100'));
   });
 
   it('skips a nested block refused with 403 or 404 and keeps the rest of the page', async () => {
@@ -500,7 +515,7 @@ describe('HttpNotionClient reads for the app', () => {
       }),
       json({ object: 'block', id: 'toggle', parent: { type: 'block_id', block_id: 'column' } }),
       json({ object: 'block', id: 'column', parent: { type: 'page_id', page_id: 'top' } }),
-      json({ code: 'object_not_found' }, 404),
+      json({ code: 'validation_error' }, 400),
     ]);
     const at = { lastEditedTime: new Date('2026-11-01T10:00:00.000Z'), icon: null, values: [] };
 
@@ -533,6 +548,38 @@ describe('HttpNotionClient reads for the app', () => {
     expect(sent.map(({ url }) => url.replace('https://api.notion.com/v1', ''))).toEqual(['/search', '/search', '/blocks/toggle', '/blocks/column', '/blocks/refused']);
   });
 
+  it('looks up each unlisted page above a listed one once, five steps up at most, and leaves out one Notion does not know', async () => {
+    const below = (id: string, parent: string) => ({ ...page(id, id), parent: { type: 'page_id', page_id: parent } });
+    const listed = [{ ...page('top', 'top'), parent: { type: 'workspace' } }, below('a', 'found'), below('a2', 'found'), below('b', 'trashed'), below('c', 'refused'), below('d', 'absent'), below('d2', 'absent'), below('e', 'invalid'), below('f', 'up1')];
+    const { notion, sent } = client([
+      json({ results: listed, has_more: false, next_cursor: null }),
+      json(below('found', 'top')),
+      json({ ...below('trashed', 'top'), in_trash: true }),
+      json({ code: 'restricted_resource' }, 403),
+      json({ code: 'object_not_found' }, 404),
+      json({ code: 'validation_error' }, 400),
+      ...[1, 2, 3, 4, 5].map((n) => json(below(`up${n}`, `up${n + 1}`))),
+    ]);
+
+    const nodes = await notion.listTree();
+
+    expect(nodes.filter(({ unlisted }) => !unlisted).map(({ id }) => id)).toEqual(['top', 'a', 'a2', 'b', 'c', 'd', 'd2', 'e', 'f']);
+    expect(nodes.filter(({ unlisted }) => unlisted).map(({ id, title, parent }) => [id, title, 'id' in parent ? parent.id : parent.type])).toEqual([
+      ['found', 'found', 'top'],
+      ['trashed', '', 'unknown'],
+      ['refused', '', 'unknown'],
+      ['invalid', '', 'unknown'],
+      ['up1', 'up1', 'up2'],
+      ['up2', 'up2', 'up3'],
+      ['up3', 'up3', 'up4'],
+      ['up4', 'up4', 'up5'],
+      ['up5', 'up5', 'up6'],
+      ['up6', '', 'unknown'],
+    ]);
+    expect(sent.slice(1).map(({ url }) => url.replace('https://api.notion.com/v1/pages/', ''))).toEqual(['found', 'trashed', 'refused', 'absent', 'invalid', 'up1', 'up2', 'up3', 'up4', 'up5']);
+    await expect(client([json({ results: [below('a', 'found')], has_more: false, next_cursor: null }), json({}, 401)]).notion.listTree()).rejects.toMatchObject({ status: 401 });
+  });
+
   it('reads the first blocks of a page in reading order and says when there are more', async () => {
     const answers = () => [
       json({ results: [textBlock('a', 'toggle', {}, true), textBlock('d', 'paragraph', {})], has_more: false, next_cursor: null }),
@@ -546,6 +593,15 @@ describe('HttpNotionClient reads for the app', () => {
     expect(await read(4)).toEqual({ ids: [['a', 'b', 'c'], ['d']], cut: false });
     expect(await read(3)).toEqual({ ids: [['a', 'b', 'c']], cut: true });
     expect(await read(2)).toEqual({ ids: [['a', 'b']], cut: true });
+
+    // A page may take 60 requests: its own level and 59 toggles. What Notion will not give of one toggle leaves the others.
+    const toggles = (count: number) => Array.from({ length: count }, (_, n) => textBlock(`t${n}`, 'toggle', {}, true));
+    const said = (n: number) => (n === 0 ? json({ code: 'validation_error' }, 400) : json({ results: [textBlock(`in${n}`, 'paragraph', {})], has_more: false, next_cursor: null }));
+    for (const [count, requests, filled, cut] of [[59, 60, 58, false], [60, 60, 58, true]] as const) {
+      const { notion, sent } = client([json({ results: toggles(count), has_more: false, next_cursor: null }), ...Array.from({ length: count }, (_, n) => said(n))]);
+      const found = await notion.pageBlocks('page', 600);
+      expect([sent.length, found.nodes.length, found.nodes.filter(({ children }) => children.length > 0).length, found.cut]).toEqual([requests, count, filled, cut]);
+    }
   });
 
   it('reads blocks three levels below the page, not counting columns', async () => {

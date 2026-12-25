@@ -2,9 +2,10 @@ import { redactAddresses } from '../format/cardAddresses';
 import type { Clock } from '../clock';
 import { logError, type Logger } from '../logger';
 import { registeredCountry } from '../register/country';
-import type { AnswerRank, KnowledgeWorkspace, Store } from '../store/types';
+import type { AnswerRank, KnowledgePage, KnowledgeWorkspace, Store } from '../store/types';
 import { truncate } from '../text';
 import { blocksToText } from './blocks';
+import { FRESH_MS, KEPT_MS, KeptReads } from './keptReads';
 import { shapeBlocks, type Block, type Resolve } from './shape';
 import type { KnowledgeSource } from './sync';
 import { NotionError, type NotionBlockNode, type NotionTreeNode } from './types';
@@ -12,13 +13,8 @@ import { NotionError, type NotionBlockNode, type NotionTreeNode } from './types'
 // The Notion pages as the app shows them: what a branch holds, who may read what of it, and one page. Read live from
 // Notion and kept in memory only.
 
-const FRESH_MS = 10 * 60 * 1000;
 /** A page read at least this long after its edit time stays good for a day while that edit time is unchanged. */
 const SETTLED_MS = 2 * 60 * 1000;
-/** How long a kept tree or page is served when Notion does not answer. */
-const KEPT_MS = 24 * 60 * 60 * 1000;
-/** After a failed read Notion is left alone this long, so a broken one does not hold its queue. */
-const RETRY_MS = 30 * 1000;
 const BLOCKS_MAX = 600;
 const LINE_MAX = 120;
 const FOUND_MAX = 20;
@@ -98,26 +94,42 @@ function nameOf({ title }: Pick<NotionTreeNode, 'title'>): { title: string; draf
   return { title: clean.replace(/\s+/g, ' ').trim(), ...(clean === title ? {} : { draft: true as const }) };
 }
 
-/** The databases that say who holds which account. They and everything below them open for the exec rank only. */
-const isExecDatabase = (node: NotionTreeNode): boolean => node.kind === 'database' && nameOf(node).title.toLowerCase() === 'access register';
+/** What says who holds which account, however its title is dressed up. It and everything below it open for the exec rank only. */
+const isAccessRegister = (node: NotionTreeNode): boolean =>
+  plain(nameOf(node).title)
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .includes('access register');
 
-/**
- * Whether only execs may read this one. So is what cannot be placed: below a database that was not listed, or with a
- * parent Notion does not tell, it may belong to an exec one.
- */
-function isExecOnly(node: NotionTreeNode, nodes: ReadonlyMap<string, NotionTreeNode>): boolean {
+/** The topmost page above this one, null when that cannot be told, and whether an access register stands on the way. */
+function placeOf(node: NotionTreeNode, nodes: ReadonlyMap<string, NotionTreeNode>): { top: NotionTreeNode | null; register: boolean } {
   const passed = new Set<string>();
+  let register = false;
   for (let at = node; !passed.has(at.id); ) {
-    if (isExecDatabase(at)) return true;
     passed.add(at.id);
+    register ||= isAccessRegister(at);
     const { parent } = at;
-    if (parent.type === 'workspace') return false;
-    if (parent.type === 'unknown') return true;
+    if (parent.type === 'workspace') return { top: at, register };
+    if (parent.type === 'unknown') break;
     const above = nodes.get(parent.id);
-    if (above === undefined) return parent.type === 'database';
+    if (above === undefined) {
+      if (parent.type === 'database') break;
+      return { top: at, register };
+    }
     at = above;
   }
-  return true;
+  return { top: null, register };
+}
+
+/**
+ * The ids everybody of the branch may read. What cannot be placed is not among them, as it may belong to an access
+ * register. A topmost page below one Notion does not know is the shared top page when it holds most of the tree;
+ * another one may have been taken out of a closed page.
+ */
+function openToAll(nodes: ReadonlyMap<string, NotionTreeNode>): ReadonlySet<string> {
+  const listed = [...nodes.values()].filter(({ unlisted }) => !unlisted).map((node) => ({ id: node.id, ...placeOf(node, nodes) }));
+  const held = new Map<string, number>();
+  for (const { top } of listed) if (top !== null) held.set(top.id, (held.get(top.id) ?? 0) + 1);
+  return new Set(listed.flatMap(({ id, top, register }) => (!register && top !== null && (top.parent.type === 'workspace' || held.get(top.id)! * 2 > listed.length) ? [id] : [])));
 }
 
 const isStart = (title: string): boolean => title.toLowerCase() === 'start here';
@@ -134,6 +146,8 @@ const ownLines = (text: string): string[] =>
 
 const shortLine = (text: string): string => truncate(redactAddresses(text).replaceAll('[email]', '').replace(/\s+/g, ' ').trim(), LINE_MAX);
 
+type StoredText = Pick<KnowledgePage, 'text' | 'editedAt'>;
+
 /** What one kind of reader sees of a branch. Everything a call answers comes from here, so what is closed to them is in no list, count, search or link. */
 class BranchView {
   private readonly open: ReadonlyMap<string, NotionTreeNode>;
@@ -144,10 +158,11 @@ class BranchView {
 
   constructor(
     private readonly nodes: ReadonlyMap<string, NotionTreeNode>,
-    private readonly texts: ReadonlyMap<string, string>,
+    private readonly stored: ReadonlyMap<string, StoredText>,
     exec: boolean,
   ) {
-    this.open = new Map([...nodes].filter(([, node]) => exec || !isExecOnly(node, nodes)));
+    const toAll = openToAll(nodes);
+    this.open = new Map([...nodes].filter(([id, { unlisted }]) => !unlisted && (exec || toAll.has(id))));
     const children = new Map<string, NotionTreeNode[]>();
     for (const node of this.open.values()) if ('id' in node.parent) children.set(node.parent.id, [...(children.get(node.parent.id) ?? []), node]);
     const judged = new Set<string>();
@@ -169,8 +184,12 @@ class BranchView {
 
   /** A page the sync has not read yet counts as one with a text. */
   private saysSomething(node: NotionTreeNode): boolean {
-    const text = this.texts.get(node.id);
+    const text = this.textOf(node.id);
     return text === undefined || text.trim() !== '' || this.props(node).some(({ type, text: said }) => type !== 'checkbox' || said === 'Yes');
+  }
+
+  private textOf(id: string): string | undefined {
+    return this.stored.get(id)?.text;
   }
 
   private get list(): NotionTreeNode[] {
@@ -214,7 +233,7 @@ class BranchView {
       ].flatMap((value) => shortLine(value?.text ?? '') || []);
       if (said.length > 0) return truncate(said.join(' · '), LINE_MAX);
     }
-    const line = ownLines(this.texts.get(node.id) ?? '').find((each) => each !== node.title) ?? '';
+    const line = ownLines(this.textOf(node.id) ?? '').find((each) => each !== node.title) ?? '';
     return shortLine(/^.*?[.!?](?=\s|$)/.exec(redactAddresses(line))?.[0] ?? line);
   }
 
@@ -245,7 +264,7 @@ class BranchView {
   group(id: string): { title: string; icon: string | null; draft?: true; page?: string; items: Card[] } | null {
     const node = this.open.get(id);
     if (node === undefined || !this.isGroup(node)) return null;
-    const text = this.texts.get(id);
+    const text = this.textOf(id);
     const hasText = node.kind === 'page' && (text === undefined || ownLines(text).length > 0);
     return { ...nameOf(node), icon: node.icon, ...(hasText ? { page: id } : {}), items: this.items(id).map((item) => this.card(item)) };
   }
@@ -258,7 +277,7 @@ class BranchView {
     };
     const found = this.list.filter(({ id }) => id !== this.topId).sort((a, b) => byTitle(nameOf(a).title, nameOf(b).title));
     const titles = found.filter((node) => holds(nameOf(node).title));
-    const texts = found.filter((node) => !titles.includes(node) && holds(`${nameOf(node).title}\n${this.texts.get(node.id) ?? ''}`));
+    const texts = found.filter((node) => !titles.includes(node) && holds(`${nameOf(node).title}\n${this.textOf(node.id) ?? ''}`));
     return { titles: titles.map((node) => this.card(node)), texts: texts.map((node) => this.card(node)) };
   }
 
@@ -267,10 +286,10 @@ class BranchView {
     return node?.kind === 'page' ? node : null;
   }
 
-  /** What the sync stored of a page, or its properties when that is empty; null for a page it has not read yet. */
-  storedWords(node: NotionTreeNode): string | null {
-    const text = this.texts.get(node.id);
-    return text === undefined ? null : this.wordsOf(node, text);
+  /** What the sync stored of a page, or its properties when that is empty, and whether it is of the page's last edit; null for a page it has not read yet. */
+  storedWords(node: NotionTreeNode): { text: string; current: boolean } | null {
+    const stored = this.stored.get(node.id);
+    return stored === undefined ? null : { text: this.wordsOf(node, stored.text), current: stored.editedAt.getTime() === node.lastEditedTime.getTime() };
   }
 
   wordsOf(node: NotionTreeNode, text: string): string {
@@ -316,64 +335,6 @@ class BranchView {
 /** A text for comparing: small letters without accents. */
 const plain = (text: string): string => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 
-type Read<T> = { state: 'ok'; value: T; stale: boolean } | { state: 'gone' } | { state: 'down' };
-
-/** Live reads kept in memory: one at a time per key however many ask, and the last one served while Notion does not answer. */
-class KeptReads<T> {
-  private readonly kept = new Map<string, { value: T; at: number; version: string }>();
-  private readonly running = new Map<string, Promise<Read<T>>>();
-  private readonly failed = new Map<string, number>();
-
-  constructor(
-    private readonly now: () => number,
-    private readonly onError: (error: unknown) => void,
-    /** How long a kept value of a version stays fresh, ten minutes by default. */
-    private readonly freshFor: (version: string, at: number) => number = () => FRESH_MS,
-  ) {}
-
-  /** Whether this key holds a fresh value of this version. */
-  covers(key: string, version: string): boolean {
-    const kept = this.kept.get(key);
-    return kept !== undefined && kept.version === version && this.now() - kept.at < this.freshFor(version, kept.at);
-  }
-
-  /** What `load` gives for this key; a kept value of another `version` is not fresh. */
-  async read(key: string, version: string, load: () => Promise<T>): Promise<Read<T>> {
-    if (this.covers(key, version)) return { state: 'ok', value: this.kept.get(key)!.value, stale: false };
-    if (this.now() - (this.failed.get(key) ?? -Infinity) < RETRY_MS) return this.last(key);
-    const asked = this.running.get(key);
-    if (asked !== undefined) return asked;
-    const running = this.load(key, version, load);
-    this.running.set(key, running);
-    void running.finally(() => this.running.delete(key));
-    return running;
-  }
-
-  private last(key: string): Read<T> {
-    const kept = this.kept.get(key);
-    return kept !== undefined && this.now() - kept.at <= KEPT_MS ? { state: 'ok', value: kept.value, stale: true } : { state: 'down' };
-  }
-
-  private async load(key: string, version: string, load: () => Promise<T>): Promise<Read<T>> {
-    try {
-      const value = await load();
-      for (const [other, { at }] of this.kept) if (this.now() - at > KEPT_MS) this.kept.delete(other);
-      this.kept.set(key, { value, at: this.now(), version });
-      this.failed.delete(key);
-      return { state: 'ok', value, stale: false };
-    } catch (error) {
-      this.onError(error);
-      // A refusal is an answer: what was kept may no longer be shown.
-      if (error instanceof NotionError && (error.status === 401 || error.status === 403 || error.status === 404)) {
-        this.kept.delete(key);
-        return { state: 'gone' };
-      }
-      this.failed.set(key, this.now());
-      return this.last(key);
-    }
-  }
-}
-
 interface PageContent {
   nodes: NotionBlockNode[];
   cut: boolean;
@@ -388,7 +349,7 @@ export interface NamedPage {
   title: string;
   url: string;
   workspace: KnowledgeWorkspace;
-  /** Its text, for the model; read from Notion only when the sync has not stored it yet. */
+  /** Its text, for the model: as last read for the app, else as the sync stored it when that is of the last edit, else read from Notion. */
   words: () => Promise<{ state: 'ok'; text: string } | Down | Closed>;
 }
 
@@ -414,8 +375,9 @@ export class NotionView {
   constructor(private readonly options: NotionViewOptions) {
     const { clock, logger } = options;
     const now = (): number => clock().getTime();
-    this.trees = new KeptReads(now, (error) => logError(logger, error, 'notion_tree_failed'));
-    this.contents = new KeptReads(now, (error) => logError(logger, error, 'notion_page_failed'), (version, at) =>
+    const resting = new Map<KnowledgeWorkspace, number>();
+    this.trees = new KeptReads(now, resting, (error) => logError(logger, error, 'notion_tree_failed'));
+    this.contents = new KeptReads(now, resting, (error) => logError(logger, error, 'notion_page_failed'), (version, at) =>
       at - Date.parse(version) >= SETTLED_MS ? KEPT_MS : FRESH_MS,
     );
   }
@@ -437,12 +399,13 @@ export class NotionView {
   }
 
   private async readTree(branch: KnowledgeWorkspace): Promise<Tree> {
-    const { sources, store } = this.options;
+    const { sources, store, logger } = this.options;
     const listed = await sources.find(({ workspace }) => workspace === branch)!.notion.listTree();
     // The sync reads an empty listing the same way: a broken answer, never an empty workspace.
-    if (listed.length === 0) throw new NotionError('Notion listed nothing');
+    if (listed.length === 0) throw new NotionError('Notion listed nothing', 200);
+    if (!listed.some(isAccessRegister)) logger.warn({ event: 'notion_access_register_missing', workspace: branch }, 'no page of this branch is kept for execs by its title');
     const nodes = new Map(listed.map((node) => [node.id, node]));
-    const texts = new Map((await store.listKnowledgePages()).filter(({ workspace }) => workspace === branch).map(({ id, text }) => [id, text]));
+    const texts = new Map((await store.listKnowledgePages()).filter(({ workspace }) => workspace === branch).map((page) => [page.id, page]));
     return { exec: new BranchView(nodes, texts, true), others: new BranchView(nodes, texts, false) };
   }
 
@@ -450,7 +413,7 @@ export class NotionView {
   private async branches({ userId, rank }: PageReader): Promise<{ open: OpenBranch[]; down: KnowledgeWorkspace[]; keys: KnowledgeWorkspace[] } | null> {
     const keys = await this.branchesOf(userId);
     if (keys.length === 0) return null;
-    const reads = await Promise.all(keys.map(async (key) => ({ key, read: await this.trees.read(key, '', () => this.readTree(key)) })));
+    const reads = await Promise.all(keys.map(async (key) => ({ key, read: await this.trees.read(key, key, '', () => this.readTree(key)) })));
     return {
       keys,
       open: reads.flatMap(({ key, read }) => (read.state === 'ok' ? [{ key, view: read.value[rank === 'exec' ? 'exec' : 'others'], stale: read.stale }] : [])),
@@ -514,7 +477,7 @@ export class NotionView {
 
   private async content(key: KnowledgeWorkspace, { id, lastEditedTime }: NotionTreeNode): Promise<{ state: 'ok'; value: PageContent; stale: boolean } | Down | Closed> {
     const { notion } = this.options.sources.find(({ workspace }) => workspace === key)!;
-    const read = await this.contents.read(`${key}:${id}`, lastEditedTime.toISOString(), () => notion.pageBlocks(id, BLOCKS_MAX));
+    const read = await this.contents.read(key, `${key}:${id}`, lastEditedTime.toISOString(), () => notion.pageBlocks(id, BLOCKS_MAX));
     return read.state === 'gone' ? 'closed' : read;
   }
 
@@ -533,9 +496,11 @@ export class NotionView {
     const { key, view, node } = found;
     const words: NamedPage['words'] = async () => {
       const stored = view.storedWords(node);
-      if (stored !== null) return { state: 'ok', text: stored };
+      if (stored?.current && !this.contents.covers(`${key}:${id}`, node.lastEditedTime.toISOString())) return { state: 'ok', text: stored.text };
       const read = await this.content(key, node);
-      return read === 'closed' || read.state === 'down' ? read : { state: 'ok', text: view.wordsOf(node, blocksToText(read.value.nodes)) };
+      if (read === 'closed') return read;
+      if (stored !== null && (read.state === 'down' || read.stale)) return { state: 'ok', text: stored.text };
+      return read.state === 'down' ? read : { state: 'ok', text: view.wordsOf(node, blocksToText(read.value.nodes)) };
     };
     return { state: 'ok', page: { id: node.id, title: nameOf(node).title, url: node.url, workspace: key, words } };
   }
