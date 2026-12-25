@@ -1207,3 +1207,24 @@ Decision: a confirmation card can be pressed for one hour instead of ten minutes
 Decided by: owner, 2026-12-25 ("residue text is very messy, we need a summary instead of that + 1 msg update if possible; also change it to 1 hrs"). Why: seven tasks proposed in a team group expired unseen after ten minutes and left seven lines "Expired" and a second message.
 Rules out: 24 hours, which was proposed. Access is still checked fresh at the press.
 Status: done with the release of this change.
+
+### D-165 2026-12-25 Rais becomes a buddy with a new figure, built once in 3D
+
+Decision: Rais is a helpful buddy, cuter and funny, alive and not a toy: do'ppi, big curled moustache, big beard, round glasses, striped robe. One rigged 3D figure serves the film, the Mini App and other web apps. Pictures and gag storyboards come from ChatGPT (Astra), the movement from the 3D figure.
+Decided by: owner, 2026-12-25 ("It shouldn't be like a strict grandfather. It should be a helpful buddy", "our rais shouldn't be a toy", "ok we stopped at this version", "not funny enough", "not nearly enough frames", "let's go w that, we can reuse it later in webapps too"). Why: people should want to use him.
+Overrules: the grumpy flat Rais of the film (D-163).
+Rules out: felt, stitches, plush and plastic looks; played frame sheets as the final animation.
+Status: partial, 2026-12-25. The figure and one gag are being built as a test. Nothing in the film or the app uses it yet; use in the app needs a plan and the owner's design approval.
+
+### D-166 2026-12-25 Film changes after version 9
+
+Decision: "Ask about this" is a real input field; the task card reads as a task with the date above the title; "The group talked all day?" is a question and stays longer; the late note and the reminder get more time; in the opening Rais is smaller and looks longer, with a pause between the looks.
+Decided by: owner, 2026-12-25; the other new objects are approved ("rest is good").
+Rules out: the black "Ask about this" tag.
+Status: partial, 2026-12-25. The opening exists as a clip; the rest is not built yet.
+
+### D-167 2026-12-25 An account Telegram does not know is an answer for the reminders
+
+Decision: when every failed membership check of a person is a refusal that names the person or the chat, the morning reminders count the person as without access for that run and the day can finish. A real failure (network, rate limit) is still tried again. The refusal only ever withholds, it never gives access.
+Decided by: technical decision under the standing release approval. Why: one saved account that Telegram no longer knows kept the run failing every ten minutes all day.
+Status: done with the release of this change.

@@ -323,6 +323,17 @@ describe('scheduled reminders and new-task notices with the register (invariant 
     expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
   });
 
+  it('finish the day without a person whose account Telegram no longer knows, instead of asking again every ten minutes', async () => {
+    const h = await registered();
+    assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY }, LINEAR_IDS.amina);
+    for (let i = 0; i < 20; i += 1) h.tg.failNext('getChatMember', 400, 'Bad Request: PARTICIPANT_ID_INVALID');
+    h.tg.reset();
+
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ posted: 0, withheld: 1, failures: 0 });
+    expect(await jobStatus(h, runKey(TODAY))).toBe('finished');
+    expect(nothingSent(h)).toEqual([]);
+  });
+
   it('post before the private attempt, so a lookup that fails after it costs nothing, and the post is not repeated', async () => {
     const h = await registered();
     assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY }, LINEAR_IDS.amina);
