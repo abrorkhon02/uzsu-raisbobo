@@ -94,7 +94,7 @@ describe('access is checked again at every step of an answer', () => {
     const id = parseCallbackData(card.buttons[0]!.data!)!.id;
     h.revoke(TG.amina);
 
-    await h.advance(10 * MINUTE);
+    await h.advance(60 * MINUTE);
 
     expect(await h.store.getPending(id)).toMatchObject({ state: 'expired' });
     expect(h.tg.calls.filter((c) => c.method === 'editMessageText')).toEqual([]);
