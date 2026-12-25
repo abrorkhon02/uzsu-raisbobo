@@ -10,7 +10,7 @@ import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=20ceb2654155';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
 import { sourceLayers, sourceRow } from './sources.js?v=6fc7c72b35fb';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=9d3e2652324c';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=9b356159bd54';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uuid } from './files.js?v=1eb2172d92c2';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
@@ -23,7 +23,7 @@ import { attachMenu, trayDrawing } from './attach.js?v=ad89047f5dd0';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=641d50337bb1';
 import { settingsPage } from './settings.js?v=8632208eee4d';
-import { pagesPage } from './pages.js?v=0cdc6d299500';
+import { pagesPage } from './pages.js?v=58c113bd3291';
 import { tasksPage } from './tasks.js?v=ad67a7632079';
 import { remindersPage, routinesPage } from './routines.js?v=9bf43e733ecc';
 import { examplesPage, skillsPage } from './skills.js?v=b3c4d352e74e';
@@ -32,7 +32,7 @@ import { briefBlocks, isBrief } from './brief.js?v=e5d1aef785b0';
 import { feedbackForm } from './feedbackForm.js?v=baa47fc14cf9';
 import { feedbackCases } from './feedbackCases.js?v=77a64b3511e8';
 import { chatCalls, conversationStore } from './conversations.js?v=9fbcdd392444';
-import { threadViews } from './thread.js?v=e2c9adebda56';
+import { threadViews } from './thread.js?v=b4b0813dcf5d';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=71a644a6ec49';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
 import { DELETE_FAILED, navigation } from './menu.js?v=401ef60d4e4b';
@@ -47,7 +47,7 @@ import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
-export { quoteOf } from './quote.js?v=9d3e2652324c';
+export { quoteOf } from './quote.js?v=9b356159bd54';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -1960,8 +1960,11 @@ function userText(text) {
 
 /** The quote above a question: a button that jumps to the original while it is loaded, plain text otherwise. */
 function quoteBlock(reply, state, mentions) {
-  // Words of a page are of no message here, and are named by their page.
-  if (reply.page !== undefined) return el('div', { class: 'qblock' }, el('span', { class: 'q-l' }, mentions?.find((pick) => pick.id === reply.page)?.name ?? 'Page'), el('span', { class: 'q-t' }, reply.quote));
+  // Words of a page are of no message here: they are named by their page, and lead back to it.
+  if (reply.page !== undefined) {
+    const name = mentions?.find((pick) => pick.id === reply.page)?.name ?? 'Page';
+    return el('button', { class: 'qblock', type: 'button', 'data-action': 'page-quote', 'data-id': reply.page, 'aria-label': `Show in ${name}: ${reply.quote}` }, el('span', { class: 'q-l' }, name), el('span', { class: 'q-t' }, reply.quote));
+  }
   const loaded = state.rows.some((row) => row.id === reply.messageId);
   const label = el('span', { class: 'q-l' }, 'Rais');
   const quote = el('span', { class: 'q-t' }, reply.quote);
@@ -4866,6 +4869,11 @@ function boot() {
     },
     count: () => (myTasks.answer()?.state === 'ok' ? myTasks.answer().open : null),
   };
+  /** The page a question quoted, over the chat at those words. */
+  const openQuoted = (from) => {
+    if (!clear(null, () => openQuoted(from))) return;
+    notionPages.openAt({ id: from.dataset.id, title: from.querySelector('.q-l').textContent }, from.querySelector('.q-t').textContent, from);
+  };
   const openMemory = (from) => {
     if (clear(notes, () => openMemory(from))) notes.open(from);
   };
@@ -5426,6 +5434,7 @@ function boot() {
       chat.cancelReply();
       text.focus();
     } else if (action === 'quote-jump') jumpToQuote(id, target.querySelector('.q-t').textContent);
+    else if (action === 'page-quote') openQuoted(target);
     else if (action === 'answer-jump') jumpToAnswer(target.querySelector('.q-t').textContent);
     else if (action === 'quote-sel' || action === 'reply-sel') {
       const picked = selPop.take();

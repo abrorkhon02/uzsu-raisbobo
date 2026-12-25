@@ -224,6 +224,11 @@ export function pageViews({ api, webApp, make, held }) {
     let shape = null;
     /** A newer state waits for a selection or an open field to go. */
     let owed = false;
+    /** Shows the words a question quoted; kept until the read of the page has answered. */
+    let sought = null;
+    const look = () => {
+      if (page !== undefined) sought?.();
+    };
     const found = { links: new Map(), codes: new Map(), open: new Set() };
     const blocks = blockTrees(found);
 
@@ -277,6 +282,7 @@ export function pageViews({ api, webApp, make, held }) {
         under.replaceChildren(...trees().map(make));
         for (const bar of under.querySelectorAll('.pgbar')) bar.firstElementChild.style.width = `${bar.dataset.n}%`;
         layer.body.scrollTop = top;
+        look();
       }
       named();
     };
@@ -296,6 +302,7 @@ export function pageViews({ api, webApp, make, held }) {
           missed = 'gone';
         } else missed = 'failed';
         if (live()) draw();
+        sought = null;
       });
     };
 
@@ -315,6 +322,10 @@ export function pageViews({ api, webApp, make, held }) {
       heading,
       name,
       page: () => page,
+      seek: (show) => {
+        sought = show;
+        look();
+      },
       settle: () => {
         if (owed && !held(layer)) draw();
       },

@@ -102,11 +102,11 @@ export function quoteAt(text, { start, end }) {
  * several in which they begin, for a reply to the `whole` message or where words cannot be highlighted; null where the
  * message is marked as one.
  */
-export function quotedIn(host, quote, whole) {
+export function quotedIn(host, quote, whole, nodes = textNodes(host)) {
   const want = quote.replace(/\s/g, '');
   const places = [];
   let ink = '';
-  for (const node of textNodes(host))
+  for (const node of nodes)
     for (const { index, 0: sign } of node.data.matchAll(/\S/gu)) {
       for (let unit = 0; unit < sign.length; unit += 1) places.push({ node, from: index, to: index + sign.length });
       ink += sign;

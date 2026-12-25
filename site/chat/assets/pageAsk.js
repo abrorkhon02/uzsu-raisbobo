@@ -2,37 +2,67 @@
 // where the question stands. The question goes to the main chat. Nothing typed here is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { quoteOf, selectionPop } from './quote.js?v=9d3e2652324c';
+import { quotedIn, quoteOf, selectionPop } from './quote.js?v=9b356159bd54';
 
 /** How long "Sent to Rais" stands before Ask Rais returns. */
 const SENT_MS = 4000;
 const GAP = 8;
 const MARK = 'pageask';
+/** The words a question quoted, marked on the page for a moment. */
+const QUOTED = 'pagequote';
+const QUOTED_MS = 2000;
 const WORDS = { sent: 'Sent to Rais', answered: 'Rais answered', unsent: 'Not sent', unanswered: 'No answer' };
 /** Runs within a line; every other element stands apart from its neighbours. */
 const INLINE = new Set(['a', 'b', 'strong', 'em', 'code', 'span', 'i']);
 /** Drawn on a page but no words of it. */
 const SKIPPED = '[aria-hidden="true"], .pgof, .pgnext, .qpop, .pgfield';
 
-/** The words of `range` as `host` shows them, on one line. A walk also keeps the words of a shut toggle. */
+/** The texts `host` shows, in order; `gap` is told where an element stands apart. A walk also reaches a shut toggle. */
+function walk(host, text, gap = () => {}) {
+  const step = (node) => {
+    if (node.nodeType === 3) return text(node);
+    if (node.nodeType !== 1 || node.matches(SKIPPED)) return;
+    const apart = !INLINE.has(node.tagName.toLowerCase());
+    if (apart) gap();
+    for (const child of node.childNodes) step(child);
+    if (apart) gap();
+  };
+  step(host);
+}
+
+/**
+ * A long selection ends with a whole word, and with no mark for what was left off: the server looks for the quote in the
+ * page's own text, where that mark does not stand.
+ */
+function atWord(text) {
+  const whole = text.replace(/\s+/g, ' ').trim();
+  const cut = quoteOf(whole);
+  if (cut.length === whole.length || whole[cut.length] === ' ') return cut;
+  const space = cut.lastIndexOf(' ');
+  return space > 0 ? cut.slice(0, space) : cut;
+}
+
+/** The words of `range` as `host` shows them, on one line. */
 function wordsIn(host, range) {
   let out = '';
-  const walk = (node) => {
-    if (node.nodeType === 3) {
+  walk(
+    host,
+    (node) => {
       if (!range.intersectsNode(node)) return;
       const from = node === range.startContainer ? range.startOffset : 0;
       const to = node === range.endContainer ? range.endOffset : node.data.length;
       out += node.data.slice(from, to);
-      return;
-    }
-    if (node.nodeType !== 1 || node.matches(SKIPPED)) return;
-    const apart = !INLINE.has(node.tagName.toLowerCase());
-    if (apart) out += ' ';
-    for (const child of node.childNodes) walk(child);
-    if (apart) out += ' ';
-  };
-  walk(host);
-  return quoteOf(out);
+    },
+    () => (out += ' '),
+  );
+  return atWord(out);
+}
+
+/** Opens the shut toggles that hide `node`. */
+function unfold(host, node) {
+  for (let at = node.parentElement; at !== null && at !== host; at = at.parentElement) {
+    if (at.matches('.pgkids') && at.parentElement.matches('.pgtoggle.shut')) at.parentElement.querySelector('[data-action="pg-toggle"]').click();
+  }
 }
 
 /**
@@ -157,6 +187,31 @@ export function pageAsk({ asking, avatar, make, top, released }) {
   const fine = () => globalThis.matchMedia?.('(pointer:coarse)').matches !== true;
 
   const unmark = () => globalThis.CSS?.highlights?.delete(MARK);
+
+  let quotedTimer = null;
+  /**
+   * Brings the words a question quoted into view, with room above them, and marks them. A page that no longer shows them
+   * stays as it is.
+   */
+  const show = (layer, quote) => {
+    const host = layer.body.querySelector('.pgdocbody');
+    if (host === null) return;
+    const texts = [];
+    walk(host, (node) => texts.push(node));
+    const range = quotedIn(host, quote, false, texts)?.range;
+    if (range === undefined) return;
+    for (const node of texts.slice(texts.indexOf(range.startContainer), texts.indexOf(range.endContainer) + 1)) unfold(host, node);
+    const ceiling = layer.head.getBoundingClientRect().bottom;
+    const room = layer.body.getBoundingClientRect().bottom - ceiling;
+    // A table or a code block also scrolls sideways.
+    const across = range.startContainer.parentElement.closest('.pgtable, pre');
+    if (across !== null) across.scrollLeft += Math.min(0, range.getBoundingClientRect().left - across.getBoundingClientRect().left - GAP) || Math.max(0, range.getBoundingClientRect().right - across.getBoundingClientRect().right + GAP);
+    const rect = range.getBoundingClientRect();
+    layer.body.scrollTop += rect.top - ceiling - Math.max(GAP, Math.min(room / 4, room - rect.height));
+    globalThis.clearTimeout(quotedTimer);
+    globalThis.CSS?.highlights?.set(QUOTED, new globalThis.Highlight(range));
+    quotedTimer = globalThis.setTimeout(() => globalThis.CSS?.highlights?.delete(QUOTED), QUOTED_MS);
+  };
 
   /** Brings what was asked about, or the field, where both can be seen. */
   const reveal = () => {
@@ -315,7 +370,17 @@ export function pageAsk({ asking, avatar, make, top, released }) {
     released();
   });
 
+  // From selected words Tab goes to the bar at them, which stands after everything else on the page.
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab' || event.shiftKey || !pop.isOpen()) return;
+    const button = top()?.layer.body.querySelector('.qpop .qp');
+    if (!button || button === document.activeElement) return;
+    event.preventDefault();
+    button.focus({ preventScroll: true });
+  });
+
   return {
+    show,
     /** Whether the page on `layer` may not be drawn anew now. */
     holds: (layer) => opened?.layer === layer || selected(layer),
     press: (action) => {

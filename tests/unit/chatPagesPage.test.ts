@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { pageHoldsQuote } from '../../src/format/quotedWords.js';
 import { type FakeElement, type FakeNode, FakeRange, FakeSelection, FakeText, fire } from '../helpers/fakeDom';
 import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
@@ -160,6 +161,36 @@ function select(page: Page, from: string, to: string): void {
   page.doc.selection = new FakeSelection(page.doc, new FakeRange(body, start, 0, end, end.data.length));
   fire(page.doc.body, 'selectionchange');
 }
+
+/**
+ * What a quote press marks: the words from the start of the marked range to its end, which stands 500 px down the fake
+ * page, and the mark is read back from the highlight the browser would draw.
+ */
+const marks = (page: Page): (() => string | undefined) => {
+  const highlights = new Map<string, { range: { from: FakeText; start: number; to: FakeText; end: number } }>();
+  vi.stubGlobal('CSS', { highlights });
+  vi.stubGlobal('Highlight', class { constructor(readonly range: unknown) {} });
+  Object.assign(page.doc, {
+    createRange: () => ({
+      setStart(node: FakeText, offset: number) {
+        Object.assign(this, { from: node, start: offset, startContainer: node });
+      },
+      setEnd(node: FakeText, offset: number) {
+        Object.assign(this, { to: node, end: offset, endContainer: node });
+      },
+      getBoundingClientRect: () => ({ top: 500, bottom: 520, left: 0, right: 0, width: 0, height: 20 }),
+    }),
+  });
+  return () => {
+    const range = highlights.get('pagequote')?.range;
+    if (range === undefined) return undefined;
+    return range.from === range.to ? range.from.data.slice(range.start, range.end) : `${range.from.data.slice(range.start)}…${range.to.data.slice(0, range.end)}`;
+  };
+};
+/** A question as the history gives it after a reload: the quote stands with its page. */
+const askedOf = (words: string): Reply =>
+  ok({ rows: [{ id: 5, at: EDITED, role: 'user', markdown: 'What is this?', mentions: [{ kind: 'page', id: START, name: 'Start here', url: notionUrl(START), quote: words }] }], mark: 'm', answering: false });
+const FOLDED = [{ type: 'toggle', text: [{ t: 'More' }], children: [{ type: 'text', text: [{ t: 'The room is booked in May.' }] }] }];
 
 describe('the Pages page', () => {
   it('stands in the menu only with pages in the conversations, and opens the front with home, tiles, rows and the branch kept', async () => {
@@ -541,10 +572,13 @@ describe('the Pages page', () => {
     const page = await onStart({ '/api/chat/send': () => new Promise<Reply>(() => {}) });
 
     select(page, '💡', 'Book');
-    await page.click(page.find('[data-action="ask-sel"]', topLayer(page)));
+    const button = page.find('[data-action="ask-sel"]', topLayer(page));
+    fire(page.doc.body, 'keydown', { key: 'Tab' });
+    const reached = page.doc.activeElement === button;
+    await page.click(button);
     await ask(page, 'What is this?');
 
-    expect(sends(page)).toEqual([{ text: 'What is this?', clientId: MADE_ID, reply: { page: START, quote: 'A tip Checklist Pack Book' }, mentions: [{ kind: 'page', id: START }] }]);
+    expect([reached, sends(page)]).toEqual([true, [{ text: 'What is this?', clientId: MADE_ID, reply: { page: START, quote: 'A tip Checklist Pack Book' }, mentions: [{ kind: 'page', id: START }] }]]);
   });
 
   it('puts the words back in the field when the question is given back', async () => {
@@ -609,5 +643,67 @@ describe('the Pages page', () => {
     await flush();
 
     expect({ reads, underField, after: shown() }).toEqual({ reads: 2, underField: [false, true], after: true });
+  });
+
+  it('opens the page of a quote pressed in the chat at its words, and the way back leads to the chat', async () => {
+    const page = await onStart({ '/api/chat/send': () => new Promise<Reply>(() => {}) });
+    const marked = marks(page);
+    select(page, 'Pack', 'Book');
+    await page.click(page.find('[data-action="ask-sel"]', topLayer(page)));
+    await ask(page, 'What is this?');
+    Object.assign(topLayer(page).querySelector('.mbody')!, { scrollHeight: 2000, clientHeight: 600 });
+    await page.click(page.find('[data-action="ask-chat"]', topLayer(page)));
+
+    const quote = page.find('[data-action="page-quote"]', page.byId('msgs'));
+    await page.click(quote);
+    const there = [textOf(page, topLayer(page), '.pgh1'), textOf(page, topLayer(page), '.mback'), marked(), topLayer(page).querySelector('.mbody')!.scrollTop];
+    await page.click(topLayer(page).querySelector('.mback')!);
+
+    // The chat under it is held while a page is open, and the quote takes the focus again.
+    const back = [pagesOpen(page), page.find('.hdr').inert, page.doc.activeElement === quote];
+    expect([there, back]).toEqual([['Start here', 'Chat', 'Pack…Book', 492], [false, false, true]]);
+  });
+
+  it('opens a quote read from the history at its words, with the toggle over them opened', async () => {
+    const page = await chat({ '/api/chat/history': () => askedOf('booked in May.'), '/api/chat/notion_page': () => pageReply(START, { blocks: FOLDED }) });
+    const marked = marks(page);
+    const quote = page.find('[data-action="page-quote"]', page.byId('msgs'));
+    const named = quote.getAttribute('aria-label');
+
+    await page.click(quote);
+    const toggle = topLayer(page).querySelector('.pgtoggle')!;
+
+    expect([named, marked(), toggle.classList.contains('shut'), toggle.querySelector('.pgtogrow')!.getAttribute('aria-expanded')]).toEqual(['Show in Start here: booked in May.', 'booked in May.', false, 'true']);
+  });
+
+  it('opens the page at its top when the quoted words are gone, and says so when the page is', async () => {
+    let reply = pageReply(START, { blocks: WELCOME });
+    const page = await chat({ '/api/chat/history': () => askedOf('Words since taken out'), '/api/chat/notion_page': () => reply });
+    const marked = marks(page);
+    const press = async (): Promise<void> => page.click(page.find('[data-action="page-quote"]', page.byId('msgs')));
+
+    await press();
+    const body = Object.assign(topLayer(page).querySelector('.mbody')!, { scrollHeight: 2000, clientHeight: 600, scrollTop: 700 });
+    await page.click(topLayer(page).querySelector('.mback')!);
+    await press();
+    const without = [textOf(page, topLayer(page), '.pgh1'), marked(), body.scrollTop];
+    await page.click(topLayer(page).querySelector('.mback')!);
+    reply = { status: 403, body: {} };
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    await press();
+
+    expect([without, textOf(page, topLayer(page), '.rempty')]).toEqual([['Start here', undefined, 0], 'Nothing found']);
+  });
+
+  it('cuts a long selection at a whole word, which the check of the server finds in the page', async () => {
+    const text = `${'Budget talks follow the plan. '.repeat(16)}Treasurers confirmation arrives later.`;
+    const page = await onStart({ '/api/chat/send': () => new Promise<Reply>(() => {}), '/api/chat/notion_page': () => pageReply(START, { blocks: [{ type: 'text', text: [{ t: text }] }] }) });
+
+    select(page, text, text);
+    await page.click(page.find('[data-action="ask-sel"]', topLayer(page)));
+    await ask(page, 'What is this?');
+    const sent = (sends(page)[0] as { reply: { quote: string } }).reply.quote;
+
+    expect([sent.length, sent.slice(-24), pageHoldsQuote(text, sent)]).toEqual([490, 'low the plan. Treasurers', true]);
   });
 });

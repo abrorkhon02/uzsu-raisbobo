@@ -5,8 +5,8 @@ import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=8a2ce4ac3ceb';
 import { linkOf, openLink } from './links.js?v=05b81d165018';
 import { mount } from './markdown.js?v=20ceb2654155';
-import { pageAsk } from './pageAsk.js?v=a04c4e018e50';
-import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=7a7e821c7a5c';
+import { pageAsk } from './pageAsk.js?v=fa8479ee5660';
+import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=14f7716361ca';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;
@@ -142,6 +142,10 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
   };
 
   const front = sheetOf(behind, 'Notion pages');
+  /** What the first page lies over: the front, or the chat when the page was opened from a question there. */
+  const beneath = [front.node];
+  /** What was pressed in the chat to open that page; null when the pages were opened themselves. */
+  let alone = null;
   const title = make(el('h1', { class: 'tktitle' }, 'Notion pages'));
   title.setAttribute('tabindex', '-1');
   const field = document.createElement('input');
@@ -287,7 +291,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
   /** The way back and the name of each open layer, which an answer may have changed. */
   const named = () =>
     stack.forEach((view, depth) => {
-      view.layer.back.textContent = depth === 0 ? 'Notion pages' : stack[depth - 1].name();
+      view.layer.back.textContent = depth > 0 ? stack[depth - 1].name() : alone === null ? 'Notion pages' : home();
       view.layer.node.setAttribute('aria-label', view.name() || 'Notion pages');
     });
 
@@ -347,7 +351,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
   const openOver = (card, tone, from) => {
     const under = topLayer();
     const depth = stack.length;
-    layers[depth] ??= sheetOf([under.node], 'Notion pages');
+    layers[depth] ??= sheetOf(depth === 0 ? beneath : [under.node], 'Notion pages');
     const layer = layers[depth];
     const doc = card.group !== true;
     layer.node.classList.toggle('pgdoc', doc);
@@ -377,7 +381,8 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
   };
 
   const back = () => {
-    if (stack.length === 0) return close();
+    // A page opened from the chat goes back there.
+    if (stack.length === (alone === null ? 0 : 1)) return close();
     const view = stack.pop();
     const under = topLayer();
     view.layer.slide(view.layer.node, false);
@@ -409,6 +414,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
   const show = () => {
     if (open) return;
     open = true;
+    beneath.splice(0, beneath.length, front.node);
     missed = null;
     wanted = '';
     found = null;
@@ -424,6 +430,17 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     void read();
   };
 
+  /** The page a question quoted, at the words it quoted; the pages are closed when this is asked. */
+  const openAt = (card, words, from) => {
+    open = true;
+    alone = from;
+    Object.assign(front.node, { hidden: true, inert: true });
+    beneath.splice(0, beneath.length, ...behind);
+    openOver(card, toneOf(0), from);
+    const view = stack[0];
+    view.seek(() => asks.show(view.layer, words));
+  };
+
   const close = ({ refocus = true } = {}) => {
     if (!open) return true;
     const top = topLayer();
@@ -436,13 +453,19 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     }
     stack.length = 0;
     top.slide(top.node, false);
+    const from = alone;
+    alone = null;
     shifted();
-    if (refocus) focusElse();
+    if (refocus) {
+      if (from?.isConnected) from.focus({ preventScroll: true });
+      else focusElse();
+    }
     return true;
   };
 
   return {
     open: show,
+    openAt,
     close,
     isOpen: () => open,
     /** For Telegram's Back and Escape: the field and the bar at selected words, what lies on top, then the front. */
