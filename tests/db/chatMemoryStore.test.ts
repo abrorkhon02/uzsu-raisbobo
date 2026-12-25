@@ -518,6 +518,7 @@ describe('chatContext', () => {
     const cards = async () => (await context()).filter((row) => row.card).map((row) => row.cardState);
 
     expect(await cards()).toEqual(['pending']);
+    expect((await context()).filter((row) => row.card).map((row) => row.cardAskerId)).toEqual([ASKER]);
     await store.claimPending(id, at(3));
     expect(await cards()).toEqual(['running']);
     const ended = async () => (await context()).filter((row) => row.card).map((row) => row.cardEndedAt);

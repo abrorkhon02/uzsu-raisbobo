@@ -214,15 +214,18 @@ describe('an answer that names a card when none was posted', () => {
     expect(h.tg.textsTo(GROUP_ID).at(-1)).toBe(beside);
   });
 
-  it('goes out at once while a card of an earlier message waits', async () => {
+  it.each([
+    ['goes out at once while a card of an earlier message waits', TG.amina, 3, 'Press "Do it" on the earlier card.'],
+    ['goes back while only the card of somebody else waits in the group', TG.bek, 4, 'Nothing is set up.'],
+  ])('%s', async (_name, asker, calls, answer) => {
     h.model.script(tool('set_reminder', { text: 'Send the receipts', due: DUE, target: 'here' }), text(''));
     await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} remind us on Friday at 9 to send the receipts`));
-    h.model.script(text('Press "Do it" on the earlier card.'));
+    h.model.script(text('Press "Do it" on the earlier card.'), text('Nothing is set up.'));
 
-    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} yes`));
+    await h.send(groupText(asker, GROUP_ID, `${BOT_MENTION} yes`));
 
-    expect(h.model.requests).toHaveLength(3);
-    expect(h.tg.textsTo(GROUP_ID).at(-1)).toBe('Press "Do it" on the earlier card.');
+    expect(h.model.requests).toHaveLength(calls);
+    expect(h.tg.textsTo(GROUP_ID).at(-1)).toBe(answer);
   });
 
   it.each([

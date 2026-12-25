@@ -216,6 +216,8 @@ export interface TurnFacts {
   replyTo?: { messageId: number; date: Date; /** The topic of the replied message, null outside a topic. */ topicId?: number | null; /** The replied message was written by a bot (Rais itself included). */ fromBot?: boolean };
   /** The waiting card the message changes, as the Mini App names it; `quoted` holds what it was drawn from. */
   changes?: CardUnderChange;
+  /** The asker's newest card, once the question told the model that a correction means it. */
+  namedCard?: string;
   /** The refs a search of this turn returned from another conversation of the asker's private chat, each with its label. */
   otherChatRefs?: Map<string, string>;
   /** The other messages of the album this turn answers: part of the question, so left out of its context. */
@@ -2922,6 +2924,7 @@ export class ToolRunner {
       ...joinOrigins({ sourceChatIds: context.turn.chatFiles?.sourceChats() }, context.turn.quoted),
       ...(context.turn.stored ? { stored: context.turn.stored } : {}),
       ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
+      ...(context.turn.namedCard === undefined ? {} : { namedCard: context.turn.namedCard }),
       ...(context.turn.changes === undefined ? {} : { changes: context.turn.changes }),
       replaced,
     };

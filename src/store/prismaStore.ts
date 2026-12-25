@@ -1158,7 +1158,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     const rows = await this.prisma.$queryRaw<ChatContextSqlRow[]>`
       SELECT m."message_id", m."sent_at", m."sender_id", m."sender_name", m."text", (m."reply_to" IS NOT NULL) AS "bot", m."card", m."page_id",
         CASE WHEN m."card" THEN (SELECT p."state"::text FROM "pending_actions" p WHERE p."chat_id" = m."chat_id" AND p."card_message_id" = m."message_id" LIMIT 1) END AS "card_state",
-        CASE WHEN m."card" THEN (SELECT p."resolved_at" FROM "pending_actions" p WHERE p."chat_id" = m."chat_id" AND p."card_message_id" = m."message_id" LIMIT 1) END AS "card_ended_at", m."answer_rank", m."reaction", m."sources", m."origin_chat_id", m."source_chat_ids", m."mentions", ${query.forSummary === true ? GROUP_BOUND : Prisma.sql`false`} AS "group_bound",
+        CASE WHEN m."card" THEN (SELECT p."resolved_at" FROM "pending_actions" p WHERE p."chat_id" = m."chat_id" AND p."card_message_id" = m."message_id" LIMIT 1) END AS "card_ended_at",
+        CASE WHEN m."card" THEN (SELECT p."telegram_user_id" FROM "pending_actions" p WHERE p."chat_id" = m."chat_id" AND p."card_message_id" = m."message_id" LIMIT 1) END AS "card_asker_id", m."answer_rank", m."reaction", m."sources", m."origin_chat_id", m."source_chat_ids", m."mentions", ${query.forSummary === true ? GROUP_BOUND : Prisma.sql`false`} AS "group_bound",
         m."quoted_message_id", CASE WHEN m."quote_rank" = ANY(${quoteRanks}::text[]) THEN m."quote_text" END AS "quote_text",
         o."text" AS "quoted_row_text", o."answer_rank" AS "quoted_row_rank", o."origin_chat_id" AS "quoted_row_origin_chat_id", o."source_chat_ids" AS "quoted_row_source_chat_ids"
       FROM "chat_messages" m
@@ -1179,6 +1180,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       bot: row.bot,
       card: row.card,
       ...(row.card_state === null ? {} : { cardState: row.card_state }),
+      ...(row.card_asker_id === null ? {} : { cardAskerId: Number(row.card_asker_id) }),
       ...(row.card_ended_at === null ? {} : { cardEndedAt: row.card_ended_at }),
       ...(row.origin_chat_id === null ? {} : { originChatId: Number(row.origin_chat_id) }),
       ...(row.source_chat_ids.length === 0 ? {} : { sourceChatIds: row.source_chat_ids.map(Number) }),
@@ -2400,6 +2402,7 @@ interface ChatContextSqlRow {
   card: boolean;
   card_state: PendingState | null;
   card_ended_at: Date | null;
+  card_asker_id: bigint | null;
   page_id: string | null;
   answer_rank: AnswerRank | null;
   quoted_message_id: number | null;

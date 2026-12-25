@@ -88,12 +88,35 @@ describe('a card that corrects a waiting one', () => {
     expect(shown(h).map((card) => card.buttons > 0)).toEqual([false, true]);
   });
 
-  it.each([[9, [false, true]], [11, [true, true]]])('goes by the words alone for ten minutes: a card posted %i minutes before', async (minutes, waiting) => {
+  it.each([
+    [11, 'no, I meant OPS-13', [false, true]],
+    [59, 'no, I meant OPS-13', [false, true]],
+    [40, 'move OPS-13 to the 30th', [true, true]],
+  ])('replaces the newest card for its whole hour, but only when the words correct it: %i minutes later "%s"', async (minutes, words, waiting) => {
     const h = await createHarness();
     await propose(h, 'move OPS-12 to the 30th', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
     await h.advance(minutes * MINUTE);
-    await propose(h, 'no, I meant OPS-13', 'set_due_date', { identifier: 'OPS-13', due_date: '2026-11-30' });
+    await propose(h, words, 'set_due_date', { identifier: 'OPS-13', due_date: '2026-11-30' });
     expect(shown(h).map((card) => card.buttons > 0)).toEqual(waiting);
+  });
+
+  it.each([[9, [false, true, true]], [11, [true, true, true]]])('goes by the words alone for ten minutes to a card before the newest one: %i minutes', async (minutes, waiting) => {
+    const h = await createHarness();
+    await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });
+    await propose(h, 'move OPS-12 to the 30th', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
+    await h.advance(minutes * MINUTE);
+    await propose(h, 'make it Friday', 'create_issue', { team: 'OPS', title: 'Order badges', due_date: '2026-11-13' });
+    expect(shown(h).map((card) => card.buttons > 0)).toEqual(waiting);
+  });
+
+  it('replaces neither of two older cards of one message when the words fit both', async () => {
+    const h = await createHarness();
+    const add = (name: string) => ({ name: 'update_person', input: { name, team: 'Events' } });
+    h.model.script(tools(add('Zilola Karimova'), add('Aziz Karimov')), text(''));
+    await h.send(privateText(TG.amina, 'add Zilola Karimova and Aziz Karimov to events'));
+    await h.advance(20 * MINUTE);
+    await propose(h, 'no, I meant Timur Aliev', 'update_person', { name: 'Timur Aliev', team: 'Events' });
+    expect(shown(h).map((card) => card.buttons > 0)).toEqual([true, true, true]);
   });
 
   it('replaces a card that writes the same on the same issue for as long as it waits', async () => {
@@ -187,18 +210,31 @@ describe('a card that corrects a waiting one', () => {
     expect(namedCard(h)).toEqual([expect.stringContaining('They pressed it, so the change is made and the thing exists.')]);
   });
 
-  it('names a waiting card for its hour, and one that ended for ten minutes', async () => {
+  /** Moves the clock without the minute timer, so nothing sweeps the cards. */
+  const pass = (h: Harness, minutes: number): void => void (h.now.value = new Date(h.now.value.getTime() + minutes * MINUTE));
+  const EXPIRED = 'It expired without a press, so nothing was changed.';
+
+  it.each<[string, (h: Harness, card: Awaited<ReturnType<typeof propose>>) => Promise<void>, string]>([
+    ['was pressed when it was 20 minutes old', async (h, card) => { await h.advance(20 * MINUTE); await h.press(TG.amina, card, confirmLabel(card)); }, 'They pressed it, so the change is made and the thing exists.'],
+    ['expired', async (h) => { await h.advance(60 * MINUTE); }, EXPIRED],
+    ['expired and is not swept yet', async (h) => { pass(h, 60); await Promise.resolve(); }, EXPIRED],
+  ])('names a waiting card, and for ten minutes after its end one that %s', async (_what, end, became) => {
     const h = await createHarness();
     const card = await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });
     const named = async () => {
       h.model.script(text('ok'));
       await h.send(privateText(TG.amina, 'no, order lanyards'));
-      return namedCard(h).length;
+      return namedCard(h);
     };
-    await h.advance(50 * MINUTE);
-    expect(await named()).toBe(1);
-    await h.press(TG.amina, card, 'Cancel');
-    expect(await named()).toBe(0);
+    expect(await named()).toEqual([expect.stringContaining('It is still waiting for their press.')]);
+    await end(h, card);
+    pass(h, 9);
+    // A card of somebody else clears the old ones of everybody.
+    h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text(''));
+    await h.send(privateText(TG.bek, 'move OPS-12 to the 30th'));
+    expect(await named()).toEqual([expect.stringContaining(became)]);
+    pass(h, 2);
+    expect(await named()).toEqual([]);
   });
 
   const AGAIN = 'Apply the correction by calling its tool again. Do not ask which one they mean.';

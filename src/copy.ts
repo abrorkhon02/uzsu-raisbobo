@@ -334,8 +334,8 @@ export const updateIssuesStatus = {
     const what = onlyNew ? (count === 1 ? 'task was not created' : 'tasks were not created') : count === 1 ? 'change was not made' : 'changes were not made';
     return `⏳ Not confirmed in time. ${count} ${what}. Ask me again for a new card.`;
   },
-  /** The new tasks of a broken-off run, which have no page to link to. */
-  newTasks: (count: number): string => `${count} new ${count === 1 ? 'task' : 'tasks'}`,
+  /** Ends the names of a broken-off run when it was to make `count` more changes. */
+  more: (count: number): string => `and ${count} more`,
   notChanged: 'Not changed:',
   /** `notChanged` for one step told apart from the others. */
   notRun: 'Not changed.',

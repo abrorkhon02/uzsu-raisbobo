@@ -1426,7 +1426,7 @@ export function cardResultText(
   page?: BatchPage,
 ): string {
   if (state === 'replaced') return cardStatus.replaced;
-  if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, note, results, page);
+  if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, results, page);
   if (state === 'cancelled') return cardStatus.cancelled;
   if (state === 'failed' && payload.kind === 'linear_invite' && targets !== undefined && targets.length > 0) {
     const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));

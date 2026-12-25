@@ -381,9 +381,10 @@ function newVersion(next: ActionPayload, nextTitles: readonly string[], old: Act
 /**
  * The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. In a turn that `changes` a
  * card the words are about that one, so they correct no other: beside it only a card the new one writes all of goes.
- * Words alone correct only a card posted after `wordsSince`; one the new card writes all of goes however long it waits.
+ * Words alone correct only a card posted after `wordsSince` and `named`, the card the turn told the model they mean; one
+ * the new card writes all of goes however long it waits.
  */
-export function correctedCards(waiting: readonly PostedCard[], { payload: next, titles }: NextCard, questionId: number, words: string, wordsSince: Date, changes?: CardChange): PostedCard[] {
+export function correctedCards(waiting: readonly PostedCard[], { payload: next, titles }: NextCard, questionId: number, words: string, { since: wordsSince, named }: { since: Date; named?: string | undefined }, changes?: CardChange): PostedCard[] {
   const earlier = waiting.filter((card) => card.questionId !== questionId);
   const same = earlier.flatMap((card) => {
     const covered = covers(next, card.payload);
@@ -392,8 +393,11 @@ export function correctedCards(waiting: readonly PostedCard[], { payload: next, 
   const covered = same.filter(({ named }) => !named).map(({ card }) => card);
   if (changes !== undefined) return earlier.filter((card) => (card.id === changes.cardId ? newVersion(next, titles, card.payload, changes.titles, words) : covered.includes(card)));
   if (covered.length > 0) return covered;
-  const recent = earlier.filter((card) => card.postedAt > wordsSince);
-  const longer = recent.findLast((card) => leavesOut(next, card.payload, words));
+  const meantByWords = (card: PostedCard): boolean => card.postedAt > wordsSince || card.id === named;
+  // The older cards beside the named one stay, but count when the words leave open which card of that turn is meant.
+  const namedTurn = earlier.find((card) => card.id === named)?.questionId ?? null;
+  const recent = earlier.filter((card) => meantByWords(card) || (namedTurn !== null && card.questionId === namedTurn));
+  const longer = recent.findLast((card) => meantByWords(card) && leavesOut(next, card.payload, words));
   if (longer !== undefined) return [longer];
   const wording = correction(words, next);
   if (wording === null) return [];
@@ -401,7 +405,7 @@ export function correctedCards(waiting: readonly PostedCard[], { payload: next, 
   // when it left one. Without a card of that title, words that open as a correction mean the last card of this kind.
   const lastOnly = (cards: readonly PostedCard[], turn: number | null | undefined): PostedCard[] => {
     const meant = cards.filter((card) => card.questionId === turn);
-    return meant.length === 1 ? meant : [];
+    return meant.length === 1 ? meant.filter(meantByWords) : [];
   };
   const titled = same.map(({ card }) => card).filter((card) => recent.includes(card));
   if (titled.length > 0) return lastOnly(titled, titled.at(-1)!.questionId);

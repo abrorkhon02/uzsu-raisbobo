@@ -356,6 +356,8 @@ export interface ChatContextRow {
   card: boolean;
   /** What became of that card's action; absent once the action's row is purged, a day after it ended. */
   cardState?: PendingState;
+  /** Who asked for that card; absent once the action's row is purged. */
+  cardAskerId?: number;
   /** When that action reached its final state; absent while it is open and once its row is purged. */
   cardEndedAt?: Date;
   /** The answer page one of the bot's rows links to; absent when it links to none. */

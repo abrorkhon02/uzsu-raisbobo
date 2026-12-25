@@ -15,7 +15,7 @@ import { applyInvitees, MeetingError, mayManage, startProblem, titleProblem, typ
 import { KeyedLock } from '../keyedLock';
 import type { KnowledgeSource } from '../notion/sync';
 import { NotionPartialWriteError, type NotionClient } from '../notion/types';
-import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
+import { containsEmail, propertyBody, redactEmails, textToBlocks } from '../notion/write';
 import { MEMORY_MS, messageOrigins, type ChatMemory } from '../memory/chatMemory';
 import { CLOSED_ANSWER_LINE, drawnFromChats, joinOrigins, newDecision, oneGroup, originsJudge, type BoundTo, type OriginsJudge } from '../pages/pageAccess';
 import { pollTotalsOf } from './pollSnapshot';
@@ -136,6 +136,7 @@ const meetingLock = new KeyedLock();
 
 /** The newest card of a conversation, as the model is told of it. */
 export interface NewestCard {
+  id: string;
   kind: PendingKind;
   card: string;
   state: PendingState;
@@ -218,7 +219,10 @@ export const CARDS_TIER_MAX_AGE_MS = 30 * 1000;
 
 /** A pending action can be confirmed for this long. */
 export const PENDING_TTL_MS = 60 * 60 * 1000;
-/** For this long after it was posted, words alone ("no, make it Friday") can mean a card, though none of them names it. */
+/**
+ * For this long after it was posted, words alone ("no, make it Friday") can mean a card, though none of them names it. The
+ * newest card is told to the model with such words, so it can be meant for as long as it waits, and this long after it ended.
+ */
 export const CARD_MEANT_BY_WORDS_MS = 10 * 60 * 1000;
 /** How long the Mini App is told how a card ended. A page left open meanwhile learns it when it is looked at again. */
 export const ENDED_CARDS_MS = 30 * 60 * 1000;
@@ -317,6 +321,8 @@ export interface CardQuestion {
   stored?: Promise<void>[];
   /** The asker's own words of the turn: they tell a correction of a waiting card from one more request. */
   words?: string;
+  /** The newest card, when the turn told the model that `words` mean it: they can correct it for as long as it waits. */
+  namedCard?: string;
   /** The waiting card the question changes: the one a new card may be the new version of. */
   changes?: CardChange;
   /** Gets each waiting card the posted card took the place of. */
@@ -640,17 +646,20 @@ export class ActionService {
 
   /**
    * The newest card the asker was sent in this conversation, as its title and fields, with what became of it: one that
-   * waits or runs within the time a card lives, one that ended within CARD_MEANT_BY_WORDS_MS; null without one. The words of a card drawn from chats not proven open to the asker now are a neutral line;
+   * waits or runs, or one that ended less than CARD_MEANT_BY_WORDS_MS ago; null without one. The words of a card drawn from chats not proven open to the asker now are a neutral line;
    * whoever is told the words of an open one is told its `origins`, to which what is made of them is bound.
    */
   async newestCard(telegramUserId: number, placement: Placement, conversationId: ConversationId): Promise<NewestCard | null> {
     const last = this.waiting.get(conversationKey(telegramUserId, placement, conversationId))?.at(-1);
-    const age = last === undefined ? Infinity : this.options.clock().getTime() - last.postedAt.getTime();
-    if (last === undefined || age >= PENDING_TTL_MS) return null;
-    const row = await this.options.store.getPending(last.id);
-    if (row === null || (row.state !== 'pending' && row.state !== 'running' && age >= CARD_MEANT_BY_WORDS_MS)) return null;
+    const row = last === undefined ? null : await this.options.store.getPending(last.id);
+    if (last === undefined || row === null) return null;
+    const now = this.options.clock();
+    // A card past its hour is expired, also before the sweep has ended it.
+    const state = row.state === 'pending' && row.expiresAt <= now ? 'expired' : row.state;
+    const endedAt = state === 'pending' || state === 'running' ? null : state === 'expired' ? row.expiresAt : (row.resolvedAt ?? row.expiresAt);
+    if (endedAt !== null && now.getTime() - endedAt.getTime() >= CARD_MEANT_BY_WORDS_MS) return null;
     const open = (await this.judgeFor(telegramUserId)(last.origins)) === 'open';
-    return { kind: row.kind, card: open ? this.shownWords(last.payload) : CLOSED_ANSWER_LINE, state: row.state, origins: open ? joinOrigins(last.origins) : {} };
+    return { id: last.id, kind: row.kind, card: open ? this.shownWords(last.payload) : CLOSED_ANSWER_LINE, state, origins: open ? joinOrigins(last.origins) : {} };
   }
 
   /** What the newest card of this conversation that still waits for the asker's press is about; null when none waits. */
@@ -779,7 +788,7 @@ export class ActionService {
       const judge = this.judgeFor(telegramUserId);
       const taken: TakenCard[] = [];
       let bound = own;
-      for (const card of correctedCards(waiting, next, question.messageId, question.words ?? '', new Date(clock().getTime() - CARD_MEANT_BY_WORDS_MS), changes)) {
+      for (const card of correctedCards(waiting, next, question.messageId, question.words ?? '', { since: new Date(clock().getTime() - CARD_MEANT_BY_WORDS_MS), named: question.namedCard }, changes)) {
         const open = (await judge(card.origins)) === 'open';
         if (open) {
           if (!oneGroup(bound, card.origins)) continue;
@@ -804,7 +813,8 @@ export class ActionService {
     const { store, clock, logger } = this.options;
     const now = clock().getTime();
     for (const [key, cards] of this.waiting) {
-      const live = cards.filter((card) => card.postedAt.getTime() > now - PENDING_TTL_MS);
+      // Kept past its hour for `newestCard`; whoever looks for waiting cards leaves those out.
+      const live = cards.filter((card) => card.postedAt.getTime() > now - PENDING_TTL_MS - CARD_MEANT_BY_WORDS_MS);
       if (live.length === 0) this.waiting.delete(key);
       else this.waiting.set(key, live);
     }
@@ -2054,10 +2064,11 @@ export class ActionService {
     const card = this.shownResult(payload, state, today, created, note, results, targets);
     const links = cardResultLinks(payload, state, created, results);
     const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
-    // One line stands for a list that ended without results: the model still reads what the list held, by the link rule of the card.
+    // One line stands for a list that ended without results: the model still reads what the list held, by the link rule of the
+    // card. The line of an interrupted one names new tasks, so their addresses are taken out for the memory too.
     const titles = payload.kind === 'linear_batch' ? batchTitles(payload, state, results, this.pages.pageAt(payload, 0)) : null;
     const remembered = (shown: string): string =>
-      titles === null ? resultMemoryText(payload, state, shown) : withHeldTitles(shown, filterPlainLinks(titles, unaskedPolicy(this.options.linkTargets)));
+      titles === null ? resultMemoryText(payload, state, shown) : withHeldTitles(redactEmails(shown), filterPlainLinks(titles, unaskedPolicy(this.options.linkTargets)));
     try {
       const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
       const memoryText = remembered(shown);

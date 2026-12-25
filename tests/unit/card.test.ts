@@ -138,15 +138,18 @@ describe('resolved card results', () => {
     ['expired', list(create('Tea')), '⏳ Not confirmed in time. 1 task was not created. Ask me again for a new card.'],
     ['expired', list(create('Tea'), change('OPS-1')), '⏳ Not confirmed in time. 2 changes were not made. Ask me again for a new card.'],
     ['expired', list(change('OPS-1')), '⏳ Not confirmed in time. 1 change was not made. Ask me again for a new card.'],
-    ['failed', list(create('Tea'), change('OPS-1')), '2 Linear changes: ⚠️ Linear did not confirm. Check the issue before retrying.'],
-    ['failed', list(change('OPS-1')), 'OPS-1: ⚠️ Linear did not confirm. Check the issue before retrying.'],
-    ['interrupted', list(create('Tea'), change('OPS-1'), create('Hall'), change('OPS-2')), `Interrupted: some of these changes may already be in Linear, check them: ${link('OPS-1')}, ${link('OPS-2')}, 2 new tasks`],
-    ['interrupted', list(create('Tea')), 'Interrupted: some of these changes may already be in Linear, check them: 1 new task'],
+    ['interrupted', list(create('Tea'), change('OPS-1'), create('Hall'), change('OPS-2')), `Interrupted: some of these changes may already be in Linear, check them: ${link('OPS-1')}, ${link('OPS-2')}, Tea, Hall`],
+    ['interrupted', list(create('Tea')), 'Interrupted: some of these changes may already be in Linear, check them: Tea'],
+    [
+      'interrupted',
+      list(change('OPS-1'), ...Array.from({ length: 13 }, (_, index) => create(`T${index + 1}`))),
+      `Interrupted: some of these changes may already be in Linear, check them: ${link('OPS-1')}, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10 and 3 more`,
+    ],
   ] as const)('ends a list without results as one line when it %s', (state, payload, line) => {
     expect(cardResultText(payload, state)).toBe(line);
   });
 
-  it.each(['expired', 'cancelled', 'failed', 'interrupted'] as const)('says nothing of what was not on a list that is %s', (state) => {
+  it.each(['expired', 'cancelled', 'interrupted'] as const)('says nothing of what was not on a list that is %s', (state) => {
     const ended = cardResultText({ ...list(create('Tea'), create('Hall')), notIncluded: 'the budget' } as ActionPayload, state);
 
     expect(ended).not.toBe('');

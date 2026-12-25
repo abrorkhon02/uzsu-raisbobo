@@ -615,7 +615,7 @@ Overrules: none.
 
 Decision: an answer names the sources it rests on, and they are stored with it. They are shown again after a reload and on the page of a long answer, by the reader's rights at the moment of reading: a Notion page closed to members since then disappears for a member and stays for an exec. Web results are listed under the name of their site, at most three in all, only where the text shown has no link. A page posted to a group, a summary and an answer drawn from one list none.
 Why: the first user test, 2026-12-22. Sources were gone after a reload, and pages the answer did not use were listed.
-Status: built, not released.
+Status: done with the release of this change.
 Overrules: none.
 
 ### D-083 2026-12-22 Every web address in an answer is a link
@@ -1203,7 +1203,7 @@ Status: partial, 2026-12-25. A first joined version exists; the parts named abov
 
 ### D-164 2026-12-25 A card waits one hour, and its end is one line in the same message
 
-Decision: a confirmation card can be pressed for one hour instead of ten minutes. A card of several changes that ends without results (expired, stopped) is edited to one line that says how many changes were not made and what to do, not one line per change. What Rais could not include stands in the card's own message, not in a second one.
+Decision: a confirmation card can be pressed for one hour instead of ten minutes. A later sentence replaces the card Rais was told it means for that whole hour, any other card only within ten minutes. A card of several changes that ends without results (expired, stopped) is edited to one line that says how many changes were not made and what to do, not one line per change. What Rais could not include stands in the card's own message, not in a second one.
 Decided by: owner, 2026-12-25 ("residue text is very messy, we need a summary instead of that + 1 msg update if possible; also change it to 1 hrs"). Why: seven tasks proposed in a team group expired unseen after ten minutes and left seven lines "Expired" and a second message.
 Rules out: 24 hours, which was proposed. Access is still checked fresh at the press.
-Status: built, not released.
+Status: done with the release of this change.

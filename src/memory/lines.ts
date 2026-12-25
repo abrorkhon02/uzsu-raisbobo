@@ -21,6 +21,8 @@ export interface ContextLine {
   card: boolean;
   /** What became of the card; absent when its action is no longer kept. */
   cardState?: PendingState;
+  /** Whose press the card asks for; absent when its action is no longer kept. */
+  cardAskerId?: number;
   /** When the card's action ended; absent while it is open and once it is no longer kept. */
   cardEndedAt?: Date;
   /** On a message of another conversation of the person than the one asked from: which one. */

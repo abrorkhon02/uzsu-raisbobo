@@ -105,14 +105,33 @@ describe('card outcomes in the conversation history', () => {
     expect(await h.rawStore.cardShownTexts(TG.amina.id, [card.messageId])).toEqual(new Map([[card.messageId, line]]));
   });
 
-  it('keeps only the tasks of the page an expired long card had shown', async () => {
+  it('keeps no address in the names an interrupted list still shows', async () => {
+    const card = await proposeTasks([{ title: 'Order the tea' }, { title: 'Write to bek@example.test' }]);
+    const [row] = await h.rawStore.duePendingExpiries(new Date(h.now.value.getTime() + 60 * MINUTE));
+    await h.rawStore.claimPending(row!.id, h.now.value);
+    await h.app.recover();
+
+    const line = 'Interrupted: some of these changes may already be in Linear, check them: Order the tea, Write to';
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${line} bek@example.test`);
+    expect(await nextHistory()).toContain(`[card, interrupted] ${line} [redacted email]\n  It held: Order the tea; Write to [redacted email]`);
+  });
+
+  it.each([
+    [60, '30 tasks were not created'],
+    [0, 'Task number 10 and 20 more'],
+  ])('keeps only the tasks of the page a long card had shown when it ends without results after %i minutes', async (minutes, says) => {
     const card = await proposeTasks(Array.from({ length: 30 }, (_, index) => ({ title: `Task number ${index + 1}`, description: 'word '.repeat(60).trim() })));
     expect(card.text).toContain('page 1 of');
     const last = Math.max(...[...card.text.matchAll(/Task number (\d+)/g)].map((match) => Number(match[1])));
-    await h.advance(60 * MINUTE);
+    if (minutes > 0) await h.advance(minutes * MINUTE);
+    else {
+      const [row] = await h.rawStore.duePendingExpiries(new Date(h.now.value.getTime() + 60 * MINUTE));
+      await h.rawStore.claimPending(row!.id, h.now.value);
+      await h.app.recover();
+    }
 
     const history = await nextHistory();
-    expect(history).toContain('30 tasks were not created');
+    expect(history).toContain(says);
     expect(history).toContain(`Task number ${last}`);
     expect(history).not.toContain(`Task number ${last + 1}`);
   });

@@ -10,7 +10,7 @@ import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
 import type { ActionLogEntry, PendingAction, Store } from '../store/types';
 import { escapeHtml, singleLine, truncate } from '../text';
-import { type ActionPayload, type CardNote, type CardState, type ExecutionResult, type FoundNote, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, isLeftOut, stepPayload, stepsToRun } from '../tools/actions';
+import { type ActionPayload, type CardState, type ExecutionResult, type FoundNote, type IssuesItemResult, type BatchPayload, type BatchStep, isLeftOut, stepPayload, stepsToRun } from '../tools/actions';
 import type { LookupLog } from '../access';
 import type { BatchPage, BatchResult, ShownResult } from './batchPages';
 import { builtResults, cardEnd, finishKeeping, type CardEnd, type CardResult } from './cardEnd';
@@ -85,10 +85,6 @@ export function issueDoneLines(item: IssueChangeFields & { identifier: string; s
 /** Ends a short result with a period unless it already ends with punctuation. */
 export function sentence(text: string): string {
   return /[.!?]$/.test(text) ? text : `${text}.`;
-}
-
-function isLinearRejection(note: CardNote | undefined): note is LinearNote {
-  return note !== undefined && Object.prototype.hasOwnProperty.call(linearStatus.rejected, note);
 }
 
 /** What a step is about on its result line: the issue identifier, the created issue's key, or the new title. */
@@ -168,7 +164,7 @@ export function batchProblemLines(payload: BatchPayload, results: readonly Issue
  * card of several pages (`page` given) a result with a line for each step
  * shows the lines of that page under "Page N of M", and the first page also the
  * steps of later pages that did not succeed (`page.elsewhere`). A card
- * that ended without results (expired, refused, interrupted by a restart) shows
+ * that ended without results (expired, interrupted by a restart) shows
  * one line for all its changes, however many pages it had; what they were stays
  * in the chat memory (`batchTitles`).
  */
@@ -176,7 +172,6 @@ export function batchResultText(
   payload: BatchPayload,
   state: CardState,
   today: string | undefined,
-  note: CardNote | undefined,
   results: readonly IssuesItemResult[] | undefined,
   page?: BatchPage,
 ): string {
@@ -191,7 +186,7 @@ export function batchResultText(
   const noteLine = state === 'done' ? notIncludedLines(payload) : [];
   const listed = results !== undefined && (state === 'done' || state === 'failed' || state === 'interrupted');
   if (state === 'expired') return updateIssuesStatus.expired(chosen.length, chosen.every((step) => step.action === 'create'));
-  if (state === 'interrupted' && !listed) return `${updateIssuesStatus.interrupted} ${paged ? changeCount(chosen.length) : interruptedTargets(chosen)}`;
+  if (state === 'interrupted' && !listed) return `${updateIssuesStatus.interrupted} ${interruptedTargets(payload, from, to)}`;
   if (results !== undefined && listed) {
     const own = batchProblemLines(payload, results, from, to, state !== 'interrupted');
     const elsewhere = page?.elsewhere;
@@ -210,20 +205,30 @@ export function batchResultText(
   }
   if (state === 'cancelled') return cardStatus.cancelled;
   if (state === 'done') return [...chosen.map((step) => stepDoneLine(step, { state: 'done' }, today)), ...leftOutLine, ...noteLine].join('\n');
-  const status = state === 'failed' && isLinearRejection(note) ? linearStatus.rejected[note] : cardStatus[state];
-  return status === null ? '' : `${chosen.length === 1 ? stepTarget(chosen[0]!) : changeCount(chosen.length)}: ${status}`;
+  // A waiting card has no result yet, and a failed run always comes with its results.
+  return '';
 }
 
 const changeCount = (count: number): string => `${count} Linear ${count === 1 ? 'change' : 'changes'}`;
 
-/** What to check in Linear after a broken-off run: each existing issue with its link, the new tasks as a number. */
-function interruptedTargets(steps: readonly BatchStep[]): string {
+/** The most new tasks the line of a broken-off run names. */
+const MAX_NEW_TASKS_NAMED = 10;
+
+/**
+ * What to check in Linear after a broken-off run, of the steps from `from` up to `to`, the page the chat had seen: each
+ * existing issue with its link, then the new tasks by title, and how many changes of the whole run are not named.
+ */
+function interruptedTargets(payload: BatchPayload, from: number, to: number): string {
+  const steps = payload.steps.slice(from, to).filter((_, offset) => !isLeftOut(payload, from + offset));
   const existing = steps.filter((step) => step.action !== 'create').map((step) => {
     const url = stepUrl(step);
     return url === null ? stepTarget(step) : `<a href="${escapeHtml(url)}">${stepTarget(step)}</a>`;
   });
-  const created = steps.length - existing.length;
-  return [...existing, ...(created === 0 ? [] : [updateIssuesStatus.newTasks(created)])].join(', ');
+  const created = steps.filter((step) => step.action === 'create').slice(0, MAX_NEW_TASKS_NAMED).map((step) => stepTarget(step));
+  const names = [...existing, ...created];
+  const more = stepsToRun(payload).length - names.length;
+  if (names.length === 0) return changeCount(more);
+  return `${names.join(', ')}${more === 0 ? '' : ` ${updateIssuesStatus.more(more)}`}`;
 }
 
 /** The most the memory of a card repeats of the names of its changes. */
@@ -235,7 +240,7 @@ const MAX_TITLES_IN_MEMORY = 3000;
  * open to the whole chat. Null for any other end.
  */
 export function batchTitles(payload: BatchPayload, state: CardState, results: readonly IssuesItemResult[] | undefined, page?: BatchPage): string | null {
-  if (results !== undefined || (state !== 'expired' && state !== 'failed' && state !== 'interrupted')) return null;
+  if (results !== undefined || (state !== 'expired' && state !== 'interrupted')) return null;
   const listed = payload.steps.slice(page?.from ?? 0, page?.to).filter((_, offset) => !isLeftOut(payload, (page?.from ?? 0) + offset));
   const names = listed.map((step) => {
     const title = shown(redactEmails(step.title), MAX_TITLE_ON_CARD);

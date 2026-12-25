@@ -283,6 +283,7 @@ export class ChatMemory {
       bot: row.bot,
       card: row.card,
       ...(row.cardState === undefined ? {} : { cardState: row.cardState }),
+      ...(row.cardAskerId === undefined ? {} : { cardAskerId: row.cardAskerId }),
       ...(row.cardEndedAt === undefined ? {} : { cardEndedAt: row.cardEndedAt }),
       ...(row.bot && isReaction(row.reaction) ? { reaction: row.reaction } : {}),
     };

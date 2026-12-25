@@ -184,6 +184,11 @@ person gets no tier.
   An officer's tool description and prompt state the officer's own limit and name no group of people.
   The tool result tells the model that the bot adds these lines and that the answer says nothing about them. Code never
   drops a line of the answer for saying that something does not fit.
+  What was asked for and the model puts in no step goes into the field `not_included`, with the reason, in at most 300
+  characters. The card ends with it as "Not included: ...", on one line and without e-mail addresses, and so does its
+  result once it is done; any other end leaves it out. The Mini App gets it as `notIncluded` of the card. When the turn
+  posted this one card, an answer that holds nothing but "Not done:" lines is not sent, since the card says it. The steps
+  the code left off keep their own lines.
   Steps past the tier's limit are named as "N more changes are not on this
   card; send them in your next message." A line of the model's own answer that names that
   number of steps as left and the card again is dropped, so the note stands once; a line that only holds the number
@@ -267,7 +272,7 @@ person gets no tier.
   of a later page that did not succeed, and counts those that do not fit. The row keeps the
   finished pages (result lines only, never the comment or issue text of the payload),
   written in the same update that finishes the row, until the 24 hour purge of resolved actions deletes it. A card that ends without
-  results (expired, interrupted by a restart) shows one line for all its changes. A
+  results (expired, interrupted by a restart) shows one line for all its changes, which names what to check when it was interrupted. A
   run makes about 2 Linear requests per create step, 3 per update step and 1 per
   comment step; the Linear client waits out one rate-limit answer and repeats the
   request once, a second refusal ends the run as an unknown outcome.
@@ -2947,8 +2952,10 @@ already be in Linear. Check before asking again.` (the change was sent and the a
 `Cancelled.`, `⏳ Not confirmed in time, nothing changed.`, `⚠️ Interrupted, nothing confirmed. Check Linear before
 asking again.` Only the asker's press counts. A pending action runs at most once,
 expires after an hour (`PENDING_TTL_MS`), and the card is edited to the outcome (done, failed,
-cancelled, expired, interrupted). A list of Linear changes that ends without results is edited to one line with their number,
-not one line per change: `⏳ Not confirmed in time. 7 tasks were not created. Ask me again for a new card.` The chat memory
+cancelled, expired, interrupted). A list of Linear changes that ends without results is edited to one line, not one line
+per change. An expired one gives their number: `⏳ Not confirmed in time. 7 tasks were not created. Ask me again for a new card.`
+An interrupted one names what to check, of a long card only what its first page showed: the existing issues with their links,
+then at most 10 new tasks by title, then "and 3 more" for the rest. The chat memory
 keeps what the list held in a last line `It held: ...` for the model; the Mini App shows the card without it. A new card that corrects a waiting one takes its place
 (`src/services/corrections.ts`): the old action is cancelled in the store, so a press on it is refused with
 "Already handled.", and its card loses its buttons and reads "Replaced by the card below." The application
@@ -2980,21 +2987,24 @@ issue or page, and the words are a correction. Then only the last turn that left
 (c) The message opens as a correction ("no, ...", "sorry, ...", "I meant ...") and the asker's last turn with a card
 left exactly one waiting card of the same kind that sets the same part (a due date for a due date). Words that ask
 for something new ("create", "new", "forgot") rule this out.
-(b) and (c) go by words alone, so they reach only cards posted in the last 10 minutes (`CARD_MEANT_BY_WORDS_MS`); (a) and a
-change that names its card reach every waiting card.
+(b) and (c) go by words alone, so they reach only cards posted in the last 10 minutes (`CARD_MEANT_BY_WORDS_MS`), and the
+newest card, when the request named it to the model as the one meant (below), for as long as it waits. Older cards of the same
+message as that one are not replaced, but still count when the words fit more than one. (a) and a change that names its card
+reach every waiting card.
 A pronoun or a negation ("make it Friday", "infocom not events") is a correction for (b) only while no word of the new
 card's title stands in the message, so "new task: order badges, put it in UK OPS" is a request of its own. Words that
 ask for one more thing ("also", "another") are never a correction. When in doubt both cards stay.
-A message that takes something back carries the asker's newest card in the request, with what the correction is applied
-to by its state (`newestCardBlock`). Waiting, cancelled or expired: the tool of the card is called again.
+A message that takes something back carries the asker's newest card in the request, while it waits or runs and for 10
+minutes after it ended, with what the correction is applied to by its state (`newestCardBlock`). Waiting, cancelled or expired: the tool of the card is called again.
 Done: the thing exists, so that thing is changed and no second one is created beside it; when no tool changes such a
 thing, the answer says so, or the old one is taken back first. A done card that cancelled a meeting, closed a poll,
 forgot a message or unpinned one is told as that, never as a thing that exists. A done Linear invite may have added the
 person to only one of its team and project, so it is looked up first like a failed card. Failed, running or interrupted: what
 went through is looked up first, each step of a list on its own, and only the rest is made again; when no tool can show
 it, the answer asks before making it again. `failed` is also stored when Linear's answer was lost and when a list made
-only part of its steps. The list of waiting cards is kept in memory: after a restart older
-cards stay pressable until they expire, except one a change names. Every Linear write of a single card (the change,
+only part of its steps. The list of waiting cards is kept in memory. Known limit: a restart
+forgets which card a message corrects, for up to the hour a card waits. A correction then replaces no card posted before the
+restart and names none to the model, so the old card stays pressable beside the new one until it expires, except one a change names. Every Linear write of a single card (the change,
 the comment, the create and each log comment) asks for the asker's role fresh right
 before each send attempt, the retry after a rate limit included, and the role must
 still be the one the press ran with. A lapse before the card's first write ends it
