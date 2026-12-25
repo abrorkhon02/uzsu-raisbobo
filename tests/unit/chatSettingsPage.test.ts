@@ -339,7 +339,7 @@ describe('the Settings page', () => {
     await page.click(page.find('.tkfirst'));
 
     const shownWords = '<img src="x" onerror="alert(1)"> <script>alert(2)</script>  [open](javascript:alert(3))';
-    expect({ words: page.find('.tdpage').querySelectorAll('.tdmd').map((node) => node.textContent), elements: page.find('.tdpage').querySelectorAll('img, script, a').length }).toEqual({
+    expect({ words: page.find('.tdpage').querySelectorAll('.tdmd').map((node) => node.textContent), elements: page.find('.tdpage').querySelectorAll('img, script, a').filter((node) => node.closest('.tdask') === null).length }).toEqual({
       words: [shownWords, shownWords],
       elements: 0,
     });
@@ -407,6 +407,12 @@ describe('the Settings page', () => {
       said: 'Couldn’t move the task',
       sent: [expect.objectContaining({ id: 'DE:1', stateId: 'DE:s2' })],
     });
+
+    await moveToDone(page);
+    answer(ok({ state: 'ok' }));
+    await flush();
+
+    expect(page.byId('toastw').textContent).toBe('');
   });
 
   it('takes no second move while one runs', async () => {
@@ -430,10 +436,14 @@ describe('the Settings page', () => {
     await page.type(page.find('.tdtext'), 'The room is booked.');
     await page.click(page.find('.tdsend'));
     const kept = page.find('.tdtext').value;
+    const failed = page.byId('toastw').textContent;
     await page.click(page.find('.tdsend'));
+    const then = page.byId('toastw').textContent;
 
     const [first, second] = writes(page, '/api/chat/task_comment') as { key: string; text: string }[];
-    expect({ kept, texts: [first!.text, second!.text], sameKey: first!.key === second!.key, left: page.find('.tdtext').value, shown: page.find('.tdpage').querySelectorAll('.tdbubble .tdmd').map((node) => node.textContent) }).toEqual({
+    expect({ failed, then, kept, texts: [first!.text, second!.text], sameKey: first!.key === second!.key, left: page.find('.tdtext').value, shown: page.find('.tdpage').querySelectorAll('.tdbubble .tdmd').map((node) => node.textContent) }).toEqual({
+      failed: 'Couldn’t confirm the comment',
+      then: '',
       kept: 'The room is booked.',
       texts: ['The room is booked.', 'The room is booked.'],
       sameKey: true,
@@ -450,6 +460,45 @@ describe('the Settings page', () => {
     await page.click(page.find('.tkfirst'));
 
     expect(page.find('.tdtext').value).toBe('Half a thought');
+  });
+
+  /** My tasks over a chat that answers the read of each task, and the chips at its field. */
+  const tasksChat = async (): Promise<Page> =>
+    chat({
+      '/api/chat/task': ({ id }) => {
+        const read = taskRead(null);
+        return ok({ ...read, task: { ...read.task, ...TASKS.groups.flatMap((group) => group.tasks).find((one) => one.id === id) } });
+      },
+    });
+  /** Opens the nth task of the list and presses Ask Rais on it. */
+  const askAbout = async (page: Page, nth: number): Promise<void> => {
+    await fromMenu(page);
+    await page.click(row(page, 'tasks'));
+    await page.click(page.find('.tkpage').querySelectorAll('[data-action="tk-open"]')[nth]!);
+    await page.click(page.find('.tdask'));
+  };
+  const named = (page: Page): string[] => page.doc.body.querySelectorAll('.chips .chip .t').map((node) => node.textContent);
+
+  it('puts one chip for the task at the field on Ask Rais, beside the words that stood there, and never a second one', async () => {
+    const page = await tasksChat();
+    await page.type(page.byId('text'), 'Half a thought');
+
+    await askAbout(page, 0);
+    const first = { chips: named(page), draft: page.byId('text').value, focus: page.doc.activeElement === page.byId('text'), pages: [isOpen(page, '.tdpage'), isOpen(page, '.tkpage'), isOpen(page, '.stpage')] };
+    await askAbout(page, 0);
+
+    expect(first).toEqual({ chips: ['Book the room'], draft: 'Half a thought', focus: true, pages: [false, false, false] });
+    expect(named(page)).toEqual(['Book the room']);
+  });
+
+  it('says that five are the most when Ask Rais is pressed on a sixth task, and stays on it', async () => {
+    const page = await tasksChat();
+    for (let nth = 0; nth < 5; nth += 1) await askAbout(page, nth);
+    const full = named(page);
+
+    await askAbout(page, 5);
+
+    expect({ full: full.length, after: named(page), said: page.byId('toastw').textContent, task: isOpen(page, '.tdpage') }).toEqual({ full: 5, after: full, said: 'Up to 5 in one message', task: true });
   });
 
   it('tells a person with no open task from one who is nobody in Linear', async () => {

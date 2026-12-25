@@ -278,7 +278,7 @@ describe('each write tool', () => {
       { method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-review' }] },
       { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to move the status from Todo to In Review. Done.'] },
       { method: 'updateIssue', args: ['issue-OPS-12', { stateId: 'ops-progress' }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to move the status from Todo to In Progress. Done.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to move the status from In Review to In Progress. Done.'] },
     ]);
   });
 

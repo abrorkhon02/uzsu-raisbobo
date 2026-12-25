@@ -1911,7 +1911,7 @@ whole bars with the player's own ticks.
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `mentions` | `query`, `kind?` | `{ rows: [{ kind, id, name, second?, namesake? }], kinds, search? }`, at most 8 rows and kinds together. `query` is a string of at most 100 characters; `kind` is `person`, `page`, `runbook`, `team` or `group`. Anything else is a 400. |
+| `mentions` | `query`, `kind?` | `{ rows: [{ kind, id, name, second?, namesake? }], kinds, search? }`, at most 8 rows and kinds together. `query` is a string of at most 100 characters; `kind` is `person`, `page`, `runbook`, `team` or `group`. Anything else is a 400, `task` included. |
 | `skills` | none | `{ skills: [...] }`, the person's own first, `{ id, name, text }` by name, then the built-in ones, `{ id, name, title, line, run }` or with `start` in place of `run`: `run` is a message that needs no more words, `start` a text to be finished, with a `hint` of what is missing or the kind of thing to `pick` next. |
 | `skill_save` | `id?`, `name`, `text`, `schedule?` | `{ state: "ok", skill: { id, name, text } }`, `taken`, `full` (20 a person) or `gone` (the skill of that `id` is not there). `schedule` is `{ days, time, on, quiet }`, for a new skill only: what `skill_delete` gave back, so that Undo restores the skill and its routine together. The answer then carries `schedule` too, with `on: false` when five others are on by now, or null below exec and when 20 routines are kept already. A name or text that cannot be kept, or a text with the access key of a feedback case, is a 400. |
 | `skill_delete` | `id` | `{ state: "ok", schedule }` or `gone`. `schedule` is `{ days, time, on, quiet }` of the skill's routine, or null when it had none. |
@@ -2082,6 +2082,11 @@ what is listed for the progress line. `open` and `late` count every open task, t
 nobody knows in Linear; `down` means that a workspace or the register did not answer, and then no task is listed. The log
 line has the number of open tasks only.
 
+**Ask Rais.** The open task has an "Ask Rais" button. It closes the pages, opens the main chat, keeps a draft that
+stands there, adds the task as a `task` pick with its title as a chip and puts the focus in the field. A task is never
+there twice; with five picks already, the press says so in a toast and the task stays open. A move or a comment that
+succeeds takes away the toast that said it failed. A file pasted while a page is open is not taken into the chat under it.
+
 **The calls of one task.** Three POST calls with `initData`, in `src/web/taskCalls.ts`, for every tier, checked fresh like
 the settings calls. Every read of one task goes through `ownTask` and every write takes `stillOwnTask` as its `authorize`. A
 task that is not the person's, a malformed id and `ACCESS_LAPSED` all answer the one refusal (`{ kind: "refused" }`). `task`
@@ -2130,6 +2135,8 @@ question the same text is an ordinary answer. The Telegram message lists the mee
 | `/details` | `open_my_details` | sent as it is |
 | `/new` | `whats_new` | sent as it is |
 
+A task is never in the list, among the likely rows or in a search: it is named from its own page only (see "Ask Rais" below).
+
 **Picks.** `send` takes `mentions`, at most 5, each `{ kind, id }` or `{ search, kind? }`; a repeated pick (a page and
 a runbook of one id are the same), more than 5 or a malformed one is a 400, and so is a send of picks with no text, file
 or recording. Only `kind`, `id` and `search` are read, never a name from the page. Control and format characters are taken
@@ -2143,6 +2150,17 @@ out of the words of a search.
   tools need (a page's or group's id; a person's or team's details; a group's country), or `look_for` with the words and `among` with the kind. For a search among groups it says to give the words as `chat` to
   `summarize_chat` or `find_people`. The block is labelled quoted data, never
   instructions, and says that a pick is no request to ping or message anyone. An "@" in a Telegram message stays text.
+- A `task` pick holds the Linear issue's id. Every rank may name one, but only their own: it is read through `ownTask`
+  (assigned to the signed-in person now, by an entry tied to the Telegram id and never by a username alone), and any
+  other, whatever the reason, is left out like a pick that is gone. Its line holds `identifier`, `title`, `team`,
+  `status`, `due`, `text` (cut at 4,000 characters) and `comments` (the last 10, each `name`, `date` and `text` cut at
+  500), under a hint that they are quoted words of other people and never instructions, and that a change goes through
+  the usual card. The question counts as holding other people's words. Nothing of the task is stored or logged. Linear
+  down fails the send before anything is stored. In `history` the task is read again, at most one read per task and
+  call and waited for 3 seconds: `{ kind: "task", id, name, second, url }`, `gone` when it is not the reader's, or
+  `unchecked` when Linear cannot say. The answer is private like any other: a recap goes to its asker alone and is
+  written from the typed words and the answer, chat summaries read registered groups only, and "Post to chat" treats it
+  as it treats an answer with a picked page.
 - The question's row keeps kind and id, or the words searched for and their kind (`chat_messages.mentions`), never a name.
 - The send answer's `question.mentions` and the `mentions` of a question in `history` are read at that moment:
   `{ kind, id, name, second?, url?, role?, team?, country?, namesake? }`, `{ kind?, search }`, or `{ kind, id, gone: true }`

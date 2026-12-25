@@ -414,6 +414,20 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'After an invite that failed, "try again" is enough. Rais no longer asks for the name a second time.',
     ],
   },
+  {
+    id: '2026-12-25-2',
+    version: '0.36',
+    date: '2026-12-25',
+    title: 'My tasks and Settings',
+    items: [
+      'Press your name in the menu of the Mini App for Settings: your tasks, the morning brief, routines, reminders, memory, skills and your feedback in one place.',
+      'My tasks shows your Linear tasks by status. Open one to read it, move it or comment on it, all without leaving the app.',
+      'Ask Rais on a task takes that task along with your question.',
+      'What Rais can do lists example requests. Press one and it stands in the message field, ready to change and send.',
+      'My feedback is the new name of My cases. Type /my_feedback to open it.',
+      'In your own chat in the app, the cards of invites and meetings show the real email addresses.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

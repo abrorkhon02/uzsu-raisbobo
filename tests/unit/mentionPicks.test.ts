@@ -15,6 +15,7 @@ describe('the picks of a send', () => {
 
   it.each([
     ['an unknown kind', { kind: 'secret', id: 'x' }],
+    ['a search among tasks', { kind: 'task', search: 'hall' }],
     ['an id without a kind', { id: 'x' }],
     ['an id with a line break', { kind: 'page', id: 'a\nb' }],
     ['an id of 81 characters', { kind: 'page', id: 'a'.repeat(81) }],

@@ -49,7 +49,7 @@ describe('private chats', () => {
     const sent = h.tg.messagesTo(TG.amina.id);
     expect(sent).toHaveLength(1);
     for (const message of sent) expect(message.payload.parse_mode).toBe('HTML');
-    expect(String(sent[0]!.payload.text)).toContain("<b>What's new in Rais</b> · 1/7\n\n<b>Rais 0.35</b> · 25 Dec 2026 · Routines\n<blockquote expandable>• Tell Rais to do something regularly");
+    expect(String(sent[0]!.payload.text)).toContain("<b>What's new in Rais</b> · 1/8\n\n<b>Rais 0.36</b> · 25 Dec 2026 · My tasks and Settings\n<blockquote expandable>• Press your name in the menu");
     expect(sent[0]!.payload.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Older ›', callback_data: 'wn:2' }]] });
   });
 
