@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Rais</title>
-<link rel="stylesheet" href="/app/assets/chat.css?v=2535069b68e1">
+<link rel="stylesheet" href="/app/assets/chat.css?v=ac276f163d93">
 <link rel="stylesheet" href="/app/assets/sources.css?v=910683ba9dac">
 <link rel="stylesheet" href="/app/assets/linkQuestion.css?v=5e9478543dec">
 <link rel="stylesheet" href="/app/assets/press.css?v=fb127bb06014">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script type="module" src="/app/assets/chat.js?v=34d43ac55777"></script>
+<script type="module" src="/app/assets/chat.js?v=614a4a538472"></script>
 </head>
 <body>
 <svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
@@ -21,7 +21,15 @@
   <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16h.01"/></symbol>
   <symbol id="i-retry" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-tasks" viewBox="0 0 24 24"><path d="M4 6l2 2 3-3M4 14l2 2 3-3M13 7h7M13 15h7"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-st-backlog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-linecap="butt" stroke-dasharray="2.6 3.1"/></symbol>
+  <symbol id="i-st-todo" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></symbol>
+  <symbol id="i-st-progress" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7a5 5 0 0 1 0 10z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-st-review" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 12V7a5 5 0 1 1-5 5z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-st-done" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.2" fill="currentColor" stroke="none"/><path class="tkknock" d="M7.6 12.4l3 3 5.8-6.2"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
   <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.2 14.2a4.6 4.6 0 0 0 7.6 0"/><path d="M9 9.6h.01M15 9.6h.01"/></symbol>
@@ -100,7 +108,7 @@
         <button role="menuitem" type="button" data-action="attach-file"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-file"/></svg><span>File</span></button>
         <button role="menuitem" type="button" data-action="attach-camera" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-camera"/></svg><span>Camera</span></button>
         <button role="menuitem" type="button" data-action="feedback-open" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-flag"/></svg><span>Feedback</span></button>
-        <button role="menuitem" type="button" data-action="cases-open" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-inbox"/></svg><span>My cases</span></button>
+        <button role="menuitem" type="button" data-action="cases-open" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-inbox"/></svg><span>My feedback</span></button>
       </div>
     </div>
     <div class="pill rec" id="rec" role="group" aria-label="Recording" hidden>

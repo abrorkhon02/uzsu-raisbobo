@@ -21,6 +21,7 @@ import { resolveSkill, type ResolvedSkill } from '../skills/resolve';
 import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, MentionPick, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
 import type { RoutinePayload } from '../tools/actions';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
+import type { TaskReads } from '../reminders/ownTask';
 import { sendScheduledAnswer, type ScheduledRun } from './scheduledAnswer';
 import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeepSummary, type KeptAnswer } from './keepAnswer';
@@ -51,6 +52,8 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
 export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberPage' | 'pages' | 'spend' | 'transcribe' | 'work' | 'brief' | 'briefRecipients'> & {
   /** The Berlin hour the morning brief comes at, which the app shows. */
   briefHour?: number;
+  /** What finds a person's open Linear tasks, for the Settings page. */
+  tasks: TaskReads;
   /** What a question may name with "@", and what the web chat's list offers. */
   mentions: Mentions;
   /** The bot's own username, once known: t.me links to it stay clickable, as in the chat. */
@@ -533,7 +536,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     askerText: text,
     ...(input.thread === true ? { thread: true as const } : {}),
     ...(input.scheduled === undefined ? {} : { scheduled: true as const, ...(input.scheduled.quiet ? { quiet: true as const } : {}) }),
-    ...(input.othersText === true ? { othersText: true as const } : {}),
+    ...(input.othersText === true || picks.othersText === true ? { othersText: true as const } : {}),
     ...(changes === undefined ? {} : { changes }),
     ...(input.quoted === undefined && changes === undefined ? {} : { quoted: joinOrigins(input.quoted, changes?.origins) }),
     // A follow-up carries the page's question and Markdown as quoted context; the runner allows only the follow-up reads.

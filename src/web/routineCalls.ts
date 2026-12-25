@@ -1,6 +1,7 @@
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { nextReminderDue } from '../chatReminders';
 import { logError } from '../logger';
+import type { Reader } from '../mentions/mentions';
 import { briefOf } from '../mentions/skills';
 import type { SavedRoutine } from '../services/actions';
 import { briefState, setBrief, type BriefState } from '../skills/briefRoutine';
@@ -33,6 +34,9 @@ const BRIEF = 'brief';
 
 const BAD: ChatOutcome = { kind: 'bad_request' };
 const stated = (state: string, more: object = {}): ChatOutcome => ({ kind: 'ok', body: { state, ...more } });
+
+/** The hour the morning brief of this person comes at unless they set their own; undefined for who gets none. */
+export const briefHourOf = (answer: Pick<AnswerTurnDeps, 'brief' | 'briefRecipients' | 'briefHour'>, reader: Reader): number | undefined => (briefOf(answer, reader) === undefined ? undefined : answer.briefHour);
 
 /** A routine as the pages show it. */
 const shown = ({ id, title, text, skill, days, minuteOfDay, dueAt, enabled, paused, quiet }: Routine): object => ({
@@ -85,8 +89,6 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
     admitted(answer.access, userId, (rank) => (mayChange(userId) ? work(rank) : Promise.resolve({ kind: 'limited' })));
   /** A change of a routine: nobody below leadership has one. */
   const changingOwn = (userId: number, work: (rank: AnswerRank) => Promise<ChatOutcome>): Promise<ChatOutcome> => changing(userId, (rank) => (rank === 'exec' ? work(rank) : Promise.resolve(stated('gone'))));
-
-  const briefHourOf = (userId: number, rank: AnswerRank): number | undefined => (briefOf(answer, { userId, rank }) === undefined ? undefined : answer.briefHour);
 
   /** The form of a card stored `saved`: its card ends as saved. What is stored stays so, whatever becomes of the card. */
   async function endCard(userId: number, card: string | undefined, saved: SavedRoutine): Promise<void> {
@@ -141,7 +143,7 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
     routines: (userId) =>
       fieldList(answer, userId, async (rank) => {
         if (rank !== 'exec') return { kind: 'ok', count: 0, body: { routines: [], mayPlan: false } };
-        const hour = briefHourOf(userId, rank);
+        const hour = briefHourOf(answer, { userId, rank });
         const [brief, own] = await Promise.all([hour === undefined ? [] : briefState(store, userId, hour, clock()).then((brief) => [shownBrief(brief)]), store.routines.list(userId)]);
         const routines = [...brief, ...own.map(shown)];
         return { kind: 'ok', count: routines.length, body: { routines, mayPlan: true } };
@@ -183,7 +185,7 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
       const times = readTimes(days, time);
       if (times === null || (quiet !== undefined && typeof quiet !== 'boolean') || (on !== undefined && on !== true) || !absentOrId(card)) return BAD;
       const plan = { ...times, ...(on === true ? { on: true as const } : {}) };
-      if (id === BRIEF) return text !== undefined || quiet !== undefined ? BAD : changing(userId, (rank) => changeBrief(userId, briefHourOf(userId, rank), plan, card));
+      if (id === BRIEF) return text !== undefined || quiet !== undefined ? BAD : changing(userId, (rank) => changeBrief(userId, briefHourOf(answer, { userId, rank }), plan, card));
       const asked = text === undefined ? undefined : wordsOf(text, ROUTINE_TEXT_MAX);
       if (!isId(id) || asked === null) return BAD;
       return changingOwn(userId, async () => {
@@ -223,7 +225,7 @@ export function routineCalls({ answer, mayChange, holdsKey }: RoutineCallDeps): 
       if (typeof on !== 'boolean' || (id !== BRIEF && !isId(id))) return BAD;
       return changingOwn(userId, async (rank) => {
         if (id === BRIEF) {
-          if (briefHourOf(userId, rank) === undefined) return stated('gone');
+          if (briefHourOf(answer, { userId, rank }) === undefined) return stated('gone');
           await store.routines.setBriefOn(userId, on);
           return stated('ok');
         }

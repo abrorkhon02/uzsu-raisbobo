@@ -1335,7 +1335,11 @@ export class Assistant {
     const facts = turn.context.turn;
     const people = (lines: readonly ContextLine[]): string[] => lines.filter((line) => !line.bot).map((line) => line.text);
     noteMeetLinks(facts, people(recent));
-    if (facts !== undefined) facts.typedBefore = recent.filter((line) => typedBy(line, key.askerId)).map((line) => typedPart(line.text));
+    if (facts !== undefined) {
+      facts.typedBefore = recent.filter((line) => typedBy(line, key.askerId)).map((line) => typedPart(line.text));
+      const before = askedBackAbout(recent, key.askerId);
+      if (before !== '') facts.askedBefore = before;
+    }
     const [earlier, recalled, otherChats] = await Promise.all([before(), this.autoRecall(key, turn.text, recent), this.otherChats(key)]);
     const { summary, brief, older, gap } = earlier;
     const blocks: string[] = [];
@@ -1746,6 +1750,19 @@ function answerText(content: Anthropic.ContentBlock[], citations: Citations): st
 function addTurnUrl(urls: Set<string>, raw: string): void {
   const normalized = normalizeTurnUrl(raw);
   if (normalized !== null) urls.add(normalized);
+}
+
+/**
+ * What this person typed in the messages right before Rais's newest answer, of one row or several, when that answer asks
+ * something back. The first line of anybody else, or one only passed on, ends the run.
+ */
+function askedBackAbout(lines: readonly ContextLine[], askerId: number): string {
+  let at = lines.findLastIndex((line) => line.bot);
+  let asks = false;
+  for (; at >= 0 && lines[at]!.bot; at -= 1) asks ||= lines[at]!.text.includes('?');
+  const run: string[] = [];
+  for (; asks && at >= 0 && typedBy(lines[at]!, askerId); at -= 1) run.unshift(typedPart(lines[at]!.text));
+  return run.join('\n');
 }
 
 /** Where the short-term window of a turn is read: this chat, conversation and thread, for the asker at the turn's tier. */

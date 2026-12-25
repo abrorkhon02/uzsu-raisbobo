@@ -106,6 +106,13 @@ describe('WorkspaceLinearClient', () => {
 
     await linear.addComment('OPS:ops-uuid-12', 'hello');
     expect(ops.mutations).toEqual([{ method: 'addComment', args: ['ops-uuid-12', 'hello'] }]);
+
+    it.comments['it-uuid-7'] = [{ id: 'c1', body: 'hi', createdAt: '2026-11-07T10:00:00.000Z', authorName: 'Amina', own: false }];
+    expect(await linear.listComments('IT:it-uuid-7', 10)).toEqual([{ id: 'IT:c1', body: 'hi', createdAt: '2026-11-07T10:00:00.000Z', authorName: 'Amina', own: false }]);
+    expect(await linear.listComments('OPS:ops-uuid-12', 10)).toEqual([
+      { id: 'OPS:comment-1', body: 'hello', createdAt: '2026-11-08T12:00:00.000Z', authorName: 'RaisBobo', own: true },
+    ]);
+    expect(it.reads).toContain('listComments');
   });
 
   it('matches a user by email across every workspace and names the id by email', async () => {

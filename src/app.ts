@@ -60,6 +60,7 @@ import { SpendLedger } from './model/spend';
 import type { Transcriber } from './model/transcribe';
 import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
+import { LinearUsers } from './reminders/dueReads';
 import { homeTeam, NO_GROUPS } from './reminders/departments';
 import { ActionService, type SavedRoutine } from './services/actions';
 import { confirmCards, type ConfirmOutcome, type PressedCards } from './services/confirmCards';
@@ -149,6 +150,10 @@ export interface AppOptions {
   brief?: BriefProvider;
   /** BRIEF_HOUR: when the morning brief comes to those who set no time of their own; absent, the chat tools know no brief. */
   briefHour?: number;
+  /** The Linear users of every workspace; without it they are read through `linear`. */
+  linearUsers?: LinearUsers;
+  /** DONE_STATE_NAME: the Settings page counts a task in this state as done. */
+  doneStateName: string;
   /** BRIEF_TELEGRAM_ID; read only by the fallback register, when `register` is absent. */
   briefTelegramId?: number;
   /**
@@ -533,7 +538,8 @@ export function createApp(options: AppOptions): App {
       })
     : null;
 
-  const mentions = new Mentions({ store: options.store, access, ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}) });
+  const tasks = { linear: options.linear, users: options.linearUsers ?? new LinearUsers([options.linear], clock), people: options.people, doneStateName: options.doneStateName };
+  const mentions = new Mentions({ store: options.store, access, tasks, clock, ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}) });
   const lock = new KeyedLock();
   const recaps =
     options.recaps === undefined || options.pages === undefined
@@ -687,6 +693,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, actions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
-    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

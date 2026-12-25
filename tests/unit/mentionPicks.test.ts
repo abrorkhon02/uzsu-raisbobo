@@ -9,12 +9,18 @@ describe('the picks of a send', () => {
     expect(parsePicks(pages(6))).toBeNull();
   });
 
+  it('takes a task of a workspace whose label has an underscore', () => {
+    const task = { kind: 'task', id: 'DE_IT:0b6f8c1e-3d57-4a4b-9a51-2f6d1c7e8a90' };
+    expect(parsePicks([task])).toEqual([task]);
+  });
+
   it('never takes a name from the page', () => {
     expect(parsePicks([{ kind: 'person', id: 'x1', name: 'Boss', second: 'Chair' }])).toEqual([{ kind: 'person', id: 'x1' }]);
   });
 
   it.each([
     ['an unknown kind', { kind: 'secret', id: 'x' }],
+    ['a search among tasks', { kind: 'task', search: 'hall' }],
     ['an id without a kind', { id: 'x' }],
     ['an id with a line break', { kind: 'page', id: 'a\nb' }],
     ['an id of 81 characters', { kind: 'page', id: 'a'.repeat(81) }],

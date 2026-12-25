@@ -93,7 +93,7 @@ const kept = (page: Page): string =>
   ]);
 
 describe('the feedback pages', () => {
-  it('sends a named report, says Sent, and opens My cases from there', async () => {
+  it('sends a named report, says Sent, and opens My feedback from there', async () => {
     const page = await open({
       people: () => ok({ people: [] }),
       send: () => ok({ state: 'sent', reference: 'F-12' }),
@@ -128,7 +128,7 @@ describe('the feedback pages', () => {
 
     await press(page, '.toast .onward');
 
-    expect([page.find('.fbmine').hidden, said(page, '.fbmine h2'), said(page, '.fbch')]).toEqual([false, 'My cases', 'A shared calendar']);
+    expect([page.find('.fbmine').hidden, said(page, '.fbmine h2'), said(page, '.fbch')]).toEqual([false, 'My feedback', 'A shared calendar']);
   });
 
   it('says Sent after an anonymous report, offers the key, closes on Done without asking, and keeps neither the key nor the text', async () => {
@@ -310,7 +310,7 @@ describe('the feedback pages', () => {
     expect(JSON.stringify([[...behind.storage], [...local]])).not.toContain('K7QM');
   });
 
-  it('offers Feedback and My cases in the menu only while the server says feedback is on', async () => {
+  it('offers Feedback and My feedback in the menu only while the server says feedback is on', async () => {
     const hidden = (page: Page): boolean[] => ['feedback-open', 'cases-open'].map((action) => page.find(`[data-action="${action}"]`).hidden);
 
     const on = await open();
@@ -584,7 +584,7 @@ describe('the feedback pages', () => {
     expect([arrived.find('.fbpage').hidden, arrived.find('.fbta').value]).toEqual([false, '']);
   });
 
-  it.each(['/cases', '/my-cases', '/My_Cases'])('opens My cases for %s and sends nothing', async (typed) => {
+  it.each(['/cases', '/my-cases', '/my-feedback', '/my_feedback', '/My_Cases'])('opens My feedback for %s and sends nothing', async (typed) => {
     const page = await open({ cases: () => ok({ cases: [] }) });
 
     await sendText(page, typed);
@@ -592,14 +592,25 @@ describe('the feedback pages', () => {
     expect([calls(page, 'cases').length, page.byId('text').value, page.requests.filter(({ path }) => path === '/api/chat/send')]).toEqual([1, '', []]);
   });
 
-  it('opens My cases for the start_param cases', async () => {
+  it('keeps /cases working and unlisted while /my_feedback is offered', async () => {
+    const page = await open({ cases: () => ok({ cases: [] }) });
+
+    await page.type(page.byId('text'), '/cases');
+    await flush();
+    const offered = page.byId('composer').querySelectorAll('.atpanel .n').map((node) => node.textContent);
+    await page.click(page.byId('go'));
+
+    expect([offered, offered.includes('/cases'), calls(page, 'cases').length]).toEqual([['/my_feedback'], false, 1]);
+  });
+
+  it('opens My feedback for the start_param cases', async () => {
     const page = await open({ cases: () => ok({ cases: [] }) }, {}, { startParam: 'cases', authDate: '1773144000' });
     await flush();
 
     expect(calls(page, 'cases')).toHaveLength(1);
   });
 
-  it('keeps Feedback and My cases in the plus menu past the daily limit', async () => {
+  it('keeps Feedback and My feedback in the plus menu past the daily limit', async () => {
     const page = await open({}, { '/api/chat/history': () => ok({ rows: [], mark: 'm', answering: false, limit: true }) });
     const shut = (action: string): boolean => page.find(`[data-action="${action}"]`).disabled;
 

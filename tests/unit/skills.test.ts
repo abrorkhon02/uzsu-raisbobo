@@ -75,7 +75,7 @@ describe('the name of a skill', () => {
 
   it('is taken by every command the Mini App answers itself, other spellings included', () => {
     const names = PAGE_COMMANDS.flatMap(({ name, also = [] }) => [name, ...also]);
-    expect(names).toEqual(expect.arrayContaining(['feedback', 'my-cases', 'routines', 'commands']));
+    expect(names).toEqual(expect.arrayContaining(['feedback', 'my_feedback', 'my-cases', 'routines', 'reminders', 'settings', 'commands']));
     expect(names.filter((name) => skillName(name) !== 'taken')).toEqual([]);
   });
 

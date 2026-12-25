@@ -297,16 +297,33 @@ export function parseInline(src, links = true, depth = 0) {
 
 const FENCE_OPEN = /^\s*```/;
 const FENCE_CLOSE = /^\s*```\s*$/;
-const HEADING = /^(#{1,6})\s+(.+?)\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 const BOLD_ONLY = /^\*\*([^*\n]+?)\*\*([\uFDD0-\uFDEF]*)\s*:?([\uFDD0-\uFDEF]*)$/;
 
+/** The most columns and cells, the head included, a table is drawn with. */
+const TABLE_COLUMNS = 20;
+const TABLE_CELLS = 2000;
+
+/** The marks and the text of a heading, or null. In steps, not one pattern, whose time would grow with the cube of a run of spaces. */
+function headingOf(line) {
+  const hashes = /^#{1,6}(?=\s)/.exec(line)?.[0];
+  const raw = hashes === undefined ? '' : line.slice(hashes.length).trim();
+  if (raw === '' || /[\r\u2028\u2029]/.test(raw)) return null;
+  // Closing marks go, the source numbers after them stay.
+  let end = raw.length;
+  while (/[\uFDD0-\uFDEF]/.test(raw[end - 1] ?? '')) end -= 1;
+  let mark = end;
+  while (raw[mark - 1] === '#') mark -= 1;
+  const closed = mark < end && /\s/.test(raw[mark - 1] ?? '');
+  return { level: hashes.length, text: closed ? raw.slice(0, mark).trimEnd() + raw.slice(end) : raw };
+}
+
 const isBlank = (line) => line.trim() === '';
 const isItem = (line) => ITEM.test(line) && !RULE.test(line);
 const startsTable = (line, next) => line.includes('|') && next !== undefined && next.includes('|') && TABLE_RULE.test(next);
-const startsBlock = (line, next) => FENCE_OPEN.test(line) || HEADING.test(line) || isItem(line) || RULE.test(line) || startsTable(line, next);
+const startsBlock = (line, next) => FENCE_OPEN.test(line) || headingOf(line) !== null || isItem(line) || RULE.test(line) || startsTable(line, next);
 
 function splitRow(line) {
   let row = line.trim();
@@ -327,8 +344,15 @@ function splitRow(line) {
   return cells;
 }
 
+/** The cells of a row in a table of this many columns; the last one drawn holds the columns past the limit as text. */
+function cellsOf(line, columns) {
+  const cells = splitRow(line).slice(0, columns);
+  return cells.length <= TABLE_COLUMNS ? cells : [...cells.slice(0, TABLE_COLUMNS - 1), cells.slice(TABLE_COLUMNS - 1).join(' | ')];
+}
+
 function tableNode(header, rows) {
   const width = header.length;
+  const labels = header.map((cell) => textOf(parseInline(cell)));
   const head = { tag: 'tr', children: header.map((cell) => ({ tag: 'th', attrs: { scope: 'col' }, children: parseInline(cell) })) };
   const body = rows.map((row) => ({
     tag: 'tr',
@@ -336,7 +360,7 @@ function tableNode(header, rows) {
       const children = parseInline(row[at] ?? '');
       return at === 0
         ? { tag: 'th', attrs: { scope: 'row' }, children }
-        : { tag: 'td', attrs: { 'data-l': textOf(parseInline(header[at])) }, children };
+        : { tag: 'td', attrs: { 'data-l': labels[at] }, children };
     }),
   }));
   return {
@@ -372,6 +396,7 @@ function buildList(entries, start, depth) {
 
 /** Flat entries and blocks in document order: openers (h1, h2, bold-only paragraph) and ready nodes. */
 export function readBlocks(markdown) {
+  let heading = null;
   const lines = markdown.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').split('\n');
   const blocks = [];
   let i = 0;
@@ -390,21 +415,25 @@ export function readBlocks(markdown) {
       blocks.push({ node: { tag: 'pre', attrs: { tabindex: '0' }, children: [{ tag: 'code', children: [code.join('\n')] }] } });
     } else if (RULE.test(line)) {
       i += 1;
-    } else if (HEADING.test(line)) {
-      const [, hashes, raw] = HEADING.exec(line);
-      const text = raw.replace(/\s+#+([\uFDD0-\uFDEF]*)$/, '$1');
-      if (hashes.length <= 2) blocks.push({ opener: text });
+    } else if ((heading = headingOf(line)) !== null) {
+      const { level, text } = heading;
+      if (level <= 2) blocks.push({ opener: text });
       else blocks.push({ node: { tag: 'h3', children: parseInline(text) } });
       i += 1;
     } else if (startsTable(line, lines[i + 1])) {
-      const header = splitRow(line);
+      const columns = splitRow(line).length;
+      const header = cellsOf(line, columns);
+      const mostRows = Math.floor(TABLE_CELLS / header.length) - 1;
       const rows = [];
+      const rest = [];
       i += 2;
       while (i < lines.length && !isBlank(lines[i]) && lines[i].includes('|')) {
-        rows.push(splitRow(lines[i]));
+        if (rows.length < mostRows) rows.push(cellsOf(lines[i], columns));
+        else rest.push(lines[i].trim());
         i += 1;
       }
       blocks.push({ node: tableNode(header, rows) });
+      if (rest.length > 0) blocks.push({ node: { tag: 'p', children: parseInline(rest.join('\n')) } });
     } else if (isItem(line)) {
       const entries = [];
       while (i < lines.length) {

@@ -13,7 +13,7 @@ export const memberMenu: Menu = [
 
 const feedbackEntries: Menu = [
   { command: 'feedback', description: feedbackCopy.command },
-  { command: 'cases', description: 'Your sent feedback' },
+  { command: 'my_feedback', description: 'Your feedback' },
 ];
 const calendarEntry = { command: 'calendar', description: 'Rais Google account' };
 const ideasEntry = { command: 'ideas', description: 'Ideas sent to the developer' };

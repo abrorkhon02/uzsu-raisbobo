@@ -279,12 +279,15 @@ export interface ChatMessageRecord {
   mentions?: readonly MentionPick[];
 }
 
-/** What a person may name with "@" in the web chat; a runbook is a page whose title says so. */
-export const MENTION_KINDS = ['person', 'page', 'runbook', 'team', 'group'] as const;
+/** What the "@" list of the web chat offers; a runbook is a page whose title says so. */
+export const LISTED_KINDS = ['person', 'page', 'runbook', 'team', 'group'] as const;
+export type ListedKind = (typeof LISTED_KINDS)[number];
+/** What a question may name. A task of one's own is named from its page only, by the id of its Linear issue. */
+export const MENTION_KINDS = [...LISTED_KINDS, 'task'] as const;
 export type MentionKind = (typeof MENTION_KINDS)[number];
 
 /** One thing a question names with "@", or words to look for, among one kind when it names one. Never a name: that is read again for each reader. */
-export type MentionPick = { kind: MentionKind; id: string } | { kind?: MentionKind; search: string };
+export type MentionPick = { kind: MentionKind; id: string } | { kind?: ListedKind; search: string };
 
 /**
  * The reply a web chat question carries: the id of the message replied to (no foreign key, never read to build a

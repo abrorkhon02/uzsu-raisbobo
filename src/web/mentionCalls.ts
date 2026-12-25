@@ -1,8 +1,9 @@
 import { MembershipUnknown } from '../access';
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { logError } from '../logger';
+import { guideExamples } from '../model/guide';
 import type { ShownPick } from '../mentions/mentions';
-import { isMentionKind } from '../mentions/picks';
+import { isListedKind } from '../mentions/picks';
 import { skillsOf } from '../mentions/skills';
 import type { AnswerRank, ChatContextRow, MentionPick } from '../store/types';
 import { clockTime, nextRun, readTimes } from '../skills/due';
@@ -77,7 +78,7 @@ export function mentionCalls({ answer, mayChange, holdsKey }: MentionCallDeps): 
     calls: {
       /** The rows of the "@" list for what is typed, among one kind when the request names one. */
       async mentions(userId, { query, kind }) {
-        if (typeof query !== 'string' || (kind !== undefined && !isMentionKind(kind))) return { kind: 'bad_request' };
+        if (typeof query !== 'string' || (kind !== undefined && !isListedKind(kind))) return { kind: 'bad_request' };
         return fieldList(answer, userId, async (rank) => {
           const list = await answer.mentions.list({ userId, rank }, query, kind);
           return list === null ? { kind: 'bad_request' } : { kind: 'ok', body: list };
@@ -88,9 +89,10 @@ export function mentionCalls({ answer, mayChange, holdsKey }: MentionCallDeps): 
       skills: (userId) =>
         fieldList(answer, userId, async (rank) => {
           const reader = { userId, rank };
-          const [own, builtIn] = await Promise.all([answer.store.skills.list(userId), answer.assistant.toolNames(reader).then((offered) => skillsOf(answer, reader, offered))]);
+          const [own, offered] = await Promise.all([answer.store.skills.list(userId), answer.assistant.toolNames(reader)]);
+          const builtIn = await skillsOf(answer, reader, offered);
           const list = [...own, ...builtIn];
-          return { kind: 'ok', count: list.length, body: { skills: list } };
+          return { kind: 'ok', count: list.length, body: { skills: list, examples: guideExamples(rank, offered) } };
         }),
 
       /** Saves a skill of the person, a new one or, by its id, one they have. The undo of a deletion brings its schedule along. */

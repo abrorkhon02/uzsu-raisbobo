@@ -28,11 +28,15 @@ export interface OpenOptions {
   storage?: Map<string, string>;
   /** The path of the page; the answer page finds its answer in it. */
   pathname?: string;
+  /** The query of the page's address, with its question mark. */
+  search?: string;
   startParam?: string;
   /** When this launch of the Mini App was signed. */
   authDate?: string;
   /** The Telegram id of the person the launch names. */
   userId?: number;
+  /** Their first name, without which the menu has no row for them. */
+  userName?: string;
   /** Telegram's question whether the bot may write, in a client that can ask; the person has not allowed it yet. */
   requestWriteAccess?: () => void;
   /** A mouse rather than a finger. */
@@ -132,7 +136,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
   const events = new Map<string, Array<() => void>>();
   const webApp = {
     initData: 'query_id=TEST',
-    initDataUnsafe: { ...(options.startParam === undefined ? {} : { start_param: options.startParam }), ...(options.authDate === undefined ? {} : { auth_date: options.authDate }), ...(options.userId === undefined ? {} : { user: { id: options.userId } }) },
+    initDataUnsafe: { ...(options.startParam === undefined ? {} : { start_param: options.startParam }), ...(options.authDate === undefined ? {} : { auth_date: options.authDate }), ...(options.userId === undefined ? {} : { user: { id: options.userId, ...(options.userName === undefined ? {} : { first_name: options.userName }) } }) },
     colorScheme: 'light',
     viewportHeight: options.telegramHeight,
     ...(options.requestWriteAccess === undefined ? {} : { isVersionAtLeast: () => true, requestWriteAccess: options.requestWriteAccess }),
@@ -164,7 +168,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
     vi.stubGlobal('addEventListener', () => {});
     vi.stubGlobal('scrollTo', () => {});
   }
-  vi.stubGlobal('location', { pathname: options.pathname ?? '/', hash: '#tgWebAppData=TEST', assign: (url: string) => navigations.push(url), replace: (url: string) => navigations.push(url) });
+  vi.stubGlobal('location', { pathname: options.pathname ?? '/', search: options.search ?? '', hash: '#tgWebAppData=TEST', assign: (url: string) => navigations.push(url), replace: (url: string) => navigations.push(url) });
   const posted: string[] = [];
   const viewEvents = new Map<string, Set<(type: string, data: unknown) => void>>();
   const emitView = (type: string, data: unknown): void => [...(viewEvents.get(type) ?? [])].forEach((listener) => listener(type, data));

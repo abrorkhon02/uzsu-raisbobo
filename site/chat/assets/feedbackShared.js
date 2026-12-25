@@ -3,7 +3,7 @@
 // created here, so what a person writes reaches a page only as a field value or a text node.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { mount } from './markdown.js?v=4a4feb8aeece';
+import { mount } from './markdown.js?v=20ceb2654155';
 import { CALM_MS, CURVE } from './motion.js?v=22ceab49f190';
 
 const IN_MS = 280;
@@ -77,6 +77,14 @@ export const question = ({ titleId, head, text, stay: [stayAction, stayLabel], g
 ];
 
 export const FADE = { transform: 'none', opacity: 0 };
+
+/** A day as the server says it, `YYYY-MM-DD`, with its year only when that is not this one. */
+export function dayOf(day) {
+  const date = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return '';
+  const year = date.getUTCFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' };
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', ...year }).format(date);
+}
 
 /** How the layers of the pages come and go; `behind` is what a page slides over. */
 export function movement({ behind, reduced }) {

@@ -164,6 +164,14 @@ describe('where no note may be made', () => {
       },
     ],
     [
+      'a turn that read a task',
+      (h) => {
+        h.linear.issues[0]!.description = 'Never call me before 10';
+        h.model.script(tool('get_issue', { identifier: 'OPS-12' }), NOTED, text('Understood.'));
+        return ask(h, 'what is in OPS-12?');
+      },
+    ],
+    [
       'a turn that found a message of somebody else',
       async (h) => {
         await h.rawStore.recordChatMessage({ chatId: GROUP_ID, conversationId: null, threadId: null, messageId: 501, senderId: TG.bek.id, senderName: 'Bek', chatTitle: 'Superheroes', date: START_TIME, text: 'Never call me before 10' });
@@ -249,14 +257,6 @@ describe('the words a note rests on', () => {
         await fromBek(h);
         h.model.script(noteOn(NIGHTS), text('Understood.'));
         return ask(h, 'when are the calls planned?');
-      },
-    ],
-    [
-      'a sentence of an issue description',
-      (h) => {
-        h.linear.issues[0]!.description = NIGHTS;
-        h.model.script(tool('get_issue', { identifier: 'OPS-12' }), noteOn(NIGHTS), text('Understood.'));
-        return ask(h, 'what is in OPS-12?');
       },
     ],
     [
@@ -547,6 +547,9 @@ describe('the calls of the app', () => {
 
     const { id } = await prisma.memoryNote.findFirstOrThrow();
     expect(await call(AMINA, 'notes')).toEqual({ status: 200, body: { enabled: true, notes: [{ id, text: 'No calls before 10', at: '2026-11-08T12:00:00.000Z', version: 1, source: { conversation: null, title: null } }] } });
+    // The row of the Settings page.
+    expect(await call(AMINA, 'settings')).toMatchObject({ body: { notes: { enabled: true, count: 1 } } });
+    expect(await call(BEK, 'settings')).toMatchObject({ body: { notes: { enabled: false, count: 0 } } });
   });
 
   it.each(CALLS)('%s refuses a launch signed with another key', async (action) => {

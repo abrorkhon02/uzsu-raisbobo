@@ -931,6 +931,10 @@ describe('a file brought to a thread', () => {
     const taken = paste(page, 'Quarterly numbers');
 
     expect([note(page), taken]).toEqual([null, false]);
+
+    await ask(page, '/settings');
+    const under = [paste(page, ''), page.doc.body.querySelector('.stpage')?.hidden];
+    expect([note(page), ...under]).toEqual([null, false, false]);
   });
 });
 

@@ -5,7 +5,8 @@
 import './press.js?v=0d2309d2454c';
 import { applyTheme, caller, centered, el, icon } from './common.js?v=98a0073fd3a5';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=a2e088128397';
-import { mount } from './markdown.js?v=4a4feb8aeece';
+import { backSteps } from './layers.js?v=25f450368393';
+import { mount } from './markdown.js?v=20ceb2654155';
 
 const FIELDS = ['name', 'email', 'position'];
 const LABELS = { name: 'Full name', email: 'Email', position: 'Position' };
@@ -146,6 +147,14 @@ function boot() {
     webApp.onEvent?.('themeChanged', () => applyTheme(webApp));
   }
   applyTheme(webApp);
+
+  // Opened from Settings, the form has a way back to it, by the button, Telegram's Back and Escape. Otherwise a Back button left over from the chat goes.
+  const toSettings = () => location.replace(`/app?open=settings${location.hash}`);
+  const fromSettings = new globalThis.URLSearchParams(location.search).get('from') === 'settings';
+  if (fromSettings) {
+    header.append(mount(document, el('button', { class: 'mback', type: 'button', 'data-action': 'settings' }, icon('back'), el('span', null, 'Settings'))));
+    backSteps({ layers: [{ open: () => true, close: toSettings }], webApp })();
+  } else webApp?.BackButton?.hide?.();
 
   const call = caller(webApp?.initData ?? '');
   const details = createDetails({ api: { get: () => call('/api/details/get', {}), save: (values) => call('/api/details/save', values) }, draftWaiting: hasDraft });
@@ -312,6 +321,7 @@ function boot() {
   page.addEventListener('click', (event) => {
     const action = event.target.closest('[data-action]')?.dataset.action;
     if (action === 'close') closeApp();
+    else if (action === 'settings') toSettings();
     else if (action === 'chat') location.replace(`/app${location.hash}`);
     else if (action === 'reload') void details.load();
   });

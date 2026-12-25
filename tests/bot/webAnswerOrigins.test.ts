@@ -379,8 +379,8 @@ describe('a quote of an answer', () => {
 
     describe('and gets a fixed line in place of an answer', () => {
       /** The stored row of the line that answers a question about the quoted answer. */
-      async function lineOf(s: Started, body: object): Promise<{ markdown: string; stored: Record<string, unknown> }> {
-        const { answer, conversation } = answered(await ask(s, 'is that enough?', body));
+      async function lineOf(s: Started, body: object, question = 'is that enough?'): Promise<{ markdown: string; stored: Record<string, unknown> }> {
+        const { answer, conversation } = answered(await ask(s, question, body));
         const row = await s.h.rawStore.getChatMessage(AMINA, conversation?.id ?? null, answer!.id);
         return { markdown: answer!.markdown, stored: { ...row } };
       }
@@ -418,7 +418,7 @@ describe('a quote of an answer', () => {
         await exchange(s.h, null, QUESTION, 'lamps', AMINA, { text: 'The lamp budget is 40.', ...FROM });
         s.h.model.script(tool('set_reminder', { text: 'Receipts', due: '2026-11-13T09:00:00+01:00', target: 'me' }), new Error('overloaded'));
 
-        expect((await lineOf(s, { reply: REPLY })).stored).toMatchObject({ answerSourceChatIds: [MEMBERS] });
+        expect((await lineOf(s, { reply: REPLY }, 'remind me about the receipts on Friday')).stored).toMatchObject({ answerSourceChatIds: [MEMBERS] });
       });
     });
 

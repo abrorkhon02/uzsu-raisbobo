@@ -181,6 +181,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     knowledge: null,
     model,
     linear: client,
+    doneStateName: options.doneStateName ?? 'In Review',
     clock: () => now.value,
     botInfo: BOT_INFO,
     sleep: (ms) => {

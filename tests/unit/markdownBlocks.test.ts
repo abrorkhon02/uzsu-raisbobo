@@ -1,0 +1,37 @@
+import { expect, it } from 'vitest';
+import { readBlocks, type TreeNode } from '../../site/chat/assets/markdown.js';
+
+const wordsOf = (node: TreeNode | string): string => (typeof node === 'string' ? node : node.tag === 'br' ? '\n' : (node.children ?? []).map(wordsOf).join(''));
+const all = (node: TreeNode | string, ...tags: string[]): TreeNode[] => (typeof node === 'string' ? [] : [...(tags.includes(node.tag) ? [node] : []), ...(node.children ?? []).flatMap((child) => all(child, ...tags))]);
+const nodesOf = (markdown: string): TreeNode[] => readBlocks(markdown).map((block) => block.node!);
+
+it('reads a heading with a long run of spaces before line separators in under a second', () => {
+  const start = performance.now();
+
+  readBlocks(`#${' '.repeat(5000)}\u2028x\u2028y`);
+
+  expect(performance.now() - start).toBeLessThan(1000);
+});
+
+it('takes a heading without the spaces around it and the marks that close it', () => {
+  expect(readBlocks('##  Plan of #1   ##  ')).toEqual([{ opener: 'Plan of #1' }]);
+});
+
+it('draws 20 columns of a table and puts the words of the others into the last one', () => {
+  const row = (letter: string, count: number): string => `|${Array.from({ length: count }, (_none, at) => `${letter}${at + 1}`).join('|')}|`;
+  const table = (count: number): string[][] => nodesOf([row('h', count), '|-'.repeat(count), row('c', count)].join('\n')).flatMap((node) => all(node, 'tr').map((line) => all(line, 'th', 'td').map(wordsOf)));
+
+  expect(table(20).map((cells) => [cells.length, cells.at(-1)])).toEqual([[20, 'h20'], [20, 'c20']]);
+  expect(table(22).map((cells) => [cells.length, cells.at(-1)])).toEqual([[20, 'h20 | h21 | h22'], [20, 'c20 | c21 | c22']]);
+});
+
+it('draws 2,000 cells of a table and shows the rows past them as text', () => {
+  const table = (rows: number): TreeNode[] => nodesOf(['a|b', '-|-', ...Array.from({ length: rows }, (_none, at) => `n${at + 1}|`)].join('\n'));
+
+  const [full, ...none] = table(999);
+  const [cut, rest] = table(1001);
+
+  expect([all(full!, 'th', 'td').length, none]).toEqual([2000, []]);
+  expect(all(cut!, 'th', 'td')).toHaveLength(2000);
+  expect([rest!.tag, wordsOf(rest!)]).toEqual(['p', 'n1000|\nn1001|']);
+});

@@ -4,9 +4,7 @@
 // or a text node.
 
 import { el, icon, keepsOpen, keepsVertical } from './common.js?v=98a0073fd3a5';
-import {
-  button, caller, countryName, FADE, field, HOLDS_KEY, kindOf, LIMIT, line, make, movement, NOT_SENT, pageHead, question, TOO_LONG,
-} from './feedbackShared.js?v=b652448ab28e';
+import { FADE, HOLDS_KEY, LIMIT, NOT_SENT, TOO_LONG, button, caller, countryName, dayOf, field, kindOf, line, make, movement, pageHead, question } from './feedbackShared.js?v=8a2ce4ac3ceb';
 
 /** Where a case stands, in the words and icons its sender reads. */
 const STATES = {
@@ -24,17 +22,9 @@ const NO_REPORT = 'No report has this key';
 const TRIES = 'Too many tries. Try later.';
 const NOT_OPENED = 'Couldn’t open. Try again.';
 const NOT_WITHDRAWN = 'Not withdrawn. Try again.';
-const NO_CASES = 'Couldn’t load cases';
-const NO_CASE = 'Couldn’t load the case';
-const GONE = 'No such case';
-
-/** A day as the server says it, `YYYY-MM-DD`, with its year only when that is not this one. */
-function dayOf(day) {
-  const date = new Date(`${day}T00:00:00Z`);
-  if (Number.isNaN(date.getTime())) return '';
-  const year = date.getUTCFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' };
-  return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', ...year }).format(date);
-}
+const NO_CASES = 'Couldn’t load your feedback';
+const NO_CASE = 'Couldn’t load this feedback';
+const GONE = 'This feedback is not here';
 
 /** A state's icon in its circle; the states that say work was done carry the accent. */
 const tile = (name, size) => el('span', { class: name === 'clock' || name === 'done' ? 'fbdot on' : 'fbdot', 'aria-hidden': 'true' }, icon(name, size));
@@ -44,7 +34,7 @@ const caseOf = (reply) => (reply.status === 200 && reply.body?.state === 'done' 
  * `api.feedback(op, fields)` is the call; `behind` what the page slides over; `toast` says words in the app's one toast; `opened` closes what else stands open, and
  * is false when that asks first and runs `then` once it has gone; `moved` follows every change of what is open here.
  */
-export function feedbackCases({ root, behind, api, reduced, toast, opened, moved, focusElse }) {
+export function feedbackCases({ root, behind, home, api, reduced, toast, opened, moved, focusElse }) {
   const { layer, slide, swap } = movement({ behind, reduced });
   const call = caller(api);
   const wide = () => globalThis.matchMedia?.('(min-width: 872px)').matches === true;
@@ -208,9 +198,9 @@ export function feedbackCases({ root, behind, api, reduced, toast, opened, moved
   const focusOn = (mark) => ((mark.action === undefined ? null : controlOf(mark)) ?? title).focus({ preventScroll: true });
 
   const headOf = () => {
-    if (view() === 'list') return 'My cases';
+    if (view() === 'list') return 'My feedback';
     if (view() === 'key') return 'Open with a key';
-    return state.proof?.reference === undefined ? 'Anonymous report' : `Case ${state.proof.reference}`;
+    return state.proof?.reference === undefined ? 'Anonymous report' : `Feedback ${state.proof.reference}`;
   };
 
   const paint = () => {
@@ -218,7 +208,7 @@ export function feedbackCases({ root, behind, api, reduced, toast, opened, moved
     if (at === null) return;
     title.textContent = headOf();
     page.setAttribute('aria-label', headOf());
-    backName.textContent = { list: 'Cases', key: 'Back' }[state.trail.at(-2)] ?? 'Chat';
+    backName.textContent = { list: 'My feedback', key: 'Back' }[state.trail.at(-2)] ?? state.home;
     for (const [name, node] of Object.entries(views)) node.hidden = name !== at;
 
     line(keyError, state.keyError);
@@ -429,7 +419,7 @@ export function feedbackCases({ root, behind, api, reduced, toast, opened, moved
     if (state.asking || state.sending || state.withdrawing || state.shown.status !== 'ok') return;
     const { reference } = state.proof;
     raise('withdraw', {
-      head: reference === undefined ? 'Withdraw this report?' : `Withdraw case ${reference}?`,
+      head: reference === undefined ? 'Withdraw this report?' : `Withdraw feedback ${reference}?`,
       text: 'It closes, and the readers see it as withdrawn.',
       stay: ['fbc-stay', 'Keep it'],
       go: ['fbc-withdraw', 'Withdraw'],
@@ -481,6 +471,7 @@ export function feedbackCases({ root, behind, api, reduced, toast, opened, moved
   const show = (trail, from) => {
     state.open = true;
     opener = from ?? null;
+    state.home = home();
     state.trail = trail;
     marks.length = 0;
     paint();

@@ -18,11 +18,25 @@ export function takePlace(location, history) {
   if (chat === null && message === null) return null;
   query.delete('chat');
   query.delete('message');
-  const rest = query.toString();
-  history.replaceState(history.state, '', `${location.pathname}${rest === '' ? '' : `?${rest}`}${location.hash}`);
+  rewrite(location, history, query);
   if (chat !== null && !CONVERSATION.test(chat)) return { conversation: null, message: null };
   const id = MESSAGE.test(message ?? '') ? Number(message) : null;
   return { conversation: chat, message: Number.isSafeInteger(id) ? id : null };
+}
+
+/** Puts the address without what was taken out of `query`; the hash with the launch data stays. */
+function rewrite(location, history, query) {
+  const rest = query.toString();
+  history.replaceState(history.state, '', `${location.pathname}${rest === '' ? '' : `?${rest}`}${location.hash}`);
+}
+
+/** Whether the address asks for Settings, as the way back from the details form does; taken out of it like the place. */
+export function takeSettings(location, history) {
+  const query = new globalThis.URLSearchParams(location.search);
+  if (query.get('open') !== 'settings') return false;
+  query.delete('open');
+  rewrite(location, history, query);
+  return true;
 }
 
 /**

@@ -719,7 +719,7 @@ export class ActionService {
 
   private shownWords(payload: ActionPayload): string {
     const { plain } = this.shownCard(payload, 'pending', berlinDate(this.options.clock()));
-    return isMeetingAction(payload) || payload.kind === 'linear_invite' ? redactAddresses(plain) : plain;
+    return memoryCardText(payload, plain);
   }
 
   /** No card stands: the one the question changes was pressed meanwhile. */

@@ -21,7 +21,7 @@ export interface Started {
   close: () => Promise<void>;
 }
 
-export interface ChatServerOptions extends Pick<HarnessOptions, 'calendar' | 'notion' | 'knowledgeIndex' | 'notionSources' | 'defaultModel' | 'brief'> {
+export interface ChatServerOptions extends Pick<HarnessOptions, 'calendar' | 'notion' | 'knowledgeIndex' | 'notionSources' | 'defaultModel' | 'brief' | 'linearClient'> {
   register: AccessRegister;
   webSearchDailyPerUser?: number;
   /** BRIEF_HOUR; absent, the pages show no brief. */
@@ -53,6 +53,7 @@ export async function startChatServer(options: ChatServerOptions): Promise<Start
     ...(options.pages === true ? { pages: PAGES } : {}),
     ...(options.defaultModel === undefined ? {} : { defaultModel: options.defaultModel }),
     ...(options.brief === undefined ? {} : { brief: options.brief }),
+    ...(options.linearClient === undefined ? {} : { linearClient: options.linearClient }),
     ...(options.briefHour === undefined ? {} : { briefHour: options.briefHour }),
     ...(options.newcomers === undefined ? {} : { newcomers: options.newcomers }),
     ...(options.calendar === undefined ? {} : { calendar: options.calendar }),

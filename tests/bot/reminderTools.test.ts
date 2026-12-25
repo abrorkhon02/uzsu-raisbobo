@@ -182,6 +182,28 @@ describe('a private reminder', () => {
     expect(stored.map((r) => [r.chatId, r.createdByTier, r.text])).toEqual([[TG.member.id, 'member', 'Submit the form']]);
   });
 
+  it('is set or canceled in a turn that read a task only when the person asks for it', async () => {
+    const h = await harness();
+    await seed(h, { text: 'Call Bek' });
+    const run = async (words: string, read = tool('get_issue', { identifier: 'OPS-12' }), privately = false) => {
+      h.model.script(
+        read,
+        tool('set_reminder', { text: 'Submit hours', due: DUE, target: 'me' }),
+        tool('cancel_reminder', { reminder: 'Call Bek' }),
+        text('Done.'),
+      );
+      await h.send(privately ? privateText(TG.amina, words) : groupText(TG.amina, GROUP_ID, `${BOT_MENTION} ${words}`));
+      return { set: (await activeIn(h, TG.amina.id)).map((entry) => entry.text), left: (await activeIn(h, GROUP_ID)).map((entry) => entry.text) };
+    };
+
+    expect(await run('what is in OPS-12?')).toEqual({ set: [], left: ['Call Bek'] });
+    // A project's description and a view's name are words of others too. A group without a register reads neither, so in private.
+    expect(await run('what is the project about?', tool('get_project', { project: 'Winter meetup' }), true)).toEqual({ set: [], left: ['Call Bek'] });
+    expect(await run('which views are there?', tool('list_views', {}), true)).toEqual({ set: [], left: ['Call Bek'] });
+    expect(await run('remind me about OPS-12 at 18:00')).toEqual({ set: ['Submit hours'], left: ['Call Bek'] });
+    expect(await run('read OPS-12 and cancel the reminder to call Bek')).toEqual({ set: ['Submit hours'], left: [] });
+  });
+
   it('stops an exec at 10 active private reminders', async () => {
     const h = await harness();
     for (let n = 0; n < 10; n += 1) await seed(h, { chatId: TG.amina.id, createdBy: TG.amina.id, text: `Personal ${n}` });

@@ -1,0 +1,500 @@
+import { describe, expect, it } from 'vitest';
+import { LinearError, type LinearIssue, type LinearState, type LinearUser } from '../../src/linear/types';
+import { WorkspaceLinearClient } from '../../src/linear/workspaces';
+import type { Started } from '../helpers/chatWeb';
+import { FakeLinear, STATES, TEAMS } from '../helpers/fakeLinear';
+import { TG } from '../helpers/harness';
+import { AMINA, BEK, call, MEMBER, MEMBERS, outcome, REFUSED, register, start } from '../helpers/webConversations';
+
+/** Every person and task here is invented. The harness starts on Sunday 8 November 2026, 13:00 in Berlin. */
+const [OPERATIONS, IT] = TEAMS as [(typeof TEAMS)[0], (typeof TEAMS)[0]];
+const amina: LinearUser = { id: 'amina', name: 'Amina K.', email: 'amina@uzsu.example' };
+const bek: LinearUser = { id: 'bek', name: 'Bek N.', email: 'bek@uzsu.example' };
+const lola: LinearUser = { id: 'lola', name: 'Lola T.', email: 'lola@uzsu.example' };
+
+const urlOf = (n: number): string => `https://linear.app/example/issue/T-${n}`;
+const task = (n: number, title: string, { id, name, email }: LinearUser, dueDate: string | null, team = OPERATIONS, state = 1, extra: Partial<LinearIssue> = {}): LinearIssue => ({
+  id: `issue-${n}`,
+  identifier: `T-${n}`,
+  title,
+  url: urlOf(n),
+  dueDate,
+  updatedAt: '2026-11-01T10:00:00.000Z',
+  team,
+  state: STATES[team.id]![state]!,
+  assigneeId: id,
+  assigneeName: name,
+  assigneeEmail: email,
+  description: null,
+  ...extra,
+});
+
+/** Two workspaces, DE and UK, with everybody in both. */
+function workspaces(de: LinearIssue[], uk: LinearIssue[] = []): { linearClient: WorkspaceLinearClient; de: FakeLinear; uk: FakeLinear } {
+  const users = [amina, bek, lola];
+  const fakes = { de: new FakeLinear({ users, issues: de }), uk: new FakeLinear({ users, issues: uk }) };
+  return { ...fakes, linearClient: new WorkspaceLinearClient([{ label: 'DE', client: fakes.de }, { label: 'UK', client: fakes.uk }]) };
+}
+
+const tasks = async (server: Started, userId = AMINA, body: object = {}): Promise<unknown> => outcome(await call(server, 'tasks', body, userId));
+const settings = async (server: Started, userId = AMINA): Promise<unknown> => outcome(await call(server, 'settings', {}, userId));
+const taskOf = async (server: Started, id: unknown, userId = AMINA): Promise<unknown> => outcome(await call(server, 'task', { id }, userId));
+const setState = async (server: Started, id: unknown, stateId: unknown, userId = AMINA): Promise<unknown> => outcome(await call(server, 'task_state', { id, stateId }, userId));
+const comment = async (server: Started, id: unknown, key: unknown, text: unknown, userId = AMINA): Promise<unknown> =>
+  outcome(await call(server, 'task_comment', { id, key, text }, userId));
+const ok = (open: number, late: number): unknown => [200, { state: 'ok', open, late, first: null, groups: [], done: 0, total: 0 }];
+
+describe('the tasks on the Settings page', () => {
+  it('are the own open ones of every workspace, whoever the body names', async () => {
+    const { linearClient } = workspaces(
+      [task(1, 'Order the tea', amina, null), task(2, 'Pay the hall', bek, '2026-11-02'), task(3, 'Book the hall', amina, '2026-11-06'), task(4, 'Print the flyers', amina, '2026-11-01', OPERATIONS, 3), task(5, 'Sort the photos', amina, '2026-11-01', OPERATIONS, 4)],
+      [task(6, 'Renew the domain', amina, '2026-11-05', IT, 0), task(7, 'Move the mail', bek, null, IT, 0)],
+    );
+    const server = await start({ linearClient });
+
+    expect(await tasks(server, AMINA, { userId: BEK, telegramId: BEK, email: 'bek@uzsu.example', assigneeEmail: 'bek@uzsu.example', person: 'Bek' })).toEqual([
+      200,
+      {
+        state: 'ok',
+        open: 4,
+        late: 3,
+        first: 'DE:issue-4',
+        groups: [
+          { key: 'review', tasks: [{ id: 'DE:issue-4', title: 'Print the flyers', team: 'Operations', due: '2026-11-01', late: 7, status: 'review', urgent: false }] },
+          {
+            key: 'todo',
+            tasks: [
+              { id: 'UK:issue-6', title: 'Renew the domain', team: 'Germany IT', due: '2026-11-05', late: 3, status: 'todo', urgent: false },
+              { id: 'DE:issue-3', title: 'Book the hall', team: 'Operations', due: '2026-11-06', late: 2, status: 'todo', urgent: false },
+              { id: 'DE:issue-1', title: 'Order the tea', team: 'Operations', due: null, late: 0, status: 'todo', urgent: false },
+            ],
+          },
+          { key: 'done', tasks: [{ id: 'DE:issue-5', title: 'Sort the photos', team: 'Operations', due: '2026-11-01', late: 7, status: 'done', urgent: false }] },
+        ],
+        done: 1,
+        total: 5,
+      },
+    ]);
+  });
+
+  it('are none of an account that only a username ties to the person', async () => {
+    const { linearClient } = workspaces([task(1, 'Pack the boxes', lola, null)]);
+    const server = await start({ linearClient });
+    const { rawStore, now } = server.h;
+    await rawStore.insertRegisterPerson({ name: 'Lola', telegramUsername: 'lola_t', email: lola.email, source: 'card', now: now.value });
+    await rawStore.recordGroupMembership({ chatId: MEMBERS, telegramId: MEMBER, status: 'member', source: 'join', profile: { name: 'Lola', username: 'lola_t' }, at: now.value, allowNewPerson: true });
+
+    expect(await rawStore.findRegisterPeople({ limit: 5 })).toMatchObject([{ email: 'lola@uzsu.example', telegramId: MEMBER, telegramIdByUsername: true }]);
+    expect(await tasks(server, MEMBER)).toEqual([200, { state: 'none' }]);
+    expect(await taskOf(server, 'DE:issue-1', MEMBER)).toEqual(REFUSED);
+  });
+
+  it('go to a member who is known in Linear, as to anyone else', async () => {
+    const { linearClient } = workspaces([task(1, 'Pack the boxes', lola, '2026-11-08'), task(2, 'Pay the hall', bek, null)]);
+    const server = await start({ linearClient });
+    await server.h.rawStore.insertRegisterPerson({ name: 'Lola', telegramId: MEMBER, email: lola.email, source: 'card', now: server.h.now.value });
+
+    expect(await tasks(server, MEMBER)).toEqual([
+      200,
+      {
+        state: 'ok',
+        open: 1,
+        late: 0,
+        first: 'DE:issue-1',
+        groups: [{ key: 'todo', tasks: [{ id: 'DE:issue-1', title: 'Pack the boxes', team: 'Operations', due: '2026-11-08', late: 0, status: 'todo', urgent: false }] }],
+        done: 0,
+        total: 1,
+      },
+    ]);
+  });
+
+  it('are refused to somebody without access', async () => {
+    const { linearClient, de, uk } = workspaces([task(1, 'Pack the boxes', lola, null)]);
+    const server = await start({ linearClient, statuses: [{ chatId: MEMBERS, userId: MEMBER, status: 'left' }] });
+    await server.h.rawStore.insertRegisterPerson({ name: 'Lola', telegramId: MEMBER, email: lola.email, source: 'card', now: server.h.now.value });
+
+    expect(await tasks(server, MEMBER)).toEqual([403, { state: 'not_available' }]);
+    expect(await settings(server, MEMBER)).toEqual([403, { state: 'not_available' }]);
+    expect([...de.reads, ...uk.reads]).toEqual([]);
+  });
+
+  it('are late from the first minute of the Berlin day after the due date', async () => {
+    const { linearClient } = workspaces([task(1, 'No day', amina, null), task(2, 'On the 8th', amina, '2026-11-08')], [task(3, 'On the 7th', amina, '2026-11-07', IT, 0)]);
+    const server = await start({ linearClient });
+    const counted = async (at: string): Promise<unknown> => {
+      server.h.now.value = new Date(at);
+      const [, { open, late }] = (await tasks(server)) as [number, { open: number; late: number }];
+      return { open, late };
+    };
+
+    // 23:59 in Berlin.
+    expect(await counted('2026-11-08T22:59:00.000Z')).toEqual({ open: 3, late: 1 });
+    // Midnight.
+    expect(await counted('2026-11-08T23:00:00.000Z')).toEqual({ open: 3, late: 2 });
+  });
+
+  it('are not listed at all when one workspace does not answer', async () => {
+    const { linearClient, uk } = workspaces([task(1, 'Order the tea', amina, null)]);
+    const server = await start({ linearClient });
+    expect(await tasks(server)).toMatchObject([200, { state: 'ok', open: 1 }]);
+
+    uk.listIssues = () => Promise.reject(new Error('Order the tea'));
+
+    expect(await tasks(server)).toEqual([200, { state: 'down' }]);
+  });
+
+  it('tell a person nobody knows in Linear from one with nothing to do', async () => {
+    const { linearClient } = workspaces([]);
+    const server = await start({ linearClient });
+
+    expect(await tasks(server, MEMBER)).toEqual([200, { state: 'none' }]);
+    expect(await tasks(server)).toEqual(ok(0, 0));
+  });
+
+  it('are listed 50 at most, and all of them counted', async () => {
+    const all = Array.from({ length: 51 }, (_, n) => task(n + 1, `Task ${n + 1}`, amina, '2026-11-01'));
+    const { linearClient, de } = workspaces(all.slice(0, 50));
+    const server = await start({ linearClient });
+    const counted = async (): Promise<unknown> => {
+      const [, { open, late, total, groups }] = (await tasks(server)) as [number, { open: number; late: number; total: number; groups: { tasks: { title: string }[] }[] }];
+      const listed = groups.flatMap((group) => group.tasks);
+      return { open, late, total, listed: listed.length, last: listed.at(-1)?.title };
+    };
+
+    expect(await counted()).toEqual({ open: 50, late: 50, total: 50, listed: 50, last: 'Task 50' });
+    de.issues.push(all[50]!);
+    expect(await counted()).toEqual({ open: 51, late: 51, total: 50, listed: 50, last: 'Task 50' });
+  });
+
+  it('leave their number in the log and none of their words', async () => {
+    const { linearClient, uk } = workspaces([task(1, 'Order the tea', amina, null)]);
+    const server = await start({ linearClient });
+    const logged = async (): Promise<string> => {
+      server.h.logs.length = 0;
+      await tasks(server);
+      return server.h.logs.join('');
+    };
+
+    const listed = await logged();
+    uk.listIssues = () => Promise.reject(new Error('Order the tea'));
+    const down = await logged();
+
+    expect(listed).toContain('"count":1');
+    expect(down).toContain('tasks_fetch_failed');
+    expect(listed + down).not.toMatch(/Order the tea|T-1|amina@/);
+  });
+
+  it('are given 60 times in ten minutes to one person', async () => {
+    const server = await start({ linearClient: workspaces([]).linearClient });
+    for (let n = 0; n < 60; n += 1) expect(await tasks(server)).toEqual(ok(0, 0));
+    // Past the minute of the limit per address.
+    server.h.now.value = new Date(server.h.now.value.getTime() + 61_000);
+
+    expect(await tasks(server)).toEqual([429, { state: 'rate_limited', notice: 'limit' }]);
+    expect(await tasks(server, BEK)).toEqual(ok(0, 0));
+    expect(await settings(server)).toMatchObject([200, { reminders: 0 }]);
+  });
+});
+
+describe('the rows of the Settings page', () => {
+  /** Two routines, two reminders and two skills of this person, one routine and one reminder of them off. */
+  async function fill({ h: { rawStore, now } }: Started, userId: number): Promise<void> {
+    const at = now.value;
+    for (const [n, on] of [true, false].entries()) {
+      await rawStore.routines.create(userId, { title: `Routine ${n}`, text: 'List what is late', days: [1], minuteOfDay: 540, quiet: false, on, dueAt: new Date('2026-11-09T08:00:00.000Z') }, 'refuse', at);
+      const { id } = await rawStore.createChatReminder({ chatId: userId, threadId: null, createdBy: userId, createdByTier: 'exec', text: `Reminder ${n}`, dueAt: new Date('2026-11-10T17:00:00.000Z'), repeat: 'none', createdAt: at });
+      if (!on) await rawStore.switchPrivateReminder(userId, id, null, 20);
+      await rawStore.skills.create(userId, { name: `skill${n}`, text: 'List what is late' }, at);
+    }
+  }
+  const withBrief = { register: { ...register, brief: [AMINA] }, brief: { build: () => Promise.reject(new Error('not asked')) }, briefHour: 9 };
+
+  it('stand at once: the state of each comes without a question to Linear', async () => {
+    const { linearClient, de, uk } = workspaces([task(1, 'Order the tea', amina, null)]);
+    const server = await start({ ...withBrief, linearClient });
+    await fill(server, AMINA);
+
+    expect(await settings(server)).toEqual([200, { brief: { on: true, days: [1, 2, 3, 4, 5, 6, 7], time: '09:00' }, routines: 1, reminders: 1, notes: { enabled: true, count: 0 }, skills: 2 }]);
+    expect([...de.reads, ...uk.reads]).toEqual([]);
+
+    await server.h.rawStore.routines.setBriefOn(AMINA, false);
+    expect(await settings(server)).toMatchObject([200, { brief: { on: false } }]);
+  });
+
+  it('are those a person has: no brief for an exec who gets none, and neither brief nor routines for a member', async () => {
+    const server = await start({ ...withBrief, register: { ...register, brief: [AMINA, TG.stranger.id] } });
+    await fill(server, MEMBER);
+
+    expect(await settings(server, BEK)).toEqual([200, { routines: 0, reminders: 0, notes: { enabled: true, count: 0 }, skills: 0 }]);
+    expect(await settings(server, MEMBER)).toEqual([200, { reminders: 1, notes: { enabled: true, count: 0 }, skills: 2 }]);
+  });
+});
+
+describe('one task of a person', () => {
+  const KEY = '11111111-1111-4111-8111-111111111111';
+
+  it('lists the open tasks in their groups and the ones completed in the last 14 days, without those removed, canceled or somebody else’s', async () => {
+    const { linearClient } = workspaces([
+      task(1, 'Fix the roof', amina, '2026-11-06', OPERATIONS, 2, { priority: 1 }),
+      task(2, 'Check the list', amina, null, OPERATIONS, 3),
+      task(3, 'Buy cups', amina, '2026-11-12', IT, 0),
+      task(4, 'Old idea', amina, null, OPERATIONS, 0),
+      task(5, 'Canceled job', amina, null, OPERATIONS, 5),
+      task(6, 'Trashed job', amina, '2026-11-01', OPERATIONS, 1, { trashed: true }),
+      task(7, 'Archived job', amina, '2026-11-01', OPERATIONS, 1, { archivedAt: '2026-11-02T00:00:00.000Z' }),
+      task(8, 'Bek job', bek, '2026-11-01', OPERATIONS, 1),
+      task(9, 'Edge done', amina, null, OPERATIONS, 4, { updatedAt: '2026-10-25T12:00:00.000Z' }),
+      task(10, 'Old done', amina, null, OPERATIONS, 4, { updatedAt: '2026-10-25T11:59:59.999Z' }),
+      task(11, 'New done', amina, null, OPERATIONS, 4, { updatedAt: '2026-11-05T09:00:00.000Z' }),
+    ]);
+    const server = await start({ linearClient });
+
+    expect(await tasks(server)).toEqual([
+      200,
+      {
+        state: 'ok',
+        open: 4,
+        late: 1,
+        first: 'DE:issue-1',
+        groups: [
+          { key: 'progress', tasks: [{ id: 'DE:issue-1', title: 'Fix the roof', team: 'Operations', due: '2026-11-06', late: 2, status: 'progress', urgent: true }] },
+          { key: 'review', tasks: [{ id: 'DE:issue-2', title: 'Check the list', team: 'Operations', due: null, late: 0, status: 'review', urgent: false }] },
+          { key: 'todo', tasks: [{ id: 'DE:issue-3', title: 'Buy cups', team: 'Germany IT', due: '2026-11-12', late: 0, status: 'todo', urgent: false }] },
+          { key: 'backlog', tasks: [{ id: 'DE:issue-4', title: 'Old idea', team: 'Operations', due: null, late: 0, status: 'backlog', urgent: false }] },
+          {
+            key: 'done',
+            tasks: [
+              { id: 'DE:issue-11', title: 'New done', team: 'Operations', due: null, late: 0, status: 'done', urgent: false },
+              { id: 'DE:issue-9', title: 'Edge done', team: 'Operations', due: null, late: 0, status: 'done', urgent: false },
+            ],
+          },
+        ],
+        done: 2,
+        total: 6,
+      },
+    ]);
+  });
+
+  it('names the longest overdue task first, an urgent one before it, else one due today, else an urgent one, else none', async () => {
+    const { linearClient, de } = workspaces([
+      task(1, 'Old overdue', amina, '2026-11-01'),
+      task(2, 'Latest overdue', amina, '2026-11-06'),
+      task(3, 'Due today', amina, '2026-11-08'),
+      { ...task(4, 'Urgent no date', amina, null), priority: 1 },
+      { ...task(5, 'Plain no date', amina, null), priority: 2 },
+    ]);
+    const server = await start({ linearClient });
+    const first = async (): Promise<string | null> => ((await tasks(server)) as [number, { first: string | null }])[1].first;
+
+    expect(await first()).toBe('DE:issue-1');
+    de.issues[1] = { ...task(2, 'Latest overdue', amina, '2026-11-06'), priority: 1 };
+    expect(await first()).toBe('DE:issue-2');
+    de.issues.splice(0, de.issues.length, task(3, 'Due today', amina, '2026-11-08'), { ...task(4, 'Urgent no date', amina, null), priority: 1 }, { ...task(5, 'Plain no date', amina, null), priority: 2 });
+    expect(await first()).toBe('DE:issue-3');
+    de.issues.splice(0, de.issues.length, { ...task(4, 'Urgent no date', amina, null), priority: 1 }, { ...task(5, 'Plain no date', amina, null), priority: 2 });
+    expect(await first()).toBe('DE:issue-4');
+    de.issues.splice(0, de.issues.length, { ...task(5, 'Plain no date', amina, null), priority: 2 });
+    expect(await first()).toBeNull();
+  });
+
+  it('reads one task with its text cut at 10,000 characters, its team’s states on the board and its comments under their names', async () => {
+    const opsStates: LinearState[] = [
+      STATES['team-ops']![3]!,
+      STATES['team-ops']![1]!,
+      { id: 'ops-triage', name: 'Triage', type: 'triage', position: 0 },
+      STATES['team-ops']![2]!,
+      STATES['team-ops']![4]!,
+      STATES['team-ops']![5]!,
+    ];
+    const de = new FakeLinear({
+      users: [amina, bek, lola],
+      states: { ...STATES, 'team-ops': opsStates },
+      issues: [task(1, 'Fix the sign', amina, '2026-11-06', OPERATIONS, 2, { description: 'd'.repeat(10_005), priority: 2 })],
+      comments: {
+        'issue-1': [
+          { id: 'c1', body: 'RaisBobo, for Amina:\n\nLooked at it', createdAt: '2026-11-07T10:00:00.000Z', authorName: 'RaisBobo', own: true },
+          { id: 'c2', body: 'Note from Telegram', createdAt: '2026-11-07T11:00:00.000Z', authorName: 'RaisBobo', own: true },
+          { id: 'c3', body: 'Bek says hi', createdAt: '2026-11-07T12:00:00.000Z', authorName: 'Bek N.', own: false },
+          { id: 'c4', body: 'Mail author', createdAt: '2026-11-07T13:00:00.000Z', authorName: null, own: false },
+          { id: 'c5', body: 'RaisBobo, for Bek:\n\nWrong person', createdAt: '2026-11-07T14:00:00.000Z', authorName: 'RaisBobo', own: true },
+          { id: 'c6', body: 'y'.repeat(10_002), createdAt: '2026-11-07T15:00:00.000Z', authorName: 'Bek N.', own: false },
+        ],
+      },
+    });
+    const server = await start({ linearClient: new WorkspaceLinearClient([{ label: 'DE', client: de }]) });
+
+    expect(await taskOf(server, 'DE:issue-1')).toEqual([
+      200,
+      {
+        state: 'ok',
+        task: {
+          id: 'DE:issue-1',
+          title: 'Fix the sign',
+          team: 'Operations',
+          due: '2026-11-06',
+          late: 2,
+          status: 'progress',
+          urgent: false,
+          text: `${'d'.repeat(9_999)}…`,
+          url: urlOf(1),
+          priority: 2,
+          states: [
+            { id: 'DE:ops-todo', name: 'Todo', key: 'todo' },
+            { id: 'DE:ops-progress', name: 'In Progress', key: 'progress' },
+            { id: 'DE:ops-review', name: 'In Review', key: 'review' },
+            { id: 'DE:ops-done', name: 'Done', key: 'done' },
+          ],
+          stateId: 'DE:ops-progress',
+          comments: [
+            { id: 'DE:c1', name: 'Amina', at: '2026-11-07T10:00:00.000Z', text: 'Looked at it' },
+            { id: 'DE:c2', name: 'Rais', at: '2026-11-07T11:00:00.000Z', text: 'Note from Telegram' },
+            { id: 'DE:c3', name: 'Bek N.', at: '2026-11-07T12:00:00.000Z', text: 'Bek says hi' },
+            { id: 'DE:c4', name: null, at: '2026-11-07T13:00:00.000Z', text: 'Mail author' },
+            { id: 'DE:c5', name: 'Bek', at: '2026-11-07T14:00:00.000Z', text: 'Wrong person' },
+            { id: 'DE:c6', name: 'Bek N.', at: '2026-11-07T15:00:00.000Z', text: `${'y'.repeat(9_999)}…` },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it('is refused for reading, moving and commenting to anyone but its person, as is a malformed id', async () => {
+    const { linearClient, de } = workspaces([task(1, 'Bek task', bek, null)]);
+    const server = await start({ linearClient });
+
+    expect(await taskOf(server, 'DE:issue-1')).toEqual(REFUSED);
+    expect(await setState(server, 'DE:issue-1', 'DE:ops-progress')).toEqual(REFUSED);
+    expect(await comment(server, 'DE:issue-1', KEY, 'Trying')).toEqual(REFUSED);
+    expect(await taskOf(server, 'not-an-id')).toEqual(REFUSED);
+    expect(await taskOf(server, 42)).toEqual(REFUSED);
+    expect(de.mutations).toEqual([]);
+  });
+
+  it('is not written when it is given to somebody else between the check and the write', async () => {
+    const { linearClient, de } = workspaces([task(1, 'Amina task', amina, null), task(2, 'Amina other', amina, null)]);
+    const server = await start({ linearClient });
+    const original = de.getIssue.bind(de);
+    const seen = new Map<string, number>();
+    de.getIssue = async (id: string) => {
+      const issue = await original(id);
+      const count = (seen.get(id) ?? 0) + 1;
+      seen.set(id, count);
+      // The first read sees the task as the person's; the check before the write finds it given to somebody else.
+      return issue !== null && count > 1 ? { ...issue, assigneeId: bek.id, assigneeName: bek.name, assigneeEmail: bek.email } : issue;
+    };
+
+    expect(await setState(server, 'DE:issue-1', 'DE:ops-progress')).toEqual(REFUSED);
+    expect(await comment(server, 'DE:issue-2', KEY, 'Hello')).toEqual(REFUSED);
+    expect(de.mutations).toEqual([]);
+  });
+
+  it('is not written when its person loses access between the check and the write', async () => {
+    const { linearClient, de } = workspaces([task(1, 'Lola task', lola, null)]);
+    const server = await start({ linearClient });
+    await server.h.rawStore.insertRegisterPerson({ name: 'Lola', telegramId: MEMBER, email: lola.email, source: 'card', now: server.h.now.value });
+    const original = de.getIssue.bind(de);
+    de.getIssue = (id: string) => {
+      server.h.tg.setStatus(MEMBERS, MEMBER, 'left');
+      return original(id);
+    };
+
+    for (const write of [() => setState(server, 'DE:issue-1', 'DE:ops-progress', MEMBER), () => comment(server, 'DE:issue-1', KEY, 'Hello', MEMBER)]) {
+      server.h.tg.setStatus(MEMBERS, MEMBER, 'member');
+      expect(await write()).toEqual(REFUSED);
+    }
+    expect(de.mutations).toEqual([]);
+  });
+
+  it('is changed 20 times a minute and 100 times an hour by one person', async () => {
+    const { linearClient, de } = workspaces([task(1, 'Amina task', amina, null), task(2, 'Bek task', bek, null)]);
+    const server = await start({ linearClient });
+    const { now } = server.h;
+    const began = now.value.getTime();
+    let written = 0;
+    const write = (): Promise<unknown> => comment(server, 'DE:issue-1', `00000000-0000-4000-8000-${String((written += 1)).padStart(12, '0')}`, 'Hello');
+    const limited = [429, { state: 'rate_limited', notice: 'limit' }];
+
+    for (let minute = 0; minute < 5; minute += 1) {
+      now.value = new Date(began + minute * 60_000);
+      for (let n = 0; n < 20; n += 1) expect(await write()).toEqual([200, { state: 'ok' }]);
+      expect(await write()).toEqual(limited);
+    }
+    now.value = new Date(began + 5 * 60_000);
+    expect(await write()).toEqual(limited);
+    expect(await comment(server, 'DE:issue-2', KEY, 'Hello', BEK)).toEqual([200, { state: 'ok' }]);
+    expect(await setState(server, 'DE:issue-1', 'DE:ops-progress')).toEqual([200, { state: 'ok' }]);
+    expect(de.mutations.filter(({ method }) => method === 'addComment')).toHaveLength(101);
+    now.value = new Date(began + 60 * 60_000);
+    expect(await write()).toEqual([200, { state: 'ok' }]);
+  });
+
+  it('adds one comment with the person’s prefix for a repeated key and trims the text', async () => {
+    const { linearClient, de } = workspaces([task(1, 'Amina task', amina, null)]);
+    const server = await start({ linearClient });
+
+    expect(await comment(server, 'DE:issue-1', KEY, '  Hello team  ')).toEqual([200, { state: 'ok' }]);
+    expect(await comment(server, 'DE:issue-1', KEY, '  Hello team  ')).toEqual([200, { state: 'ok' }]);
+    expect(de.mutations).toEqual([{ method: 'addComment', args: ['issue-1', 'RaisBobo, for Amina:\n\nHello team'] }]);
+    expect(de.sentIds).toEqual([KEY, KEY]);
+    const logged = server.h.logs.join('');
+    expect(logged).toContain('task_comment_added');
+    expect(logged).not.toContain('Hello team');
+    expect(logged).not.toContain('RaisBobo');
+  });
+
+  it('refuses a state of another team and moves to a state of its own team once, without a second write for the state it is in', async () => {
+    const { linearClient, de } = workspaces([task(1, 'Move the boxes', amina, null, OPERATIONS, 1)]);
+    const server = await start({ linearClient });
+
+    expect(await setState(server, 'DE:issue-1', 'DE:it-progress')).toEqual(REFUSED);
+    expect(await setState(server, 'DE:issue-1', 'DE:ops-canceled')).toEqual(REFUSED);
+    expect(de.mutations).toEqual([]);
+    expect(await setState(server, 'DE:issue-1', 'DE:ops-done')).toEqual([200, { state: 'ok' }]);
+    expect(await setState(server, 'DE:issue-1', 'DE:ops-done')).toEqual([200, { state: 'ok' }]);
+    expect(de.mutations).toEqual([{ method: 'updateIssue', args: ['issue-1', { stateId: 'ops-done' }] }]);
+    const logged = server.h.logs.join('');
+    expect(logged).toContain('task_state_set');
+    expect(logged).not.toContain('Move the boxes');
+    expect(logged).not.toContain('RaisBobo');
+  });
+
+  it('answers down for a failed read and unsure for a write that may have landed, logging the error code', async () => {
+    const { linearClient, de } = workspaces([task(1, 'Amina task', amina, null, OPERATIONS, 1)]);
+    const server = await start({ linearClient });
+    const original = de.getIssue.bind(de);
+    de.getIssue = () => Promise.reject(new LinearError('Linear answered HTTP 502', 'HTTP_502'));
+    server.h.logs.length = 0;
+
+    expect(await taskOf(server, 'DE:issue-1')).toEqual([200, { state: 'down' }]);
+    const read = server.h.logs.join('');
+    expect(read).toContain('task_failed');
+    expect(read).toContain('"code":"HTTP_502"');
+
+    de.getIssue = original;
+    de.failOn.updateIssue = new LinearError('Linear could not be reached', 'NETWORK', { mayHaveWritten: true });
+    server.h.logs.length = 0;
+    expect(await setState(server, 'DE:issue-1', 'DE:ops-progress')).toEqual([200, { state: 'unsure' }]);
+    const write = server.h.logs.join('');
+    expect(write).toContain('task_failed');
+    expect(write).toContain('"code":"NETWORK"');
+  });
+
+  it('shows no e-mail address as the name of a comment’s author, and none in any answer', async () => {
+    const { linearClient, de } = workspaces([task(1, 'Plain task', amina, null)]);
+    de.comments['issue-1'] = [
+      { id: 'c1', body: 'No address here', createdAt: '2026-11-07T10:00:00.000Z', authorName: 'amina@uzsu.example', own: false },
+      { id: 'c2', body: 'RaisBobo, for Amina:\n\nMine', createdAt: '2026-11-07T11:00:00.000Z', authorName: 'RaisBobo', own: true },
+    ];
+    const server = await start({ linearClient });
+
+    const replies = [
+      await tasks(server),
+      await taskOf(server, 'DE:issue-1'),
+      await setState(server, 'DE:issue-1', 'DE:ops-progress'),
+      await comment(server, 'DE:issue-1', KEY, 'Posted'),
+    ];
+    expect(JSON.stringify(replies)).not.toContain('@');
+    const [, { task: shown }] = replies[1] as [number, { task: { comments: { name: string | null }[] } }];
+    expect(shown.comments.map(({ name }) => name)).toEqual([null, 'Amina']);
+  });
+});

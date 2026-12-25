@@ -501,9 +501,13 @@ describe('the address in the app', () => {
     expect(await textsIn(s, null)).toContain('Invited Newcomer Test to team Operations.');
   });
 
-  it('stays out of the question when the card is quoted, for the model and in the stored row', async () => {
+  it.each([
+    ['stands', 'Invited Newcomer Test ([email]) to team Operations.'],
+    ['was cancelled between the press on Reply and the send', 'Invite to Linear\n\nCancelled.'],
+  ])('stays out of the question when a card that %s is quoted, for the model and in the stored row', async (_, now) => {
     const s = await start({ register: LINEAR_REGISTER });
     const { card, address } = await finishedInvite(s);
+    await s.h.rawStore.editChatMessage(AMINA, null, card.messageId, now);
     s.h.model.script(text('Yes.'));
     answered(await ask(s, 'did this work?', { clientId: 'client-0002', reply: { messageId: card.messageId, quote: `Invited Newcomer Test (${address}) to team Operations.` } }));
 

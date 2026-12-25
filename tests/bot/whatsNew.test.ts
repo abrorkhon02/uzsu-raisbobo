@@ -17,7 +17,7 @@ const NEWEST_NOTE_HTML = [
   '• Your skills are only yours. They work in the Mini App and in your private chat with Rais.',
   '• Executives and leadership can say &quot;run /monday every Monday at 9&quot; and the answer arrives by itself, up to three skills each.',
   '• Type / and open Routines to see what comes by itself: the daily brief, your skills and your reminders. Switch each on or off there.',
-  '• Send /skills to see everything Rais can do for you, and /cases to see the feedback you sent.',
+  '• Send /skills to see everything Rais can do for you, and /my_feedback to see the feedback you sent.',
   '• The daily brief now starts with your meetings of the day, and in the Mini App it is a card you can read at a glance.</blockquote>',
 ].join('\n');
 
@@ -58,7 +58,7 @@ describe('/whatsnew', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.payload.parse_mode).toBe('HTML');
     expect(String(sent[0]!.payload.text)).toBe(FIRST_HTML);
-    expect(FIRST_HTML.startsWith(`${HEADER} · 1/7\n\n`)).toBe(true);
+    expect(FIRST_HTML.startsWith(`${HEADER} · 1/8\n\n`)).toBe(true);
     expect(FIRST_HTML).toContain(NEWEST_NOTE_HTML);
     expect(FIRST_HTML.split('<blockquote expandable>')).toHaveLength(6);
     expect(buttonsOf(h, TG.amina.id, sent[0]!.messageId!)).toEqual([{ text: 'Older ›', data: 'wn:2' }]);
@@ -135,11 +135,11 @@ describe('/whatsnew', () => {
     await h.send(callback(TG.member, DE_MEMBERS, 'wn:2', messageId));
     expect(h.tg.messagesTo(DE_MEMBERS)).toHaveLength(1);
     expect(h.tg.message(DE_MEMBERS, messageId).html).toBe(SECOND_HTML);
-    expect(h.tg.message(DE_MEMBERS, messageId).html.startsWith(`${HEADER} · 2/7\n\n`)).toBe(true);
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.30');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.26');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.31');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.24');
+    expect(h.tg.message(DE_MEMBERS, messageId).html.startsWith(`${HEADER} · 2/8\n\n`)).toBe(true);
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.31');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.27');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.32');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.25');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.9<');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.1<');
     expect(buttonsOf(h, DE_MEMBERS, messageId)).toEqual([
@@ -222,9 +222,9 @@ describe('the whats_new tool', () => {
 
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.33","date":"23 Dec 2026"');
+    expect(result.content).toContain('"version":"0.34","date":"24 Dec 2026"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.35', '0.34', '0.33']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.36', '0.35', '0.34']);
     expect(result.json.notes![0]!.version).toBe(PATCH_NOTES.at(-1)!.version);
     expect(result.json.notes![0]!.date).toBe(formatNoteDate(PATCH_NOTES.at(-1)!.date));
     expect(result.json.notes![0]).toMatchObject({ title: PATCH_NOTES.at(-1)!.title, items: PATCH_NOTES.at(-1)!.items });
@@ -239,7 +239,7 @@ describe('the whats_new tool', () => {
     expect(result.isError).toBe(false);
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(2).map((note) => note.id));
     expect(Object.keys(result.json.notes![0]!).sort()).toEqual(['date', 'id', 'items', 'title', 'version']);
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.35', '0.34']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.36', '0.35']);
   });
 
   it('returns one exact version when asked, with its date, and refuses an unknown version', async () => {
@@ -279,7 +279,7 @@ describe('the whats_new tool', () => {
     expect(offered).toContain('whats_new');
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.33","date":"23 Dec 2026"');
+    expect(result.content).toContain('"version":"0.34","date":"24 Dec 2026"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
   });
 });

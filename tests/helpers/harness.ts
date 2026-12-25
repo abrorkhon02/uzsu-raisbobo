@@ -288,6 +288,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
     model,
     linear: linearClient,
+    doneStateName: 'In Review',
     monthlyBudgetUsd: options.monthlyBudgetUsd ?? 50,
     ...(options.briefTimeoutMs === undefined ? {} : { briefTimeoutMs: options.briefTimeoutMs }),
     memberMonthlyBudgetUsd: options.memberMonthlyBudgetUsd ?? 30,

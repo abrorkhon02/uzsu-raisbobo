@@ -816,7 +816,7 @@ describe('linear_invite takes the asker\'s own voice message and a reply to Rais
 describe('linear_invite asks back what the message contradicts', () => {
   it('refuses another team than the one the message names, by name or key, and takes "it" for a word', async () => {
     const { h } = await setup();
-    for (const said of ['add Malika Yusupova to IT', `add Malika Yusupova to ${IT.name}`]) {
+    for (const said of ['add Malika Yusupova to IT', `add Malika Yusupova to ${IT.name.toLowerCase()}`]) {
       await say(h, 'execPrivate', said, { name: 'linear_invite', input: { person: 'Malika Yusupova', team: 'OPS' } });
       expect(result(h, h.model.requests.length - 1)).toEqual({ error: `The message names team ${IT.name}, not Operations. Propose the team the person named, or ask which one. Nothing was proposed.` });
     }

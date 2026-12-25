@@ -10,7 +10,7 @@ import type { FileRefusal } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
 import { DETAILS_MARKER } from '../format/html';
 import { unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
-import { redactAddresses, withoutPlaceholders } from '../format/cardAddresses';
+import { redactAddresses, withoutPlaceholders, withoutUnheld } from '../format/cardAddresses';
 import { holdsQuote } from '../format/quotedWords';
 import { isReaction } from '../format/reactions';
 import { movedMarks, placedMarks } from '../format/citations';
@@ -40,6 +40,8 @@ import { noteLines, type ShownNoteLine } from '../notes/shown';
 import type { NoteTextProblem } from '../notes/text';
 import type { ShownNoteChange } from '../notes/types';
 import { noteCalls, type NoteAction } from './noteCalls';
+import { isSettingsAction, settingsCalls, type SettingsAction } from './settingsCalls';
+import { isTaskAction, taskCalls, type TaskAction } from './taskCalls';
 import { shownAnswers, type ShownAnswer } from './shownAnswers';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
 
@@ -56,7 +58,7 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | ConversationAction | NoteAction;
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | SettingsAction | TaskAction | ConversationAction | NoteAction;
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, a note whose text breaks a rule, or a malformed request. */
 /** Nothing can be decided or run now. `crowded`: the person has RUNNING_MAX turns running already. */
@@ -94,6 +96,14 @@ export const VOICE_LIMIT = 30;
 export const SKILL_LIMIT = 60;
 /** Changes one person may make to the notes about them on the page within LIMIT_WINDOW_MS. */
 export const NOTE_LIMIT = 60;
+/** Times one person may open the Settings page, and as many the tasks, within LIMIT_WINDOW_MS. */
+export const SETTINGS_LIMIT = 60;
+/** Changes of a task's state or comments one person may make within TASK_WRITE_WINDOW_MS. */
+export const TASK_WRITE_LIMIT = 20;
+const TASK_WRITE_WINDOW_MS = 60_000;
+/** The same within an hour. */
+export const TASK_WRITE_HOUR_LIMIT = 100;
+const HOUR_MS = 60 * 60 * 1000;
 /** Searches for a person, looks with an access key and changes of cases one person may make on the feedback pages within LIMIT_WINDOW_MS. */
 export const FEEDBACK_LIMIT = 60;
 /** Conversations of one person, the main chat included, in which a turn may run at once. */
@@ -218,12 +228,12 @@ function memoryField(changes: readonly ShownNoteChange[] = []): { memory?: Shown
   return changes.length === 0 ? {} : { memory: noteLines(changes) };
 }
 
-/** Counts one call by a person; false once `limit` of them fall within the last LIMIT_WINDOW_MS. */
-function perPerson(limit: number): (userId: number, at: number) => boolean {
+/** Counts one call by a person; false once `limit` of them fall within the last `windowMs` (LIMIT_WINDOW_MS by default). */
+function perPerson(limit: number, windowMs = LIMIT_WINDOW_MS): (userId: number, at: number) => boolean {
   const calls = new Map<number, number[]>();
   return (userId, at) => {
     for (const [user, times] of calls) {
-      while (times.length > 0 && at - times[0]! >= LIMIT_WINDOW_MS) times.shift();
+      while (times.length > 0 && at - times[0]! >= windowMs) times.shift();
       if (times.length === 0) calls.delete(user);
     }
     const times = calls.get(userId) ?? [];
@@ -232,6 +242,13 @@ function perPerson(limit: number): (userId: number, at: number) => boolean {
     calls.set(userId, times);
     return true;
   };
+}
+
+/** Counts the changes of one kind to tasks, by the minute and by the hour. */
+function taskWrites(): (userId: number, at: number) => boolean {
+  const thisMinute = perPerson(TASK_WRITE_LIMIT, TASK_WRITE_WINDOW_MS);
+  const thisHour = perPerson(TASK_WRITE_HOUR_LIMIT, HOUR_MS);
+  return (userId, at) => thisMinute(userId, at) && thisHour(userId, at);
 }
 
 /**
@@ -258,6 +275,13 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const mayVoice = perPerson(VOICE_LIMIT);
   const mayNote = perPerson(NOTE_LIMIT);
   const maySkill = perPerson(SKILL_LIMIT);
+  const maySettings = perPerson(SETTINGS_LIMIT);
+  const mayTask = {
+    tasks: perPerson(SETTINGS_LIMIT),
+    task: perPerson(SETTINGS_LIMIT),
+    task_state: taskWrites(),
+    task_comment: taskWrites(),
+  };
   const mayFeedback = perPerson(FEEDBACK_LIMIT);
   const conversations = new Conversations(answer, now);
   const waiting = new WaitingFiles(() => now().getTime());
@@ -302,6 +326,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const { calls: fieldCalls, picksNow, rowPicks, rowSkills } = mentionCalls({ answer, holdsKey, mayChange: (userId) => maySkill(userId, now().getTime()) });
   const routines = routineCalls({ answer, holdsKey, mayChange: (userId) => maySkill(userId, now().getTime()) });
   const notes = noteCalls({ answer, now, holdsKey, mayChange: (userId) => mayNote(userId, now().getTime()) });
+  const settings = settingsCalls({ answer, mayCall: (userId) => maySettings(userId, now().getTime()) });
+  const taskActions = taskCalls({ answer, mayCall: (action, userId) => mayTask[action](userId, now().getTime()) });
   const feedback = deps.feedback === undefined ? null : feedbackCalls({ answer, desk: deps.feedback, now, mayCall: (userId) => mayFeedback(userId, now().getTime()) });
   const calls = conversationCalls({
     answer,
@@ -360,11 +386,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // A row that names no chat is open to its reader whatever became of its page, whose text `pagedRowParts` judges.
     if (typeof judged === 'string' && drawnFromChats(messageOrigins(row))) return { reply: withoutQuote(reply) };
     const quoted = typeof judged === 'object' ? { quoted: judged } : {};
-    // A quote is stored and read by the model, so the addresses only the page shows stay out of it.
-    if (reply.quote !== undefined && conversationId === null && (await answer.store.cardShownTexts(userId, [reply.messageId])).size > 0) {
-      return { reply: { ...reply, quote: withoutPlaceholders(redactAddresses(reply.quote)) }, ...quoted };
-    }
-    if (row.answerPageId === undefined) return { reply, ...quoted, ...(row.bot === true || typedBy(row, userId) ? {} : { othersText: true as const }) };
+    // A quote is stored and read by the model, so an address that only the page showed, on a card, stays out of it.
+    const words = reply.quote === undefined || row.answerTier === undefined ? reply : { ...reply, quote: withoutUnheld(reply.quote, row.text) };
+    if (row.answerPageId === undefined) return { reply: words, ...quoted, ...(row.bot === true || typedBy(row, userId) ? {} : { othersText: true as const }) };
     const parts = page === null ? undefined : await pagedRowParts(answer, userId, [{ messageId: reply.messageId, bot: true, pageId: page.id, text: row.text }], now, decision);
     const text = parts?.whole.get(reply.messageId);
     const inPart = page !== null && conversationId === null && (text === undefined || isLong(text));
@@ -795,7 +819,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         rows: rows.map((row) => {
           const state = shut.get(row.messageId);
           const reply = row.reply !== undefined && shutQuotes.has(row.messageId) ? withoutQuote(row.reply) : row.reply;
-          const text = row.card === true && state === undefined ? cardText(row.text, cardTexts.get(row.messageId)) : row.text;
+          const text = row.card === true ? cardText(row.text, cardTexts.get(row.messageId)) : row.text;
           return {
             id: row.messageId,
             role: row.bot ? 'rais' : 'user',
@@ -1064,6 +1088,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (action === 'targets') return targets(userId);
       if (action === 'mentions' || action === 'skills' || action === 'skill_save' || action === 'skill_delete') return fieldCalls[action](userId, body);
       if (isRoutineAction(action)) return routines[action](userId, body);
+      if (isSettingsAction(action)) return settings[action](userId);
+      if (isTaskAction(action)) return taskActions[action](userId, body);
       if (isNoteAction(action)) return notes[action](userId, body);
       return calls[action](userId, body);
     },

@@ -52,3 +52,6 @@
   .frm.load input{animation:none}
   .f input{transition:none}
 }
+
+/* The way back to Settings, where the form was opened from there. */
+.hdr>.mback{position:absolute;top:6px;left:var(--s2);pointer-events:auto}

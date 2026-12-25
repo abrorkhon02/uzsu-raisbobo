@@ -3,7 +3,7 @@
 // nodes and labels, and nothing of them is stored or logged. All days and times are Berlin's.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { mount } from './markdown.js?v=4a4feb8aeece';
+import { mount } from './markdown.js?v=20ceb2654155';
 import { CALM_MS, CURVE } from './motion.js?v=22ceab49f190';
 
 const IN_MS = 320;
@@ -87,16 +87,17 @@ const skeleton = () =>
  * A page of switchable rows. `spec` says what it lists: its `read` call and the items `itemsOf` finds in the reply, the
  * `row` of one, the `flip` call of its switch, and its words. The rest is as for `routinesPage`.
  */
-function listPage(spec, { root, behind, reduced, toast, write, opened, moved, focusElse }) {
+function listPage(spec, { root, behind, home, reduced, toast, write, opened, moved, focusElse }) {
   const make = (tree) => mount(document, tree);
   const page = make(el('section', { class: `rtpage ${spec.cls}`, 'aria-labelledby': `${spec.cls}-title` }));
   page.hidden = true;
-  page.append(make(el('header', { class: 'mhead' }, button('mback', 'rt-back', [icon('back'), 'Chat']), el('h2', { id: `${spec.cls}-title` }, spec.title))), make(el('div', { class: 'mbody' })));
+  page.append(make(el('header', { class: 'mhead' }, button('mback', 'rt-back', [icon('back'), el('span', null, 'Chat')]), el('h2', { id: `${spec.cls}-title` }, spec.title))), make(el('div', { class: 'mbody' })));
   root.append(page);
   const title = page.querySelector('h2');
   // Focused when the page comes in, and left out of Tab's round.
   title.setAttribute('tabindex', '-1');
   const body = page.querySelector('.mbody');
+  const back = page.querySelector('.mback span');
 
   const state = { open: false, load: 'loading', data: null, adds: true };
   /** Switches pressed and not yet answered: what each shows, and which press that was. */
@@ -232,6 +233,7 @@ function listPage(spec, { root, behind, reduced, toast, write, opened, moved, fo
     pressed = null;
     shape = '';
     Object.assign(state, { open: true, load: 'loading', data: null });
+    back.textContent = home();
     page.hidden = false;
     page.inert = false;
     draw();
@@ -254,8 +256,10 @@ function listPage(spec, { root, behind, reduced, toast, write, opened, moved, fo
 
   /** Back to the row the sheet was opened from. */
   const refocus = () => (control('rt-open', pressed) ?? title).focus({ preventScroll: true });
-  const reread = () => {
-    if (state.open) void load({ quiet: true });
+  const reread = async (id) => {
+    if (!state.open) return;
+    await load({ quiet: true });
+    if (typeof id === 'string' && state.open) (control('rt-open', id) ?? title).focus({ preventScroll: true });
   };
 
   page.addEventListener('click', (event) => {
@@ -373,7 +377,10 @@ export function remindersPage({ api, sheet, gone, ...options }) {
               };
               const offer = {
                 words: 'Reminder deleted',
-                undo: restore,
+                undo: (byKey) => {
+                  restore();
+                  if (byKey) refocus();
+                },
                 commit: async (keepalive) => {
                   const reply = await api.routine('reminder_delete', { id: item.id }, keepalive);
                   if (reply.status !== 200) {

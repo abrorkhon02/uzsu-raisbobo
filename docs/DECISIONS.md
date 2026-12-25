@@ -1096,14 +1096,14 @@ Overrules: D-124 where the app opening first everywhere comes before the video.
 
 Decision: a Settings page, opened from the person's name in the menu, holds everything: "My tasks" on top, what runs by itself (morning brief, routines, reminders), what is about the person (memory, details, Google Calendar) and more (skills, what Rais can do, "My feedback", giving feedback). Members see it without the parts for execs. "My cases" becomes "My feedback", and the word "cases" goes from the app.
 Why: owner, 2026-12-24, "host all settings and possibilities here too!", "yes build the settings page as drawn; put my tasks (call tasks not cases everywhere) to up top".
-Status: not started. The drawing is approved.
+Status: partly built, 2026-12-25, on `feat/settings`, not released. Done: the page itself, its server calls, "My feedback" in place of "My cases". Also built: the pages for skills and for what Rais can do, and the My tasks page (D-155). Missing: the release and the security review. The Google Calendar row is left out, since there is no connection per person.
 Overrules: the Memory page as the only page behind the name.
 
 ### D-150 2026-12-24 The video follows the Settings page
 
 Decision: the video, 90 seconds in phone format with calm motion graphics, is made after the Settings page and shows it.
 Why: owner, 2026-12-24, "video after the settings page we'll show it tehre too".
-Status: not started.
+Status: superseded by D-157, 2026-12-25.
 Overrules: the order in D-148.
 
 ### D-151 2026-12-24 One task on several boards, and a shorter list
@@ -1118,25 +1118,47 @@ Overrules: D-132 where different boards made a numbered list.
 Decision: Rais may invite a new person to a Linear workspace as an admin while that workspace is on the Free plan, where every member is an admin. The card says so. On a paid plan or a trial the person joins as a member, and when Linear does not say the plan nothing is sent.
 Why: owner, 2026-12-25, "yes, it's fine, we've been doing this anyways".
 Rules out: an admin invite on a paid plan, a guest invite on the Free plan.
-Status: built, 2026-12-25.
+Status: done, live since 2026-12-25.
 
 ### D-153 2026-12-25 An Allow button at the refused microphone
 
 Decision: the line "Microphone, Not allowed" takes the whole width and has an Allow button that opens the switch in the bot's Telegram profile. Where Telegram offers no such way, the line stays as it was.
 Why: owner, 2026-12-25, "make it full width if there's an allow button there, so that would be better".
-Status: built, 2026-12-25. Not yet tried on an iPhone.
+Status: done, live since 2026-12-25. Not yet tried on an iPhone.
 
 ### D-154 2026-12-25 No retyping for a Linear invite
 
-Decision: for someone of the people register, Rais takes the person, team, project and role of a Linear invite from the conversation, so "try again" or "yes" is enough. The card names all of it (in the Mini App with the address masked) and only an exec's press sends it. Another team than the one the message names is refused, and a retry of a guest invite never turns into a member without asking. An address the register does not know must still come from the exec's own messages in that private chat, and the message that asks for the card must be a plain one.
+Decision: for someone of the people register, Rais takes the person, team, project and role of a Linear invite from the conversation, so "try again" or "yes" is enough. The card names all of it (in the Mini App with the address masked) and only an exec's press sends it. Another team than the one the message names is refused, and a bare retry ("try again") after a guest invite asks for the role. An address the register does not know must still come from the exec's own messages in that private chat, and the message that asks for the card must be a plain one.
 Why: owner, 2026-12-25, about "the name has to be in your new message": "could you remove this stupid rules plz, it's obvious what I mean".
 Rules out: a card for an unknown address that came from a forward, file, web page or another person's message. Text the exec pasted into an earlier message of their own counts as theirs: the card shows the address before the press.
-Status: built, 2026-12-25. Replaces the typing rules of R2 and R3 in the specification for people of the register.
+Status: done, live since 2026-12-25. Replaces the typing rules of R2 and R3 in the specification for people of the register.
+
+### D-155 2026-12-25 My tasks replaces Linear on the phone
+
+Decision: My tasks lists a person's own Linear tasks by status, with what is done lately and the most pressing one on top. A task opens inside the app with its text and comments, and its status can be changed, a comment written and Rais asked about it there. The look is calm. Only status marks and late dates carry color, with no gradients, tinted groups or emoji.
+Decided by: owner. Why: "the mobile version of Line sucks ass"; on the colorful version, "less colorfullness that doesnt fit the task mgmt tool my man". The calm drawing (tasks-board-3) was approved the same day.
+Overrules: in D-149, the list by due date with a tap to Linear.
+Rules out: replacing Linear itself ("that one is too much tho. I'd keep it as is").
+Status: partial, 2026-12-25. Built on `feat/settings`, security review passed, not released yet.
+
+### D-156 2026-12-25 The Notion pages are shown in the app
+
+Decision: the app shows the Notion pages as a part of their own, in the colorful look of the approved drawing (notion-pages-board-2). Every team member of a branch reads the pages of that branch, and Global reads both branches in full. Notion stays the place where they are written.
+Decided by: owner. Why: "show in the app Notion pages. That's it."; "for notion that's why we need eye candy"; "all team members of the branch ofc + global full, germany same + global full".
+Rules out: moving Notion pages into Linear, and a split of the pages by topic. Hosting the pages in Rais in place of Notion was considered and put aside the same day ("leave notion as is for now").
+Status: not started. It follows My tasks.
+
+### D-157 2026-12-25 The video follows My tasks and the Notion pages
+
+Decision: the promo video is made only after My tasks and the Notion pages are in the app.
+Decided by: owner. Why: "concerning video, it now goes only after we'r done w Notion and Linear features".
+Overrules: D-150 on the order. Its length, format and style stay.
+Status: not started.
 
 ### D-158 2026-12-25 Cards in the app show the real address
 
 Decision: the Mini App shows the person who asked for a card the real e-mail address in that card, on the waiting card and the finished one, for invites and meetings, only in their own private chat and only to them. The text kept in chat memory, prompts, groups, logs and exports keeps the address masked. A quote of such a card in a question loses its addresses too.
 Why: owner, 2026-12-25, "the email is not being shown in the app itself". Follows D-113.
 Rules out: addresses in memory, prompts, groups and logs.
-Status: built, 2026-12-25.
+Status: done, live since 2026-12-25.
 Overrules: the masked address in the app's cards.

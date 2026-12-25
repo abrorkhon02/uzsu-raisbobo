@@ -8,6 +8,7 @@ import { openLink, webAddress } from './links.js?v=05b81d165018';
 export { feedbackWords };
 
 export const MAX_PICKS = 5;
+export const PICKS_FULL = `Up to ${MAX_PICKS} in one message`;
 const MAX_ROWS = 8;
 const CUT = 24;
 /** The longest search the server takes. */
@@ -28,6 +29,8 @@ const KINDS = {
   runbook: { name: 'Runbooks', one: 'Runbook', icon: 'book', hint: 'title' },
   team: { name: 'Teams', one: 'Team', icon: 'team', hint: 'name' },
   group: { name: 'Groups', one: 'Group', icon: 'chat', hint: 'name' },
+  // Named from its own page only; the list never offers one.
+  task: { name: 'Tasks', one: 'Task', icon: 'tasks', hint: 'title' },
 };
 
 const isKind = (kind) => typeof kind === 'string' && Object.hasOwn(KINDS, kind);
@@ -49,6 +52,9 @@ export function joinPicks(...lists) {
   for (const pick of lists.flatMap((list) => list ?? [])) if (!all.has(keyOf(pick))) all.set(keyOf(pick), pick);
   return [...all.values()];
 }
+
+/** Whether one message can name `pick` beside `picks`, or does already. */
+export const roomFor = (picks, pick) => joinPicks(picks, [pick]).length <= MAX_PICKS;
 
 /** The picks a reply or the history names, as the page may show them; anything else is left out. */
 export function readPicks(value) {
@@ -232,18 +238,20 @@ export function skillItems(skills, q) {
 /** The commands the page answers itself by opening a page or the list: nothing of them is sent. The server keeps their names, `also` included, from skills. */
 export const PAGE_COMMANDS = [
   { name: 'feedback', line: 'Give feedback' },
-  { name: 'cases', also: ['my-cases', 'my_cases', 'mycases'], line: 'Your sent feedback' },
+  { name: 'my_feedback', also: ['my-feedback', 'cases', 'my-cases', 'my_cases', 'mycases'], line: 'Your feedback' },
   { name: 'memory', also: ['my-memory'], line: 'What Rais remembers' },
   { name: 'chat', also: ['new-chat'], line: 'New chat' },
   { name: 'routines', also: ['my-routines'], line: 'What runs by itself' },
+  { name: 'reminders', line: 'Your reminders' },
+  { name: 'settings', line: 'Settings' },
   { name: 'skills', also: ['my-skills', 'my_skills', 'commands'], line: 'Everything Rais can do' },
 ];
 
-/** The page's own commands in the "/" list, of those in `open`. Routines has its place under the list, and `/skills` is the list itself. */
+/** The page's own commands in the "/" list, of those in `open`. Routines and Reminders have their place under the list, and `/skills` is the list itself. */
 export function pageItems(open, q) {
   const wanted = typedName(q);
   return PAGE_COMMANDS.filter(({ name, also = [], line }) => {
-    if (!open.includes(name) || name === 'routines' || (name === 'skills' && wanted === '')) return false;
+    if (!open.includes(name) || name === 'routines' || name === 'reminders' || (name === 'skills' && wanted === '')) return false;
     return wanted === '' || [name, ...also].some((word) => word.startsWith(wanted)) || ` ${typedName(line)}`.includes(` ${wanted}`);
   }).map(({ name, line }) => ({ type: 'page', page: name, name: `/${name}`, meta: line, group: 'Built in' }));
 }
@@ -728,22 +736,26 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       if (skills === null) void loadSkills();
       if (skills.list === null && !skills.failed && !skills.slow) return closePanel();
       const open = pages();
-      const found = [...(skills.list === null ? [] : skillItems(skills.list, st.q)), ...pageItems(open, st.q)];
+      const builtIn = skills.list === null ? [] : skillItems(skills.list, st.q);
+      // The Reminders page takes the place of the built-in skill that asks for the reminders.
+      const found = [...builtIn.filter((row) => !(open.includes('reminders') && row.skill.name === 'reminders')), ...pageItems(open, st.q)];
       const spaced = /\s/.test(st.q);
       // A known command with its words behind it, and ordinary text that starts with a slash, are left alone.
       const first = typedName(st.q.split(/\s/, 1)[0]);
       if (spaced && skills.list?.some((skill) => skill.name === first)) return closePanel();
       if (spaced && found.length === 0 && (skills.list !== null || skills.failed)) return closePanel();
       const list = exactFirst(found, st.q);
-      const routines = pageCommand(open, `/${typedName(st.q).trim()}`) === 'routines';
+      const exactPage = pageCommand(open, `/${typedName(st.q).trim()}`);
+      const routines = exactPage === 'routines';
+      const reminders = exactPage === 'reminders';
       if (open.includes('routines') && (routines || 'routines'.startsWith(typedName(st.q)))) list.push({ type: 'routines', name: 'Routines' });
       // Its typed name belongs to the built-in skill that asks for the reminders, so the line under the list opens the page.
       if (open.includes('reminders') && 'reminders'.startsWith(typedName(st.q))) list.push({ type: 'reminders', name: 'Reminders' });
-      if (skills.list !== null && (st.q === '' || found.length === 0)) {
+      if (skills.list !== null && (st.q === '' || (found.length === 0 && exactPage === null))) {
         list.push({ type: 'new', name: 'New skill', seed: found.length === 0 && SKILL_NAME.test(typedName(st.q)) ? { name: st.q } : {} });
       }
-      // Routines has no row of its own name, so the line under the list is the marked one when that is typed.
-      if (routines && active === null && !touch() && !skills.failed) active = list.findIndex((row) => row.type === 'routines');
+      // Routines and Reminders have no row of their own name, so the line under the list is the marked one when that is typed.
+      if ((routines || reminders) && active === null && !touch() && !skills.failed) active = list.findIndex((row) => row.type === (routines ? 'routines' : 'reminders'));
       return drawPanel({ type: 'slash', label: 'Commands', q: st.q, list, failed: skills.failed, empty: skills.list === null && !skills.failed ? null : 'No match' });
     }
     skills = null;
@@ -751,7 +763,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     const label = kind === null ? 'Mention' : KINDS[kind].name;
     if (picks.length >= MAX_PICKS) {
       forget();
-      return drawPanel({ type: st.type, label, q: st.q, list: [], empty: `Up to ${MAX_PICKS} in one message` });
+      return drawPanel({ type: st.type, label, q: st.q, list: [], empty: PICKS_FULL });
     }
     if (tooLong(st.q)) {
       seq += 1;
@@ -808,6 +820,12 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     update();
   };
 
+  /** The chips with the last one in view. */
+  const drawAdded = () => {
+    drawChips();
+    chips.scrollTop = chips.scrollHeight;
+    chips.scrollLeft = chips.scrollWidth;
+  };
   const add = (pick) => {
     const st = state();
     if (st === null || picks.length >= MAX_PICKS) return;
@@ -817,13 +835,12 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     tag = null;
     picks = joinPicks(picks, [pick]);
     put((before + rest).trim() === '' ? '' : before + rest, (before + rest).trim() === '' ? 0 : before.length);
-    drawChips();
-    chips.scrollTop = chips.scrollHeight;
-    chips.scrollLeft = chips.scrollWidth;
+    drawAdded();
     forget();
     change();
-    tell(`${pick.search === undefined ? KINDS[pick.kind].one : 'Search'} added, ${picks.length} in this message`);
+    tellAdded(pick);
   };
+  const tellAdded = (pick) => tell(`${pick.search === undefined ? KINDS[pick.kind].one : 'Search'} added, ${picks.length} in this message`);
 
   /** Puts the tag of a kind between two parts of the text, where the next words are looked for. */
   const tagAt = (before, kind, rest) => {
@@ -1198,6 +1215,14 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     lacksHeight: () => {
       drawMirror();
       return tag === null && lacking ? mirror.scrollHeight : 0;
+    },
+    /** Adds a pick made outside the list behind the others; what stands in the field stays. */
+    append: (pick) => {
+      if (!roomFor(picks, pick)) return;
+      picks = joinPicks(picks, [pick]);
+      drawAdded();
+      changed();
+      tellAdded(pick);
     },
     /** Puts picks back ahead of any made since. */
     give: (given) => {

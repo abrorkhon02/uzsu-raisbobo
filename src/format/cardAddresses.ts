@@ -16,3 +16,9 @@ export const withoutPlaceholders = (text: string): string =>
       return `${count} ${count === 1 ? 'invitee' : 'invitees'}`;
     })
     .replaceAll('[email]', 'someone');
+
+/** A quote without the addresses that `held`, the text the chat memory keeps, does not hold itself. */
+export function withoutUnheld(quote: string, held: string): string {
+  const kept = quote.replace(EMAIL_IN_TEXT, (address) => (held.includes(address) ? address : '[email]'));
+  return kept === quote ? quote : withoutPlaceholders(kept);
+}

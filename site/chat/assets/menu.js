@@ -3,7 +3,7 @@
 
 import { icon } from './common.js?v=98a0073fd3a5';
 import { isUsed, titleFor, whenLabel } from './conversations.js?v=9e73e0845046';
-import { mount } from './markdown.js?v=4a4feb8aeece';
+import { mount } from './markdown.js?v=20ceb2654155';
 import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=22ceab49f190';
 
 const SEARCH_ABOVE = 8;
@@ -71,7 +71,7 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
  * closes the popovers and menus of the page as it does. `keepingPlace` makes a change that re-wraps the chat and leaves
  * the reader where they were.
  */
-export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack, person, memory, keepingPlace }) {
+export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack, person, settings, keepingPlace }) {
   const byId = (id) => document.getElementById(id);
   const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
@@ -368,20 +368,20 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
         ),
         make('div', { class: 'dlist' }),
       );
-      // The person's row opens Memory.
+      // The person's row opens Settings.
       if (person !== null) {
         drawer.appendChild(
           make(
             'button',
-            { class: 'merow', type: 'button', 'data-nav': 'memory' },
+            { class: 'merow', type: 'button', 'data-nav': 'settings' },
             make('span', { class: 'pic', 'aria-hidden': 'true' }, person.initials),
-            make('span', { class: 't' }, make('b', {}, person.name), make('small', {}, 'Memory')),
+            make('span', { class: 't' }, make('b', {}, person.name), make('small', {}, 'Settings')),
             glyph('chevron', 18),
           ),
         );
       }
     }
-    drawer.querySelector('.merow')?.classList.toggle('on', beside() && memory.isOpen());
+    drawer.querySelector('.merow')?.classList.toggle('on', beside() && settings.isOpen());
     drawSearch();
     drawList();
   };
@@ -842,7 +842,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
 
   /** Leaves what is on screen for another; false while a page over the chat asks first, after which `then` is done. */
   const leaveForAnother = (then) => {
-    if (memory.close({ refocus: false, then }) === false) {
+    if (settings.close({ refocus: false, then }) === false) {
       // The menu gives way to the question.
       void closeMenu(false);
       return false;
@@ -869,10 +869,10 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
 
   const act = (target, keyboard) => {
     const { nav, key } = target.dataset;
-    if (nav === 'memory') {
+    if (nav === 'settings') {
       const from = wide ? target : menubtn;
       if (!wide) void closeMenu(false);
-      memory.open(from);
+      settings.open(from);
     } else if (nav === 'menu' && wide) void turnSide();
     else if (nav === 'menu') openMenu();
     else if (nav === 'close') void closeMenu();
@@ -1099,6 +1099,12 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     /** Takes the given toast off, when it still stands. */
     drop: (given) => {
       if (toast !== given) return;
+      setToast(null);
+      draw();
+    },
+    /** Takes off the word that something failed, when it stands there as one of `lines`, once it went through. */
+    unsay: (lines) => {
+      if (toast?.plain !== true || !lines.includes(toast.words)) return;
       setToast(null);
       draw();
     },

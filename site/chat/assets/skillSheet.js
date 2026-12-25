@@ -61,7 +61,7 @@ export function skillSheet({ root, calls, say, toast, webApp, reduced, newId, ch
     mine.frame.leave(exit);
     // What the page held behind the sheet is free before the focus goes back into it.
     changed();
-    if (back) focus();
+    if (back) (mine.back ?? focus)();
   };
 
   const keepSkill = async () => {
@@ -148,8 +148,8 @@ export function skillSheet({ root, calls, say, toast, webApp, reduced, newId, ch
     close: () => shut(),
     /** The controls in order, for the page to hold Tab inside; null while the sheet is closed. */
     stops: () => view?.frame.stops() ?? null,
-    /** A seed with an id edits that skill; without one its name and words fill a new one. */
-    open(seed = {}) {
+    /** A seed with an id edits that skill; without one its name and words fill a new one. `back()` runs where the focus returns. */
+    open(seed = {}, { back } = {}) {
       if (view !== null) return;
       const { id } = seed;
       const fresh = id === undefined;
@@ -191,7 +191,7 @@ export function skillSheet({ root, calls, say, toast, webApp, reduced, newId, ch
       const frame = sheetFrame({ root, title, content: form, reduced, webApp, close: (exit) => shut({ exit }) });
       const { layer } = frame;
 
-      view = { id, skill: fresh ? null : { name: seed.name, text: seed.text }, frame, name, box, taken, text, mic, line, trash, save, busy: false };
+      view = { id, skill: fresh ? null : { name: seed.name, text: seed.text }, frame, name, box, taken, text, mic, line, trash, save, busy: false, back };
       check();
 
       layer.addEventListener('click', (event) => {

@@ -6,6 +6,7 @@ import { createLogger } from '../../src/logger';
 import { Mentions, type Reader } from '../../src/mentions/mentions';
 import { People } from '../../src/people';
 import type { KnowledgePage, KnowledgeWorkspace, NewRegisterPerson } from '../../src/store/types';
+import { FakeLinear, USERS } from './fakeLinear';
 import { MemoryStore } from './memoryStore';
 
 /** Every person, page, group and team here is invented. */
@@ -29,6 +30,7 @@ const GROUPS: readonly AccessGroup[] = [
 export class MentionRig {
   readonly store = new MemoryStore();
   readonly knowledge = new KnowledgeIndex(['DE', 'UK']);
+  readonly linear = new FakeLinear();
   /** Who Telegram says is in a group now, as "<chat>:<user>"; a chat in `down` cannot be asked. */
   readonly inside = new Set<string>();
   readonly down = new Set<number>();
@@ -39,6 +41,8 @@ export class MentionRig {
   most = 0;
   private open = 0;
   now = AT;
+  /** How often the people of Linear were read. */
+  peopleReads = 0;
   private readonly pages: KnowledgePage[] = [];
   readonly access: Access;
   readonly mentions: Mentions;
@@ -61,7 +65,8 @@ export class MentionRig {
       clock: () => this.now,
       logger: createLogger('silent'),
     });
-    this.mentions = new Mentions({ store: this.store, access: this.access, knowledge: this.knowledge });
+    const tasks = { linear: this.linear, users: { read: () => Promise.resolve(USERS).finally(() => (this.peopleReads += 1)) }, people: new People([]) };
+    this.mentions = new Mentions({ store: this.store, access: this.access, knowledge: this.knowledge, tasks, clock: () => this.now });
   }
 
   /** Adds a register entry and returns its id. */

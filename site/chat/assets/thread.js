@@ -5,9 +5,9 @@
 import { centered, el, icon } from './common.js?v=98a0073fd3a5';
 import { cutTitle } from './conversations.js?v=9e73e0845046';
 import { byAge } from './sync.js?v=8e579a0b582b';
-import { cards } from './markdown.js?v=4a4feb8aeece';
-import { sourceRow } from './sources.js?v=194a698bdcdb';
-import { answerText } from './quote.js?v=16021a93e540';
+import { cards } from './markdown.js?v=20ceb2654155';
+import { sourceRow } from './sources.js?v=6fc7c72b35fb';
+import { answerText } from './quote.js?v=b87316b7d03f';
 import { appear, CALM_MS, CURVE, farewell } from './motion.js?v=22ceab49f190';
 
 const IN_MS = 320;

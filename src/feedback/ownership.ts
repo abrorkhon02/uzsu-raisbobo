@@ -62,16 +62,49 @@ const patternOf = (line: (value: string) => string, value = REFERENCE): string =
     .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     .replaceAll(SLOT, value);
 
+/**
+ * How Rais worded these lines until 25 December 2026. Messages with them stand in chats and may still be answered, and an
+ * answer nothing recognised would go to the model and the chat memory.
+ */
+const QUESTIONS_BEFORE: typeof QUESTIONS = {
+  IMPLEMENTED: (reference) => `What was the result of case ${reference}?`,
+  DECLINED: (reference) => `Why is case ${reference} declined?`,
+  REPLY: (reference) => `What should the sender of case ${reference} read?`,
+  NOTE: (reference) => `Internal note on case ${reference}`,
+};
+const DETAILS_BEFORE = (reference: string): string => `What do you want to add to case ${reference}?`;
+const ABOUT_BEFORE = [
+  `^The sender added to case ${REFERENCE}(?:\\n|$)`,
+  `^News on your case ${REFERENCE}(?:\\n|$)`,
+  `^The sender withdrew case ${REFERENCE}\\.$`,
+  `^Case ${REFERENCE} is already closed\\.$`,
+  `^Feedback case ${REFERENCE} for `,
+  `^\\S+ Case ${REFERENCE} has been waiting for \\d+ days\\.$`,
+  `^Sent\\. Your case is ${REFERENCE}\\.$`,
+  '^A feedback case has no reader\\. Check the feedback settings\\.$',
+].map((mark) => new RegExp(mark));
+const LINES_BEFORE = [
+  /^Use the buttons under the case\.$/,
+  /^Open the case again to add details\.$/,
+  /^This case takes \d+ additions a day\. Try again tomorrow\.$/,
+  /^No case has this key\.$/,
+  /^The case did not open\. Send the key again\.$/,
+  /^Your cases$/,
+];
+
 /** The questions to a reader, under one line with the reader's name. Nothing else may stand there: a notice ends with words of the sender. */
-const ASKED = (Object.keys(QUESTIONS) as AskedAction[]).map((action) => ({ action, mark: new RegExp(`^(?:[^\\n]*\\n)?${patternOf(QUESTIONS[action], `(${REFERENCE})`)}$`) }));
+const ASKED = [QUESTIONS, QUESTIONS_BEFORE].flatMap((questions) =>
+  (Object.keys(questions) as AskedAction[]).map((action) => ({ action, mark: new RegExp(`^(?:[^\\n]*\\n)?${patternOf(questions[action], `(${REFERENCE})`)}$`) })),
+);
 /** The question to a sender what to add. */
-const ASKED_DETAILS = new RegExp(`^${patternOf(caseLines.askDetails, `(${REFERENCE})`)}$`);
+const ASKED_DETAILS = new RegExp(`^(?:${patternOf(caseLines.askDetails, `(${REFERENCE})`)}|${patternOf(DETAILS_BEFORE, `(${REFERENCE})`)})$`);
 /** What Rais sends about a case, to its sender, its readers or the operator, as far as it names the case or stands out by itself. */
 const ABOUT_A_CASE = [
   // The card for the readers and the one for the sender.
   new RegExp(`${HEAD} · ${REFERENCE}(?:\\n|$)`),
   ...ASKED.map(({ mark }) => mark),
   ASKED_DETAILS,
+  ...ABOUT_BEFORE,
   new RegExp(`^${patternOf(caseLines.added)}(?:\\n|$)`),
   new RegExp(`^${patternOf(caseLines.news)}(?:\\n|$)`),
   new RegExp(`^${patternOf(caseLines.withdrew)}$`),
@@ -89,7 +122,10 @@ const ABOUT_A_CASE = [
   new RegExp(`^${patternOf(() => feedbackCopy.operator)}$`),
 ];
 /** The lines that name no case. Anybody may write the same words, so they count only in a message of Rais. */
-const LINES = [...Object.values(readerLines), ...Object.values(senderLines)].map((line) => new RegExp(`^${typeof line === 'string' ? patternOf(() => line) : patternOf(line, '\\d+')}$`));
+const LINES = [
+  ...LINES_BEFORE,
+  ...[...Object.values(readerLines), ...Object.values(senderLines)].map((line) => new RegExp(`^${typeof line === 'string' ? patternOf(() => line) : patternOf(line, '\\d+')}$`)),
+];
 
 type Me = Pick<UserFromGetMe, 'id' | 'username'>;
 
@@ -130,7 +166,7 @@ export function belongingOf(message: Message, me: Me, stored: Stored, expected: 
   const replied = message.reply_to_message;
   const asked = replied?.from?.id === me.id && !passedOn ? replied.text : undefined;
   const question = askedIn(asked);
-  const detailsOf = asked === undefined ? undefined : ASKED_DETAILS.exec(asked)?.[1];
+  const detailsOf = asked === undefined ? undefined : ASKED_DETAILS.exec(asked)?.slice(1).find((reference) => reference !== undefined);
   // A key is never kept, not even as a part of an answer.
   const keys = words === undefined ? [] : keysIn(words, stored.keys);
   // Telegram attaches the question by itself, so whoever writes a command under it may mean something else.

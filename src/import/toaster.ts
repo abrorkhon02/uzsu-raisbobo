@@ -106,14 +106,14 @@ const toasterExport = z.strictObject({ cases: z.array(caseRow), submitters: z.ar
     const order = events.filter((event) => event.case_id === row.id).map((event) => event.seq).sort((a, b) => a - b);
     if (order.length !== row.event_seq || order.some((value, at) => value !== at + 1)) wrong('event_seq', 'does not fit the events');
   }
-  if (submitters.length !== cases.filter((row) => row.submitter_id !== null).length) refuse(['submitters'], 'are not one for each named case');
+  if (submitters.length !== cases.filter((row) => row.submitter_id !== null).length) refuse(['submitters'], 'are not one for each named feedback');
 
   const caseOf = new Map(cases.map((row) => [row.id, row]));
   for (const [index, row] of events.entries()) {
     const wrong = (column: keyof EventRow, message: string): void => refuse(['events', index, column], message);
     const of = caseOf.get(row.case_id);
     if (of === undefined) {
-      wrong('case_id', 'has no case');
+      wrong('case_id', 'has no feedback');
       continue;
     }
     const bySender = row.kind === 'SUBMITTER_ADDITION' || row.kind === 'WITHDRAWN';

@@ -1,6 +1,6 @@
 import type { ViewNode } from './chat';
 
-export type PickKind = 'person' | 'page' | 'runbook' | 'team' | 'group';
+export type PickKind = 'person' | 'page' | 'runbook' | 'team' | 'group' | 'task';
 
 export interface Pick {
   kind?: PickKind;

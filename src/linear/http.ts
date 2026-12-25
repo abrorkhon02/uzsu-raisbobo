@@ -2,6 +2,7 @@ import { isIsoDate } from '../clock';
 import { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import { realSleep, type Sleep } from '../text';
+import { shownName } from './comments';
 import {
   CLOSED_STATE_TYPES,
   LinearError,
@@ -12,6 +13,7 @@ import {
   type IssueQuery,
   type IssueUpdate,
   type LinearClient,
+  type LinearComment,
   type LinearIssue,
   type LinearLabel,
   type LinearMember,
@@ -174,6 +176,39 @@ export class HttpLinearClient implements LinearClient {
     } catch (error) {
       if (error instanceof LinearError && error.code === 'NOT_FOUND') return null;
       throw error;
+    }
+  }
+
+  async listComments(issueId: string, limit: number): Promise<LinearComment[]> {
+    if (limit <= 0) return [];
+    let viewerId: string | null = null;
+    let newest: LinearComment[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const data: { viewer?: unknown; issue?: { comments?: { nodes?: unknown[]; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } } } } =
+        await this.request(
+          `query IssueComments($id: String!, $first: Int!, $after: String) {
+             viewer { id }
+             issue(id: $id) {
+               comments(first: $first, after: $after) {
+                 nodes { id body createdAt user { id name } }
+                 pageInfo { hasNextPage endCursor }
+               }
+             }
+           }`,
+          { id: issueId, first: PAGE_SIZE, after },
+        );
+      viewerId ??= str(asObject(data.viewer)?.id);
+      for (const node of data.issue?.comments?.nodes ?? []) {
+        const comment = parseComment(node, viewerId);
+        if (comment) newest.push(comment);
+      }
+      // By their own time: Linear does not say in which direction it pages.
+      newest = newest.sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-limit);
+      const info = asObject(data.issue?.comments?.pageInfo);
+      const next = str(info?.endCursor);
+      if (info?.hasNextPage !== true || next === null) return newest;
+      after = next;
     }
   }
 
@@ -648,10 +683,12 @@ export class HttpLinearClient implements LinearClient {
         return 'added' as const;
       },
       async (sentId, found) => {
-        const data = await this.request<{ comment?: unknown }>('query LandedComment($id: String!) { comment(id: $id) { id } }', { id: sentId });
+        const data = await this.request<{ comment?: unknown }>('query LandedComment($id: String!) { comment(id: $id) { id issue { id } } }', { id: sentId });
         if (data.comment === null) return null;
-        if (str(asObject(data.comment)?.id) !== sentId) throw new LinearError('unexpected comment answer', 'BAD_RESPONSE');
-        return found;
+        const comment = asObject(data.comment);
+        if (str(comment?.id) !== sentId || comment?.issue === undefined) throw new LinearError('unexpected comment answer', 'BAD_RESPONSE');
+        // Under this id on another task: this comment is not there.
+        return str(asObject(comment.issue)?.id) === issueId ? found : null;
       },
     );
   }
@@ -978,6 +1015,17 @@ function parseState(value: unknown): LinearState | null {
   const type = str(node?.type);
   const position = typeof node?.position === 'number' ? node.position : 0;
   return node && id && name && type ? { id, name, type, position } : null;
+}
+
+function parseComment(value: unknown, viewerId: string | null): LinearComment | null {
+  const node = asObject(value);
+  const id = str(node?.id);
+  const createdAt = str(node?.createdAt);
+  if (!node || !id || !createdAt || typeof node.body !== 'string') return null;
+  const user = asObject(node.user);
+  const authorName = shownName(str(user?.name));
+  const authorId = str(user?.id);
+  return { id, body: node.body, createdAt, authorName, own: viewerId !== null && authorId === viewerId };
 }
 
 function parseIssue(value: unknown): LinearIssue | null {

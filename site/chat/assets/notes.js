@@ -3,7 +3,7 @@
 // the page only as a text node or a field value. Nothing of a note is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { mount } from './markdown.js?v=4a4feb8aeece';
+import { mount } from './markdown.js?v=20ceb2654155';
 import { CALM_MS, CURVE } from './motion.js?v=22ceab49f190';
 import { NOTE_CHANGED, NOTE_FULL } from './memory.js?v=1b0e19f225c3';
 
@@ -52,7 +52,7 @@ const button = (cls, act, children, attrs = {}) => el('button', { class: cls, ty
  * `changed()` reads the chat again, `opened()` runs before the page comes in, `moved()` after anything opened or
  * closed, and `focusElse()` when what the page was opened from is gone.
  */
-export function memoryPage({ root, behind, api, ctx, reduced, toast, source, changed, opened, moved, focusElse }) {
+export function memoryPage({ root, behind, home, api, ctx, reduced, toast, source, changed, opened, moved, focusElse }) {
   const make = (tree) => mount(document, tree);
   const page = make(el('section', { class: 'mempage', 'aria-labelledby': 'memtitle' }));
   const popw = make(el('div', { class: 'mempop' }));
@@ -63,7 +63,7 @@ export function memoryPage({ root, behind, api, ctx, reduced, toast, source, cha
       el(
         'header',
         { class: 'mhead' },
-        button('mback', 'mem-back', [icon('back'), 'Chat']),
+        button('mback', 'mem-back', [icon('back'), el('span', null, 'Chat')]),
         el('h2', { id: 'memtitle' }, 'Memory'),
         button('mmore', 'mem-pop', [icon('dots')], { 'aria-label': 'Memory options', 'aria-haspopup': 'menu' }),
       ),
@@ -544,6 +544,7 @@ export function memoryPage({ root, behind, api, ctx, reduced, toast, source, cha
     opener = from instanceof Element ? { node: from, act: from.dataset.action, id: from.dataset.id } : null;
     Object.assign(state, { open: true, load: 'loading', notes: [], edit: null, saving: false, error: null, newer: null });
     area = null;
+    page.querySelector('.mback span').textContent = home();
     page.hidden = false;
     page.inert = false;
     root.classList.add('memoryon');

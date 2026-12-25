@@ -113,10 +113,11 @@ export function routineSheet({ root, calls, say, toast, webApp, reduced, newId, 
       words,
       stays: true,
       undo: async (again) => {
-        const state = stateOf(await calls.routine('routine_restore', { routine }));
+        const reply = await calls.routine('routine_restore', { routine });
+        const state = stateOf(reply);
         if (state === 'gone') return toast.tell(GONE);
         if (state !== 'ok') return offerBack(routine, state === 'kept_full' ? KEPT : FAILED, again);
-        saved();
+        saved(again ? (reply.body.routine?.id ?? routine.id) : undefined);
         say('Restored');
       },
       closed: () => {},
