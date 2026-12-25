@@ -323,6 +323,19 @@ describe('scheduled reminders and new-task notices with the register (invariant 
     expect(h.tg.textsIn(GROUP.chatId, GROUP.opsTopic)).toHaveLength(1);
   });
 
+  it('try again when one group refuses the check and another one could not be asked', async () => {
+    const h = await registered();
+    assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY }, LINEAR_IDS.amina);
+    for (let i = 0; i < 20; i += 1) {
+      h.tg.failNext('getChatMember', 400, 'Bad Request: chat not found', GROUP.chatId);
+      h.tg.failNext('getChatMember', 500, 'Internal Server Error', DE_MEMBERS);
+    }
+    h.tg.reset();
+
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ posted: 0, withheld: 0, failures: 1 });
+    expect(await jobStatus(h, runKey(TODAY))).toBe('failed');
+  });
+
   it('finish the day without a person whose account Telegram no longer knows, instead of asking again every ten minutes', async () => {
     const h = await registered();
     assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY }, LINEAR_IDS.amina);
