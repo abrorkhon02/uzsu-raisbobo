@@ -1146,14 +1146,15 @@ Status: done, live since 2026-12-25.
 Decision: the app shows the Notion pages as a part of their own, in the colorful look of the approved drawing (notion-pages-board-2). Every team member of a branch reads the pages of that branch, and Global reads both branches in full. Notion stays the place where they are written. Ask Rais opens to a member the pages the member can read in the app. An answer drawn from such a page may be posted to a chat by the person who asked, as with a task.
 Decided by: owner. Why: "show in the app Notion pages. That's it."; "for notion that's why we need eye candy"; "all team members of the branch ofc + global full, germany same + global full".
 Rules out: moving Notion pages into Linear, and a split of the pages by topic. Hosting the pages in Rais in place of Notion was considered and put aside the same day ("leave notion as is for now").
-Status: partial, 2026-12-25. Built on `feat/notion-view`, not released. Until the owner decides otherwise the access register is open to leadership only. Left for later: the short summary at the top of a page.
+The access register stays open to leadership only (owner, 2026-12-25, "if it's leadership only, well then keep it that way").
+Status: done, live since 2026-12-25. Left for later: the short summary at the top of a page.
 
 ### D-157 2026-12-25 The video follows My tasks and the Notion pages
 
 Decision: the promo video is made only after My tasks and the Notion pages are in the app.
 Decided by: owner. Why: "concerning video, it now goes only after we'r done w Notion and Linear features".
 Overrules: D-150 on the order. Its length, format and style stay.
-Status: not started.
+Status: superseded by D-161 on style and length, 2026-12-25; the order was kept.
 
 ### D-158 2026-12-25 Cards in the app show the real address
 
@@ -1162,3 +1163,31 @@ Why: owner, 2026-12-25, "the email is not being shown in the app itself". Follow
 Rules out: addresses in memory, prompts, groups and logs.
 Status: done, live since 2026-12-25.
 Overrules: the masked address in the app's cards.
+
+### D-159 2026-12-25 My tasks in the side menu, with search and filters
+
+Decision: the side menu shows "Notion pages" and right below it "My tasks", which leaves Settings. The list gets a search, filters by due date, workspace, team, status and priority, a sort order, and "Show more" in long groups. Workspace and team are offered only to a person who has more than one. The drawing (boards-25dec, tasks) is approved.
+Decided by: owner. Why: "move my tasks to the sidebar besides the pages, call pages, Notion pages"; "when you have 100, it doesn't show all 100 at once"; "add all filters options that make sense".
+Overrules: in D-149 and D-155, My tasks as the first row of Settings.
+Status: done, 2026-12-25.
+
+### D-160 2026-12-25 Asking about selected words on a page
+
+Decision: selected words on a Notion page get one small button, Ask, in the look of the selection bar in the chat, and the big Ask Rais button hides meanwhile. Ask opens a field at the words. The question goes to the main chat with the quoted words, the reader stays on the page, and a note says when it was sent and when Rais answered, with a way to the chat. The drawing (boards-25dec, ask) is approved with one button in place of two.
+Decided by: owner. Why: "the user stays on the page"; "not the same ask raise button, because then you have two buttons"; "Isn't quote and ask the same thing there?".
+Rules out: a second Ask Rais button at the words, and Quote beside Ask.
+Status: done, 2026-12-25.
+
+### D-161 2026-12-25 The Rais film: one line, one picture, calm, no voice
+
+Decision: the film follows the look of the reel the owner sent: one line and one picture per shot, black and white cut-outs on flat grounds, large and easy to read text, Rais as the hero. It is calm: no beat, nothing that pulses, no voiceover, no loose arcs or marks. App cards stand upright and follow the real screens. Its story is "Who is this old man?": one day of his as clues, partly a walkthrough of what he does, the name at the end, then the invitation to ask him. English, for UzSU UK and Germany, about 70 seconds.
+Decided by: owner. Why: the first cut "does the job, but it's really boring"; on the voices "They all suck"; on the beat "we'r gonna be showing that to UzSU Students, not on a party rave"; on the story of the key "doesnt make sense to me I don't get it neither will others"; a 30 second film "kinda doesnt tell about most things"; on the new story "I like it".
+Overrules: in D-150, the calm film of about 90 seconds with the app in a phone; in D-157, "Its length, format and style stay".
+Rules out: a voiceover, a beat, film characters of others, the paid $30 set, a story only insiders understand.
+Status: partial, 2026-12-25. Look and story chosen, the film with the new words is not built; nothing is posted without the owner's word.
+
+### D-162 2026-12-25 Our own video editor, outside this repository
+
+Decision: films are made with an own setup in ~/develop/video-studio after the five steps of the owner's second reference video, on HyperFrames (Apache-2.0). Remotion was allowed by the owner as a nonprofit; HyperFrames was taken because it is free for everybody and renders web pages as the present film setup does ("use the one that's best, I guess"). ElevenLabs is approved for sound to text and, if ever wanted, voices; the owner adds money when needed.
+Decided by: owner. Why: "good baseline for our overall video editing setup"; "we will need it for later".
+Status: done, 2026-12-25, tried on a made clip and one finished video. Not tried on a raw phone recording; music is mixed by hand.

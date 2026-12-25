@@ -210,10 +210,10 @@ const propTree = ({ name, text, url }) => {
 
 /**
  * Gives the view of one page on a layer. `follow(card, tone, from)` goes on to another page or group, `live` says
- * whether the view is still on the stack, and `named` runs after each draw, for what carries its title. `ask(page)` takes
- * the open page to the chat.
+ * whether the view is still on the stack, and `named` runs after each draw, for what carries its title. While
+ * `held(layer)`, a page that is shown is not drawn anew; `settle` draws it then.
  */
-export function pageViews({ api, webApp, make, ask }) {
+export function pageViews({ api, webApp, make, held }) {
   /** The pages read, by id. */
   const kept = new Map();
 
@@ -222,6 +222,13 @@ export function pageViews({ api, webApp, make, ask }) {
     /** The last read gave no page: 'failed', or 'gone' for one that is not the person's to open. */
     let missed = null;
     let shape = null;
+    /** A newer state waits for a selection or an open field to go. */
+    let owed = false;
+    /** Shows the words a question quoted; kept until the read of the page has answered. */
+    let sought = null;
+    const look = () => {
+      if (page !== undefined) sought?.();
+    };
     const found = { links: new Map(), codes: new Map(), open: new Set() };
     const blocks = blockTrees(found);
 
@@ -266,7 +273,8 @@ export function pageViews({ api, webApp, make, ask }) {
       layer.top.textContent = head.title;
       layer.asks.hidden = page === undefined;
       const what = JSON.stringify(page ?? missed);
-      if (what !== shape) {
+      owed = what !== shape && shape !== null && held(layer);
+      if (what !== shape && !owed) {
         shape = what;
         const top = layer.body.scrollTop;
         found.links.clear();
@@ -274,6 +282,7 @@ export function pageViews({ api, webApp, make, ask }) {
         under.replaceChildren(...trees().map(make));
         for (const bar of under.querySelectorAll('.pgbar')) bar.firstElementChild.style.width = `${bar.dataset.n}%`;
         layer.body.scrollTop = top;
+        look();
       }
       named();
     };
@@ -293,6 +302,7 @@ export function pageViews({ api, webApp, make, ask }) {
           missed = 'gone';
         } else missed = 'failed';
         if (live()) draw();
+        sought = null;
       });
     };
 
@@ -311,6 +321,14 @@ export function pageViews({ api, webApp, make, ask }) {
     return {
       heading,
       name,
+      page: () => page,
+      seek: (show) => {
+        sought = show;
+        look();
+      },
+      settle: () => {
+        if (owed && !held(layer)) draw();
+      },
       start: () => {
         layer.body.replaceChildren(band, column);
         draw();
@@ -324,7 +342,6 @@ export function pageViews({ api, webApp, make, ask }) {
       press: (action, target) => {
         if (action === 'pg-link') follow(found.links.get(target.dataset.id), tone, target);
         else if (action === 'pg-out') out();
-        else if (action === 'pg-ask' && page !== undefined) ask(page);
         else if (action === 'pg-copy') copy(target);
         else if (action === 'pg-toggle') {
           const path = target.dataset.id;

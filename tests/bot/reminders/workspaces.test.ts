@@ -17,6 +17,7 @@ import {
   type Harness,
 } from '../../helpers/reminderHarness';
 import { parsePeople } from '../../../src/people';
+import { LinearUsers } from '../../../src/reminders/dueReads';
 import { unreachedNames } from '../../../src/reminders/morningBrief';
 import { RETRY_DELAY_MS } from '../../../src/reminders/reminders';
 import { FakeLinear } from '../../helpers/reminderLinear';
@@ -332,5 +333,16 @@ describe('lifting Done mutes in the morning run', () => {
     expect(await h.app.reminders.run()).toMatchObject({ waiting: 1 });
 
     expect(lists(h.linear)).toBe(0);
+  });
+});
+
+describe('the list of Linear users', () => {
+  it('is read once for two calls made while it is being read', async () => {
+    const users = new LinearUsers([design], () => new Date(NINE_BERLIN));
+
+    const [one, two] = await Promise.all([users.read(), users.read()]);
+
+    expect(design.callsOf('listUsers')).toHaveLength(1);
+    expect([one, two].map((list) => list.map((user) => user.id))).toEqual([['design-amina'], ['design-amina']]);
   });
 });

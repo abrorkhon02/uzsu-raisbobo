@@ -396,6 +396,9 @@ export class FakeElement extends FakeNode {
   blur(): void {
     if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body;
   }
+  click(): void {
+    fire(this, 'click');
+  }
   scrollTo(options: { top?: number } | number, y?: number): void {
     this.scrollTop = typeof options === 'number' ? (y ?? 0) : (options.top ?? this.scrollTop);
   }
@@ -427,6 +430,66 @@ export class FakeElement extends FakeNode {
   }
   querySelector(selector: string): FakeElement | null {
     return this.querySelectorAll(selector)[0] ?? null;
+  }
+}
+
+/** A range from a place in one text to a place in a later one of `root`. */
+export class FakeRange {
+  constructor(
+    private readonly root: FakeElement,
+    readonly startContainer: FakeText,
+    readonly startOffset: number,
+    readonly endContainer: FakeText,
+    readonly endOffset: number,
+  ) {}
+  private texts(): FakeText[] {
+    const walk = (node: FakeNode): FakeText[] => (node.nodeType === 3 ? [node as FakeText] : node.childNodes.flatMap(walk));
+    return walk(this.root);
+  }
+  intersectsNode(node: FakeNode): boolean {
+    const all = this.texts();
+    const at = all.indexOf(node as FakeText);
+    return at >= all.indexOf(this.startContainer) && at <= all.indexOf(this.endContainer);
+  }
+  toString(): string {
+    return this.texts()
+      .filter((node) => this.intersectsNode(node))
+      .map((node) => node.data.slice(node === this.startContainer ? this.startOffset : 0, node === this.endContainer ? this.endOffset : node.data.length))
+      .join('');
+  }
+  cloneRange(): FakeRange {
+    return new FakeRange(this.root, this.startContainer, this.startOffset, this.endContainer, this.endOffset);
+  }
+  getBoundingClientRect(): { top: number; left: number; right: number; bottom: number; width: number; height: number } {
+    return this.root.getBoundingClientRect();
+  }
+}
+
+export class FakeSelection {
+  constructor(
+    private readonly doc: FakeDocument,
+    private range: FakeRange | null,
+  ) {}
+  get rangeCount(): number {
+    return this.range === null ? 0 : 1;
+  }
+  get isCollapsed(): boolean {
+    return this.range === null;
+  }
+  get anchorNode(): FakeText | null {
+    return this.range?.startContainer ?? null;
+  }
+  getRangeAt(): FakeRange {
+    return this.range!;
+  }
+  toString(): string {
+    return this.range?.toString() ?? '';
+  }
+  /** As in a browser: the change is told after the press that made it. */
+  removeAllRanges(): void {
+    if (this.range === null) return;
+    this.range = null;
+    queueMicrotask(() => fire(this.doc.body, 'selectionchange'));
   }
 }
 
@@ -475,8 +538,10 @@ export class FakeDocument {
       list.filter((item) => item !== listener),
     );
   }
-  getSelection(): null {
-    return null;
+  /** The selected words, when a test selects some. */
+  selection: FakeSelection | null = null;
+  getSelection(): FakeSelection | null {
+    return this.selection;
   }
 }
 

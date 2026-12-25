@@ -440,6 +440,21 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Pages is there for the team members Rais knows from the people register. Global sees Germany and the UK.',
     ],
   },
+  {
+    id: '2026-12-25-4',
+    version: '0.38',
+    date: '2026-12-25',
+    title: 'My tasks in the menu',
+    items: [
+      'My tasks now stands in the menu of the Mini App below Notion pages, with the number of your open tasks, and no longer in Settings.',
+      'The pages in the menu are now called Notion pages.',
+      'My tasks lists up to 500 open tasks.',
+      'Search your tasks by title, team or number, such as DEIT-12.',
+      'Filter them by due date, workspace, team, status and priority, and choose their order.',
+      'Long groups show the first 5 tasks, then Show more.',
+      'Select words on a Notion page and ask Rais about them without leaving the page.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

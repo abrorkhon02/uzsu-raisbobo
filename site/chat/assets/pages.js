@@ -5,7 +5,8 @@ import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=8a2ce4ac3ceb';
 import { linkOf, openLink } from './links.js?v=05b81d165018';
 import { mount } from './markdown.js?v=20ceb2654155';
-import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=79e4ed7f350e';
+import { pageAsk } from './pageAsk.js?v=4f9cadd720af';
+import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=14f7716361ca';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;
@@ -59,8 +60,8 @@ const frontTrees = ({ home, groups, pages }) => {
 const frontWait = () => loading(el('span', { class: 'msk pgsk-hero' }), el('div', { class: 'pgtiles' }, ...blanks('msk pgsk-tile', 6)));
 const rowsWait = () => loading(...blanks('msk pgsk-row', 4));
 
-/** `api.routine` posts the calls. `ask(page)` puts Ask Rais on an open page, with his picture at `avatar`. The rest is as for the other pages. */
-export function pagesPage({ root, behind, home, api, reduced, webApp, moved, focusElse, ask, avatar }) {
+/** `api.routine` posts the calls. `asking` sends what is asked on a page to the main chat; `avatar` is Rais's picture. The rest is as for the other pages. */
+export function pagesPage({ root, behind, home, api, reduced, webApp, moved, focusElse, asking, avatar }) {
   const make = (tree) => mount(document, tree);
 
   /** A layer with its way back, which slides over `under`. */
@@ -136,11 +137,16 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     else if (action === 'pg-open') pick(target.dataset.id, target);
     else if (action === 'pg-branch') choose(target.dataset.id);
     else if (action === 'pg-retry') retry();
+    else if (action === 'pg-ask' || action?.startsWith('ask-')) asks.press(action);
     else if (action !== undefined) stack.at(-1)?.press?.(action, target);
   };
 
-  const front = sheetOf(behind, 'Pages');
-  const title = make(el('h1', { class: 'tktitle' }, 'Pages'));
+  const front = sheetOf(behind, 'Notion pages');
+  /** What the first page lies over: the front, or the chat when the page was opened from a question there. */
+  const beneath = [front.node];
+  /** What was pressed in the chat to open that page; null when the pages were opened themselves. */
+  let alone = null;
+  const title = make(el('h1', { class: 'tktitle' }, 'Notion pages'));
   title.setAttribute('tabindex', '-1');
   const field = document.createElement('input');
   field.setAttribute('type', 'search');
@@ -269,13 +275,24 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     drawFront();
   };
 
-  const views = pageViews({ api, webApp, make, ask });
+  const asks = pageAsk({
+    asking,
+    avatar,
+    make,
+    top: () => (open ? { layer: topLayer(), page: stack.at(-1)?.page?.() } : null),
+    released: () => stack.forEach((view) => view.settle?.()),
+  });
+  const shifted = () => {
+    asks.moved();
+    moved();
+  };
+  const views = pageViews({ api, webApp, make, held: asks.holds });
 
   /** The way back and the name of each open layer, which an answer may have changed. */
   const named = () =>
     stack.forEach((view, depth) => {
-      view.layer.back.textContent = depth === 0 ? 'Pages' : stack[depth - 1].name();
-      view.layer.node.setAttribute('aria-label', view.name() || 'Pages');
+      view.layer.back.textContent = depth > 0 ? stack[depth - 1].name() : alone === null ? 'Notion pages' : home();
+      view.layer.node.setAttribute('aria-label', view.name() || 'Notion pages');
     });
 
   const groupView = (layer, card, tone) => {
@@ -334,7 +351,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
   const openOver = (card, tone, from) => {
     const under = topLayer();
     const depth = stack.length;
-    layers[depth] ??= sheetOf([under.node], 'Pages');
+    layers[depth] ??= sheetOf(depth === 0 ? beneath : [under.node], 'Notion pages');
     const layer = layers[depth];
     const doc = card.group !== true;
     layer.node.classList.toggle('pgdoc', doc);
@@ -351,7 +368,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     layer.body.scrollTop = 0;
     layer.node.classList.remove('scrolled', 'titled');
     under.node.inert = true;
-    moved();
+    shifted();
     view.heading.focus({ preventScroll: true });
     view.read();
   };
@@ -364,12 +381,13 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
   };
 
   const back = () => {
-    if (stack.length === 0) return close();
+    // A page opened from the chat goes back there.
+    if (stack.length === (alone === null ? 0 : 1)) return close();
     const view = stack.pop();
     const under = topLayer();
     view.layer.slide(view.layer.node, false);
     under.node.inert = false;
-    moved();
+    shifted();
     // What was pressed, or what a new draw put in its place.
     const row = under.body.contains(view.from) ? view.from : [...under.body.querySelectorAll('[data-id]')].find((node) => node.dataset.id === view.token);
     (row ?? (stack.length === 0 ? title : stack.at(-1).heading)).focus({ preventScroll: true });
@@ -396,6 +414,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
   const show = () => {
     if (open) return;
     open = true;
+    beneath.splice(0, beneath.length, front.node);
     missed = null;
     wanted = '';
     found = null;
@@ -406,9 +425,20 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     front.slide(front.node, true);
     front.body.scrollTop = 0;
     front.node.classList.remove('scrolled');
-    moved();
+    shifted();
     title.focus({ preventScroll: true });
     void read();
+  };
+
+  /** The page a question quoted, at the words it quoted; the pages are closed when this is asked. */
+  const openAt = (card, words, from) => {
+    open = true;
+    alone = from;
+    Object.assign(front.node, { hidden: true, inert: true });
+    beneath.splice(0, beneath.length, ...behind);
+    openOver(card, toneOf(0), from);
+    const view = stack[0];
+    view.seek(() => asks.show(view.layer, words));
   };
 
   const close = ({ refocus = true } = {}) => {
@@ -423,17 +453,24 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     }
     stack.length = 0;
     top.slide(top.node, false);
-    moved();
-    if (refocus) focusElse();
+    const from = alone;
+    alone = null;
+    shifted();
+    if (refocus) {
+      if (from?.isConnected) from.focus({ preventScroll: true });
+      else focusElse();
+    }
     return true;
   };
 
   return {
     open: show,
+    openAt,
     close,
     isOpen: () => open,
-    /** For Telegram's Back and Escape: what lies on top, then the front. */
+    /** For Telegram's Back and Escape: the field and the bar at selected words, what lies on top, then the front. */
     layers: [
+      ...asks.layers,
       { open: () => stack.length > 0, close: () => back() },
       {
         open: () => open,

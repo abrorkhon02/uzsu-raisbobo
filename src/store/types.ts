@@ -287,7 +287,22 @@ export const MENTION_KINDS = [...LISTED_KINDS, 'task'] as const;
 export type MentionKind = (typeof MENTION_KINDS)[number];
 
 /** One thing a question names with "@", or words to look for, among one kind when it names one. Never a name: that is read again for each reader. */
-export type MentionPick = { kind: MentionKind; id: string } | { kind?: ListedKind; search: string };
+export type MentionPick = { kind: MentionKind; id: string; quote?: PickQuote } | { kind?: ListedKind; search: string };
+
+/**
+ * The words the person selected on the picked page as they asked. Only the server writes it, once it found them on a page
+ * that was open to the asker; it is shown only beside its pick and to a reader of at least `rank`, the asker's rank then.
+ */
+export interface PickQuote {
+  text: string;
+  rank: AnswerRank;
+}
+
+/** A reply as a send of the web chat carries it when it quotes a Notion page, by the page's id; the row keeps the words with the pick of that page. */
+export interface PageQuote {
+  page: string;
+  quote: string;
+}
 
 /**
  * The reply a web chat question carries: the id of the message replied to (no foreign key, never read to build a

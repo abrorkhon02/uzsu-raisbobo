@@ -303,9 +303,9 @@ button.rx::after{content:"";position:absolute;inset:-8px 0}
 
 /* Quote block inside a sent reply bubble: tinted panel, rounded on all sides, no one-sided stripe */
 .me.reply{display:grid;gap:8px;min-width:0}
-.qblock{display:grid;gap:2px;min-width:0;padding:8px 12px;border:0;border-radius:14px;background:rgba(0,0,0,.16);color:#ffffff;font:inherit;text-align:left;cursor:pointer}
+.qblock{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;min-width:0;padding:8px 12px;border:0;border-radius:14px;background:rgba(0,0,0,.16);color:#ffffff;font:inherit;text-align:left;cursor:pointer}
 div.qblock{cursor:inherit}
-.q-l{font:600 13px/18px var(--sans);color:#ffffff}
+.q-l{overflow:hidden;font:600 13px/18px var(--sans);color:#ffffff;text-overflow:ellipsis;white-space:nowrap}
 .q-t{font:400 15px/22px var(--sans);color:#ffffff;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .me.reply p{font:400 17px/27px var(--sans)}
 .qblock:focus-visible{outline:2px solid #ffffff;outline-offset:2px}
@@ -1371,6 +1371,34 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tkteam{overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap}
 .tkdue{flex:none}
 .tkdue.warn{color:var(--danger);font-weight:600}
+/* Search, filters and the chosen ones as chips; a long group ends in a way to show more of it. */
+.tktools{display:flex;gap:8px;margin-bottom:12px}
+.tktools[hidden],.tkchips[hidden]{display:none}
+.tktools .tksearch{flex:1;min-width:0;margin:0}
+.ui .tkfilterbtn{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:14px;background:var(--card);color:var(--text);cursor:pointer}
+.ui .tkfilterbtn.on{background:var(--accent);color:var(--on-accent)}
+.tkchips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.ui .tkchip,.ui .tkopt{position:relative;display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:34px;padding:0 12px;border:0;border-radius:18px;background:var(--card);color:var(--text);font:500 15px/20px var(--sans);cursor:pointer}
+/* A finger has 44 px to hit. */
+.tkchip::after,.tkopt::after{content:"";position:absolute;inset:-5px 0}
+.tkchip span{overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap}
+.tkchip svg{flex:none;color:var(--muted)}
+.ui .tkmore{display:block;width:100%;height:48px;padding:0;border:0;border-radius:14px;background:none;color:var(--ink);font:600 15px/20px var(--sans);cursor:pointer}
+.ui .tkopt[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);font-weight:600}
+.ui .tkopt{padding-block:7px;overflow-wrap:anywhere}
+.sk-body.tkfbody{padding-bottom:20px}
+.tkfgroup h3{margin:13px 0 7px;color:var(--muted);font:600 14px/18px var(--sans)}
+.tkopts{display:flex;flex-wrap:wrap;gap:8px}
+.ui .tkclear{position:relative;flex:none;min-width:44px;height:36px;padding:0;border:0;border-radius:12px;background:none;color:var(--ink);font:600 15px/20px var(--sans);text-align:right;cursor:pointer}
+.tkclear::after{content:"";position:absolute;inset:-4px -8px}
+.tkfoot{flex:none;padding:4px var(--s4) calc(var(--s4) + var(--safe))}
+.ui .tkshow{width:100%;height:50px;padding:0 var(--s4);border:0;border-radius:25px;background:var(--accent);color:var(--on-accent);font:650 16px/20px var(--sans);font-variant-numeric:tabular-nums;cursor:pointer}
+/* On a wide window the choices stand in a panel at their button; a press beside it closes it. */
+.tkpoplayer{position:absolute;inset:0;z-index:7}
+.tkpop{position:absolute;top:var(--top);right:var(--right);display:flex;flex-direction:column;width:400px;max-width:calc(100% - 24px);max-height:calc(100% - var(--top) - 12px);padding-top:16px;border-radius:20px;background:var(--ground);box-shadow:0 0 0 1px var(--edge),0 16px 40px -10px rgba(0,0,0,.4);font-family:var(--sans);transform-origin:right top;animation:popIn .16s ease-out both}
+.tkpophead{display:flex;flex:none;align-items:center;justify-content:space-between;gap:var(--s3);padding:0 var(--s4)}
+.tkpophead h2{font:700 21px/27px var(--sans)}
+@media (prefers-reduced-motion:reduce){.tkpop{animation:fadeIn .12s linear both}}
 .ui .tdext{display:grid;place-items:center;flex:none;width:44px;height:44px;margin-left:auto;padding:0;border:0;border-radius:12px;background:none;color:var(--ink);cursor:pointer}
 .ui .tdext[hidden]{display:none}
 .ui .tdtitle{margin-top:6px;overflow-wrap:anywhere;font:700 27px/33px var(--sans);letter-spacing:-.018em}
@@ -1419,8 +1447,8 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tdfield>.tdsend{margin-bottom:4px}
 .tdfield>.tdsend:disabled{opacity:.4;cursor:default}
 #root.tkdock>.toastw{bottom:var(--dock)!important}
-.sheet.skill.tdmove{border-top-left-radius:26px;border-top-right-radius:26px}
-.sheet.skill.tdmove .sh-tt h2{font:700 21px/27px var(--sans)}
+.sheet.skill:is(.tdmove,.tkfilter){border-top-left-radius:26px;border-top-right-radius:26px}
+.sheet.skill:is(.tdmove,.tkfilter) .sh-tt h2{font:700 21px/27px var(--sans)}
 .tdmoves{display:grid;grid-auto-rows:56px;gap:8px;min-height:0;overflow-y:auto;padding:14px 16px calc(28px + var(--safe))}
 .ui .tdopt{display:flex;align-items:center;gap:14px;min-width:0;padding:0 16px;border:0;border-radius:16px;background:var(--card);color:var(--text);text-align:left;cursor:pointer}
 .tdopt b{flex:1;overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap;font:600 17px/22px var(--sans)}
@@ -1435,9 +1463,9 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .merow>svg{color:var(--muted)}
 @media (hover:hover) and (pointer:fine){.merow:hover{background:var(--hover)}}
 .merow.on{background:var(--mark)}
-/* Settings or Pages is what is on screen, so no chat is marked beside it. */
-.drawer:has(>.merow.on) :is(.mainrow.on,.trow.on),.drawer:has(>.pagesrow.on) :is(.mainrow.on,.trow.on){--fill:var(--card)}
-.drawer:has(>.merow.on) .trow.on,.drawer:has(>.pagesrow.on) .trow.on{--fill:transparent}
+/* Settings, Notion pages or My tasks is what is on screen, so no chat is marked beside it. */
+.drawer:has(>:is(.merow,.pagesrow,.tasksrow).on) :is(.mainrow.on,.trow.on){--fill:var(--card)}
+.drawer:has(>:is(.merow,.pagesrow,.tasksrow).on) .trow.on{--fill:transparent}
 @media (prefers-reduced-motion:reduce){
   .mempop .popm,.dlg{animation:fadeIn .12s linear both}
   .sw,.sw::after{transition:none}
@@ -1678,11 +1706,13 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
   .ai.brief{width:440px}
 }
 
-/* Pages: the row in the side menu, the front with its search and tiles, and the groups */
-.ui .pagesrow{display:flex;align-items:center;gap:10px;flex:none;width:100%;height:48px;margin-bottom:var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);font:500 17px/22px var(--sans);text-align:left;cursor:pointer}
-.pagesrow .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;margin-right:0;color:var(--muted)}
-@media (hover:hover) and (pointer:fine){.ui .pagesrow:hover{background:var(--hover)}}
-.ui .pagesrow.on{background:var(--mark)}
+/* The rows of Notion pages and My tasks in the side menu, then Notion pages: the front with its search and tiles, and the groups */
+.ui :is(.pagesrow,.tasksrow){display:flex;align-items:center;gap:10px;flex:none;width:100%;height:48px;margin-bottom:var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);font:500 17px/22px var(--sans);text-align:left;cursor:pointer}
+:is(.pagesrow,.tasksrow) .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;margin-right:0;color:var(--muted)}
+@media (hover:hover) and (pointer:fine){.ui :is(.pagesrow,.tasksrow):hover{background:var(--hover)}}
+.ui :is(.pagesrow,.tasksrow).on{background:var(--mark)}
+.ui .pagesrow:has(+.tasksrow){margin-bottom:0}
+.tasksrow .count{margin-left:auto;color:var(--muted);font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
 .pgpage{--tile-ink:#1a1a1a;--tile-muted:#4a4a4a;--tile-box:#ffffff}
 .pgpage .t1{--tone:#ffe3d3}
 .pgpage .t2{--tone:#dcefdc}
@@ -1866,4 +1896,25 @@ button.pgtogarrow::after{content:"";position:absolute;inset:-8px}
 .ui .pgnext{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:56px;padding:12px 16px;border:1px solid var(--line);border-radius:18px;background:none;color:var(--text);text-align:left;cursor:pointer}
 .pgnext .pgkey{font:600 13px/18px var(--sans)}
 .pgnext .pgname{font:650 16px/22px var(--sans)}
+/* Asking about a page: the field at the selected words or above the keyboard, and the note in the place of Ask Rais. */
+.pgdocbody{position:relative}
+::highlight(pageask),::highlight(pagequote){background-color:color-mix(in srgb,var(--accent) 28%,transparent)}
+.pgpage:is(.picking,.asking,.noted)>.pgask{display:none}
+.pgpage.asking{--kb:0px}
+.pgpage.pgdoc.asking>.mbody{padding-bottom:calc(var(--kb,0px) + 180px)}
+.pgfield{position:absolute;z-index:3;width:min(340px,100%)}
+.pgfield.docked{right:12px;bottom:calc(var(--kb,0px) + 12px + var(--safe));left:12px;width:auto;max-width:616px;margin:0 auto}
+.pgline2{display:flex;align-items:flex-end;gap:4px;padding:4px;border-radius:24px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 8px 24px -10px rgba(0,0,0,.45)}
+.ui .pgfield textarea{flex:1;min-width:0;display:block;resize:none;box-sizing:border-box;height:40px;max-height:112px;margin:0;padding:8px 12px;border:0;background:none;color:var(--text);font:400 16px/24px var(--sans);caret-color:var(--accent);outline:0}
+.pgfield textarea::placeholder{color:var(--muted);opacity:1}
+.pgwhy{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);width:max-content;max-width:100%;min-height:32px;margin:0 0 6px;padding:0 14px;border-radius:16px;background:var(--raise);box-shadow:0 0 0 1px var(--edge);color:var(--text);font:500 14px/20px var(--sans)}
+.pgwhy[hidden]{display:none}
+.ui .pgwhy .onward{position:relative;height:32px;padding:0;border:0;background:none;color:var(--ink);font:600 14px/20px var(--sans);cursor:pointer}
+.pgwhy .onward::after{content:"";position:absolute;inset:-6px -8px}
+.pgnote{position:absolute;z-index:3;right:0;bottom:calc(22px + var(--safe));left:0;display:flex;justify-content:center;padding:0 var(--s3);pointer-events:none}
+.pgnote .toast img{flex:none;width:32px;height:32px;margin-left:-8px;border-radius:50%}
+.pgdoc.noted>.mbody{padding-bottom:calc(94px + var(--safe))}
+#root:has(>.pgdoc.noted:not([hidden]))>.toastw{bottom:calc(82px + var(--safe))!important}
+/* The line over the composer stands above every page; here it would lie on the field or the note. */
+#root:has(>.pgpage:is(.asking,.noted):not([hidden])) .composer .note{visibility:hidden}
 @media (hover:hover) and (pointer:fine){.ui .pghero:hover{background:color-mix(in srgb,var(--tile-ink) 4%,var(--card))}.ui .pgtile:hover{background:color-mix(in srgb,var(--tile-ink) 6%,var(--tone))}.ui .pgrow:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}}

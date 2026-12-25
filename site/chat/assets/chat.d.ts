@@ -6,6 +6,8 @@ export type ViewNode = string | { tag: string; attrs?: Record<string, string>; c
 /** What a question replies to; without a message its quote is of the answer the thread follows. */
 export interface ChatReplyRef {
   messageId?: number;
+  /** The Notion page the quoted words were selected on; such a reply names no message. */
+  page?: string;
   quote?: string;
 }
 
@@ -107,6 +109,8 @@ export interface ChatReplyDraft {
   icon: 'reply' | 'quote';
   /** The quote is text of a chat summary. */
   summary?: true;
+  /** The quote is words of this Notion page, which the question names with its picks. */
+  page?: string;
 }
 
 export interface ChatStep {
@@ -245,6 +249,10 @@ export interface ChatState {
   highlightPart: number | 'words' | null;
   /** Set when a send was answered with "the details form comes first": the text that was not sent. */
   form: { text: string; mentions?: NamedPick[] } | null;
+  /** The message that waits above the field. */
+  waiting?: { clientId: string; text: string; bar: ChatReplyDraft | null; stage: 'waiting' | 'due' | 'held' } | null;
+  /** Words still held may hold an access key, so none of them is stored. */
+  unstored?: boolean;
   /** The reactions set since the rows were read, by message id; null for one taken off. */
   reactions: Record<string, string | null>;
   /** The answer whose reaction picker is open, and whether its further rows show. */
@@ -268,6 +276,14 @@ export interface ChatState {
 export interface ChatReply {
   status: number;
   body: unknown;
+}
+
+/** What `askFrom` asks about. */
+export interface ChatAsk {
+  mentions: NamedPick[];
+  /** Null or left out for a question about the whole page. */
+  quoted?: ChatReplyDraft | null;
+  clientId?: string;
 }
 
 export interface ChatApi {
@@ -306,7 +322,12 @@ export interface ChatController {
   reread(): void;
   loadOlder(): Promise<void>;
   send(text: string, pageId?: string | null, quoted?: ChatReplyDraft, mentions?: NamedPick[]): Promise<void>;
+  /** A question about words of a page, which leaves the composer as it is. A second call with one `clientId` sends nothing more. */
+  askFrom(text: string, how: ChatAsk): { clientId: string; refused?: undefined } | { refused: 'unready' | 'limit' | 'details' | 'waiting' | 'picks'; clientId?: undefined };
+  outcomeOf(clientId: string): 'sent' | 'unsent' | 'unanswered' | 'answered' | null;
   holdSend(): void;
+  keepTyped(text: string): void;
+  editWaiting(): void;
   detailsFirst(): boolean;
   sendVoice(recording: ChatRecording): Promise<void>;
   voiceNote(line: string): void;
@@ -381,7 +402,7 @@ export interface Screen {
 export const AVATAR_SRC: string;
 /** The longest quote a reply carries, after trimming. */
 export const MAX_QUOTE_CHARS: number;
-export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean; held?: () => boolean; sending?: () => void; placed?: (at: { start: number; end: number }) => Promise<string | null>; fileKey?: () => number; keyed?: (key: string) => void }): ChatController;
+export function createChat(deps: { api: ChatApi; newId: () => string; now: () => Date; urls?: { createObjectURL(blob: Blob): string; revokeObjectURL(url: string): void }; fits?: (text: string) => boolean; blank?: () => boolean; held?: () => boolean; sending?: () => void; placed?: (at: { start: number; end: number }) => Promise<string | null>; fileKey?: () => number; keyed?: (key: string) => void; arriving?: () => boolean }): ChatController;
 export function view(state: ChatState, ctx: ViewContext, options?: { thread?: boolean; started?: (row: { id: unknown; pageId?: string }) => boolean }): Screen;
 export function formatStamp(iso: string, ctx: ViewContext): string;
 export function titleOf(markdown: string): string;

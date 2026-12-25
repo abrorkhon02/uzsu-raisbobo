@@ -4,13 +4,13 @@
 
 import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
-import { cut, TEXT_MAX } from './formSheet.js?v=708d9439d35c';
-import { skillSheet } from './skillSheet.js?v=ace0756d0e4d';
+import { cut, TEXT_MAX } from './formSheet.js?v=a1629da0e810';
+import { skillSheet } from './skillSheet.js?v=9d38fcf04a15';
 import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=20ceb2654155';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
 import { sourceLayers, sourceRow } from './sources.js?v=6fc7c72b35fb';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=b87316b7d03f';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=9b356159bd54';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uuid } from './files.js?v=1eb2172d92c2';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
@@ -22,20 +22,20 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=ad89047f5dd0';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=641d50337bb1';
-import { settingsPage } from './settings.js?v=c36950e91240';
-import { pagesPage } from './pages.js?v=a05ed22659d0';
-import { tasksPage } from './tasks.js?v=de5dc67fd5d0';
+import { settingsPage } from './settings.js?v=8632208eee4d';
+import { pagesPage } from './pages.js?v=4b085ad5ed0b';
+import { tasksPage } from './tasks.js?v=ad67a7632079';
 import { remindersPage, routinesPage } from './routines.js?v=9bf43e733ecc';
 import { examplesPage, skillsPage } from './skills.js?v=b3c4d352e74e';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=722f276e99c3';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=3252834ed215';
 import { briefBlocks, isBrief } from './brief.js?v=e5d1aef785b0';
 import { feedbackForm } from './feedbackForm.js?v=baa47fc14cf9';
 import { feedbackCases } from './feedbackCases.js?v=77a64b3511e8';
-import { chatCalls, conversationStore } from './conversations.js?v=6c9a50670388';
-import { threadViews } from './thread.js?v=76c663fce03c';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=b02a9c671707';
+import { chatCalls, conversationStore } from './conversations.js?v=9fbcdd392444';
+import { threadViews } from './thread.js?v=b4b0813dcf5d';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=71a644a6ec49';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=da51671d8457';
+import { DELETE_FAILED, navigation } from './menu.js?v=401ef60d4e4b';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=3896d4e1ea03';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
@@ -43,11 +43,11 @@ import { cardsView } from './cards.js?v=54b061bb6e03';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=1f37af9ad8cf';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=c7042c486b3d';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=249d3f6af0a0';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=45203910eedc';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
-export { quoteOf } from './quote.js?v=b87316b7d03f';
+export { quoteOf } from './quote.js?v=9b356159bd54';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -171,6 +171,9 @@ function rowFrom(value) {
   }
   const picks = value.role === 'user' ? readPicks(value.mentions) : [];
   if (picks.length > 0) row.mentions = picks;
+  // Words quoted from a page are stored with its pick, not as the reply of the row.
+  const paged = picks.find((pick) => pick.quote !== undefined);
+  if (paged !== undefined) row.reply = { page: paged.id, quote: paged.quote };
   // The server says which message started a skill.
   if (value.role === 'user' && typeof value.skill?.id === 'string' && typeof value.skill.name === 'string') row.skill = { id: value.skill.id, name: value.skill.name };
   if (value.role === 'user' && value.reply !== null && typeof value.reply === 'object') {
@@ -371,6 +374,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const sentFiles = () => (state.pending === null ? [] : filesOn(state.pending.localId));
   /** The text the history last gave for each row on the page; a row without one is known from the reply to a send alone. */
   let readAs = new Map();
+  /** How each send the server holds came out, by its client id: 'answered' or 'unanswered'. */
+  const ended = new Map();
   /** The messages a read of the history no longer had. One that only left the page to load again on the way up is not among them. */
   const lost = new Set();
   /** Notes which rows of the page the rows just read leave out; `cut` says that older ones than those may still stand. */
@@ -411,6 +416,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const read = body.rows.filter(isRow);
     const settled = state.failed.filter((item) => isAnswered(read, item.clientId));
     const failed = settled.length === 0 ? state.failed : state.failed.filter((item) => !settled.includes(item));
+    // Noted before the change is told: a listener that finds a send nowhere takes it for dropped.
+    for (const item of settled) ended.set(item.clientId, 'answered');
     // Stored without an answer, it stands here once, as the bubble that can be sent again.
     const waits = (row) => row.role === 'user' && failed.some((item) => item.clientId === row.clientId && rowOf(item.localId) !== undefined);
     const stored = read
@@ -462,6 +469,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       return bubble === undefined ? [] : [{ bubble, clientId: sent.clientId, running, settled }];
     });
     const settled = new Set(own.filter((item) => item.settled).map((item) => item.bubble.id));
+    for (const item of own) if (item.settled) ended.set(item.clientId, 'answered');
     const merged = mergeRows(state.rows, { fresh, origin }, { readAs, own });
     noteLost(merged.filter((row) => row.local !== true), body.more === true);
     const hasMore = body.more === true || state.hasMore;
@@ -646,7 +654,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // A reply to a card that is still open is a change of it, which keeps that card from Do it once more.
     const asked = [...cardMessages].find(([, messageId]) => messageId === reply?.messageId)?.[0];
     const card = state.decks.flatMap((deck) => deck.items).find((item) => item.id === newestOf(heirs, asked) && (item.state === 'waiting' || item.state === 'left'));
-    const plain = reply === undefined ? null : { ...replying(reply.quote ?? ''), ...(reply.messageId === undefined ? {} : { messageId: reply.messageId }) };
+    let plain = null;
+    if (reply?.page !== undefined) plain = { ...quoting(reply.quote), page: reply.page };
+    else if (reply !== undefined) plain = { ...replying(reply.quote ?? ''), ...(reply.messageId === undefined ? {} : { messageId: reply.messageId }) };
     const quoted = card === undefined ? plain : { ...cardBar(card, question.markdown), revises: true };
     // Its files came back to the tray with the failed answer.
     await ask(question.markdown, { files: reply === undefined ? freeFiles() : [], pageId: null, quoted, mentions: question.mentions, waiting: releasedBy(question.id, question.localId) });
@@ -740,6 +750,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const waitAgain = (message, stage, patch = {}) => {
     const waiting = state.waiting === null ? { ...message, stage } : joinWaiting(message, state.waiting, stage);
     if (waiting === null) return asUnsent(message, patch);
+    if (state.waiting?.clientId !== undefined) joinedAs.set(state.waiting.clientId, waiting.clientId);
     return set({ waiting, ...patch }, 'end');
   };
 
@@ -777,7 +788,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       file.status = 'gone';
       const tray = state.tray.filter((item) => item !== file);
       // The form comes first: a waiting question goes with it, whichever file was refused, else the composer's text stays as typed.
-      if (state.pending?.uploading === true) return withdraw({ draft: null, form: { text: state.pending.text }, tray });
+      if (state.pending?.uploading === true) return withdraw({ draft: null, form: { text: state.pending.text, ...picksOf(state.pending.mentions) }, tray });
       return set({ tray, waiting: waitingWithout(file), form: { text: '' } });
     }
     // The person cleared their uploads, from here or from another view of the chat.
@@ -882,7 +893,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   /** `change` is the card the question changes. A retry of one that may be stored names what the first send named. */
   const dispatch = async (clientId, text, pageId, reply, localId = `l-${clientId}`, change = changeOf({ reply })) => {
-    const { mentions } = state.pending;
+    // `away` marks words that came from a page. Sent and come to nothing, they are held, never put in the composer.
+    const { mentions, away } = state.pending;
     const picked = picksOf(mentions);
     // The one spot where a place becomes words: a bar, a draft and a handed over question hold the place alone.
     const at = bars.get(reply)?.at;
@@ -934,6 +946,14 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (taken === 'access_key' || taken === 'feedback') {
       // Nothing is left unsent, so what waits behind it goes on as after an answer.
       const on = state.waiting?.stage === 'waiting' ? { waiting: { ...state.waiting, stage: 'due' } } : {};
+      // Held in the chat, and nowhere else: words with a key the server saw may not be stored.
+      if (away) {
+        const kept = { ...state.pending.waited, files };
+        const left = { rows: state.rows.filter((row) => row.id !== localId), pending: null, ...(taken === 'access_key' ? { unstored: true } : {}) };
+        if (on.waiting === undefined) return waitAgain(kept, 'held', left);
+        asUnsent(kept, { ...left, ...on });
+        return goOn();
+      }
       const { key, rest } = taken === 'access_key' && voice === undefined ? cutKeys(text, body.keys) : { key: '', rest: '' };
       if (rest === '') set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, tray: [...files, ...state.tray], ...on });
       else {
@@ -961,12 +981,19 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // The details form comes first: nothing was kept, so the bubble goes and the message is handed on to the composer
     // the person finds after the form, with its quoted reply and answer page. A reply picked meanwhile wins.
     if (status === 409 && body !== null && typeof body === 'object' && body.state === 'details') {
+      const owed = { rows: state.rows.filter((row) => row.id !== localId), pending: null, details: true };
+      if (away) return waitAgain({ ...state.pending.waited, files }, 'held', owed);
       const bar = bars.get(reply);
       const kept = state.reply ?? barOn(bar === undefined ? null : { ...bar, kept: true });
       return set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, tray: [...files, ...state.tray], form: { text: voice?.words ?? text, ...picked }, reply: kept, draftPage: pageId ?? null });
     }
     if (status === 403) {
-      if (pageId === undefined) return set({ phase: 'blocked', pending: null });
+      if (pageId === undefined) {
+        const blocked = { phase: 'blocked', pending: null };
+        // Held with its quote, which a later visit then gets back with the words.
+        if (away) return waitAgain({ ...state.pending.waited, files }, 'held', { rows: state.rows.filter((row) => row.id !== localId), ...blocked });
+        return set(blocked);
+      }
       // A refused follow-up loses its page context and stays as a failed message the reader can retry as a plain
       // question; only a history that refuses too locks the whole chat.
       const check = await api.history();
@@ -981,7 +1008,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       const locked = { limit: true, note: { kind: 'info', text: LIMIT_NOTE } };
       const { waited } = state.pending;
       // One that waited returns to an empty field on screen, else it goes on waiting.
-      if (waited === undefined || (voice === undefined && onScreen() && blank() && state.reply === null)) return withdraw({ back: files, ...locked });
+      if (waited === undefined || (!away && voice === undefined && onScreen() && blank() && state.reply === null)) return withdraw({ back: files, ...locked });
       return waitAgain({ ...waited, files }, 'held', { rows: state.rows.filter((row) => row.id !== localId), pending: null, ...locked });
     }
     const ok = status === 200 && body !== null && typeof body === 'object' && body.question !== null && typeof body.question === 'object' && Number.isSafeInteger(body.question.id) && typeof body.question.at === 'string';
@@ -1018,6 +1045,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (body.wordsKept === true && voice?.words !== undefined && state.draftPage === null && blank()) patch.draft = { text: voice.words };
     // A card is an answer too, one a correction must reach. A fixed line in place of an answer is nothing to go on from.
     const goesOn = (answered || body.notice === 'card_in_chat') && body.unanswered !== true;
+    ended.set(clientId, goesOn ? 'answered' : 'unanswered');
     // Held behind the stored question, whose id outlasts a reload of the chat.
     if (state.waiting?.stage === 'waiting') patch.waiting = { ...state.waiting, ...(goesOn ? { stage: 'due' } : { stage: 'held', behind: body.question.id }) };
     // The server put the question into a thread this page already had: what was said there before is read too.
@@ -1034,6 +1062,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const cardWords = new Map();
   /** A change of a card is words alone: with files, picks or as a recording the message is a plain reply to the card. */
   const barWith = (bar, files, voice, mentions = []) => {
+    // Words selected on a page go only with the pick of that page, and never with a recording.
+    if (bar?.page !== undefined && (voice !== undefined || !mentions.some((pick) => pick.id === bar.page && (pick.kind === 'page' || pick.kind === 'runbook')))) return null;
     if (bar?.revises !== true || (files.length === 0 && voice === undefined && mentions.length === 0)) return bar;
     const { revises: _, ...plain } = bar;
     return plain;
@@ -1041,7 +1071,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   /** The quoted reply a question goes with under `bar`. */
   const replyUnder = (bar) => {
     if (bar === null) return undefined;
-    const reply = { ...(bar.messageId === undefined ? {} : { messageId: bar.messageId }), ...(bar.quote === '' ? {} : { quote: bar.quote }) };
+    const reply = { ...(bar.messageId === undefined ? {} : { messageId: bar.messageId }), ...(bar.page === undefined ? {} : { page: bar.page }), ...(bar.quote === '' ? {} : { quote: bar.quote }) };
     bars.set(reply, bar);
     return reply;
   };
@@ -1061,9 +1091,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
    * composer gives up. A question that was not sent stays above it. `pageId` is named by an answer page (its id) or a
    * suggestion (null),
    * which take nothing the composer holds; `quoted` is the bar such a question comes with, `waiting` the waiting message
-   * from then on. Returns the answer page and quoted reply the question goes with.
+   * from then on, `waited` the message a question from a page is held as when it comes to nothing. Returns the answer page and quoted reply the question goes with.
    */
-  const startTurn = (clientId, { text = '', files = [], voice, pageId, mentions, quoted = null, waiting = state.waiting }) => {
+  const startTurn = (clientId, { text = '', files = [], voice, pageId, mentions, quoted = null, waiting = state.waiting, waited }) => {
     sending();
     // A question that brings its own reply or page leaves the composer as it is.
     const own = pageId !== undefined;
@@ -1078,7 +1108,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const followUp = (own ? pageId : state.draftPage) ?? undefined;
     set({
       rows: [...state.rows, local],
-      pending: { clientId, localId: local.id, text, ...spoken, ...picksOf(mentions), ...(followUp === undefined ? {} : { pageId: followUp }), ...(reply === undefined ? {} : { reply }), ...waits },
+      pending: { clientId, localId: local.id, text, ...spoken, ...picksOf(mentions), ...(followUp === undefined ? {} : { pageId: followUp }), ...(reply === undefined ? {} : { reply }), ...(waited === undefined ? {} : { waited, away: true }), ...waits },
       waiting,
       // The person has gone on: what a card had to say has been read.
       decks: seenCards(state.decks),
@@ -1124,7 +1154,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       waiting: null,
       decks: alone ? state.decks : seenCards(state.decks),
       rows: [...state.rows, local],
-      pending: { clientId, localId: local.id, text, waited, ...picksOf(mentions), ...(voice === undefined ? {} : { voice }), ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...(files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {}) },
+      pending: { clientId, localId: local.id, text, waited, ...(alone && waited.away ? { away: true } : {}), ...picksOf(mentions), ...(voice === undefined ? {} : { voice }), ...(pageId === undefined ? {} : { pageId }), ...(reply === undefined ? {} : { reply }), ...(files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {}) },
     }, waited.stage === 'due' ? 'keep' : 'end');
     await dispatch(clientId, text, pageId, reply);
   };
@@ -1192,8 +1222,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   };
 
   /** Starts the turn of a question the chat can take now, and sees it to its end. */
-  const ask = async (text, how) => {
-    const clientId = newId();
+  const ask = async (text, how, clientId = newId()) => {
     const { followUp, reply } = startTurn(clientId, { text, ...how });
     await dispatch(clientId, text, followUp, reply);
   };
@@ -1213,6 +1242,54 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       }
     } else if (!canSend(state)) return;
     await ask(text, { files, pageId, quoted, mentions });
+  };
+
+  /** Where the send under `clientId` stands: 'sent', 'unsent', 'unanswered' or 'answered'; null once the chat no longer has it. */
+  const outcomeOf = (sentAs) => {
+    // A chat that no longer opens shows nothing of what it holds.
+    if (state.phase === 'blocked') return null;
+    let clientId = sentAs;
+    while (joinedAs.has(clientId) && joinedAs.get(clientId) !== clientId) clientId = joinedAs.get(clientId);
+    if (state.waiting?.clientId === clientId) return state.waiting.stage === 'held' ? 'unsent' : 'sent';
+    if (state.pending?.clientId === clientId) return 'sent';
+    const failed = state.failed.find((item) => item.clientId === clientId);
+    if (failed !== undefined) return failed.broke === true ? 'unanswered' : 'unsent';
+    return ended.get(clientId) ?? null;
+  };
+
+  /** The id a send goes under, by the one it had before it joined another message. */
+  const joinedAs = new Map();
+  /**
+   * Asks `text`, about the words of a page `quoted` holds, from outside the composer, which keeps all it holds. It goes or
+   * waits as a typed message would. Returns the `clientId` it goes under, or `refused` with why it does not go: 'unready',
+   * 'limit', 'details', 'waiting' or 'picks'. One that comes to nothing after that is held as a message not sent, and so
+   * is one asked while the details form is owed.
+   */
+  const askFrom = (text, { mentions, quoted = null, clientId = newId() }) => {
+    const under = joinedAs.get(clientId) ?? clientId;
+    // A second press of one question sends nothing more.
+    if (outcomeOf(under) !== null) return { clientId: under };
+    if (state.limit) return { refused: 'limit' };
+    if (!canSend(state) && !canWait(state)) return { refused: 'unready' };
+    const { waiting } = state;
+    const said = { clientId, text, files: [], bar: quoted, pageId: null, stage: 'waiting', away: true, ...picksOf(mentions) };
+    if (state.details) {
+      if (waiting !== null) return { refused: 'details' };
+      set({ waiting: { ...said, stage: 'held' } }, 'end');
+      return { clientId };
+    }
+    if (canSend(state) && waiting?.stage !== 'due') {
+      void ask(text, { files: [], pageId: null, quoted, mentions, waited: said }, clientId);
+      return { clientId };
+    }
+    if (waiting !== null && (waiting.stage === 'held' || waiting.pageId !== null)) return { refused: 'waiting' };
+    const joined = waiting === null ? said : joinWaiting(waiting, said, 'waiting');
+    if (joined === null) return { refused: joinPicks(waiting.mentions, mentions).length > MAX_PICKS ? 'picks' : 'waiting' };
+    const goesAs = joined.clientId ?? clientId;
+    if (goesAs !== clientId) joinedAs.set(clientId, goesAs);
+    set({ waiting: { ...joined, clientId: goesAs, away: true } });
+    if (canSend(state)) void sendWaiting({ alone: true });
+    return { clientId: goesAs };
   };
 
   /** A short line about the microphone or a recording, where refusals of files stand; one at a time. */
@@ -1536,6 +1613,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     sync,
     loadOlder,
     send,
+    askFrom,
+    outcomeOf,
     press,
     leaveCard: leave,
     savedCard,
@@ -1884,7 +1963,12 @@ function userText(text) {
 }
 
 /** The quote above a question: a button that jumps to the original while it is loaded, plain text otherwise. */
-function quoteBlock(reply, state) {
+function quoteBlock(reply, state, mentions) {
+  // Words of a page are of no message here: they are named by their page, and lead back to it.
+  if (reply.page !== undefined) {
+    const name = mentions?.find((pick) => pick.id === reply.page)?.name ?? 'Page';
+    return el('button', { class: 'qblock', type: 'button', 'data-action': 'page-quote', 'data-id': reply.page, 'aria-label': `Show in ${name}: ${reply.quote}` }, el('span', { class: 'q-l' }, name), el('span', { class: 'q-t' }, reply.quote));
+  }
   const loaded = state.rows.some((row) => row.id === reply.messageId);
   const label = el('span', { class: 'q-l' }, 'Rais');
   const quote = el('span', { class: 'q-t' }, reply.quote);
@@ -1938,7 +2022,7 @@ function userBubble(row, state, skills) {
   if (quote !== undefined && quote !== '') classes.push('reply');
   if (state.highlight === row.id) classes.push('hl');
   const children = [];
-  if (quote !== undefined && quote !== '' && row.reply !== undefined) children.push(quoteBlock(row.reply, state));
+  if (quote !== undefined && quote !== '' && row.reply !== undefined) children.push(quoteBlock(row.reply, state, row.mentions));
   if (row.files?.length > 0) {
     classes.push('media');
     children.push(...bubbleFiles(row.files));
@@ -2013,7 +2097,7 @@ const removeButton = (row) => el('button', { class: 'ib', type: 'button', 'aria-
 function failedBlock(row, state, skills) {
   const failure = failureOf(state, row);
   const quote = row.reply?.quote;
-  const quoted = quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply, state)] : [];
+  const quoted = quote !== undefined && quote !== '' && row.reply !== undefined ? [quoteBlock(row.reply, state, row.mentions)] : [];
   const files = row.files?.length > 0 ? bubbleFiles(row.files) : [];
   const classes = ['me', ...voiceClasses(row), ...(quoted.length > 0 ? ['reply'] : []), ...(files.length > 0 ? ['media'] : [])];
   const bubble = el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...quoted, ...files, ...pickRow(row), ...ownWords(row, skills));
@@ -4398,6 +4482,8 @@ function boot() {
       menu?.draw();
       settings.draw();
       redrawLines();
+      // For the number on the menu's row, where the menu stood before the list was known.
+      if (store.hasTasks() && myTasks.answer() === null) void myTasks.read();
     });
   /** Notes when a conversation was last written to, and marks one answered while it is not on screen. */
   const stamp = (item, state) => {
@@ -4542,9 +4628,7 @@ function boot() {
     reduced,
     feedback: () => store.feedback() === true,
     plans: () => mayPlan,
-    tasks: () => myTasks,
     go: (name, row) => {
-      if (name === 'tasks') return myTasks.open();
       if (name === 'memory') return notes.open(row);
       if (name === 'details') return toDetails({ fromSettings: true });
       if (name === 'skills') return ownSkills.open();
@@ -4590,7 +4674,6 @@ function boot() {
   const myTasks = tasksPage({
     root,
     behind: underPages,
-    home,
     api: calls,
     reduced,
     webApp,
@@ -4599,13 +4682,17 @@ function boot() {
     uuid,
     avatar: AVATAR_SRC,
     ask: ({ id, title, url }) => askAbout({ kind: 'task', id, name: title, url }),
-    changed: () => settings.draw(),
+    changed: () => menu?.draw(),
     opened: () => {
       closeSmall();
       clear(myTasks);
     },
-    moved: () => pageMoved(),
-    focusElse: elseTo(toMenuButton),
+    // The row in the menu shows whether My tasks is open.
+    moved: () => {
+      menu?.draw();
+      pageMoved();
+    },
+    focusElse: toMenuButton,
   });
 
   /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */
@@ -4723,14 +4810,38 @@ function boot() {
     reduced,
     webApp,
     avatar: AVATAR_SRC,
-    ask: ({ id, title, url }) => askAbout({ kind: 'page', id, name: title, url }),
-    // The row in the menu shows whether Pages is open.
+    asking: {
+      send: (words, how) => store.main.chat.askFrom(words, how),
+      outcome: (clientId) => store.main.chat.outcomeOf(clientId),
+      watch: (listener) => store.main.chat.subscribe(listener),
+      open: (clientId) => openAsked(clientId),
+      say,
+      newId,
+      lines: { limit: LIMIT_NOTE, picks: PICKS_FULL },
+    },
+    // The row in the menu shows whether Notion pages is open.
     moved: () => {
       menu?.draw();
       pageMoved();
     },
     focusElse: toMenuButton,
   });
+  /**
+   * The main chat at the question sent from a page under `clientId`. A message still waiting is no row of it, so the chat
+   * shows its end.
+   */
+  const openAsked = (clientId) => {
+    clear(null);
+    void show(store.main);
+    const row = clientId === null ? undefined : chat.state.rows.find((each) => each.id === `l-${clientId}` || each.localId === `l-${clientId}`);
+    if (row === undefined) toEnd();
+    else {
+      // Asked for again, it is brought into view again.
+      hlScrolled = null;
+      chat.jumpTo(row.id);
+    }
+    if (globalThis.matchMedia?.('(pointer:fine)').matches === true) text.focus({ preventScroll: true });
+  };
   /** The full pages over the chat, the upper first: Escape and Telegram's Back go through them in this order. */
   const fullPages = [feedback, cases, notes, routines, reminders, myTasks, ownSkills, canDo, notionPages, settings];
   const pageOpen = () => fullPages.some((page) => page.isOpen());
@@ -4747,12 +4858,25 @@ function boot() {
     },
     close: ({ then } = {}) => clear(null, then),
   };
-  /** The Pages row of the side menu: its page takes the place of whatever lies over the chat. */
+  /** The Notion pages row of the side menu: its page takes the place of whatever lies over the chat. */
   const library = {
     isOpen: () => notionPages.isOpen(),
     open: () => {
       if (clear(null, () => library.open())) notionPages.open();
     },
+  };
+  /** The My tasks row, in the same way; its count is known once an answer listed the tasks. */
+  const taskList = {
+    isOpen: () => myTasks.isOpen(),
+    open: () => {
+      if (clear(null, () => taskList.open())) myTasks.open();
+    },
+    count: () => (myTasks.answer()?.state === 'ok' ? myTasks.answer().open : null),
+  };
+  /** The page a question quoted, over the chat at those words. */
+  const openQuoted = (from) => {
+    if (!clear(null, () => openQuoted(from))) return;
+    notionPages.openAt({ id: from.dataset.id, title: from.querySelector('.q-l').textContent }, from.querySelector('.q-t').textContent, from);
   };
   const openMemory = (from) => {
     if (clear(notes, () => openMemory(from))) notes.open(from);
@@ -4861,9 +4985,10 @@ function boot() {
   };
   menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: () => {
       refreshList();
+      if (store.hasTasks()) void myTasks.read();
       // The person's row in the menu leads to Settings.
       if (personOf(webApp) !== null) settings.ahead();
-    }, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, library, keepingPlace: reading.across });
+    }, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, library, taskList, keepingPlace: reading.across });
 
   const sourcesLayer = sourceLayers({
     host: root,
@@ -5313,6 +5438,7 @@ function boot() {
       chat.cancelReply();
       text.focus();
     } else if (action === 'quote-jump') jumpToQuote(id, target.querySelector('.q-t').textContent);
+    else if (action === 'page-quote') openQuoted(target);
     else if (action === 'answer-jump') jumpToAnswer(target.querySelector('.q-t').textContent);
     else if (action === 'quote-sel' || action === 'reply-sel') {
       const picked = selPop.take();

@@ -1,6 +1,7 @@
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { berlinDate, type IsoDate } from '../clock';
 import { commentBody, shownComments } from '../linear/comments';
+import { workspaceName } from '../linear/country';
 import { LinearError, type LinearIssue, type LinearState } from '../linear/types';
 import { emailId } from '../linear/workspaces';
 import { logError, type Logger } from '../logger';
@@ -75,8 +76,20 @@ function shownTask(issue: LinearIssue, today: IsoDate, status: TaskStatus): Show
   };
 }
 
+/** A task as the list holds it, with what it is filtered and sorted by. */
+function listedTask(issue: LinearIssue, today: IsoDate, status: TaskStatus) {
+  const at = issue.id.indexOf(':');
+  return {
+    ...shownTask(issue, today, status),
+    workspace: workspaceName(at > 0 ? issue.id.slice(0, at) : ''),
+    priority: issue.priority ?? 0,
+    updatedAt: issue.updatedAt,
+    identifier: issue.identifier,
+  };
+}
+
 /** Most open tasks one answer lists. */
-const TASKS_SHOWN_MAX = 50;
+const TASKS_SHOWN_MAX = 500;
 /** Most finished tasks one answer lists, from the last this many days. */
 const DONE_SHOWN_MAX = 10;
 const DONE_DAYS = 14;
@@ -160,9 +173,9 @@ export function taskCalls({ answer, mayCall }: TaskCallDeps): Record<TaskAction,
         const { open } = listed;
         const ordered = orderTasks(open);
         const shownOpen = ordered.slice(0, TASKS_SHOWN_MAX);
-        const groups: { key: TaskStatus; tasks: ShownTask[] }[] = [];
+        const groups: { key: TaskStatus; tasks: ReturnType<typeof listedTask>[] }[] = [];
         for (const key of OPEN_TASK_GROUPS) {
-          const tasks = shownOpen.filter((issue) => statusOfState(issue.state, doneStateName) === key).map((issue) => shownTask(issue, today, key));
+          const tasks = shownOpen.filter((issue) => statusOfState(issue.state, doneStateName) === key).map((issue) => listedTask(issue, today, key));
           if (tasks.length > 0) groups.push({ key, tasks });
         }
         const doneTasks = listed.completed
@@ -172,7 +185,7 @@ export function taskCalls({ answer, mayCall }: TaskCallDeps): Record<TaskAction,
           })
           .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.identifier.localeCompare(b.identifier, 'en', { numeric: true }))
           .slice(0, DONE_SHOWN_MAX)
-          .map((issue) => shownTask(issue, today, 'done'));
+          .map((issue) => listedTask(issue, today, 'done'));
         if (doneTasks.length > 0) groups.push({ key: 'done', tasks: doneTasks });
         const late = open.filter((issue) => issue.dueDate !== null && issue.dueDate < today).length;
         return {
@@ -185,7 +198,7 @@ export function taskCalls({ answer, mayCall }: TaskCallDeps): Record<TaskAction,
             first: firstOpen(open, today),
             groups,
             done: doneTasks.length,
-            total: shownOpen.length + doneTasks.length,
+            total: open.length + doneTasks.length,
           },
         };
       }),

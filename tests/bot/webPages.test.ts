@@ -528,4 +528,107 @@ describe('a page Ask Rais is pressed on', () => {
     h.now.value = new Date(h.now.value.getTime() + DAY + 60_000);
     expect(await inHistory(server)).toEqual([[{ kind: 'page', id: WEEK2, unchecked: true }]]);
   });
+
+  describe('with words selected on it', () => {
+    const KEEPERS = { page: WEEK2, quote: 'the lighthouse  keepers' };
+    const WEEK = { kind: 'page', id: WEEK2, name: 'Week 2', second: 'DE', url: `https://www.notion.so/${WEEK2}` };
+    const quoteStored = async ({ h }: Started, userId = MEMBER): Promise<boolean> => (await h.rawStore.recentMentions(userId, 5)).some((pick) => 'quote' in pick);
+
+    it('tells the model so and shows them beside the page, also in the history, and logs none of them', async () => {
+      const { server } = await world();
+      server.h.model.script(text('Two of them.'));
+      server.h.logs.length = 0;
+
+      const body = answered(await send(server, 'who are they?', { ...named(WEEK2), reply: KEEPERS }, MEMBER));
+
+      expect(pickedLines(server)).toEqual([{ kind: 'page', id: WEEK2, title: 'Week 2', workspace: 'DE', selected: 'the lighthouse  keepers', text: 'Meet the lighthouse keepers', truncated: false }]);
+      expect(promptOf(server).join('')).toContain('The person selected the words under selected on that very page');
+      expect(body.question).toMatchObject({ mentions: [{ ...WEEK, quote: 'the lighthouse  keepers' }] });
+      expect(await inHistory(server)).toEqual([[{ ...WEEK, quote: 'the lighthouse  keepers' }]]);
+      expect(server.h.logs.map((line) => JSON.parse(line) as object)).toContainEqual(expect.objectContaining({ event: 'mentions_read', kinds: ['page'], dropped: 0, quote: 'kept' }));
+      expect(server.h.logs.join('')).not.toMatch(/lighthouse|Week 2/);
+    });
+
+    it.each([
+      ['the send does not name the page', {}, KEEPERS],
+      ['the send names another page, which holds them', named(START), { page: WEEK2, quote: 'Read this first' }],
+      ['the page does not hold them', named(WEEK2), { page: WEEK2, quote: 'the lighthouse cats' }],
+      ['the page does not open for the person', named(CODES), { page: CODES, quote: 'lighthouse' }],
+    ])('is asked without them when %s', async (_name, picks, reply) => {
+      const { server } = await world();
+      server.h.model.script(text('Who?'));
+      expect(answered(await send(server, 'who are they?', { ...picks, reply }, MEMBER))).toMatchObject({ answer: { markdown: 'Who?' } });
+      expect(JSON.stringify([server.h.model.requests, await inHistory(server)])).not.toMatch(/selected|"quote"/);
+      expect(await quoteStored(server)).toBe(false);
+    });
+
+    it.each([
+      ['with a message beside the page', { ...KEEPERS, messageId: 5 }],
+      ['without words', { page: WEEK2 }],
+      ['with 501 characters', { page: WEEK2, quote: 'a'.repeat(501) }],
+      ['with half a character', { page: WEEK2, quote: 'keepers \ud83d' }],
+    ])('is refused %s', async (_name, reply) => {
+      const { server } = await world();
+      expect((await send(server, 'who are they?', { ...named(WEEK2), reply }, MEMBER)).status).toBe(400);
+    });
+
+    it('loses them with its name once it closes to the person, in the history and in a repeated send, and while Notion is down', async () => {
+      const { server, de } = await world();
+      const { h } = server;
+      const asked = { ...named(WEEK2), reply: KEEPERS };
+      h.model.script(text('Two of them.'));
+      expect(await opened(server, WEEK2)).toBe('Week 2');
+      h.now.value = new Date(h.now.value.getTime() + 5 * MINUTE);
+      answered(await send(server, 'who are they?', asked, MEMBER));
+      expect(answered(await send(server, 'who are they?', asked, MEMBER)).question).toMatchObject({ mentions: [{ ...WEEK, quote: 'the lighthouse  keepers' }] });
+
+      // The tree and a repeated send are each kept 10 minutes: only the tree is past that now.
+      de.tree = germany().map((node) => (node.id === WEEK2 ? { ...node, parent: rowOf(ACCOUNTS) } : node));
+      h.now.value = new Date(h.now.value.getTime() + 6 * MINUTE);
+      const gone = [{ kind: 'page', id: WEEK2, gone: true }];
+      expect(answered(await send(server, 'who are they?', asked, MEMBER)).question).toMatchObject({ mentions: gone });
+      expect(await inHistory(server)).toEqual([gone]);
+
+      de.viewError = new Error('Notion is down');
+      h.now.value = new Date(h.now.value.getTime() + DAY + MINUTE);
+      expect(await inHistory(server)).toEqual([[{ kind: 'page', id: WEEK2, unchecked: true }]]);
+    });
+
+    it('keeps them from their person below the rank they were selected in, though the page is still open', async () => {
+      const { server } = await world();
+      const { h } = server;
+      await registered(server, BEK, 'DE');
+      h.model.script(text('Two of them.'));
+      answered(await send(server, 'who are they?', { ...named(WEEK2), reply: KEEPERS }, BEK));
+      expect(await inHistory(server, BEK)).toMatchObject([[{ id: WEEK2, quote: 'the lighthouse  keepers' }]]);
+
+      h.tg.setStatus(register.groups[0]!.chatId, BEK, 'left');
+      h.tg.setStatus(MEMBERS, BEK, 'member');
+      expect(await inHistory(server, BEK)).toEqual([[WEEK]]);
+    });
+
+    it('takes them from the text it was found with, and asks Notion only for words that one lacks', async () => {
+      const { server, de } = await world();
+      await registered(server, BEK, 'DE');
+      const rich = (words: string): object => ({ rich_text: [{ plain_text: words }] });
+      de.blocks.set(WEEK2, [
+        { block: { id: 'a', type: 'callout', callout: { ...rich('Bring a lamp'), icon: { type: 'emoji', emoji: '💡' } } }, children: [] },
+        { block: { id: 'b', type: 'bookmark', bookmark: { url: 'https://boats.example/red' } }, children: [] },
+        { block: { id: 'c', type: 'paragraph', paragraph: rich('Then row') }, children: [] },
+      ]);
+      const quoteOf = async (quote: string, n: number): Promise<unknown> => {
+        server.h.model.script(text('Yes.'));
+        const { question } = answered(await send(server, 'what is this?', { ...named(WEEK2), reply: { page: WEEK2, quote }, clientId: `client-020${n}` }, BEK));
+        return (question as { mentions?: { quote?: string }[] }).mentions?.[0]?.quote;
+      };
+
+      expect(await quoteOf('lighthouse keepers', 1)).toBe('lighthouse keepers');
+      expect(de.viewReads).toEqual([]);
+      expect(await opened(server, WEEK2, BEK)).toBe('Week 2');
+      expect(await quoteOf('💡 Bring a lamp boats.example Then row', 2)).toBe('💡 Bring a lamp boats.example Then row');
+      de.viewError = new Error('Notion is down');
+      server.h.now.value = new Date(server.h.now.value.getTime() + 2 * DAY);
+      expect(await quoteOf('Then row', 3)).toBeUndefined();
+    });
+  });
 });

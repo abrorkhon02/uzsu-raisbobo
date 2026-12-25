@@ -1547,6 +1547,11 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   left out and the question is asked without them; a `reply` with neither field is a
   400. The model reads the quote as quoted data. The question's row keeps it without
   a message id, under the rank of the answer, and the history gives it back that way.
+- `send` with `reply: { page, quote }` quotes words selected on a Notion page and goes
+  with that page's pick in `mentions`; `page` with a `messageId` or without words is a 400.
+  The server keeps the words with the pick only while the page can be named to the person
+  and holds them, and otherwise asks the question without them. A history row gives them
+  back as `quote` on that pick, to a rank that reaches the one they were stored in.
 - The stored quotes of a page go with the page, in the threads of every person. They are
   those of the answer a thread follows and, inside a thread, every quote that names an
   answer with that page, whether or not the answer's own row holds the words. Its
@@ -2069,17 +2074,24 @@ the body, so they answer about the signed-in person only, and each may be made 6
 | Call | Body | Answer |
 | --- | --- | --- |
 | `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, notes: { enabled, count }, skills }`. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
-| `tasks` | none | `{ state: "ok", open, late, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
+| `tasks` | none | `{ state: "ok", open, late, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent, workspace, priority, updatedAt, identifier }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
 
 `tasks` finds the person as the reminders do (`findRecipient`): an id that only a username ties to an entry is nobody. It
 lists the tasks assigned to them in every workspace. Open tasks are those `isOpen` accepts plus those in the
 `DONE_STATE_NAME` state; deleted and archived ones never show. They stand in the groups `progress` (started), `review`
 (`DONE_STATE_NAME`), `todo` (unstarted) and `backlog` (backlog and triage), in that order, without empty groups, each sorted
 with `orderTasks`. The `done` group holds completed tasks (not canceled) whose `updatedAt` lies in the last 14 days, newest
-first, at most 10, and is left out when empty. Open tasks are capped at 50 in all, soonest first. `status` is the group key,
+first, at most 10, and is left out when empty. Open tasks are capped at 500 in all, soonest first. `status` is the group key,
 `late` the days past the due date in Berlin or 0, `urgent` priority 1. `first` is the id of
 the most pressing open task: the longest overdue (an urgent one before the others), else one due today, else an urgent one, else null. `done` and `total` count
-what is listed for the progress line. `open` and `late` count every open task, those past the 50 too. `none` is a person
+the progress line: `total` is every open task and the listed finished ones. `open` and `late` count every open task, those past the 500 too. `workspace` is the
+name of the task's workspace (`workspaceName` in `src/linear/country.ts`), `priority` Linear's number 0 to 4 and `identifier` the
+issue's, such as DEIT-12.
+
+**The rows of the side menu.** The app's menu has "Notion pages" and below it "My tasks" with the number of open tasks. The
+answer of `conversations` carries `pages: true` for a person who reads Notion pages and `tasks: true` for one `taskOwner`
+finds in Linear, from the cached list of Linear users; either is left out otherwise, also when Linear is silent. Settings has
+no row for My tasks. `none` is a person
 nobody knows in Linear; `down` means that a workspace or the register did not answer, and then no task is listed. The log
 line has the number of open tasks only.
 

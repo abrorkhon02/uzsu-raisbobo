@@ -6,9 +6,8 @@ import { movement } from './feedbackShared.js?v=8a2ce4ac3ceb';
 import { mount } from './markdown.js?v=20ceb2654155';
 import { whenOf } from './routines.js?v=9bf43e733ecc';
 
-/** Each group with its rows as [name, glyph, label]; the first is a card of its own without a heading. */
+/** Each group with its rows as [name, glyph, label]. */
 const GROUPS = [
-  [null, [['tasks', 'tasks', 'My tasks']]],
   ['Runs by itself', [['brief', 'sun', 'Morning brief'], ['routines', 'clock', 'Routines'], ['reminders', 'bell', 'Reminders']]],
   ['About you', [['memory', 'page', 'Memory'], ['details', 'person', 'My details']]],
   ['More', [['skills', 'bolt', 'Skills'], ['cando', 'spark', 'What Rais can do'], ['cases', 'inbox', 'My feedback'], ['feedback', 'flag', 'Give feedback']]],
@@ -23,12 +22,6 @@ const VALUES = {
   memory: ({ notes }) => (notes.enabled ? `${notes.count} ${notes.count === 1 ? 'note' : 'notes'}` : 'Off'),
 };
 
-/** The late tasks when there are any, else the open ones; nothing while the answer is not there or Linear is silent. */
-const tasksValue = (answer) => {
-  if (answer?.state !== 'ok') return '';
-  return answer.late > 0 ? `${answer.late} late` : String(answer.open);
-};
-
 const rowTree = ([name, glyph, label], waiting) => {
   const tile = el('span', { class: 'rtile', 'aria-hidden': 'true' }, ...(waiting ? [] : [icon(glyph, 18, '2')]));
   if (waiting) return el('span', { class: 'strow stwait', 'aria-hidden': 'true' }, tile, el('span', { class: 'stbar' }));
@@ -37,11 +30,10 @@ const rowTree = ([name, glyph, label], waiting) => {
 
 /**
  * `api.routine('settings')` is the call; `behind` what the page slides over; `feedback()` whether feedback is on;
- * `plans()` what the server last said of this person planning routines, null while it has not; `tasks()` the My tasks
- * page, which holds what its row says; `go(name, row)` opens the page of a row. `opened`, `moved` and `focusElse` are
- * as for the other pages.
+ * `plans()` what the server last said of this person planning routines, null while it has not; `go(name, row)` opens
+ * the page of a row. `opened`, `moved` and `focusElse` are as for the other pages.
  */
-export function settingsPage({ root, behind, api, reduced, feedback, plans, tasks, go, opened, moved, focusElse }) {
+export function settingsPage({ root, behind, api, reduced, feedback, plans, go, opened, moved, focusElse }) {
   const make = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
   const page = make(el('section', { class: 'rtpage stpage', 'aria-labelledby': 'sttitle' }));
@@ -71,7 +63,6 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, task
 
   /** 'row', 'wait' while it is not known whether this person has it, or null. */
   const standing = (name) => {
-    if (name === 'tasks') return tasks().answer()?.state === 'none' ? null : 'row';
     if (name === 'cases' || name === 'feedback') return feedback() ? 'row' : null;
     if (name !== 'brief' && name !== 'routines') return 'row';
     if (kept !== null) return kept[name] === undefined ? null : 'row';
@@ -85,7 +76,7 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, task
       if (shown.length === 0) return [];
       const waits = shown.some(([, as]) => as === 'wait');
       return [
-        ...(head === null ? [] : [el('h3', { class: 'sthead' }, head)]),
+        el('h3', { class: 'sthead' }, head),
         el('div', { class: waits ? 'stcard mloading' : 'stcard', ...(waits ? { 'aria-busy': 'true' } : {}) }, ...shown.map(([row, as]) => rowTree(row, as === 'wait'))),
       ];
     });
@@ -105,7 +96,6 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, task
   };
 
   const valueOf = (name) => {
-    if (name === 'tasks') return tasksValue(tasks().answer());
     return kept === null ? '' : (VALUES[name]?.(kept) ?? '');
   };
 
@@ -128,7 +118,6 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, task
   const ahead = () => {
     if (state.open) return;
     if (kept === null) void load({ join: true });
-    if (tasks().answer() === null) void tasks().read();
   };
 
   /** `still` shows the page at once, for a launch that names it. */
@@ -146,7 +135,6 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, task
     moved();
     title.focus({ preventScroll: true });
     void load({ join: true });
-    void tasks().read();
   };
 
   const close = ({ refocus = true } = {}) => {

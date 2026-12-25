@@ -2,7 +2,7 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=98a0073fd3a5';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=6c9a50670388';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=9fbcdd392444';
 import { mount } from './markdown.js?v=20ceb2654155';
 import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=22ceab49f190';
 
@@ -71,13 +71,15 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
  * closes the popovers and menus of the page as it does. `keepingPlace` makes a change that re-wraps the chat and leaves
  * the reader where they were.
  */
-export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack, person, settings, library, keepingPlace }) {
+export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack, person, settings, library, taskList, keepingPlace }) {
   const byId = (id) => document.getElementById(id);
   const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
   const { menubtn, who, chattl, newchat, thdots, renok, scrim, drawer, popslot, toastslot, composer, text } = parts;
 
   let open = false;
+  /** The menu has just come into view and may still take its rows. */
+  let unveiled = false;
   /** Whether the window has room beside the chat; the menu then stands there unless it was hidden. */
   let wide = false;
   let tucked = keptHidden();
@@ -354,6 +356,14 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     else if (query === '') clear?.remove();
   };
 
+  /** The rows of Notion pages and My tasks stand above the chats, each for a person whom the list says has it. */
+  const addRows = () => {
+    const rowOf = (cls, nav, name, words, ...after) => make('button', { class: cls, type: 'button', 'data-nav': nav }, make('span', { class: 'pic', 'aria-hidden': 'true' }, glyph(name, 20)), make('span', {}, words), ...after);
+    const main = drawer.querySelector('.mainrow');
+    if (store.hasTasks() && drawer.querySelector('.tasksrow') === null) drawer.insertBefore(rowOf('tasksrow', 'tasks', 'tasks', 'My tasks', make('span', { class: 'count' })), main);
+    if (store.hasPages() && drawer.querySelector('.pagesrow') === null) drawer.insertBefore(rowOf('pagesrow', 'pages', 'book', 'Notion pages'), drawer.querySelector('.tasksrow') ?? main);
+  };
+
   const drawDrawer = () => {
     if (drawer.firstElementChild === null) {
       drawer.replaceChildren(
@@ -381,11 +391,14 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
         );
       }
     }
-    // The Pages row stands above the chats, for a person whom the list says has a branch.
-    if (store.hasPages() && drawer.querySelector('.pagesrow') === null) {
-      drawer.insertBefore(make('button', { class: 'pagesrow', type: 'button', 'data-nav': 'pages' }, make('span', { class: 'pic', 'aria-hidden': 'true' }, glyph('book', 20)), make('span', {}, 'Pages')), drawer.querySelector('.mainrow'));
-    }
+    // No row comes into a menu that is open under a finger, nor into one on its way out. Beside the chat the menu always
+    // stands, and takes them as they are known.
+    if (unveiled || beside()) addRows();
+    unveiled = false;
     drawer.querySelector('.pagesrow')?.classList.toggle('on', beside() && library.isOpen());
+    drawer.querySelector('.tasksrow')?.classList.toggle('on', beside() && taskList.isOpen());
+    const count = drawer.querySelector('.tasksrow .count');
+    if (count !== null) count.textContent = String(taskList.count() ?? '');
     drawer.querySelector('.merow')?.classList.toggle('on', beside() && settings.isOpen());
     drawSearch();
     drawList();
@@ -464,6 +477,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   /** Puts the drawer and its scrim on the page, on their way in or under a finger. */
   const unveil = () => {
     turn += 1;
+    unveiled = true;
     startList();
     scrim.hidden = false;
     drawer.hidden = false;
@@ -878,9 +892,9 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       const from = wide ? target : menubtn;
       if (!wide) void closeMenu(false);
       settings.open(from);
-    } else if (nav === 'pages') {
+    } else if (nav === 'pages' || nav === 'tasks') {
       if (!wide) void closeMenu(false);
-      library.open();
+      (nav === 'pages' ? library : taskList).open();
     } else if (nav === 'menu' && wide) void turnSide();
     else if (nav === 'menu') openMenu();
     else if (nav === 'close') void closeMenu();

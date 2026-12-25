@@ -2,12 +2,13 @@ import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { chosenTitle } from '../conversationTitle';
 import { UNDO_MS } from '../memory/constants';
 import { newDecision } from '../pages/pageAccess';
+import { taskOwner } from '../reminders/ownTask';
 import type { Conversation } from '../store/types';
 import type { ChatOutcome } from './chat';
 import { isMessageId, LIST_MAX, parseConversation, type Conversations } from './conversations';
 
 export interface ConversationCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'memory' | 'notionView' | 'logger'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'memory' | 'notionView' | 'logger' | 'tasks'>;
   conversations: Conversations;
   now: () => Date;
   /** Whether feedback is on, for the menu of the page. */
@@ -21,6 +22,11 @@ export interface ConversationCallDeps {
 }
 
 export type ConversationAction = 'conversations' | 'rename' | 'delete' | 'restore' | 'remove';
+
+/** How long a list of conversations waits for Linear before it goes without the My tasks row. */
+const TASKS_WAIT_MS = 1500;
+/** The most people kept as found in Linear; the oldest goes first. */
+const FOUND_MAX = 1000;
 
 /** What names a conversation to its page; on a thread also the answer it started from and where that is. */
 export function conversationName(row: Conversation): Record<string, unknown> {
@@ -42,6 +48,34 @@ export function conversationName(row: Conversation): Record<string, unknown> {
  */
 export function conversationCalls({ answer, conversations, now, feedback, holdsKey, removed, startedBy }: ConversationCallDeps): Record<ConversationAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
   const { store, access } = answer;
+  const found = new Set<number>();
+
+  /**
+   * Whether the list carries the My tasks flag. The users of Linear are cached, but reading them anew can take long:
+   * who was found last time is told at once and checked behind the answer, anybody else waits only shortly. The flag
+   * only shows a row; the `tasks` call makes its own check.
+   */
+  const hasTasks = (userId: number): Promise<boolean> => {
+    const checked = taskOwner({ store, tasks: answer.tasks }, userId).then(
+      (owner) => {
+        found.delete(userId);
+        if (owner === null) return false;
+        found.add(userId);
+        if (found.size > FOUND_MAX) found.delete(found.values().next().value as number);
+        return true;
+      },
+      (error: unknown) => {
+        answer.logger.warn({ event: 'tasks_check_failed', err: { name: (error as Error).name } }, 'tasks check failed');
+        return found.has(userId);
+      },
+    );
+    if (found.has(userId)) return Promise.resolve(true);
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(resolve, TASKS_WAIT_MS, false);
+    });
+    return Promise.race([checked, late]).finally(() => clearTimeout(timer));
+  };
 
   /** The separate conversation a call names, whatever became of the answer it started from, for a person with a tier. */
   const named = async (userId: number, body: Record<string, unknown>): Promise<string | ChatOutcome> => {
@@ -59,11 +93,12 @@ export function conversationCalls({ answer, conversations, now, feedback, holdsK
       if (tier.kind === 'none') return { kind: 'refused' };
       const rows = await store.listConversations(userId, LIST_MAX);
       const starts = startedBy(userId);
-      // Whether the menu has its Pages row: the register alone says it, Notion is not asked. A failed check leaves the row out.
+      // Whether the menu has its Notion pages row: the register alone says it, Notion is not asked. A failed check leaves the row out.
       const pages = await answer.notionView?.reads(userId).catch((error: unknown) => {
         answer.logger.warn({ event: 'pages_check_failed', err: { name: (error as Error).name } }, 'pages check failed');
         return false;
       });
+      const tasks = await hasTasks(userId);
       const threads = rows.filter((row) => row.kind === 'thread').map((row) => row.id);
       const messages = threads.length === 0 ? new Map<string, number>() : await store.countConversationMessages(userId, threads);
       return {
@@ -72,6 +107,7 @@ export function conversationCalls({ answer, conversations, now, feedback, holdsK
         body: {
           ...(feedback ? { feedback } : {}),
           ...(pages ? { pages } : {}),
+          ...(tasks ? { tasks } : {}),
           conversations: rows.map((row) => ({
             ...conversationName(row),
             at: row.lastMessageAt.toISOString(),

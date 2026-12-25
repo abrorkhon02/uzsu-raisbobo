@@ -163,3 +163,31 @@ export function shapeBlocks(nodes: readonly NotionBlockNode[], resolve: Resolve)
     }
   });
 }
+
+const plainOf = (spans: readonly Span[]): string => spans.map(({ t }) => t).join('');
+
+/** The text of a page as the app draws it, a line for each block or cell: with the files, links and formulas its plain text leaves out. */
+export function drawnText(blocks: readonly Block[]): string {
+  return blocks
+    .flatMap((block): string[] => {
+      switch (block.type) {
+        case 'divider':
+          return [];
+        case 'heading':
+          return [plainOf(block.text)];
+        case 'code':
+          return [block.text];
+        case 'table':
+          return [...(block.head === null ? [] : [block.head]), ...block.rows].flat().map(plainOf);
+        case 'file':
+          return [block.name];
+        case 'page':
+          return [block.title];
+        case 'link':
+          return [block.title || new URL(block.url).hostname || block.url];
+        default:
+          return [plainOf(block.text), ...(block.children === undefined ? [] : [drawnText(block.children)])];
+      }
+    })
+    .join('\n');
+}

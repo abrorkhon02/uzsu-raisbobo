@@ -18,7 +18,7 @@ import type { Mentions, ReadPicks, ShownPick } from '../mentions/mentions';
 import { samePicks } from '../mentions/picks';
 import type { Person } from '../people';
 import { resolveSkill, type ResolvedSkill } from '../skills/resolve';
-import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, MentionPick, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
+import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, MentionPick, NewConversation, PageOrigin, PageQuote, PageTier, StoredSource } from '../store/types';
 import type { RoutinePayload } from '../tools/actions';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import type { NotionView } from '../notion/view';
@@ -211,6 +211,8 @@ export interface AnswerTurnInput {
   othersText?: true;
   /** What the question names with "@", as the page sent it: read again by the rank of this turn. */
   picks?: readonly MentionPick[];
+  /** The words selected on a Notion page, as the page sent them: kept only with the pick of that page, by the read of the picks. */
+  pageQuote?: PageQuote;
   /** A skill asks by itself: `text` is its "/name", the turn only looks things up, and the answer goes to the private Telegram chat. */
   scheduled?: ScheduledRun;
   /** Told the id of the question's row, of the row on what was changed, if any, and of the answer's row, each before that row is stored. */
@@ -238,8 +240,8 @@ export type AnswerTurnResult =
   | { kind: 'busy' }
   | {
       kind: 'answered';
-      /** `mentions`: the picks that stood, as their asker sees them. `reaction`: the emoji Rais put on the question, once it is stored. */
-      question: { id: number; at: Date; mentions?: ShownPick[]; reaction?: Reaction };
+      /** `mentions`: the picks that stood, as their asker sees them. `kept`: the same as the row keeps them. `reaction`: the emoji Rais put on the question, once it is stored. */
+      question: { id: number; at: Date; mentions?: ShownPick[]; kept?: readonly MentionPick[]; reaction?: Reaction };
       /** The places, from 0, of the picks left out. */
       dropped?: number[];
       answer: AnswerTurnAnswer | null;
@@ -345,7 +347,7 @@ export async function answerTurn(deps: AnswerTurnDeps, input: AnswerTurnInput): 
       const refusal = pagesRefusal((input.files ?? []).flatMap((file) => (file.kind === 'pdf' ? [file.pages] : [])), path.tier);
       if (refusal !== null) return { kind: 'file_refused', rank, refusal };
       // Before a slot is taken and anything is stored: a read that fails fails the send, and its retry reads again.
-      const picks = await readPicks(deps, input.userId, rank, input.picks ?? []);
+      const picks = await readPicks(deps, input.userId, rank, input.picks ?? [], input.pageQuote);
       if (picks === 'busy') return { kind: 'busy' };
       const skill = await skillIn(deps, input, rank);
       // Renamed or deleted since it was due: its name is no question of its own.
@@ -423,9 +425,12 @@ export function withoutQuote({ messageId }: ChatReplyRef): ChatReplyRef | undefi
   return messageId === undefined ? undefined : { messageId };
 }
 
-/** Whether two questions carry the same reply, message id and quote together. */
-export function sameReply(one: ChatReplyRef | undefined, two: ChatReplyRef | undefined): boolean {
-  return one === two || (one !== undefined && two !== undefined && one.messageId === two.messageId && one.quote === two.quote);
+/** What a reply is to: a message, a Notion page, or neither for the answer its thread follows. */
+const repliesTo = (reply: ChatReplyRef | PageQuote): number | string | undefined => ('page' in reply ? reply.page : reply.messageId);
+
+/** Whether two questions carry the same reply, what it is to and quote together. */
+export function sameReply(one: ChatReplyRef | PageQuote | undefined, two: ChatReplyRef | PageQuote | undefined): boolean {
+  return one === two || (one !== undefined && two !== undefined && repliesTo(one) === repliesTo(two) && one.quote === two.quote);
 }
 
 /** A stored question a turn takes over. `ofRun`: an earlier run of the same date of a routine stored it, not the person. */
@@ -485,7 +490,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const answerId = await store.allocateChatMessageId(userId);
   input.onRow?.(questionId);
   const askedAt = standing?.at ?? clock();
-  const question = { id: questionId, at: askedAt, ...(picks.shown.length === 0 ? {} : { mentions: picks.shown }) };
+  const question = { id: questionId, at: askedAt, ...(picks.shown.length === 0 ? {} : { mentions: picks.shown, kept: picks.kept }) };
   const dropped = picks.dropped.length === 0 ? {} : { dropped: picks.dropped };
   const storedReply = storedReplyOf(input);
   // A follow-up's question is written only after its decision passes, so a refused or failed follow-up leaves nothing behind.
@@ -644,7 +649,7 @@ interface Worked {
   rank: AnswerRank;
   facts: TurnFacts;
   stored: Promise<void>[];
-  question: { id: number; at: Date; mentions?: ShownPick[] };
+  question: { id: number; at: Date; mentions?: ShownPick[]; kept?: readonly MentionPick[] };
   /** The picks left out, as the result reports them. */
   dropped: { dropped?: number[] };
   toldId: number;
@@ -734,17 +739,17 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   return { kind: 'answered', question: askedQuestion, ...dropped, ...told, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary, ...(records && kept.rowKept ? {} : { unsaved: true as const }) }, rank, ...cardsRead, ...summary, ...(unanswered ? { unanswered: true as const } : {}) };
 }
 
-/** The picks of a question as this rank may name them now, `busy` when Telegram cannot tell; the log says how many of which kind, never which. */
-async function readPicks({ mentions, logger }: AnswerTurnDeps, userId: number, rank: AnswerRank, picks: readonly MentionPick[]): Promise<ReadPicks | 'busy'> {
+/** The picks of a question as this rank may name them now, `busy` when Telegram cannot tell; the log says how many of which kind and whether a page's quote stands, never which. */
+async function readPicks({ mentions, logger }: AnswerTurnDeps, userId: number, rank: AnswerRank, picks: readonly MentionPick[], quote?: PageQuote): Promise<ReadPicks | 'busy'> {
   if (picks.length === 0) return { kept: [], shown: [], dropped: [] };
   let read: ReadPicks;
   try {
-    read = await mentions.read({ userId, rank }, picks);
+    read = await mentions.read({ userId, rank }, picks, quote);
   } catch (error) {
     if (error instanceof MembershipUnknown) return 'busy';
     throw error;
   }
-  logger.info({ event: 'mentions_read', kinds: read.kept.map((pick) => ('id' in pick ? pick.kind : 'search')), dropped: read.dropped.length }, 'mentions read');
+  logger.info({ event: 'mentions_read', kinds: read.kept.map((pick) => ('id' in pick ? pick.kind : 'search')), dropped: read.dropped.length, ...(quote === undefined ? {} : { quote: read.kept.some((pick) => 'id' in pick && pick.quote !== undefined) ? 'kept' : 'dropped' }) }, 'mentions read');
   return read;
 }
 
