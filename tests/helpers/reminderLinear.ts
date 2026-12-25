@@ -6,6 +6,7 @@ import {
   type IssueQuery,
   type IssueUpdate,
   type LinearClient,
+  type LinearComment,
   type LinearIssue,
   type LinearLabel,
   type LinearState,
@@ -153,6 +154,11 @@ export class FakeLinear implements LinearClient {
     this.enter('getIssue', [issueId]);
     const issue = this.issues.get(issueId);
     return Promise.resolve(issue ? { ...issue } : null);
+  }
+
+  /** Not used by the reminder features. */
+  listComments(): Promise<LinearComment[]> {
+    return Promise.resolve([]);
   }
 
   listIssues(query: IssueQuery): Promise<LinearIssue[]> {

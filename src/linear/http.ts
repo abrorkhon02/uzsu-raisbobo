@@ -12,6 +12,7 @@ import {
   type IssueQuery,
   type IssueUpdate,
   type LinearClient,
+  type LinearComment,
   type LinearIssue,
   type LinearLabel,
   type LinearMember,
@@ -174,6 +175,39 @@ export class HttpLinearClient implements LinearClient {
     } catch (error) {
       if (error instanceof LinearError && error.code === 'NOT_FOUND') return null;
       throw error;
+    }
+  }
+
+  async listComments(issueId: string, limit: number): Promise<LinearComment[]> {
+    if (limit <= 0) return [];
+    let viewerId: string | null = null;
+    let newest: LinearComment[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const data: { viewer?: unknown; issue?: { comments?: { nodes?: unknown[]; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } } } } =
+        await this.request(
+          `query IssueComments($id: String!, $first: Int!, $after: String) {
+             viewer { id }
+             issue(id: $id) {
+               comments(first: $first, after: $after) {
+                 nodes { id body createdAt user { id name } }
+                 pageInfo { hasNextPage endCursor }
+               }
+             }
+           }`,
+          { id: issueId, first: PAGE_SIZE, after },
+        );
+      viewerId ??= str(asObject(data.viewer)?.id);
+      for (const node of data.issue?.comments?.nodes ?? []) {
+        const comment = parseComment(node, viewerId);
+        if (comment) newest.push(comment);
+      }
+      // By their own time: Linear does not say in which direction it pages.
+      newest = newest.sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-limit);
+      const info = asObject(data.issue?.comments?.pageInfo);
+      const next = str(info?.endCursor);
+      if (info?.hasNextPage !== true || next === null) return newest;
+      after = next;
     }
   }
 
@@ -961,6 +995,19 @@ function parseState(value: unknown): LinearState | null {
   const type = str(node?.type);
   const position = typeof node?.position === 'number' ? node.position : 0;
   return node && id && name && type ? { id, name, type, position } : null;
+}
+
+/** A name shaped like an e-mail address is never shown; the comment keeps no other trace of it. */
+function parseComment(value: unknown, viewerId: string | null): LinearComment | null {
+  const node = asObject(value);
+  const id = str(node?.id);
+  const createdAt = str(node?.createdAt);
+  if (!node || !id || !createdAt || typeof node.body !== 'string') return null;
+  const user = asObject(node.user);
+  const name = str(user?.name);
+  const authorName = name !== null && !name.includes('@') ? name : null;
+  const authorId = str(user?.id);
+  return { id, body: node.body, createdAt, authorName, own: viewerId !== null && authorId === viewerId };
 }
 
 function parseIssue(value: unknown): LinearIssue | null {

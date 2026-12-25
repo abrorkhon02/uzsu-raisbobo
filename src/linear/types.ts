@@ -118,6 +118,18 @@ export interface LinearLabel {
   name: string;
 }
 
+/** One comment on an issue. */
+export interface LinearComment {
+  id: string;
+  body: string;
+  /** ISO instant of the comment. */
+  createdAt: string;
+  /** The author's name; null when Linear gave none or one shaped like an e-mail address. */
+  authorName: string | null;
+  /** Written with the key of the viewer (Rais's own). */
+  own: boolean;
+}
+
 /** A Linear user with the ids of the teams they are a member of. */
 export interface UserTeams {
   user: LinearUser;
@@ -238,6 +250,8 @@ export interface LinearClient {
   findUserInWorkspace(email: string, teamId: string): Promise<LinearUser | null>;
   /** One issue by UUID or identifier ("OPS-12"), with its description; null when it does not exist. */
   getIssue(idOrIdentifier: string): Promise<LinearIssue | null>;
+  /** The newest `limit` comments of an issue, returned oldest first. */
+  listComments(issueId: string, limit: number): Promise<LinearComment[]>;
   /** Issues matching the query, without descriptions, in Linear's order (most recently updated first). */
   listIssues(query: IssueQuery): Promise<LinearIssue[]>;
   listTeams(): Promise<LinearTeam[]>;

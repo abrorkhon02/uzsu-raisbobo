@@ -6,6 +6,7 @@ import {
   type IssueQuery,
   type IssueUpdate,
   type LinearClient,
+  type LinearComment,
   type LinearIssue,
   type LinearLabel,
   type LinearMember,
@@ -130,6 +131,12 @@ export class WorkspaceLinearClient implements LinearClient {
     const workspace = matches[0]!.workspace;
     const issue = await workspace.client.getIssue(idOrIdentifier);
     return issue ? prefixIssue(workspace.label, issue) : null;
+  }
+
+  async listComments(issueId: string, limit: number): Promise<LinearComment[]> {
+    const target = this.decode(issueId);
+    const comments = await target.workspace.client.listComments(target.rawId, limit);
+    return comments.map((comment) => ({ ...comment, id: prefixId(target.workspace.label, comment.id) }));
   }
 
   async listIssues(query: IssueQuery): Promise<LinearIssue[]> {

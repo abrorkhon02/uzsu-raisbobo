@@ -331,6 +331,30 @@ describe('HttpLinearClient', () => {
     expect(sent.filter((s) => s.query.includes('issueCreate'))).toHaveLength(1);
   });
 
+  it('pages through comments, keeps the newest limit oldest first, marks the viewer’s own and drops e-mail-shaped names', async () => {
+    const node = (id: string, body: string, at: string, user: { id: string; name: string }) => ({ id, body, createdAt: `2026-11-07T${at}:00.000Z`, user });
+    const page = (nodes: unknown[], next: string | null) => ({
+      data: {
+        viewer: { id: 'v1' },
+        issue: { comments: { nodes, pageInfo: { hasNextPage: next !== null, endCursor: next } } },
+      },
+    });
+    const { linear, sent } = client([
+      json(page([node('c4', 'four', '13:00', { id: 'v1', name: 'RaisBobo' }), node('c3', 'three', '12:00', { id: 'u2', name: 'bek@uzsu.example' })], 'cur-1')),
+      json(page([node('c2', 'two', '11:00', { id: 'v1', name: 'RaisBobo' }), node('c1', 'one', '10:00', { id: 'u1', name: 'Bek N.' })], null)),
+    ]);
+
+    expect(await linear.listComments('issue-1', 3)).toEqual([
+      { id: 'c2', body: 'two', createdAt: '2026-11-07T11:00:00.000Z', authorName: 'RaisBobo', own: true },
+      { id: 'c3', body: 'three', createdAt: '2026-11-07T12:00:00.000Z', authorName: null, own: false },
+      { id: 'c4', body: 'four', createdAt: '2026-11-07T13:00:00.000Z', authorName: 'RaisBobo', own: true },
+    ]);
+    expect(sent.map((request) => request.variables)).toEqual([
+      { id: 'issue-1', first: 100, after: null },
+      { id: 'issue-1', first: 100, after: 'cur-1' },
+    ]);
+  });
+
   it('sends a comment under the given id, and a lost answer succeeds only when that id is found', async () => {
     const found = client([new Error('socket hang up'), json({ data: { comment: { id: ID } } })]);
     expect(await found.linear.addComment('uuid-1', 'hi', undefined, ID)).toBe('lost');

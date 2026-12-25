@@ -2063,14 +2063,43 @@ the body, so they answer about the signed-in person only, and each may be made 6
 | Call | Body | Answer |
 | --- | --- | --- |
 | `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, notes: { enabled, count }, skills }`. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
-| `tasks` | none | `{ state: "ok", open, late, tasks: [{ title, team, due, url, group }], more }`, `{ state: "none" }` or `{ state: "down" }`. |
+| `tasks` | none | `{ state: "ok", open, late, tasks: [{ title, team, due, url, group }], more, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
 
 `tasks` finds the person as the reminders do (`findRecipient`): an id that only a username ties to an entry is nobody. It
-lists the open tasks assigned to them in every workspace, without those in the `DONE_STATE_NAME` state, soonest first and
-those without a date last. `group` is `late` (due before today in Berlin), `week` (today and the six days after it), `later`
-or `none` (no date). `open` and `late` count all of them, `tasks` holds the first 50 and `more` is the number left out. `url`
-is Linear's own. `none` is a person nobody knows in Linear; `down` means that a workspace or the register did not answer, and
-then no task is listed. The log line has the number of open tasks only.
+lists the tasks assigned to them in every workspace. Open tasks are those `isOpen` accepts plus those in the
+`DONE_STATE_NAME` state; deleted and archived ones never show. They stand in the groups `progress` (started), `review`
+(`DONE_STATE_NAME`), `todo` (unstarted) and `backlog` (backlog and triage), in that order, without empty groups, each sorted
+with `orderTasks`. The `done` group holds completed tasks (not canceled) whose `updatedAt` lies in the last 14 days, newest
+first, at most 10, and is left out when empty. Open tasks are capped at 50 in all, soonest first; `more` is the number left
+out. `status` is the group key, `late` the days past the due date in Berlin or 0, `urgent` priority 1. `first` is the id of
+the most pressing open task: the longest overdue (an urgent one before the others), else one due today, else an urgent one, else null. `done` and `total` count
+what is listed for the progress line. The old fields `open`, `late`, `tasks` and `more` stay beside the new ones until the
+stage B page is replaced: `open` and `late` count all open tasks, `tasks` holds the first 50 in the old shape with `url` and
+`group` (`late` before today in Berlin, `week` today and the six days after, `later` or `none`). `none` is a person nobody
+knows in Linear; `down` means that a workspace or the register did not answer, and then no task is listed. The log line has
+the number of open tasks only.
+
+**The calls of one task.** Three POST calls with `initData`, in `src/web/taskCalls.ts`, for every tier, checked fresh like
+the settings calls. Every read of one task goes through `ownTask` and every write takes `stillOwnTask` as its `authorize`. A
+task that is not the person's, a malformed id and `ACCESS_LAPSED` all answer the one refusal (`{ kind: "refused" }`). `task`
+may be made 60 times in ten minutes; `task_state` and `task_comment` 20 times a minute.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `task` | `id` | `{ state: "ok", task: { id, title, team, due, late, status, urgent, text, url, priority, states: [{ id, name, key }], stateId, comments: [{ id, name, at, text }] } }`, or `{ state: "down" }`. |
+| `task_state` | `id`, `stateId` | `{ state: "ok" }` (also when the task is in that state already, with nothing written), `{ state: "down" }` or `{ state: "unsure" }`. |
+| `task_comment` | `id`, `key` (a UUID), `text` | `{ state: "ok" }`, `{ state: "down" }` or `{ state: "unsure" }`; text is trimmed, 1 to 4,000 characters; a malformed key or text is a 400. |
+
+`task` answers the task's description as `text`, cut at 10,000 characters, its priority number and its url. `states` are the
+team's states in board order without canceled and triage, each with its group key. `comments` are the newest 50 comments,
+oldest first, each text cut at 10,000 characters; `at` is its `createdAt`, a name shaped like an e-mail address is null. A
+comment written with Rais's own key that starts with a `commentPrefix` line is shown under the name in that line
+without the line; another own comment is shown under `Rais`; any other under its Linear author. `task_state` accepts only a
+state from `states`; anything else is refused. `task_comment` sends the comment as `commentBody(name, text)`, with the name
+of the signed-in person's entry, under the page's `key` as its Linear id, so a repeated key adds nothing twice. Any other
+Linear failure answers `{ state: "down" }`, and when the write may have landed (`mayHaveWritten`) `{ state: "unsure" }`. Logs
+carry `task_state_set`, `task_comment_added`, and `task_failed` with the error code; never a title, text, name or e-mail
+address.
 
 **The brief in the app.** `/brief` answers there with Markdown of its own (`src/brief/card.ts`): the date, then Today (the
 meetings of the person, asked for or invited to, that have not ended), Due today, Late, Next 3 days, Stuck, To review and

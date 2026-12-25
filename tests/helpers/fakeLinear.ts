@@ -7,6 +7,7 @@ import {
   type IssueQuery,
   type IssueUpdate,
   type LinearClient,
+  type LinearComment,
   type LinearIssue,
   type LinearLabel,
   type LinearMember,
@@ -121,6 +122,8 @@ export interface FakeLinearOptions {
   inactive?: string[];
   /** Addresses with an open workspace invite: inviting one sends nothing and answers 'pending'. */
   pendingInvites?: string[];
+  /** Issue id to its comments, oldest first. */
+  comments?: Record<string, LinearComment[]>;
 }
 
 export class FakeLinear implements LinearClient {
@@ -147,6 +150,8 @@ export class FakeLinear implements LinearClient {
   readonly views: LinearView[];
   readonly inactive: string[];
   readonly pendingInvites: string[];
+  readonly comments: Record<string, LinearComment[]>;
+  private nextComment = 0;
   /** The id every create and comment was sent with, in order; `mutations` leaves them out. */
   readonly sentIds: string[] = [];
   /** What Linear holds under an id a caller made: a second create or comment with it adds nothing, as the client promises. */
@@ -181,6 +186,7 @@ export class FakeLinear implements LinearClient {
     this.views = options.views ?? [];
     this.inactive = options.inactive ?? [];
     this.pendingInvites = options.pendingInvites ?? [];
+    this.comments = Object.fromEntries(Object.entries(options.comments ?? {}).map(([issueId, list]) => [issueId, [...list]]));
     this.members = options.members ?? Object.fromEntries(this.teams.map((team) => [team.id, this.users.map((user) => user.id)]));
   }
 
@@ -222,6 +228,12 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve(found ? { ...found } : null);
   }
 
+  listComments(issueId: string, limit: number): Promise<LinearComment[]> {
+    this.reads.push('listComments');
+    this.check();
+    return Promise.resolve([...(this.comments[issueId] ?? [])].slice(-limit));
+  }
+
   listIssues(query: IssueQuery): Promise<LinearIssue[]> {
     this.reads.push('listIssues');
     this.check();
@@ -237,7 +249,7 @@ export class FakeLinear implements LinearClient {
             })
           : true,
       )
-      .filter((i) => (query.openOnly ? !CLOSED_STATE_TYPES.includes(i.state.type) : true))
+      .filter((i) => (query.stateTypes ? query.stateTypes.includes(i.state.type) : query.openOnly ? !CLOSED_STATE_TYPES.includes(i.state.type) : true))
       .filter((i) => (query.dueOnOrBefore ? i.dueDate !== null && i.dueDate <= query.dueOnOrBefore : true))
       .slice(0, query.limit)
       .map((i) => ({ ...i, description: null }));
@@ -364,6 +376,10 @@ export class FakeLinear implements LinearClient {
     this.check('updateIssue');
     await this.gate;
     const issue = this.issues.find((candidate) => candidate.id === issueId);
+    if (issue && update.stateId !== undefined) {
+      const state = Object.values(this.states).flat().find((candidate) => candidate.id === update.stateId);
+      if (state) issue.state = state;
+    }
     if (issue && (update.addedLabelIds || update.removedLabelIds)) {
       const known = Object.values(this.labels).flat();
       const ids = [...(issue.labelIds ?? []), ...(update.addedLabelIds ?? [])].filter((id, at, all) => all.indexOf(id) === at && !(update.removedLabelIds ?? []).includes(id));
@@ -380,6 +396,14 @@ export class FakeLinear implements LinearClient {
     this.check();
     await this.gate;
     if (id !== undefined) this.landed.set(id, null);
+    this.nextComment += 1;
+    (this.comments[issueId] ??= []).push({
+      id: id ?? `comment-${this.nextComment}`,
+      body,
+      createdAt: '2026-11-08T12:00:00.000Z',
+      authorName: USERS[2]?.name ?? null,
+      own: true,
+    });
     this.lose();
     return 'added';
   }
