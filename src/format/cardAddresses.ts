@@ -22,3 +22,15 @@ export function withoutUnheld(quote: string, held: string): string {
   const kept = quote.replace(EMAIL_IN_TEXT, (address) => (held.includes(address) ? address : '[email]'));
   return kept === quote ? quote : withoutPlaceholders(kept);
 }
+
+/** Leads the titles of a list that ended as one line, in the memory's text of its card only. */
+const HELD_TITLES = '\nIt held: ';
+
+/** The memory's text of a card whose line, `shown`, does not say what it held. */
+export const withHeldTitles = (shown: string, titles: string): string => `${shown}${HELD_TITLES}${titles.replace(/\s+/g, ' ')}`;
+
+/** A card's memory text without its last line when that is the one of `withHeldTitles`. */
+export function withoutHeldTitles(text: string): string {
+  const at = text.lastIndexOf('\n');
+  return at >= 0 && text.startsWith(HELD_TITLES, at) ? text.slice(0, at) : text;
+}

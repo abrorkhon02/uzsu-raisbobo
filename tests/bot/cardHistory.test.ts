@@ -83,17 +83,46 @@ describe('card outcomes in the conversation history', () => {
 
   it('records an expired card swept by the minute timer', async () => {
     await propose();
-    await h.advance(10 * MINUTE);
+    await h.advance(60 * MINUTE);
 
-    expect(await nextHistory()).toBe(`${question}\n${resolvedLine('expired', 'OPS-12: ⏳ Expired')}`);
+    expect(await nextHistory()).toBe(`${question}\n${resolvedLine('expired', 'OPS-12: ⏳ Not confirmed in time, nothing changed.')}`);
+  });
+
+  /** Amina asks in a private chat for one card of these tasks. */
+  const proposeTasks = async (tasks: object[]) => {
+    h.model.script(tool('linear_batch', { steps: tasks.map((task) => ({ action: 'create', team: 'OPS', ...task })) }), text('Card is up.'));
+    await h.send(privateText(TG.amina, 'make the tasks'));
+    return h.tg.cardsIn(TG.amina.id)[0]!;
+  };
+
+  it('keeps what an expired list held for the model, while the chat shows one line', async () => {
+    const card = await proposeTasks([{ title: 'Order the tea' }, { title: 'Write to bek@example.test' }]);
+    await h.advance(60 * MINUTE);
+
+    const line = '⏳ Not confirmed in time. 2 tasks were not created. Ask me again for a new card.';
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(line);
+    expect(await nextHistory()).toContain(`[card, expired] ${line}\n  It held: Order the tea; Write to [redacted email]`);
+    expect(await h.rawStore.cardShownTexts(TG.amina.id, [card.messageId])).toEqual(new Map([[card.messageId, line]]));
+  });
+
+  it('keeps only the tasks of the page an expired long card had shown', async () => {
+    const card = await proposeTasks(Array.from({ length: 30 }, (_, index) => ({ title: `Task number ${index + 1}`, description: 'word '.repeat(60).trim() })));
+    expect(card.text).toContain('page 1 of');
+    const last = Math.max(...[...card.text.matchAll(/Task number (\d+)/g)].map((match) => Number(match[1])));
+    await h.advance(60 * MINUTE);
+
+    const history = await nextHistory();
+    expect(history).toContain('30 tasks were not created');
+    expect(history).toContain(`Task number ${last}`);
+    expect(history).not.toContain(`Task number ${last + 1}`);
   });
 
   it('records an expired card found by a late press', async () => {
     const card = await propose();
-    h.now.value = new Date(h.now.value.getTime() + 10 * MINUTE);
+    h.now.value = new Date(h.now.value.getTime() + 60 * MINUTE);
     await h.press(TG.amina, card, '✅ Do it');
 
-    expect(await nextHistory()).toBe(`${question}\n${resolvedLine('expired', 'OPS-12: ⏳ Expired')}`);
+    expect(await nextHistory()).toBe(`${question}\n${resolvedLine('expired', 'OPS-12: ⏳ Not confirmed in time, nothing changed.')}`);
   });
 
   it('records the outcome when Telegram refuses the edit of the card', async () => {

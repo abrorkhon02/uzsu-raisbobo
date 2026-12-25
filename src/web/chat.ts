@@ -10,7 +10,7 @@ import type { FileRefusal } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
 import { DETAILS_MARKER } from '../format/html';
 import { unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
-import { redactAddresses, withoutPlaceholders, withoutUnheld } from '../format/cardAddresses';
+import { redactAddresses, withoutHeldTitles, withoutPlaceholders, withoutUnheld } from '../format/cardAddresses';
 import { holdsQuote } from '../format/quotedWords';
 import { isReaction } from '../format/reactions';
 import { movedMarks, placedMarks } from '../format/citations';
@@ -763,10 +763,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
 
   /**
-   * What the page shows of a card's row: the text with its addresses while it still says the same as the row, which a build
+   * What the page shows of a card's row: the text with its addresses and without the titles kept for the model while it still says the same as the row, which a build
    * without it may have edited since, or else the row's text without a placeholder.
    */
-  const cardText = (text: string, shown: string | undefined): string => (shown !== undefined && redactAddresses(shown) === text ? shown : withoutPlaceholders(text));
+  const cardText = (text: string, shown: string | undefined): string => (shown !== undefined && withoutHeldTitles(text) === redactAddresses(shown) ? shown : withoutPlaceholders(text));
 
   /** The shown text of card rows in the person's own main chat page; none for any other chat or conversation. */
   const cardRowsText = async (userId: number, rows: readonly ChatContextRow[], main: boolean): Promise<Map<number, string>> => {

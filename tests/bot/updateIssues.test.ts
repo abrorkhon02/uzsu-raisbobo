@@ -333,17 +333,17 @@ describe('linear_batch', () => {
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['cancelled']);
   });
 
-  it('expires after ten minutes without touching Linear', async () => {
+  it('expires after an hour as one line that counts its changes, without touching Linear', async () => {
     addOwnerIssues();
     h.model.script(tool('linear_batch', { steps: OWNER_ITEMS }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'The three changes.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
 
-    await h.advance(10 * MINUTE);
+    await h.advance(60 * MINUTE);
 
     expect(h.linear.mutations).toEqual([]);
     expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({
-      text: 'UZSP-112: ⏳ Expired\nUZSP-91: ⏳ Expired\nUZSP-92: ⏳ Expired',
+      text: '⏳ Not confirmed in time. 3 changes were not made. Ask me again for a new card.',
       buttons: [],
     });
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['expired']);

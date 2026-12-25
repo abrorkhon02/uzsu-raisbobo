@@ -6,7 +6,7 @@ import { encryptForUser } from '../../src/calendar/crypto';
 import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '../helpers/fakeGoogle';
 import { FakeLinear, USERS } from '../helpers/fakeLinear';
 import { text, tool, tools } from '../helpers/fakeModel';
-import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, callback, groupText, privateText, topicText, confirmLabel } from '../helpers/telegram';
 
 afterAll(async () => {
@@ -85,6 +85,22 @@ describe('a card that corrects a waiting one', () => {
     const h = await createHarness();
     await propose(h, 'move OPS-12 to the 30th', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
     await propose(h, 'no, I meant OPS-13', 'set_due_date', { identifier: 'OPS-13', due_date: '2026-11-30' });
+    expect(shown(h).map((card) => card.buttons > 0)).toEqual([false, true]);
+  });
+
+  it.each([[9, [false, true]], [11, [true, true]]])('goes by the words alone for ten minutes: a card posted %i minutes before', async (minutes, waiting) => {
+    const h = await createHarness();
+    await propose(h, 'move OPS-12 to the 30th', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
+    await h.advance(minutes * MINUTE);
+    await propose(h, 'no, I meant OPS-13', 'set_due_date', { identifier: 'OPS-13', due_date: '2026-11-30' });
+    expect(shown(h).map((card) => card.buttons > 0)).toEqual(waiting);
+  });
+
+  it('replaces a card that writes the same on the same issue for as long as it waits', async () => {
+    const h = await createHarness();
+    await propose(h, 'move OPS-12 to the 30th', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
+    await h.advance(55 * MINUTE);
+    await propose(h, 'OPS-12 is due on the 28th', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-28' });
     expect(shown(h).map((card) => card.buttons > 0)).toEqual([false, true]);
   });
 
@@ -169,6 +185,20 @@ describe('a card that corrects a waiting one', () => {
     h.model.script(text('ok'));
     await h.send(privateText(TG.amina, 'no, infocom not events'));
     expect(namedCard(h)).toEqual([expect.stringContaining('They pressed it, so the change is made and the thing exists.')]);
+  });
+
+  it('names a waiting card for its hour, and one that ended for ten minutes', async () => {
+    const h = await createHarness();
+    const card = await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });
+    const named = async () => {
+      h.model.script(text('ok'));
+      await h.send(privateText(TG.amina, 'no, order lanyards'));
+      return namedCard(h).length;
+    };
+    await h.advance(50 * MINUTE);
+    expect(await named()).toBe(1);
+    await h.press(TG.amina, card, 'Cancel');
+    expect(await named()).toBe(0);
   });
 
   const AGAIN = 'Apply the correction by calling its tool again. Do not ask which one they mean.';

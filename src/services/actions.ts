@@ -4,7 +4,7 @@ import { higherRank, rankReaches, TIER_RANK, type Access, type LookupLog, type T
 import { berlinDate, type Clock } from '../clock';
 import { CANCEL_BUTTON, EDIT_QUESTION, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
-import { redactAddresses } from '../format/cardAddresses';
+import { redactAddresses, withHeldTitles } from '../format/cardAddresses';
 import { filterLinks, filterPlainLinks, linkAllowed, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import { LinearError, type LinearClient } from '../linear/types';
@@ -76,7 +76,7 @@ import { builtResults, cardEnd, finishKeeping, keptResults, mayHaveLanded, press
 import { judgeCard } from './confirmCards';
 import { correctedCards, type CardChange, type PostedCard } from './corrections';
 import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
-import { dropCancelled, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
+import { batchTitles, dropCancelled, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
 class NotionRejection extends Error {
@@ -180,8 +180,9 @@ const MAX_ADDED_IN_MEMORY = 300;
 const resultMemoryText = (payload: ActionPayload, state: CardState, shown: string): string =>
   memoryCardText(payload, state === 'done' && payload.kind === 'notion_append' ? `${shown}\nThe text added: ${truncate(payload.text, MAX_ADDED_IN_MEMORY)}` : shown);
 
-/** The card's text with its addresses, when the memory's is without them. The store keeps it for a private chat only. */
-const cardShownText = (payload: ActionPayload, memoryText: string, shown: string): string | null => (maskedCardKind(payload) && memoryText !== shown ? shown : null);
+/** The card's text as people see it, when the memory's differs in its addresses or adds the titles of a list. The store keeps it for a private chat only. */
+const cardShownText = (payload: ActionPayload, memoryText: string, shown: string): string | null =>
+  (maskedCardKind(payload) || payload.kind === 'linear_batch') && memoryText !== shown ? shown : null;
 
 /** A change of a stopped run without an audit row: its step on a batch card, and the ids of a new issue or comment. */
 interface UnloggedChange {
@@ -216,7 +217,9 @@ export type CardLookup = 'fresh' | 'check';
 export const CARDS_TIER_MAX_AGE_MS = 30 * 1000;
 
 /** A pending action can be confirmed for this long. */
-export const PENDING_TTL_MS = 10 * 60 * 1000;
+export const PENDING_TTL_MS = 60 * 60 * 1000;
+/** For this long after it was posted, words alone ("no, make it Friday") can mean a card, though none of them names it. */
+export const CARD_MEANT_BY_WORDS_MS = 10 * 60 * 1000;
 /** How long the Mini App is told how a card ended. A page left open meanwhile learns it when it is looked at again. */
 export const ENDED_CARDS_MS = 30 * 60 * 1000;
 /** Resolved actions, and their payload, are deleted this long after they resolve. */
@@ -634,15 +637,16 @@ export class ActionService {
   }
 
   /**
-   * The newest card the asker was sent in this conversation within the time a card lives, as its title and fields, with
-   * what became of it; null without one. The words of a card drawn from chats not proven open to the asker now are a neutral line;
+   * The newest card the asker was sent in this conversation, as its title and fields, with what became of it: one that
+   * waits or runs within the time a card lives, one that ended within CARD_MEANT_BY_WORDS_MS; null without one. The words of a card drawn from chats not proven open to the asker now are a neutral line;
    * whoever is told the words of an open one is told its `origins`, to which what is made of them is bound.
    */
   async newestCard(telegramUserId: number, placement: Placement, conversationId: ConversationId): Promise<NewestCard | null> {
     const last = this.waiting.get(conversationKey(telegramUserId, placement, conversationId))?.at(-1);
-    if (last === undefined || last.postedAt.getTime() <= this.options.clock().getTime() - PENDING_TTL_MS) return null;
+    const age = last === undefined ? Infinity : this.options.clock().getTime() - last.postedAt.getTime();
+    if (last === undefined || age >= PENDING_TTL_MS) return null;
     const row = await this.options.store.getPending(last.id);
-    if (row === null) return null;
+    if (row === null || (row.state !== 'pending' && row.state !== 'running' && age >= CARD_MEANT_BY_WORDS_MS)) return null;
     const open = (await this.judgeFor(telegramUserId)(last.origins)) === 'open';
     return { kind: row.kind, card: open ? this.shownWords(last.payload) : CLOSED_ANSWER_LINE, state: row.state, origins: open ? joinOrigins(last.origins) : {} };
   }
@@ -773,7 +777,7 @@ export class ActionService {
       const judge = this.judgeFor(telegramUserId);
       const taken: TakenCard[] = [];
       let bound = own;
-      for (const card of correctedCards(waiting, next, question.messageId, question.words ?? '', changes)) {
+      for (const card of correctedCards(waiting, next, question.messageId, question.words ?? '', new Date(clock().getTime() - CARD_MEANT_BY_WORDS_MS), changes)) {
         const open = (await judge(card.origins)) === 'open';
         if (open) {
           if (!oneGroup(bound, card.origins)) continue;
@@ -2042,13 +2046,17 @@ export class ActionService {
     const card = this.shownResult(payload, state, today, created, note, results, targets);
     const links = cardResultLinks(payload, state, created, results);
     const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
+    // One line stands for a list that ended without results: the model still reads what the list held, by the link rule of the card.
+    const titles = payload.kind === 'linear_batch' ? batchTitles(payload, state, results, this.pages.pageAt(payload, 0)) : null;
+    const remembered = (shown: string): string =>
+      titles === null ? resultMemoryText(payload, state, shown) : withHeldTitles(shown, filterPlainLinks(titles, unaskedPolicy(this.options.linkTargets)));
     try {
       const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
-      const memoryText = resultMemoryText(payload, state, shown);
+      const memoryText = remembered(shown);
       await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, memoryText, cardShownText(payload, memoryText, shown));
     } catch (error) {
       // Whatever Telegram did with the edit, the conversation the model reads holds the outcome in the card's place.
-      const memoryText = resultMemoryText(payload, state, card.plain);
+      const memoryText = remembered(card.plain);
       await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, memoryText, cardShownText(payload, memoryText, card.plain));
       if (notModified(error)) return;
       logError(this.options.logger, error, 'card_edit_failed');

@@ -288,7 +288,7 @@ export const cardStatus = {
   cancelled: 'Cancelled.',
   /** The asker corrected the request, and a newer card holds the corrected one. */
   replaced: 'Replaced by the card below.',
-  expired: '⏳ Expired',
+  expired: '⏳ Not confirmed in time, nothing changed.',
   interrupted: '⚠️ Interrupted, nothing confirmed. Check Linear before asking again.',
   /** The change was sent and Linear's answer was lost. */
   unconfirmed: '⚠️ Not confirmed, it may already be in Linear. Check before asking again.',
@@ -329,6 +329,13 @@ export const inviteStatus = {
 /** The result line of an interrupted linear_batch card, followed by the issues it named. */
 export const updateIssuesStatus = {
   interrupted: 'Interrupted: some of these changes may already be in Linear, check them:',
+  /** The whole text of a list nobody confirmed in time; `onlyNew` when every step makes a new task. */
+  expired: (count: number, onlyNew: boolean): string => {
+    const what = onlyNew ? (count === 1 ? 'task was not created' : 'tasks were not created') : count === 1 ? 'change was not made' : 'changes were not made';
+    return `⏳ Not confirmed in time. ${count} ${what}. Ask me again for a new card.`;
+  },
+  /** The new tasks of a broken-off run, which have no page to link to. */
+  newTasks: (count: number): string => `${count} new ${count === 1 ? 'task' : 'tasks'}`,
   notChanged: 'Not changed:',
   /** `notChanged` for one step told apart from the others. */
   notRun: 'Not changed.',

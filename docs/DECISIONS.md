@@ -1184,10 +1184,26 @@ Decision: the film follows the look of the reel the owner sent: one line and one
 Decided by: owner. Why: the first cut "does the job, but it's really boring"; on the voices "They all suck"; on the beat "we'r gonna be showing that to UzSU Students, not on a party rave"; on the story of the key "doesnt make sense to me I don't get it neither will others"; a 30 second film "kinda doesnt tell about most things"; on the new story "I like it".
 Overrules: in D-150, the calm film of about 90 seconds with the app in a phone; in D-157, "Its length, format and style stay".
 Rules out: a voiceover, a beat, film characters of others, the paid $30 set, a story only insiders understand.
-Status: partial, 2026-12-25. Look and story chosen, the film with the new words is not built; nothing is posted without the owner's word.
+Status: partial, 2026-12-25. Story, words, language and audience hold; look, sound and length changed by D-163.
 
 ### D-162 2026-12-25 Our own video editor, outside this repository
 
 Decision: films are made with an own setup in ~/develop/video-studio after the five steps of the owner's second reference video, on HyperFrames (Apache-2.0). Remotion was allowed by the owner as a nonprofit; HyperFrames was taken because it is free for everybody and renders web pages as the present film setup does ("use the one that's best, I guess"). ElevenLabs is approved for sound to text and, if ever wanted, voices; the owner adds money when needed.
 Decided by: owner. Why: "good baseline for our overall video editing setup"; "we will need it for later".
 Status: done, 2026-12-25, tried on a made clip and one finished video. Not tried on a raw phone recording; music is mixed by hand.
+
+### D-163 2026-12-25 The Rais film as one moving picture, with real 3D objects and music
+
+Decision: the film of D-161 is told in full-screen moving pictures, each scene turning into the next. App cards stand in few scenes and are redesigned as solid objects with one main thing each. Real 3D objects (tea, alarm clock, parcels, calendar, pillars, RAIS letters) stand beside the flat drawn Rais. It has background music without a party beat and recorded sounds, no ringing tone. Nothing moves while words are read; about 75 seconds.
+Decided by: owner. Why: on the first version "now it's slow and boring, shake it up", "most of the views here are text + card and no other motion graphics", "transitions between slides so to speak is also very boring"; on the second "Great job. That is the exact direction", "a bit too fast I can't read", "Bg music is missing", "The generic claude TIIING needs to be replaced", "We need to upgrade their UI + layout", "real nice 3d graphics are missing ... gave a bit more professional look", "Puring tea is horrendous".
+Overrules: in D-161, "calm" as few movements, silence in place of music, about 70 seconds.
+Rules out: scenes that are only a headline over a card, plain fades and slides, bell sounds, the drawn tea.
+Changed the same day after the first joined version: page, task, summary and briefing are real objects too, no screens of the app are shown ("A, those are reaal nice; we dont need to show app's UI"); the opening shows him looking into a room from every side before the question; the music is energetic, one of two short samples (funk or brass band), the first three ideas are rejected; the clock is new, whole in the picture and quiet; the people smile; "He doesn't judge. Usually." joins the scene in which he listens and reads.
+Status: partial, 2026-12-25. A first joined version exists; the parts named above are being built. Nothing is posted without the owner's word.
+
+### D-164 2026-12-25 A card waits one hour, and its end is one line in the same message
+
+Decision: a confirmation card can be pressed for one hour instead of ten minutes. A card of several changes that ends without results (expired, stopped) is edited to one line that says how many changes were not made and what to do, not one line per change. What Rais could not include stands in the card's own message, not in a second one.
+Decided by: owner, 2026-12-25 ("residue text is very messy, we need a summary instead of that + 1 msg update if possible; also change it to 1 hrs"). Why: seven tasks proposed in a team group expired unseen after ten minutes and left seven lines "Expired" and a second message.
+Rules out: 24 hours, which was proposed. Access is still checked fresh at the press.
+Status: built, not released.

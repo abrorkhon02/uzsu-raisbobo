@@ -844,7 +844,7 @@ describe('linear_batch pages after the asker lost the exec tier', () => {
     h.model.script(tool('linear_batch', { steps: tasks(30, DETAIL) }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'Thirty tasks.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
-    h.now.value = new Date(h.now.value.getTime() + 11 * 60 * 1000);
+    h.now.value = new Date(h.now.value.getTime() + 61 * 60 * 1000);
 
     await h.press(TG.amina, card, 'Next ›');
 

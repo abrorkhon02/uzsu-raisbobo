@@ -1365,7 +1365,7 @@ run, oldest first, to their asker only, and absent when there are none. Each is
 keeps `{ id, messageId, kind, state, replaced?, replacedBy?, results? }` of it, where `state` is how it ended in the words of the table
 below, and `replaced: true` when a new card took its place, with the id of that card as `replacedBy`. The row of the replaced
 card keeps `{ end: 'replaced', by }` in place of its payload, so `replacedBy` survives a restart; a row without `by` gives
-`replaced: true` alone. A card past its ten minutes is `expired` there at once,
+`replaced: true` alone. A card past its hour is `expired` there at once,
 before the sweep has ended it. `results` says what became of each action (`cardResults` in `src/tools/actions.ts`): one
 `{ what, title, identifier?, url?, state, sentence? }` for a single action, and one per step for a list of Linear changes,
 in the order of the steps and at most 100. `what` and `title` are those of the card's item, the title cut at 120 characters;
@@ -1455,7 +1455,7 @@ The answer is `{ cards: [{ id, state, again? }] }`, first the cards to run and t
 | This call may not press the card, it does not exist, a chat it was drawn from is closed to the person, or access ended before the change. | `refused` |
 | Another press is still at work on the card. | `running` |
 | The asker cancelled the card, by this call or before it. | `skipped` |
-| Nobody pressed the card in its ten minutes. | `expired` |
+| Nobody pressed the card within its hour. | `expired` |
 
 A save or forget card whose source could not be looked up also waits again after a press in Telegram, and a message in
 the chat says "I could not check the message just now. Press again in a moment." A toast says the same when Telegram
@@ -1997,7 +1997,7 @@ when the words may ask for a routine, Rais says in one line to ask in the privat
   none or several is asked back with the names there are.
 - The card shows the title (for a skill `/name`, for the brief "Morning brief"), the sentence asked (none for the brief),
   the line "Daily 8:00" with "(was ...)" for a change, and "Only when it matters", or "Every time" when that is switched
-  off. It expires after 10 minutes like any card.
+  off. It expires after an hour like any card.
 - Save checks the exec rank, the access key and both limits again, and that nothing changed it since the card was made.
   It switches the routine on, and one press makes a new one once. The finished card reads "✅ Superheroes recap: Daily
   8:00. Next on Fri 25 Dec 2026, 08:00.", or why nothing was saved: "⚠️ Not saved: 5 routines are on already. Stop one
@@ -2292,8 +2292,8 @@ that was added to that of its first sitting; its address holds ids only.
   first. A line over 500 characters ends with its last whole sentence, or without one with its last whole word. When the call fails,
   the budget is spent or it writes another shape, "You asked:" and the newest question of each chat stand there, shortened to
   120 characters at a word.
-- A question an action card answered is told as what was asked, never with what the card holds. Cards that wait get no line:
-  a card lives ten minutes, so none waits by then.
+- A question an action card answered is told as what was asked, never with what the card holds. A card that
+  still waits gets no line of its own.
 
 **Where the button leads.** The page takes both ids out of its address at once, so a reload or Back does not go there again.
 The place goes before the chat an earlier visit left open, and behind what a `start_param` asks for. Up to ten older pages are read
@@ -2944,10 +2944,12 @@ issue description) in an escaped `<blockquote>`, with buttons "✅ Do it" and
 "Cancel". The end states append one line: `✅ Done`, `✅ Created` (the title then links
 to the new issue), `⚠️ Linear did not confirm. Check the issue before retrying.`, `⚠️ Not confirmed, it may
 already be in Linear. Check before asking again.` (the change was sent and the answer was lost),
-`✖️ Cancelled`, `⏳ Expired`, `⚠️ Interrupted, nothing confirmed. Check Linear before
+`Cancelled.`, `⏳ Not confirmed in time, nothing changed.`, `⚠️ Interrupted, nothing confirmed. Check Linear before
 asking again.` Only the asker's press counts. A pending action runs at most once,
-expires after 10 minutes, and the card is edited to the outcome (done, failed,
-cancelled, expired, interrupted). A new card that corrects a waiting one takes its place
+expires after an hour (`PENDING_TTL_MS`), and the card is edited to the outcome (done, failed,
+cancelled, expired, interrupted). A list of Linear changes that ends without results is edited to one line with their number,
+not one line per change: `⏳ Not confirmed in time. 7 tasks were not created. Ask me again for a new card.` The chat memory
+keeps what the list held in a last line `It held: ...` for the model; the Mini App shows the card without it. A new card that corrects a waiting one takes its place
 (`src/services/corrections.ts`): the old action is cancelled in the store, so a press on it is refused with
 "Already handled.", and its card loses its buttons and reads "Replaced by the card below." The application
 decides, never the model. Both cards must be of the same asker, chat and topic and answer different messages.
@@ -2978,6 +2980,8 @@ issue or page, and the words are a correction. Then only the last turn that left
 (c) The message opens as a correction ("no, ...", "sorry, ...", "I meant ...") and the asker's last turn with a card
 left exactly one waiting card of the same kind that sets the same part (a due date for a due date). Words that ask
 for something new ("create", "new", "forgot") rule this out.
+(b) and (c) go by words alone, so they reach only cards posted in the last 10 minutes (`CARD_MEANT_BY_WORDS_MS`); (a) and a
+change that names its card reach every waiting card.
 A pronoun or a negation ("make it Friday", "infocom not events") is a correction for (b) only while no word of the new
 card's title stands in the message, so "new task: order badges, put it in UK OPS" is a request of its own. Words that
 ask for one more thing ("also", "another") are never a correction. When in doubt both cards stay.

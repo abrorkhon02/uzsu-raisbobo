@@ -381,8 +381,9 @@ function newVersion(next: ActionPayload, nextTitles: readonly string[], old: Act
 /**
  * The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. In a turn that `changes` a
  * card the words are about that one, so they correct no other: beside it only a card the new one writes all of goes.
+ * Words alone correct only a card posted after `wordsSince`; one the new card writes all of goes however long it waits.
  */
-export function correctedCards(waiting: readonly PostedCard[], { payload: next, titles }: NextCard, questionId: number, words: string, changes?: CardChange): PostedCard[] {
+export function correctedCards(waiting: readonly PostedCard[], { payload: next, titles }: NextCard, questionId: number, words: string, wordsSince: Date, changes?: CardChange): PostedCard[] {
   const earlier = waiting.filter((card) => card.questionId !== questionId);
   const same = earlier.flatMap((card) => {
     const covered = covers(next, card.payload);
@@ -391,7 +392,8 @@ export function correctedCards(waiting: readonly PostedCard[], { payload: next, 
   const covered = same.filter(({ named }) => !named).map(({ card }) => card);
   if (changes !== undefined) return earlier.filter((card) => (card.id === changes.cardId ? newVersion(next, titles, card.payload, changes.titles, words) : covered.includes(card)));
   if (covered.length > 0) return covered;
-  const longer = earlier.findLast((card) => leavesOut(next, card.payload, words));
+  const recent = earlier.filter((card) => card.postedAt > wordsSince);
+  const longer = recent.findLast((card) => leavesOut(next, card.payload, words));
   if (longer !== undefined) return [longer];
   const wording = correction(words, next);
   if (wording === null) return [];
@@ -401,8 +403,8 @@ export function correctedCards(waiting: readonly PostedCard[], { payload: next, 
     const meant = cards.filter((card) => card.questionId === turn);
     return meant.length === 1 ? meant : [];
   };
-  const titled = same.map(({ card }) => card);
+  const titled = same.map(({ card }) => card).filter((card) => recent.includes(card));
   if (titled.length > 0) return lastOnly(titled, titled.at(-1)!.questionId);
   if (wording !== 'certain' || ASKS_ANEW.test(words)) return [];
-  return lastOnly(earlier.filter((card) => familyOf(card.payload.kind) === familyOf(next.kind) && sharesPart(next, card.payload)), earlier.at(-1)?.questionId);
+  return lastOnly(recent.filter((card) => familyOf(card.payload.kind) === familyOf(next.kind) && sharesPart(next, card.payload)), recent.at(-1)?.questionId);
 }

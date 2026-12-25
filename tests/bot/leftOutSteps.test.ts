@@ -117,7 +117,7 @@ describe('steps left out of a card at the press', () => {
     expect(await audit(after)).toEqual([[2, 'OPS-13', 'done'], [5, 'IT-7', 'interrupted'], [4, 'OPS-14', 'unconfirmed']]);
     expect(after.linear.mutations).toEqual([]);
     expect(after.tg.message(AMINA, card.messageId).text).toBe(
-      'Interrupted: some of these changes may already be in Linear, check them: OPS-13, OPS-14, IT-7\nLeft out: OPS-12, Order the tea',
+      'Interrupted: some of these changes may already be in Linear, check them: OPS-13, OPS-14, IT-7',
     );
     expect(await after.rawStore.getPending(card.id)).toMatchObject({ state: 'interrupted' });
   });
