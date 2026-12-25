@@ -22,9 +22,10 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=ad89047f5dd0';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=995120dec11e';
-import { settingsPage } from './settings.js?v=5adf666d9f1c';
+import { settingsPage } from './settings.js?v=5ae718226734';
 import { tasksPage } from './tasks.js?v=ed20f5660853';
 import { remindersPage, routinesPage } from './routines.js?v=81f18df06898';
+import { examplesPage, skillsPage } from './skills.js?v=caee781be85d';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=722f276e99c3';
 import { briefBlocks, isBrief } from './brief.js?v=29707cfe84fb';
 import { feedbackForm } from './feedbackForm.js?v=33fcea06f266';
@@ -2889,12 +2890,14 @@ function boot() {
     newId,
     changed: () => {
       holdPage?.();
+      ownSkills.cover(skill.isOpen());
       syncBack?.();
     },
     // A new skill stands in the field; an edited one leaves it as it was.
     saved: (name) => {
       mention.skillsChanged();
       routines.reread();
+      ownSkills.reread();
       if (name !== null) mention.stand(name);
     },
     focus: () => text.focus({ preventScroll: true }),
@@ -4543,6 +4546,8 @@ function boot() {
       if (name === 'tasks') return myTasks.open();
       if (name === 'memory') return notes.open(row);
       if (name === 'details') return toDetails({ fromSettings: true });
+      if (name === 'skills') return ownSkills.open();
+      if (name === 'cando') return canDo.open();
       if (name === 'cases') return cases.open({ from: row });
       if (name === 'feedback') return feedback.open({ from: row });
       // The morning brief is the first of the routines.
@@ -4613,6 +4618,13 @@ function boot() {
     },
     focusElse: elseTo(toMenuButton),
   });
+  /** A sentence, or its start, for the empty field; a draft that stands there stays as it is. */
+  const writeInField = (words) => {
+    // Settings may lie under the page, and the field under both.
+    clear(null);
+    text.focus({ preventScroll: true });
+    if (text.value.trim() === '') mention.write(words);
+  };
   /** What the Routines page and the Reminders page are both given. */
   const listed = (page) => ({
     root,
@@ -4627,13 +4639,7 @@ function boot() {
       // Without the menu there is nowhere to undo from.
       offer: (offer, keyboard) => (menu === null ? void offer.commit?.(false) : menu.offer(offer, keyboard)),
     },
-    // A sentence start for the empty field; a draft that stands there stays as it is.
-    write: (words) => {
-      // Settings may lie under the page, and the field under both.
-      clear(null);
-      text.focus({ preventScroll: true });
-      if (text.value.trim() === '') mention.write(words);
-    },
+    write: writeInField,
     opened: () => {
       closeSmall();
       clear(page());
@@ -4647,6 +4653,22 @@ function boot() {
   });
   const routines = routinesPage({ ...listed(() => routines), fresh: NEW_ROUTINE, full: ROUTINES_FULL, planned });
   const reminders = remindersPage(listed(() => reminders));
+  /** What the Skills page and What Rais can do are both given. */
+  const answered = (page) => ({
+    root,
+    behind: underPages,
+    home,
+    api: calls,
+    reduced,
+    opened: () => {
+      closeSmall();
+      clear(page());
+    },
+    moved: () => pageMoved(),
+    focusElse: elseTo(toMenuButton),
+  });
+  const ownSkills = skillsPage({ ...answered(() => ownSkills), sheet: () => skill });
+  const canDo = examplesPage({ ...answered(() => canDo), write: writeInField });
   const feedback = feedbackForm({
     root,
     behind: underPages,
@@ -4679,7 +4701,7 @@ function boot() {
     focusElse: elseTo(toMenuButton),
   });
   /** The full pages over the chat, the upper first: Escape and Telegram's Back go through them in this order. */
-  const fullPages = [feedback, cases, notes, routines, reminders, myTasks, settings];
+  const fullPages = [feedback, cases, notes, routines, reminders, myTasks, ownSkills, canDo, settings];
   const pageOpen = () => fullPages.some((page) => page.isOpen());
   /**
    * Opening one page closes the others, but for Settings, which stays underneath until the way leads out of it. False

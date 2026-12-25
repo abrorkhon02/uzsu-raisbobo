@@ -1301,7 +1301,7 @@ button.cmdtag:active{transform:scale(.97)}
 .atpanel .atfoot .opt>.to{display:grid;margin-left:auto}
 
 /* Settings: rows in groups, each with its state at the end. */
-.stpage .mbody,.tkpage .mbody{padding-right:max(14px,calc((100% - 640px)/2));padding-left:max(14px,calc((100% - 640px)/2))}
+.stpage .mbody,.tkpage .mbody,.cdpage .mbody{padding-right:max(14px,calc((100% - 640px)/2));padding-left:max(14px,calc((100% - 640px)/2))}
 .ui .sthead{margin:16px 6px 6px;color:var(--muted);font:600 13px/18px var(--sans)}
 .ui .sthead:first-child{margin-top:0}
 .stcard{overflow:hidden;border-radius:16px;background:var(--card)}
@@ -1317,6 +1317,16 @@ button.cmdtag:active{transform:scale(.97)}
 .strow>svg{flex:none;margin-left:-6px;color:var(--muted)}
 .stbar{width:96px;height:10px;border-radius:5px;background:color-mix(in srgb,var(--text) 14%,var(--card))}
 @media (hover:hover) and (pointer:fine){.ui button.strow:hover{background:var(--hover)}}
+
+/* Skills: a row for each, its sentence on one line. */
+.ui .skpage .ropen{padding-right:var(--s3)}
+.skpage .rline>span{overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap}
+
+/* What Rais can do: a sentence to a row, on as many lines as it takes. */
+.cdpage .strow{min-height:48px}
+.cdpage .strow+.strow::before{left:42px}
+.stico{display:grid;flex:none;color:var(--ink)}
+.stex{flex:1;min-width:0;font:400 15px/20px var(--sans);overflow-wrap:anywhere}
 
 /* My tasks: a card for each task, its title on two lines at most. */
 .tklist{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2)}

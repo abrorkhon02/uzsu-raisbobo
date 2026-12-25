@@ -11,8 +11,7 @@ const GROUPS = [
   [null, [['tasks', 'tasks', 'My tasks']]],
   ['Runs by itself', [['brief', 'sun', 'Morning brief'], ['routines', 'clock', 'Routines'], ['reminders', 'bell', 'Reminders']]],
   ['About you', [['memory', 'page', 'Memory'], ['details', 'person', 'My details']]],
-  // Skills and What Rais can do come first here.
-  ['More', [['cases', 'inbox', 'My feedback'], ['feedback', 'flag', 'Give feedback']]],
+  ['More', [['skills', 'bolt', 'Skills'], ['cando', 'spark', 'What Rais can do'], ['cases', 'inbox', 'My feedback'], ['feedback', 'flag', 'Give feedback']]],
 ];
 
 /** What the row says of itself, from the answer of the call `settings`; a row without one says nothing. */
@@ -20,6 +19,7 @@ const VALUES = {
   brief: ({ brief }) => (brief.on ? whenOf(brief.days, brief.time) : 'Off'),
   routines: ({ routines }) => `${routines} on`,
   reminders: ({ reminders }) => String(reminders),
+  skills: ({ skills }) => String(skills),
   memory: ({ notes }) => (notes.enabled ? `${notes.count} ${notes.count === 1 ? 'note' : 'notes'}` : 'Off'),
 };
 

@@ -30,6 +30,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const EXAMPLES = [
+  { group: 'uzsu', example: 'What is UzSU?' },
+  { group: 'people', example: 'Ping Madina about the poster.' },
+  { group: 'changes', example: 'Mark OPS-12 as done.' },
+  { group: 'linear', example: 'What is late in my team?' },
+  { group: 'knowledge', example: 'Summarise this doc: <link>' },
+  { group: 'memory', example: 'Forget this.' },
+  { group: 'polls', example: 'Pin this.' },
+  { group: 'reminders', example: 'Remind me Friday at 18:00.' },
+  { group: 'meetings', example: 'Cancel the planning meeting.' },
+  { group: 'mail', example: 'Open that mail and tell me what they ask for.' },
+];
+
 type Serve = NonNullable<OpenOptions['serve']>;
 
 const chat = (serve: Serve = {}, feedback = true, options: OpenOptions = {}) =>
@@ -92,6 +105,13 @@ const listed = (page: Page): string[] =>
       return `${page.find('.tkname', node).textContent} | ${line.textContent}${line.classList.contains('warn') ? ' !' : ''}`;
     });
 
+/** What Rais can do, top to bottom: each heading and each sentence. */
+const sentences = (page: Page): string[] =>
+  page
+    .find('.cdpage')
+    .querySelectorAll('.sthead, .strow')
+    .map((node) => (node.classList.contains('sthead') ? `# ${node.textContent}` : node.textContent));
+
 describe('the Settings page', () => {
   it('shows the rows everybody has at once and the others with the answer, from the name in the menu', async () => {
     let answer = (_reply: Reply): void => {};
@@ -106,8 +126,8 @@ describe('the Settings page', () => {
 
     expect({ menuRow, before, after: shown(page) }).toEqual({
       menuRow: 'LLenaSettings',
-      before: ['My tasks: 2 late', '# Runs by itself', 'waiting', 'waiting', 'Reminders', '# About you', 'Memory', 'My details', '# More', 'My feedback', 'Give feedback'],
-      after: ['My tasks: 2 late', '# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# About you', 'Memory: 4 notes', 'My details', '# More', 'My feedback', 'Give feedback'],
+      before: ['My tasks: 2 late', '# Runs by itself', 'waiting', 'waiting', 'Reminders', '# About you', 'Memory', 'My details', '# More', 'Skills', 'What Rais can do', 'My feedback', 'Give feedback'],
+      after: ['My tasks: 2 late', '# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# About you', 'Memory: 4 notes', 'My details', '# More', 'Skills: 3', 'What Rais can do', 'My feedback', 'Give feedback'],
     });
   });
 
@@ -116,7 +136,7 @@ describe('the Settings page', () => {
 
     await command(page, '/settings');
 
-    expect([isOpen(page, '.stpage'), shown(page)]).toEqual([true, ['My tasks: 2 late', '# Runs by itself', 'Reminders: 1', '# About you', 'Memory: Off', 'My details']]);
+    expect([isOpen(page, '.stpage'), shown(page)]).toEqual([true, ['My tasks: 2 late', '# Runs by itself', 'Reminders: 1', '# About you', 'Memory: Off', 'My details', '# More', 'Skills: 1', 'What Rais can do']]);
   });
 
   it('goes back one step to Settings by the button, Telegram’s Back and Escape, and names it', async () => {
@@ -128,6 +148,8 @@ describe('the Settings page', () => {
       ['reminders', '.rmpage', () => page.back()],
       ['cases', '.fbmine', async () => (fire(page.doc.activeElement, 'keydown', { key: 'Escape' }), flush())],
       ['feedback', '.fbpage', () => page.back()],
+      ['skills', '.skpage', () => page.click(page.find('[data-action="sk-back"]', page.find('.skpage')))],
+      ['cando', '.cdpage', () => page.back()],
     ] as const;
 
     for (const [name, selector, back] of ways) {
@@ -145,6 +167,8 @@ describe('the Settings page', () => {
         ['reminders', 'Settings', true, false, false, true],
         ['cases', 'Settings', true, false, false, true],
         ['feedback', 'Settings', true, false, false, true],
+        ['skills', 'Settings', true, false, false, true],
+        ['cando', 'Settings', true, false, false, true],
       ],
       false,
     ]);
@@ -261,7 +285,7 @@ describe('the Settings page', () => {
   it('has no My tasks row for somebody who is nobody in Linear', async () => {
     const page = await fromMenu(await chat({ '/api/chat/tasks': () => ok({ state: 'none' }) }, false));
 
-    expect(shown(page)).toEqual(['# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# About you', 'Memory: 4 notes', 'My details']);
+    expect(shown(page)).toEqual(['# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# About you', 'Memory: 4 notes', 'My details', '# More', 'Skills: 3', 'What Rais can do']);
   });
 
   it('lists the tasks under when each is due, with the team, the day and how many more Linear holds', async () => {
@@ -340,6 +364,101 @@ describe('the Settings page', () => {
 
     await page.click(page.find('.merow'));
 
-    expect(shown(page)).toEqual(['# Runs by itself', 'Reminders: 1', '# About you', 'Memory: Off', 'My details']);
+    expect(shown(page)).toEqual(['# Runs by itself', 'Reminders: 1', '# About you', 'Memory: Off', 'My details', '# More', 'Skills: 1', 'What Rais can do']);
+  });
+
+  it('lists every sentence of What Rais can do under its heading, without the place for a link', async () => {
+    const page = await fromMenu(await chat({ '/api/chat/skills': () => ok({ skills: [], examples: EXAMPLES }) }));
+
+    await page.click(row(page, 'cando'));
+
+    expect(sentences(page)).toEqual([
+      '# Tasks',
+      'What is late in my team?',
+      'Mark OPS-12 as done.',
+      '# Chats',
+      'Forget this.',
+      'Pin this.',
+      '# Runs by itself',
+      'Remind me Friday at 18:00.',
+      '# People and pages',
+      'Summarise this doc:',
+      'Ping Madina about the poster.',
+      '# Meetings',
+      'Cancel the planning meeting.',
+      '# Mail',
+      'Open that mail and tell me what they ask for.',
+      '# UzSU',
+      'What is UzSU?',
+    ]);
+  });
+
+  it('writes a tapped sentence into the empty field and sends nothing, and leaves a draft as it is', async () => {
+    const page = await chat({ '/api/chat/skills': () => ok({ skills: [], examples: EXAMPLES }) });
+    const tapped = async (words: string) => {
+      await fromMenu(page);
+      await page.click(row(page, 'cando'));
+      await page.click(page.find('.cdpage').querySelectorAll('.strow').find((node) => node.textContent === words)!);
+      return [page.byId('text').value, isOpen(page, '.cdpage'), isOpen(page, '.stpage')];
+    };
+
+    const empty = await tapped('Summarise this doc:');
+    await page.type(page.byId('text'), 'Ask Lena about the room');
+    const draft = await tapped('Pin this.');
+
+    expect({ empty, draft, sent: page.requests.filter(({ path }) => path === '/api/chat/send') }).toEqual({
+      empty: ['Summarise this doc: ', false, false],
+      draft: ['Ask Lena about the room', false, false],
+      sent: [],
+    });
+  });
+
+  it('makes a skill and changes it from the Skills page, which lists the person’s own with their words', async () => {
+    vi.useFakeTimers();
+    const own = [{ id: 's1', name: 'monday', text: 'Write my update.' }];
+    const page = await fromMenu(
+      await chat({
+        '/api/chat/skills': () => ok({ skills: [...own, { id: 'recap', name: 'recap', title: 'Recap', line: 'Sum up a chat' }], examples: [] }),
+        '/api/chat/skill_save': (body) => {
+          const { id, name, text } = body as { id?: string; name: string; text: string };
+          const at = own.findIndex((skill) => skill.id === id);
+          own.splice(at < 0 ? own.length : at, 1, { id: id ?? 's2', name, text });
+          return ok({ state: 'ok' });
+        },
+      }),
+    );
+    const rows = () =>
+      page
+        .find('.skpage')
+        .querySelectorAll('.ropen')
+        .map((node) => `${page.find('.rname', node).textContent} | ${page.find('.rline', node).textContent}`);
+    const save = async () => {
+      await page.click(page.find('.sk-save'));
+      await vi.advanceTimersByTimeAsync(500);
+    };
+    await page.click(row(page, 'skills'));
+    const before = rows();
+
+    await page.click(page.find('[data-action="sk-new"]'));
+    const behindSheet = page.find('.skpage').inert;
+    await page.type(page.find('.sk-name input'), 'friday');
+    await page.type(page.find('.sk-what textarea'), 'List what is left.');
+    await save();
+    const made = [rows(), page.byId('text').value];
+
+    await page.click(page.find('.skpage').querySelectorAll('.ropen')[0]!);
+    const seeded = page.find('.sk-what textarea').value;
+    await page.type(page.find('.sk-what textarea'), 'Write my week.');
+    await save();
+
+    expect({ before, behindSheet, made, seeded, changed: rows(), held: page.doc.activeElement.dataset.id, inert: page.find('.skpage').inert }).toEqual({
+      before: ['/monday | Write my update.'],
+      behindSheet: true,
+      made: [['/monday | Write my update.', '/friday | List what is left.'], '/friday '],
+      seeded: 'Write my update.',
+      changed: ['/monday | Write my week.', '/friday | List what is left.'],
+      held: 's1',
+      inert: false,
+    });
   });
 });
