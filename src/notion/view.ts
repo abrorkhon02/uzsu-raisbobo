@@ -400,6 +400,11 @@ export class NotionView {
     return branches.filter((branch) => sources.some(({ workspace }) => workspace === branch));
   }
 
+  /** Whether this person has a branch to read, so that the app offers its pages. */
+  async reads(userId: number): Promise<boolean> {
+    return (await this.branchesOf(userId)).length > 0;
+  }
+
   private async readTree(branch: KnowledgeWorkspace): Promise<Tree> {
     const { sources, store } = this.options;
     const listed = await sources.find(({ workspace }) => workspace === branch)!.notion.listTree();

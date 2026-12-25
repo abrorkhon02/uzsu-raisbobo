@@ -23,6 +23,7 @@ import { attachMenu, trayDrawing } from './attach.js?v=ad89047f5dd0';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=641d50337bb1';
 import { settingsPage } from './settings.js?v=c36950e91240';
+import { pagesPage } from './pages.js?v=095020ae5e2f';
 import { tasksPage } from './tasks.js?v=de5dc67fd5d0';
 import { remindersPage, routinesPage } from './routines.js?v=9bf43e733ecc';
 import { examplesPage, skillsPage } from './skills.js?v=b3c4d352e74e';
@@ -30,11 +31,11 @@ import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineShe
 import { briefBlocks, isBrief } from './brief.js?v=e5d1aef785b0';
 import { feedbackForm } from './feedbackForm.js?v=baa47fc14cf9';
 import { feedbackCases } from './feedbackCases.js?v=77a64b3511e8';
-import { chatCalls, conversationStore } from './conversations.js?v=9e73e0845046';
-import { threadViews } from './thread.js?v=e1328fc08aa9';
+import { chatCalls, conversationStore } from './conversations.js?v=6c9a50670388';
+import { threadViews } from './thread.js?v=76c663fce03c';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=b02a9c671707';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=f379c1e2d9f3';
+import { DELETE_FAILED, navigation } from './menu.js?v=da51671d8457';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=3896d4e1ea03';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
@@ -4712,8 +4713,22 @@ function boot() {
     moved: () => pageMoved(),
     focusElse: elseTo(toMenuButton),
   });
+  const notionPages = pagesPage({
+    root,
+    behind: underPages,
+    home,
+    api: calls,
+    reduced,
+    webApp,
+    // The row in the menu shows whether Pages is open.
+    moved: () => {
+      menu?.draw();
+      pageMoved();
+    },
+    focusElse: toMenuButton,
+  });
   /** The full pages over the chat, the upper first: Escape and Telegram's Back go through them in this order. */
-  const fullPages = [feedback, cases, notes, routines, reminders, myTasks, ownSkills, canDo, settings];
+  const fullPages = [feedback, cases, notes, routines, reminders, myTasks, ownSkills, canDo, notionPages, settings];
   const pageOpen = () => fullPages.some((page) => page.isOpen());
   /**
    * Opening one page closes the others, but for Settings, which stays underneath until the way leads out of it. False
@@ -4727,6 +4742,13 @@ function boot() {
       if (clear(settings, () => pages.open(from))) settings.open(from);
     },
     close: ({ then } = {}) => clear(null, then),
+  };
+  /** The Pages row of the side menu: its page takes the place of whatever lies over the chat. */
+  const library = {
+    isOpen: () => notionPages.isOpen(),
+    open: () => {
+      if (clear(null, () => library.open())) notionPages.open();
+    },
   };
   const openMemory = (from) => {
     if (clear(notes, () => openMemory(from))) notes.open(from);
@@ -4837,7 +4859,7 @@ function boot() {
       refreshList();
       // The person's row in the menu leads to Settings.
       if (personOf(webApp) !== null) settings.ahead();
-    }, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, keepingPlace: reading.across });
+    }, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, library, keepingPlace: reading.across });
 
   const sourcesLayer = sourceLayers({
     host: root,
