@@ -23,7 +23,7 @@ import { attachMenu, trayDrawing } from './attach.js?v=ad89047f5dd0';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=995120dec11e';
 import { settingsPage } from './settings.js?v=5ae718226734';
-import { tasksPage } from './tasks.js?v=03c85c802d36';
+import { tasksPage } from './tasks.js?v=30be43be7815';
 import { remindersPage, routinesPage } from './routines.js?v=81f18df06898';
 import { examplesPage, skillsPage } from './skills.js?v=caee781be85d';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=722f276e99c3';
@@ -4584,6 +4584,10 @@ function boot() {
     api: calls,
     reduced,
     webApp,
+    toast: { tell: (words) => menu?.tell(words) },
+    say,
+    uuid,
+    avatar: AVATAR_SRC,
     changed: () => settings.draw(),
     opened: () => {
       closeSmall();

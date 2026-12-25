@@ -372,6 +372,86 @@ describe('the Settings page', () => {
     });
   });
 
+  /** The first task, opened, with two states to move between; `serve` answers the writes. */
+  const openedTask = async (serve: Serve): Promise<Page> => {
+    const states = [
+      { id: 'DE:s1', name: 'In Progress', key: 'progress' },
+      { id: 'DE:s2', name: 'Done', key: 'done' },
+    ];
+    const read = taskRead(null);
+    const page = await fromMenu(await chat({ '/api/chat/task': () => ok({ ...read, task: { ...read.task, states } }), ...serve }));
+    await page.click(row(page, 'tasks'));
+    await page.click(page.find('.tkfirst'));
+    return page;
+  };
+  const moveToDone = async (page: Page): Promise<void> => {
+    await page.click(page.find('.tdstate'));
+    await page.click(page.find('[data-state="DE:s2"]'));
+  };
+  const sheets = (page: Page): number => page.doc.body.querySelectorAll('.sheet').filter((node) => !node.classList.contains('leaving')).length;
+  const writes = (page: Page, path: string): unknown[] => page.requests.filter((request) => request.path === path).map(({ body }) => body);
+
+  it('shows the new status at once and puts the old one back when the move fails', async () => {
+    let answer = (_reply: Reply): void => {};
+    const page = await openedTask({ '/api/chat/task_state': () => new Promise<Reply>((resolve) => (answer = resolve)) });
+    const chip = () => page.find('.tdstate').textContent;
+
+    await moveToDone(page);
+    const meanwhile = chip();
+    answer(ok({ state: 'down' }));
+    await flush();
+
+    expect({ meanwhile, after: chip(), said: page.byId('toastw').textContent, sent: writes(page, '/api/chat/task_state') }).toEqual({
+      meanwhile: 'Done',
+      after: 'In Progress',
+      said: 'Couldn’t move the task',
+      sent: [expect.objectContaining({ id: 'DE:1', stateId: 'DE:s2' })],
+    });
+  });
+
+  it('takes no second move while one runs', async () => {
+    let answer = (_reply: Reply): void => {};
+    const page = await openedTask({ '/api/chat/task_state': () => new Promise<Reply>((resolve) => (answer = resolve)) });
+
+    await moveToDone(page);
+    await page.click(page.find('.tdstate'));
+    const meanwhile = sheets(page);
+    answer(ok({ state: 'ok' }));
+    await flush();
+    await page.click(page.find('.tdstate'));
+
+    expect({ meanwhile, after: sheets(page), sent: writes(page, '/api/chat/task_state').length }).toEqual({ meanwhile: 0, after: 1, sent: 1 });
+  });
+
+  it('sends a comment again under the same key after a lost answer', async () => {
+    const replies: Reply[] = [{ status: 500, body: null }, ok({ state: 'ok' })];
+    const page = await openedTask({ '/api/chat/task_comment': () => replies.shift()! });
+
+    await page.type(page.find('.tdtext'), 'The room is booked.');
+    await page.click(page.find('.tdsend'));
+    const kept = page.find('.tdtext').value;
+    await page.click(page.find('.tdsend'));
+
+    const [first, second] = writes(page, '/api/chat/task_comment') as { key: string; text: string }[];
+    expect({ kept, texts: [first!.text, second!.text], sameKey: first!.key === second!.key, left: page.find('.tdtext').value, shown: page.find('.tdpage').querySelectorAll('.tdbubble .tdmd').map((node) => node.textContent) }).toEqual({
+      kept: 'The room is booked.',
+      texts: ['The room is booked.', 'The room is booked.'],
+      sameKey: true,
+      left: '',
+      shown: ['The room is booked.'],
+    });
+  });
+
+  it('keeps a comment not sent yet while the person is away from the task', async () => {
+    const page = await openedTask({});
+
+    await page.type(page.find('.tdtext'), 'Half a thought');
+    await page.click(page.find('[data-action="td-back"]'));
+    await page.click(page.find('.tkfirst'));
+
+    expect(page.find('.tdtext').value).toBe('Half a thought');
+  });
+
   it('tells a person with no open task from one who is nobody in Linear', async () => {
     let answer: unknown = NO_TASKS;
     const page = await fromMenu(await chat({ '/api/chat/tasks': () => ok(answer) }));

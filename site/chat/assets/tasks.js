@@ -5,7 +5,7 @@
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=9c915ac8c0db';
 import { mount } from './markdown.js?v=4a4feb8aeece';
-import { STATUS_NAMES, statusMark, taskPage } from './task.js?v=5a2141cc0ccb';
+import { STATUS_NAMES, statusMark, taskPage } from './task.js?v=75b6aa8a11a8';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -79,7 +79,7 @@ const nothing = (words) => el('div', { class: 'rempty' }, el('p', null, words));
 /**
  * `api.routine` posts the calls, and `changed()` follows every answer of `tasks`. The rest is as for the other pages.
  */
-export function tasksPage({ root, behind, home, api, reduced, webApp, changed, opened, moved, focusElse }) {
+export function tasksPage({ root, behind, home, api, reduced, webApp, changed, opened, moved, focusElse, toast, say, uuid, ask, avatar }) {
   const make = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
   const page = make(el('section', { class: 'rtpage tkpage', 'aria-labelledby': 'tktitle' }));
@@ -91,7 +91,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
   root.append(page);
   const back = page.querySelector('.mback span');
   // Lies over the list, which keeps its place.
-  const detail = taskPage({ root, behind: [page], api, reduced, webApp, back: () => closeTask() });
+  const detail = taskPage({ root, behind: [page], api, reduced, webApp, back: () => closeTask(), toast, say, uuid, ask, avatar, covered: () => moved(), changed: () => reread() });
 
   let open = false;
   /** The last answer of the server, shown at once while it is read anew. */
@@ -100,6 +100,8 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
   let failed = false;
   /** The read under way; whoever asks meanwhile waits for the same one. */
   let pending = null;
+  /** A task changed while a read was under way, which may not know of it. */
+  let stale = false;
   /** What is drawn, so that an answer that says the same leaves the rows alone. */
   let shape = '';
   /** The id of the task last opened, whose row gets the focus back. */
@@ -149,8 +151,18 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       if (!failed) kept = reply.body;
       draw();
       changed();
+      if (stale) {
+        stale = false;
+        void read();
+      }
     });
     return pending;
+  };
+
+  /** Brings the list in line with a task that was moved or commented on. */
+  const reread = () => {
+    if (pending === null) void read();
+    else stale = true;
   };
 
   /** Forgets an answer that listed nothing to keep on screen, so that the wait for the next one shows. */
@@ -225,8 +237,11 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     read,
     /** The last answer about this person's tasks; null before the first one. */
     answer: () => kept,
-    /** For Telegram's Back and Escape, the task first. */
+    /** The controls of the sheet over a task while it is open, for the page to hold Tab inside. */
+    stops: detail.stops,
+    /** For Telegram's Back and Escape: the sheet, then the task, then the list. */
     layers: [
+      { open: detail.sheetOpen, close: detail.closeSheet },
       { open: detail.isOpen, close: closeTask },
       { open: () => open, close: () => close() },
     ],
