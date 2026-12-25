@@ -741,3 +741,96 @@ describe('searchChatMessages with filesOnly', () => {
     expect(await store.searchChatMessages(query({ filesOnly: true }))).toEqual([]);
   });
 });
+
+const DM = 7_001;
+const INVITE = 'newcomer@example.test';
+const SHOWN_INVITE = `Invited Newcomer Test (${INVITE}) to team Operations.`;
+const REDACTED_INVITE = 'Invited Newcomer Test ([email]) to team Operations.';
+
+function cardMsg(messageId: number, text: string, over: Partial<ChatMessageRecord> = {}): ChatMessageRecord {
+  return {
+    chatId: DM,
+    conversationId: null,
+    threadId: null,
+    messageId,
+    senderId: null,
+    senderName: 'RaisBobo',
+    chatTitle: null,
+    date: at(messageId),
+    text,
+    revision: 0,
+    answer: { replyTo: 1, askerId: DM, tier: 'exec', rank: 'exec', card: true },
+    ...over,
+  };
+}
+
+const rawShown = async (chatId: number, messageId: number) =>
+  (
+    await prisma.$queryRaw<{ text: string; shown_text: string | null }[]>`
+      SELECT "text", "shown_text" FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`
+  )[0];
+
+const addressesLeft = async (address: string) =>
+  Number(
+    (
+      await prisma.$queryRaw<{ count: number }[]>`
+        SELECT count(*)::int AS count FROM "chat_messages" WHERE "text" LIKE ${`%${address}%`} OR "shown_text" LIKE ${`%${address}%`}`
+    )[0]?.count ?? 0,
+  );
+
+describe('card shown text', () => {
+  it('keeps the app text apart from the redacted text, for the asker\'s private card only', async () => {
+    expect(await store.recordChatMessage(cardMsg(1, REDACTED_INVITE), SHOWN_INVITE)).toBe(true);
+    expect(await rawShown(DM, 1)).toEqual({ text: REDACTED_INVITE, shown_text: SHOWN_INVITE });
+
+    const stored = await store.getChatMessage(DM, null, 1);
+    expect(stored?.text).toBe(REDACTED_INVITE);
+    expect('shownText' in (stored ?? {})).toBe(false);
+    expect(JSON.stringify(stored)).not.toContain(INVITE);
+
+    const context = await store.chatContext({ chatId: DM, conversationId: null, threadId: null, since: at(-10_000), excludeMessageId: null, limit: 10, includeExecRows: true });
+    expect(context.map((row) => row.text)).toEqual([REDACTED_INVITE]);
+    expect(JSON.stringify(context)).not.toContain(INVITE);
+
+    const found = await store.searchChatMessages(query({ chatIds: [DM], terms: ['Invited'] }));
+    expect(found.map((row) => row.messageId)).toEqual([1]);
+    expect(JSON.stringify(found)).not.toContain(INVITE);
+
+    expect(await store.cardShownTexts(DM, [1])).toEqual(new Map([[1, SHOWN_INVITE]]));
+    expect(await store.cardShownTexts(DM + 1, [1])).toEqual(new Map());
+    expect(await store.cardShownTexts(DM, [99])).toEqual(new Map());
+
+    expect(await store.editChatMessage(DM, null, 1, REDACTED_INVITE, null)).toBe(true);
+    expect(await rawShown(DM, 1)).toEqual({ text: REDACTED_INVITE, shown_text: null });
+    expect(await store.cardShownTexts(DM, [1])).toEqual(new Map());
+    expect(await store.editChatMessage(DM, null, 1, REDACTED_INVITE, SHOWN_INVITE)).toBe(true);
+    expect(await store.cardShownTexts(DM, [1])).toEqual(new Map([[1, SHOWN_INVITE]]));
+
+    await store.recordChatMessage(msg(2, REDACTED_INVITE, { chatId: DM }), SHOWN_INVITE);
+    expect((await rawShown(DM, 2))?.shown_text).toBeNull();
+    await store.recordChatMessage(cardMsg(3, REDACTED_INVITE, { chatId: CHAT }), SHOWN_INVITE);
+    expect((await rawShown(CHAT, 3))?.shown_text).toBeNull();
+  });
+
+  it('leaves no address in the table when a card message or its conversation is deleted or purged', async () => {
+    await store.recordChatMessage(cardMsg(1, REDACTED_INVITE), SHOWN_INVITE);
+    expect(await addressesLeft(INVITE)).toBe(1);
+    expect(await store.deleteChatMessage(DM, null, 1)).toBe(true);
+    expect(await addressesLeft(INVITE)).toBe(0);
+    expect(await rawShown(DM, 1)).toBeUndefined();
+
+    const conversationId = '22222222-2222-4222-8222-222222222222';
+    await store.createConversation({ id: conversationId, userId: DM, kind: 'chat', title: 'Invite', originPageId: null, originMessageId: null, parentConversationId: null, createdAt: at(0) });
+    await store.recordChatMessage(cardMsg(10, REDACTED_INVITE, { conversationId }), SHOWN_INVITE);
+    expect(await addressesLeft(INVITE)).toBe(1);
+    expect(await store.deleteConversation(DM, conversationId, at(30))).toBe(true);
+    expect((await store.purgeConversations({ deletedUpTo: at(60), now: at(60) })).messages).toBe(1);
+    expect(await addressesLeft(INVITE)).toBe(0);
+    expect(await rawShown(DM, 10)).toBeUndefined();
+
+    await store.recordChatMessage(cardMsg(20, REDACTED_INVITE, { date: at(1) }), SHOWN_INVITE);
+    expect(await addressesLeft(INVITE)).toBe(1);
+    expect(await store.purgeChatMessages(at(5))).toBe(1);
+    expect(await addressesLeft(INVITE)).toBe(0);
+  });
+});

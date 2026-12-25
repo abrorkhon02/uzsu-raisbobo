@@ -4,6 +4,7 @@ import { higherRank, rankReaches, TIER_RANK, type Access, type LookupLog, type T
 import { berlinDate, type Clock } from '../clock';
 import { CANCEL_BUTTON, EDIT_QUESTION, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
+import { redactAddresses } from '../format/cardAddresses';
 import { filterLinks, filterPlainLinks, linkAllowed, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import { LinearError, type LinearClient } from '../linear/types';
@@ -164,11 +165,10 @@ const replacement = (row: PendingAction): Pick<LeftCard, 'replaced' | 'replacedB
   return wasReplaced(row) ? { replaced: true, ...(by === undefined ? {} : { replacedBy: by }) } : {};
 };
 
-/** Emails in a card's text, plain or as the link rule made them inert (`a[@]b[.]c`), which never go into the chat memory. */
-const EMAIL_IN_TEXT = /[^\s<>(),;:"\\@]+(?:@|\[@\])[^\s<>(),;:"\\@]+/g;
-const redactEmails = (text: string): string => text.replace(EMAIL_IN_TEXT, '[email]');
-/** What memory keeps of an invite card's later text: addresses redacted, as in the first post. */
-const inviteMemoryText = (payload: ActionPayload, text: string): string => (payload.kind === 'linear_invite' ? redactEmails(text) : text);
+/** Whether a card's kind masks addresses in its chat memory text. */
+const maskedCardKind = (payload: ActionPayload): boolean => isMeetingAction(payload) || payload.kind === 'linear_invite';
+/** What memory keeps of a card's text: addresses masked for the kinds the app shows them in full. */
+const memoryCardText = (payload: ActionPayload, text: string): string => (maskedCardKind(payload) ? redactAddresses(text) : text);
 
 /** The most of an added text the memory of a done Notion card repeats. */
 const MAX_ADDED_IN_MEMORY = 300;
@@ -178,7 +178,10 @@ const MAX_ADDED_IN_MEMORY = 300;
  * person sees does not: without it the next question takes the line on the page for one still to be added.
  */
 const resultMemoryText = (payload: ActionPayload, state: CardState, shown: string): string =>
-  inviteMemoryText(payload, state === 'done' && payload.kind === 'notion_append' ? `${shown}\nThe text added: ${truncate(payload.text, MAX_ADDED_IN_MEMORY)}` : shown);
+  memoryCardText(payload, state === 'done' && payload.kind === 'notion_append' ? `${shown}\nThe text added: ${truncate(payload.text, MAX_ADDED_IN_MEMORY)}` : shown);
+
+/** The card's text with its addresses, when the memory's is without them. The store keeps it for a private chat only. */
+const cardShownText = (payload: ActionPayload, memoryText: string, shown: string): string | null => (maskedCardKind(payload) && memoryText !== shown ? shown : null);
 
 /** A change of a stopped run without an audit row: its step on a batch card, and the ids of a new issue or comment. */
 interface UnloggedChange {
@@ -590,6 +593,8 @@ export class ActionService {
       if (question && this.options.memory) {
         // Not awaited here: the turn awaits it before it ends, and the memory's per-message order keeps a later card
         // edit behind this insert. It never rejects.
+        const memoryText = memoryCardText(payload, shown);
+        const shownText = cardShownText(payload, memoryText, shown);
         const recorded = this.options.memory.recordAnswer({
           chatId: placement.chatId,
           // A card is a Telegram message, so its row is in the main chat whatever conversation asked for it.
@@ -597,7 +602,8 @@ export class ActionService {
           threadId: placement.threadId ?? null,
           messageId,
           chatTitle: question.chatTitle,
-          text: isMeetingAction(payload) || payload.kind === 'linear_invite' ? redactEmails(shown) : shown,
+          text: memoryText,
+          ...(shownText === null ? {} : { shownText }),
           replyTo: question.messageId,
           askerId: telegramUserId,
           tier: role === 'exec' ? 'exec' : 'member',
@@ -713,7 +719,7 @@ export class ActionService {
 
   private shownWords(payload: ActionPayload): string {
     const { plain } = this.shownCard(payload, 'pending', berlinDate(this.options.clock()));
-    return isMeetingAction(payload) || payload.kind === 'linear_invite' ? redactEmails(plain) : plain;
+    return isMeetingAction(payload) || payload.kind === 'linear_invite' ? redactAddresses(plain) : plain;
   }
 
   /** No card stands: the one the question changes was pressed meanwhile. */
@@ -2038,10 +2044,12 @@ export class ActionService {
     const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
     try {
       const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
-      await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, resultMemoryText(payload, state, shown));
+      const memoryText = resultMemoryText(payload, state, shown);
+      await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, memoryText, cardShownText(payload, memoryText, shown));
     } catch (error) {
       // Whatever Telegram did with the edit, the conversation the model reads holds the outcome in the card's place.
-      await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, resultMemoryText(payload, state, card.plain));
+      const memoryText = resultMemoryText(payload, state, card.plain);
+      await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, memoryText, cardShownText(payload, memoryText, card.plain));
       if (notModified(error)) return;
       logError(this.options.logger, error, 'card_edit_failed');
       try {

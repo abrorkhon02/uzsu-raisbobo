@@ -6,6 +6,7 @@ import { LinearError, type LinearProject, type LinearUser, type LinearView } fro
 import { cardResultText, type ActionPayload } from '../../src/tools/actions';
 import { guestAsked, INVITE_NOT_TYPED, INVITE_PRIVATE_ONLY, INVITE_UNTRUSTED_TURN, LINEAR_LISTS_PRIVATE, MEMBER_TOOL_REFUSAL, OFFICER_TOOL_REFUSAL } from '../../src/tools/runner';
 import { FakeLinear, TEAMS, USERS } from '../helpers/fakeLinear';
+import { contextOf } from '../helpers/context';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import type { MemoryStore } from '../helpers/memoryStore';
@@ -1116,8 +1117,39 @@ describe('no address from Linear reaches group output or memory', () => {
     await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.tg.message(TG.amina.id, card.messageId).text).toContain(NEW_EMAIL);
-    if (usingPrisma()) return;
-    const stored = (h.rawStore as MemoryStore).chatMessages.get(`${TG.amina.id}:${card.messageId}`)!;
+    const stored = (await h.rawStore.getChatMessage(TG.amina.id, null, card.messageId))!;
     expect(stored.text).toBe('Invited Newcomer Test ([email]) to team Operations.');
+    expect(stored).not.toHaveProperty('shownText');
+    expect(await shownTextOf(h, TG.amina.id, card.messageId)).toBe(`Invited Newcomer Test (${NEW_EMAIL}) to team Operations.`);
+  });
+
+  it('keeps the address of a private invite card out of the model history, recall and search', async () => {
+    const { h } = await setup();
+    await say(h, 'execPrivate', 'invite Newcomer Test to OPS', { name: 'linear_invite', input: { person: NEW_EMAIL, team: 'OPS' } });
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    const searchRows = () =>
+      h.rawStore.searchChatMessages({ chatIds: [TG.amina.id], privateRows: { only: null }, terms: [], match: 'all', since: new Date(0), limit: 50, includeExecRows: true });
+    const waiting = await searchRows();
+    expect(waiting.some((row) => row.messageId === card.messageId && row.card === true)).toBe(true);
+    expect(JSON.stringify(waiting)).not.toContain(NEW_EMAIL);
+    await h.press(TG.amina, card, '✅ Do it');
+    h.model.script(text('ok'));
+    await h.send(privateText(TG.amina, 'thanks, anything else?'));
+
+    expect(JSON.stringify(contextOf(h.model.requests.at(-1)!))).not.toContain(NEW_EMAIL);
+    const memory = h.app.answerDeps.memory;
+    const recalled = await memory.recall({ id: TG.amina.id, tier: 'exec' }, TG.amina.id, null, { query: 'Newcomer' });
+    expect(recalled.length).toBeGreaterThan(0);
+    expect(JSON.stringify(recalled)).not.toContain(NEW_EMAIL);
+    const rows = await searchRows();
+    expect(rows.some((row) => row.messageId === card.messageId && row.card === true)).toBe(true);
+    expect(JSON.stringify(rows)).not.toContain(NEW_EMAIL);
   });
 });
+
+/** The shown_text column of a card row, in either store. */
+async function shownTextOf(h: Harness, chatId: number, messageId: number): Promise<string | null> {
+  if (!usingPrisma()) return (h.rawStore as MemoryStore).chatShownTexts.get(`${chatId}:${messageId}`) ?? null;
+  const rows = await testPrisma().$queryRaw<{ shown_text: string | null }[]>`SELECT "shown_text" FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+  return rows[0]?.shown_text ?? null;
+}

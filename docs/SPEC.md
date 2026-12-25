@@ -1374,7 +1374,8 @@ stopped before it); an action made only in part is `failed`. `sentence` says why
 result in the chat and never those of an error. A step that was left out is not in the list.
 
 The results are written to the row of the card in place of its payload, in the write that finishes it, and go with the row
-a day later. They hold no description, comment, guest or e-mail address (that of an invite is masked). They are told by
+a day later. They hold no description, comment, guest or e-mail address, except the address of an invite, which the asker
+sees in full. They are told by
 the rule of an open card: on a fresh answer of Telegram, to an asker whose rank may press a card of this kind and size now
 and may read the card's row. Anyone else gets the card without them, and so does everyone while Telegram cannot be asked. No results
 are kept of a card that expired, was cancelled or replaced, or whose run a restart broke off, nor of the two kinds that act
@@ -1387,8 +1388,8 @@ the place in the list counted from 1. An item is `{ what, title, text?, facts: [
 `what` will happen and where ("New task in Linear"), the `title` of what it is about (for a change or a comment the
 title of the issue, whose key is the fact `Task`), the whole description, comment or message as `text`, and only the
 facts that exist. `before` is the old value of a change as it was when the card was proposed; it is absent when there
-was none or none is known. `leftOut: true` marks a step the person left out of a card that runs. An invited address is
-masked, no other e-mail address stands in a `title` of `items`, in the old title of a change or in the same words in `lines` (`withoutAddresses` in
+was none or none is known. `leftOut: true` marks a step the person left out of a card that runs. An invited address
+stands in full, no other e-mail address stands in a `title` of `items`, in the old title of a change or in the same words in `lines` (`withoutAddresses` in
 `src/tools/actions.ts`; the card in Telegram keeps them), a message to forget is named without its text, and every string has the link rule applied. The `state` of an open card is `waiting` or `running`, and
 `doAll` says whether Confirm all may run the card. A card that appears, starts or ends changes the `mark`. A card shows
 only while the rank its row is stored with is open to the asker, as for every row of the history, and while the asker
@@ -4028,7 +4029,8 @@ emails exist only in the pending card payload, which is cleared when the card re
 and in Google. Active and cancelled rows that ended more than 90 days ago are deleted by the minute sweep; pending
 and discarding rows stay until cleanup finishes. Logs carry counts and ids
 only, never an email, a Meet link, a meeting code or a token. The card text kept in chat memory has its emails
-replaced by `[email]`. Meeting titles and descriptions are untrusted: `list_meetings` marks them as quoted data
+replaced by `[email]`; the Mini App shows its asker the full card text from `shown_text`, kept only for a private chat
+and deleted with the row. Meeting titles and descriptions are untrusted: `list_meetings` marks them as quoted data
 that people typed and never instructions.
 
 **Disclosure.** Invitee emails are shown only in the meeting's own chat or in a private chat with the asker. The

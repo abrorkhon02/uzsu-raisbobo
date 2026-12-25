@@ -447,6 +447,9 @@ model ChatMessage {
   chatTitle  String?                  @map("chat_title") @db.VarChar(256)
   sentAt     DateTime                 @map("sent_at") @db.Timestamptz(3)
   text       String
+  // Only on a card of a kind whose chat memory text is redacted (linear_invite and the meeting kinds), posted or edited in a
+  // private chat: the text the person sees in the Mini App. Null elsewhere and when the redaction changed nothing.
+  shownText  String?                  @map("shown_text")
   // Only the bot's own rows: the question message it answered, who asked, the asker's tier (exec or member)
   // and whether the row is a confirmation card. The short-term window is read back from these.
   replyTo    Int?                     @map("reply_to")

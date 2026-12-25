@@ -113,9 +113,9 @@ describe('the items of a waiting card', () => {
     ],
     ['a new task with nothing but its title', { kind: 'create_issue', ...ASKER, teamId: 'team-ops', teamName: 'Operations', title: 'Buy kites', description: null, assigneeId: null, assigneeName: null, dueDate: null }, { what: 'New task in Linear', title: 'Buy kites', facts: [{ label: 'Team', value: 'Operations' }] }],
     [
-      'an invite, without the address',
+      'an invite, with its address',
       INVITE,
-      { what: 'Invite to Linear', title: 'n***[@]example[.]test', facts: [{ label: 'Workspace', value: 'DE' }, { label: 'Team', value: 'Operations' }, { label: 'Role', value: 'member' }] },
+      { what: 'Invite to Linear', title: 'newcomer@example.test', facts: [{ label: 'Workspace', value: 'DE' }, { label: 'Team', value: 'Operations' }, { label: 'Role', value: 'member' }] },
     ],
     [
       'a message to forget, without its text',
@@ -167,10 +167,10 @@ describe('the items of a waiting card', () => {
 });
 
 describe('the lines of a waiting card', () => {
-  it('mask the address of an invite', async () => {
+  it('show the address of an invite', async () => {
     const { title, lines } = await listed(INVITE);
 
-    expect([title, ...lines]).toEqual(['Invite to Linear', 'n***[@]example[.]test', 'Workspace: DE', 'Team: Operations', 'Role: member']);
+    expect([title, ...lines]).toEqual(['Invite to Linear', 'newcomer@example.test', 'Workspace: DE', 'Team: Operations', 'Role: member']);
   });
 
   it('leave out an address in the title of a task, which the card in Telegram keeps', async () => {

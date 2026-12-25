@@ -1104,7 +1104,8 @@ export function asksWhichYes(payload: ActionPayload): boolean {
 
 /**
  * A waiting card as lines of text for the Mini App, whole and without the addresses behind its links: its header first, a
- * quote with its `> ` prefix. What each action is about holds no e-mail address, as in `cardItems`; the card in Telegram keeps it.
+ * quote with its `> ` prefix. What each action is about holds no e-mail address, except an invited address, as in `cardItems`;
+ * the card in Telegram keeps the rest.
  */
 export function cardLines(payload: ActionPayload, today: string): string[] {
   const { header, body } = cardSections(withoutAddresses(payload), 'pending', undefined, today, undefined, undefined, 'app');
@@ -1164,10 +1165,7 @@ function issueChangeItem(ref: { identifier: string; title: string }, change: Iss
 
 const textOf = (text: string | null | undefined): { text?: string } => (text == null || text.trim() === '' ? {} : { text: textBlock(text) });
 
-/** The person of an invite card; the label of someone without a register name is the address itself. */
-const maskedLabel = ({ personLabel }: Extract<ActionPayload, { kind: 'linear_invite' }>): string => shown(personLabel, MAX_TITLE_ON_CARD).replace(/[^\s()<>]+@[^\s()<>]+/g, maskEmail);
-
-/** The payload as the Mini App may show it: no e-mail address in what an action is about, whichever field of its kind names that. */
+/** The payload as the Mini App may show it: no e-mail address in what an action is about, whichever field of its kind names that; an invited address is shown to its asker in full. */
 function withoutAddresses(payload: BatchPayload): BatchPayload;
 function withoutAddresses(payload: Exclude<ActionPayload, BatchPayload>): Exclude<ActionPayload, BatchPayload>;
 function withoutAddresses(payload: ActionPayload): ActionPayload;
@@ -1177,7 +1175,7 @@ function withoutAddresses(payload: ActionPayload): ActionPayload {
     case 'linear_batch':
       return { ...payload, steps: payload.steps.map((step) => ({ ...step, title: ruled(step.title) })) };
     case 'linear_invite':
-      return { ...payload, personLabel: maskedLabel(payload) };
+      return payload;
     case 'save_fact':
       return { ...payload, sourceChatTitle: payload.sourceChatTitle && ruled(payload.sourceChatTitle) };
     case 'forget_message':
@@ -1686,7 +1684,7 @@ function toldResult({ what, title }: CardItem, state: CardResult['state'], ident
 function actionSentence(payload: ActionPayload, state: 'failed' | 'unconfirmed', outcome: 'done' | 'failed' | 'unconfirmed', note: CardNote | undefined, targets: readonly InviteTargetResult[] | undefined): string {
   if (note === 'partial') return notionStatus.partial;
   if (payload.kind === 'linear_invite') {
-    const person = escapeHtml(maskedLabel(payload));
+    const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
     if (note === 'pending' || note === 'existing') return inviteStatus[note](person);
     const missed = (targets ?? []).filter((target) => target.outcome === 'failed' || target.outcome === 'unconfirmed');
     if (missed.length > 0 && note !== 'refused') return missed.map((target) => inviteTargetLines(person, target)[0]!).join(' ');
