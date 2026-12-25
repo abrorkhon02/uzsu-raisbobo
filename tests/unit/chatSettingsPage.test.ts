@@ -669,7 +669,7 @@ describe('the Settings page', () => {
     const more = () => page.doc.body.querySelectorAll('.tkpage .tkmore').map((node) => node.textContent);
     const press = async () => {
       await page.click(page.find('.tkmore'));
-      return [rows(), more(), (page.doc.activeElement as FakeElement).querySelector('.tkname')?.textContent];
+      return [rows(), more(), page.doc.activeElement.querySelector('.tkname')?.textContent];
     };
 
     const atFirst = [rows(), more()];

@@ -216,7 +216,7 @@ describe('the Pages page', () => {
       },
     });
     await openPages(page);
-    const field = page.find('.pgsearch input');
+    const field = page.find('.pgpage .pgsearch input');
     const requests = (): number => page.requests.filter(({ path }) => path === '/api/chat/pages_search').length;
     const hero = (): boolean => topLayer(page).querySelector('.pghero') !== null;
 
