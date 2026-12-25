@@ -144,7 +144,7 @@ describe('the Pages page', () => {
 
     expect({ withoutRow, menuRow, germany, uk, reopened: summary(topLayer(page)) }).toEqual({
       withoutRow: 0,
-      menuRow: 'Pages',
+      menuRow: 'Notion pages',
       germany: {
         hero: ['Start here', 'Welcome to the team.', '20 Dec'],
         tiles: ['Events | 2 entries', 'Onboarding | 2 pages'],
@@ -198,9 +198,9 @@ describe('the Pages page', () => {
     }
 
     expect(steps).toEqual([
-      ['Back', ['Onboarding', 'Week 1', 'Week 2'], ['Onboarding', 'Own words'], ['Onboarding', 'Pages'], [true, 'Chat'], false],
-      ['Escape', ['Onboarding', 'Week 1', 'Week 2'], ['Onboarding', 'Own words'], ['Onboarding', 'Pages'], [true, 'Chat'], false],
-      ['Telegram', ['Onboarding', 'Week 1', 'Week 2'], ['Onboarding', 'Own words'], ['Onboarding', 'Pages'], [true, 'Chat'], false],
+      ['Back', ['Onboarding', 'Week 1', 'Week 2'], ['Onboarding', 'Own words'], ['Onboarding', 'Notion pages'], [true, 'Chat'], false],
+      ['Escape', ['Onboarding', 'Week 1', 'Week 2'], ['Onboarding', 'Own words'], ['Onboarding', 'Notion pages'], [true, 'Chat'], false],
+      ['Telegram', ['Onboarding', 'Week 1', 'Week 2'], ['Onboarding', 'Own words'], ['Onboarding', 'Notion pages'], [true, 'Chat'], false],
     ]);
   });
 

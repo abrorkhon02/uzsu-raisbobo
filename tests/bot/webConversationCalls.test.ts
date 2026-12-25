@@ -96,6 +96,7 @@ describe('the list of conversations', () => {
           { id: BOAT, kind: 'chat', title: 'Boat hire', at: at.toISOString(), unread: true },
           { id: TRIP, kind: 'chat', title: 'Harbour trip', at: ago(s.h, DAY).toISOString(), unread: true },
         ],
+        tasks: true,
       },
     ]);
     expect(await listed(s, BEK)).toEqual([BEKS]);

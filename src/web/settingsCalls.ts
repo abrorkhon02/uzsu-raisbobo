@@ -20,7 +20,7 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
   const { access, store, clock } = answer;
 
   return {
-    /** The state of every row but "My tasks", which waits for Linear and has its own call, `tasks`. What a person does not have is left out. */
+    /** The state of every row. What a person does not have is left out. */
     settings: (userId) =>
       admitted(access, userId, async (rank) => {
         if (!mayCall(userId)) return { kind: 'limited' };

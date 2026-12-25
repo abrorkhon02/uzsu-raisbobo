@@ -257,6 +257,7 @@ export function conversationStore(calls, dropped = () => {}) {
   const byId = (id) => entries.find((entry) => entry.id === id);
   let feedback = null;
   let pages = false;
+  let tasks = false;
 
   /** The threads under a conversation, and theirs. */
   const under = (entry) => (entry.id === null ? [] : entries.filter((item) => item.kind === 'thread' && item.parent === entry.id && !item.removed).flatMap((item) => [item, ...under(item)]));
@@ -279,8 +280,9 @@ export function conversationStore(calls, dropped = () => {}) {
     const { status, body } = await calls.list();
     if (status !== 200 || !Array.isArray(body?.conversations)) return false;
     feedback = body.feedback === true;
-    // Once said it stands, so the Pages row never goes away under a hand.
+    // Once said they stand, so a row never goes away under a hand.
     pages ||= body.pages === true;
+    tasks ||= body.tasks === true;
     const listedIds = new Set();
     for (const told of body.conversations.filter(isConversation)) {
       listedIds.add(told.id);
@@ -317,6 +319,7 @@ export function conversationStore(calls, dropped = () => {}) {
     /** Whether feedback is on; null until the list has been read once. */
     feedback: () => feedback,
     hasPages: () => pages,
+    hasTasks: () => tasks,
     listed,
     count: () => listed('chat').length + listed('thread').length,
     find: (id) => byId(id),

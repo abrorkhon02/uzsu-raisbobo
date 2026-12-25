@@ -3,7 +3,7 @@ import { type FakeElement, fire } from '../helpers/fakeDom';
 import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
 // The Settings page: the real page opens it from the person's row in the menu or by /settings, and the pages of its
-// rows on top of it, My tasks and the details form among them.
+// rows on top of it, the details form among them; and the My tasks page, opened from its own row in the menu.
 
 const ok = (body: unknown = {}): Reply => ({ status: 200, body });
 const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
@@ -62,7 +62,7 @@ const chat = (serve: Serve = {}, feedback = true, options: OpenOptions = {}) =>
     serve: {
       '/api/chat/history': () => ok({ rows: [], mark: 'm', answering: false }),
       '/api/chat/changes': () => ok({ mark: 'm' }),
-      '/api/chat/conversations': () => ok({ conversations: [], feedback }),
+      '/api/chat/conversations': () => ok({ conversations: [], feedback, tasks: true }),
       '/api/chat/skills': () => ok({ skills: [] }),
       '/api/chat/settings': () => ok(EXEC),
       '/api/chat/tasks': () => ok(TASKS),
@@ -77,6 +77,13 @@ const chat = (serve: Serve = {}, feedback = true, options: OpenOptions = {}) =>
 const fromMenu = async (page: Page): Promise<Page> => {
   await page.click(page.byId('menubtn'));
   await page.click(page.find('.merow'));
+  return page;
+};
+
+/** The My tasks page, from its row in the menu. */
+const toTasks = async (page: Page): Promise<Page> => {
+  await page.click(page.byId('menubtn'));
+  await page.click(page.find('.tasksrow'));
   return page;
 };
 
@@ -143,8 +150,8 @@ describe('the Settings page', () => {
 
     expect({ menuRow, before, after: shown(page) }).toEqual({
       menuRow: 'LLenaSettings',
-      before: ['My tasks: 2 late', '# Runs by itself', 'waiting', 'waiting', 'Reminders', '# About you', 'Memory', 'My details', '# More', 'Skills', 'What Rais can do', 'My feedback', 'Give feedback'],
-      after: ['My tasks: 2 late', '# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# About you', 'Memory: 4 notes', 'My details', '# More', 'Skills: 3', 'What Rais can do', 'My feedback', 'Give feedback'],
+      before: ['# Runs by itself', 'waiting', 'waiting', 'Reminders', '# About you', 'Memory', 'My details', '# More', 'Skills', 'What Rais can do', 'My feedback', 'Give feedback'],
+      after: ['# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# About you', 'Memory: 4 notes', 'My details', '# More', 'Skills: 3', 'What Rais can do', 'My feedback', 'Give feedback'],
     });
   });
 
@@ -153,14 +160,13 @@ describe('the Settings page', () => {
 
     await command(page, '/settings');
 
-    expect([isOpen(page, '.stpage'), shown(page)]).toEqual([true, ['My tasks: 2 late', '# Runs by itself', 'Reminders: 1', '# About you', 'Memory: Off', 'My details', '# More', 'Skills: 1', 'What Rais can do']]);
+    expect([isOpen(page, '.stpage'), shown(page)]).toEqual([true, ['# Runs by itself', 'Reminders: 1', '# About you', 'Memory: Off', 'My details', '# More', 'Skills: 1', 'What Rais can do']]);
   });
 
   it('goes back one step to Settings by the button, Telegram’s Back and Escape, and names it', async () => {
     const page = await fromMenu(await chat());
     const steps: unknown[] = [];
     const ways = [
-      ['tasks', '.tkpage', () => page.click(page.find('[data-action="tk-back"]'))],
       ['memory', '.mempage', () => page.click(page.find('[data-action="mem-back"]'))],
       ['reminders', '.rmpage', () => page.back()],
       ['cases', '.fbmine', async () => (fire(page.doc.activeElement, 'keydown', { key: 'Escape' }), flush())],
@@ -179,7 +185,6 @@ describe('the Settings page', () => {
 
     expect([steps, isOpen(page, '.stpage')]).toEqual([
       [
-        ['tasks', 'Settings', true, false, false, true],
         ['memory', 'Settings', true, false, false, true],
         ['reminders', 'Settings', true, false, false, true],
         ['cases', 'Settings', true, false, false, true],
@@ -256,13 +261,12 @@ describe('the Settings page', () => {
     }
     await command(page, '/settings');
     over.settings = await drop();
-    await page.click(row(page, 'tasks'));
+    await page.back();
+    await toTasks(page);
     over.tasks = await drop();
     await page.back();
-    over.settingsWithTasks = await drop();
-    await page.back();
 
-    expect([over, await drop()]).toEqual([{ memory: [], reminders: [], settings: [], tasks: [], settingsWithTasks: [] }, ['report.pdf']]);
+    expect([over, await drop()]).toEqual([{ memory: [], reminders: [], settings: [], tasks: [] }, ['report.pdf']]);
   });
 
   it('reads the state again once a page on top has gone', async () => {
@@ -273,44 +277,83 @@ describe('the Settings page', () => {
     reminders = 2;
     await page.back();
 
-    expect(shown(page)[4]).toBe('Reminders: 2');
+    expect(shown(page)[3]).toBe('Reminders: 2');
   });
 
-  it('says on My tasks how many are late, else how many are open, and nothing while Linear is silent', async () => {
+  it('has Notion pages and below it My tasks in the menu, with the number of open tasks once it is known', async () => {
     let held = (_reply: Reply): void => {};
     let answer = new Promise<Reply>((resolve) => (held = resolve));
-    const page = await chat({ '/api/chat/tasks': () => answer });
-    await fromMenu(page);
-    const value = () => page.find('.stval', row(page, 'tasks')).textContent;
-    const values = [value()];
+    const page = await chat({ '/api/chat/conversations': () => ok({ conversations: [], pages: true, tasks: true }), '/api/chat/tasks': () => answer });
+    await page.click(page.byId('menubtn'));
+    const rows = () => page.doc.body.querySelectorAll('.pagesrow, .tasksrow').map((node) => node.textContent);
+    const seen = [rows()];
     const reopened = async (body: unknown) => {
       answer = Promise.resolve(ok(body));
       await page.back();
-      await fromMenu(page);
-      values.push(value());
+      await page.click(page.byId('menubtn'));
+      await flush();
+      seen.push(rows());
     };
 
     held(ok(TASKS));
     await flush();
-    values.push(value());
-    // More than the groups hold.
-    await reopened({ ...TASKS, open: 60, late: 0 });
+    seen.push(rows());
+    await reopened({ ...TASKS, open: 60 });
     await reopened({ state: 'down' });
 
-    expect(values).toEqual(['', '2 late', '60', '']);
+    expect(seen).toEqual([
+      ['Notion pages', 'My tasks'],
+      ['Notion pages', 'My tasks5'],
+      ['Notion pages', 'My tasks60'],
+      ['Notion pages', 'My tasks'],
+    ]);
   });
 
-  it('has no My tasks row for somebody who is nobody in Linear', async () => {
-    const page = await fromMenu(await chat({ '/api/chat/tasks': () => ok({ state: 'none' }) }, false));
+  it('has no My tasks row in the menu for somebody the list does not say is in Linear, and asks for no tasks', async () => {
+    const page = await chat({ '/api/chat/conversations': () => ok({ conversations: [] }) });
 
-    expect(shown(page)).toEqual(['# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# About you', 'Memory: 4 notes', 'My details', '# More', 'Skills: 3', 'What Rais can do']);
+    await page.click(page.byId('menubtn'));
+
+    expect([page.doc.body.querySelectorAll('.tasksrow').length, page.requests.filter(({ path }) => path === '/api/chat/tasks')]).toEqual([0, []]);
+  });
+
+  it('puts no row into a menu that is open, and has it the next time', async () => {
+    let listing: Reply = ok({ conversations: [] });
+    const page = await chat({ '/api/chat/conversations': () => listing });
+    listing = ok({ conversations: [], pages: true, tasks: true });
+    const count = () => page.doc.body.querySelectorAll('.pagesrow, .tasksrow').length;
+
+    await page.click(page.byId('menubtn'));
+    const open = count();
+    await page.back();
+    await page.click(page.byId('menubtn'));
+
+    expect([open, count()]).toEqual([0, 2]);
+  });
+
+  it('opens My tasks from the menu in place of Settings, and goes back to the chat by the button, Telegram’s Back and Escape', async () => {
+    const page = await chat();
+    const ways = [
+      () => page.click(page.find('[data-action="tk-back"]')),
+      () => page.back(),
+      async () => (fire(page.doc.activeElement, 'keydown', { key: 'Escape' }), flush()),
+    ];
+    const steps: unknown[] = [];
+
+    for (const back of ways) {
+      await command(page, '/settings');
+      await toTasks(page);
+      const there = [backName(page, '.tkpage'), isOpen(page, '.tkpage'), isOpen(page, '.stpage')];
+      await back();
+      steps.push([...there, isOpen(page, '.tkpage'), isOpen(page, '.stpage')]);
+    }
+
+    expect(steps).toEqual(Array(3).fill(['Chat', true, false, false, false]));
   });
 
   it('lists the tasks by status in order, the first one only in its card, with the progress line and no finished day in red', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
-    const page = await fromMenu(await chat());
-
-    await page.click(row(page, 'tasks'));
+    const page = await toTasks(await chat());
 
     expect({ listed: listed(page), bar: page.find('.tkbar').children.map((part) => `${part.className} ${(part.style as unknown as { flexGrow: string }).flexGrow}`) }).toEqual({
       listed: [
@@ -333,8 +376,7 @@ describe('the Settings page', () => {
 
   it('shows HTML, a picture and an unsafe link in a task’s text and comment as words or not at all', async () => {
     const written = '<img src="x" onerror="alert(1)"> <script>alert(2)</script> ![poster](https://example.org/p.png) [open](javascript:alert(3))';
-    const page = await fromMenu(await chat({ '/api/chat/task': () => ok(taskRead(written, [{ id: 'DE:c1', name: 'Madina', at: '2026-12-24T10:00:00.000Z', text: written }])) }));
-    await page.click(row(page, 'tasks'));
+    const page = await toTasks(await chat({ '/api/chat/task': () => ok(taskRead(written, [{ id: 'DE:c1', name: 'Madina', at: '2026-12-24T10:00:00.000Z', text: written }])) }));
 
     await page.click(page.find('.tkfirst'));
 
@@ -347,9 +389,8 @@ describe('the Settings page', () => {
 
   it('says why a task did not load, reads it anew on Try again, opens it in Linear and goes back to the list', async () => {
     const replies: Reply[] = [{ status: 500, body: null }, ok({ state: 'down' }), ok(taskRead('Ask for the big room.'))];
-    const page = await fromMenu(await chat({ '/api/chat/task': () => replies.shift()! }));
+    const page = await toTasks(await chat({ '/api/chat/task': () => replies.shift()! }));
     const opened = openedLinks();
-    await page.click(row(page, 'tasks'));
     const words = () => page.find('.tdpage').querySelectorAll('.tdtitle, .mcenter p, .tdmd').map((node) => node.textContent);
     const retry = () => page.click(page.find('[data-action="td-retry"]'));
 
@@ -379,8 +420,7 @@ describe('the Settings page', () => {
       { id: 'DE:s2', name: 'Done', key: 'done' },
     ];
     const read = taskRead(null);
-    const page = await fromMenu(await chat({ '/api/chat/task': () => ok({ ...read, task: { ...read.task, states } }), ...serve }));
-    await page.click(row(page, 'tasks'));
+    const page = await toTasks(await chat({ '/api/chat/task': () => ok({ ...read, task: { ...read.task, states } }), ...serve }));
     await page.click(page.find('.tkfirst'));
     return page;
   };
@@ -472,8 +512,7 @@ describe('the Settings page', () => {
     });
   /** Opens the nth task of the list and presses Ask Rais on it. */
   const askAbout = async (page: Page, nth: number): Promise<void> => {
-    await fromMenu(page);
-    await page.click(row(page, 'tasks'));
+    await toTasks(page);
     await page.click(page.find('.tkpage').querySelectorAll('[data-action="tk-open"]')[nth]!);
     await page.click(page.find('.tdask'));
   };
@@ -503,21 +542,19 @@ describe('the Settings page', () => {
 
   it('tells a person with no open task from one who is nobody in Linear', async () => {
     let answer: unknown = NO_TASKS;
-    const page = await fromMenu(await chat({ '/api/chat/tasks': () => ok(answer) }));
-    await page.click(row(page, 'tasks'));
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(answer) }));
     const none = listed(page);
     await page.back();
 
     answer = { state: 'none' };
-    await page.click(row(page, 'tasks'));
+    await toTasks(page);
 
     expect([none, listed(page)]).toEqual([['No open tasks'], ['Not in Linear']]);
   });
 
   it('says that Linear did not answer, and reads anew on Try again', async () => {
     let answer: unknown = { state: 'down' };
-    const page = await fromMenu(await chat({ '/api/chat/tasks': () => ok(answer) }));
-    await page.click(row(page, 'tasks'));
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(answer) }));
     const silent = listed(page);
 
     answer = NO_TASKS;
@@ -559,7 +596,7 @@ describe('the Settings page', () => {
   it('has a member’s rows ready when the menu opens, so that no row waits and goes', async () => {
     const held: Array<() => void> = [];
     const later = (body: unknown) => () => new Promise<Reply>((resolve) => held.push(() => resolve(ok(body))));
-    const page = await chat({ '/api/chat/settings': later(MEMBER), '/api/chat/tasks': later({ state: 'none' }) }, false);
+    const page = await chat({ '/api/chat/settings': later(MEMBER) }, false);
     await page.click(page.byId('menubtn'));
     for (const answer of held.splice(0)) answer();
     await flush();

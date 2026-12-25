@@ -22,20 +22,20 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=ad89047f5dd0';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=641d50337bb1';
-import { settingsPage } from './settings.js?v=c36950e91240';
-import { pagesPage } from './pages.js?v=a05ed22659d0';
-import { tasksPage } from './tasks.js?v=de5dc67fd5d0';
+import { settingsPage } from './settings.js?v=8632208eee4d';
+import { pagesPage } from './pages.js?v=a9f14ff2667d';
+import { tasksPage } from './tasks.js?v=23f43f8e9d9a';
 import { remindersPage, routinesPage } from './routines.js?v=9bf43e733ecc';
 import { examplesPage, skillsPage } from './skills.js?v=b3c4d352e74e';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=722f276e99c3';
 import { briefBlocks, isBrief } from './brief.js?v=e5d1aef785b0';
 import { feedbackForm } from './feedbackForm.js?v=baa47fc14cf9';
 import { feedbackCases } from './feedbackCases.js?v=77a64b3511e8';
-import { chatCalls, conversationStore } from './conversations.js?v=6c9a50670388';
-import { threadViews } from './thread.js?v=76c663fce03c';
+import { chatCalls, conversationStore } from './conversations.js?v=9fbcdd392444';
+import { threadViews } from './thread.js?v=fee39ec8d956';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=b02a9c671707';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=da51671d8457';
+import { DELETE_FAILED, navigation } from './menu.js?v=401ef60d4e4b';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=3896d4e1ea03';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
@@ -4398,6 +4398,8 @@ function boot() {
       menu?.draw();
       settings.draw();
       redrawLines();
+      // For the number on the menu's row, where the menu stood before the list was known.
+      if (store.hasTasks() && myTasks.answer() === null) void myTasks.read();
     });
   /** Notes when a conversation was last written to, and marks one answered while it is not on screen. */
   const stamp = (item, state) => {
@@ -4542,9 +4544,7 @@ function boot() {
     reduced,
     feedback: () => store.feedback() === true,
     plans: () => mayPlan,
-    tasks: () => myTasks,
     go: (name, row) => {
-      if (name === 'tasks') return myTasks.open();
       if (name === 'memory') return notes.open(row);
       if (name === 'details') return toDetails({ fromSettings: true });
       if (name === 'skills') return ownSkills.open();
@@ -4590,7 +4590,6 @@ function boot() {
   const myTasks = tasksPage({
     root,
     behind: underPages,
-    home,
     api: calls,
     reduced,
     webApp,
@@ -4599,13 +4598,17 @@ function boot() {
     uuid,
     avatar: AVATAR_SRC,
     ask: ({ id, title, url }) => askAbout({ kind: 'task', id, name: title, url }),
-    changed: () => settings.draw(),
+    changed: () => menu?.draw(),
     opened: () => {
       closeSmall();
       clear(myTasks);
     },
-    moved: () => pageMoved(),
-    focusElse: elseTo(toMenuButton),
+    // The row in the menu shows whether My tasks is open.
+    moved: () => {
+      menu?.draw();
+      pageMoved();
+    },
+    focusElse: toMenuButton,
   });
 
   /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */
@@ -4724,7 +4727,7 @@ function boot() {
     webApp,
     avatar: AVATAR_SRC,
     ask: ({ id, title, url }) => askAbout({ kind: 'page', id, name: title, url }),
-    // The row in the menu shows whether Pages is open.
+    // The row in the menu shows whether Notion pages is open.
     moved: () => {
       menu?.draw();
       pageMoved();
@@ -4747,12 +4750,20 @@ function boot() {
     },
     close: ({ then } = {}) => clear(null, then),
   };
-  /** The Pages row of the side menu: its page takes the place of whatever lies over the chat. */
+  /** The Notion pages row of the side menu: its page takes the place of whatever lies over the chat. */
   const library = {
     isOpen: () => notionPages.isOpen(),
     open: () => {
       if (clear(null, () => library.open())) notionPages.open();
     },
+  };
+  /** The My tasks row, in the same way; its count is known once an answer listed the tasks. */
+  const taskList = {
+    isOpen: () => myTasks.isOpen(),
+    open: () => {
+      if (clear(null, () => taskList.open())) myTasks.open();
+    },
+    count: () => (myTasks.answer()?.state === 'ok' ? myTasks.answer().open : null),
   };
   const openMemory = (from) => {
     if (clear(notes, () => openMemory(from))) notes.open(from);
@@ -4861,9 +4872,10 @@ function boot() {
   };
   menu = navigation({ root, store, avatar: AVATAR_SRC, ctx, reduced, current: () => entry, show: visit, showThread, back, home: threads.home, fresh, notify, free: edgeIsFree, closeSmall, opened: () => {
       refreshList();
+      if (store.hasTasks()) void myTasks.read();
       // The person's row in the menu leads to Settings.
       if (personOf(webApp) !== null) settings.ahead();
-    }, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, library, keepingPlace: reading.across });
+    }, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, library, taskList, keepingPlace: reading.across });
 
   const sourcesLayer = sourceLayers({
     host: root,

@@ -1,6 +1,6 @@
-// The My tasks page, on top of Settings: how far the person's tasks in Linear are, the one to do first and the others
-// by status. A tap opens one on top of the list (task.js). It also holds the answer of the call `tasks` for the row in
-// Settings. Nothing of it is stored or logged.
+// The My tasks page, opened from the side menu: how far the person's tasks in Linear are, the one to do first and the
+// others by status. A tap opens one on top of the list (task.js). It also holds the answer of the call `tasks` for the
+// count on its row in the menu. Nothing of it is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=8a2ce4ac3ceb';
@@ -79,7 +79,7 @@ const nothing = (words) => el('div', { class: 'rempty' }, el('p', null, words));
 /**
  * `api.routine` posts the calls, and `changed()` follows every answer of `tasks`. The rest is as for the other pages.
  */
-export function tasksPage({ root, behind, home, api, reduced, webApp, changed, opened, moved, focusElse, toast, say, uuid, ask, avatar }) {
+export function tasksPage({ root, behind, api, reduced, webApp, changed, opened, moved, focusElse, toast, say, uuid, ask, avatar }) {
   const make = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
   const page = make(el('section', { class: 'rtpage tkpage', 'aria-labelledby': 'tktitle' }));
@@ -87,9 +87,8 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
   const title = make(el('h1', { class: 'tktitle', id: 'tktitle' }, 'My tasks'));
   title.setAttribute('tabindex', '-1');
   const body = make(el('div', { class: 'mbody' }));
-  page.append(make(el('header', { class: 'mhead' }, el('button', { class: 'mback', type: 'button', 'data-action': 'tk-back' }, icon('back'), el('span', null, 'Settings')))), body);
+  page.append(make(el('header', { class: 'mhead' }, el('button', { class: 'mback', type: 'button', 'data-action': 'tk-back' }, icon('back'), el('span', null, 'Chat')))), body);
   root.append(page);
-  const back = page.querySelector('.mback span');
   // Lies over the list, which keeps its place.
   const detail = taskPage({ root, behind: [page], api, reduced, webApp, back: () => closeTask(), toast, say, uuid, ask, avatar, covered: () => moved(), changed: () => reread() });
 
@@ -177,7 +176,6 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     open = true;
     anew();
     shape = '';
-    back.textContent = home();
     draw();
     body.scrollTop = 0;
     page.classList.remove('scrolled');

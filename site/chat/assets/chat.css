@@ -1435,9 +1435,9 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .merow>svg{color:var(--muted)}
 @media (hover:hover) and (pointer:fine){.merow:hover{background:var(--hover)}}
 .merow.on{background:var(--mark)}
-/* Settings or Pages is what is on screen, so no chat is marked beside it. */
-.drawer:has(>.merow.on) :is(.mainrow.on,.trow.on),.drawer:has(>.pagesrow.on) :is(.mainrow.on,.trow.on){--fill:var(--card)}
-.drawer:has(>.merow.on) .trow.on,.drawer:has(>.pagesrow.on) .trow.on{--fill:transparent}
+/* Settings, Notion pages or My tasks is what is on screen, so no chat is marked beside it. */
+.drawer:has(>:is(.merow,.pagesrow,.tasksrow).on) :is(.mainrow.on,.trow.on){--fill:var(--card)}
+.drawer:has(>:is(.merow,.pagesrow,.tasksrow).on) .trow.on{--fill:transparent}
 @media (prefers-reduced-motion:reduce){
   .mempop .popm,.dlg{animation:fadeIn .12s linear both}
   .sw,.sw::after{transition:none}
@@ -1678,11 +1678,13 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
   .ai.brief{width:440px}
 }
 
-/* Pages: the row in the side menu, the front with its search and tiles, and the groups */
-.ui .pagesrow{display:flex;align-items:center;gap:10px;flex:none;width:100%;height:48px;margin-bottom:var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);font:500 17px/22px var(--sans);text-align:left;cursor:pointer}
-.pagesrow .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;margin-right:0;color:var(--muted)}
-@media (hover:hover) and (pointer:fine){.ui .pagesrow:hover{background:var(--hover)}}
-.ui .pagesrow.on{background:var(--mark)}
+/* The rows of Notion pages and My tasks in the side menu, then Notion pages: the front with its search and tiles, and the groups */
+.ui :is(.pagesrow,.tasksrow){display:flex;align-items:center;gap:10px;flex:none;width:100%;height:48px;margin-bottom:var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);font:500 17px/22px var(--sans);text-align:left;cursor:pointer}
+:is(.pagesrow,.tasksrow) .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;margin-right:0;color:var(--muted)}
+@media (hover:hover) and (pointer:fine){.ui :is(.pagesrow,.tasksrow):hover{background:var(--hover)}}
+.ui :is(.pagesrow,.tasksrow).on{background:var(--mark)}
+.ui .pagesrow:has(+.tasksrow){margin-bottom:0}
+.tasksrow .count{margin-left:auto;color:var(--muted);font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
 .pgpage{--tile-ink:#1a1a1a;--tile-muted:#4a4a4a;--tile-box:#ffffff}
 .pgpage .t1{--tone:#ffe3d3}
 .pgpage .t2{--tone:#dcefdc}

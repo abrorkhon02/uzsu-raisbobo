@@ -1146,14 +1146,15 @@ Status: done, live since 2026-12-25.
 Decision: the app shows the Notion pages as a part of their own, in the colorful look of the approved drawing (notion-pages-board-2). Every team member of a branch reads the pages of that branch, and Global reads both branches in full. Notion stays the place where they are written. Ask Rais opens to a member the pages the member can read in the app. An answer drawn from such a page may be posted to a chat by the person who asked, as with a task.
 Decided by: owner. Why: "show in the app Notion pages. That's it."; "for notion that's why we need eye candy"; "all team members of the branch ofc + global full, germany same + global full".
 Rules out: moving Notion pages into Linear, and a split of the pages by topic. Hosting the pages in Rais in place of Notion was considered and put aside the same day ("leave notion as is for now").
-Status: partial, 2026-12-25. Built on `feat/notion-view`, not released. Until the owner decides otherwise the access register is open to leadership only. Left for later: the short summary at the top of a page.
+The access register stays open to leadership only (owner, 2026-12-25, "if it's leadership only, well then keep it that way").
+Status: done, live since 2026-12-25. Left for later: the short summary at the top of a page.
 
 ### D-157 2026-12-25 The video follows My tasks and the Notion pages
 
 Decision: the promo video is made only after My tasks and the Notion pages are in the app.
 Decided by: owner. Why: "concerning video, it now goes only after we'r done w Notion and Linear features".
 Overrules: D-150 on the order. Its length, format and style stay.
-Status: not started.
+Status: partial, 2026-12-25. The first cut was turned down ("it does the job, but it's really boring"); a livelier version with Rais as the hero is in work.
 
 ### D-158 2026-12-25 Cards in the app show the real address
 
@@ -1162,3 +1163,17 @@ Why: owner, 2026-12-25, "the email is not being shown in the app itself". Follow
 Rules out: addresses in memory, prompts, groups and logs.
 Status: done, live since 2026-12-25.
 Overrules: the masked address in the app's cards.
+
+### D-159 2026-12-25 My tasks in the side menu, with search and filters
+
+Decision: the side menu shows "Notion pages" and right below it "My tasks", which leaves Settings. The list gets a search, filters by due date, workspace, team, status and priority, a sort order, and "Show more" in long groups. Workspace and team are offered only to a person who has more than one. The drawing (boards-25dec, tasks) is approved.
+Decided by: owner. Why: "move my tasks to the sidebar besides the pages, call pages, Notion pages"; "when you have 100, it doesn't show all 100 at once"; "add all filters options that make sense".
+Overrules: in D-149 and D-155, My tasks as the first row of Settings.
+Status: in work, 2026-12-25.
+
+### D-160 2026-12-25 Asking about selected words on a page
+
+Decision: selected words on a Notion page get one small button, Ask, in the look of the selection bar in the chat, and the big Ask Rais button hides meanwhile. Ask opens a field at the words. The question goes to the main chat with the quoted words, the reader stays on the page, and a note says when it was sent and when Rais answered, with a way to the chat. The drawing (boards-25dec, ask) is approved with one button in place of two.
+Decided by: owner. Why: "the user stays on the page"; "not the same ask raise button, because then you have two buttons"; "Isn't quote and ask the same thing there?".
+Rules out: a second Ask Rais button at the words, and Quote beside Ask.
+Status: in work, 2026-12-25.

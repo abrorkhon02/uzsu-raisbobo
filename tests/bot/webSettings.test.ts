@@ -44,7 +44,7 @@ const comment = async (server: Started, id: unknown, key: unknown, text: unknown
   outcome(await call(server, 'task_comment', { id, key, text }, userId));
 const ok = (open: number, late: number): unknown => [200, { state: 'ok', open, late, first: null, groups: [], done: 0, total: 0 }];
 
-describe('the tasks on the Settings page', () => {
+describe('the tasks of the My tasks page', () => {
   it('are the own open ones of every workspace, whoever the body names', async () => {
     const { linearClient } = workspaces(
       [task(1, 'Order the tea', amina, null), task(2, 'Pay the hall', bek, '2026-11-02'), task(3, 'Book the hall', amina, '2026-11-06'), task(4, 'Print the flyers', amina, '2026-11-01', OPERATIONS, 3), task(5, 'Sort the photos', amina, '2026-11-01', OPERATIONS, 4)],
@@ -60,16 +60,16 @@ describe('the tasks on the Settings page', () => {
         late: 3,
         first: 'DE:issue-4',
         groups: [
-          { key: 'review', tasks: [{ id: 'DE:issue-4', title: 'Print the flyers', team: 'Operations', due: '2026-11-01', late: 7, status: 'review', urgent: false }] },
+          { key: 'review', tasks: [{ id: 'DE:issue-4', title: 'Print the flyers', team: 'Operations', due: '2026-11-01', late: 7, status: 'review', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-4' }] },
           {
             key: 'todo',
             tasks: [
-              { id: 'UK:issue-6', title: 'Renew the domain', team: 'Germany IT', due: '2026-11-05', late: 3, status: 'todo', urgent: false },
-              { id: 'DE:issue-3', title: 'Book the hall', team: 'Operations', due: '2026-11-06', late: 2, status: 'todo', urgent: false },
-              { id: 'DE:issue-1', title: 'Order the tea', team: 'Operations', due: null, late: 0, status: 'todo', urgent: false },
+              { id: 'UK:issue-6', title: 'Renew the domain', team: 'Germany IT', due: '2026-11-05', late: 3, status: 'todo', urgent: false, workspace: 'UK', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-6' },
+              { id: 'DE:issue-3', title: 'Book the hall', team: 'Operations', due: '2026-11-06', late: 2, status: 'todo', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-3' },
+              { id: 'DE:issue-1', title: 'Order the tea', team: 'Operations', due: null, late: 0, status: 'todo', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-1' },
             ],
           },
-          { key: 'done', tasks: [{ id: 'DE:issue-5', title: 'Sort the photos', team: 'Operations', due: '2026-11-01', late: 7, status: 'done', urgent: false }] },
+          { key: 'done', tasks: [{ id: 'DE:issue-5', title: 'Sort the photos', team: 'Operations', due: '2026-11-01', late: 7, status: 'done', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-5' }] },
         ],
         done: 1,
         total: 5,
@@ -101,7 +101,7 @@ describe('the tasks on the Settings page', () => {
         open: 1,
         late: 0,
         first: 'DE:issue-1',
-        groups: [{ key: 'todo', tasks: [{ id: 'DE:issue-1', title: 'Pack the boxes', team: 'Operations', due: '2026-11-08', late: 0, status: 'todo', urgent: false }] }],
+        groups: [{ key: 'todo', tasks: [{ id: 'DE:issue-1', title: 'Pack the boxes', team: 'Operations', due: '2026-11-08', late: 0, status: 'todo', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-1' }] }],
         done: 0,
         total: 1,
       },
@@ -151,9 +151,9 @@ describe('the tasks on the Settings page', () => {
     expect(await tasks(server)).toEqual(ok(0, 0));
   });
 
-  it('are listed 50 at most, and all of them counted', async () => {
-    const all = Array.from({ length: 51 }, (_, n) => task(n + 1, `Task ${n + 1}`, amina, '2026-11-01'));
-    const { linearClient, de } = workspaces(all.slice(0, 50));
+  it('are listed 500 at most, and all of them counted', async () => {
+    const all = Array.from({ length: 501 }, (_, n) => task(n + 1, `Task ${n + 1}`, amina, '2026-11-01'));
+    const { linearClient, de } = workspaces(all.slice(0, 500));
     const server = await start({ linearClient });
     const counted = async (): Promise<unknown> => {
       const [, { open, late, total, groups }] = (await tasks(server)) as [number, { open: number; late: number; total: number; groups: { tasks: { title: string }[] }[] }];
@@ -161,9 +161,28 @@ describe('the tasks on the Settings page', () => {
       return { open, late, total, listed: listed.length, last: listed.at(-1)?.title };
     };
 
-    expect(await counted()).toEqual({ open: 50, late: 50, total: 50, listed: 50, last: 'Task 50' });
-    de.issues.push(all[50]!);
-    expect(await counted()).toEqual({ open: 51, late: 51, total: 50, listed: 50, last: 'Task 50' });
+    expect(await counted()).toEqual({ open: 500, late: 500, total: 500, listed: 500, last: 'Task 500' });
+    de.issues.push(all[500]!);
+    expect(await counted()).toEqual({ open: 501, late: 501, total: 501, listed: 500, last: 'Task 500' });
+  });
+
+  it('carry the name of their workspace, Linear’s priority number, when they changed and their identifier', async () => {
+    const users = [amina];
+    const fakes = ['DE_IT', 'DE_OPS', 'UK_OPS', 'UK_EXEC', 'NEW_LAB'].map((label, n) => ({
+      label,
+      client: new FakeLinear({ users, issues: [task(n + 1, `Task ${n + 1}`, amina, `2026-11-1${n}`, OPERATIONS, 1, { priority: n, updatedAt: `2026-11-0${n + 1}T08:00:00.000Z` })] }),
+    }));
+    const server = await start({ linearClient: new WorkspaceLinearClient(fakes) });
+
+    const [, { groups }] = (await tasks(server)) as [number, { groups: { tasks: Record<string, unknown>[] }[] }];
+
+    expect(groups.flatMap((group) => group.tasks).map(({ workspace, priority, updatedAt, identifier }) => [workspace, priority, updatedAt, identifier])).toEqual([
+      ['Germany IT', 0, '2026-11-01T08:00:00.000Z', 'T-1'],
+      ['Germany', 1, '2026-11-02T08:00:00.000Z', 'T-2'],
+      ['UK', 2, '2026-11-03T08:00:00.000Z', 'T-3'],
+      ['UK Exec', 3, '2026-11-04T08:00:00.000Z', 'T-4'],
+      ['NEW LAB', 4, '2026-11-05T08:00:00.000Z', 'T-5'],
+    ]);
   });
 
   it('leave their number in the log and none of their words', async () => {
@@ -230,6 +249,39 @@ describe('the rows of the Settings page', () => {
   });
 });
 
+describe('the My tasks row of the side menu', () => {
+  const listed = async (server: Started, userId: number): Promise<[number, boolean | undefined]> => {
+    const [status, body] = outcome(await call(server, 'conversations', {}, userId)) as [number, { tasks?: boolean }];
+    return [status, body.tasks];
+  };
+
+  it('is told with the conversations to a person Linear knows only, without a question to Linear the second time', async () => {
+    const { linearClient, de, uk } = workspaces([task(1, 'Order the tea', amina, null)]);
+    const server = await start({ linearClient });
+
+    const known = await listed(server, AMINA);
+    const asked = [...de.reads, ...uk.reads];
+    const again = await listed(server, AMINA);
+    const nobody = await listed(server, MEMBER);
+
+    expect({ known, again, nobody, asked, after: [...de.reads, ...uk.reads] }).toEqual({
+      known: [200, true],
+      again: [200, true],
+      nobody: [200, undefined],
+      asked: ['listUsers', 'listUsers'],
+      after: ['listUsers', 'listUsers'],
+    });
+  });
+
+  it('is left out, and the list still answers, while Linear is silent', async () => {
+    const { linearClient, de } = workspaces([]);
+    const server = await start({ linearClient });
+    de.listUsers = () => Promise.reject(new Error('down'));
+
+    expect(await listed(server, AMINA)).toEqual([200, undefined]);
+  });
+});
+
 describe('one task of a person', () => {
   const KEY = '11111111-1111-4111-8111-111111111111';
 
@@ -257,15 +309,15 @@ describe('one task of a person', () => {
         late: 1,
         first: 'DE:issue-1',
         groups: [
-          { key: 'progress', tasks: [{ id: 'DE:issue-1', title: 'Fix the roof', team: 'Operations', due: '2026-11-06', late: 2, status: 'progress', urgent: true }] },
-          { key: 'review', tasks: [{ id: 'DE:issue-2', title: 'Check the list', team: 'Operations', due: null, late: 0, status: 'review', urgent: false }] },
-          { key: 'todo', tasks: [{ id: 'DE:issue-3', title: 'Buy cups', team: 'Germany IT', due: '2026-11-12', late: 0, status: 'todo', urgent: false }] },
-          { key: 'backlog', tasks: [{ id: 'DE:issue-4', title: 'Old idea', team: 'Operations', due: null, late: 0, status: 'backlog', urgent: false }] },
+          { key: 'progress', tasks: [{ id: 'DE:issue-1', title: 'Fix the roof', team: 'Operations', due: '2026-11-06', late: 2, status: 'progress', urgent: true, workspace: 'DE', priority: 1, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-1' }] },
+          { key: 'review', tasks: [{ id: 'DE:issue-2', title: 'Check the list', team: 'Operations', due: null, late: 0, status: 'review', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-2' }] },
+          { key: 'todo', tasks: [{ id: 'DE:issue-3', title: 'Buy cups', team: 'Germany IT', due: '2026-11-12', late: 0, status: 'todo', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-3' }] },
+          { key: 'backlog', tasks: [{ id: 'DE:issue-4', title: 'Old idea', team: 'Operations', due: null, late: 0, status: 'backlog', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-4' }] },
           {
             key: 'done',
             tasks: [
-              { id: 'DE:issue-11', title: 'New done', team: 'Operations', due: null, late: 0, status: 'done', urgent: false },
-              { id: 'DE:issue-9', title: 'Edge done', team: 'Operations', due: null, late: 0, status: 'done', urgent: false },
+              { id: 'DE:issue-11', title: 'New done', team: 'Operations', due: null, late: 0, status: 'done', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-05T09:00:00.000Z', identifier: 'T-11' },
+              { id: 'DE:issue-9', title: 'Edge done', team: 'Operations', due: null, late: 0, status: 'done', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-10-25T12:00:00.000Z', identifier: 'T-9' },
             ],
           },
         ],

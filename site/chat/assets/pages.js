@@ -139,8 +139,8 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     else if (action !== undefined) stack.at(-1)?.press?.(action, target);
   };
 
-  const front = sheetOf(behind, 'Pages');
-  const title = make(el('h1', { class: 'tktitle' }, 'Pages'));
+  const front = sheetOf(behind, 'Notion pages');
+  const title = make(el('h1', { class: 'tktitle' }, 'Notion pages'));
   title.setAttribute('tabindex', '-1');
   const field = document.createElement('input');
   field.setAttribute('type', 'search');
@@ -274,8 +274,8 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
   /** The way back and the name of each open layer, which an answer may have changed. */
   const named = () =>
     stack.forEach((view, depth) => {
-      view.layer.back.textContent = depth === 0 ? 'Pages' : stack[depth - 1].name();
-      view.layer.node.setAttribute('aria-label', view.name() || 'Pages');
+      view.layer.back.textContent = depth === 0 ? 'Notion pages' : stack[depth - 1].name();
+      view.layer.node.setAttribute('aria-label', view.name() || 'Notion pages');
     });
 
   const groupView = (layer, card, tone) => {
@@ -334,7 +334,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
   const openOver = (card, tone, from) => {
     const under = topLayer();
     const depth = stack.length;
-    layers[depth] ??= sheetOf([under.node], 'Pages');
+    layers[depth] ??= sheetOf([under.node], 'Notion pages');
     const layer = layers[depth];
     const doc = card.group !== true;
     layer.node.classList.toggle('pgdoc', doc);
