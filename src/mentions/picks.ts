@@ -6,7 +6,7 @@ export const MAX_PICKS = 5;
 /** The longest text the list searches for, and the longest search a pick holds. */
 export const MAX_QUERY_CHARS = 100;
 /** The ids a pick may carry: page and register ids, chat ids, team words, Linear issue ids with their workspace. */
-const PICK_ID = /^[\p{L}\p{N}:-]{1,80}$/u;
+const PICK_ID = /^[\p{L}\p{N}_:-]{1,80}$/u;
 
 const isMentionKind = (value: unknown): value is MentionKind => MENTION_KINDS.some((kind) => kind === value);
 /** Whether the "@" list and its searches hold things of this kind. */
