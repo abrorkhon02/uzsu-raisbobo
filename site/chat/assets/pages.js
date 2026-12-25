@@ -5,7 +5,8 @@ import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=8a2ce4ac3ceb';
 import { linkOf, openLink } from './links.js?v=05b81d165018';
 import { mount } from './markdown.js?v=20ceb2654155';
-import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=79e4ed7f350e';
+import { pageAsk } from './pageAsk.js?v=a04c4e018e50';
+import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=7a7e821c7a5c';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;
@@ -59,8 +60,8 @@ const frontTrees = ({ home, groups, pages }) => {
 const frontWait = () => loading(el('span', { class: 'msk pgsk-hero' }), el('div', { class: 'pgtiles' }, ...blanks('msk pgsk-tile', 6)));
 const rowsWait = () => loading(...blanks('msk pgsk-row', 4));
 
-/** `api.routine` posts the calls. `ask(page)` puts Ask Rais on an open page, with his picture at `avatar`. The rest is as for the other pages. */
-export function pagesPage({ root, behind, home, api, reduced, webApp, moved, focusElse, ask, avatar }) {
+/** `api.routine` posts the calls. `asking` sends what is asked on a page to the main chat; `avatar` is Rais's picture. The rest is as for the other pages. */
+export function pagesPage({ root, behind, home, api, reduced, webApp, moved, focusElse, asking, avatar }) {
   const make = (tree) => mount(document, tree);
 
   /** A layer with its way back, which slides over `under`. */
@@ -136,6 +137,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     else if (action === 'pg-open') pick(target.dataset.id, target);
     else if (action === 'pg-branch') choose(target.dataset.id);
     else if (action === 'pg-retry') retry();
+    else if (action === 'pg-ask' || action?.startsWith('ask-')) asks.press(action);
     else if (action !== undefined) stack.at(-1)?.press?.(action, target);
   };
 
@@ -269,7 +271,18 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     drawFront();
   };
 
-  const views = pageViews({ api, webApp, make, ask });
+  const asks = pageAsk({
+    asking,
+    avatar,
+    make,
+    top: () => (open ? { layer: topLayer(), page: stack.at(-1)?.page?.() } : null),
+    released: () => stack.forEach((view) => view.settle?.()),
+  });
+  const shifted = () => {
+    asks.moved();
+    moved();
+  };
+  const views = pageViews({ api, webApp, make, held: asks.holds });
 
   /** The way back and the name of each open layer, which an answer may have changed. */
   const named = () =>
@@ -351,7 +364,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     layer.body.scrollTop = 0;
     layer.node.classList.remove('scrolled', 'titled');
     under.node.inert = true;
-    moved();
+    shifted();
     view.heading.focus({ preventScroll: true });
     view.read();
   };
@@ -369,7 +382,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     const under = topLayer();
     view.layer.slide(view.layer.node, false);
     under.node.inert = false;
-    moved();
+    shifted();
     // What was pressed, or what a new draw put in its place.
     const row = under.body.contains(view.from) ? view.from : [...under.body.querySelectorAll('[data-id]')].find((node) => node.dataset.id === view.token);
     (row ?? (stack.length === 0 ? title : stack.at(-1).heading)).focus({ preventScroll: true });
@@ -406,7 +419,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     front.slide(front.node, true);
     front.body.scrollTop = 0;
     front.node.classList.remove('scrolled');
-    moved();
+    shifted();
     title.focus({ preventScroll: true });
     void read();
   };
@@ -423,7 +436,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     }
     stack.length = 0;
     top.slide(top.node, false);
-    moved();
+    shifted();
     if (refocus) focusElse();
     return true;
   };
@@ -432,8 +445,9 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     open: show,
     close,
     isOpen: () => open,
-    /** For Telegram's Back and Escape: what lies on top, then the front. */
+    /** For Telegram's Back and Escape: the field and the bar at selected words, what lies on top, then the front. */
     layers: [
+      ...asks.layers,
       { open: () => stack.length > 0, close: () => back() },
       {
         open: () => open,

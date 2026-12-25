@@ -281,7 +281,8 @@ export interface ChatReply {
 /** What `askFrom` asks about, and who hears why it came to nothing. */
 export interface ChatAsk {
   mentions: NamedPick[];
-  quoted: ChatReplyDraft;
+  /** Null or left out for a question about the whole page. */
+  quoted?: ChatReplyDraft | null;
   back?: (why: 'key' | 'feedback' | 'limit' | 'details' | 'blocked') => void;
   clientId?: string;
 }

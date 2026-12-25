@@ -10,7 +10,7 @@ import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=20ceb2654155';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
 import { sourceLayers, sourceRow } from './sources.js?v=6fc7c72b35fb';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=b87316b7d03f';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=9d3e2652324c';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uuid } from './files.js?v=1eb2172d92c2';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
@@ -23,7 +23,7 @@ import { attachMenu, trayDrawing } from './attach.js?v=ad89047f5dd0';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=641d50337bb1';
 import { settingsPage } from './settings.js?v=8632208eee4d';
-import { pagesPage } from './pages.js?v=a9f14ff2667d';
+import { pagesPage } from './pages.js?v=0cdc6d299500';
 import { tasksPage } from './tasks.js?v=ad67a7632079';
 import { remindersPage, routinesPage } from './routines.js?v=9bf43e733ecc';
 import { examplesPage, skillsPage } from './skills.js?v=b3c4d352e74e';
@@ -32,7 +32,7 @@ import { briefBlocks, isBrief } from './brief.js?v=e5d1aef785b0';
 import { feedbackForm } from './feedbackForm.js?v=baa47fc14cf9';
 import { feedbackCases } from './feedbackCases.js?v=77a64b3511e8';
 import { chatCalls, conversationStore } from './conversations.js?v=9fbcdd392444';
-import { threadViews } from './thread.js?v=fee39ec8d956';
+import { threadViews } from './thread.js?v=e2c9adebda56';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=ff0381e26537';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
 import { DELETE_FAILED, navigation } from './menu.js?v=401ef60d4e4b';
@@ -47,7 +47,7 @@ import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
-export { quoteOf } from './quote.js?v=b87316b7d03f';
+export { quoteOf } from './quote.js?v=9d3e2652324c';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -1265,7 +1265,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
    * 'limit', 'details', 'waiting' or 'picks'. `back` is called with 'key', 'feedback', 'limit', 'details' or 'blocked' when
    * one sent at once came to nothing and is not in the chat; one that waited stays there, held.
    */
-  const askFrom = (text, { mentions, quoted, back, clientId = newId() }) => {
+  const askFrom = (text, { mentions, quoted = null, back, clientId = newId() }) => {
     const under = joinedAs.get(clientId) ?? clientId;
     // A second press of one question sends nothing more.
     if (outcomeOf(under) !== null) return { clientId: under };
@@ -4803,7 +4803,15 @@ function boot() {
     reduced,
     webApp,
     avatar: AVATAR_SRC,
-    ask: ({ id, title, url }) => askAbout({ kind: 'page', id, name: title, url }),
+    asking: {
+      send: (words, how) => store.main.chat.askFrom(words, how),
+      outcome: (clientId) => store.main.chat.outcomeOf(clientId),
+      watch: (listener) => store.main.chat.subscribe(listener),
+      open: (clientId) => openAsked(clientId),
+      say,
+      newId,
+      lines: { limit: LIMIT_NOTE, picks: PICKS_FULL },
+    },
     // The row in the menu shows whether Notion pages is open.
     moved: () => {
       menu?.draw();
@@ -4811,6 +4819,22 @@ function boot() {
     },
     focusElse: toMenuButton,
   });
+  /**
+   * The main chat at the question sent from a page under `clientId`. A message still waiting is no row of it, so the chat
+   * shows its end.
+   */
+  const openAsked = (clientId) => {
+    clear(null);
+    void show(store.main);
+    const row = clientId === null ? undefined : chat.state.rows.find((each) => each.id === `l-${clientId}` || each.localId === `l-${clientId}`);
+    if (row === undefined) toEnd();
+    else {
+      // Asked for again, it is brought into view again.
+      hlScrolled = null;
+      chat.jumpTo(row.id);
+    }
+    if (globalThis.matchMedia?.('(pointer:fine)').matches === true) text.focus({ preventScroll: true });
+  };
   /** The full pages over the chat, the upper first: Escape and Telegram's Back go through them in this order. */
   const fullPages = [feedback, cases, notes, routines, reminders, myTasks, ownSkills, canDo, notionPages, settings];
   const pageOpen = () => fullPages.some((page) => page.isOpen());

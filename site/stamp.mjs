@@ -68,6 +68,7 @@ const MOTION_JS = 'chat/assets/motion.js';
 const SHEET_JS = 'chat/assets/sheet.js';
 const LAYERS_JS = 'chat/assets/layers.js';
 const QUOTE_JS = 'chat/assets/quote.js';
+const PAGE_ASK_JS = 'chat/assets/pageAsk.js';
 const PLACE_JS = 'chat/assets/place.js';
 const LAUNCH_PLACE_JS = 'chat/assets/launchPlace.js';
 const WRITE_ACCESS_JS = 'chat/assets/writeAccess.js';
@@ -139,6 +140,7 @@ const skillsJs = stamped(read(SKILLS_JS), feedbackPages);
 const feedbackFormJs = stamped(read(FEEDBACK_FORM_JS), feedbackPages);
 const feedbackCasesJs = stamped(read(FEEDBACK_CASES_JS), feedbackPages);
 const quoteJs = stamped(read(QUOTE_JS), leaves);
+const pageAskJs = stamped(read(PAGE_ASK_JS), { ...leaves, 'quote.js': hash(quoteJs) });
 const sheets = { ...leaves, 'sheet.js': hash(sheetJs) };
 const sourcesJs = stamped(read(SOURCES_JS), sheets);
 const quoted = { ...sheets, 'quote.js': hash(quoteJs) };
@@ -161,7 +163,7 @@ const taskJs = stamped(read(TASK_JS), { ...feedbackPages, 'formSheet.js': hash(f
 const taskFilterJs = stamped(read(TASK_FILTER_JS), { 'formSheet.js': hash(formSheetJs), 'task.js': hash(taskJs) });
 const tasksJs = stamped(read(TASKS_JS), { ...feedbackPages, 'task.js': hash(taskJs), 'taskFilter.js': hash(taskFilterJs) });
 const notionPageJs = stamped(read(NOTION_PAGE_JS), feedbackPages);
-const pagesJs = stamped(read(PAGES_JS), { ...feedbackPages, 'notionPage.js': hash(notionPageJs) });
+const pagesJs = stamped(read(PAGES_JS), { ...feedbackPages, 'notionPage.js': hash(notionPageJs), 'pageAsk.js': hash(pageAskJs) });
 const skillSheetJs = stamped(read(SKILL_SHEET_JS), formPages);
 const routineSheetJs = stamped(read(ROUTINE_SHEET_JS), formPages);
 const chatJs = stamped(read(CHAT_JS), { ...answering, 'micAccess.js': hash(micAccessJs), 'skillSheet.js': hash(skillSheetJs), 'formSheet.js': hash(formSheetJs), 'routineSheet.js': hash(routineSheetJs), 'notes.js': hash(notesJs), 'routines.js': hash(routinesJs), 'settings.js': hash(settingsJs), 'tasks.js': hash(tasksJs), 'pages.js': hash(pagesJs), 'skills.js': hash(skillsJs), 'brief.js': hash(briefJs), 'feedbackForm.js': hash(feedbackFormJs), 'feedbackCases.js': hash(feedbackCasesJs), 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'decks.js': hash(decksJs), 'cards.js': hash(cardsJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs), 'thread.js': hash(threadJs), 'waiting.js': hash(waitingJs) });
@@ -179,7 +181,7 @@ const detailsShell = stamped(read(DETAILS_SHELL), {
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[MIC_ACCESS_JS, micAccessJs], [LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [SETTINGS_JS, settingsJs], [TASK_JS, taskJs], [TASKS_JS, tasksJs], [TASK_FILTER_JS, taskFilterJs], [NOTION_PAGE_JS, notionPageJs], [PAGES_JS, pagesJs], [SKILLS_JS, skillsJs], [BRIEF_JS, briefJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [FORM_SHEET_JS, formSheetJs], [ROUTINE_SHEET_JS, routineSheetJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[MIC_ACCESS_JS, micAccessJs], [LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [SETTINGS_JS, settingsJs], [TASK_JS, taskJs], [TASKS_JS, tasksJs], [TASK_FILTER_JS, taskFilterJs], [NOTION_PAGE_JS, notionPageJs], [PAGES_JS, pagesJs], [SKILLS_JS, skillsJs], [BRIEF_JS, briefJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [PAGE_ASK_JS, pageAskJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [FORM_SHEET_JS, formSheetJs], [ROUTINE_SHEET_JS, routineSheetJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {

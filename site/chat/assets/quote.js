@@ -127,16 +127,20 @@ export function quotedIn(host, quote, whole) {
 }
 
 // The pop-up
+const CHAT_BUTTONS = [
+  ['quote-sel', 'quote', 'Quote'],
+  ['reply-sel', 'reply', 'Reply'],
+];
 const elementOf = (node) => (node instanceof Element ? node : node.parentElement);
 
 /**
- * The pop-up with Quote and Reply by selected words. `hostOf` gives the element the words are quoted from by the one
+ * The pop-up by selected words, with Quote and Reply or the `buttons` given as action, icon and name. `hostOf` gives the element the words are quoted from by the one
  * the selection starts in, `pick(host, range, words)` what is quoted there; null from either shows none. `clips(host)`
  * says that `pick` takes only what stands in the host. `opening` runs before it shows, `bounds` gives the top and bottom
  * it stays between, and the left and right where those are not the window's. `parting(node)` is called before it goes and what that returns after; one that follows a
  * selection still being made only takes the place of the last.
  */
-export function selectionPop({ build, hostOf, pick, clips = () => false, opening = () => {}, bounds, parting = () => () => {} }) {
+export function selectionPop({ build, hostOf, pick, clips = () => false, opening = () => {}, bounds, parting = () => () => {}, buttons = CHAT_BUTTONS }) {
   let pop = null;
 
   /**
@@ -194,8 +198,7 @@ export function selectionPop({ build, hostOf, pick, clips = () => false, opening
       el(
         'div',
         { class: 'qpop', role: 'toolbar', 'aria-label': 'Selection actions' },
-        el('button', { class: 'qp', type: 'button', 'data-action': 'quote-sel' }, icon('quote', 16), el('span', null, 'Quote')),
-        el('button', { class: 'qp', type: 'button', 'data-action': 'reply-sel' }, icon('reply', 16), el('span', null, 'Reply')),
+        ...buttons.map(([action, mark, name]) => el('button', { class: 'qp', type: 'button', 'data-action': action }, icon(mark, 16), el('span', null, name))),
       ),
     ]);
     // A press on it keeps the selection.
