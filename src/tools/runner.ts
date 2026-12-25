@@ -272,7 +272,7 @@ export interface TurnFacts {
   askerText?: string;
   /** What the asker typed in the earlier messages of this conversation that the model was given word for word in this turn. */
   typedBefore?: readonly string[];
-  /** The one of those right before Rais's last answer, when that answer asks back: what it asked for still counts. */
+  /** Those right before Rais's last answer, joined, when that answer asks back: what they asked for still counts. */
   askedBefore?: string;
   /**
    * The Meet links written in the messages of people the turn holds: the asker's own, the one replied to and those of
@@ -1053,6 +1053,8 @@ export class ToolRunner {
         return ok({ projects: projects.map((project) => this.projectFields(project)) }, projects.map((project) => project.url));
       }
       case 'get_project': {
+        // Its description and milestones are words of whoever wrote them.
+        if (context.turn !== undefined) context.turn.othersText = true;
         const project = await this.findProject((input as ToolInput<'get_project'>).project, reach);
         const detail = await this.options.linear.getProject(project.id);
         // A project that vanished between the list and the read, or whose teams are outside the reader's reach, answers as not found.
@@ -1068,6 +1070,8 @@ export class ToolRunner {
         );
       }
       case 'list_views': {
+        // A view's name and description are words of whoever made it.
+        if (context.turn !== undefined) context.turn.othersText = true;
         const value = input as ToolInput<'list_views'>;
         const team = value.team === undefined ? undefined : (await this.findTeam(value.team, reach)).team;
         const teams = await this.options.linear.listTeams();

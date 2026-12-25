@@ -534,16 +534,23 @@ describe('the Settings page', () => {
     const way = form.find('.mback').textContent;
     await form.click(form.find('.mback'));
     await form.back();
+    const escape = async (page: typeof form) => (fire(page.doc.body, 'keydown', { key: 'Escape' }), flush());
+    await escape(form);
+    const taken = [...form.navigations];
+    // Opened any other way, the form has nowhere to step back to.
+    const alone = await openPage('details.html', { replies: { '/api/details/get': [ok({ name: 'Lena', email: 'lena@example.org', position: 'Volunteer', saved: true })] } });
+    await escape(alone);
 
     const addresses: string[] = [];
     vi.stubGlobal('history', { state: null, replaceState: (_state: unknown, _title: string, url: string) => addresses.push(url) });
     const again = await chat({}, true, { search: '?open=settings' });
 
-    expect({ there: from.navigations, kept: from.storage.has('rais.draft'), way, back: form.navigations, shown: isOpen(again, '.stpage'), addresses }).toEqual({
+    expect({ there: from.navigations, kept: from.storage.has('rais.draft'), way, back: taken, alone: alone.navigations, shown: isOpen(again, '.stpage'), addresses }).toEqual({
       there: ['/app/details?from=settings#tgWebAppData=TEST'],
       kept: false,
       way: 'Settings',
-      back: ['/app?open=settings#tgWebAppData=TEST', '/app?open=settings#tgWebAppData=TEST'],
+      back: ['/app?open=settings#tgWebAppData=TEST', '/app?open=settings#tgWebAppData=TEST', '/app?open=settings#tgWebAppData=TEST'],
+      alone: [],
       shown: true,
       addresses: ['/#tgWebAppData=TEST'],
     });

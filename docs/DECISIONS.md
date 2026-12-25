@@ -1139,7 +1139,7 @@ Decision: My tasks lists a person's own Linear tasks by status, with what is don
 Decided by: owner. Why: "the mobile version of Line sucks ass"; on the colorful version, "less colorfullness that doesnt fit the task mgmt tool my man". The calm drawing (tasks-board-3) was approved the same day.
 Overrules: in D-149, the list by due date with a tap to Linear.
 Rules out: replacing Linear itself ("that one is too much tho. I'd keep it as is").
-Status: partial, 2026-12-25. Built on `feat/settings`, not released. Missing: the security review.
+Status: partial, 2026-12-25. Built on `feat/settings`, security review passed, not released yet.
 
 ### D-156 2026-12-25 The Notion pages are shown in the app
 

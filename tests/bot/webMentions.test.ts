@@ -575,6 +575,22 @@ describe('a task named with a question', () => {
     await ask(server, 'on the 20th at 9', { clientId: 'client-0002' });
 
     expect(await server.h.rawStore.listActiveChatReminders({ chatId: AMINA })).toMatchObject([{ text: 'Book the hall' }]);
+
+    // Two messages in a row before the question count together; a line of somebody else ends the run.
+    const askedInTwo = async (between: number) => {
+      const two = await world();
+      const row = { chatId: AMINA, conversationId: null, threadId: null, chatTitle: null };
+      const at = (minutes: number): Date => new Date(two.h.now.value.getTime() - minutes * MINUTE);
+      await two.h.rawStore.recordChatMessage({ ...row, messageId: 1, senderId: AMINA, senderName: 'Amina', date: at(4), text: 'remind me about OPS-12' });
+      await two.h.rawStore.recordChatMessage({ ...row, messageId: 2, senderId: between, senderName: 'Someone', date: at(3), text: 'the hall one' });
+      await two.h.rawStore.recordChatMessage({ ...row, messageId: 3, senderId: AMINA, senderName: 'Amina', date: at(2), text: 'the booking' });
+      await two.h.rawStore.recordChatMessage({ ...row, messageId: 4, senderId: null, senderName: 'RaisBobo', date: at(1), text: 'When?', answer: { replyTo: 3, askerId: AMINA, tier: 'exec', rank: 'exec', card: false } });
+      two.h.model.script(tool('get_issue', { identifier: 'OPS-12' }), tool('set_reminder', { text: 'Book the hall', due: '2026-11-20T09:00:00+01:00', target: 'me' }), text('Done.'));
+      await ask(two, 'on the 20th at 9');
+      return (await two.h.rawStore.listActiveChatReminders({ chatId: AMINA })).map((reminder) => reminder.text);
+    };
+    expect(await askedInTwo(AMINA)).toEqual(['Book the hall']);
+    expect(await askedInTwo(MEMBER)).toEqual([]);
   });
 
   it('takes no reminder from words passed on to Rais between the person’s own and Rais’s question', async () => {

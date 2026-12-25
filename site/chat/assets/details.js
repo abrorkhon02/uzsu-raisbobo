@@ -5,6 +5,7 @@
 import './press.js?v=0d2309d2454c';
 import { applyTheme, caller, centered, el, icon } from './common.js?v=98a0073fd3a5';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=a2e088128397';
+import { backSteps } from './layers.js?v=25f450368393';
 import { mount } from './markdown.js?v=20ceb2654155';
 
 const FIELDS = ['name', 'email', 'position'];
@@ -147,13 +148,12 @@ function boot() {
   }
   applyTheme(webApp);
 
-  // Opened from Settings, the form has a way back to it. Otherwise a Back button left over from the chat goes.
+  // Opened from Settings, the form has a way back to it, by the button, Telegram's Back and Escape. Otherwise a Back button left over from the chat goes.
   const toSettings = () => location.replace(`/app?open=settings${location.hash}`);
   const fromSettings = new globalThis.URLSearchParams(location.search).get('from') === 'settings';
   if (fromSettings) {
     header.append(mount(document, el('button', { class: 'mback', type: 'button', 'data-action': 'settings' }, icon('back'), el('span', null, 'Settings'))));
-    webApp?.BackButton?.onClick?.(toSettings);
-    webApp?.BackButton?.show?.();
+    backSteps({ layers: [{ open: () => true, close: toSettings }], webApp })();
   } else webApp?.BackButton?.hide?.();
 
   const call = caller(webApp?.initData ?? '');
