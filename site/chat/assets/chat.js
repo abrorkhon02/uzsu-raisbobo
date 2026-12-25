@@ -788,7 +788,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       file.status = 'gone';
       const tray = state.tray.filter((item) => item !== file);
       // The form comes first: a waiting question goes with it, whichever file was refused, else the composer's text stays as typed.
-      if (state.pending?.uploading === true) return withdraw({ draft: null, form: { text: state.pending.text }, tray });
+      if (state.pending?.uploading === true) return withdraw({ draft: null, form: { text: state.pending.text, ...picksOf(state.pending.mentions) }, tray });
       return set({ tray, waiting: waitingWithout(file), form: { text: '' } });
     }
     // The person cleared their uploads, from here or from another view of the chat.
@@ -947,7 +947,13 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       // Nothing is left unsent, so what waits behind it goes on as after an answer.
       const on = state.waiting?.stage === 'waiting' ? { waiting: { ...state.waiting, stage: 'due' } } : {};
       // Held in the chat, and nowhere else: words with a key the server saw may not be stored.
-      if (away) return waitAgain({ ...state.pending.waited, files }, 'held', { rows: state.rows.filter((row) => row.id !== localId), pending: null, ...(taken === 'access_key' ? { unstored: true } : {}) });
+      if (away) {
+        const kept = { ...state.pending.waited, files };
+        const left = { rows: state.rows.filter((row) => row.id !== localId), pending: null, ...(taken === 'access_key' ? { unstored: true } : {}) };
+        if (on.waiting === undefined) return waitAgain(kept, 'held', left);
+        asUnsent(kept, { ...left, ...on });
+        return goOn();
+      }
       const { key, rest } = taken === 'access_key' && voice === undefined ? cutKeys(text, body.keys) : { key: '', rest: '' };
       if (rest === '') set({ rows: state.rows.filter((row) => row.id !== localId), pending: null, tray: [...files, ...state.tray], ...on });
       else {

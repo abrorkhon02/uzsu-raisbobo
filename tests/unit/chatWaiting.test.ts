@@ -1386,6 +1386,18 @@ describe('a question asked from a page', () => {
     expect(over.chat.outcomeOf('page-ask-0001')).toBe('unsent');
   });
 
+  it.each(['feedback', 'access_key'])('stands in the list, not sent, after %s, and the message typed behind it goes by itself', async (state) => {
+    const over = await loaded();
+    over.chat.askFrom('Is that paid?', { ...HOW, clientId: 'page-ask-0001' });
+    void over.chat.send('And sick days?');
+
+    await over.answer(0, { status: 200, body: { state } });
+
+    const { rows, waiting, pending } = over.chat.state;
+    expect([rows.map((row) => row.markdown).slice(-2), waiting, pending?.text]).toEqual([['Is that paid?', 'And sick days?'], null, 'And sick days?']);
+    expect(over.chat.outcomeOf('page-ask-0001')).toBe('unsent');
+  });
+
   it('stands in the list, not sent, when the message typed behind it quotes something else', async () => {
     const over = await loaded();
     over.chat.askFrom('Is that paid?', { ...HOW, clientId: 'page-ask-0001' });
