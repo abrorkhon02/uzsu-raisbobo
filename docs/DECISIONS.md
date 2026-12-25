@@ -1154,7 +1154,7 @@ Status: done, live since 2026-12-25. Left for later: the short summary at the to
 Decision: the promo video is made only after My tasks and the Notion pages are in the app.
 Decided by: owner. Why: "concerning video, it now goes only after we'r done w Notion and Linear features".
 Overrules: D-150 on the order. Its length, format and style stay.
-Status: partial, 2026-12-25. The first cut was turned down ("it does the job, but it's really boring"); a livelier version with Rais as the hero is in work.
+Status: superseded by D-161 on style and length, 2026-12-25; the order was kept.
 
 ### D-158 2026-12-25 Cards in the app show the real address
 
@@ -1177,3 +1177,17 @@ Decision: selected words on a Notion page get one small button, Ask, in the look
 Decided by: owner. Why: "the user stays on the page"; "not the same ask raise button, because then you have two buttons"; "Isn't quote and ask the same thing there?".
 Rules out: a second Ask Rais button at the words, and Quote beside Ask.
 Status: in work, 2026-12-25.
+
+### D-161 2026-12-25 The Rais film in the one word, one picture style, without a voice
+
+Decision: the film follows the reel the owner sent. One line and one picture per shot, black and white cut-outs on flat grounds, hard cuts on the beat, with Rais as the hero and the real app cards shown large. No voiceover; large, easy to read text and a self-made beat carry it.
+Decided by: owner. Why: the first cut "does the job, but it's really boring"; "I basically need the same thing ... a bit more focus on the actual job"; on the voices "They all suck. Let's use 0 voiceover and easy to read texts instead then".
+Overrules: in D-150, the calm film of about 90 seconds with the app in a phone; in D-157, "Its length, format and style stay".
+Rules out: a voiceover (one old and three young ElevenLabs voices were turned down), film characters of others, the paid $30 set.
+Status: partial, 2026-12-25. A sample of 22 to 28 seconds is in work; nothing is posted without the owner's word.
+
+### D-162 2026-12-25 Our own video editor, outside this repository
+
+Decision: films are made with an own setup in ~/develop/video-studio after the five steps of the owner's second reference video, on HyperFrames (Apache-2.0). Remotion was allowed by the owner as a nonprofit; HyperFrames was taken because it is free for everybody and renders web pages as the present film setup does ("use the one that's best, I guess"). ElevenLabs is approved for sound to text and, if ever wanted, voices; the owner adds money when needed.
+Decided by: owner. Why: "good baseline for our overall video editing setup"; "we will need it for later".
+Status: partial, 2026-12-25. Folder, tool and guides installed; player, storyboard, beat render and skill not built.

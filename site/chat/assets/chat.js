@@ -4,8 +4,8 @@
 
 import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
-import { cut, TEXT_MAX } from './formSheet.js?v=708d9439d35c';
-import { skillSheet } from './skillSheet.js?v=ace0756d0e4d';
+import { cut, TEXT_MAX } from './formSheet.js?v=a1629da0e810';
+import { skillSheet } from './skillSheet.js?v=9d38fcf04a15';
 import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=20ceb2654155';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
@@ -24,10 +24,10 @@ import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NO
 import { memoryPage } from './notes.js?v=641d50337bb1';
 import { settingsPage } from './settings.js?v=8632208eee4d';
 import { pagesPage } from './pages.js?v=a9f14ff2667d';
-import { tasksPage } from './tasks.js?v=23f43f8e9d9a';
+import { tasksPage } from './tasks.js?v=ad67a7632079';
 import { remindersPage, routinesPage } from './routines.js?v=9bf43e733ecc';
 import { examplesPage, skillsPage } from './skills.js?v=b3c4d352e74e';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=722f276e99c3';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=3252834ed215';
 import { briefBlocks, isBrief } from './brief.js?v=e5d1aef785b0';
 import { feedbackForm } from './feedbackForm.js?v=baa47fc14cf9';
 import { feedbackCases } from './feedbackCases.js?v=77a64b3511e8';

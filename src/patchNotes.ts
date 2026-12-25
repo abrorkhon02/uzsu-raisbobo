@@ -449,6 +449,9 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'My tasks now stands in the menu of the Mini App below Notion pages, with the number of your open tasks, and no longer in Settings.',
       'The pages in the menu are now called Notion pages.',
       'My tasks lists up to 500 open tasks.',
+      'Search your tasks by title, team or number, such as DEIT-12.',
+      'Filter them by due date, workspace, team, status and priority, and choose their order.',
+      'Long groups show the first 5 tasks, then Show more.',
     ],
   },
 ];

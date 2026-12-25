@@ -280,6 +280,20 @@ describe('the My tasks row of the side menu', () => {
 
     expect(await listed(server, AMINA)).toEqual([200, undefined]);
   });
+
+  it('never holds the list on a Linear that does not answer: who was found before keeps the row, anybody else goes without', async () => {
+    const { linearClient, de } = workspaces([]);
+    const server = await start({ linearClient });
+    const before = await listed(server, AMINA);
+    // The users are read anew after ten minutes, and this time no answer comes.
+    server.h.now.value = new Date(server.h.now.value.getTime() + 11 * 60_000);
+    de.listUsers = () => new Promise(() => {});
+
+    const kept = await listed(server, AMINA);
+    const stranger = await listed(server, MEMBER);
+
+    expect({ before, kept, stranger }).toEqual({ before: [200, true], kept: [200, true], stranger: [200, undefined] });
+  });
 });
 
 describe('one task of a person', () => {

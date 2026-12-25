@@ -10,7 +10,8 @@ const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
 const EXEC = { brief: { on: true, days: EVERY_DAY, time: '09:00' }, routines: 2, reminders: 3, notes: { enabled: true, count: 4 }, skills: 3 };
 const MEMBER = { reminders: 1, notes: { enabled: false, count: 0 }, skills: 1 };
 const link = (id: string) => `https://linear.app/uzsu/issue/UZ-${id}`;
-const task = (id: string, title: string, team: string, due: string | null, late: number, status: string) => ({ id, title, team, due, late, status, urgent: false });
+const task = (id: string, title: string, team: string, due: string | null, late: number, status: string, more: object = {}) =>
+  ({ id, title, team, due, late, status, urgent: false, workspace: 'Germany', priority: 0, updatedAt: '2026-12-01T10:00:00.000Z', identifier: `T-${id.slice(3)}`, ...more });
 const TASKS = {
   state: 'ok',
   open: 5,
@@ -561,6 +562,133 @@ describe('the Settings page', () => {
     await page.click(page.find('[data-action="tk-retry"]'));
 
     expect([silent, listed(page)]).toEqual([['Linear did not answer', 'Try again'], ['No open tasks']]);
+  });
+
+  it('narrows the tasks by every searched word and by the chosen filters, and sorts them inside their status', async () => {
+    // A Friday: the week ends on Sunday the 27th.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
+    const made = (id: string, title: string, workspace: string, team: string, due: string | null, status: string, priority: number, changed: string, identifier: string) =>
+      task(id, title, team, due, 0, status, { workspace, priority, updatedAt: `2026-12-${changed}T10:00:00.000Z`, identifier });
+    const mine = {
+      state: 'ok',
+      open: 5,
+      late: 1,
+      first: 'DE:1',
+      groups: [
+        { key: 'progress', tasks: [made('DE:1', 'Book the room', 'Germany', 'Website', '2026-12-22', 'progress', 1, '20', 'DEOP-1'), made('DE:2', 'Oʻtkir’s café budget', 'Germany', 'Finance', '2026-12-25', 'progress', 3, '24', 'DEOP-2')] },
+        {
+          key: 'todo',
+          tasks: [
+            made('UK:3', 'Call the venue', 'UK', 'Events', '2026-12-27', 'todo', 0, '23', 'UKOP-3'),
+            made('UK:4', 'Order badges', 'UK', 'Website', '2026-12-28', 'todo', 2, '19', 'UKOP-4'),
+            made('DE:5', 'Collect photos', 'Germany', 'Website', null, 'todo', 4, '25', 'DEOP-5'),
+          ],
+        },
+        { key: 'done', tasks: [made('DE:6', 'Print the flyers', 'Germany', 'Website', '2026-12-20', 'done', 0, '20', 'DEOP-6')] },
+      ],
+      done: 1,
+      total: 6,
+    };
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(mine) }));
+    const all = () => page.doc.body.querySelectorAll('.tkpage .tkbig, .tkpage .tkhead, .tkpage .tkname, .tkpage .rempty p').map((node) => (node.classList.contains('tkbig') ? `First: ${node.textContent}` : node.classList.contains('tkhead') ? `# ${node.childNodes.map((part) => (part as FakeElement).textContent).join(' ')}` : node.textContent));
+    const chips = () => page.doc.body.querySelectorAll('.tkchip').map((node) => node.textContent);
+    const pills = () => page.doc.body.querySelectorAll('.tkopt');
+    const teams = () => page.doc.body.querySelectorAll('.tkfgroup').find((node) => node.getAttribute('aria-label') === 'Team')!.querySelectorAll('.tkopt').map((node) => node.textContent);
+    const pick = async (...labels: string[]) => {
+      await page.click(page.find('.tkfilterbtn'));
+      for (const label of labels) await page.click(pills().find((node) => node.textContent === label)!);
+      await page.click(page.find('.tkshow'));
+    };
+    const reset = async () => {
+      await page.click(page.find('.tkfilterbtn'));
+      await page.click(page.find('.tkclear'));
+      await page.click(page.find('.tkshow'));
+    };
+    const search = async (words: string) => page.type(page.find('.tksearch').querySelectorAll('input')[0]!, words);
+    const seen: Record<string, unknown> = {};
+
+    seen.unfiltered = all();
+    await search('OTKIR cafe');
+    seen.accentsAndApostrophes = all();
+    await search('badges website');
+    seen.wordsInTitleAndTeam = all();
+    await search('ukop-3');
+    seen.identifier = all();
+    await search('');
+    await pick('Late');
+    seen.late = all();
+    await reset();
+    await pick('This week');
+    seen.week = all();
+    await pick('This week', 'Later', 'Today');
+    seen.laterOrToday = all();
+    await reset();
+    await pick('UK');
+    await page.click(page.find('.tkfilterbtn'));
+    seen.teamsOfUk = teams();
+    await page.click(pills().find((node) => node.textContent === 'Website')!);
+    seen.button = page.find('.tkshow').textContent;
+    await page.click(page.find('.tkshow'));
+    seen.ukWebsite = [chips(), all(), page.find('.tkfilterbtn').classList.contains('on')];
+    await page.click(page.doc.body.querySelectorAll('.tkchip')[0]!);
+    seen.workspaceDropped = [chips(), page.find('.tkfilterbtn').classList.contains('on')];
+    await pick('Urgent', 'To do');
+    seen.nothing = all();
+    await page.click(page.find('[data-action="tk-clear"]'));
+    seen.cleared = [chips(), all()[0]];
+    await pick('Priority');
+    seen.byPriority = all().slice(all().indexOf('# To do 3'), all().indexOf('# Done 1'));
+    await pick('Last changed');
+    seen.byChange = all().slice(all().indexOf('# To do 3'), all().indexOf('# Done 1'));
+
+    const whole = ['First: Book the room', '# In progress 1', 'Oʻtkir’s café budget', '# To do 3', 'Call the venue', 'Order badges', 'Collect photos', '# Done 1', 'Print the flyers'];
+    expect(seen).toEqual({
+      unfiltered: whole,
+      accentsAndApostrophes: ['# In progress 1', 'Oʻtkir’s café budget'],
+      wordsInTitleAndTeam: ['# To do 1', 'Order badges'],
+      identifier: ['# To do 1', 'Call the venue'],
+      late: ['# In progress 1', 'Book the room'],
+      week: ['# In progress 1', 'Oʻtkir’s café budget', '# To do 1', 'Call the venue'],
+      laterOrToday: ['# In progress 1', 'Oʻtkir’s café budget', '# To do 1', 'Order badges'],
+      teamsOfUk: ['Events', 'Website'],
+      button: 'Show 1 task',
+      ukWebsite: [['UK', 'Website'], ['# To do 1', 'Order badges'], true],
+      workspaceDropped: [[], false],
+      nothing: ['Nothing found'],
+      cleared: [[], 'First: Book the room'],
+      byPriority: ['# To do 3', 'Order badges', 'Collect photos', 'Call the venue'],
+      byChange: ['# To do 3', 'Collect photos', 'Call the venue', 'Order badges'],
+    });
+  });
+
+  it('shows five of a long group, twenty more on each press with the focus on the first new one, and keeps them open', async () => {
+    const tasks = Array.from({ length: 31 }, (_, at) => task(`DE:${at}`, `Task ${at}`, 'Website', null, 0, 'progress'));
+    const long = { state: 'ok', open: 31, late: 0, first: 'DE:0', groups: [{ key: 'progress', tasks }], done: 0, total: 31 };
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(long), '/api/chat/task': () => ok(taskRead(null)) }));
+    const rows = () => page.doc.body.querySelectorAll('.tkpage .tkrow').length;
+    const more = () => page.doc.body.querySelectorAll('.tkpage .tkmore').map((node) => node.textContent);
+    const press = async () => {
+      await page.click(page.find('.tkmore'));
+      return [rows(), more(), (page.doc.activeElement as FakeElement).querySelector('.tkname')?.textContent];
+    };
+
+    const atFirst = [rows(), more()];
+    const once = await press();
+    await page.click(page.doc.body.querySelectorAll('.tkpage .tkrow')[20]!);
+    await page.back();
+    const afterTask = rows();
+    await page.back();
+    await toTasks(page);
+    const afterReopen = rows();
+    const twice = await press();
+
+    expect({ atFirst, once, afterTask, afterReopen, twice }).toEqual({
+      atFirst: [5, ['Show 25 more']],
+      once: [25, ['Show 5 more'], 'Task 6'],
+      afterTask: 25,
+      afterReopen: 25,
+      twice: [30, [], 'Task 26'],
+    });
   });
 
   it('goes to My details and back from it to Settings, keeping nothing of an empty field', async () => {

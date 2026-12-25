@@ -23,6 +23,11 @@ export interface ConversationCallDeps {
 
 export type ConversationAction = 'conversations' | 'rename' | 'delete' | 'restore' | 'remove';
 
+/** How long a list of conversations waits for Linear before it goes without the My tasks row. */
+const TASKS_WAIT_MS = 1500;
+/** The most people kept as found in Linear; the oldest goes first. */
+const FOUND_MAX = 1000;
+
 /** What names a conversation to its page; on a thread also the answer it started from and where that is. */
 export function conversationName(row: Conversation): Record<string, unknown> {
   return {
@@ -43,6 +48,34 @@ export function conversationName(row: Conversation): Record<string, unknown> {
  */
 export function conversationCalls({ answer, conversations, now, feedback, holdsKey, removed, startedBy }: ConversationCallDeps): Record<ConversationAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
   const { store, access } = answer;
+  const found = new Set<number>();
+
+  /**
+   * Whether the list carries the My tasks flag. The users of Linear are cached, but reading them anew can take long:
+   * who was found last time is told at once and checked behind the answer, anybody else waits only shortly. The flag
+   * only shows a row; the `tasks` call makes its own check.
+   */
+  const hasTasks = (userId: number): Promise<boolean> => {
+    const checked = taskOwner({ store, tasks: answer.tasks }, userId).then(
+      (owner) => {
+        found.delete(userId);
+        if (owner === null) return false;
+        found.add(userId);
+        if (found.size > FOUND_MAX) found.delete(found.values().next().value as number);
+        return true;
+      },
+      (error: unknown) => {
+        answer.logger.warn({ event: 'tasks_check_failed', err: { name: (error as Error).name } }, 'tasks check failed');
+        return found.has(userId);
+      },
+    );
+    if (found.has(userId)) return Promise.resolve(true);
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(resolve, TASKS_WAIT_MS, false);
+    });
+    return Promise.race([checked, late]).finally(() => clearTimeout(timer));
+  };
 
   /** The separate conversation a call names, whatever became of the answer it started from, for a person with a tier. */
   const named = async (userId: number, body: Record<string, unknown>): Promise<string | ChatOutcome> => {
@@ -65,14 +98,7 @@ export function conversationCalls({ answer, conversations, now, feedback, holdsK
         answer.logger.warn({ event: 'pages_check_failed', err: { name: (error as Error).name } }, 'pages check failed');
         return false;
       });
-      // Whether it has its My tasks row. The users of Linear are cached, so a list asks Linear nothing of its own.
-      const tasks = await taskOwner({ store, tasks: answer.tasks }, userId).then(
-        (owner) => owner !== null,
-        (error: unknown) => {
-          answer.logger.warn({ event: 'tasks_check_failed', err: { name: (error as Error).name } }, 'tasks check failed');
-          return false;
-        },
-      );
+      const tasks = await hasTasks(userId);
       const threads = rows.filter((row) => row.kind === 'thread').map((row) => row.id);
       const messages = threads.length === 0 ? new Map<string, number>() : await store.countConversationMessages(userId, threads);
       return {

@@ -116,9 +116,10 @@ export function dictation({ calls, newId, field, tell, changed }) {
 /**
  * The frame of a sheet named `title` around `content`. `close()` asks to leave, by its x, the dimmed page or a pull, with
  * how a pulled one goes; `leave(exit)` then takes it off. It stands above the keyboard where that lies over the page.
+ * A `corner` stands where the x would, and does what its maker says.
  */
-export function sheetFrame({ root, title, content, reduced, webApp, close, cls = '' }) {
-  const x = make('button', { type: 'button', class: 'sh-x', 'aria-label': 'Close' }, glyph('close', 18));
+export function sheetFrame({ root, title, content, reduced, webApp, close, cls = '', corner = null }) {
+  const x = corner ?? make('button', { type: 'button', class: 'sh-x', 'aria-label': 'Close' }, glyph('close', 18));
   const sheet = make(
     'div',
     { class: `sheet skill entering${cls === '' ? '' : ` ${cls}`}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' },
@@ -134,7 +135,7 @@ export function sheetFrame({ root, title, content, reduced, webApp, close, cls =
   layer.addEventListener('pointerdown', (event) => event.stopPropagation());
   layer.addEventListener('click', (event) => {
     event.stopPropagation();
-    if (!gone && (event.target === scrim || event.target.closest('button') === x)) close();
+    if (!gone && (event.target === scrim || (corner === null && event.target.closest('button') === x))) close();
   });
   root.append(layer);
 
