@@ -20,7 +20,7 @@ import { parsePicks } from '../mentions/picks';
 import { isPageId, pageEnd, pageExpired, pageLink } from '../pages/answerPages';
 import { CLOSED_ANSWER_LINE, drawnFromChats, judgeOrigins, newDecision, originsJudge, type Decision } from '../pages/pageAccess';
 import { messageOrigins, rowOrigins } from '../memory/chatMemory';
-import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, MentionPick, PageOrigin, StoredSource } from '../store/types';
+import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, MentionPick, PageOrigin, PageQuote, StoredSource } from '../store/types';
 import { isLong } from '../pages/wholeAnswers';
 import { pagedRowParts, type SummaryRowPart } from '../summaries/summaryRows';
 import { conversationTitle, wordsOfStored } from '../conversationTitle';
@@ -134,7 +134,7 @@ interface ReplayEntry {
   /** What the answer the turn quoted is bound to; it is checked again before the result goes back. */
   quoted: QuotedAnswer | undefined;
   /** The reply as the send carried it; a retry must carry the same one. */
-  reply: ChatReplyRef | undefined;
+  reply: SentReply | undefined;
   /** The card the send changes; a retry must name the same one. */
   change: string | undefined;
   /** What the send named with "@"; every retry goes with these, whatever it names itself. */
@@ -165,7 +165,7 @@ interface Turn {
   followed: string | undefined;
   followUp: FollowUpContext | undefined;
   quoted: QuotedAnswer | undefined;
-  reply: ChatReplyRef | undefined;
+  reply: SentReply | undefined;
   change: string | undefined;
   /** What the reply quotes is a stored message with somebody else's words, such as a forward. */
   othersText: boolean;
@@ -184,17 +184,23 @@ type Asked = { replayed: Promise<SentTurn>; start: ConversationStart | undefined
 /** Whether a text holds no lone surrogate: String.prototype.isWellFormed (Node 20+), outside the ES2023 lib compiled against. */
 const wellFormed = (text: string): boolean => (text as string & { isWellFormed(): boolean }).isWellFormed();
 
+/** The reply of a send: to a message or the answer its thread follows, or words selected on a Notion page. */
+type SentReply = ChatReplyRef | PageQuote;
+
 /** A validated reply of a web chat send, or null when the field is malformed (a quote with a lone surrogate included). */
-function parseReply(value: unknown): ChatReplyRef | undefined | null {
+function parseReply(value: unknown): SentReply | undefined | null {
   if (value === undefined) return undefined;
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
-  const { messageId, quote } = value as { messageId?: unknown; quote?: unknown };
+  const { messageId, page, quote } = value as { messageId?: unknown; page?: unknown; quote?: unknown };
   if (messageId !== undefined && !isMessageId(messageId)) return null;
+  // Words of a page are of no message, and are nothing without the words.
+  if (page !== undefined && (typeof page !== 'string' || page === '' || messageId !== undefined || quote === undefined)) return null;
   // Without a message it quotes the answer its thread follows, and is nothing without the quote.
   if (quote === undefined) return messageId === undefined ? null : { messageId };
   if (typeof quote !== 'string') return null;
   const trimmed = quote.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_QUOTE_CHARS || !wellFormed(trimmed)) return null;
+  if (page !== undefined) return { page, quote: trimmed };
   return { ...(messageId === undefined ? {} : { messageId }), quote: trimmed };
 }
 
@@ -410,7 +416,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, quoted, othersText, reply, change, carried, picks, voice }: Turn): Promise<SentTurn> => {
     // The work of the turn leaves the board when it ends, so the steps are taken from its own status for the response.
     const live = answer.work.open(userId, conversationId);
-    const sent = answerTurn(answer, { live, userId, conversationId, ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, picks, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }), ...(quoted === undefined ? {} : { quoted }), ...(othersText ? { othersText: true as const } : {}), ...(change === undefined ? {} : { change }) }).then((result): SentTurn => {
+    const sent = answerTurn(answer, { live, userId, conversationId, ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, picks, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }), ...(reply !== undefined && 'page' in reply ? { pageQuote: reply } : {}), ...(quoted === undefined ? {} : { quoted }), ...(othersText ? { othersText: true as const } : {}), ...(change === undefined ? {} : { change }) }).then((result): SentTurn => {
       const steps = live.steps();
       return steps === undefined ? result : { ...result, steps };
     });
@@ -518,7 +524,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (origin !== undefined && fileIds.length > 0) return { kind: 'bad_request' };
     const followedPage = starts ? undefined : pageId;
     // The conversation a reply is in is the one the call names; a conversation it starts has no messages yet.
-    const named = reply === undefined ? undefined : await repliedTo(userId, 'start' in target ? target.start.parentConversationId : conversationId, reply, origin, decision);
+    const named = reply === undefined || 'page' in reply ? undefined : await repliedTo(userId, 'start' in target ? target.start.parentConversationId : conversationId, reply, origin, decision);
     const summary = named?.summary;
     // A thread always follows the answer it started from. Elsewhere a follow-up names the page it continues, and a reply to
     // a summary follows the summary's page, unless the send names another page or carries files. The page's own access
@@ -604,9 +610,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (!rankReaches(tier.kind, result.rank) || !scoped || !pageOpen || followUp?.expired() === true) return refusal();
       // Judged for its first reading by the turn; a page may have closed to its reader since.
       if (replayed !== undefined && result.kind === 'answered' && tier.kind !== 'none') {
-        const { answer: answered, dropped = [] } = result;
-        const kept = picks.filter((_, place) => !dropped.includes(place));
-        [sources, [mentions]] = await Promise.all([answered === null ? {} : sourcesNow(userId, conversationId, tier.kind, answered.id), picksNow(userId, tier.kind, [kept])]);
+        const { answer: answered, question } = result;
+        [sources, [mentions]] = await Promise.all([answered === null ? {} : sourcesNow(userId, conversationId, tier.kind, answered.id), picksNow(userId, tier.kind, [question.kept ?? []])]);
       }
     }
     // The refusal above is decided first: a turn that failed is a server error only for a caller who still holds its rank.

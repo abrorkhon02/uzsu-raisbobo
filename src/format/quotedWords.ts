@@ -97,3 +97,14 @@ export function holdsQuote(markdown: string, quote: string): boolean {
   // A long run of spaces shows as one, and several of the patterns above would go back and forth over it.
   return words !== '' && bare(shownText(markdown.replace(SPACES, ' '))).includes(words);
 }
+
+/** What the text of a Notion page writes for a box, a table line and a sub page, and the icons only the app draws. */
+const PAGE_MARKS = /\[[ x]\]|\||Page: |\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Modifier}|\u200D|\uFE0F/gu;
+
+/** Whether the text of a Notion page, which is no Markdown, holds the quoted words, whatever its line breaks. */
+export function pageHoldsQuote(text: string, quote: string): boolean {
+  const plain = (words: string): string => bare(words.replace(PAGE_MARKS, ' '));
+  const words = plain(quote);
+  // No column takes a zero character.
+  return words !== '' && !quote.includes('\0') && plain(text).includes(words);
+}

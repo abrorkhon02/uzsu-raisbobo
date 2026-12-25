@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { answerText, quoteAt } from '../../site/chat/assets/quote.js';
-import { holdsQuote } from '../../src/format/quotedWords';
+import { holdsQuote, pageHoldsQuote } from '../../src/format/quotedWords';
 
 describe('a quote of an answer', () => {
   it.each([
@@ -85,5 +85,25 @@ describe('a quote of an answer', () => {
     expect(holdsQuote(`# Hall${spaces}B is booked\n\n**Nilufar${spaces}at night`, 'Hall B is booked **Nilufar at night')).toBe(true);
     const { user, system } = process.cpuUsage(before);
     expect((user + system) / 1_000_000).toBeLessThan(3);
+  });
+});
+
+describe('a quote of a Notion page', () => {
+  const PAGE = 'Boats\n[x] Paint the *red* one\nDay | Hours\nMon | 10:30\n30 | 40\nPage: Kites\nCall 1_000 people';
+
+  it.each([
+    ['over a box, a table and a sub page', 'Boats Paint the *red* one Day Hours Mon 10:30 30 40 Kites Call'],
+    ['with an icon the app draws before a line', 'Boats 💡 Paint'],
+    ['broken into other lines', 'the\n*red*\t one'],
+  ])('is held %s', (_name, quote) => {
+    expect(pageHoldsQuote(PAGE, quote)).toBe(true);
+  });
+
+  it.each([
+    ['other words', 'Paint the blue one'],
+    ['two cells as one number', '3040'],
+    ['an icon alone', '💡'],
+  ])('is not held for %s', (_name, quote) => {
+    expect(pageHoldsQuote(PAGE, quote)).toBe(false);
   });
 });

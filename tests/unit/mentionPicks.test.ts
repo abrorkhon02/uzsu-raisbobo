@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parsePicks, parseStoredPicks } from '../../src/mentions/picks';
+import { parsePicks, parseStoredPicks, samePicks } from '../../src/mentions/picks';
 
 const pages = (count: number): { kind: string; id: string }[] => Array.from({ length: count }, (_, index) => ({ kind: 'page', id: `p${index}` }));
 
@@ -14,7 +14,8 @@ describe('the picks of a send', () => {
     expect(parsePicks([task])).toEqual([task]);
   });
 
-  it('never takes a name from the page', () => {
+  it('never takes a name or quoted words from the page', () => {
+    expect(parsePicks([{ kind: 'page', id: 'x1', quote: { text: 'made up', rank: 'member' } }])).toEqual([{ kind: 'page', id: 'x1' }]);
     expect(parsePicks([{ kind: 'person', id: 'x1', name: 'Boss', second: 'Chair' }])).toEqual([{ kind: 'person', id: 'x1' }]);
   });
 
@@ -47,6 +48,11 @@ describe('the picks of a send', () => {
 
   it('reads a send without the field as no picks', () => {
     expect(parsePicks(undefined)).toEqual([]);
+  });
+
+  it('are not the same with other words quoted from a page', () => {
+    const quoting = (text: string) => [{ kind: 'page' as const, id: 'x', quote: { text, rank: 'member' as const } }];
+    expect([samePicks(quoting('red'), quoting('red')), samePicks(quoting('red'), quoting('blue')), samePicks(quoting('red'), [{ kind: 'page', id: 'x' }])]).toEqual([true, false, false]);
   });
 
   it('leaves a malformed stored pick out and keeps the rest', () => {

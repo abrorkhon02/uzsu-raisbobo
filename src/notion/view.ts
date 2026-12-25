@@ -6,7 +6,7 @@ import type { AnswerRank, KnowledgePage, KnowledgeWorkspace, Store } from '../st
 import { APOSTROPHES, truncate } from '../text';
 import { blocksToText } from './blocks';
 import { FRESH_MS, KEPT_MS, KeptReads } from './keptReads';
-import { shapeBlocks, type Block, type Resolve } from './shape';
+import { drawnText, shapeBlocks, type Block, type Resolve } from './shape';
 import type { KnowledgeSource } from './sync';
 import { NotionError, type NotionBlockNode, type NotionTreeNode } from './types';
 
@@ -313,6 +313,10 @@ class BranchView {
     return at === -1 ? undefined : beside[at + 1];
   }
 
+  drawnWords({ nodes }: PageContent): string {
+    return drawnText(shapeBlocks(nodes, this.resolve));
+  }
+
   shownPage(node: NotionTreeNode, { nodes, cut }: PageContent): ShownPage {
     const holder = this.holderOf(node);
     const next = this.after(node);
@@ -344,6 +348,14 @@ interface PageContent {
 /** A branch as execs see it and as everybody else does. */
 type Tree = Record<'exec' | 'others', BranchView>;
 
+/** `drawn`: the text as the app draws it, to find a quote in; absent while the page is not read for the app. */
+export interface PageWords {
+  state: 'ok';
+  text: string;
+  cut?: true;
+  drawn?: string;
+}
+
 /** A page this person may open, as a question names it. */
 export interface NamedPage {
   id: string;
@@ -351,7 +363,7 @@ export interface NamedPage {
   url: string;
   workspace: KnowledgeWorkspace;
   /** Its text, for the model: as last read for the app, else as the sync stored it when that is of the last edit, else read from Notion. The stored one is whole, so it also goes before a live one that was `cut`. */
-  words: () => Promise<{ state: 'ok'; text: string; cut?: true } | Down | Closed>;
+  words: () => Promise<PageWords | Down | Closed>;
 }
 
 interface OpenBranch {
@@ -500,8 +512,10 @@ export class NotionView {
       if (stored?.current && !this.contents.covers(`${key}:${id}`, node.lastEditedTime.toISOString())) return { state: 'ok', text: stored.text };
       const read = await this.content(key, node);
       if (read === 'closed') return read;
-      if (stored !== null && (read.state === 'down' || read.stale || (read.value.cut && stored.current))) return { state: 'ok', text: stored.text };
-      return read.state === 'down' ? read : { state: 'ok', text: view.wordsOf(node, blocksToText(read.value.nodes)), ...(read.value.cut ? { cut: true as const } : {}) };
+      if (read.state === 'down') return stored === null ? read : { state: 'ok', text: stored.text };
+      const drawn = view.drawnWords(read.value);
+      if (stored !== null && (read.stale || (read.value.cut && stored.current))) return { state: 'ok', text: stored.text, drawn };
+      return { state: 'ok', text: view.wordsOf(node, blocksToText(read.value.nodes)), ...(read.value.cut ? { cut: true as const } : {}), drawn };
     };
     return { state: 'ok', page: { id: node.id, title: nameOf(node).title, url: node.url, workspace: key, words } };
   }

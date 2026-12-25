@@ -478,7 +478,8 @@ model ChatMessage {
   // history reads; a history read shows an entry only to a reader who may read its page then.
   sources         Json?
   // Only on a person's question row of the web chat: what it names with "@", [{kind, id}] or [{kind, search}]. Never a name:
-  // each reader's history reads it again by their own rights.
+  // each reader's history reads it again by their own rights. A page's entry may hold quote: {text, rank}, the words selected
+  // on that page and the asker's rank then, shown only while the entry itself is.
   mentions        Json?
   // One emoji of the server's list: on the bot's rows the person's reaction, on a person's row Rais's.
   reaction        String?            @db.VarChar(16)

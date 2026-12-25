@@ -1,5 +1,5 @@
 import { singleLine } from '../text';
-import { LISTED_KINDS, MENTION_KINDS, type ListedKind, type MentionKind, type MentionPick } from '../store/types';
+import { LISTED_KINDS, MENTION_KINDS, type AnswerRank, type ListedKind, type MentionKind, type MentionPick, type PickQuote } from '../store/types';
 
 /** Things one message may name with "@". */
 export const MAX_PICKS = 5;
@@ -31,15 +31,18 @@ function parsePick(value: unknown): MentionPick | null {
   return !isMentionKind(kind) || typeof id !== 'string' || !PICK_ID.test(id) ? null : { kind, id };
 }
 
-/** One text per pick, the same for equal ones; a runbook is a page. */
-const pickKey = (pick: MentionPick): string => JSON.stringify('id' in pick ? [pick.kind === 'runbook' ? 'page' : pick.kind, pick.id] : [pick.kind ?? null, null, pick.search]);
+/** A runbook is a page. */
+export const isPageKind = (kind: MentionKind): boolean => kind === 'page' || kind === 'runbook';
 
-/** Whether two questions name the same things, in the same order. */
+/** One text per pick, the same for equal ones. */
+const pickKey = (pick: MentionPick): string => JSON.stringify('id' in pick ? [isPageKind(pick.kind) ? 'page' : pick.kind, pick.id, pick.quote?.text, pick.quote?.rank] : [pick.kind ?? null, null, pick.search]);
+
+/** Whether two questions name the same things with the same words quoted from them, in the same order. */
 export function samePicks(one: readonly MentionPick[], two: readonly MentionPick[]): boolean {
   return one.length === two.length && one.every((pick, place) => pickKey(pick) === pickKey(two[place]!));
 }
 
-/** The picks of a send, none when the field is missing; null when it is malformed. Anything but kind, id and search, a name included, is left unread. */
+/** The picks of a send, none when the field is missing; null when it is malformed. Anything but kind, id and search, a name or a quote included, is left unread. */
 export function parsePicks(value: unknown): MentionPick[] | null {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > MAX_PICKS) return null;
@@ -48,7 +51,22 @@ export function parsePicks(value: unknown): MentionPick[] | null {
   return new Set(picks.map(pickKey)).size === picks.length ? picks : null;
 }
 
+const RANKS: readonly AnswerRank[] = ['member', 'officer', 'exec'];
+
+function parseStoredQuote(value: unknown): PickQuote | undefined {
+  const { text, rank } = (value ?? {}) as { text?: unknown; rank?: unknown };
+  const known = RANKS.find((one) => one === rank);
+  return typeof text !== 'string' || text === '' || known === undefined ? undefined : { text, rank: known };
+}
+
+function parseStoredPick(value: unknown): MentionPick | null {
+  const pick = parsePick(value);
+  if (pick === null || !('id' in pick) || !isPageKind(pick.kind)) return pick;
+  const quote = parseStoredQuote((value as { quote?: unknown }).quote);
+  return quote === undefined ? pick : { ...pick, quote };
+}
+
 /** The picks of a stored row; anything malformed is left out. */
 export function parseStoredPicks(value: unknown): MentionPick[] {
-  return Array.isArray(value) ? value.map(parsePick).filter((pick) => pick !== null) : [];
+  return Array.isArray(value) ? value.map(parseStoredPick).filter((pick) => pick !== null) : [];
 }

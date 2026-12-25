@@ -57,11 +57,12 @@ describe('the groups of a person', () => {
 
 describe('what a question names with "@"', () => {
   it('comes back with the question, and not at all on one that named nothing', async () => {
-    await question(1, [page('a'), { kind: 'person', search: 'malika' }]);
+    const quoted: MentionPick = { kind: 'page', id: 'a', quote: { text: 'red "boats"', rank: 'officer' } };
+    await question(1, [quoted, { kind: 'person', search: 'malika' }]);
     await question(2, undefined);
     const rows = await store.chatContext({ chatId: ASKER, conversationId: null, threadId: null, since: at(0), excludeMessageId: null, limit: 10, includeExecRows: true });
     expect(rows.map((row) => [row.messageId, row.mentions]).sort()).toEqual([
-      [1, [{ kind: 'page', id: 'a' }, { kind: 'person', search: 'malika' }]],
+      [1, [{ kind: 'page', id: 'a', quote: { text: 'red "boats"', rank: 'officer' } }, { kind: 'person', search: 'malika' }]],
       [2, undefined],
     ]);
   });
