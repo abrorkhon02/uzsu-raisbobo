@@ -1225,6 +1225,6 @@ Status: partial, 2026-12-25. The opening exists as a clip; the rest is not built
 
 ### D-167 2026-12-25 An account Telegram does not know is an answer for the reminders
 
-Decision: when every failed membership check of a person is a refusal that names the person or the chat, the morning reminders count the person as without access for that run and the day can finish. A real failure (network, rate limit) is still tried again. The refusal only ever withholds, it never gives access.
+Decision: when every failed membership check of a person is a refusal that names the person or the chat, the morning reminders count the person as without access for that run and the day can finish. A real failure (network, rate limit) is still tried again. The refusal only ever withholds, it never gives access. Accepted: a bot removed from every group at the time of the run closes that day without reminders.
 Decided by: technical decision under the standing release approval. Why: one saved account that Telegram no longer knows kept the run failing every ten minutes all day.
 Status: done with the release of this change.

@@ -334,6 +334,18 @@ describe('scheduled reminders and new-task notices with the register (invariant 
     expect(nothingSent(h)).toEqual([]);
   });
 
+  it('finish the day when the person may use Rais but the bot cannot see the exec group of the task', async () => {
+    const h = await registered();
+    assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY }, LINEAR_IDS.amina);
+    h.tg.setStatus(DE_MEMBERS, TG.amina.id, 'member');
+    for (let i = 0; i < 20; i += 1) h.tg.failNext('getChatMember', 400, 'Bad Request: chat not found', GROUP.chatId);
+    h.tg.reset();
+
+    expect(await h.app.reminders.runIfDue()).toMatchObject({ posted: 0, failures: 0 });
+    expect(await jobStatus(h, runKey(TODAY))).toBe('finished');
+    expect(sentTo(h, GROUP.chatId)).toEqual([]);
+  });
+
   it('post before the private attempt, so a lookup that fails after it costs nothing, and the post is not repeated', async () => {
     const h = await registered();
     assign(h, { id: 'a1', identifier: 'OPS-1', title: 'Book the hall', dueDate: TODAY }, LINEAR_IDS.amina);
