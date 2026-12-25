@@ -1488,12 +1488,13 @@ describe('a question asked from a page', () => {
     expect(over.sent).toEqual([['Is that paid?', 'client-id-1', undefined, ON_PAGE, undefined, undefined, [{ kind: 'page', id: PAGE }]]]);
   });
 
-  it('shows the words of its page under the page name after a reload', async () => {
+  it('shows the words of its page under the page name after a reload, with no chip for that page', async () => {
     const page = await openPage('index.html', { serve: { '/api/chat/history': () => ok({ rows: STORED_ON_PAGE, mark: 'm', answering: false }), '/api/chat/changes': () => ok({ mark: 'm' }), '/api/chat/conversations': () => ok({ conversations: [] }) } });
 
     const quote = page.byId('msgs').querySelector('.qblock')!;
 
     expect([quote.tagName, quote.querySelector('.q-l')!.textContent, quote.querySelector('.q-t')!.textContent]).toEqual(['DIV', 'Leave rules', '14 days a year']);
+    expect(page.byId('msgs').querySelectorAll('.mp').map((node) => node.textContent)).toEqual([]);
   });
 
   it.each([

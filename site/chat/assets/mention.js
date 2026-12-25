@@ -102,11 +102,15 @@ export function pickRow(row) {
   const picks = row.mentions;
   if (picks === undefined || picks.length === 0) return [];
   const names = picks.map((pick) => pick.name);
+  // The quote over the words is labelled with its page, which needs no chip as well.
+  const named = (pick) => Boolean(row.reply?.quote) && pick.id === row.reply.page && pick.name !== undefined && pick.gone !== true;
+  const shown = picks.map((pick, at) => ({ pick, at })).filter(({ pick }) => !named(pick));
+  if (shown.length === 0) return [];
   return [
     el(
       'div',
       { class: 'mt' },
-      ...picks.map((pick, at) => {
+      ...shown.map(({ pick, at }) => {
         const view = chipView(pick, names);
         return el(
           'button',

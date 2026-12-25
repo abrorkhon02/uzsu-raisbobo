@@ -33,7 +33,7 @@ import { feedbackForm } from './feedbackForm.js?v=baa47fc14cf9';
 import { feedbackCases } from './feedbackCases.js?v=77a64b3511e8';
 import { chatCalls, conversationStore } from './conversations.js?v=9fbcdd392444';
 import { threadViews } from './thread.js?v=e2c9adebda56';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=ff0381e26537';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=71a644a6ec49';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
 import { DELETE_FAILED, navigation } from './menu.js?v=401ef60d4e4b';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
@@ -43,7 +43,7 @@ import { cardsView } from './cards.js?v=54b061bb6e03';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=1f37af9ad8cf';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=c7042c486b3d';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=f7aad7fc0b8a';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=45203910eedc';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';

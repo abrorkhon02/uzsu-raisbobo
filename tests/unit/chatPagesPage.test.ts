@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type FakeElement, fire } from '../helpers/fakeDom';
+import { type FakeElement, type FakeNode, FakeRange, FakeSelection, FakeText, fire } from '../helpers/fakeDom';
 import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
 // The Pages page: the Notion pages of the person's branches, opened from the row in the menu that the conversations
@@ -115,7 +115,51 @@ const openedLinks = (): string[] => {
   (globalThis as unknown as { Telegram: { WebApp: { openLink: (url: string) => void } } }).Telegram.WebApp.openLink = (url) => opened.push(url);
   return opened;
 };
-const named = (page: Page): string[] => page.doc.body.querySelectorAll('.chips .chip .t').map((node) => node.textContent);
+
+/** The id a question goes under is made by the app. */
+const MADE_ID: unknown = expect.any(String);
+const WELCOME = [
+  { type: 'callout', icon: '💡', tone: 'info', text: [{ t: 'A tip' }] },
+  { type: 'heading', level: 2, text: [{ t: '📋 Checklist' }] },
+  { type: 'todo', done: true, text: [{ t: 'Pack' }] },
+  { type: 'todo', done: false, text: [{ t: 'Book' }] },
+];
+const stored = (at: number, answer: string): Reply => ok({ question: { id: at, at: EDITED }, answer: { id: at + 1, at: EDITED, markdown: answer } });
+const sends = (page: Page): unknown[] =>
+  page.requests
+    .filter(({ path }) => path === '/api/chat/send')
+    .map(({ body }) => {
+      const { initData: _signed, ...rest } = body as Record<string, unknown>;
+      return rest;
+    });
+/** Types into the field over the page and presses its button. */
+const ask = async (page: Page, words: string): Promise<void> => {
+  await page.type(page.find('.pgfield textarea', topLayer(page)), words);
+  await page.click(page.find('[data-action="ask-send"]', topLayer(page)));
+};
+/** The "Start here" page, open; `first` is a question the main chat was asked before, `draft` what its field holds. */
+const onStart = async (serve: Serve, { first, draft }: { first?: string; draft?: string } = {}): Promise<Page> => {
+  const page = await chat({ '/api/chat/pages': () => ok({ state: 'ok', branches: [GERMANY] }), '/api/chat/notion_page': () => pageReply(START, { blocks: WELCOME }), ...serve });
+  if (first !== undefined) {
+    await page.type(page.byId('text'), first);
+    await page.click(page.byId('go'));
+  }
+  if (draft !== undefined) await page.type(page.byId('text'), draft);
+  await openPages(page);
+  await page.click(topLayer(page).querySelector('.pghero')!);
+  return page;
+};
+/** Selects from the start of the text `from` to the end of the text `to` on the open page. */
+function select(page: Page, from: string, to: string): void {
+  const body = page.find('.pgdocbody', topLayer(page));
+  const walk = (node: FakeNode): FakeText[] => (node instanceof FakeText ? [node] : node.childNodes.flatMap(walk));
+  const texts = walk(body);
+  const start = texts.find((node) => node.data === from);
+  const end = texts.find((node) => node.data === to);
+  if (start === undefined || end === undefined) throw new Error(`no text ${from} or ${to}`);
+  page.doc.selection = new FakeSelection(page.doc, new FakeRange(body, start, 0, end, end.data.length));
+  fire(page.doc.body, 'selectionchange');
+}
 
 describe('the Pages page', () => {
   it('stands in the menu only with pages in the conversations, and opens the front with home, tiles, rows and the branch kept', async () => {
@@ -446,37 +490,124 @@ describe('the Pages page', () => {
     });
   });
 
-  it('puts Ask Rais on a page that loaded, and pressing it twice gives one chip and keeps the draft', async () => {
+  it('asks the main chat from the field of the big button, and the reader stays on the page', async () => {
     let answer = (_reply: Reply): void => {};
     const page = await chat({
       '/api/chat/pages': () => ok({ state: 'ok', branches: [GERMANY] }),
       '/api/chat/notion_page': () => new Promise<Reply>((resolve) => (answer = resolve)),
+      '/api/chat/send': () => new Promise<Reply>(() => {}),
     });
     await page.type(page.byId('text'), 'Half a thought');
     await openPages(page);
     await page.click(topLayer(page).querySelector('.pghero')!);
     const before = [topLayer(page).querySelector('.pgask')?.hidden, topLayer(page).querySelector('.pgdocbody')];
-    answer(pageReply(START, { blocks: [{ type: 'text', text: [{ t: 'Welcome to the team.' }] }] }));
+    answer(pageReply(START, { blocks: WELCOME }));
     await flush();
     const loaded = [topLayer(page).querySelector('.pgask')?.hidden, textOf(page, topLayer(page), '.pgask')];
-    const ask = async (): Promise<void> => {
-      await page.click(page.find('.pgask', topLayer(page)));
-    };
 
-    await ask();
-    const first = { chips: named(page), draft: page.byId('text').value, focus: page.doc.activeElement === page.byId('text'), open: pagesOpen(page) };
-    await openPages(page);
-    await page.click(topLayer(page).querySelector('.pghero')!);
-    await ask();
+    await page.click(page.find('.pgask', topLayer(page)));
+    const field = page.find('.pgfield textarea', topLayer(page));
+    const opened = [field.getAttribute('placeholder'), page.doc.activeElement === field];
+    await ask(page, 'Is this right?');
 
-    expect({ before, loaded, first, chips: named(page), draft: page.byId('text').value, reads: page.requests.filter(({ path }) => path === '/api/chat/notion_page').length, sent: page.requests.filter(({ path }) => path === '/api/chat/send').length }).toEqual({
+    expect({ before, loaded, opened, sent: sends(page), field: topLayer(page).querySelector('.pgfield') !== null, note: textOf(page, topLayer(page), '.pgnote'), title: textOf(page, topLayer(page), '.pgh1'), draft: page.byId('text').value }).toEqual({
       before: [true, null],
       loaded: [false, 'Ask Rais'],
-      first: { chips: ['Start here'], draft: 'Half a thought', focus: true, open: false },
-      chips: ['Start here'],
+      opened: ['Ask about this', true],
+      sent: [{ text: 'Is this right?', clientId: MADE_ID, mentions: [{ kind: 'page', id: START }] }],
+      field: false,
+      note: 'Sent to RaisOpen chat',
+      title: 'Start here',
       draft: 'Half a thought',
-      reads: 1,
-      sent: 0,
     });
+  });
+
+  it('lets a question asked while Rais answers wait, and sends it the same way afterwards', async () => {
+    let answer = (_reply: Reply): void => {};
+    const page = await onStart({ '/api/chat/send': () => new Promise<Reply>((resolve) => (answer = resolve)) }, { first: 'First', draft: 'Half a thought' });
+
+    await page.click(page.find('.pgask', topLayer(page)));
+    await ask(page, 'Is this right?');
+    const busy = [sends(page).length, textOf(page, topLayer(page), '.pgnote')];
+    answer(stored(20, 'Done.'));
+    await flush();
+
+    expect(busy).toEqual([1, 'Sent to RaisOpen chat']);
+    expect(sends(page).slice(1)).toEqual([{ text: 'Is this right?', clientId: MADE_ID, mentions: [{ kind: 'page', id: START }] }]);
+    expect(page.byId('text').value).toBe('Half a thought');
+  });
+
+  it('quotes the selected words of the page, without its icons and the count of its tasks', async () => {
+    const page = await onStart({ '/api/chat/send': () => new Promise<Reply>(() => {}) });
+
+    select(page, '💡', 'Book');
+    await page.click(page.find('[data-action="ask-sel"]', topLayer(page)));
+    await ask(page, 'What is this?');
+
+    expect(sends(page)).toEqual([{ text: 'What is this?', clientId: MADE_ID, reply: { page: START, quote: 'A tip Checklist Pack Book' }, mentions: [{ kind: 'page', id: START }] }]);
+  });
+
+  it('puts the words back in the field when the question is given back', async () => {
+    const page = await onStart({ '/api/chat/send': () => ok({ answer: null, notice: 'limit' }) });
+
+    await page.click(page.find('.pgask', topLayer(page)));
+    await ask(page, 'Is this right?');
+
+    expect([page.find('.pgfield textarea', topLayer(page)).value, topLayer(page).querySelector('.pgnote') !== null]).toEqual(['Is this right?', false]);
+  });
+
+  it('keeps the words in the field when the question is refused', async () => {
+    const page = await onStart({ '/api/chat/send': () => new Promise<Reply>(() => {}) }, { first: 'First' });
+    const quoted = async (words: string): Promise<void> => {
+      select(page, words, words);
+      await page.click(page.find('[data-action="ask-sel"]', topLayer(page)));
+      await ask(page, `About ${words}`);
+    };
+
+    await quoted('Pack');
+    await quoted('Book');
+
+    expect([page.find('.pgfield textarea', topLayer(page)).value, textOf(page, topLayer(page), '.pgwhy'), sends(page).length]).toEqual(['About Book', 'A message is already waiting', 1]);
+  });
+
+  it('sends nothing more on a second press of one question', async () => {
+    const page = await onStart({ '/api/chat/send': () => new Promise<Reply>(() => {}) });
+    await page.click(page.find('.pgask', topLayer(page)));
+    const field = page.find('.pgfield textarea', topLayer(page));
+    await page.type(field, 'Is this right?');
+
+    fire(field, 'keydown', { key: 'Enter' });
+    fire(field, 'keydown', { key: 'Enter' });
+    await flush();
+
+    expect([topLayer(page).querySelector('.pgfield') !== null, sends(page).length]).toEqual([false, 1]);
+  });
+
+  it('draws a late read only once no selection and no open field are on the page', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
+    let reads = 0;
+    let answer = (_reply: Reply): void => {};
+    const page = await onStart({
+      '/api/chat/notion_page': () => {
+        reads += 1;
+        return reads === 1 ? pageReply(START, { blocks: WELCOME }) : new Promise<Reply>((resolve) => (answer = resolve));
+      },
+    });
+    const shown = (): boolean => topLayer(page).querySelector('.pgdocbody')!.textContent.includes('Changed since');
+    await page.click(page.find('[data-action="pg-back"]', topLayer(page)));
+    vi.setSystemTime(new Date('2026-12-25T11:00:00Z'));
+    await page.click(topLayer(page).querySelector('.pghero')!);
+
+    select(page, 'Pack', 'Pack');
+    answer(pageReply(START, { blocks: [{ type: 'text', text: [{ t: 'Changed since' }] }] }));
+    await flush();
+    const underSelection = shown();
+    expect(underSelection).toBe(false);
+    await page.click(page.find('[data-action="ask-sel"]', topLayer(page)));
+    const underField = [shown(), topLayer(page).querySelector('.pgfield') !== null];
+    fire(page.doc.body, 'click');
+    await flush();
+
+    expect({ reads, underField, after: shown() }).toEqual({ reads: 2, underField: [false, true], after: true });
   });
 });

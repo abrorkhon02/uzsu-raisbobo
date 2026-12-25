@@ -452,6 +452,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Search your tasks by title, team or number, such as DEIT-12.',
       'Filter them by due date, workspace, team, status and priority, and choose their order.',
       'Long groups show the first 5 tasks, then Show more.',
+      'Select words on a Notion page and ask Rais about them without leaving the page.',
     ],
   },
 ];
