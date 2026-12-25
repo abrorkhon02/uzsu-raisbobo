@@ -26,7 +26,9 @@ const VALUES = {
 /** The late tasks when there are any, else the open ones; nothing while the answer is not there or Linear is silent. */
 const tasksValue = (answer) => {
   if (answer?.state !== 'ok') return '';
-  return answer.late > 0 ? `${answer.late} late` : String(answer.open);
+  const open = answer.groups.flatMap((group) => (group.key === 'done' ? [] : group.tasks));
+  const late = open.filter((task) => task.late).length;
+  return late > 0 ? `${late} late` : String(open.length);
 };
 
 const rowTree = ([name, glyph, label], waiting) => {

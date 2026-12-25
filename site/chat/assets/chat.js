@@ -22,8 +22,8 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=ad89047f5dd0';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=995120dec11e';
-import { settingsPage } from './settings.js?v=5ae718226734';
-import { tasksPage } from './tasks.js?v=ed20f5660853';
+import { settingsPage } from './settings.js?v=8fc6b192122c';
+import { tasksPage } from './tasks.js?v=d5d2cdef4010';
 import { remindersPage, routinesPage } from './routines.js?v=81f18df06898';
 import { examplesPage, skillsPage } from './skills.js?v=caee781be85d';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=722f276e99c3';
@@ -4583,7 +4583,7 @@ function boot() {
     home,
     api: calls,
     reduced,
-    follow: (url) => void openLink(webApp, url),
+    webApp,
     changed: () => settings.draw(),
     opened: () => {
       closeSmall();

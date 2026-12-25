@@ -39,6 +39,7 @@ const MEMORY_JS = 'chat/assets/memory.js';
 const NOTES_JS = 'chat/assets/notes.js';
 const ROUTINES_JS = 'chat/assets/routines.js';
 const SETTINGS_JS = 'chat/assets/settings.js';
+const TASK_JS = 'chat/assets/task.js';
 const TASKS_JS = 'chat/assets/tasks.js';
 const SKILLS_JS = 'chat/assets/skills.js';
 const BRIEF_JS = 'chat/assets/brief.js';
@@ -131,7 +132,8 @@ const briefJs = stamped(read(BRIEF_JS), leaves);
 const feedbackSharedJs = stamped(read(FEEDBACK_SHARED_JS), leaves);
 const feedbackPages = { ...leaves, 'feedbackShared.js': hash(feedbackSharedJs) };
 const settingsJs = stamped(read(SETTINGS_JS), { ...feedbackPages, 'routines.js': hash(routinesJs) });
-const tasksJs = stamped(read(TASKS_JS), feedbackPages);
+const taskJs = stamped(read(TASK_JS), feedbackPages);
+const tasksJs = stamped(read(TASKS_JS), { ...feedbackPages, 'task.js': hash(taskJs) });
 const skillsJs = stamped(read(SKILLS_JS), feedbackPages);
 const feedbackFormJs = stamped(read(FEEDBACK_FORM_JS), feedbackPages);
 const feedbackCasesJs = stamped(read(FEEDBACK_CASES_JS), feedbackPages);
@@ -171,7 +173,7 @@ const detailsShell = stamped(read(DETAILS_SHELL), {
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[MIC_ACCESS_JS, micAccessJs], [LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [SETTINGS_JS, settingsJs], [TASKS_JS, tasksJs], [SKILLS_JS, skillsJs], [BRIEF_JS, briefJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [FORM_SHEET_JS, formSheetJs], [ROUTINE_SHEET_JS, routineSheetJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[MIC_ACCESS_JS, micAccessJs], [LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [SETTINGS_JS, settingsJs], [TASK_JS, taskJs], [TASKS_JS, tasksJs], [SKILLS_JS, skillsJs], [BRIEF_JS, briefJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [FORM_SHEET_JS, formSheetJs], [ROUTINE_SHEET_JS, routineSheetJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {

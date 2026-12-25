@@ -1301,7 +1301,7 @@ button.cmdtag:active{transform:scale(.97)}
 .atpanel .atfoot .opt>.to{display:grid;margin-left:auto}
 
 /* Settings: rows in groups, each with its state at the end. */
-.stpage .mbody,.tkpage .mbody,.cdpage .mbody{padding-right:max(14px,calc((100% - 640px)/2));padding-left:max(14px,calc((100% - 640px)/2))}
+.stpage .mbody,.cdpage .mbody{padding-right:max(14px,calc((100% - 640px)/2));padding-left:max(14px,calc((100% - 640px)/2))}
 .ui .sthead{margin:16px 6px 6px;color:var(--muted);font:600 13px/18px var(--sans)}
 .ui .sthead:first-child{margin-top:0}
 .stcard{overflow:hidden;border-radius:16px;background:var(--card)}
@@ -1328,17 +1328,83 @@ button.cmdtag:active{transform:scale(.97)}
 .stico{display:grid;flex:none;color:var(--ink)}
 .stex{flex:1;min-width:0;font:400 15px/20px var(--sans);overflow-wrap:anywhere}
 
-/* My tasks: a card for each task, its title on two lines at most. */
-.tklist{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2)}
-.ui .tkrow{display:flex;align-items:center;gap:var(--s3);width:100%;min-width:0;padding:var(--s3) 14px;border:0;border-radius:16px;background:var(--card);color:var(--text);text-align:left;cursor:pointer}
+/* My tasks and one task. Colour stands only in the status marks, the progress line and what is late or urgent. */
+.ui{--tk-progress:#b86e0c;--tk-review:#2c7d46;--tk-todo:#6b7280;--tk-backlog:#8a8f98;--tk-done:#1a64a5;--tk-face:#dfe3e8}
+html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo:#a2a8b3;--tk-done:#6ab3f3;--tk-face:#33383f}
+.tkmark{flex:none}
+.tkmark.is-progress{color:var(--tk-progress)}
+.tkmark.is-review{color:var(--tk-review)}
+.tkmark.is-todo{color:var(--tk-todo)}
+.tkmark.is-backlog{color:var(--tk-backlog)}
+.tkmark.is-done{color:var(--tk-done)}
+.tkknock{stroke:var(--on-accent)}
+.rtpage.tkpage .mhead,.rtpage.tdpage .mhead{display:flex;justify-content:space-between;padding:6px 12px}
+.tkpage .mbody,.tdpage .mbody{padding-top:0;padding-right:max(16px,calc((100% - 640px)/2));padding-left:max(16px,calc((100% - 640px)/2))}
+.tkpage .rempty{min-height:0;padding-top:64px}
+.tkpage .mloading,.tdpage .mloading{margin-top:var(--s4)}
+.ui .tktitle{font:700 30px/36px var(--sans);letter-spacing:-.02em}
+.ui div h1[tabindex="-1"]:focus-visible{outline:0}
+.tkbar{display:flex;gap:4px;margin-top:12px}
+.tkbar i{flex:1 1 0;min-width:8px;height:8px;border-radius:4px}
+.tkbar .is-done{background:var(--tk-done)}
+.tkbar .is-review{background:var(--tk-review)}
+.tkbar .is-progress{background:var(--tk-progress)}
+.tkbar .is-rest{background:var(--line)}
+.ui .tkcount{margin:6px 0 16px;color:var(--muted);font:400 14px/20px var(--sans);font-variant-numeric:tabular-nums}
+.ui .tkfirst{display:block;width:100%;padding:14px 16px 16px;border:0;border-radius:20px;background:none;box-shadow:0 0 0 1px var(--line);color:var(--text);text-align:left;cursor:pointer}
+.tktop{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-height:26px}
+.tklabel{color:var(--muted);font:600 13px/18px var(--sans)}
+.tkpill{flex:none;padding:0 11px;border-radius:13px;background:var(--card);font:650 13px/26px var(--sans);font-variant-numeric:tabular-nums}
+.tkpill.warn{background:color-mix(in srgb,var(--danger) 13%,var(--ground));color:var(--danger)}
+.tkbig{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin:2px 0 4px;overflow-wrap:anywhere;font:650 20px/26px var(--sans)}
+.tkmeta{display:flex;align-items:center;gap:7px;min-width:0;margin-top:8px;color:var(--muted);font:400 14px/20px var(--sans)}
+.tkstatus{flex:none}
+.tkmeta .tkteam{margin-left:8px}
+.ui .tkhead{display:flex;align-items:baseline;gap:7px;margin:18px 2px 8px;font:650 15px/20px var(--sans)}
+.tkhead span{color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
+.tkgroup{padding:4px 14px;border-radius:18px;background:var(--card)}
+.ui .tkrow{display:flex;align-items:center;gap:12px;width:100%;min-width:0;padding:11px 0;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
+.ui .tkrow+.tkrow{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
 .tktext{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0}
-.tkname{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;font:500 16px/22px var(--sans)}
-.tkline{display:flex;min-width:0;color:var(--muted);font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
+.tkname{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;font:600 16px/21px var(--sans)}
+.tkline{display:flex;gap:8px;min-width:0;margin-top:2px;color:color-mix(in srgb,var(--text) 66%,var(--card));font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
 .tkteam{overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap}
-.tkdue{flex:none;white-space:pre}
-.tkline.warn{color:var(--danger)}
-.tkrow>svg{flex:none;color:var(--muted)}
-.tkmore{margin:var(--s3) 6px 0;color:var(--muted);font:400 13px/18px var(--sans)}
+.tkdue{flex:none}
+.tkdue.warn{color:var(--danger);font-weight:600}
+.ui .tdext{display:grid;place-items:center;flex:none;width:44px;height:44px;margin-left:auto;padding:0;border:0;border-radius:12px;background:none;color:var(--ink);cursor:pointer}
+.ui .tdext[hidden]{display:none}
+.ui .tdtitle{margin-top:6px;overflow-wrap:anywhere;font:700 27px/33px var(--sans);letter-spacing:-.018em}
+.ui .tdteam{margin-top:4px;overflow-wrap:anywhere;color:var(--muted);font:400 14px/20px var(--sans)}
+.tdchips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.tdchip{display:inline-flex;align-items:center;gap:8px;min-width:0;min-height:36px;padding:0 13px;border-radius:18px;background:var(--card);font:600 14px/20px var(--sans);font-variant-numeric:tabular-nums}
+.tdchip>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tdchip.warn{background:color-mix(in srgb,var(--danger) 12%,var(--ground));color:var(--danger)}
+.tdcard{margin-top:14px;padding:16px;border-radius:18px;background:var(--card);font:400 16px/24px var(--sans)}
+.tdmd{overflow-wrap:anywhere}
+.tdmd>*+*{margin-top:12px}
+.tdmd>.tdchecks{margin-top:0}
+.tdmd h3{font:700 1em/1.5 var(--sans)}
+.ui .tdmd :is(ul,ol){padding-left:22px}
+.ui .tdmd .tdchecks{padding-left:0;list-style:none}
+.ui .tdmd .tdchecks>li:not(.tdck){margin-left:34px}
+.ui .tdmd .tdck>ul{margin-left:34px}
+.tdckrow{display:flex;align-items:flex-start;gap:12px;min-height:34px;padding:5px 0}
+.tdbox{display:grid;place-items:center;flex:none;width:22px;height:22px;margin-top:1px;border-radius:7px;box-shadow:inset 0 0 0 2px var(--muted)}
+.tdbox[aria-label="Done"]{background:var(--accent);box-shadow:none;color:var(--on-accent)}
+.tdckwords{min-width:0}
+.tdbox[aria-label="Done"]+.tdckwords{color:var(--muted)}
+.tdmd a,.tdmd [role="link"]{color:var(--ink);text-decoration:underline;cursor:pointer}
+.tdmd code{font-size:.9em}
+.tdmd pre{padding:10px 12px;border-radius:10px;background:var(--ground);white-space:pre-wrap;font-size:13px;line-height:20px}
+.tdcard .tbl thead th{background:var(--ground)}
+.tdcomments{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:10px}
+.tdcm{display:flex;align-items:flex-start;gap:10px;min-width:0}
+.tdav{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:50%;background:var(--tk-face);font:700 12px/16px var(--sans)}
+.tdbubble{width:fit-content;max-width:100%;min-width:0;padding:9px 14px 11px;border-radius:6px 18px 18px 18px;background:var(--card);font:400 15px/21px var(--sans)}
+.tdwho{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:8px;overflow-wrap:anywhere}
+.tdwho b{font-weight:650}
+.tdwho span{color:var(--muted);font-size:13px}
+.tddock:empty{display:none}
 /* The person's row at the foot of the menu, which opens Settings */
 .merow{display:flex;align-items:center;gap:10px;flex:none;width:100%;height:56px;margin:var(--s1) 0 var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);text-align:left;cursor:pointer}
 .merow .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:var(--you);color:var(--you-ink);font:600 13px/18px var(--sans)}
