@@ -1169,25 +1169,25 @@ Overrules: the masked address in the app's cards.
 Decision: the side menu shows "Notion pages" and right below it "My tasks", which leaves Settings. The list gets a search, filters by due date, workspace, team, status and priority, a sort order, and "Show more" in long groups. Workspace and team are offered only to a person who has more than one. The drawing (boards-25dec, tasks) is approved.
 Decided by: owner. Why: "move my tasks to the sidebar besides the pages, call pages, Notion pages"; "when you have 100, it doesn't show all 100 at once"; "add all filters options that make sense".
 Overrules: in D-149 and D-155, My tasks as the first row of Settings.
-Status: in work, 2026-12-25.
+Status: done, 2026-12-25.
 
 ### D-160 2026-12-25 Asking about selected words on a page
 
 Decision: selected words on a Notion page get one small button, Ask, in the look of the selection bar in the chat, and the big Ask Rais button hides meanwhile. Ask opens a field at the words. The question goes to the main chat with the quoted words, the reader stays on the page, and a note says when it was sent and when Rais answered, with a way to the chat. The drawing (boards-25dec, ask) is approved with one button in place of two.
 Decided by: owner. Why: "the user stays on the page"; "not the same ask raise button, because then you have two buttons"; "Isn't quote and ask the same thing there?".
 Rules out: a second Ask Rais button at the words, and Quote beside Ask.
-Status: in work, 2026-12-25.
+Status: done, 2026-12-25.
 
-### D-161 2026-12-25 The Rais film in the one word, one picture style, without a voice
+### D-161 2026-12-25 The Rais film: one line, one picture, calm, no voice
 
-Decision: the film follows the reel the owner sent. One line and one picture per shot, black and white cut-outs on flat grounds, hard cuts on the beat, with Rais as the hero and the real app cards shown large. No voiceover; large, easy to read text and a self-made beat carry it.
-Decided by: owner. Why: the first cut "does the job, but it's really boring"; "I basically need the same thing ... a bit more focus on the actual job"; on the voices "They all suck. Let's use 0 voiceover and easy to read texts instead then".
+Decision: the film follows the look of the reel the owner sent: one line and one picture per shot, black and white cut-outs on flat grounds, large and easy to read text, Rais as the hero. It is calm: no beat, nothing that pulses, no voiceover, no loose arcs or marks. App cards stand upright and follow the real screens. Its story is "Who is this old man?": one day of his as clues, partly a walkthrough of what he does, the name at the end, then the invitation to ask him. English, for UzSU UK and Germany, about 70 seconds.
+Decided by: owner. Why: the first cut "does the job, but it's really boring"; on the voices "They all suck"; on the beat "we'r gonna be showing that to UzSU Students, not on a party rave"; on the story of the key "doesnt make sense to me I don't get it neither will others"; a 30 second film "kinda doesnt tell about most things"; on the new story "I like it".
 Overrules: in D-150, the calm film of about 90 seconds with the app in a phone; in D-157, "Its length, format and style stay".
-Rules out: a voiceover (one old and three young ElevenLabs voices were turned down), film characters of others, the paid $30 set.
-Status: partial, 2026-12-25. A sample of 22 to 28 seconds is in work; nothing is posted without the owner's word.
+Rules out: a voiceover, a beat, film characters of others, the paid $30 set, a story only insiders understand.
+Status: partial, 2026-12-25. Look and story chosen, the film with the new words is not built; nothing is posted without the owner's word.
 
 ### D-162 2026-12-25 Our own video editor, outside this repository
 
 Decision: films are made with an own setup in ~/develop/video-studio after the five steps of the owner's second reference video, on HyperFrames (Apache-2.0). Remotion was allowed by the owner as a nonprofit; HyperFrames was taken because it is free for everybody and renders web pages as the present film setup does ("use the one that's best, I guess"). ElevenLabs is approved for sound to text and, if ever wanted, voices; the owner adds money when needed.
 Decided by: owner. Why: "good baseline for our overall video editing setup"; "we will need it for later".
-Status: partial, 2026-12-25. Folder, tool and guides installed; player, storyboard, beat render and skill not built.
+Status: done, 2026-12-25, tried on a made clip and one finished video. Not tried on a raw phone recording; music is mixed by hand.
