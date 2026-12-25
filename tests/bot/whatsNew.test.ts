@@ -136,10 +136,10 @@ describe('/whatsnew', () => {
     expect(h.tg.messagesTo(DE_MEMBERS)).toHaveLength(1);
     expect(h.tg.message(DE_MEMBERS, messageId).html).toBe(SECOND_HTML);
     expect(h.tg.message(DE_MEMBERS, messageId).html.startsWith(`${HEADER} · 2/8\n\n`)).toBe(true);
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.31');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.27');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.32');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.25');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.32');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.28');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.33');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.26');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.9<');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.1<');
     expect(buttonsOf(h, DE_MEMBERS, messageId)).toEqual([
@@ -222,9 +222,9 @@ describe('the whats_new tool', () => {
 
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.34","date":"24 Dec 2026"');
+    expect(result.content).toContain('"version":"0.35","date":"25 Dec 2026"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.36', '0.35', '0.34']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.37', '0.36', '0.35']);
     expect(result.json.notes![0]!.version).toBe(PATCH_NOTES.at(-1)!.version);
     expect(result.json.notes![0]!.date).toBe(formatNoteDate(PATCH_NOTES.at(-1)!.date));
     expect(result.json.notes![0]).toMatchObject({ title: PATCH_NOTES.at(-1)!.title, items: PATCH_NOTES.at(-1)!.items });
@@ -239,7 +239,7 @@ describe('the whats_new tool', () => {
     expect(result.isError).toBe(false);
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(2).map((note) => note.id));
     expect(Object.keys(result.json.notes![0]!).sort()).toEqual(['date', 'id', 'items', 'title', 'version']);
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.36', '0.35']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.37', '0.36']);
   });
 
   it('returns one exact version when asked, with its date, and refuses an unknown version', async () => {
@@ -279,7 +279,7 @@ describe('the whats_new tool', () => {
     expect(offered).toContain('whats_new');
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.34","date":"24 Dec 2026"');
+    expect(result.content).toContain('"version":"0.35","date":"25 Dec 2026"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
   });
 });

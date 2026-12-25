@@ -131,10 +131,14 @@ describe('the Notion pages in the app', () => {
     for (const person of [AMINA, MEMBER]) {
       expect([await ask(server, 'pages', {}, person), await ask(server, 'pages_search', { query: 'start' }, person)]).toEqual([[200, { state: 'none' }], [200, { state: 'none' }]]);
       expect(await ask(server, 'notion_page', { id: START }, person)).toEqual(REFUSED);
+      const [, list] = (await ask(server, 'conversations', {}, person)) as [number, Record<string, unknown>];
+      expect('pages' in list).toBe(false);
     }
     expect(de.viewReads).toEqual([]);
 
     expect(await opened(server, START, BEK)).toBe('Start here');
+    const [, withBranch] = (await ask(server, 'conversations', {}, BEK)) as [number, Record<string, unknown>];
+    expect(withBranch.pages).toBe(true);
     for (const { chatId } of register.groups) tg.setStatus(chatId, BEK, 'left');
     expect(await ask(server, 'pages', {}, BEK)).toEqual(REFUSED);
     expect(await ask(server, 'notion_page', { id: START }, BEK)).toEqual(REFUSED);
@@ -228,37 +232,99 @@ describe('the Notion pages in the app', () => {
     for (const query of ['x'.repeat(101), '  ', 7]) expect((await ask(server, 'pages_search', { query }))[0]).toBe(400);
   });
 
-  it('stay for ten minutes, then for a day while Notion does not answer', async () => {
+  it('keep a settled page for a day, the tree and an unsettled page for ten minutes, and warm each home page', async () => {
     const { server, de } = await branches();
     await registered(server, MEMBER, 'DE');
     const { now } = server.h;
     const first = now.value.getTime();
+    const MINUTE = 60_000;
+    // Edited a minute before its first read: not settled yet, so only ten minutes.
+    de.tree = germany().map((node) => (node.id === WEEK1 ? { ...node, lastEditedTime: new Date(first - MINUTE) } : node));
     const at = async (ms: number): Promise<unknown> => {
       now.value = new Date(first + ms);
       const [, listed] = (await ask(server, 'pages')) as [number, { state: string; branches?: { stale?: true }[] }];
       const [, read] = (await ask(server, 'notion_page', { id: START })) as [number, { state: string; stale?: true }];
       return [listed.state, listed.branches?.[0]?.stale, read.state, read.stale];
     };
-    const MINUTE = 60_000;
 
-    expect(await at(0)).toEqual(['ok', undefined, 'ok', undefined]);
+    // The list reads the home page ahead, and the page asked for next takes that read.
+    now.value = new Date(first);
+    de.viewReads.length = 0;
+    const [, listed0] = (await ask(server, 'pages')) as [number, { state: string; branches?: { stale?: true }[] }];
+    const warmed = [...de.viewReads];
+    const [, read0] = (await ask(server, 'notion_page', { id: START })) as [number, { state: string; stale?: true }];
+    expect([listed0.state, listed0.branches?.[0]?.stale, read0.state, read0.stale, warmed, [...de.viewReads]]).toEqual(['ok', undefined, 'ok', undefined, ['tree', START], ['tree', START]]);
+    de.viewReads.length = 0;
+    await ask(server, 'pages');
+    expect(de.viewReads).toEqual([]);
+
+    expect(await opened(server, WEEK1)).toBe('Week 1');
+    expect(de.viewReads).toEqual([WEEK1]);
+    de.viewReads.length = 0;
+
+    // After ten minutes the tree is read again, the settled home page is not, and the unsettled page is.
+    expect(await at(10 * MINUTE)).toEqual(['ok', undefined, 'ok', undefined]);
+    expect(de.viewReads).toEqual(['tree']);
+    de.viewReads.length = 0;
+    expect(await opened(server, WEEK1)).toBe('Week 1');
+    expect(de.viewReads).toEqual([WEEK1]);
+    de.viewReads.length = 0;
+
+    // The settled home page is still served after a whole day away from Notion, then read anew when that day ends.
+    expect(await at(23 * 60 * MINUTE)).toEqual(['ok', undefined, 'ok', undefined]);
+    expect(de.viewReads).toEqual(['tree']);
+    de.viewReads.length = 0;
+    now.value = new Date(first + DAY);
+    de.viewReads.length = 0;
+    const [, listedDay] = (await ask(server, 'pages')) as [number, { state: string; branches?: { stale?: true }[] }];
+    const refreshed = [...de.viewReads];
+    const [, readDay] = (await ask(server, 'notion_page', { id: START })) as [number, { state: string; stale?: true }];
+    expect([listedDay.state, listedDay.branches?.[0]?.stale, readDay.state, readDay.stale, refreshed, [...de.viewReads]]).toEqual(['ok', undefined, 'ok', undefined, ['tree', START], ['tree', START]]);
+    de.viewReads.length = 0;
+
     de.viewError = new NotionError('Notion could not be reached');
-    expect(await at(10 * MINUTE - 1)).toEqual(['ok', undefined, 'ok', undefined]);
+    server.h.logs.length = 0;
+    expect(await at(DAY + 10 * MINUTE - 1)).toEqual(['ok', undefined, 'ok', undefined]);
+    expect(de.viewReads).toEqual([]);
+    expect(await at(DAY + 10 * MINUTE)).toEqual(['ok', true, 'ok', true]);
+    expect(de.viewReads).toEqual(['tree']);
+    de.viewReads.length = 0;
+    expect(await at(DAY + DAY)).toEqual(['ok', true, 'ok', true]);
     expect(de.viewReads).toEqual(['tree', START]);
-    expect(await at(10 * MINUTE)).toEqual(['ok', true, 'ok', true]);
-    expect(await at(DAY)).toEqual(['ok', true, 'ok', true]);
-    expect(await at(DAY + 1)).toEqual(['down', undefined, 'down', undefined]);
+    expect(server.h.logs.join('')).toContain('notion_page_failed');
+    de.viewReads.length = 0;
+    expect(await at(DAY + DAY + 1)).toEqual(['down', undefined, 'down', undefined]);
+
     de.viewError = null;
-    expect(await at(DAY + MINUTE)).toEqual(['ok', undefined, 'ok', undefined]);
+    expect(await at(DAY + DAY + MINUTE)).toEqual(['ok', undefined, 'ok', undefined]);
+    expect(de.viewReads).toEqual(['tree', START]);
+    de.viewReads.length = 0;
 
     // An edit is shown as soon as the tree tells of it, however fresh the kept page is.
-    now.value = new Date(first + DAY + 6 * MINUTE);
+    now.value = new Date(first + 2 * DAY + 6 * MINUTE);
     expect(await opened(server, WEEK1)).toBe('Week 1');
-    de.tree = germany().map((node) => (node.id === WEEK1 ? { ...node, lastEditedTime: new Date('2026-11-09T12:00:00.000Z') } : node));
-    now.value = new Date(first + DAY + 11 * MINUTE);
+    de.tree = germany().map((node) => (node.id === WEEK1 ? { ...node, lastEditedTime: new Date('2026-11-10T12:00:00.000Z') } : node));
+    now.value = new Date(first + 2 * DAY + 11 * MINUTE);
     de.viewReads.length = 0;
     expect(await opened(server, WEEK1)).toBe('Week 1');
     expect(de.viewReads).toEqual(['tree', WEEK1]);
+
+    // The list answers while the home page it reads ahead still waits for Notion.
+    now.value = new Date(first + 3 * DAY + 2 * MINUTE);
+    de.viewReads.length = 0;
+    const listed = de.listTree.bind(de);
+    let release = (): void => {};
+    de.listTree = async () => {
+      const tree = await listed();
+      de.viewGate = new Promise<void>((resolve) => (release = resolve));
+      return tree;
+    };
+    const [, pending] = (await ask(server, 'pages')) as [number, { state: string }];
+    const waited = [...de.viewReads];
+    release();
+    de.viewGate = Promise.resolve();
+    de.listTree = listed;
+    expect([pending.state, waited]).toEqual(['ok', ['tree', START]]);
   });
 
   it('are read once for everybody who asks at the same time, two at most for one person', async () => {
@@ -269,15 +335,15 @@ describe('the Notion pages in the app', () => {
     let open = (): void => undefined;
     de.viewGate = new Promise((resolve) => (open = resolve));
 
-    const own = [1, 2, 3].map(() => ask(server, 'notion_page', { id: START }));
-    const other = ask(server, 'notion_page', { id: START }, BEK);
+    const own = [1, 2, 3].map(() => ask(server, 'notion_page', { id: WEEK1 }));
+    const other = ask(server, 'notion_page', { id: WEEK1 }, BEK);
     // One of the three is refused while the two others still wait for Notion.
     expect((await Promise.race(own))[0]).toBe(429);
     open();
     const statuses = (await Promise.all([...own, other])).map(([status]) => status).sort();
 
     expect(statuses).toEqual([200, 200, 200, 429]);
-    expect(de.viewReads).toEqual(['tree', START]);
+    expect(de.viewReads).toEqual(['tree', START, WEEK1]);
   });
 
   it('are opened 30 times a minute by one person', async () => {
@@ -352,7 +418,7 @@ describe('a page Ask Rais is pressed on', () => {
     expect(body).toMatchObject({ question: { mentions: [week, { name: 'Gala' }, { name: 'Packing list' }] }, answer: { markdown: 'Meet the keepers.' } });
     expect(body).not.toHaveProperty('dropped');
     expect(await h.rawStore.recentMentions(MEMBER, 5)).toEqual(named(WEEK2, GALA, id(50)).mentions);
-    expect(JSON.stringify(await h.rawStore.getChatMessage(MEMBER, null, (body.question as { id: number }).id))).not.toMatch(/lighthouse|raincoat|Week 2|Gala/);
+    expect(JSON.stringify(await h.rawStore.getChatMessage(MEMBER, null, body.question.id))).not.toMatch(/lighthouse|raincoat|Week 2|Gala/);
     expect(h.logs.join('')).not.toMatch(/lighthouse|raincoat|Week 2|Gala/);
   });
 

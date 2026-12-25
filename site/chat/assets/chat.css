@@ -1435,9 +1435,9 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .merow>svg{color:var(--muted)}
 @media (hover:hover) and (pointer:fine){.merow:hover{background:var(--hover)}}
 .merow.on{background:var(--mark)}
-/* Settings is what is on screen, so no chat is marked beside it. */
-.drawer:has(>.merow.on) :is(.mainrow.on,.trow.on){--fill:var(--card)}
-.drawer:has(>.merow.on) .trow.on{--fill:transparent}
+/* Settings or Pages is what is on screen, so no chat is marked beside it. */
+.drawer:has(>.merow.on) :is(.mainrow.on,.trow.on),.drawer:has(>.pagesrow.on) :is(.mainrow.on,.trow.on){--fill:var(--card)}
+.drawer:has(>.merow.on) .trow.on,.drawer:has(>.pagesrow.on) .trow.on{--fill:transparent}
 @media (prefers-reduced-motion:reduce){
   .mempop .popm,.dlg{animation:fadeIn .12s linear both}
   .sw,.sw::after{transition:none}
@@ -1863,3 +1863,4 @@ button.pgtogarrow::after{content:"";position:absolute;inset:-8px}
 .ui .pgnext{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:56px;padding:12px 16px;border:1px solid var(--line);border-radius:18px;background:none;color:var(--text);text-align:left;cursor:pointer}
 .pgnext .pgkey{font:600 13px/18px var(--sans)}
 .pgnext .pgname{font:650 16px/22px var(--sans)}
+@media (hover:hover) and (pointer:fine){.ui .pghero:hover{background:color-mix(in srgb,var(--tile-ink) 4%,var(--card))}.ui .pgtile:hover{background:color-mix(in srgb,var(--tile-ink) 6%,var(--tone))}.ui .pgrow:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}}

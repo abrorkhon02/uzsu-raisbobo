@@ -13,6 +13,8 @@ import { NotionError, type NotionBlockNode, type NotionTreeNode } from './types'
 // Notion and kept in memory only.
 
 const FRESH_MS = 10 * 60 * 1000;
+/** A page read at least this long after its edit time stays good for a day while that edit time is unchanged. */
+const SETTLED_MS = 2 * 60 * 1000;
 /** How long a kept tree or page is served when Notion does not answer. */
 const KEPT_MS = 24 * 60 * 60 * 1000;
 /** After a failed read Notion is left alone this long, so a broken one does not hold its queue. */
@@ -325,12 +327,19 @@ class KeptReads<T> {
   constructor(
     private readonly now: () => number,
     private readonly onError: (error: unknown) => void,
+    /** How long a kept value of a version stays fresh, ten minutes by default. */
+    private readonly freshFor: (version: string, at: number) => number = () => FRESH_MS,
   ) {}
+
+  /** Whether this key holds a fresh value of this version. */
+  covers(key: string, version: string): boolean {
+    const kept = this.kept.get(key);
+    return kept !== undefined && kept.version === version && this.now() - kept.at < this.freshFor(version, kept.at);
+  }
 
   /** What `load` gives for this key; a kept value of another `version` is not fresh. */
   async read(key: string, version: string, load: () => Promise<T>): Promise<Read<T>> {
-    const kept = this.kept.get(key);
-    if (kept !== undefined && kept.version === version && this.now() - kept.at < FRESH_MS) return { state: 'ok', value: kept.value, stale: false };
+    if (this.covers(key, version)) return { state: 'ok', value: this.kept.get(key)!.value, stale: false };
     if (this.now() - (this.failed.get(key) ?? -Infinity) < RETRY_MS) return this.last(key);
     const asked = this.running.get(key);
     if (asked !== undefined) return asked;
@@ -406,7 +415,9 @@ export class NotionView {
     const { clock, logger } = options;
     const now = (): number => clock().getTime();
     this.trees = new KeptReads(now, (error) => logError(logger, error, 'notion_tree_failed'));
-    this.contents = new KeptReads(now, (error) => logError(logger, error, 'notion_page_failed'));
+    this.contents = new KeptReads(now, (error) => logError(logger, error, 'notion_page_failed'), (version, at) =>
+      at - Date.parse(version) >= SETTLED_MS ? KEPT_MS : FRESH_MS,
+    );
   }
 
   /** The branches this person reads, their own first. The register entry must be proven by its Telegram id: one attached by username says nothing here. */
@@ -456,9 +467,20 @@ export class NotionView {
       branches: found.keys.map((key) => {
         const branch = found.open.find((each) => each.key === key);
         const named = { key, name: BRANCH_NAMES[key] };
-        return branch === undefined ? { ...named, down: true, home: null, groups: [], pages: [] } : { ...named, ...(branch.stale ? { stale: true as const } : {}), ...branch.view.overview() };
+        if (branch === undefined) return { ...named, down: true, home: null, groups: [], pages: [] };
+        const overview = branch.view.overview();
+        this.warmHome(key, branch.view, overview.home);
+        return { ...named, ...(branch.stale ? { stale: true as const } : {}), ...overview };
       }),
     };
+  }
+
+  /** Reads the home page of a branch ahead while it is not kept; its failure is only logged. */
+  private warmHome(key: KnowledgeWorkspace, view: BranchView, home: Card | null): void {
+    if (home === null) return;
+    const node = view.page(home.id);
+    if (node === null || this.contents.covers(`${key}:${home.id}`, node.lastEditedTime.toISOString())) return;
+    void this.content(key, node);
   }
 
   async group(reader: PageReader, id: string): Promise<({ state: 'ok'; stale?: true } & NonNullable<ReturnType<BranchView['group']>>) | Down | Closed> {
