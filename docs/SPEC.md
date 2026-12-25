@@ -1878,7 +1878,11 @@ shows a microphone, only where the browser records `audio/webm` with Opus,
 clock, live level bars, send) in the composer's place and, once that is on
 screen, asks for the microphone; send is disabled until the microphone runs. A
 refused, missing or failing microphone shows one line where refusals of files
-stand. Recording stops by itself at 295 seconds, when the page is hidden or left,
+stand. Telegram on the iPhone keeps a permission of its own per bot and never asks
+again once it was refused: when it answers `web_app_check_media_access` with a denied
+microphone, the line takes the whole width and has the button `Allow`, which opens
+the bot's profile with the switch (`site/chat/assets/micAccess.js`). Switched on, the
+line goes. Other versions of Telegram do not answer, and the line stands without it. Recording stops by itself at 295 seconds, when the page is hidden or left,
 when the system ends the track and when it keeps it muted for more than a second,
 and keeps what it has; stopping releases the microphone. Cancel and a send
 under one second drop the recording. From the tap on send until the
@@ -2720,9 +2724,15 @@ next message no longer replies to its source; the model then says that without a
   as that name followed by the address in full. The stored payload keeps the address for the press, which runs only after a
   fresh exec check of the asker in the card's chat. A press on an already-satisfied membership
   ends with "<person> is already in <place>. Nothing changed." and no change. A Linear permission
-  refusal ends the card with the fixed line "Rais's Linear key in <workspace> cannot invite
-  people. A workspace admin needs to give Rais an admin key."; no Linear error text reaches the
-  chat. Logs carry the event, the workspace label and whether the person was an existing user,
+  refusal ends the card with the fixed line "Linear refused this in <workspace>. Nothing changed.";
+  no Linear error text reaches the chat, and the log keeps Linear's short error code only.
+
+  On the Free plan everybody in a Linear workspace is an admin, so a new person joins as one there and the card says
+  "Role: admin" (D-152). The plan is read when the card is made and again right before the invite is sent. Only a workspace
+  Linear itself reports without a subscription and without a running trial counts as Free: on any other plan the invite
+  goes out as a member's, also from a card that said admin (its result then says so), and when Linear does not say the plan nothing is sent. A guest
+  invite to a Free workspace is refused with the reason, since the plan has no guests.
+  Logs carry the event, the workspace label, the role and whether the person was an existing user,
   never an address. The card is stored in the chat memory with addresses redacted, and so is
   every later text of the card: the pending edit, the result edit and the fallback result message.
   Invites are private-only (R1): in a group the tool answers "Invites work in a private chat with
@@ -2737,13 +2747,17 @@ next message no longer replies to its source; the model then says that without a
   no edited message, no `blockquote` or `expandable_blockquote` entity, and a reply only to one of
   Rais's own text messages. The transcript of an own voice message joins the asker's text; a voice
   message that is not heard clears the flag, and the replied-to Rais message never counts as the
-  asker's words. A public Google file read or search results in the turn clear it too. The tool
-  checks only that flag (and exec); any other turn is refused with a line asking for the invite as
-  a plain message or voice message of its own. On top of it the address, or the register name or
-  `@username`, must be written in the asker's text (case ignored, as a whole: a longer address that
-  contains it does not count), and so must the resolved team and the full project name.
+  asker's words. A public Google file read or search results in the turn clear it too. This binds
+  only an address the people register does not know: the turn must carry the flag, and the address
+  must be written in the asker's text of this message or of an earlier one of the chat that the
+  model was given word for word, forwards left out (case ignored, as a whole: a longer address that
+  contains it does not count). Someone of the register needs neither, and the team, project and
+  role are taken from the conversation (D-154): the card names all of them and only the exec's
+  press sends the invite. Earlier messages count with their captions and pasted quotes.
 
-  Destination and role (R3): a team named by a key that exists in more than one workspace counts
+  Destination and role (R3), read in the current message: one that names no team leaves the proposed
+  team, with its workspace, to the card, and one that names another team (its name, or its key in
+  capitals) is refused. A team named by a key that exists in more than one workspace counts
   only when written as WORKSPACE:KEY (the whole qualifier before the colon is one token of letters,
   digits, `_` and `-`, equal to the workspace label ignoring case, so ARCHIVE_EU:OPS is not EU:OPS).
   A written WORKSPACE:KEY for the proposed team's key is binding: when no such token names the
@@ -2752,8 +2766,9 @@ next message no longer replies to its source; the model then says that without a
   workspaces; otherwise the answer asks which workspace. The role is read by a conservative rule,
   with no negation parsing: with G = the typed text has a guest word (guest, Gast, mehmon, гость and
   their forms), M = it has a member word, N = it has any negation word (not, no, kein, nicht, emas,
-  не and the like), G without M and without N is a guest, no G is a member, and anything else (G with
-  M, or G with N) is asked back, as is a member invite whose text asks for a guest.
+  не and the like), G without M and without N is a guest, no G leaves the proposed role to the card,
+  and anything else (G with M, or G with N) is asked back, as is a member invite whose text asks for a guest,
+  and a retry ("try again") without a role after an earlier Linear message that asked for a guest.
   A written WORKSPACE:KEY token with no team proposed is asked back before any card: the written destination always binds.
 
   Group reads (R4): in a group a project is listed or read only when every one of its teams is in
@@ -2816,8 +2831,8 @@ next message no longer replies to its source; the model then says that without a
   team <T>.", "<person> is already in project <P>.", "Could not add <person> to project <P>.")
   (a lost answer reads as above) and writes one `action_log` row per target with identifier `team:<name>` or `project:<name>`
   cut to 32 characters and that target's outcome. The card fails only when every target failed (R6): the failed card then
-  still shows one "Could not add ..." line per target (followed by the fixed no-admin line when
-  the first error was a permission refusal) and each target gets its own `action_log` row marked
+  still shows one "Could not add ..." line per target (followed by the line of a refusal when
+  the first error was one and no answer was lost) and each target gets its own `action_log` row marked
   failed or unconfirmed. A workspace invite keeps one row without an identifier.
 
   Accepted residual: `projectUpdate.memberIds` replaces the member list, so a member added by

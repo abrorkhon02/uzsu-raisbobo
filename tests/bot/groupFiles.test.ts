@@ -1002,7 +1002,7 @@ describe('a turn that opened a file', () => {
     expect(errorOf(h, 3)).toEqual({
       is_error: true,
       content: refusal(
-        "Linear invites are proposed only from a plain message the person typed or their own voice message: no file, photo, audio file, forward, quote, edit or search in the turn, and no reply to anyone else's message. Tell them to send the invite as a plain message or voice message of its own. Nothing was proposed.",
+        "The people register does not know this address, so it is taken only from a plain message or voice message of the person: no file, photo, forward, quote, edit or search in the turn, and no reply to anyone else's message. Ask them to send the address as a message of its own. Nothing was proposed.",
       ),
     });
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);

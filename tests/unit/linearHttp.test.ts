@@ -646,6 +646,7 @@ describe('HttpLinearClient', () => {
       json({ data: { organizationInviteCreate: { success: true } } }),
       json({ data: { users: { nodes: [] } } }),
       json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+      json({ data: { organization: { subscription: { id: 's1' }, trialEndsAt: null } } }),
       json({ errors: [{ message: 'Forbidden: you need admin access to invite users', extensions: { code: 'FORBIDDEN' } }], data: null }),
     ]);
 
@@ -655,7 +656,7 @@ describe('HttpLinearClient', () => {
     expect(error).toBeInstanceOf(LinearError);
     expect((error as LinearError).code).toBe('FORBIDDEN');
     expect((error as LinearError).message).not.toContain('admin access');
-    expect(sent[5]!.variables).toEqual({ input: { email: address, role: 'guest' } });
+    expect(sent[6]!.variables).toEqual({ input: { email: address, role: 'guest' } });
   });
 
   it('sends no invite when the address has an open invite on a later page or a user, and ignores expired and accepted invites', async () => {
@@ -673,6 +674,48 @@ describe('HttpLinearClient', () => {
     expect(await linear.inviteToWorkspace({ email: address, role: 'member' })).toBe('existing');
     expect(sent.some((request) => request.query.includes('organizationInviteCreate'))).toBe(false);
     expect(sent).toHaveLength(4);
+  });
+
+  it('sends an admin invite only where Linear itself says the plan is Free', async () => {
+    const address = 'new' + '@' + 'example.test';
+    const plan = async (organization: unknown) => {
+      const { linear, sent } = client([
+        json({ data: { users: { nodes: [] } } }),
+        json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+        json({ data: { organization } }),
+        json({ data: { organizationInviteCreate: { success: true } } }),
+      ]);
+      const outcome = await linear.inviteToWorkspace({ email: address, role: 'admin' }).catch((e: unknown) => (e as LinearError).code);
+      return [outcome, (sent[3]?.variables as { input?: { role?: string } } | undefined)?.input?.role];
+    };
+
+    expect([
+      await plan({ subscription: null, trialEndsAt: null }),
+      await plan({ subscription: null, trialEndsAt: '2020-01-01T00:00:00.000Z' }),
+      await plan({ subscription: null, trialEndsAt: '2999-01-01T00:00:00.000Z' }),
+      await plan({ subscription: { id: 's1' }, trialEndsAt: null }),
+      await plan({ trialEndsAt: null }),
+      await plan({ subscription: null, trialEndsAt: 1798000000 }),
+      await plan(null),
+    ]).toEqual([
+      ['invited', 'admin'],
+      ['invited', 'admin'],
+      ['invited_as_member', 'user'],
+      ['invited_as_member', 'user'],
+      ['BAD_RESPONSE', undefined],
+      ['BAD_RESPONSE', undefined],
+      ['BAD_RESPONSE', undefined],
+    ]);
+  });
+
+  it('reads the plan anew before the retry of an invite, and gives a Free workspace no guest', async () => {
+    const start = () => [json({ data: { users: { nodes: [] } } }), json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } })];
+    const plan = (subscription: unknown) => json({ data: { organization: { subscription, trialEndsAt: null } } });
+    const { linear, sent } = client([...start(), plan(null), new Response('', { status: 429, headers: { 'retry-after': '1' } }), plan({ id: 's1' }), json({ data: { organizationInviteCreate: { success: true } } }), ...start(), plan(null)]);
+
+    expect(await linear.inviteToWorkspace({ email: 'upgraded@example.test', role: 'admin' })).toBe('invited_as_member');
+    expect(await linear.inviteToWorkspace({ email: 'visitor@example.test', role: 'guest' }).catch((e: unknown) => (e as LinearError).reason)).toBe('guest_on_free');
+    expect(sent.flatMap(({ variables }) => (variables as { input?: { role: string } }).input?.role ?? [])).toEqual(['admin', 'user']);
   });
 
   it('reconciles an invite whose answer was lost by the same check, and rethrows when no invite is found', async () => {
@@ -809,10 +852,10 @@ describe('HttpLinearClient', () => {
     const noInvite = () => json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } });
     const { linear, sent } = client([noUser(), noInvite(), new Response('', { status: 429, headers: { 'retry-after': '1' } }), json({ data: { organizationInviteCreate: { success: true } } })]);
     let calls = 0;
-    const error = (await linear.inviteToWorkspace({ email: address, role: 'member', authorize: () => Promise.resolve(++calls === 1) }).catch((e: unknown) => e)) as LinearError;
+    const error = (await linear.inviteToWorkspace({ email: address, role: 'member', authorize: () => Promise.resolve(++calls <= 2) }).catch((e: unknown) => e)) as LinearError;
 
     expect(error.code).toBe('ACCESS_LAPSED');
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
     expect(sent.filter((request) => request.query.includes('organizationInviteCreate'))).toHaveLength(1);
   });
 

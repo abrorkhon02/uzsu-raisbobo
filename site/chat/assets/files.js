@@ -231,9 +231,10 @@ export function trayItem(file) {
   if (file.status === 'error') {
     return el(
       'span',
-      { class: 'pend err', role: 'listitem', 'data-id': file.key },
+      { class: file.allow === true ? 'pend err wide' : 'pend err', role: 'listitem', 'data-id': file.key },
       el('span', { class: 'tile err', 'aria-hidden': 'true' }, icon('alert')),
       el('span', { class: 'file-t' }, el('span', { class: 'file-n' }, file.name), el('span', { class: 'file-m' }, file.error)),
+      ...(file.allow === true ? [el('button', { class: 'allow', type: 'button', 'data-action': 'mic-allow', 'aria-label': 'Allow microphone' }, 'Allow')] : []),
       removeButton(file),
     );
   }

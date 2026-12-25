@@ -53,6 +53,7 @@ const CHAT_JS = 'chat/assets/chat.js';
 const FILES_JS = 'chat/assets/files.js';
 const ATTACH_JS = 'chat/assets/attach.js';
 const VOICE_JS = 'chat/assets/voice.js';
+const MIC_ACCESS_JS = 'chat/assets/micAccess.js';
 const SYNC_JS = 'chat/assets/sync.js';
 const FOLD_JS = 'chat/assets/fold.js';
 const CONVERSATIONS_JS = 'chat/assets/conversations.js';
@@ -140,6 +141,7 @@ const answering = { ...quoted, 'sources.js': hash(sourcesJs) };
 const filesJs = stamped(read(FILES_JS), leaves);
 const attachJs = stamped(read(ATTACH_JS), { 'files.js': hash(filesJs) });
 const voiceJs = stamped(read(VOICE_JS), leaves);
+const micAccessJs = read(MIC_ACCESS_JS);
 const waitingJs = stamped(read(WAITING_JS), { ...leaves, 'voice.js': hash(voiceJs) });
 const foldJs = stamped(read(FOLD_JS), leaves);
 const itemsJs = stamped(read(ITEMS_JS), leaves);
@@ -152,7 +154,7 @@ const formSheetJs = stamped(read(FORM_SHEET_JS), { ...leaves, 'sheet.js': hash(s
 const formPages = { ...leaves, 'formSheet.js': hash(formSheetJs) };
 const skillSheetJs = stamped(read(SKILL_SHEET_JS), formPages);
 const routineSheetJs = stamped(read(ROUTINE_SHEET_JS), formPages);
-const chatJs = stamped(read(CHAT_JS), { ...answering, 'skillSheet.js': hash(skillSheetJs), 'formSheet.js': hash(formSheetJs), 'routineSheet.js': hash(routineSheetJs), 'notes.js': hash(notesJs), 'routines.js': hash(routinesJs), 'settings.js': hash(settingsJs), 'tasks.js': hash(tasksJs), 'brief.js': hash(briefJs), 'feedbackForm.js': hash(feedbackFormJs), 'feedbackCases.js': hash(feedbackCasesJs), 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'decks.js': hash(decksJs), 'cards.js': hash(cardsJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs), 'thread.js': hash(threadJs), 'waiting.js': hash(waitingJs) });
+const chatJs = stamped(read(CHAT_JS), { ...answering, 'micAccess.js': hash(micAccessJs), 'skillSheet.js': hash(skillSheetJs), 'formSheet.js': hash(formSheetJs), 'routineSheet.js': hash(routineSheetJs), 'notes.js': hash(notesJs), 'routines.js': hash(routinesJs), 'settings.js': hash(settingsJs), 'tasks.js': hash(tasksJs), 'brief.js': hash(briefJs), 'feedbackForm.js': hash(feedbackFormJs), 'feedbackCases.js': hash(feedbackCasesJs), 'files.js': hash(filesJs), 'attach.js': hash(attachJs), 'voice.js': hash(voiceJs), 'fold.js': hash(foldJs), 'decks.js': hash(decksJs), 'cards.js': hash(cardsJs), 'conversations.js': hash(conversationsJs), 'menu.js': hash(menuJs), 'thread.js': hash(threadJs), 'waiting.js': hash(waitingJs) });
 const detailsJs = stamped(read(DETAILS_JS), leaves);
 const pageJs = stamped(read(PAGE_JS), answering);
 const shell = stamped(read(SHELL), { 'chat.js': hash(chatJs), 'chat.css': hash(read(CHAT_CSS)), 'sources.css': hash(read(SOURCES_CSS)), 'linkQuestion.css': hash(read(LINK_QUESTION_CSS)), 'press.css': hash(read(PRESS_CSS)), 'rais-avatar.png': leaves['rais-avatar.png'] });
@@ -167,7 +169,7 @@ const detailsShell = stamped(read(DETAILS_SHELL), {
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [SETTINGS_JS, settingsJs], [TASKS_JS, tasksJs], [BRIEF_JS, briefJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [FORM_SHEET_JS, formSheetJs], [ROUTINE_SHEET_JS, routineSheetJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[MIC_ACCESS_JS, micAccessJs], [LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [SETTINGS_JS, settingsJs], [TASKS_JS, tasksJs], [BRIEF_JS, briefJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [FORM_SHEET_JS, formSheetJs], [ROUTINE_SHEET_JS, routineSheetJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {

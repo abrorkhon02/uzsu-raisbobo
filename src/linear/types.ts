@@ -186,8 +186,11 @@ export interface LinearView {
   url: string;
 }
 
-/** The workspace roles an invite may give; guests see only what they are added to. */
-export type InviteRole = 'member' | 'guest';
+/**
+ * The workspace roles an invite may give; guests see only what they are added to. 'admin' is the role of everybody in a
+ * workspace on the Free plan, the only one Linear has there: elsewhere the client sends such an invite as a member's.
+ */
+export type InviteRole = 'member' | 'guest' | 'admin';
 
 export interface WorkspaceInvite {
   email: string;
@@ -215,7 +218,7 @@ export interface ProjectAddResult {
 }
 
 /** 'pending': an open invite for the address exists; 'existing': a user with the address exists. Neither sends a new invite. */
-export type InviteOutcome = 'invited' | 'pending' | 'existing';
+export type InviteOutcome = 'invited' | 'invited_as_member' | 'pending' | 'existing';
 
 /**
  * Why a new issue or comment was looked up under its id and found there. `refused`: Linear refused the create, so an
@@ -292,10 +295,13 @@ export interface LinearClient {
    */
   addProjectMember(projectId: string, userId: string, authorize?: Authorize): Promise<ProjectAddResult>;
   /**
-   * Invites an email address to the workspace, into a team when one is given.
+   * Invites an email address to the workspace, into a team when one is given. Answers 'invited_as_member' when an admin
+   * was asked for and the workspace has left the Free plan.
    * No invite is sent when the address already has a pending invite or a user.
    */
   inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome>;
+  /** Whether the workspace of this team or label is on the Free plan, where everybody joins as an admin. Fails when Linear does not say. */
+  onFreePlan(target: Pick<WorkspaceInvite, 'teamId' | 'workspace'>): Promise<boolean>;
   /** Issue mutations: `authorize` is asked right before every send attempt; false, or an error it throws, stops the send. */
   updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void>;
   /**

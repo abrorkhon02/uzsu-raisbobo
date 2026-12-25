@@ -230,6 +230,10 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve({ outcome: 'added', dropped: [] });
   }
 
+  onFreePlan(): Promise<boolean> {
+    return Promise.resolve(false);
+  }
+
   inviteToWorkspace(): Promise<InviteOutcome> {
     return Promise.resolve('invited');
   }

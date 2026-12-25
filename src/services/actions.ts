@@ -120,10 +120,10 @@ class AccessLapsed extends Error {
   override readonly name = 'AccessLapsed';
 }
 
-/** A Linear invite card the press ends without a change: the workspace key is not an admin key. */
+/** A Linear invite card the press ends without a change: Linear refused it. */
 class InviteRejection extends Error {
   constructor(
-    readonly note: 'no_admin',
+    readonly note: 'refused',
     readonly targets?: InviteTargetResult[],
   ) {
     super(`invite card rejected: ${note}`);
@@ -1228,21 +1228,26 @@ export class ActionService {
   }
 
   /**
-   * Runs a confirmed Linear invite. Only an exec runs it (the role was read fresh just before). A key without the
-   * rights for it ends the card with the fixed no-admin line; no Linear error text reaches the chat.
+   * Runs a confirmed Linear invite. Only an exec runs it (the role was read fresh just before). A refusal by
+   * Linear ends the card with one fixed line; no Linear error text reaches the chat.
    */
   private async runInvite(row: PendingAction, payload: Extract<ActionPayload, { kind: 'linear_invite' }>, role: AskerRole, lookups: LookupLog): Promise<ExecutionResult> {
     if (role !== 'exec') throw new Error('a Linear invite is run only for an exec');
     // Invites are proposed only in a private chat, whose id is positive; a card of any other chat never runs.
     if (row.chatId <= 0) throw new Error('a Linear invite is run only from a private chat');
     try {
-      return await executeAction(this.options.linear, payload, writeGate(this.gateDeps(row, lookups), row, payload, role));
+      const result = await executeAction(this.options.linear, payload, writeGate(this.gateDeps(row, lookups), row, payload, role));
+      if (payload.userId === null && (result.note === undefined || result.note === 'invited_as_member')) {
+        this.options.logger.info({ event: 'linear_invite_sent', card: row.id, workspace: payload.workspace, role: result.note === undefined ? payload.role : 'member' }, 'linear invite sent');
+      }
+      return result;
     } catch (error) {
       const cause = error instanceof InviteTargetsFailed ? error.first : error;
       if (cause instanceof LinearError && cause.code === 'ACCESS_LAPSED') throw new AccessLapsed();
       if (cause instanceof LinearError && (cause.code === 'FORBIDDEN' || cause.code === 'UNAUTHORIZED')) {
-        this.options.logger.info({ event: 'linear_invite_refused', reason: 'no_admin', workspace: payload.workspace }, 'linear invite refused by Linear');
-        throw new InviteRejection('no_admin', error instanceof InviteTargetsFailed ? error.targets : undefined);
+        const { code, reason } = cause;
+        this.options.logger.info({ event: 'linear_invite_refused', reason: 'by_linear', workspace: payload.workspace, code, ...(reason === undefined ? {} : { said: reason }) }, 'linear invite refused by Linear');
+        throw new InviteRejection('refused', error instanceof InviteTargetsFailed ? error.targets : undefined);
       }
       throw error;
     }

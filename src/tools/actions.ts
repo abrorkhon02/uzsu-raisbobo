@@ -213,7 +213,7 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     teamName: z.string().nullable(),
     projectId: z.string().min(1).nullable(),
     projectName: z.string().nullable(),
-    role: z.enum(['member', 'guest']),
+    role: z.enum(['member', 'guest', 'admin']),
   }),
   z.object({
     kind: z.literal('save_fact'),
@@ -1439,7 +1439,8 @@ export function cardResultText(
   if (state === 'failed' && payload.kind === 'linear_invite' && targets !== undefined && targets.length > 0) {
     const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
     const lines = targets.flatMap((target) => inviteTargetLines(person, target));
-    if (note === 'no_admin') lines.push(inviteStatus.noAdmin(payload.workspace));
+    // An add whose answer was lost may be in Linear: then this says no more than its own line does.
+    if (note === 'refused' && targets.every((target) => target.outcome === 'failed')) lines.push(inviteStatus.refused(payload.workspace));
     return lines.join('\n');
   }
   if (state !== 'done') {
@@ -1467,6 +1468,7 @@ export function cardResultText(
       if (note === 'already') return `${person} is already in ${place}. Nothing changed.`;
       if (note === 'pending') return inviteStatus.pending(person);
       if (note === 'existing') return inviteStatus.existing(person);
+      if (note === 'invited_as_member') return `Invited ${person} to ${place} as a member. The workspace is no longer on the free plan.`;
       if (targets !== undefined && targets.length > 0) return targets.flatMap((target) => inviteTargetLines(person, target)).join('\n');
       return payload.userId === null ? `Invited ${person} to ${place}.` : `Added ${person} to ${place}.`;
     }
@@ -1687,7 +1689,7 @@ function actionSentence(payload: ActionPayload, state: 'failed' | 'unconfirmed',
     const person = escapeHtml(maskedLabel(payload));
     if (note === 'pending' || note === 'existing') return inviteStatus[note](person);
     const missed = (targets ?? []).filter((target) => target.outcome === 'failed' || target.outcome === 'unconfirmed');
-    if (missed.length > 0 && note !== 'no_admin') return missed.map((target) => inviteTargetLines(person, target)[0]!).join(' ');
+    if (missed.length > 0 && note !== 'refused') return missed.map((target) => inviteTargetLines(person, target)[0]!).join(' ');
   }
   // The line of a failure may say to ask again, which would repeat a change that was made.
   if (state === 'unconfirmed' && outcome !== 'unconfirmed') return MAY_BE_DONE;
@@ -1700,7 +1702,7 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
     case 'linear_batch':
       return state === 'failed' && isLinearNote(note) ? linearStatus.rejected[note] : cardStatus[state];
     case 'linear_invite':
-      if (state === 'failed') return note === 'no_admin' ? inviteStatus.noAdmin(payload.workspace) : inviteStatus.failed;
+      if (state === 'failed') return note === 'refused' ? inviteStatus.refused(payload.workspace) : inviteStatus.failed;
       return cardStatus[state];
     case 'save_fact':
       return saveCardStatus(payload.visibility, state);
@@ -1761,10 +1763,10 @@ export type LinearNote = keyof typeof linearStatus.rejected;
 /** Why a meeting card ended without its change, or that a scheduled meeting's Meet link is not open. */
 export type MeetingNote = keyof typeof meetingStatus.rejected | 'not_open' | 'late';
 /**
- * Why a Linear invite card ended: the key cannot invite, the person was in already and nothing changed, or a new
- * address already had an open invite or an account, so no invite was sent.
+ * Why a Linear invite card ended: Linear refused it, the person was in already and nothing changed, a new address
+ * already had an open invite or an account, so no invite was sent, or a member was invited where the card said admin.
  */
-export type InviteNote = 'no_admin' | 'already' | 'pending' | 'existing';
+export type InviteNote = 'refused' | 'already' | 'pending' | 'existing' | 'invited_as_member';
 
 /** What the card of a repeated new issue or comment says when it was found in Linear. */
 export type FoundNote = keyof typeof linearStatus.found;

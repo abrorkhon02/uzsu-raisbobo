@@ -1,7 +1,7 @@
 // The sheet of a skill: a name and what Rais should do, for a new one or one the person has. It comes from the bottom
 // on a phone and stands in the middle of a wide window. What was typed and not saved stays for the visit, in memory only.
 
-import { cut, dictation, glyph, make, sheetFrame, stateOf, TEXT_MAX } from './formSheet.js?v=a7de14ccfc00';
+import { cut, dictation, glyph, make, sheetFrame, stateOf, TEXT_MAX } from './formSheet.js?v=708d9439d35c';
 
 const NAME_MAX = 24;
 const FAILED = 'That did not work. Try again.';

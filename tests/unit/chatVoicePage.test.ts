@@ -613,10 +613,26 @@ describe('voice messages: a microphone that cannot be used', () => {
     const page = await open({ navigator: { mediaDevices: { getUserMedia: refuse } } });
 
     await tapMic(page);
-    const line = chips(page);
+    // This Telegram does not know the question about its own permission.
+    await vi.advanceTimersByTimeAsync(250);
+    const line = [chips(page), page.byId('tray').querySelector('[data-action="mic-allow"]')];
     await tapMic(page);
 
-    expect([line, taps, recording(page)]).toEqual([[['Microphone', 'Not allowed']], 2, false]);
+    expect([line, taps, recording(page)]).toEqual([[[['Microphone', 'Not allowed']], null], 2, false]);
+  });
+
+  it('offers Telegram\'s own switch where Telegram says it holds the microphone back, and goes once it is on', async () => {
+    const refuse = () => Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' }));
+    const page = await open({ navigator: { mediaDevices: { getUserMedia: refuse } }, webView: { web_app_check_media_access: ['media_access_checked', { supported: true, microphone: 'denied' }] } });
+
+    await tapMic(page);
+    const allow = page.byId('tray').querySelector('[data-action="mic-allow"]')!;
+    fire(allow, 'click');
+    const before = [chips(page), allow.textContent, page.posted];
+    page.emitView('media_access_changed', { microphone: 'granted' });
+    await flush();
+
+    expect([before, chips(page)]).toEqual([[[['Microphone', 'Not allowed']], 'Allow', ['web_app_check_media_access', 'web_app_open_media_access_settings']], []]);
   });
 
   it('releases a microphone the recorder cannot start on', async () => {
