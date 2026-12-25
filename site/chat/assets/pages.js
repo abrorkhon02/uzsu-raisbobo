@@ -1,10 +1,11 @@
 // The Pages part: the Notion pages of the person's branches. The front with its search, and on top of it the groups,
-// each over the one it was opened from. Nothing of it is stored or logged.
+// and the pages, each over the one it was opened from. Nothing of it is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=8a2ce4ac3ceb';
-import { openLink } from './links.js?v=05b81d165018';
+import { linkOf, openLink } from './links.js?v=05b81d165018';
 import { mount } from './markdown.js?v=20ceb2654155';
+import { blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=94268b989122';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;
@@ -14,16 +15,10 @@ const TONES = 6;
 const COUNT_WORDS = { pages: ['page', 'pages'], rows: ['entry', 'entries'] };
 const countOf = ({ count, kind }) => `${count} ${COUNT_WORDS[kind][count === 1 ? 0 : 1]}`;
 const toneOf = (place) => `t${(place % TONES) + 1}`;
-/** The id as an attribute may hold it. */
-const tokenOf = ({ id }) => id.replace(/[^\w-]/g, '_');
-
-/** The page's own icon, else the first letter of its title. */
-const iconTree = ({ icon: own, title }, cls = '') => el('span', { class: `pgicon${cls}`, 'aria-hidden': 'true' }, own || ([...title.trim()][0] ?? '').toUpperCase());
-
 /** What stands under a title: the day of the last edit, the branch of a search result, and whether it is a draft. */
 const metaTrees = ({ edited, branch, draft }) => {
   const words = [edited ? dayOf(edited.slice(0, 10)) : '', branch ?? ''].filter(Boolean);
-  const trees = [...(words.length > 0 ? [el('span', null, words.join(' · '))] : []), ...(draft ? [el('span', { class: 'pgdraft' }, 'Draft')] : [])];
+  const trees = [...(words.length > 0 ? [el('span', null, words.join(' · '))] : []), ...(draft ? [draftTree()] : [])];
   return trees.length === 0 ? [] : [el('span', { class: 'pgmeta' }, ...trees)];
 };
 
@@ -48,7 +43,7 @@ const tileTree = (group, place) =>
     group,
     iconTree(group),
     el('span', { class: 'pgname' }, group.title),
-    el('span', { class: 'pgcount' }, el('span', null, countOf(group)), ...(group.draft ? [el('span', { class: 'pgdraft' }, 'Draft')] : [])),
+    el('span', { class: 'pgcount' }, el('span', null, countOf(group)), ...(group.draft ? [draftTree()] : [])),
   );
 
 const frontTrees = ({ home, groups, pages }) => {
@@ -61,12 +56,8 @@ const frontTrees = ({ home, groups, pages }) => {
   return trees.length > 0 ? trees : [nothing()];
 };
 
-const nothing = () => el('div', { class: 'rempty' }, el('p', null, 'Nothing found'));
-const failure = () => el('div', { class: 'mcenter', role: 'alert' }, el('p', null, 'Notion did not answer'), el('button', { class: 'mb sec', type: 'button', 'data-action': 'pg-retry' }, 'Try again'));
-const blocks = (cls, count) => Array.from({ length: count }, () => el('span', { class: cls }));
-const loading = (...trees) => el('div', { class: 'mloading pgwait', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...trees);
-const frontWait = () => loading(el('span', { class: 'msk pgsk-hero' }), el('div', { class: 'pgtiles' }, ...blocks('msk pgsk-tile', 6)));
-const rowsWait = () => loading(...blocks('msk pgsk-row', 4));
+const frontWait = () => loading(el('span', { class: 'msk pgsk-hero' }), el('div', { class: 'pgtiles' }, ...blanks('msk pgsk-tile', 6)));
+const rowsWait = () => loading(...blanks('msk pgsk-row', 4));
 
 /** `api.routine` posts the calls. The rest is as for the other pages. */
 export function pagesPage({ root, behind, home, api, reduced, webApp, moved, focusElse }) {
@@ -78,13 +69,31 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     node.hidden = true;
     const back = make(el('button', { class: 'mback', type: 'button', 'data-action': 'pg-back' }, icon('back'), el('span', null, '')));
     const head = make(el('header', { class: 'mhead' }));
-    head.append(back);
+    // The title and the way to Notion, which only a page has.
+    const top = make(el('span', { class: 'pgtop', 'aria-hidden': 'true' }, ''));
+    const out = make(el('button', { class: 'pgout', type: 'button', 'data-action': 'pg-out', 'aria-label': 'Open in Notion' }, icon('external')));
+    top.hidden = true;
+    out.hidden = true;
+    head.append(back, top, out);
     const body = make(el('div', { class: 'mbody' }));
     node.append(head, body);
     root.append(node);
+    const layer = { node, head, body, top, out, back: back.querySelector('span'), slide: movement({ behind: under, reduced }).slide, known: new Map(), shape: '' };
     node.addEventListener('click', press);
-    body.addEventListener('scroll', () => node.classList.toggle('scrolled', body.scrollTop > 0));
-    return { node, head, body, back: back.querySelector('span'), slide: movement({ behind: under, reduced }).slide, known: new Map(), shape: '' };
+    node.addEventListener('keydown', (event) => {
+      // Enter on a link inside the app; a web link is followed by the chat's handler of the whole page.
+      if (event.key === 'Enter' && event.target.closest('span[data-action="pg-link"]') !== null) press(event);
+    });
+    body.addEventListener('scroll', () => scrolled(layer));
+    return layer;
+  };
+
+  /** A page's cover lies under its header, which turns solid before the icon reaches it and takes the title after it. */
+  const scrolled = (layer) => {
+    const view = stack.find((each) => each.layer === layer);
+    const doc = layer.node.classList.contains('pgdoc');
+    layer.node.classList.toggle('scrolled', layer.body.scrollTop > (doc ? 40 : 0));
+    layer.node.classList.toggle('titled', doc && layer.body.scrollTop > (view?.heading.offsetTop ?? 0) + (view?.heading.offsetHeight ?? 0) - 56);
   };
 
   let open = false;
@@ -102,19 +111,25 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
   let found = null;
   let timer = null;
 
-  /** The groups that are open, the lowest first, and their answers by id. */
+  /** The groups and pages that are open, the lowest first, and the groups' answers by id. */
   const stack = [];
   const layers = [];
   const groups = new Map();
 
   const press = (event) => {
     event.stopPropagation();
+    if (event.target.closest('a[href], a[data-url]') !== null) {
+      event.preventDefault();
+      void openLink(webApp, linkOf(event));
+      return;
+    }
     const target = event.target.closest('[data-action]');
     const action = target?.dataset.action;
     if (action === 'pg-back') back();
-    else if (action === 'pg-open') pick(target.dataset.id);
+    else if (action === 'pg-open') pick(target.dataset.id, target);
     else if (action === 'pg-branch') choose(target.dataset.id);
     else if (action === 'pg-retry') retry();
+    else if (action !== undefined) stack.at(-1)?.press?.(action, target);
   };
 
   const front = sheetOf(behind, 'Pages');
@@ -218,7 +233,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
 
   const typed = () => {
     const words = field.value.trim();
-    clearTimeout(timer);
+    globalThis.clearTimeout(timer);
     timer = null;
     wanted = words.length < SEARCH_FROM ? '' : words;
     if (wanted === '') {
@@ -228,7 +243,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     }
     // A failure does not stand over a new question.
     if (found?.failed) found = null;
-    timer = setTimeout(() => {
+    timer = globalThis.setTimeout(() => {
       timer = null;
       seek();
     }, SEARCH_WAIT_MS);
@@ -247,91 +262,116 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     drawFront();
   };
 
-  /** The page behind a card opens in Notion. */
-  const openPage = (card) => void openLink(webApp, `https://www.notion.so/${card.id.replaceAll('-', '')}`);
+  const views = pageViews({ api, webApp, make });
 
-  const drawGroup = (depth) => {
-    const view = stack[depth];
-    const layer = layers[depth];
-    const answer = groups.get(view.id);
-    const head = answer ?? view.card;
-    const items = answer === undefined ? [] : [...(answer.page === undefined ? [] : [{ ...view.card, id: answer.page, title: answer.title, icon: answer.icon, draft: answer.draft, group: false, self: true }]), ...answer.items];
-    layer.known = new Map(items.map((card) => [tokenOf(card), card]));
-    layer.back.textContent = depth === 0 ? 'Pages' : stack[depth - 1].card.title;
-    layer.node.setAttribute('aria-label', head.title);
-    view.title.textContent = head.title;
-    view.icon.textContent = iconTree(head).children[0];
-    const rest = answer === undefined ? (view.failed ? 'failed' : 'loading') : [view.id, answer.draft, items];
-    draw(layer, view.slot, rest, () => {
-      if (answer === undefined) return [view.failed ? failure() : rowsWait()];
-      return [...(answer.draft && answer.page === undefined ? [el('span', { class: 'pgdraft' }, 'Draft')] : []), ...(items.length > 0 ? [rowsTree(items)] : [nothing()])];
+  /** The way back and the name of each open layer, which an answer may have changed. */
+  const named = () =>
+    stack.forEach((view, depth) => {
+      view.layer.back.textContent = depth === 0 ? 'Pages' : stack[depth - 1].name();
+      view.layer.node.setAttribute('aria-label', view.name() || 'Pages');
     });
+
+  const groupView = (layer, card, tone) => {
+    const heading = make(el('h1', { class: 'pgtitle' }, card.title));
+    heading.setAttribute('tabindex', '-1');
+    const mark = make(el('span', { class: 'pgicon big', 'aria-hidden': 'true' }));
+    const slot = make(el('div', { class: 'pgslot' }));
+    let failed = false;
+
+    const view = {
+      heading,
+      name: () => groups.get(card.id)?.title ?? card.title,
+      start: () => {
+        const head = make(el('div', { class: `pghead ${tone}` }));
+        head.append(mark, heading);
+        layer.body.replaceChildren(head, slot);
+        layer.shape = '';
+        drawGroup();
+      },
+      read: () =>
+        void api.routine('pages_group', { id: card.id }).then(({ status, body }) => {
+          if (status === 200 && body?.state === 'ok') {
+            groups.set(card.id, body);
+            failed = false;
+          } else failed = true;
+          if (stack.includes(view)) drawGroup();
+        }),
+      retry: () => {
+        failed = false;
+        drawGroup();
+        view.read();
+      },
+    };
+
+    const drawGroup = () => {
+      const answer = groups.get(card.id);
+      const head = answer ?? card;
+      const items = answer === undefined ? [] : [...(answer.page === undefined ? [] : [{ ...card, id: answer.page, title: answer.title, icon: answer.icon, draft: answer.draft, group: false }]), ...answer.items];
+      layer.known = new Map(items.map((item) => [tokenOf(item), item]));
+      heading.textContent = head.title;
+      mark.textContent = iconTree(head).children[0];
+      const rest = answer === undefined ? (failed ? 'failed' : 'loading') : [card.id, answer.draft, items];
+      draw(layer, slot, rest, () => {
+        if (answer === undefined) return [failed ? failure() : rowsWait()];
+        return [...(answer.draft && answer.page === undefined ? [draftTree()] : []), ...(items.length > 0 ? [rowsTree(items)] : [nothing()])];
+      });
+      named();
+    };
+
+    return view;
   };
 
-  const readGroup = (view) =>
-    void api.routine('pages_group', { id: view.id }).then(({ status, body }) => {
-      if (status === 200 && body?.state === 'ok') {
-        groups.set(view.id, body);
-        view.failed = false;
-      } else view.failed = true;
-      const depth = stack.indexOf(view);
-      if (depth >= 0) drawGroup(depth);
-    });
+  const topLayer = () => (stack.length === 0 ? front : stack.at(-1).layer);
 
-  const topLayer = () => (stack.length === 0 ? front : layers[stack.length - 1]);
-
-  const openGroup = (card, tone) => {
+  /** Puts a group or a page over what is shown; `from` is what was pressed, which takes the focus again. */
+  const openOver = (card, tone, from) => {
     const under = topLayer();
     const depth = stack.length;
     layers[depth] ??= sheetOf([under.node], 'Pages');
     const layer = layers[depth];
-    const heading = make(el('h1', { class: 'pgtitle' }, card.title));
-    heading.setAttribute('tabindex', '-1');
-    const mark = make(el('span', { class: 'pgicon big', 'aria-hidden': 'true' }));
-    const into = make(el('div', { class: 'pgslot' }));
-    layer.body.replaceChildren(make(el('div', { class: `pghead ${tone}` })), into);
-    layer.body.firstElementChild.append(mark, heading);
-    layer.shape = '';
-    const view = { id: card.id, card, tone, title: heading, icon: mark, slot: into, failed: false, from: tokenOf(card) };
+    const doc = card.group !== true;
+    layer.node.classList.toggle('pgdoc', doc);
+    layer.top.hidden = !doc;
+    layer.out.hidden = !doc;
+    layer.known = new Map();
+    const view = doc ? views({ layer, card, tone, follow: openOver, live: () => stack.includes(view), named }) : groupView(layer, card, tone);
+    Object.assign(view, { layer, tone, from, token: tokenOf(card) });
     stack.push(view);
-    drawGroup(depth);
-    layer.body.scrollTop = 0;
-    layer.node.classList.remove('scrolled');
+    view.start();
     layer.slide(layer.node, true);
+    // Only a shown layer takes a scroll place; a used one would keep its last.
+    layer.body.scrollTop = 0;
+    layer.node.classList.remove('scrolled', 'titled');
     under.node.inert = true;
     moved();
-    heading.focus({ preventScroll: true });
-    readGroup(view);
+    view.heading.focus({ preventScroll: true });
+    view.read();
   };
 
-  const pick = (token) => {
-    const layer = topLayer();
-    const card = layer.known.get(token);
+  const pick = (token, from) => {
+    const card = topLayer().known.get(token);
     if (card === undefined) return;
-    if (!card.group) return openPage(card);
-    const place = stack.length === 0 ? (branchNow()?.groups.findIndex(({ id }) => id === card.id) ?? -1) : -1;
-    openGroup(card, place >= 0 ? toneOf(place) : (stack.at(-1)?.tone ?? toneOf(0)));
+    const place = stack.length === 0 && card.group ? (branchNow()?.groups.findIndex(({ id }) => id === card.id) ?? -1) : -1;
+    openOver(card, place >= 0 ? toneOf(place) : (stack.at(-1)?.tone ?? toneOf(0)), from);
   };
 
   const back = () => {
     if (stack.length === 0) return close();
     const view = stack.pop();
-    const layer = layers[stack.length];
     const under = topLayer();
-    layer.slide(layer.node, false);
+    view.layer.slide(view.layer.node, false);
     under.node.inert = false;
     moved();
-    const row = [...under.body.querySelectorAll('[data-action="pg-open"]')].find((node) => node.dataset.id === view.from);
-    (row ?? (stack.length === 0 ? title : stack.at(-1).title)).focus({ preventScroll: true });
+    // What was pressed, or what a new draw put in its place.
+    const row = under.body.contains(view.from) ? view.from : [...under.body.querySelectorAll('[data-id]')].find((node) => node.dataset.id === view.token);
+    (row ?? (stack.length === 0 ? title : stack.at(-1).heading)).focus({ preventScroll: true });
   };
 
   const retry = () => {
     const view = stack.at(-1);
     if (view !== undefined) {
-      view.failed = false;
-      drawGroup(stack.length - 1);
-      view.title.focus({ preventScroll: true });
-      return readGroup(view);
+      view.heading.focus({ preventScroll: true });
+      return view.retry();
     }
     title.focus({ preventScroll: true });
     if (wanted !== '') {
@@ -355,9 +395,9 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     front.shape = '';
     front.back.textContent = home();
     drawFront();
+    front.slide(front.node, true);
     front.body.scrollTop = 0;
     front.node.classList.remove('scrolled');
-    front.slide(front.node, true);
     moved();
     title.focus({ preventScroll: true });
     void read();
@@ -367,10 +407,10 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     if (!open) return true;
     const top = topLayer();
     open = false;
-    clearTimeout(timer);
+    globalThis.clearTimeout(timer);
     timer = null;
     // Left from a group, the group slides away and what lies under it goes at once.
-    for (const layer of [front, ...layers.slice(0, stack.length)]) {
+    for (const layer of [front, ...stack.map((view) => view.layer)]) {
       if (layer !== top) Object.assign(layer.node, { hidden: true, inert: true });
     }
     stack.length = 0;
@@ -384,7 +424,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     open: show,
     close,
     isOpen: () => open,
-    /** For Telegram's Back and Escape: the group on top, then the front. */
+    /** For Telegram's Back and Escape: what lies on top, then the front. */
     layers: [
       { open: () => stack.length > 0, close: () => back() },
       { open: () => open, close: () => close() },
