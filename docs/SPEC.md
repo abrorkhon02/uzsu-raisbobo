@@ -2110,6 +2110,45 @@ Linear failure answers `{ state: "down" }`, and when the write may have landed (
 carry `task_state_set`, `task_comment_added`, and `task_failed` with the error code; never a title, text, name or e-mail
 address.
 
+**The calls of the Notion pages (D-156).** Four POST calls with `initData` in `src/web/pageCalls.ts`, for every tier,
+checked fresh; the pages, who reads them and their shape are in `src/notion/view.ts` and `src/notion/shape.ts`. Each may be
+made 30 times a minute by one person, and two reads of a page may run at once for one person; more is a 429.
+
+*Who reads what.* The register entry with the person's Telegram id decides, never one whose id was attached by username.
+DE reads the Germany workspace, UK the UK one, Global both; so does everybody with a role in `globalRoles` of
+`config/access.json`. The country is `registeredCountry`: an entry without its own takes the branch its Structure roles agree
+on. Without a country nobody reads anything. A database titled "Access register" and everything below it opens for the exec
+rank only, and so does what cannot be placed (below a database the listing lacks, or with a parent Notion does not tell). A
+page of another branch, one closed to the person, an unknown and a removed one all answer the one refusal. What is closed is
+in no list, count, search, relation or link either; where it stands on an open page, its title alone is shown.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `pages` | none | `{ state: "ok", branches: [{ key, name, stale?, down?, home: Card or null, groups: [{ id, title, icon, draft?, count, kind }], pages: Card[] }] }`, `{ state: "none" }` or `{ state: "down" }`. The person's own branch comes first. |
+| `pages_group` | `id` | `{ state: "ok", stale?, title, icon, draft?, page?, items: Card[] }` or `{ state: "down" }`. `page` is set when the group is a page with a text of its own. |
+| `pages_search` | `query`, 1 to 100 characters | `{ state: "ok", items: Card[], down? }`, `{ state: "none" }` or `{ state: "down" }`; at most 20, those with every word in the title first, then those with it in the text; `branch` on a card when the person reads two. |
+| `notion_page` | `id` | `{ state: "ok", stale?, page: { id, title, icon, draft?, url, edited, minutes, back, next, props: [{ name, type, text, url? }], blocks, cut? } }` or `{ state: "down" }`. |
+
+A Card is `{ id, title, icon, draft?, line, edited, group? }`; with `group`, `pages_group` opens it. `line` is the first
+sentence of the stored text, at most 120 characters, and for a row its date, city and status; an e-mail address is taken out.
+"[Pending]" and "[Draft, not confirmed]" leave the title and set `draft`. `groups` and `pages` stand right below the top page,
+the one page that holds the others, which is no card itself. Rows with a date come newest first, everything else by title with
+"Start here" ahead, groups by count. A page whose stored text is empty and that has no properties, and an empty database, are not
+listed. Of two branches one that does not answer has `down: true` and no pages, and a search names it in
+`down`; `{ state: "down" }` is for when none answers. Rollups and formulas are not shown: they can carry words of a database
+that is closed to the reader.
+
+*Blocks.* `heading`, `text`, `bullet`, `number`, `todo`, `callout`, `quote`, `toggle`, `code`, `divider`, `table`, `file`,
+`page` and `link`, each field written by hand. Children go three levels deep, a page has 600 blocks at most, and `cut` says
+that there is more. Text is spans `{ t, b?, i?, s?, c?, a? }`; `a` is an http, https or mailto address, or `{ page, group? }`
+for a page or database the reader may open. A file has its name and kind, never its address.
+
+*Reading.* Everything is read live through the client's one queue and kept in memory only: the tree of a branch ten minutes,
+a page ten minutes and only while its edit time stays the same, one read at a time for each however many ask. When Notion
+does not answer, what was kept is served for a day with `stale: true`, and the next try comes after 30 seconds. A refusal
+(401, 403, 404) drops what was kept. An empty listing counts as no answer. Logs carry `notion_tree_failed` and
+`notion_page_failed` with the error code and the number of cards; never a title, a text, an id or a search.
+
 **The brief in the app.** `/brief` answers there with Markdown of its own (`src/brief/card.ts`): the date, then Today (the
 meetings of the person, asked for or invited to, that have not ended), Due today, Late, Next 3 days, Stuck, To review and
 Also, at most 8 rows each. The date line ends with an invisible word joiner, by which the server knows the card: it stands

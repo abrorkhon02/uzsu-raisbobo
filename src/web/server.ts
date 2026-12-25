@@ -14,6 +14,7 @@ import { mayOpenPage, openAnswerPage, type PageGate, type PageReads } from '../p
 import type { AnswerPage, Store } from '../store/types';
 import { ROUTINE_ACTIONS } from './routineCalls';
 import { SETTINGS_ACTIONS } from './settingsCalls';
+import { PAGE_ACTIONS } from './pageCalls';
 import { TASK_ACTIONS } from './taskCalls';
 import { createChatApi, LIMIT_BODY, type ChatAction, type ChatApi, type ChatDeps, type ChatOutcome } from './chat';
 import { detailsCall, type DetailsAction } from './details';
@@ -268,7 +269,7 @@ type RawAction = 'upload' | 'voice';
 
 const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', ...ROUTINE_ACTIONS, ...SETTINGS_ACTIONS, ...TASK_ACTIONS, 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', ...ROUTINE_ACTIONS, ...SETTINGS_ACTIONS, ...TASK_ACTIONS, ...PAGE_ACTIONS, 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | RawAction | 'feedback' | null {

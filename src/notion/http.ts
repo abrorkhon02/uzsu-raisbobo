@@ -1,12 +1,18 @@
 import { realSleep, type Sleep } from '../text';
 import { blocksToText, richTextText } from './blocks';
-import { NotionError, NotionPartialWriteError, type NotionBlock, type NotionBlockInput, type NotionBlockNode, type NotionClient, type NotionPageProperty, type NotionPageSummary } from './types';
+import { parseParent, parseTreeNode, type RawParent } from './tree';
+import { NotionError, NotionPartialWriteError, type NotionBlock, type NotionBlockInput, type NotionBlockNode, type NotionClient, type NotionPageProperty, type NotionPageSummary, type NotionParent, type NotionTreeNode } from './types';
 import { MAX_BLOCKS_PER_REQUEST, richText } from './write';
 
 export const NOTION_ENDPOINT = 'https://api.notion.com/v1';
 export const NOTION_VERSION = '2022-06-28';
 /** Blocks are read this many levels below the page. */
 export const MAX_BLOCK_DEPTH = 3;
+
+/** Most blocks between a page and the page that holds it. */
+const MAX_PARENT_BLOCKS = 8;
+/** Blocks that only hold others. */
+const HOLDERS: ReadonlySet<string> = new Set(['column_list', 'column', 'synced_block']);
 
 const REQUEST_TIMEOUT_MS = 15_000;
 /** At most three requests per second: about one every 340 ms. */
@@ -52,23 +58,22 @@ export class HttpNotionClient implements NotionClient {
   }
 
   async listPages(): Promise<NotionPageSummary[]> {
-    const pages: NotionPageSummary[] = [];
-    let cursor: string | null = null;
-    for (;;) {
-      const body: Record<string, unknown> = {
-        filter: { property: 'object', value: 'page' },
-        page_size: PAGE_SIZE,
-      };
-      if (cursor !== null) body.start_cursor = cursor;
-      const answer = await this.request('/search', { method: 'POST', body: JSON.stringify(body) });
-      for (const result of arrayOf(answer.results)) {
-        const page = parsePage(result);
-        if (page) pages.push(page);
-      }
-      const next = nextCursor(answer);
-      if (next === null || next === cursor) return pages;
-      cursor = next;
+    return (await this.search({ filter: { property: 'object', value: 'page' } })).flatMap((result) => parsePage(result) ?? []);
+  }
+
+  async listTree(): Promise<NotionTreeNode[]> {
+    const owners = new Map<string, NotionParent>();
+    const nodes: NotionTreeNode[] = [];
+    for (const result of await this.search({})) {
+      const node = parseTreeNode(result);
+      if (node !== null) nodes.push({ ...node, parent: await this.ownerOf(node.parent, owners) });
     }
+    return nodes;
+  }
+
+  async pageBlocks(id: string, max: number): Promise<{ nodes: NotionBlockNode[]; cut: boolean }> {
+    const budget = { left: max, cut: false };
+    return { nodes: await this.firstBlocks(id, 0, budget), cut: budget.cut };
   }
 
   async getPage(id: string): Promise<NotionPageSummary> {
@@ -142,6 +147,72 @@ export class HttpNotionClient implements NotionClient {
     await this.request(`/pages/${encodeURIComponent(pageId)}`, { method: 'PATCH', body: JSON.stringify({ properties }) });
   }
 
+  /** Every result of the search endpoint for these filters. */
+  private async search(filters: Record<string, unknown>): Promise<unknown[]> {
+    const results: unknown[] = [];
+    let cursor: string | null = null;
+    for (;;) {
+      const body: Record<string, unknown> = { ...filters, page_size: PAGE_SIZE };
+      if (cursor !== null) body.start_cursor = cursor;
+      const answer = await this.request('/search', { method: 'POST', body: JSON.stringify(body) });
+      results.push(...arrayOf(answer.results));
+      const next = nextCursor(answer);
+      if (next === null || next === cursor) return results;
+      cursor = next;
+    }
+  }
+
+  /** The page or database a parent stands for: a page inside a column or a toggle names that block, whose own parents lead there. */
+  private async ownerOf(parent: RawParent, known: Map<string, NotionParent>): Promise<NotionParent> {
+    const passed: string[] = [];
+    let at = parent;
+    while (at.type === 'block') {
+      const found = known.get(at.id);
+      if (found !== undefined) {
+        at = found;
+        break;
+      }
+      if (passed.includes(at.id) || passed.length === MAX_PARENT_BLOCKS) {
+        at = { type: 'unknown' };
+        break;
+      }
+      passed.push(at.id);
+      try {
+        at = parseParent((await this.request(`/blocks/${encodeURIComponent(at.id)}`, { method: 'GET' })).parent);
+      } catch (error) {
+        if (!isRefusal(error)) throw error;
+        at = { type: 'unknown' };
+      }
+    }
+    for (const id of passed) known.set(id, at);
+    return at;
+  }
+
+  /** The blocks below `blockId` in reading order while the budget lasts. Columns and synced blocks only hold others and count as no level. */
+  private async firstBlocks(blockId: string, depth: number, budget: { left: number; cut: boolean }): Promise<NotionBlockNode[]> {
+    const nodes: NotionBlockNode[] = [];
+    for (const block of await this.listChildren(blockId, budget.left)) {
+      if (budget.left === 0) {
+        budget.cut = true;
+        break;
+      }
+      budget.left -= 1;
+      const node: NotionBlockNode = { block, children: [] };
+      nodes.push(node);
+      if (block.has_children !== true || block.type === 'child_page' || block.type === 'child_database') continue;
+      if (budget.left === 0 || (depth >= MAX_BLOCK_DEPTH && block.type !== 'table')) {
+        budget.cut = true;
+        continue;
+      }
+      try {
+        node.children = await this.firstBlocks(block.id, HOLDERS.has(block.type) ? depth : depth + 1, budget);
+      } catch (error) {
+        if (!isRefusal(error)) throw error;
+      }
+    }
+    return nodes;
+  }
+
   /** The blocks below `blockId`, whose own depth is `depth`, with children up to the limit. */
   private async children(blockId: string, depth: number): Promise<NotionBlockNode[]> {
     const nodes: NotionBlockNode[] = [];
@@ -164,12 +235,13 @@ export class HttpNotionClient implements NotionClient {
     try {
       return await this.children(blockId, depth);
     } catch (error) {
-      if (error instanceof NotionError && (error.status === 403 || error.status === 404)) return [];
+      if (isRefusal(error)) return [];
       throw error;
     }
   }
 
-  private async listChildren(blockId: string): Promise<NotionBlock[]> {
+  /** The blocks right below this one, all of them or, with `enough`, no further request once there are more than that. */
+  private async listChildren(blockId: string, enough = Infinity): Promise<NotionBlock[]> {
     const blocks: NotionBlock[] = [];
     let cursor: string | null = null;
     for (;;) {
@@ -182,7 +254,7 @@ export class HttpNotionClient implements NotionClient {
         if (block) blocks.push(block);
       }
       const next = nextCursor(answer);
-      if (next === null || next === cursor) return blocks;
+      if (next === null || next === cursor || blocks.length > enough) return blocks;
       cursor = next;
     }
   }
@@ -257,6 +329,9 @@ function retryAfterSeconds(response: Response): number {
   const seconds = Number.isFinite(header) && header > 0 ? header : DEFAULT_RETRY_AFTER_SECONDS;
   return Math.min(seconds, MAX_RETRY_AFTER_SECONDS);
 }
+
+/** A 403 or 404: the integration may not read this, or it is gone. */
+const isRefusal = (error: unknown): boolean => error instanceof NotionError && (error.status === 403 || error.status === 404);
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;

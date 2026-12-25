@@ -458,3 +458,104 @@ describe('HttpNotionClient writes', () => {
     ]);
   });
 });
+
+describe('HttpNotionClient reads for the app', () => {
+  it('reads the pages and databases with their places, icons and filled properties', async () => {
+    const { notion, sent } = client([
+      json({
+        results: [
+          { ...page('top', 'Top'), parent: { type: 'workspace', workspace: true }, icon: { type: 'emoji', emoji: '🏠' } },
+          { ...page('list', ''), object: 'database', title: [{ plain_text: 'Events' }], parent: { type: 'page_id', page_id: 'top' }, icon: { type: 'external', external: { url: 'https://x.example/i.png' } } },
+          { ...page('gone', 'Gone'), parent: { type: 'page_id', page_id: 'top' }, archived: true },
+        ],
+        has_more: true,
+        next_cursor: 'more',
+      }),
+      json({
+        results: [
+          {
+            ...page('gala', 'Gala'),
+            parent: { type: 'database_id', database_id: 'list' },
+            properties: {
+              Name: { type: 'title', title: [{ plain_text: 'Gala' }] },
+              Date: { type: 'date', date: { start: '2026-11-20T18:00:00.000+01:00', end: '2026-11-21' } },
+              City: { type: 'select', select: { name: 'Berlin' } },
+              Tags: { type: 'multi_select', multi_select: [{ name: 'Big' }, { name: 'Free' }] },
+              Lead: { type: 'people', people: [{ id: 'u1', name: 'Lola T.' }, { id: 'u2' }] },
+              Guests: { type: 'number', number: 0 },
+              Done: { type: 'checkbox', checkbox: false },
+              Site: { type: 'url', url: 'javascript:alert(1)' },
+              Mail: { type: 'email', email: 'info@uni.example' },
+              Account: { type: 'relation', relation: [{ id: 'row' }] },
+              Holder: { type: 'rollup', rollup: { type: 'array', array: [{ type: 'title', title: [{ plain_text: 'Bek' }] }] } },
+              Empty: { type: 'rich_text', rich_text: [] },
+            },
+          },
+          { ...page('inside', 'Inside a toggle'), parent: { type: 'block_id', block_id: 'toggle' } },
+          { ...page('beside', 'Beside it'), parent: { type: 'block_id', block_id: 'toggle' } },
+          { ...page('hidden', 'Hidden'), parent: { type: 'block_id', block_id: 'refused' } },
+        ],
+        has_more: false,
+        next_cursor: null,
+      }),
+      json({ object: 'block', id: 'toggle', parent: { type: 'block_id', block_id: 'column' } }),
+      json({ object: 'block', id: 'column', parent: { type: 'page_id', page_id: 'top' } }),
+      json({ code: 'object_not_found' }, 404),
+    ]);
+    const at = { lastEditedTime: new Date('2026-11-01T10:00:00.000Z'), icon: null, values: [] };
+
+    expect(await notion.listTree()).toEqual([
+      { ...at, kind: 'page', id: 'top', title: 'Top', url: 'https://www.notion.so/top', icon: '🏠', parent: { type: 'workspace' } },
+      { ...at, kind: 'database', id: 'list', title: 'Events', url: 'https://www.notion.so/list', parent: { type: 'page', id: 'top' } },
+      {
+        ...at,
+        kind: 'page',
+        id: 'gala',
+        title: 'Gala',
+        url: 'https://www.notion.so/gala',
+        parent: { type: 'database', id: 'list' },
+        values: [
+          { name: 'Date', type: 'date', text: '20 Nov 2026, 18:00 to 21 Nov 2026', start: '2026-11-20T18:00:00.000+01:00' },
+          { name: 'City', type: 'select', text: 'Berlin' },
+          { name: 'Tags', type: 'multi_select', text: 'Big, Free' },
+          { name: 'Lead', type: 'people', text: 'Lola T.' },
+          { name: 'Guests', type: 'number', text: '0' },
+          { name: 'Done', type: 'checkbox', text: 'No' },
+          { name: 'Site', type: 'url', text: 'javascript:alert(1)' },
+          { name: 'Mail', type: 'email', text: 'info@uni.example', url: 'mailto:info@uni.example' },
+          { name: 'Account', type: 'relation', text: '', pages: ['row'] },
+        ],
+      },
+      { ...at, kind: 'page', id: 'inside', title: 'Inside a toggle', url: 'https://www.notion.so/inside', parent: { type: 'page', id: 'top' } },
+      { ...at, kind: 'page', id: 'beside', title: 'Beside it', url: 'https://www.notion.so/beside', parent: { type: 'page', id: 'top' } },
+      { ...at, kind: 'page', id: 'hidden', title: 'Hidden', url: 'https://www.notion.so/hidden', parent: { type: 'unknown' } },
+    ]);
+    expect(sent.map(({ url }) => url.replace('https://api.notion.com/v1', ''))).toEqual(['/search', '/search', '/blocks/toggle', '/blocks/column', '/blocks/refused']);
+  });
+
+  it('reads the first blocks of a page in reading order and says when there are more', async () => {
+    const answers = () => [
+      json({ results: [textBlock('a', 'toggle', {}, true), textBlock('d', 'paragraph', {})], has_more: false, next_cursor: null }),
+      json({ results: [textBlock('b', 'paragraph', {}), textBlock('c', 'paragraph', {})], has_more: false, next_cursor: null }),
+    ];
+    const read = async (max: number): Promise<unknown> => {
+      const { nodes, cut } = await client(answers()).notion.pageBlocks('page', max);
+      return { ids: nodes.map(({ block, children }) => [block.id, ...children.map((child) => child.block.id)]), cut };
+    };
+
+    expect(await read(4)).toEqual({ ids: [['a', 'b', 'c'], ['d']], cut: false });
+    expect(await read(3)).toEqual({ ids: [['a', 'b', 'c']], cut: true });
+    expect(await read(2)).toEqual({ ids: [['a', 'b']], cut: true });
+  });
+
+  it('reads blocks three levels below the page, not counting columns', async () => {
+    const one = (id: string, type: string, more = true) => json({ results: [textBlock(id, type, {}, more)], has_more: false, next_cursor: null });
+    const { notion, sent } = client([one('list', 'column_list'), one('column', 'column'), one('l0', 'toggle'), one('l1', 'toggle'), one('l2', 'toggle'), one('l3', 'toggle')]);
+
+    const { nodes, cut } = await notion.pageBlocks('page', 600);
+
+    expect(sent).toHaveLength(6);
+    expect(nodes[0]?.children[0]?.children[0]?.children[0]?.children[0]?.children[0]).toMatchObject({ block: { id: 'l3' }, children: [] });
+    expect(cut).toBe(true);
+  });
+});

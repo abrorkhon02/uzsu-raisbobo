@@ -21,6 +21,7 @@ import { resolveSkill, type ResolvedSkill } from '../skills/resolve';
 import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, MentionPick, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
 import type { RoutinePayload } from '../tools/actions';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
+import type { NotionView } from '../notion/view';
 import type { TaskReads } from '../reminders/ownTask';
 import { sendScheduledAnswer, type ScheduledRun } from './scheduledAnswer';
 import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, type FileRefusal, type UploadedFile } from './attachments';
@@ -54,6 +55,8 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 
   briefHour?: number;
   /** What finds a person's open Linear tasks, for the Settings page. */
   tasks: TaskReads;
+  /** The Notion pages of the app; absent while Notion is not configured. */
+  notionView?: NotionView;
   /** What a question may name with "@", and what the web chat's list offers. */
   mentions: Mentions;
   /** The bot's own username, once known: t.me links to it stay clickable, as in the chat. */
