@@ -215,8 +215,12 @@ describe('the Notion pages in the app', () => {
     de.tree = [page(TOP, 'UzSU Germany', under(id(97))), page(START, 'Start here', under(TOP)), page(TEAM, 'Onboarding', under(TOP)), page(stray!, 'Its parent is not known', under(id(98)))];
     server.h.now.value = new Date(server.h.now.value.getTime() + 10 * MINUTE);
     expect([await opened(server, TOP), await opened(server, START), await opened(server, stray!)]).toEqual(['UzSU Germany', 'Start here', 403]);
+    // Half of the tree is not most of it.
+    de.tree = [page(TOP, 'UzSU Germany', under(id(97))), page(START, 'Start here', under(TOP)), page(stray!, 'Its parent is not known', under(id(98))), page(loose!, 'Below the stray one', under(stray!))];
+    server.h.now.value = new Date(server.h.now.value.getTime() + 10 * MINUTE);
+    expect([await opened(server, TOP), await opened(server, stray!)]).toEqual([403, 403]);
     const warned = server.h.logs.join('').split('\n').filter((line) => line.includes('notion_access_register_missing'));
-    expect(warned).toHaveLength(1);
+    expect(warned).toHaveLength(2);
     expect(JSON.parse(warned[0]!)).toMatchObject({ event: 'notion_access_register_missing', workspace: 'DE' });
     expect(warned[0]).not.toMatch(/UzSU Germany|Start here|Onboarding/);
   });
@@ -460,6 +464,16 @@ describe('a page Ask Rais is pressed on', () => {
     expect(await told(WEEK2, 3)).toBe('Meet the lighthouse keepers');
     expect(await opened(server, WEEK2)).toBe('Week 2');
     expect(await told(WEEK2, 4)).toBe('Live words');
+
+    // Longer than a live read takes: the stored text of the same edit is whole, and without one the model is told.
+    de.texts.set(START, `Live start${'\n'.repeat(700)}`);
+    expect(await opened(server, START)).toBe('Start here');
+    expect(await told(START, 5)).toContain('Welcome to the team');
+    de.texts.set(GALA, `Live gala${'\n'.repeat(700)}`);
+    await server.h.rawStore.upsertKnowledgePage(knowledgePage({ id: GALA, text: 'Old gala', editedAt: new Date('2026-10-01T10:00:00.000Z') }));
+    server.h.now.value = new Date(server.h.now.value.getTime() + 11 * MINUTE);
+    expect(await told(GALA, 6)).toContain('Live gala');
+    expect(pickedLines(server)[0]).toMatchObject({ truncated: true });
   });
 
   it('is left out like an unknown one when the app does not open it for the person', async () => {

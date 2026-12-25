@@ -349,8 +349,8 @@ export interface NamedPage {
   title: string;
   url: string;
   workspace: KnowledgeWorkspace;
-  /** Its text, for the model: as last read for the app, else as the sync stored it when that is of the last edit, else read from Notion. */
-  words: () => Promise<{ state: 'ok'; text: string } | Down | Closed>;
+  /** Its text, for the model: as last read for the app, else as the sync stored it when that is of the last edit, else read from Notion. The stored one is whole, so it also goes before a live one that was `cut`. */
+  words: () => Promise<{ state: 'ok'; text: string; cut?: true } | Down | Closed>;
 }
 
 interface OpenBranch {
@@ -499,8 +499,8 @@ export class NotionView {
       if (stored?.current && !this.contents.covers(`${key}:${id}`, node.lastEditedTime.toISOString())) return { state: 'ok', text: stored.text };
       const read = await this.content(key, node);
       if (read === 'closed') return read;
-      if (stored !== null && (read.state === 'down' || read.stale)) return { state: 'ok', text: stored.text };
-      return read.state === 'down' ? read : { state: 'ok', text: view.wordsOf(node, blocksToText(read.value.nodes)) };
+      if (stored !== null && (read.state === 'down' || read.stale || (read.value.cut && stored.current))) return { state: 'ok', text: stored.text };
+      return read.state === 'down' ? read : { state: 'ok', text: view.wordsOf(node, blocksToText(read.value.nodes)), ...(read.value.cut ? { cut: true as const } : {}) };
     };
     return { state: 'ok', page: { id: node.id, title: nameOf(node).title, url: node.url, workspace: key, words } };
   }

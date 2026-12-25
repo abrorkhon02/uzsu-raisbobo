@@ -127,6 +127,8 @@ interface Entry {
   facts: Record<string, unknown>;
   /** The text of a page the knowledge tools do not open for this person. */
   text?: string;
+  /** The text is not the whole page. */
+  cut?: true;
 }
 
 export interface MentionOptions {
@@ -383,7 +385,7 @@ class Readable {
       if (known !== null) return known;
       throw new MembershipUnknown('Notion could not say whether a page is open');
     }
-    return { ...(known ?? this.page(found.page, found.page.url, await this.own())), ...(words === undefined ? {} : { text: words.text }) };
+    return { ...(known ?? this.page(found.page, found.page.url, await this.own())), ...(words === undefined ? {} : { text: words.text, ...(words.cut ? { cut: true as const } : {}) }) };
   }
 
   private readonly openedPages = new Map<string, ReturnType<NotionView['opens']>>();
@@ -551,7 +553,7 @@ export class Mentions {
       else pageTexts = true;
       result.kept.push({ kind, id });
       result.shown.push({ ...entry.row, ...entry.card });
-      lines.push({ kind, ...entry.facts, ...(text === undefined ? {} : { text: cutText(text, MAX_KNOWLEDGE_TEXT_CHARS), truncated: text.length > MAX_KNOWLEDGE_TEXT_CHARS }), ...(kind === 'task' ? { comments: await readable.comments(id) } : {}) });
+      lines.push({ kind, ...entry.facts, ...(text === undefined ? {} : { text: cutText(text, MAX_KNOWLEDGE_TEXT_CHARS), truncated: entry.cut === true || text.length > MAX_KNOWLEDGE_TEXT_CHARS }), ...(kind === 'task' ? { comments: await readable.comments(id) } : {}) });
     }
     return lines.length === 0 ? result : { ...result, block: blockOf(lines, kinds, pageTexts, searches), ...(kinds.has('task') || pageTexts ? { othersText: true } : {}) };
   }

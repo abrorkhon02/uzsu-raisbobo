@@ -190,7 +190,7 @@ export class HttpNotionClient implements NotionClient {
         at = above;
       }
     }
-    return [...nodes.values()].slice(listed.length);
+    return [...nodes.values()].filter(({ unlisted }) => unlisted);
   }
 
   /** A page the listing lacks; without a place when it is in the trash or refused, null when Notion does not know it. */
