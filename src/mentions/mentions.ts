@@ -5,7 +5,7 @@ import { pageLink, type KnowledgeIndex } from '../knowledge/index';
 import { berlinDate } from '../clock';
 import { shownComments } from '../linear/comments';
 import type { LinearIssue } from '../linear/types';
-import { ownTask, type TaskReads } from '../reminders/ownTask';
+import { ownTask, taskOwner, type TaskReads } from '../reminders/ownTask';
 import type { AnswerRank, KnowledgePage, ListedKind, MentionKind, MentionPick, RegisterCountry, Store } from '../store/types';
 import { singleLine, textBlock, truncate } from '../text';
 import { bestFit, foldedName, startsOne } from './match';
@@ -17,7 +17,8 @@ import { searchWords } from './picks';
 // each call, since several processes write it; a group also needs the person to be in it, by the minute's membership
 // answer while they type and look back, and asked of Telegram again when they send. A group Telegram cannot be asked about
 // is never taken for one the person is not in: the list or the question fails with `MembershipUnknown`. A task is open to
-// every rank, but only to the one it is assigned to now (`ownTask`), read from Linear each time; no list or search holds it.
+// every rank, but only to the one it is assigned to now (`ownTask`), read from Linear for each question; the history keeps what it showed
+// a person of a task for a minute. No list or search holds one.
 
 /** The most rows one list shows, matching kinds included. */
 export const MAX_ROWS = 8;
@@ -36,6 +37,9 @@ const MAX_TASK_COMMENTS = 10;
 const MAX_COMMENT_TEXT = 500;
 /** How long the history waits for Linear to say whose a task is. */
 const TASK_WAIT_MS = 3000;
+/** The most tasks one page of the history asks Linear about, the newest ones, and how long it keeps what it showed of one. */
+const MAX_TASKS_SHOWN = 10;
+const TASK_SHOWN_MS = 60_000;
 const RUNBOOK_TITLE = /\b(?:run[ -]?books?|guides?|play[ -]?books?|how[ -]to)\b/i;
 
 /** What a kind is found under while its name is typed. */
@@ -124,6 +128,7 @@ export interface MentionOptions {
   access: Pick<Access, 'inGroup' | 'inGroupLately' | 'group' | 'register'>;
   knowledge?: KnowledgeIndex;
   tasks: Pick<TaskReads, 'linear' | 'users' | 'people'>;
+  clock: () => Date;
 }
 
 /** The team, as `foldedName` gives it, and the country of the person asking. */
@@ -318,9 +323,10 @@ class Readable {
     return found;
   }
 
+  private readonly taskOwner = once(() => taskOwner(this.options, this.reader.userId));
   private readonly tasks = new Map<string, Promise<Entry | null>>();
   private task(id: string): Promise<Entry | null> {
-    const read = this.tasks.get(id) ?? ownTask(this.options, this.reader.userId, id).then((found) => (found === null ? null : taskEntry(found.issue)));
+    const read = this.tasks.get(id) ?? ownTask(this.options, this.reader.userId, id, this.taskOwner).then((found) => (found === null ? null : taskEntry(found.issue)));
     this.tasks.set(id, read);
     return read;
   }
@@ -450,6 +456,9 @@ function blockOf(lines: readonly Record<string, unknown>[], kinds: ReadonlySet<M
 export class Mentions {
   constructor(private readonly options: MentionOptions) {}
 
+  /** What the history last showed a person of a task, by "<person>:<task>", oldest first. Never what a question or a change is decided on. */
+  private readonly tasksShown = new Map<string, { at: number; pick: ShownPick }>();
+
   /** The rows for what is typed after "@", among one kind when one is chosen. Null for a query that is too long or half a character. */
   async list(person: Reader, typed: string, kind?: ListedKind): Promise<MentionList | null> {
     const query = searchWords(typed);
@@ -514,13 +523,35 @@ export class Mentions {
     return lines.length === 0 ? result : { ...result, block: blockOf(lines, kinds, searches), ...(kinds.has('task') ? { othersText: true } : {}) };
   }
 
-  /** Stored picks as one reader sees them now, a list for each question in the order given; a group or a task that cannot be checked comes without its name. */
+  /** A task as the history shows it to this person, from the last minute or read now. */
+  private async shownTask(readable: Readable, userId: number, pick: { kind: 'task'; id: string }): Promise<ShownPick> {
+    const now = this.options.clock().getTime();
+    for (const [key, { at }] of this.tasksShown) {
+      if (now - at < TASK_SHOWN_MS) break;
+      this.tasksShown.delete(key);
+    }
+    const key = `${userId}:${pick.id}`;
+    const kept = this.tasksShown.get(key);
+    if (kept !== undefined) return kept.pick;
+    const entry = await inTime(readable.one(pick));
+    const shown: ShownPick = entry === null ? { ...pick, gone: true as const } : { ...entry.row, ...entry.card };
+    this.tasksShown.delete(key);
+    this.tasksShown.set(key, { at: this.options.clock().getTime(), pick: shown });
+    return shown;
+  }
+
+  /**
+   * Stored picks as one reader sees them now, a list for each question, the oldest first. A group or a task that cannot be
+   * checked comes without its name, as does every task but the newest MAX_TASKS_SHOWN.
+   */
   async shown(person: Reader, stored: readonly (readonly MentionPick[])[]): Promise<ShownPick[][]> {
     const readable = new Readable(this.options, person, false);
+    const newest = new Set([...new Set(stored.flat().flatMap((pick) => ('id' in pick && pick.kind === 'task' ? [pick.id] : [])).reverse())].slice(0, MAX_TASKS_SHOWN));
     const show = async (pick: MentionPick): Promise<ShownPick> => {
       if ('search' in pick) return pick;
       try {
-        const entry = await (pick.kind === 'task' ? inTime(readable.one(pick)) : readable.one(pick));
+        if (pick.kind === 'task') return newest.has(pick.id) ? await this.shownTask(readable, person.userId, { kind: 'task', id: pick.id }) : { ...pick, unchecked: true };
+        const entry = await readable.one(pick);
         return entry === null ? { ...pick, gone: true } : { ...entry.row, ...entry.card };
       } catch (error) {
         if (error instanceof MembershipUnknown || pick.kind === 'task') return { ...pick, unchecked: true };

@@ -1,8 +1,9 @@
 import { z } from 'zod';
-import { actionLog, actionLogClauses, cardStatus, commentPrefix, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionStatus, ONLY_WHEN_IT_MATTERS, personStatus, pollStatus, reminderStatus, routineStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
+import { actionLog, actionLogClauses, cardStatus, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionStatus, ONLY_WHEN_IT_MATTERS, personStatus, pollStatus, reminderStatus, routineStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
 import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { cardDateTime, weekdayDateTime } from '../clock';
+import { commentText } from '../linear/comments';
 import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
@@ -537,10 +538,6 @@ export function factSource(chatId: number, chatTitle: string | null, date: Date)
   return `${chat}, ${Number.isNaN(date.getTime()) ? 'unknown date' : cardDateTime(date)}`;
 }
 
-export function commentBody(askerName: string, text: string): string {
-  return `${commentPrefix(askerName)}\n\n${text}`;
-}
-
 /** The title of an existing issue as a link when its page is known, with its identifier in code. */
 function issueLine(ref: { identifier: string; title: string; url?: string | undefined; owner?: string | undefined }): string {
   const title = escapeHtml(shown(ref.title, MAX_TITLE_ON_CARD));
@@ -689,12 +686,6 @@ function stepIssue(ref: { identifier: string; title: string; url?: string | unde
   const owner = ref.owner === undefined ? '' : ` (assigned to ${escapeHtml(shown(ref.owner))})`;
   const title = escapeHtml(shown(redactEmails(ref.title), MAX_TITLE_ON_CARD));
   return `${url === null ? identifier : `<a href="${escapeHtml(url)}">${identifier}</a>`}${title === '' ? '' : ` ${bold ? `<b>${title}</b>` : title}`}${owner}`;
-}
-
-/** The comment text the person asked for, without the prefix naming them. */
-function commentText(askerName: string, body: string): string {
-  const prefix = `${commentPrefix(askerName)}\n\n`;
-  return body.startsWith(prefix) ? body.slice(prefix.length) : body;
 }
 
 /**

@@ -539,7 +539,7 @@ export function createApp(options: AppOptions): App {
     : null;
 
   const tasks = { linear: options.linear, users: options.linearUsers ?? new LinearUsers([options.linear], clock), people: options.people, doneStateName: options.doneStateName };
-  const mentions = new Mentions({ store: options.store, access, tasks, ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}) });
+  const mentions = new Mentions({ store: options.store, access, tasks, clock, ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}) });
   const lock = new KeyedLock();
   const recaps =
     options.recaps === undefined || options.pages === undefined

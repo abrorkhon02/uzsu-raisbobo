@@ -355,13 +355,15 @@ describe('HttpLinearClient', () => {
     ]);
   });
 
-  it('sends a comment under the given id, and a lost answer succeeds only when that id is found', async () => {
-    const found = client([new Error('socket hang up'), json({ data: { comment: { id: ID } } })]);
+  it('sends a comment under the given id, and a lost answer succeeds only when that id is found on the same task', async () => {
+    const found = client([new Error('socket hang up'), json({ data: { comment: { id: ID, issue: { id: 'uuid-1' } } } })]);
     expect(await found.linear.addComment('uuid-1', 'hi', undefined, ID)).toBe('lost');
     expect(found.sent.map((s) => s.variables)).toEqual([{ input: { id: ID, issueId: 'uuid-1', body: 'hi' } }, { id: ID }]);
 
-    const missing = client([new Error('socket hang up'), json({ data: { comment: null } })]);
-    await expect(missing.linear.addComment('uuid-1', 'hi', undefined, ID)).rejects.toMatchObject({ code: 'NETWORK', mayHaveWritten: true });
+    for (const comment of [null, { id: ID, issue: { id: 'uuid-2' } }]) {
+      const missing = client([new Error('socket hang up'), json({ data: { comment } })]);
+      await expect(missing.linear.addComment('uuid-1', 'hi', undefined, ID)).rejects.toMatchObject({ code: 'NETWORK', mayHaveWritten: true });
+    }
   });
 
   const NOT_FOUND = { errors: [{ message: 'Entity not found: Issue', extensions: { code: 'INPUT_ERROR' } }] };

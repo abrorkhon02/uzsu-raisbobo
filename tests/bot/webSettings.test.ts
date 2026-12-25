@@ -388,6 +388,46 @@ describe('one task of a person', () => {
     expect(de.mutations).toEqual([]);
   });
 
+  it('is not written when its person loses access between the check and the write', async () => {
+    const { linearClient, de } = workspaces([task(1, 'Lola task', lola, null)]);
+    const server = await start({ linearClient });
+    await server.h.rawStore.insertRegisterPerson({ name: 'Lola', telegramId: MEMBER, email: lola.email, source: 'card', now: server.h.now.value });
+    const original = de.getIssue.bind(de);
+    de.getIssue = (id: string) => {
+      server.h.tg.setStatus(MEMBERS, MEMBER, 'left');
+      return original(id);
+    };
+
+    for (const write of [() => setState(server, 'DE:issue-1', 'DE:ops-progress', MEMBER), () => comment(server, 'DE:issue-1', KEY, 'Hello', MEMBER)]) {
+      server.h.tg.setStatus(MEMBERS, MEMBER, 'member');
+      expect(await write()).toEqual(REFUSED);
+    }
+    expect(de.mutations).toEqual([]);
+  });
+
+  it('is changed 20 times a minute and 100 times an hour by one person', async () => {
+    const { linearClient, de } = workspaces([task(1, 'Amina task', amina, null), task(2, 'Bek task', bek, null)]);
+    const server = await start({ linearClient });
+    const { now } = server.h;
+    const began = now.value.getTime();
+    let written = 0;
+    const write = (): Promise<unknown> => comment(server, 'DE:issue-1', `00000000-0000-4000-8000-${String((written += 1)).padStart(12, '0')}`, 'Hello');
+    const limited = [429, { state: 'rate_limited', notice: 'limit' }];
+
+    for (let minute = 0; minute < 5; minute += 1) {
+      now.value = new Date(began + minute * 60_000);
+      for (let n = 0; n < 20; n += 1) expect(await write()).toEqual([200, { state: 'ok' }]);
+      expect(await write()).toEqual(limited);
+    }
+    now.value = new Date(began + 5 * 60_000);
+    expect(await write()).toEqual(limited);
+    expect(await comment(server, 'DE:issue-2', KEY, 'Hello', BEK)).toEqual([200, { state: 'ok' }]);
+    expect(await setState(server, 'DE:issue-1', 'DE:ops-progress')).toEqual([200, { state: 'ok' }]);
+    expect(de.mutations.filter(({ method }) => method === 'addComment')).toHaveLength(101);
+    now.value = new Date(began + 60 * 60_000);
+    expect(await write()).toEqual([200, { state: 'ok' }]);
+  });
+
   it('adds one comment with the person’s prefix for a repeated key and trims the text', async () => {
     const { linearClient, de } = workspaces([task(1, 'Amina task', amina, null)]);
     const server = await start({ linearClient });

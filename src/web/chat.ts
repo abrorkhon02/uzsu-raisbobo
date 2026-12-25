@@ -101,6 +101,9 @@ export const SETTINGS_LIMIT = 60;
 /** Changes of a task's state or comments one person may make within TASK_WRITE_WINDOW_MS. */
 export const TASK_WRITE_LIMIT = 20;
 const TASK_WRITE_WINDOW_MS = 60_000;
+/** The same within an hour. */
+export const TASK_WRITE_HOUR_LIMIT = 100;
+const HOUR_MS = 60 * 60 * 1000;
 /** Searches for a person, looks with an access key and changes of cases one person may make on the feedback pages within LIMIT_WINDOW_MS. */
 export const FEEDBACK_LIMIT = 60;
 /** Conversations of one person, the main chat included, in which a turn may run at once. */
@@ -241,6 +244,13 @@ function perPerson(limit: number, windowMs = LIMIT_WINDOW_MS): (userId: number, 
   };
 }
 
+/** Counts the changes of one kind to tasks, by the minute and by the hour. */
+function taskWrites(): (userId: number, at: number) => boolean {
+  const thisMinute = perPerson(TASK_WRITE_LIMIT, TASK_WRITE_WINDOW_MS);
+  const thisHour = perPerson(TASK_WRITE_HOUR_LIMIT, HOUR_MS);
+  return (userId, at) => thisMinute(userId, at) && thisHour(userId, at);
+}
+
 /**
  * The web chat calls behind the HTTP routes, for a user already verified from initData. A send runs one web chat turn;
  * the same client id within ten minutes gets the first turn's result without asking the model again, also while the
@@ -265,11 +275,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const mayVoice = perPerson(VOICE_LIMIT);
   const mayNote = perPerson(NOTE_LIMIT);
   const maySkill = perPerson(SKILL_LIMIT);
-  const maySettings = { settings: perPerson(SETTINGS_LIMIT), tasks: perPerson(SETTINGS_LIMIT) };
+  const maySettings = perPerson(SETTINGS_LIMIT);
   const mayTask = {
+    tasks: perPerson(SETTINGS_LIMIT),
     task: perPerson(SETTINGS_LIMIT),
-    task_state: perPerson(TASK_WRITE_LIMIT, TASK_WRITE_WINDOW_MS),
-    task_comment: perPerson(TASK_WRITE_LIMIT, TASK_WRITE_WINDOW_MS),
+    task_state: taskWrites(),
+    task_comment: taskWrites(),
   };
   const mayFeedback = perPerson(FEEDBACK_LIMIT);
   const conversations = new Conversations(answer, now);
@@ -315,7 +326,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const { calls: fieldCalls, picksNow, rowPicks, rowSkills } = mentionCalls({ answer, holdsKey, mayChange: (userId) => maySkill(userId, now().getTime()) });
   const routines = routineCalls({ answer, holdsKey, mayChange: (userId) => maySkill(userId, now().getTime()) });
   const notes = noteCalls({ answer, now, holdsKey, mayChange: (userId) => mayNote(userId, now().getTime()) });
-  const settings = settingsCalls({ answer, mayCall: (action, userId) => maySettings[action](userId, now().getTime()) });
+  const settings = settingsCalls({ answer, mayCall: (userId) => maySettings(userId, now().getTime()) });
   const taskActions = taskCalls({ answer, mayCall: (action, userId) => mayTask[action](userId, now().getTime()) });
   const feedback = deps.feedback === undefined ? null : feedbackCalls({ answer, desk: deps.feedback, now, mayCall: (userId) => mayFeedback(userId, now().getTime()) });
   const calls = conversationCalls({

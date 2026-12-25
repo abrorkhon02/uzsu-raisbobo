@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { BriefProvider } from '../../src/brief/types';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import { LinearError } from '../../src/linear/types';
+import { NOTE_TURN_REFUSAL } from '../../src/notes/noteTools';
 import type { KnowledgePage, MentionPick } from '../../src/store/types';
+import { REMINDER_NOT_ASKED } from '../../src/tools/runner';
 import { signed, type Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, MINUTE, TG } from '../helpers/harness';
@@ -535,7 +537,11 @@ describe('a task named with a question', () => {
   it('reaches the model with its text and comments, and is stored as its kind and id only', async () => {
     const server = await world();
     server.h.linear.comments['issue-OPS-12'] = [{ id: 'c1', body: 'The room is free.', createdAt: '2026-11-05T09:00:00.000Z', authorName: 'Bek N.', own: false }];
-    server.h.model.script(text('A date for the keys.'));
+    server.h.model.script(
+      tool('remember', { text: 'Never wants calls', said: 'what is missing here?' }),
+      tool('set_reminder', { text: 'Pay the invoice', due: '2026-11-20T09:00:00+01:00', target: 'me' }),
+      text('A date for the keys.'),
+    );
     server.h.logs.length = 0;
 
     const body = answered(await ask(server, 'what is missing here?', { mentions: [HALL] }));
@@ -545,8 +551,20 @@ describe('a task named with a question', () => {
       `${LABEL} ${TASK_HINT}\n` +
         '{"kind":"task","identifier":"OPS-12","title":"Book the hall for the winter meetup","team":"Operations","status":"Todo","due":"2026-11-20","text":"Ask the university first.","comments":[{"name":"Bek N.","date":"2026-11-05","text":"The room is free."}]}',
     ]);
+    expect([1, 2].map((request) => toolAnswer(server, request))).toEqual([{ error: NOTE_TURN_REFUSAL }, { error: REMINDER_NOT_ASKED }]);
+    expect(await server.h.rawStore.notes.list(AMINA)).toMatchObject({ notes: [] });
+    expect(await server.h.rawStore.listActiveChatReminders({ chatId: AMINA })).toEqual([]);
     expect(await storedPicks(server, AMINA)).toEqual([HALL]);
     expect(server.h.logs.join('')).not.toMatch(/winter meetup|university|room is free/i);
+  });
+
+  it('leads to a reminder about it that the person asks for', async () => {
+    const server = await world();
+    server.h.model.script(tool('set_reminder', { text: 'Book the hall', due: '2026-11-20T09:00:00+01:00', target: 'me' }), text('Done.'));
+
+    await ask(server, 'remind me about this on the 20th at 9', { mentions: [HALL] });
+
+    expect(await server.h.rawStore.listActiveChatReminders({ chatId: AMINA })).toMatchObject([{ text: 'Book the hall' }]);
   });
 
   it("leaves out alike a task of somebody else, of nobody, a deleted one and one of an account only a username ties to the person", async () => {
@@ -579,6 +597,7 @@ describe('a task named with a question', () => {
     expect(await picksOf(server, AMINA)).toEqual([[HALL_SHOWN]]);
 
     server.h.linear.issues[0]!.assigneeEmail = 'bek@uzsu.example';
+    server.h.now.value = new Date(server.h.now.value.getTime() + MINUTE);
 
     expect(await picksOf(server, AMINA)).toEqual([[{ ...HALL, gone: true }]]);
   });

@@ -41,6 +41,8 @@ export class MentionRig {
   most = 0;
   private open = 0;
   now = AT;
+  /** How often the people of Linear were read. */
+  peopleReads = 0;
   private readonly pages: KnowledgePage[] = [];
   readonly access: Access;
   readonly mentions: Mentions;
@@ -63,8 +65,8 @@ export class MentionRig {
       clock: () => this.now,
       logger: createLogger('silent'),
     });
-    const tasks = { linear: this.linear, users: { read: () => Promise.resolve(USERS) }, people: new People([]) };
-    this.mentions = new Mentions({ store: this.store, access: this.access, knowledge: this.knowledge, tasks });
+    const tasks = { linear: this.linear, users: { read: () => Promise.resolve(USERS).finally(() => (this.peopleReads += 1)) }, people: new People([]) };
+    this.mentions = new Mentions({ store: this.store, access: this.access, knowledge: this.knowledge, tasks, clock: () => this.now });
   }
 
   /** Adds a register entry and returns its id. */

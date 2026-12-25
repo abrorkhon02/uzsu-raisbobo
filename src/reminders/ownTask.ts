@@ -4,7 +4,7 @@ import type { People } from '../people';
 import type { Store } from '../store/types';
 import { findRecipient, type Recipient } from './directory';
 import type { LinearUsers } from './dueReads';
-import { isAssignedTo } from './issues';
+import { isAssignedTo, isRemoved } from './issues';
 
 /** What finds the Linear tasks of a person. */
 export interface TaskReads {
@@ -30,12 +30,18 @@ export async function taskOwner({ store, tasks }: Pick<OwnTaskDeps, 'store' | 't
 /**
  * The task with this id when it is assigned to the signed-in person now, read from Linear at this moment. Null for every
  * other one alike (somebody else's, unassigned, deleted, archived, unknown), so an answer never tells that it exists.
+ * `ownerNow` gives the `taskOwner` of this person when one call reads several tasks.
  */
-export async function ownTask(deps: Pick<OwnTaskDeps, 'store' | 'tasks'>, userId: number, issueId: string): Promise<{ issue: LinearIssue; owner: Recipient } | null> {
-  const owner = await taskOwner(deps, userId);
+export async function ownTask(
+  deps: Pick<OwnTaskDeps, 'store' | 'tasks'>,
+  userId: number,
+  issueId: string,
+  ownerNow: () => Promise<Recipient | null> = () => taskOwner(deps, userId),
+): Promise<{ issue: LinearIssue; owner: Recipient } | null> {
+  const owner = await ownerNow();
   if (owner === null) return null;
   const issue = await deps.tasks.linear.getIssue(issueId);
-  if (issue === null || issue.trashed === true || (issue.archivedAt ?? null) !== null) return null;
+  if (issue === null || isRemoved(issue)) return null;
   return isAssignedTo(issue, owner.assigneeEmail) ? { issue, owner } : null;
 }
 

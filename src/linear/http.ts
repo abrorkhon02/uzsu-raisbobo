@@ -2,6 +2,7 @@ import { isIsoDate } from '../clock';
 import { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
 import { realSleep, type Sleep } from '../text';
+import { shownName } from './comments';
 import {
   CLOSED_STATE_TYPES,
   LinearError,
@@ -682,10 +683,12 @@ export class HttpLinearClient implements LinearClient {
         return 'added' as const;
       },
       async (sentId, found) => {
-        const data = await this.request<{ comment?: unknown }>('query LandedComment($id: String!) { comment(id: $id) { id } }', { id: sentId });
+        const data = await this.request<{ comment?: unknown }>('query LandedComment($id: String!) { comment(id: $id) { id issue { id } } }', { id: sentId });
         if (data.comment === null) return null;
-        if (str(asObject(data.comment)?.id) !== sentId) throw new LinearError('unexpected comment answer', 'BAD_RESPONSE');
-        return found;
+        const comment = asObject(data.comment);
+        if (str(comment?.id) !== sentId || comment?.issue === undefined) throw new LinearError('unexpected comment answer', 'BAD_RESPONSE');
+        // Under this id on another task: this comment is not there.
+        return str(asObject(comment.issue)?.id) === issueId ? found : null;
       },
     );
   }
@@ -1014,15 +1017,13 @@ function parseState(value: unknown): LinearState | null {
   return node && id && name && type ? { id, name, type, position } : null;
 }
 
-/** A name shaped like an e-mail address is never shown; the comment keeps no other trace of it. */
 function parseComment(value: unknown, viewerId: string | null): LinearComment | null {
   const node = asObject(value);
   const id = str(node?.id);
   const createdAt = str(node?.createdAt);
   if (!node || !id || !createdAt || typeof node.body !== 'string') return null;
   const user = asObject(node.user);
-  const name = str(user?.name);
-  const authorName = name !== null && !name.includes('@') ? name : null;
+  const authorName = shownName(str(user?.name));
   const authorId = str(user?.id);
   return { id, body: node.body, createdAt, authorName, own: viewerId !== null && authorId === viewerId };
 }
