@@ -89,15 +89,28 @@ describe('a card that corrects a waiting one', () => {
   });
 
   it.each([
-    [11, 'no, I meant OPS-13', [false, true]],
-    [59, 'no, I meant OPS-13', [false, true]],
-    [40, 'move OPS-13 to the 30th', [true, true]],
-  ])('replaces the newest card for its whole hour, but only when the words correct it: %i minutes later "%s"', async (minutes, words, waiting) => {
+    [9, 'no, set OPS-13 due on the 30th', 'OPS-13', [false, true]],
+    [11, 'no, set OPS-13 due on the 30th', 'OPS-13', [true, true]],
+    [45, 'no, set OPS-13 due on the 30th', 'OPS-13', [true, true]],
+    [59, 'no, only the date', 'OPS-12', [false, true]],
+    [40, 'only the date of OPS-12', 'OPS-12', [true, true]],
+  ])('goes by words that open as a correction after ten minutes only for the same issue: %i minutes later "%s"', async (minutes, words, identifier, waiting) => {
     const h = await createHarness();
-    await propose(h, 'move OPS-12 to the 30th', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
+    await propose(h, 'move OPS-12 to the 28th and mark it done', 'update_issue', { identifier: 'OPS-12', due_date: '2026-11-28', state: 'done' });
     await h.advance(minutes * MINUTE);
-    await propose(h, words, 'set_due_date', { identifier: 'OPS-13', due_date: '2026-11-30' });
+    await propose(h, words, 'set_due_date', { identifier, due_date: '2026-11-30' });
     expect(shown(h).map((card) => card.buttons > 0)).toEqual(waiting);
+  });
+
+  it.each([
+    ['make it Friday', 'Order badges'],
+    ['no, call it Lanyards', 'Lanyards'],
+  ])('replaces a new task that waits for 45 minutes: "%s"', async (words, title) => {
+    const h = await createHarness();
+    await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });
+    await h.advance(45 * MINUTE);
+    await propose(h, words, 'create_issue', { team: 'OPS', title, due_date: '2026-11-13' });
+    expect(shown(h).map((card) => card.buttons > 0)).toEqual([false, true]);
   });
 
   it.each([[9, [false, true, true]], [11, [true, true, true]]])('goes by the words alone for ten minutes to a card before the newest one: %i minutes', async (minutes, waiting) => {

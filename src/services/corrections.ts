@@ -340,6 +340,15 @@ function onOtherThings(next: readonly Step[], steps: readonly Step[]): boolean {
   return !things.includes(null) && !next.some((step) => things.includes(thingOf(step)));
 }
 
+/**
+ * Whether `next` acts on a thing `old` acts on, or both make a new one, which has no target to compare: there the
+ * wording decides, and for an invite its address or place.
+ */
+function sharesThing(next: ActionPayload, old: ActionPayload): boolean {
+  const things = stepsOf(old).map(thingOf);
+  return stepsOf(next).some((step) => things.includes(thingOf(step))) && sameInvite(stepsOf(next), stepsOf(old));
+}
+
 /** Whether every title of `old` is among those of `next`, each as often. */
 function holdsTitles(next: readonly string[], old: readonly string[]): boolean {
   const free = next.map(plain);
@@ -382,7 +391,8 @@ function newVersion(next: ActionPayload, nextTitles: readonly string[], old: Act
  * The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. In a turn that `changes` a
  * card the words are about that one, so they correct no other: beside it only a card the new one writes all of goes.
  * Words alone correct only a card posted after `wordsSince` and `named`, the card the turn told the model they mean; one
- * the new card writes all of goes however long it waits.
+ * the new card writes all of goes however long it waits. The named one, once older, goes by words that open as a
+ * correction only when the new card is for the same thing: by then "no, ..." may start another request.
  */
 export function correctedCards(waiting: readonly PostedCard[], { payload: next, titles }: NextCard, questionId: number, words: string, { since: wordsSince, named }: { since: Date; named?: string | undefined }, changes?: CardChange): PostedCard[] {
   const earlier = waiting.filter((card) => card.questionId !== questionId);
@@ -410,5 +420,6 @@ export function correctedCards(waiting: readonly PostedCard[], { payload: next, 
   const titled = same.map(({ card }) => card).filter((card) => recent.includes(card));
   if (titled.length > 0) return lastOnly(titled, titled.at(-1)!.questionId);
   if (wording !== 'certain' || ASKS_ANEW.test(words)) return [];
-  return lastOnly(recent.filter((card) => familyOf(card.payload.kind) === familyOf(next.kind) && sharesPart(next, card.payload)), recent.at(-1)?.questionId);
+  const alike = (card: PostedCard): boolean => familyOf(card.payload.kind) === familyOf(next.kind) && sharesPart(next, card.payload);
+  return lastOnly(recent.filter(alike), recent.at(-1)?.questionId).filter((card) => card.postedAt > wordsSince || sharesThing(next, card.payload));
 }

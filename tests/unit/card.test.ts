@@ -156,6 +156,12 @@ describe('resolved card results', () => {
     expect(ended).not.toContain('the budget');
   });
 
+  it.each(['failed', 'interrupted'] as const)('still says what was not on a list that %s with some steps done', (state) => {
+    const ended = cardResultText({ ...list(create('Tea'), create('Hall')), notIncluded: 'the budget' } as ActionPayload, state, undefined, undefined, undefined, [{ state: 'done', identifier: 'OPS-1' }, { state: 'failed' }]);
+
+    expect(ended.split('\n').at(-1)).toBe('Not included: the budget');
+  });
+
   it('reads a list stored before the note existed, and one with it', () => {
     const { steps } = list(create('Tea')) as { steps: unknown[] };
     const old = { kind: 'linear_batch', askerName: 'Amina', steps };

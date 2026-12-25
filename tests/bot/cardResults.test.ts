@@ -464,6 +464,18 @@ describe('the address in the app', () => {
     expect(row).toContain('Invitees: guest@example.test');
   });
 
+  it('shows an interrupted list as its message does, without what only the memory keeps', async () => {
+    const s = await start();
+    const steps = ['Order № 5 … tea', 'Write to @bek_uz, bek@example.test'].map((title) => ({ action: 'create', team: 'OPS', title, no_due_date: true }));
+    s.h.model.script(tool('linear_batch', { steps }), text('The card is ready.'));
+    answered(await ask(s, 'make the tasks', { clientId: 'client-0001' }));
+    const [row] = await s.h.rawStore.duePendingExpiries(new Date(s.h.now.value.getTime() + 60 * MINUTE));
+    await s.h.rawStore.claimPending(row!.id, s.h.now.value);
+    await s.h.app.recover();
+
+    expect((await textsIn(s, null)).at(-1)).toBe('Interrupted: some of these changes may already be in Linear, check them: Order № 5 … tea, Write to @\u200dbek_uz, bek@example.test');
+  });
+
   it('is never shown to another person on their page', async () => {
     const s = await start({ register: LINEAR_REGISTER });
     const { card, address } = await finishedInvite(s);

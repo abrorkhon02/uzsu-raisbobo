@@ -101,6 +101,14 @@ describe('linear_batch for an exec', () => {
     expect(h.tg.message(TG.amina.id, card.messageId).text.split('\n').slice(-2)).toEqual(['Created OPS-107: Homework for Gus.', 'Not included: adding Hana to Linear, she was invited yesterday']);
   });
 
+  it('sends nothing beside the card when the only call that failed was made again and went through', async () => {
+    const steps = ['Tea', 'Hall'].map((title) => ({ action: 'create', team: 'OPS', title, no_due_date: true }));
+    h.model.script(tool('linear_batch', { steps, not_included: 'n'.repeat(301) }), tool('linear_batch', { steps, not_included: 'the budget' }), text('Not done: the budget.'));
+    await h.send(privateText(TG.amina, 'Tea, hall and the budget.'));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([h.tg.cardsIn(TG.amina.id)[0]!.text]);
+  });
+
   it('shows the note on what is not on the card without its address, its link not to be opened and its markup as text', async () => {
     const steps = ['Tea', 'Hall'].map((title) => ({ action: 'create', team: 'OPS', title, no_due_date: true }));
     h.model.script(tool('linear_batch', { steps, not_included: 'the invite of guest@example.test,\nsee <b>https://a.bc</b>' }), text('Card is waiting.'));

@@ -15,7 +15,7 @@ import { applyInvitees, MeetingError, mayManage, startProblem, titleProblem, typ
 import { KeyedLock } from '../keyedLock';
 import type { KnowledgeSource } from '../notion/sync';
 import { NotionPartialWriteError, type NotionClient } from '../notion/types';
-import { containsEmail, propertyBody, redactEmails, textToBlocks } from '../notion/write';
+import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
 import { MEMORY_MS, messageOrigins, type ChatMemory } from '../memory/chatMemory';
 import { CLOSED_ANSWER_LINE, drawnFromChats, joinOrigins, newDecision, oneGroup, originsJudge, type BoundTo, type OriginsJudge } from '../pages/pageAccess';
 import { pollTotalsOf } from './pollSnapshot';
@@ -2064,11 +2064,10 @@ export class ActionService {
     const card = this.shownResult(payload, state, today, created, note, results, targets);
     const links = cardResultLinks(payload, state, created, results);
     const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
-    // One line stands for a list that ended without results: the model still reads what the list held, by the link rule of the
-    // card. The line of an interrupted one names new tasks, so their addresses are taken out for the memory too.
+    // One line stands for a list that ended without results: the model still reads what the list held, by the link rule of the card.
     const titles = payload.kind === 'linear_batch' ? batchTitles(payload, state, results, this.pages.pageAt(payload, 0)) : null;
     const remembered = (shown: string): string =>
-      titles === null ? resultMemoryText(payload, state, shown) : withHeldTitles(redactEmails(shown), filterPlainLinks(titles, unaskedPolicy(this.options.linkTargets)));
+      titles === null ? resultMemoryText(payload, state, shown) : withHeldTitles(shown, filterPlainLinks(titles, unaskedPolicy(this.options.linkTargets)));
     try {
       const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
       const memoryText = remembered(shown);

@@ -1,3 +1,5 @@
+import { redactEmails } from '../notion/write';
+
 // The e-mail addresses on the cards of invites and meetings: the chat memory holds the card's text without them, the Mini
 // App shows its asker the text with them.
 
@@ -26,11 +28,11 @@ export function withoutUnheld(quote: string, held: string): string {
 /** Leads the titles of a list that ended as one line, in the memory's text of its card only. */
 const HELD_TITLES = '\nIt held: ';
 
-/** The memory's text of a card whose line, `shown`, does not say what it held. */
-export const withHeldTitles = (shown: string, titles: string): string => `${shown}${HELD_TITLES}${titles.replace(/\s+/g, ' ')}`;
+/** The memory's text of a card whose line, `shown`, does not say what it held. The line may name new tasks, so it is kept without addresses. */
+export const withHeldTitles = (shown: string, titles: string): string => `${redactEmails(shown)}${HELD_TITLES}${titles.replace(/\s+/g, ' ')}`;
 
-/** A card's memory text without its last line when that is the one of `withHeldTitles`. */
-export function withoutHeldTitles(text: string): string {
+/** Whether the memory's text of a card still says what `shown` does: each is compared as the memory wrote it, with the titles of `withHeldTitles` or without. */
+export function keptFrom(text: string, shown: string): boolean {
   const at = text.lastIndexOf('\n');
-  return at >= 0 && text.startsWith(HELD_TITLES, at) ? text.slice(0, at) : text;
+  return at >= 0 && text.startsWith(HELD_TITLES, at) ? text.slice(0, at) === redactEmails(shown) : text === redactAddresses(shown);
 }

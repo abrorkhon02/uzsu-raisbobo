@@ -35,6 +35,8 @@ export const sentenceOf = (item) => {
 
 /** Ended without a run: drawn with the lighter mark. */
 const UNTOUCHED = new Set(['changed', 'expired', 'ended']);
+/** Ended by a run whose results its message in Telegram lists. One that is not confirmed may have none. */
+const RAN = new Set(['done', 'partly', 'failed']);
 
 /** What the one action of a kind did, in the words of the closing line. A new Linear task is counted instead. */
 const DONE = {
@@ -194,8 +196,10 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     return record.view ?? 'list';
   };
 
-  /** What was asked for and is not on a card, as a quiet line; none on a card that ended or says nothing of it. */
-  const noteText = (item) => (OPEN.has(item.state) ? (item.notIncluded ?? '') : '');
+  /** Whether a card still says what it did not hold, as its message in Telegram does: while it is open or a press brought no answer, and once it ran. */
+  const keepsNote = (item) => OPEN.has(item.state) || RAN.has(item.state) || item.results !== undefined || item.lost === true;
+  /** What was asked for and is not on a card, as a quiet line. */
+  const noteText = (item) => (keepsNote(item) ? (item.notIncluded ?? '') : '');
   const noteOf = (item) => (noteText(item) === '' ? [] : [words('p', { class: 'notin' }, `Not included: ${noteText(item)}`)]);
 
   // The carousel
@@ -273,7 +277,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
         // A routine card says when it runs under its words, in place of the facts of other cards.
         const head = [...(routine && !part.what.startsWith('Change') ? [] : [words('p', { class: 'where' }, part.what)]), words('h3', {}, part.title)];
         const told = detail(card.kind, routine ? { ...part, facts: [] } : part, key, record.full.has(key));
-        const node = make('div', { class: routine ? 'slide routine' : 'slide', role: 'group', tabindex: '-1' }, ...head, ...told, ...(routine ? whenOfCard(card, part) : []), ...(card.parts.length === 1 ? noteOf(card) : []), box);
+        const node = make('div', { class: routine ? 'slide routine' : 'slide', role: 'group', tabindex: '-1' }, ...head, ...told, ...(routine ? whenOfCard(card, part) : []), ...noteOf(card), box);
         return { node, box, sig: '' };
       });
       const track = make('div', { class: 'track' }, ...record.slides.map((entry) => entry.node));
@@ -456,7 +460,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       both: () => [make('div', { class: 'btns' }, doIt(), retry()), one('no wide'), ...cancel()],
       again: () => [make('div', { class: 'btns' }, retry(), one('no')), ...cancel()],
       pick: () => (onlyLeft ? cancel() : [nothing ? one('yes wide') : make('div', { class: 'btns' }, doIt(), one('no')), ...cancel()]),
-      none: () => [],
+      none: () => (deck.items.every((item) => item.state === 'expired') ? [words('p', { class: 'untouched' }, 'Not confirmed in time. Nothing was changed.')] : []),
     }[buttons]();
     record.buttons = buttons;
 
@@ -517,6 +521,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       done.hidden = !record.listOpen;
       record.card.replaceChildren(button('phead', 'closed', { 'aria-expanded': String(record.listOpen), ...bad }, ...head, chev()), done);
     }
+    record.card.append(...items.flatMap(noteOf));
     record.card.setAttribute('class', `kard ask${items.length > 1 ? ' batch' : ''} closed`);
     for (const name of ['role', 'aria-roledescription', 'aria-label']) record.card.removeAttribute(name);
   };

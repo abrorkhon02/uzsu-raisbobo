@@ -182,8 +182,8 @@ export function batchResultText(
   const pageLine = paged ? [updateIssuesStatus.page(page.index + 1, page.pages)] : [];
   const leftOut = payload.steps.slice(from, to).filter((_, offset) => isLeftOut(payload, from + offset));
   const leftOutLine = leftOut.length === 0 ? [] : [`${updateIssuesStatus.leftOut} ${leftOut.map((step) => stepTarget(step)).join(', ')}`];
-  // Only a card that is done still says what it did not hold: any other end is asked for again.
-  const noteLine = state === 'done' ? notIncludedLines(payload) : [];
+  // Only a card that lists its results still says what it did not hold: one that ended without a run is asked for again.
+  const noteLine = notIncludedLines(payload);
   const listed = results !== undefined && (state === 'done' || state === 'failed' || state === 'interrupted');
   if (state === 'expired') return updateIssuesStatus.expired(chosen.length, chosen.every((step) => step.action === 'create'));
   if (state === 'interrupted' && !listed) return `${updateIssuesStatus.interrupted} ${interruptedTargets(payload, from, to)}`;

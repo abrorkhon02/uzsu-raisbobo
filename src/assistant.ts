@@ -974,8 +974,9 @@ export class Assistant {
       if (cardsPosted > 0) {
         const { notDone, rest } = splitNotDone(text);
         if (rest.length === 0 || (!lookups.summaryHeld && restatesCard(rest, failedTools))) {
-          // The turn's one card says itself what is not on it, so an answer of such lines alone would say it twice.
-          const onCard = rest.length === 0 && cardsPosted === 1 && turn.context.turn?.cards?.saysNotIncluded === true;
+          // The turn's one card says itself what is not on it, so an answer of such lines alone would say it twice. A tool
+          // that failed may be told in them only: the card was written before the model knew of it.
+          const onCard = rest.length === 0 && cardsPosted === 1 && turn.context.turn?.cards?.saysNotIncluded === true && failedTools === lookups.repaired;
           logger.info({ event: 'answer_withheld', cards: cardsPosted, not_done: notDone.length > 0, on_card: onCard }, 'the text beside a posted card is withheld');
           return { ...finish(onCard ? '' : notDone), withheld: true };
         }

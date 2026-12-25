@@ -91,6 +91,11 @@ describe('a turn that posts a confirmation card', () => {
   it.each([
     ['the card has no note on it', [tool('linear_batch', { steps: TWO_TASKS, not_included: ' ' }), text(NOT_DONE)], NOT_DONE],
     ['the turn posted another card too', [tool('linear_batch', { steps: TWO_TASKS, not_included: 'the budget' }), tool('create_poll', { question: 'Lunch?', options: ['Pizza', 'Sushi'] }), text(NOT_DONE)], NOT_DONE],
+    [
+      'another tool failed in the turn',
+      [tool('linear_batch', { steps: TWO_TASKS, not_included: 'the budget' }), tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text(`${NOT_DONE}\nNot done: the due date of OPS-12, it needs a message of its own.`)],
+      `${NOT_DONE}\nNot done: the due date of OPS-12, it needs a message of its own.`,
+    ],
     ['a question stands beside it', [tool('linear_batch', { steps: TWO_TASKS, not_included: 'the budget' }), text(`Which team pays?\n${NOT_DONE}`)], `Which team pays?\n${NOT_DONE}`],
   ])('a "Not done:" line is sent when %s', async (_when, script, sent) => {
     h.model.script(...script);
