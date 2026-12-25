@@ -1,6 +1,6 @@
 import { Bot, type BotConfig, type Transformer } from 'grammy';
 import type { UserFromGetMe } from 'grammy/types';
-import { Access } from './access';
+import { Access, type AccessStatus } from './access';
 import { AnswerDelivery } from './bot/answerDelivery';
 import { fallbackRegister, type AccessRegister } from './accessRegister';
 import { Assistant } from './assistant';
@@ -510,6 +510,13 @@ export function createApp(options: AppOptions): App {
   const answers = new GroupAnswers();
   const details = new DetailsService({ store: options.store, access, delivery, clock, logger, background, answers, enabled: detailsEnabled, pages: options.pages, botUsername });
 
+  /** For the reminders, an `unknown` that only refusals of the person or of a chat caused is `denied`: the run ends instead of asking all day. */
+  const settled = async (ask: (rule: Access) => Promise<AccessStatus>): Promise<AccessStatus> => {
+    const lookups = { failed: false };
+    const status = await ask(access.watched(lookups));
+    return status === 'unknown' && !lookups.failed ? 'denied' : status;
+  };
+
   const reminders = options.reminders
     ? createReminders({
         store: options.store,
@@ -524,14 +531,16 @@ export function createApp(options: AppOptions): App {
         raisUrl: () => raisUrl(botUsername(), options.pages?.shortName),
         // Without config/access.json only the people of people.json are written to.
         mayUse: (userId: number) =>
-          register.on ? access.useStatus(userId, { fresh: true }) : Promise.resolve(options.people.byTelegramId(userId) ? 'allowed' : 'denied'),
+          register.on
+            ? settled((rule) => rule.useStatus(userId, { fresh: true }))
+            : Promise.resolve(options.people.byTelegramId(userId) ? 'allowed' : 'denied'),
         inChat: (userId: number, chatId: number) => access.probeMember(userId, chatId),
         details,
         // Without config/access.json the reminders keep their people.json rules.
         ...(register.on
           ? {
               execGate: async (userId: number, chatId: number, options?: { replay?: boolean; fresh?: boolean }) => {
-                if (options?.replay !== true) return access.execStatusIn(userId, chatId, { fresh: options?.fresh === true });
+                if (options?.replay !== true) return settled((rule) => rule.execStatusIn(userId, chatId, { fresh: options?.fresh === true }));
                 return (await access.admitTurn(userId, chatId)).kind === 'exec' ? 'allowed' : 'denied';
               },
             }

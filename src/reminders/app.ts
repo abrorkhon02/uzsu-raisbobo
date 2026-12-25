@@ -73,8 +73,9 @@ export interface RemindersDeps extends RemindersOptions {
    * The exec rule of the access register; present only with config/access.json.
    * It then gates /tasks, /help and /board, the roster of the new-task
    * notices and every post in the group; the buttons, /pause and /resume ask
-   * `mayUse`. A denial counts as withheld and a
-   * failed lookup as a failure, which is tried again.
+   * `mayUse`. A denial counts as withheld, as does a lookup that Telegram
+   * refuses for the person or the chat; any other failed lookup is a
+   * failure, which is tried again.
    */
   execGate?: ExecGate;
 }
