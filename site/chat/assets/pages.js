@@ -5,7 +5,7 @@ import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=8a2ce4ac3ceb';
 import { linkOf, openLink } from './links.js?v=05b81d165018';
 import { mount } from './markdown.js?v=20ceb2654155';
-import { pageAsk } from './pageAsk.js?v=fa8479ee5660';
+import { pageAsk } from './pageAsk.js?v=4f9cadd720af';
 import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=14f7716361ca';
 
 const SEARCH_FROM = 2;

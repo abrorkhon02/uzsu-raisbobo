@@ -139,8 +139,8 @@ const ask = async (page: Page, words: string): Promise<void> => {
   await page.click(page.find('[data-action="ask-send"]', topLayer(page)));
 };
 /** The "Start here" page, open; `first` is a question the main chat was asked before, `draft` what its field holds. */
-const onStart = async (serve: Serve, { first, draft }: { first?: string; draft?: string } = {}): Promise<Page> => {
-  const page = await chat({ '/api/chat/pages': () => ok({ state: 'ok', branches: [GERMANY] }), '/api/chat/notion_page': () => pageReply(START, { blocks: WELCOME }), ...serve });
+const onStart = async (serve: Serve, { first, draft }: { first?: string; draft?: string } = {}, options: OpenOptions = {}): Promise<Page> => {
+  const page = await chat({ '/api/chat/pages': () => ok({ state: 'ok', branches: [GERMANY] }), '/api/chat/notion_page': () => pageReply(START, { blocks: WELCOME }), ...serve }, options);
   if (first !== undefined) {
     await page.type(page.byId('text'), first);
     await page.click(page.byId('go'));
@@ -581,27 +581,80 @@ describe('the Pages page', () => {
     expect([reached, sends(page)]).toEqual([true, [{ text: 'What is this?', clientId: MADE_ID, reply: { page: START, quote: 'A tip Checklist Pack Book' }, mentions: [{ kind: 'page', id: START }] }]]);
   });
 
-  it('puts the words back in the field when the question is given back', async () => {
+  it('holds a question that came to nothing in the chat, and says so on the page', async () => {
     const page = await onStart({ '/api/chat/send': () => ok({ answer: null, notice: 'limit' }) });
 
     await page.click(page.find('.pgask', topLayer(page)));
     await ask(page, 'Is this right?');
+    const onPage = [textOf(page, topLayer(page), '.pgnote'), topLayer(page).querySelector('.pgfield') !== null];
+    await page.click(page.find('[data-action="ask-chat"]', topLayer(page)));
 
-    expect([page.find('.pgfield textarea', topLayer(page)).value, topLayer(page).querySelector('.pgnote') !== null]).toEqual(['Is this right?', false]);
+    expect([onPage, pagesOpen(page), page.byId('waiting').querySelector('.wt')?.textContent, page.byId('text').value]).toEqual([['Not sentOpen chat', false], false, 'Is this right?', '']);
   });
 
-  it('keeps the words in the field when the question is refused', async () => {
-    const page = await onStart({ '/api/chat/send': () => new Promise<Reply>(() => {}) }, { first: 'First' });
-    const quoted = async (words: string): Promise<void> => {
-      select(page, words, words);
-      await page.click(page.find('[data-action="ask-sel"]', topLayer(page)));
-      await ask(page, `About ${words}`);
-    };
+  it('keeps a newer draft on the page when a question comes back', async () => {
+    let answer = (_reply: Reply): void => {};
+    const page = await onStart({ '/api/chat/send': () => new Promise<Reply>((resolve) => (answer = resolve)) });
+    await page.click(page.find('.pgask', topLayer(page)));
+    await ask(page, 'Is this right?');
+    await page.click(page.find('.pgask', topLayer(page)));
+    await page.type(page.find('.pgfield textarea', topLayer(page)), 'And the keys?');
 
-    await quoted('Pack');
-    await quoted('Book');
+    answer(ok({ answer: null, notice: 'limit' }));
+    await flush();
+    const open = page.find('.pgfield textarea', topLayer(page)).value;
+    fire(page.doc.body, 'click');
+    await flush();
+    const note = textOf(page, topLayer(page), '.pgnote');
+    await page.click(page.find('.pgask', topLayer(page)));
 
-    expect([page.find('.pgfield textarea', topLayer(page)).value, textOf(page, topLayer(page), '.pgwhy'), sends(page).length]).toEqual(['About Book', 'A message is already waiting', 1]);
+    expect([open, note, page.find('.pgfield textarea', topLayer(page)).value]).toEqual(['And the keys?', 'Not sentOpen chat', 'And the keys?']);
+  });
+
+  it.each([
+    ['the chat did not load', 'The chat is not ready yet', { '/api/chat/history': (): Reply => ({ status: 500, body: null }) }],
+    ['the day is used up', 'You’ve reached today’s question limit.', { '/api/chat/history': () => ok({ rows: [], mark: 'm', answering: false, limit: true }) }],
+  ] as const)('says why the words stay in the field when %s', async (_, why, serve) => {
+    const page = await onStart(serve);
+
+    await page.click(page.find('.pgask', topLayer(page)));
+    await ask(page, 'Is this right?');
+
+    expect([textOf(page, topLayer(page), '.pgwhy'), page.find('.pgfield textarea', topLayer(page)).value, sends(page).length]).toEqual([why, 'Is this right?', 0]);
+  });
+
+  it('takes a question asked before the details form through the form, with its quote', async () => {
+    const storage = new Map<string, string>();
+    const owed = () => ok({ rows: [], mark: 'm', answering: false, details: true });
+    const before = await onStart({ '/api/chat/history': owed, '/api/chat/send': () => ({ status: 409, body: { state: 'details' } }) }, {}, { storage });
+    select(before, 'Pack', 'Pack');
+    await before.click(before.find('[data-action="ask-sel"]', topLayer(before)));
+    await ask(before, 'What is this?');
+    const onPage = [textOf(before, topLayer(before), '.pgnote'), sends(before).length];
+    await before.click(before.find('[data-action="ask-chat"]', topLayer(before)));
+    const held = before.byId('waiting').querySelector('.wt')?.textContent;
+    await before.click(before.byId('go'));
+    const toForm = [sends(before).length, before.navigations, before.byId('text').value];
+
+    const after = await chat({ '/api/chat/send': () => new Promise<Reply>(() => {}) }, { storage });
+    const back = [after.byId('text').value, after.byId('reply').querySelector('.rb-t')?.textContent];
+    await after.click(after.byId('go'));
+
+    expect([onPage, held, toForm]).toEqual([['Not sentOpen chat', 0], 'What is this?', [1, ['/app/details#tgWebAppData=TEST'], 'What is this?']]);
+    expect(back).toEqual(['What is this?', 'Pack']);
+    expect(sends(after)).toEqual([{ text: 'What is this?', clientId: MADE_ID, reply: { page: START, quote: 'Pack' }, mentions: [{ kind: 'page', id: START }] }]);
+  });
+
+  it('says that the details are needed while another message waits, and keeps the words', async () => {
+    const page = await onStart({ '/api/chat/history': () => ok({ rows: [], mark: 'm', answering: false, details: true }), '/api/chat/send': () => new Promise<Reply>(() => {}) }, { first: 'First' });
+
+    await page.click(page.find('.pgask', topLayer(page)));
+    await ask(page, 'Is this right?');
+    const first = topLayer(page).querySelector('.pgnote') !== null;
+    await page.click(page.find('.pgask', topLayer(page)));
+    await ask(page, 'And the keys?');
+
+    expect([first, textOf(page, topLayer(page), '.pgwhy'), page.find('.pgfield textarea', topLayer(page)).value]).toEqual([true, 'Your details are needed firstOpen chat', 'And the keys?']);
   });
 
   it('sends nothing more on a second press of one question', async () => {

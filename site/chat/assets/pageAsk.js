@@ -12,6 +12,8 @@ const MARK = 'pageask';
 const QUOTED = 'pagequote';
 const QUOTED_MS = 2000;
 const WORDS = { sent: 'Sent to Rais', answered: 'Rais answered', unsent: 'Not sent', unanswered: 'No answer' };
+/** Why a question did not leave the field; the chat gives the lines of its own limits. */
+const REFUSED = { unready: 'The chat is not ready yet', waiting: 'A message is already waiting', details: 'Your details are needed first' };
 /** Runs within a line; every other element stands apart from its neighbours. */
 const INLINE = new Set(['a', 'b', 'strong', 'em', 'code', 'span', 'i']);
 /** Drawn on a page but no words of it. */
@@ -172,15 +174,12 @@ export function pageAsk({ asking, avatar, make, top, released }) {
 
   /** Follows the question in the main chat. */
   const heard = () => {
-    if (told === null || told.clientId === null) return;
-    const { clientId } = told;
-    const state = asking.outcome(clientId);
+    if (told === null) return;
+    const state = asking.outcome(told.clientId);
     if (state === told.state) return;
-    if (state !== null) return stand(state);
-    // One that came to nothing is gone from the chat a moment before `back` says why.
-    globalThis.setTimeout(() => {
-      if (told?.clientId === clientId && asking.outcome(clientId) === null) forget();
-    }, 0);
+    // Null once the chat shows it no more: there is nothing left to speak of.
+    if (state === null) forget();
+    else stand(state);
   };
   asking.watch(heard);
 
@@ -269,7 +268,7 @@ export function pageAsk({ asking, avatar, make, top, released }) {
   /** One short line over the field about why the words did not go. */
   const explain = (why) => {
     const { line } = opened;
-    const words = asking.lines[why] ?? (why === 'waiting' ? 'A message is already waiting' : WORDS.unsent);
+    const words = asking.lines[why] ?? REFUSED[why];
     line.replaceChildren(make(el('span', null, words)), ...(why === 'details' ? [onward()] : []));
     line.hidden = false;
     asking.say(words);
@@ -284,26 +283,11 @@ export function pageAsk({ asking, avatar, make, top, released }) {
     const { page, words, clientId } = field;
     const quoted = words === null ? null : { quote: words.quote, page: page.id, label: 'Quoting', icon: 'quote' };
     const mentions = [{ kind: 'page', id: page.id, name: page.title, url: page.url }];
-    let went = clientId;
-    const back = (why) => {
-      if (told?.clientId === went) forget();
-      kept.set(page.id, text);
-      const at = top();
-      if (at === null) return;
-      if (opened === null && at.page?.id === page.id) {
-        open(words);
-        return explain(why);
-      }
-      told = { clientId: null };
-      stand('unsent');
-    };
-    const result = asking.send(text, { mentions, quoted, clientId, back });
+    const result = asking.send(text, { mentions, quoted, clientId });
     if (result.refused !== undefined) return explain(result.refused);
-    went = result.clientId;
     kept.delete(page.id);
     shut();
-    told = { clientId: went };
-    stand('sent');
+    told = { clientId: result.clientId };
     heard();
   };
 

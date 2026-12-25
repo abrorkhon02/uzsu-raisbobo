@@ -1229,7 +1229,7 @@ describe('the x of an unsent question', () => {
 });
 
 describe('a question asked from a page', () => {
-  // Driven over the chat alone, by the call the pages make; no page of the app makes it yet.
+  // Driven over the chat alone, by the call the pages make.
   const reply = (body: unknown, status = 200): Promise<ChatReply> => Promise.resolve({ status, body });
   const PAGE = '1f2e3d4c5b6a79881f2e3d4c5b6a7988';
   const PICK = { kind: 'page' as const, id: PAGE, name: 'Leave rules', url: 'https://www.notion.so/leave' };
@@ -1330,28 +1330,29 @@ describe('a question asked from a page', () => {
   });
 
   const CAME_TO_NOTHING = [
-    ['the day limit', 'limit', { status: 200, body: { answer: null, notice: 'limit' } }],
-    ['an access key', 'key', { status: 200, body: { state: 'access_key', keys: [[0, 4]] } }],
-    ['the feedback command', 'feedback', { status: 200, body: { state: 'feedback' } }],
-    ['an owed details form', 'details', { status: 409, body: { state: 'details' } }],
-    ['lost access', 'blocked', { status: 403, body: {} }],
+    ['the day limit', { status: 200, body: { answer: null, notice: 'limit' } }, false],
+    ['an access key', { status: 200, body: { state: 'access_key', keys: [[0, 4]] } }, true],
+    ['the feedback command', { status: 200, body: { state: 'feedback' } }, false],
+    ['an owed details form', { status: 409, body: { state: 'details' } }, false],
   ] as const;
 
-  it.each(CAME_TO_NOTHING)('comes back to its page on %s, with nothing put in the composer', async (_, why, result) => {
+  const held = ({ chat }: Loaded) => [chat.state.waiting?.stage, chat.state.waiting?.text, chat.state.waiting?.bar?.quote, (chat.state.waiting as { mentions?: Array<{ name: string }> } | null)?.mentions?.map((pick) => pick.name)];
+  const HELD = ['held', 'Is that paid?', '14 days a year', ['Leave rules']];
+
+  it.each(CAME_TO_NOTHING)('is held in the chat on %s, with nothing put in the composer', async (_, result, unstored) => {
     const over = await loaded();
     write(over);
-    const heard: string[] = [];
 
-    over.chat.askFrom('Is that paid?', { ...HOW, clientId: 'page-ask-0001', back: (reason) => heard.push(reason) });
+    over.chat.askFrom('Is that paid?', { ...HOW, clientId: 'page-ask-0001' });
     await over.answer(0, result);
 
-    expect(heard).toEqual([why]);
+    expect(held(over)).toEqual(HELD);
     expect(over.chat.state.rows.map((row) => row.markdown)).toEqual(['Who approves leave?', 'Your line manager approves it.']);
     expect(composer(over)).toEqual(UNTOUCHED);
-    expect([over.chat.outcomeOf('page-ask-0001'), over.chat.state.waiting]).toEqual([null, null]);
+    expect([over.chat.outcomeOf('page-ask-0001'), over.chat.state.unstored]).toEqual(['unsent', unstored]);
   });
 
-  it.each(CAME_TO_NOTHING.slice(0, 4))('is held in the chat on %s once it has waited, with nothing put in the composer', async (_, _why, result) => {
+  it.each(CAME_TO_NOTHING)('is held in the same way on %s once it has waited', async (_, result, unstored) => {
     const over = await loaded();
     void over.chat.send('First');
     over.chat.askFrom('Is that paid?', { ...HOW, clientId: 'page-ask-0001' });
@@ -1359,36 +1360,81 @@ describe('a question asked from a page', () => {
 
     await over.answer(1, result);
 
-    expect([over.chat.state.waiting?.stage, over.chat.state.waiting?.text, over.chat.state.waiting?.bar?.quote]).toEqual(['held', 'Is that paid?', '14 days a year']);
+    expect(held(over)).toEqual(HELD);
     expect([over.chat.state.draft, over.chat.state.reply, over.chat.state.form]).toEqual([null, null, null]);
+    expect([over.chat.outcomeOf('page-ask-0001'), over.chat.state.unstored]).toEqual(['unsent', unstored]);
+  });
+
+  it('is held with its quote when the chat stops opening, and is told of no more', async () => {
+    const over = await loaded();
+    over.chat.askFrom('Is that paid?', { ...HOW, clientId: 'page-ask-0001' });
+
+    await over.answer(0, { status: 403, body: {} });
+
+    expect([over.chat.state.phase, ...held(over)]).toEqual(['blocked', ...HELD]);
+    expect(over.chat.outcomeOf('page-ask-0001')).toBeNull();
+  });
+
+  it('goes ahead of the message typed behind it, as one held message, when it comes to nothing', async () => {
+    const over = await loaded();
+    over.chat.askFrom('Is that paid?', { ...HOW, clientId: 'page-ask-0001' });
+    void over.chat.send('And sick days?');
+
+    await over.answer(0, { status: 200, body: { answer: null, notice: 'limit' } });
+
+    expect(held(over)).toEqual(['held', 'Is that paid?\nAnd sick days?', '14 days a year', ['Leave rules']]);
     expect(over.chat.outcomeOf('page-ask-0001')).toBe('unsent');
   });
 
-  it('is refused before the send once the server has asked for the details form', async () => {
+  it('stands in the list, not sent, when the message typed behind it quotes something else', async () => {
     const over = await loaded();
-    over.chat.askFrom('Is that paid?', { ...HOW, back: () => {} });
-    await over.answer(0, { status: 409, body: { state: 'details' } });
+    over.chat.askFrom('Is that paid?', { ...HOW, clientId: 'page-ask-0001' });
+    over.chat.keep({ reply: { messageId: 2, quote: 'line manager', label: 'Quoting', icon: 'quote' }, pageId: null });
+    void over.chat.send('Which one?');
 
-    const result = over.chat.askFrom('Is that paid?', HOW);
+    await over.answer(0, { status: 200, body: { answer: null, notice: 'limit' } });
 
-    expect([result, over.asked()]).toEqual([{ refused: 'details' }, ['Is that paid?']]);
+    const last = over.chat.state.rows.at(-1)!;
+    expect([last.markdown, last.local, last.reply]).toEqual(['Is that paid?', true, ON_PAGE]);
+    expect([over.chat.state.waiting?.stage, over.chat.state.waiting?.text]).toEqual(['held', 'Which one?']);
+    expect(over.chat.outcomeOf('page-ask-0001')).toBe('unsent');
   });
 
-  it('is never kept past the page once it waited and the server saw an access key in it', async () => {
+  it('is told of as not sent when the question ahead of it comes to nothing and takes it along', async () => {
     const over = await loaded();
-    void over.chat.send('First');
-    over.chat.askFrom('Is that paid?', HOW);
-    await over.answer(0, stored(20, 'Ask your manager.'));
+    over.chat.askFrom('When is it due?', { mentions: [PICK] });
+    over.chat.askFrom('Is that paid?', { mentions: [PICK], clientId: 'page-ask-0002' });
 
-    await over.answer(1, { status: 200, body: { state: 'access_key', keys: [[0, 4]] } });
+    await over.answer(0, { status: 200, body: { answer: null, notice: 'limit' } });
 
-    expect(over.chat.state.unstored).toBe(true);
+    expect(over.chat.state.waiting?.text).toBe('When is it due?\nIs that paid?');
+    expect(over.chat.outcomeOf('page-ask-0002')).toBe('unsent');
+  });
+
+  it('is held at once, unsent, while the details form is owed and nothing waits', async () => {
+    const over = await loaded({ details: true });
+    write(over);
+
+    const result = over.chat.askFrom('Is that paid?', { ...HOW, clientId: 'page-ask-0001' });
+
+    expect([result, over.asked()]).toEqual([{ clientId: 'page-ask-0001' }, []]);
+    expect(held(over)).toEqual(HELD);
+    expect(composer(over)).toEqual(UNTOUCHED);
+    expect(over.chat.outcomeOf('page-ask-0001')).toBe('unsent');
   });
 
   const REFUSED = [
     ['unready', 'a chat that did not load', { rows: 'none' }, () => {}],
     ['limit', 'a day that is used up', { limit: true }, () => {}],
-    ['details', 'an owed details form', { details: true }, () => {}],
+    [
+      'details',
+      'an owed details form and a message that waits',
+      { details: true },
+      (over: Loaded) => {
+        void over.chat.send('First');
+        void over.chat.send('Second');
+      },
+    ],
     [
       'waiting',
       'a held message ahead of it',
@@ -1493,7 +1539,7 @@ describe('a question asked from a page', () => {
 
     const quote = page.byId('msgs').querySelector('.qblock')!;
 
-    expect([quote.tagName, quote.querySelector('.q-l')!.textContent, quote.querySelector('.q-t')!.textContent]).toEqual(['DIV', 'Leave rules', '14 days a year']);
+    expect([quote.tagName, quote.querySelector('.q-l')!.textContent, quote.querySelector('.q-t')!.textContent]).toEqual(['BUTTON', 'Leave rules', '14 days a year']);
     expect(page.byId('msgs').querySelectorAll('.mp').map((node) => node.textContent)).toEqual([]);
   });
 

@@ -1547,6 +1547,11 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   left out and the question is asked without them; a `reply` with neither field is a
   400. The model reads the quote as quoted data. The question's row keeps it without
   a message id, under the rank of the answer, and the history gives it back that way.
+- `send` with `reply: { page, quote }` quotes words selected on a Notion page and goes
+  with that page's pick in `mentions`; `page` with a `messageId` or without words is a 400.
+  The server keeps the words with the pick only while the page can be named to the person
+  and holds them, and otherwise asks the question without them. A history row gives them
+  back as `quote` on that pick, to a rank that reaches the one they were stored in.
 - The stored quotes of a page go with the page, in the threads of every person. They are
   those of the answer a thread follows and, inside a thread, every quote that names an
   answer with that page, whether or not the answer's own row holds the words. Its

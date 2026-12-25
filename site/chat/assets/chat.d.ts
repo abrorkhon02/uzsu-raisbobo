@@ -278,12 +278,11 @@ export interface ChatReply {
   body: unknown;
 }
 
-/** What `askFrom` asks about, and who hears why it came to nothing. */
+/** What `askFrom` asks about. */
 export interface ChatAsk {
   mentions: NamedPick[];
   /** Null or left out for a question about the whole page. */
   quoted?: ChatReplyDraft | null;
-  back?: (why: 'key' | 'feedback' | 'limit' | 'details' | 'blocked') => void;
   clientId?: string;
 }
 

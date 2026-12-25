@@ -71,13 +71,20 @@ const USERS_TTL_MS = 10 * 60 * 1000;
  */
 export class LinearUsers {
   private readonly known = new Map<LinearClient, { users: LinearUser[]; at: number }>();
+  private reading: Promise<LinearUser[]> | undefined;
 
   constructor(
     private readonly workspaces: readonly LinearClient[],
     private readonly clock: Clock,
   ) {}
 
-  async read(): Promise<LinearUser[]> {
+  /** A call made while the lists are being read shares that read. */
+  read(): Promise<LinearUser[]> {
+    this.reading ??= this.readLists().finally(() => (this.reading = undefined));
+    return this.reading;
+  }
+
+  private async readLists(): Promise<LinearUser[]> {
     const now = this.clock().getTime();
     const lists = await Promise.all(
       this.workspaces.map(async (client) => {
