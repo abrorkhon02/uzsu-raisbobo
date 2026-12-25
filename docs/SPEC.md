@@ -2068,7 +2068,7 @@ the body, so they answer about the signed-in person only, and each may be made 6
 | Call | Body | Answer |
 | --- | --- | --- |
 | `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, notes: { enabled, count }, skills }`. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
-| `tasks` | none | `{ state: "ok", open, late, tasks: [{ title, team, due, url, group }], more, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
+| `tasks` | none | `{ state: "ok", open, late, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
 
 `tasks` finds the person as the reminders do (`findRecipient`): an id that only a username ties to an entry is nobody. It
 lists the tasks assigned to them in every workspace. Open tasks are those `isOpen` accepts plus those in the
@@ -2078,11 +2078,9 @@ with `orderTasks`. The `done` group holds completed tasks (not canceled) whose `
 first, at most 10, and is left out when empty. Open tasks are capped at 50 in all, soonest first; `more` is the number left
 out. `status` is the group key, `late` the days past the due date in Berlin or 0, `urgent` priority 1. `first` is the id of
 the most pressing open task: the longest overdue (an urgent one before the others), else one due today, else an urgent one, else null. `done` and `total` count
-what is listed for the progress line. The old fields `open`, `late`, `tasks` and `more` stay beside the new ones until the
-stage B page is replaced: `open` and `late` count all open tasks, `tasks` holds the first 50 in the old shape with `url` and
-`group` (`late` before today in Berlin, `week` today and the six days after, `later` or `none`). `none` is a person nobody
-knows in Linear; `down` means that a workspace or the register did not answer, and then no task is listed. The log line has
-the number of open tasks only.
+what is listed for the progress line. `open` and `late` count every open task, those past the 50 too. `none` is a person
+nobody knows in Linear; `down` means that a workspace or the register did not answer, and then no task is listed. The log
+line has the number of open tasks only.
 
 **The calls of one task.** Three POST calls with `initData`, in `src/web/taskCalls.ts`, for every tier, checked fresh like
 the settings calls. Every read of one task goes through `ownTask` and every write takes `stillOwnTask` as its `authorize`. A

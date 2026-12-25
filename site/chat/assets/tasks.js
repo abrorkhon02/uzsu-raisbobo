@@ -22,7 +22,9 @@ const pillTrees = ({ late, due, urgent }) => {
   return words === null ? [] : [el('span', { class: late || urgent ? 'tkpill warn' : 'tkpill' }, words)];
 };
 
-const opens = (cls, task, ...children) => el('button', { class: cls, type: 'button', 'data-action': 'tk-open', 'data-id': task.id }, ...children);
+/** The id as an attribute may hold it: Linear's comes with its workspace before a colon. */
+const tokenOf = ({ id }) => id.replace(/[^\w-]/g, '_');
+const opens = (cls, task, ...children) => el('button', { class: cls, type: 'button', 'data-action': 'tk-open', 'data-id': tokenOf(task) }, ...children);
 
 const firstTree = (task) =>
   opens(
@@ -174,7 +176,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
   };
 
   const openTask = (id) => {
-    const known = kept.groups.flatMap((group) => group.tasks).find((task) => task.id === id);
+    const known = kept.groups.flatMap((group) => group.tasks).find((task) => tokenOf(task) === id);
     if (known === undefined) return;
     last = id;
     detail.open(known);

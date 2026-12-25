@@ -42,7 +42,7 @@ const taskOf = async (server: Started, id: unknown, userId = AMINA): Promise<unk
 const setState = async (server: Started, id: unknown, stateId: unknown, userId = AMINA): Promise<unknown> => outcome(await call(server, 'task_state', { id, stateId }, userId));
 const comment = async (server: Started, id: unknown, key: unknown, text: unknown, userId = AMINA): Promise<unknown> =>
   outcome(await call(server, 'task_comment', { id, key, text }, userId));
-const ok = (open: number, late: number, listed: unknown[], more = 0): unknown => [200, { state: 'ok', open, late, tasks: listed, more, first: null, groups: [], done: 0, total: 0 }];
+const ok = (open: number, late: number): unknown => [200, { state: 'ok', open, late, first: null, groups: [], done: 0, total: 0 }];
 
 describe('the tasks on the Settings page', () => {
   it('are the own open ones of every workspace, whoever the body names', async () => {
@@ -58,13 +58,6 @@ describe('the tasks on the Settings page', () => {
         state: 'ok',
         open: 4,
         late: 3,
-        tasks: [
-          { title: 'Print the flyers', team: 'Operations', due: '2026-11-01', url: urlOf(4), group: 'late' },
-          { title: 'Renew the domain', team: 'Germany IT', due: '2026-11-05', url: urlOf(6), group: 'late' },
-          { title: 'Book the hall', team: 'Operations', due: '2026-11-06', url: urlOf(3), group: 'late' },
-          { title: 'Order the tea', team: 'Operations', due: null, url: urlOf(1), group: 'none' },
-        ],
-        more: 0,
         first: 'DE:issue-4',
         groups: [
           { key: 'review', tasks: [{ id: 'DE:issue-4', title: 'Print the flyers', team: 'Operations', due: '2026-11-01', late: 7, status: 'review', urgent: false }] },
@@ -107,8 +100,6 @@ describe('the tasks on the Settings page', () => {
         state: 'ok',
         open: 1,
         late: 0,
-        tasks: [{ title: 'Pack the boxes', team: 'Operations', due: '2026-11-08', url: urlOf(1), group: 'week' }],
-        more: 0,
         first: 'DE:issue-1',
         groups: [{ key: 'todo', tasks: [{ id: 'DE:issue-1', title: 'Pack the boxes', team: 'Operations', due: '2026-11-08', late: 0, status: 'todo', urgent: false }] }],
         done: 0,
@@ -127,22 +118,19 @@ describe('the tasks on the Settings page', () => {
     expect([...de.reads, ...uk.reads]).toEqual([]);
   });
 
-  it('are late from the first minute of the Berlin day after the due date, and this week for seven days', async () => {
-    const { linearClient } = workspaces(
-      [task(1, 'No day', amina, null), task(2, 'On the 16th', amina, '2026-11-16'), task(3, 'On the 8th', amina, '2026-11-08')],
-      [task(4, 'On the 15th', amina, '2026-11-15', IT, 0), task(5, 'On the 7th', amina, '2026-11-07', IT, 0), task(6, 'On the 14th', amina, '2026-11-14', IT, 0)],
-    );
+  it('are late from the first minute of the Berlin day after the due date', async () => {
+    const { linearClient } = workspaces([task(1, 'No day', amina, null), task(2, 'On the 8th', amina, '2026-11-08')], [task(3, 'On the 7th', amina, '2026-11-07', IT, 0)]);
     const server = await start({ linearClient });
-    const groups = async (at: string): Promise<unknown> => {
+    const counted = async (at: string): Promise<unknown> => {
       server.h.now.value = new Date(at);
-      const [, { late, tasks: listed }] = (await tasks(server)) as [number, { late: number; tasks: { title: string; group: string }[] }];
-      return [late, listed.map(({ title, group }) => [title, group])];
+      const [, { open, late }] = (await tasks(server)) as [number, { open: number; late: number }];
+      return { open, late };
     };
 
     // 23:59 in Berlin.
-    expect(await groups('2026-11-08T22:59:00.000Z')).toEqual([1, [['On the 7th', 'late'], ['On the 8th', 'week'], ['On the 14th', 'week'], ['On the 15th', 'later'], ['On the 16th', 'later'], ['No day', 'none']]]);
+    expect(await counted('2026-11-08T22:59:00.000Z')).toEqual({ open: 3, late: 1 });
     // Midnight.
-    expect(await groups('2026-11-08T23:00:00.000Z')).toEqual([2, [['On the 7th', 'late'], ['On the 8th', 'late'], ['On the 14th', 'week'], ['On the 15th', 'week'], ['On the 16th', 'later'], ['No day', 'none']]]);
+    expect(await counted('2026-11-08T23:00:00.000Z')).toEqual({ open: 3, late: 2 });
   });
 
   it('are not listed at all when one workspace does not answer', async () => {
@@ -160,21 +148,22 @@ describe('the tasks on the Settings page', () => {
     const server = await start({ linearClient });
 
     expect(await tasks(server, MEMBER)).toEqual([200, { state: 'none' }]);
-    expect(await tasks(server)).toEqual(ok(0, 0, []));
+    expect(await tasks(server)).toEqual(ok(0, 0));
   });
 
-  it('are the first 50, with the number of those left out', async () => {
+  it('are listed 50 at most, and all of them counted', async () => {
     const all = Array.from({ length: 51 }, (_, n) => task(n + 1, `Task ${n + 1}`, amina, '2026-11-01'));
     const { linearClient, de } = workspaces(all.slice(0, 50));
     const server = await start({ linearClient });
     const counted = async (): Promise<unknown> => {
-      const [, { state, open, late, more, tasks: listed }] = (await tasks(server)) as [number, { state: string; open: number; late: number; more: number; tasks: { title: string }[] }];
-      return { state, open, late, more, listed: listed.length, last: listed.at(-1)?.title };
+      const [, { open, late, total, groups }] = (await tasks(server)) as [number, { open: number; late: number; total: number; groups: { tasks: { title: string }[] }[] }];
+      const listed = groups.flatMap((group) => group.tasks);
+      return { open, late, total, listed: listed.length, last: listed.at(-1)?.title };
     };
 
-    expect(await counted()).toEqual({ state: 'ok', open: 50, late: 50, more: 0, listed: 50, last: 'Task 50' });
+    expect(await counted()).toEqual({ open: 50, late: 50, total: 50, listed: 50, last: 'Task 50' });
     de.issues.push(all[50]!);
-    expect(await counted()).toEqual({ state: 'ok', open: 51, late: 51, more: 1, listed: 50, last: 'Task 50' });
+    expect(await counted()).toEqual({ open: 51, late: 51, total: 50, listed: 50, last: 'Task 50' });
   });
 
   it('leave their number in the log and none of their words', async () => {
@@ -197,12 +186,12 @@ describe('the tasks on the Settings page', () => {
 
   it('are given 60 times in ten minutes to one person', async () => {
     const server = await start({ linearClient: workspaces([]).linearClient });
-    for (let n = 0; n < 60; n += 1) expect(await tasks(server)).toEqual(ok(0, 0, []));
+    for (let n = 0; n < 60; n += 1) expect(await tasks(server)).toEqual(ok(0, 0));
     // Past the minute of the limit per address.
     server.h.now.value = new Date(server.h.now.value.getTime() + 61_000);
 
     expect(await tasks(server)).toEqual([429, { state: 'rate_limited', notice: 'limit' }]);
-    expect(await tasks(server, BEK)).toEqual(ok(0, 0, []));
+    expect(await tasks(server, BEK)).toEqual(ok(0, 0));
     expect(await settings(server)).toMatchObject([200, { reminders: 0 }]);
   });
 });
@@ -266,13 +255,6 @@ describe('one task of a person', () => {
         state: 'ok',
         open: 4,
         late: 1,
-        tasks: [
-          { title: 'Fix the roof', team: 'Operations', due: '2026-11-06', url: urlOf(1), group: 'late' },
-          { title: 'Buy cups', team: 'Germany IT', due: '2026-11-12', url: urlOf(3), group: 'week' },
-          { title: 'Check the list', team: 'Operations', due: null, url: urlOf(2), group: 'none' },
-          { title: 'Old idea', team: 'Operations', due: null, url: urlOf(4), group: 'none' },
-        ],
-        more: 0,
         first: 'DE:issue-1',
         groups: [
           { key: 'progress', tasks: [{ id: 'DE:issue-1', title: 'Fix the roof', team: 'Operations', due: '2026-11-06', late: 2, status: 'progress', urgent: true }] },

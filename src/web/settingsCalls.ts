@@ -1,12 +1,12 @@
 import type { AnswerTurnDeps } from '../bot/answerTurn';
-import { addDays, berlinDate, type IsoDate } from '../clock';
+import { berlinDate, type IsoDate } from '../clock';
 import type { LinearClient, LinearIssue } from '../linear/types';
 import { emailId } from '../linear/workspaces';
 import { logError } from '../logger';
 import type { People } from '../people';
 import { findRecipient } from '../reminders/directory';
 import type { LinearUsers } from '../reminders/dueReads';
-import { PERSON_ISSUE_LIMIT, isAssignedTo, isDoneState, isOpen, isRemoved, orderTasks, snapshotOf } from '../reminders/issues';
+import { PERSON_ISSUE_LIMIT, isAssignedTo, isDoneState, isOpen, isRemoved, orderTasks } from '../reminders/issues';
 import { briefState } from '../skills/briefRoutine';
 import { clockTime } from '../skills/due';
 import type { ChatOutcome } from './chat';
@@ -41,18 +41,6 @@ const DONE_DAYS = 14;
 /** Completed tasks read for the done group: enough for the newest ten of the last 14 days. */
 const DONE_READ_LIMIT = 50;
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** "This week" is today and the days after it, this many in all. */
-const WEEK_DAYS = 7;
-
-type TaskGroup = 'late' | 'week' | 'later' | 'none';
-
-/** The heading a task stands under on `today`, a Berlin day. In the order of `orderTasks` each group is one run. */
-function groupOf(dueDate: IsoDate | null, today: IsoDate): TaskGroup {
-  if (dueDate === null) return 'none';
-  if (dueDate < today) return 'late';
-  return dueDate < addDays(today, WEEK_DAYS) ? 'week' : 'later';
-}
-
 /** The person's assigned tasks: the open ones and the completed ones read for the done group; null for somebody who is nobody in Linear. Fails when a workspace does not answer. */
 async function assignedTasksOf({ store, tasks }: Pick<AnswerTurnDeps, 'store' | 'tasks'>, userId: number): Promise<{ open: LinearIssue[]; completed: LinearIssue[] } | null> {
   const { linear, users, people, doneStateName } = tasks;
@@ -141,11 +129,6 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
           .slice(0, DONE_SHOWN_MAX)
           .map((issue) => shownTask(issue, today, 'done'));
         if (doneTasks.length > 0) groups.push({ key: 'done', tasks: doneTasks });
-        // The old fields stay until the stage B page is replaced, beside the new ones.
-        const tasks = shownOpen.map((issue) => {
-          const { title, teamName, url } = snapshotOf(issue);
-          return { title, team: teamName, due: issue.dueDate, url, group: groupOf(issue.dueDate, today) };
-        });
         const late = open.filter((issue) => issue.dueDate !== null && issue.dueDate < today).length;
         return {
           kind: 'ok',
@@ -154,8 +137,6 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
             state: 'ok',
             open: open.length,
             late,
-            tasks,
-            more: open.length - shownOpen.length,
             first: firstOpen(open, today),
             groups,
             done: doneTasks.length,

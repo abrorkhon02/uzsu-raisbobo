@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fire } from '../helpers/fakeDom';
+import { type FakeElement, fire } from '../helpers/fakeDom';
 import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
 // The Settings page: the real page opens it from the person's row in the menu or by /settings, and the pages of its
@@ -10,20 +10,28 @@ const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
 const EXEC = { brief: { on: true, days: EVERY_DAY, time: '09:00' }, routines: 2, reminders: 3, notes: { enabled: true, count: 4 }, skills: 3 };
 const MEMBER = { reminders: 1, notes: { enabled: false, count: 0 }, skills: 1 };
 const link = (id: string) => `https://linear.app/uzsu/issue/UZ-${id}`;
-const task = (id: string, title: string, team: string, due: string | null, group: string) => ({ title, team, due, url: link(id), group });
+const task = (id: string, title: string, team: string, due: string | null, late: number, status: string) => ({ id, title, team, due, late, status, urgent: false });
 const TASKS = {
   state: 'ok',
   open: 5,
   late: 2,
-  tasks: [
-    task('1', 'Book the room', 'Superheroes', '2026-12-22', 'late'),
-    task('2', 'Send the budget', 'Superheroes', '2025-12-23', 'late'),
-    task('3', 'Write the <b>invitation</b>', 'Superheroes', '2026-12-27', 'week'),
-    task('4', 'Call the venue', 'Executive Circle', '2027-01-08', 'later'),
-    task('5', 'Collect photos', 'Superheroes', null, 'none'),
+  first: 'DE:1',
+  groups: [
+    { key: 'progress', tasks: [task('DE:1', 'Book the room', 'Superheroes', '2026-12-22', 3, 'progress'), task('DE:2', 'Send the budget', 'Superheroes', '2025-12-23', 367, 'progress')] },
+    { key: 'review', tasks: [task('DE:3', 'Write the <b>invitation</b>', 'Superheroes', '2026-12-27', 0, 'review')] },
+    { key: 'todo', tasks: [task('DE:4', 'Call the venue', 'Executive Circle', '2027-01-08', 0, 'todo')] },
+    { key: 'backlog', tasks: [task('DE:5', 'Collect photos', 'Superheroes', null, 0, 'backlog')] },
+    { key: 'done', tasks: [task('DE:6', 'Print the flyers', 'Superheroes', '2026-12-20', 5, 'done')] },
   ],
-  more: 3,
+  done: 1,
+  total: 6,
 };
+const NO_TASKS = { state: 'ok', open: 0, late: 0, first: null, groups: [], done: 0, total: 0 };
+/** The answer of the call `task` for the first of them. */
+const taskRead = (text: string | null, comments: unknown[] = []) => ({
+  state: 'ok',
+  task: { ...TASKS.groups[0]!.tasks[0], text, url: link('1'), priority: 0, states: [{ id: 'DE:s1', name: 'In Progress', key: 'progress' }], stateId: 'DE:s1', comments },
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -94,16 +102,25 @@ const isOpen = (page: Page, selector: string): boolean => {
   return found !== null && !found.hidden && !found.inert;
 };
 const backName = (page: Page, selector: string): string => page.find('.mback', page.find(selector)).textContent;
-/** The My tasks page, top to bottom: each heading, each task with its line, and the line after them. A late line has a mark. */
+/** The My tasks page, top to bottom: the count, the first task's card, each heading and task, or what stands instead. A late day has a mark. */
 const listed = (page: Page): string[] =>
   page
     .find('.tkpage')
-    .querySelectorAll('.sthead, .tkrow, .tkmore, .mcenter p, .mcenter button, .rempty p')
+    .querySelectorAll('.tkcount, .tkfirst, .tkhead, .tkrow, .mcenter p, .mcenter button, .rempty p')
     .map((node) => {
-      if (!node.classList.contains('tkrow')) return node.classList.contains('sthead') ? `# ${node.textContent}` : node.textContent;
-      const line = page.find('.tkline', node);
-      return `${page.find('.tkname', node).textContent} | ${line.textContent}${line.classList.contains('warn') ? ' !' : ''}`;
+      if (node.classList.contains('tkfirst')) return node.querySelectorAll('.tklabel, .tkpill, .tkbig, .tkstatus, .tkteam').map((part) => part.textContent).join(' | ');
+      if (node.classList.contains('tkhead')) return `# ${node.childNodes.map((part) => (part as FakeElement).textContent).join(' ')}`;
+      if (!node.classList.contains('tkrow')) return node.textContent;
+      const day = node.querySelector('.tkdue');
+      return [page.find('.tkname', node).textContent, page.find('.tkteam', node).textContent, ...(day === null ? [] : [`${day.textContent}${day.classList.contains('warn') ? ' !' : ''}`])].join(' | ');
     });
+
+/** Takes what Telegram is asked to open. */
+const openedLinks = (): string[] => {
+  const opened: string[] = [];
+  (globalThis as unknown as { Telegram: { WebApp: { openLink: (url: string) => void } } }).Telegram.WebApp.openLink = (url) => opened.push(url);
+  return opened;
+};
 
 /** What Rais can do, top to bottom: each heading and each sentence. */
 const sentences = (page: Page): string[] =>
@@ -276,10 +293,11 @@ describe('the Settings page', () => {
     held(ok(TASKS));
     await flush();
     values.push(value());
-    await reopened({ ...TASKS, late: 0 });
+    // More than the groups hold.
+    await reopened({ ...TASKS, open: 60, late: 0 });
     await reopened({ state: 'down' });
 
-    expect(values).toEqual(['', '2 late', '5', '']);
+    expect(values).toEqual(['', '2 late', '60', '']);
   });
 
   it('has no My tasks row for somebody who is nobody in Linear', async () => {
@@ -288,35 +306,83 @@ describe('the Settings page', () => {
     expect(shown(page)).toEqual(['# Runs by itself', 'Morning brief: Daily 9:00', 'Routines: 2 on', 'Reminders: 3', '# About you', 'Memory: 4 notes', 'My details', '# More', 'Skills: 3', 'What Rais can do']);
   });
 
-  it('lists the tasks under when each is due, with the team, the day and how many more Linear holds', async () => {
+  it('lists the tasks by status in order, the first one only in its card, with the progress line and no finished day in red', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
     const page = await fromMenu(await chat());
 
     await page.click(row(page, 'tasks'));
 
-    expect(listed(page)).toEqual([
-      '# Late',
-      'Book the room | Superheroes · 22 Dec !',
-      'Send the budget | Superheroes · 23 Dec 2025 !',
-      '# This week',
-      'Write the <b>invitation</b> | Superheroes · 27 Dec',
-      '# Later',
-      'Call the venue | Executive Circle · 8 Jan 2027',
-      '# No date',
-      'Collect photos | Superheroes',
-      '3 more in Linear',
-    ]);
+    expect({ listed: listed(page), bar: page.find('.tkbar').children.map((part) => `${part.className} ${(part.style as unknown as { flexGrow: string }).flexGrow}`) }).toEqual({
+      listed: [
+        '1 of 6 done',
+        'First today | 3 days late | Book the room | In progress | Superheroes',
+        '# In progress 1',
+        'Send the budget | Superheroes | 23 Dec 2025 !',
+        '# In review 1',
+        'Write the <b>invitation</b> | Superheroes | 27 Dec',
+        '# To do 1',
+        'Call the venue | Executive Circle | 8 Jan 2027',
+        '# Backlog 1',
+        'Collect photos | Superheroes',
+        '# Done 1',
+        'Print the flyers | Superheroes | 20 Dec',
+      ],
+      bar: ['is-done 1', 'is-review 1', 'is-progress 2', 'is-rest 2'],
+    });
   });
 
-  it('opens the tapped task at Linear’s own link', async () => {
-    const page = await fromMenu(await chat());
-    const opened: string[] = [];
-    (globalThis as unknown as { Telegram: { WebApp: { openLink: (url: string) => void } } }).Telegram.WebApp.openLink = (url) => opened.push(url);
+  it('shows HTML, a picture and an unsafe link in a task’s text and comment as words or not at all', async () => {
+    const written = '<img src="x" onerror="alert(1)"> <script>alert(2)</script> ![poster](https://example.org/p.png) [open](javascript:alert(3))';
+    const page = await fromMenu(await chat({ '/api/chat/task': () => ok(taskRead(written, [{ id: 'DE:c1', name: 'Madina', at: '2026-12-24T10:00:00.000Z', text: written }])) }));
     await page.click(row(page, 'tasks'));
 
-    await page.click(page.find('.tkpage').querySelectorAll('.tkrow')[2]!);
+    await page.click(page.find('.tkfirst'));
 
-    expect(opened).toEqual(['https://linear.app/uzsu/issue/UZ-3']);
+    const shownWords = '<img src="x" onerror="alert(1)"> <script>alert(2)</script>  [open](javascript:alert(3))';
+    expect({ words: page.find('.tdpage').querySelectorAll('.tdmd').map((node) => node.textContent), elements: page.find('.tdpage').querySelectorAll('img, script, a').length }).toEqual({
+      words: [shownWords, shownWords],
+      elements: 0,
+    });
+  });
+
+  it('says why a task did not load, reads it anew on Try again, opens it in Linear and goes back to the list', async () => {
+    const replies: Reply[] = [{ status: 500, body: null }, ok({ state: 'down' }), ok(taskRead('Ask for the big room.'))];
+    const page = await fromMenu(await chat({ '/api/chat/task': () => replies.shift()! }));
+    const opened = openedLinks();
+    await page.click(row(page, 'tasks'));
+    const words = () => page.find('.tdpage').querySelectorAll('.tdtitle, .mcenter p, .tdmd').map((node) => node.textContent);
+    const retry = () => page.click(page.find('[data-action="td-retry"]'));
+
+    await page.click(page.find('.tkfirst'));
+    const failed = words();
+    await retry();
+    const down = words();
+    await retry();
+    const read = words();
+    await page.click(page.find('[data-action="td-open"]'));
+    await page.click(page.find('[data-action="td-back"]'));
+
+    expect({ failed, down, read, opened, task: isOpen(page, '.tdpage'), list: isOpen(page, '.tkpage') }).toEqual({
+      failed: ['Book the room', 'Couldn’t load the task'],
+      down: ['Book the room', 'Linear did not answer'],
+      read: ['Book the room', 'Ask for the big room.'],
+      opened: ['https://linear.app/uzsu/issue/UZ-1'],
+      task: false,
+      list: true,
+    });
+  });
+
+  it('tells a person with no open task from one who is nobody in Linear', async () => {
+    let answer: unknown = NO_TASKS;
+    const page = await fromMenu(await chat({ '/api/chat/tasks': () => ok(answer) }));
+    await page.click(row(page, 'tasks'));
+    const none = listed(page);
+    await page.back();
+
+    answer = { state: 'none' };
+    await page.click(row(page, 'tasks'));
+
+    expect([none, listed(page)]).toEqual([['No open tasks'], ['Not in Linear']]);
   });
 
   it('says that Linear did not answer, and reads anew on Try again', async () => {
@@ -325,7 +391,7 @@ describe('the Settings page', () => {
     await page.click(row(page, 'tasks'));
     const silent = listed(page);
 
-    answer = { state: 'ok', open: 0, late: 0, tasks: [], more: 0 };
+    answer = NO_TASKS;
     await page.click(page.find('[data-action="tk-retry"]'));
 
     expect([silent, listed(page)]).toEqual([['Linear did not answer', 'Try again'], ['No open tasks']]);
