@@ -429,7 +429,7 @@ export const routineStatus = {
     routines_kept: `⚠️ Not saved: ${ROUTINES_KEPT_MAX} routines are kept already. Delete one in the app first.`,
     routine_changed: '⚠️ Not saved: it was changed after this card was made. Ask again.',
     routine_gone: '⚠️ Not saved: this routine is gone.',
-    routine_key: '⚠️ Not saved: a routine holds no access key of a feedback case.',
+    routine_key: '⚠️ Not saved: a routine holds no access key of any feedback.',
     no_brief: '⚠️ Not saved: the morning brief does not come to you.',
   },
 } as const;
@@ -500,14 +500,14 @@ export function allSkills(own: readonly { name: string; text: string }[], builtI
   const rows = (list: readonly { name: string; line: string }[]): string => list.map(({ name, line }) => `/${escapeHtml(name)}: ${escapeHtml(truncate(line, 80))}`).join('\n');
   const commands = [
     ...builtIn,
-    ...(withFeedback ? [{ name: 'feedback', line: 'Give feedback' }, { name: 'cases', line: 'Your sent feedback' }] : []),
+    ...(withFeedback ? [{ name: 'feedback', line: 'Give feedback' }, { name: 'my_feedback', line: 'Your feedback' }] : []),
   ];
   return [...(own.length === 0 ? [] : [`<b>Yours</b>\n${rows(own.map(({ name, text }) => ({ name, line: text })))}`]), `<b>Built in</b>\n${rows(commands)}`].join('\n\n');
 }
 
 /** Where /cases leads in the private chat (Telegram HTML): a link that opens them, or the way there without one. */
 export const casesHint = (url: string | undefined, inApp: boolean): string =>
-  url === undefined || !inApp ? 'Your sent feedback is in the app: press +, then My cases.' : `<a href="${url}?startapp=cases">Open your sent feedback</a>`;
+  url === undefined || !inApp ? 'Your feedback is in the app: press +, then My feedback.' : `<a href="${url}?startapp=cases">Open your feedback</a>`;
 
 /** The first words of the live status while Rais starts working; one is picked. */
 export const statusIntro = [

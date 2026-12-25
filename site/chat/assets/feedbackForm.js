@@ -555,7 +555,7 @@ export function feedbackForm({ root, behind, home, api, reduced, toast, mine, op
     fresh();
     if (typeof key !== 'string') {
       if (state.open) hide(true);
-      toast('Sent', { done: true, act: { label: 'My cases', run: mine } });
+      toast('Sent', { done: true, act: { label: 'My feedback', run: mine } });
       return;
     }
     // The key is shown once, so the page comes back for it if it was left while the send ran. Unsent words on another

@@ -27,11 +27,11 @@ import { tasksPage } from './tasks.js?v=ed20f5660853';
 import { remindersPage, routinesPage } from './routines.js?v=81f18df06898';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=1fda4b508c92';
 import { briefBlocks, isBrief } from './brief.js?v=29707cfe84fb';
-import { feedbackForm } from './feedbackForm.js?v=16e5c3330f2e';
-import { feedbackCases } from './feedbackCases.js?v=78376c91d424';
+import { feedbackForm } from './feedbackForm.js?v=33fcea06f266';
+import { feedbackCases } from './feedbackCases.js?v=dc7a973c3fd7';
 import { chatCalls, conversationStore } from './conversations.js?v=37f1e707b3f2';
 import { threadViews } from './thread.js?v=64caf53bdcb5';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=746fbc7cb914';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=cc37ed4b2659';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
 import { DELETE_FAILED, navigation } from './menu.js?v=6d529ac6d4cc';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
@@ -40,7 +40,7 @@ import { cardsView } from './cards.js?v=d34f8efce61b';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=1f37af9ad8cf';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=c7042c486b3d';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=98d03dfcea7f';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=6da8cf30bda4';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
@@ -4929,7 +4929,7 @@ function boot() {
   });
   /** The page commands that lead somewhere now: feedback where it is on, what a thread has no place for outside it. */
   const pageNames = () => [
-    ...(store.feedback() === true ? ['feedback', 'cases'] : []),
+    ...(store.feedback() === true ? ['feedback', 'my_feedback'] : []),
     'memory',
     'settings',
     ...(threads.isThread(entry) ? [] : ['chat', ...(mayPlan === false ? [] : ['routines']), 'reminders']),
@@ -4937,7 +4937,7 @@ function boot() {
   ];
   const openPage = (name) => {
     if (name === 'feedback') return feedback.open({ from: text });
-    if (name === 'cases') return cases.open({ from: text });
+    if (name === 'my_feedback') return cases.open({ from: text });
     if (name === 'memory') return openMemory(text);
     if (name === 'settings') return pages.open(text);
     if (name === 'routines') return routines.open();

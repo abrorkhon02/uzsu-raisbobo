@@ -22,9 +22,9 @@ const NO_REPORT = 'No report has this key';
 const TRIES = 'Too many tries. Try later.';
 const NOT_OPENED = 'Couldn’t open. Try again.';
 const NOT_WITHDRAWN = 'Not withdrawn. Try again.';
-const NO_CASES = 'Couldn’t load cases';
-const NO_CASE = 'Couldn’t load the case';
-const GONE = 'No such case';
+const NO_CASES = 'Couldn’t load your feedback';
+const NO_CASE = 'Couldn’t load this feedback';
+const GONE = 'This feedback is not here';
 
 /** A state's icon in its circle; the states that say work was done carry the accent. */
 const tile = (name, size) => el('span', { class: name === 'clock' || name === 'done' ? 'fbdot on' : 'fbdot', 'aria-hidden': 'true' }, icon(name, size));
@@ -198,9 +198,9 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
   const focusOn = (mark) => ((mark.action === undefined ? null : controlOf(mark)) ?? title).focus({ preventScroll: true });
 
   const headOf = () => {
-    if (view() === 'list') return 'My cases';
+    if (view() === 'list') return 'My feedback';
     if (view() === 'key') return 'Open with a key';
-    return state.proof?.reference === undefined ? 'Anonymous report' : `Case ${state.proof.reference}`;
+    return state.proof?.reference === undefined ? 'Anonymous report' : `Feedback ${state.proof.reference}`;
   };
 
   const paint = () => {
@@ -208,7 +208,7 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
     if (at === null) return;
     title.textContent = headOf();
     page.setAttribute('aria-label', headOf());
-    backName.textContent = { list: 'Cases', key: 'Back' }[state.trail.at(-2)] ?? state.home;
+    backName.textContent = { list: 'My feedback', key: 'Back' }[state.trail.at(-2)] ?? state.home;
     for (const [name, node] of Object.entries(views)) node.hidden = name !== at;
 
     line(keyError, state.keyError);
@@ -419,7 +419,7 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
     if (state.asking || state.sending || state.withdrawing || state.shown.status !== 'ok') return;
     const { reference } = state.proof;
     raise('withdraw', {
-      head: reference === undefined ? 'Withdraw this report?' : `Withdraw case ${reference}?`,
+      head: reference === undefined ? 'Withdraw this report?' : `Withdraw feedback ${reference}?`,
       text: 'It closes, and the readers see it as withdrawn.',
       stay: ['fbc-stay', 'Keep it'],
       go: ['fbc-withdraw', 'Withdraw'],

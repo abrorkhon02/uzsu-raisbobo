@@ -1,6 +1,6 @@
 /** Every command of the bot, in a private chat or a group: none of them can name a skill, and Telegram answers each itself. */
 export const BOT_COMMANDS: ReadonlySet<string> = new Set([
-  'start', 'help', 'skills', 'cases', 'access', 'brief', 'deep', 'tasks', 'calendar', 'ideas', 'dev', 'feedback', 'whatsnew', 'pause', 'resume', 'board', 'pending',
+  'start', 'help', 'skills', 'cases', 'my_feedback', 'access', 'brief', 'deep', 'tasks', 'calendar', 'ideas', 'dev', 'feedback', 'whatsnew', 'pause', 'resume', 'board', 'pending',
 ]);
 
 /** The commands of the built-in skills, in the order they are listed. */
@@ -10,7 +10,7 @@ export const BUILT_IN_NAMES = [
 export type BuiltInName = (typeof BUILT_IN_NAMES)[number];
 
 /** The commands the Mini App answers itself by opening a page or its list (`PAGE_COMMANDS` in `site/chat/assets/mention.js`), other spellings included. */
-export const CASES_NAMES: ReadonlySet<string> = new Set(['cases', 'my-cases', 'mycases', 'my_cases']);
+export const CASES_NAMES: ReadonlySet<string> = new Set(['cases', 'my-cases', 'my_feedback', 'my-feedback', 'mycases', 'my_cases']);
 export const LIST_NAMES: ReadonlySet<string> = new Set(['skills', 'my-skills', 'my_skills', 'commands']);
 const PAGE_NAMES = [...CASES_NAMES, ...LIST_NAMES, 'memory', 'my-memory', 'chat', 'new-chat', 'routines', 'my-routines', 'settings'];
 

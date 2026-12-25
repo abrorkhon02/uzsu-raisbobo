@@ -361,7 +361,7 @@ export const SCHEDULED_TURN_REFUSAL = 'Not done: a question that runs by itself 
 
 /** What the model hears back for a routine tool outside `mayPlanRoutines`. */
 export const ROUTINE_TURN_REFUSAL = 'Not done: routines are set only in the main private chat with Rais or in a chat of the app, and by leadership. Nothing was changed. Tell the person to ask there.';
-const ROUTINE_HOLDS_KEY = 'Not saved: a routine holds no access key of a feedback case. Repeat nothing of it.';
+const ROUTINE_HOLDS_KEY = 'Not saved: a routine holds no access key of any feedback. Repeat nothing of it.';
 
 /** The tools that let the answer ping people; refused in a turn with a file or search results. */
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);

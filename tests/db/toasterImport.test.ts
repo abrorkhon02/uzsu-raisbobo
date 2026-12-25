@@ -161,7 +161,7 @@ it('a dry run writes nothing and counts what the apply then writes, and another 
   const dry = await run(toasterExport(), false);
   expect(dry).toEqual({ applied: false, ...counts });
   expect(formatToasterResult(dry)).toBe(
-    'dry run (nothing written; pass --apply to write)\ncases already here, left as they are: 0\nnew cases: 4 (open: 2, closed: 2, anonymous: 1)\nroutes of the new cases: team 2, confidential 1, global 1\nnew senders: 3\nnew events: 6\n',
+    'dry run (nothing written; pass --apply to write)\nfeedback already here, left unchanged: 0\nnew feedback: 4 (open: 2, closed: 2, anonymous: 1)\nroutes of the new feedback: team 2, confidential 1, global 1\nnew senders: 3\nnew events: 6\n',
   );
   expect(await rows()).toEqual(NOTHING);
 

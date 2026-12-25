@@ -118,15 +118,15 @@ describe('a named case', () => {
 
     await h.press(TG.bek, card(h, TG.bek.id), 'Send');
     expect(h.tg.messagesIn(DE_TEAM, 7).map(({ payload }) => plainText(String(payload.text)))).toEqual([`💬 Feedback · Germany · ${await reference()}\nFrom: Bek (@bekzod_n), 8 Nov 2026\n\n${WORDS}\n\nReceived`]);
-    expect(shows(h, TG.bek.id)).toBe(`Sent. Your case is ${await reference()}.`);
+    expect(shows(h, TG.bek.id)).toBe(`Sent. Your feedback is ${await reference()}.`);
     expect(h.model.requests).toHaveLength(1);
     expect(JSON.stringify(await prisma.chatMessage.findMany({ select: { text: true } }))).not.toContain(WORDS);
   });
 
-  it.each(['/cases', '/my-cases', `/cases@${BOT_INFO.username}`])('is found by %s in the private chat, without a model call', async (typed) => {
+  it.each(['/cases', '/my-cases', '/my_feedback', '/my-feedback', `/cases@${BOT_INFO.username}`])('is found by %s in the private chat, without a model call', async (typed) => {
     const h = await world();
     await h.send(privateText(TG.dilnoza, typed));
-    expect(sentTo(h, TG.dilnoza.id)).toEqual(['Your sent feedback is in the app: press +, then My cases.']);
+    expect(sentTo(h, TG.dilnoza.id)).toEqual(['Your feedback is in the app: press +, then My feedback.']);
     expect(h.model.requests).toEqual([]);
   });
 
@@ -201,7 +201,7 @@ describe('a name written for the case', () => {
     await h.press(TG.stranger, card(h, TG.stranger.id), 'Germany');
     await h.press(TG.stranger, card(h, TG.stranger.id), 'Person');
     await h.send(privateText(TG.stranger, 'bek testova'));
-    expect(shows(h, TG.stranger.id)).toBe(`💬 Feedback · Germany\nConcerns: bek testova\nNobody can read a case with these names, so it cannot be sent.\n${WORDS}`);
+    expect(shows(h, TG.stranger.id)).toBe(`💬 Feedback · Germany\nConcerns: bek testova\nNobody can read feedback with these names, so it cannot be sent.\n${WORDS}`);
     expect(labels(h, TG.stranger.id)).not.toContain('Send');
   });
 
@@ -419,7 +419,7 @@ describe('what belongs to feedback', () => {
     } finally {
       await prisma.$executeRawUnsafe('ALTER TABLE "feedback_cases" RENAME COLUMN "renamed_by_test" TO "access_key_hash"');
     }
-    expect(sentTo(h, TG.dilnoza.id).at(-1)).toBe('The case did not open. Send the key again.');
+    expect(sentTo(h, TG.dilnoza.id).at(-1)).toBe('This feedback did not open. Send the key again.');
     expect(h.logs.map(fields)).toContainEqual({ event: 'feedback_lookup_failed', code: 'P2022' });
     expect(await chatRows()).toEqual([]);
     expect(h.model.requests).toHaveLength(0);
@@ -441,7 +441,7 @@ describe('what belongs to feedback', () => {
     } finally {
       await prisma.$executeRawUnsafe('ALTER TABLE "feedback_cases" RENAME COLUMN "renamed_by_test" TO "access_key_hash"');
     }
-    expect(sentTo(h, TG.bek.id)).toEqual(['The case did not open. Send the key again.']);
+    expect(sentTo(h, TG.bek.id)).toEqual(['This feedback did not open. Send the key again.']);
 
     await h.send(privateText(TG.bek, `/feedback ${WORDS}`));
     await h.press(TG.bek, card(h, TG.bek.id), '⬜️ Anonymous');
@@ -459,7 +459,7 @@ describe('what belongs to feedback', () => {
     const h = await world();
     const reply = async (who: typeof TG.bek, message: { message_id: number; text: string }): Promise<void> => {
       await h.send(answering(who, message, 'did they read it?'));
-      expect(sentTo(h, who.id).at(-1)).toBe('Use the buttons under the case.');
+      expect(sentTo(h, who.id).at(-1)).toBe('Use the buttons under this feedback.');
     };
     const fromRais = (chatId: number, messageId: number) => ({ message_id: messageId, text: plainText(h.tg.message(chatId, messageId).text) });
     /** A message of Dilnoza herself. */
@@ -541,7 +541,7 @@ describe('a card that did not arrive', () => {
     const lost = await prisma.feedbackCase.findFirstOrThrow({ where: { body: 'The boats were late' } });
     await h.app.feedback!.tick();
     expect(h.tg.messagesTo(STAR)).toHaveLength(before);
-    expect(sentTo(h, TG.amina.id)).toEqual([`Feedback case ${lost.reference} for the Star Chamber: 1 card may not have arrived. Rais does not send it again.`]);
+    expect(sentTo(h, TG.amina.id)).toEqual([`Feedback ${lost.reference} for the Star Chamber: 1 card may not have arrived. Rais does not send it again.`]);
   });
 
   it('that cannot be delivered is told once to the operator, however often it is tried', async () => {
@@ -553,7 +553,7 @@ describe('a card that did not arrive', () => {
 
     // Tried by the send and again by the tick.
     expect(h.tg.calls.filter((call) => call.method === 'sendMessage' && call.payload.chat_id === TG.admin.id)).toHaveLength(2);
-    expect(sentTo(h, TG.amina.id).slice(1)).toEqual([`Feedback case ${await reference()} for the Star Chamber: 1 card cannot be delivered. Check that the reader has started the chat with Rais, or that the group and its topic are open to Rais.`]);
+    expect(sentTo(h, TG.amina.id).slice(1)).toEqual([`Feedback ${await reference()} for the Star Chamber: 1 card cannot be delivered. Check that the reader has started the chat with Rais, or that the group and its topic are open to Rais.`]);
   });
 
   it('to a topic that is gone is told to the operator', async () => {
@@ -561,7 +561,7 @@ describe('a card that did not arrive', () => {
     h.tg.failNext('sendMessage', 400, 'Bad Request: message thread not found', STAR);
     await h.send(privateText(TG.stranger, `/feedback ${WORDS}`));
     await h.press(TG.stranger, card(h, TG.stranger.id), 'Send');
-    expect(sentTo(h, TG.amina.id)).toEqual([`Feedback case ${await reference()} for the Star Chamber: 1 card cannot be delivered. Check that the reader has started the chat with Rais, or that the group and its topic are open to Rais.`]);
+    expect(sentTo(h, TG.amina.id)).toEqual([`Feedback ${await reference()} for the Star Chamber: 1 card cannot be delivered. Check that the reader has started the chat with Rais, or that the group and its topic are open to Rais.`]);
   });
 
   it.each([
@@ -581,7 +581,7 @@ describe('a card that did not arrive', () => {
     }
 
     expect(sentTo(h, STAR)).toHaveLength(arrived);
-    expect(sentTo(h, TG.amina.id)).toEqual([`Feedback case ${await reference()} for the Star Chamber: 1 card may not have arrived. Rais does not send it again.`]);
+    expect(sentTo(h, TG.amina.id)).toEqual([`Feedback ${await reference()} for the Star Chamber: 1 card may not have arrived. Rais does not send it again.`]);
   });
 
   it.each<[string, string, (h: Harness) => void]>([
@@ -601,7 +601,7 @@ describe('a card that did not arrive', () => {
 describe('a case that lost its last reader', () => {
   it.each([
     ['the operator', TG.amina, []],
-    ['somebody else', TG.admin, ['A feedback case has no reader. Check the feedback settings.']],
+    ['somebody else', TG.admin, ['A piece of feedback has no reader. Check the feedback settings.']],
   ])('and is about %s is logged; the operator is told of it only when it is not about them', async (_who, concerned, told) => {
     const settings = structuredClone(config);
     settings.global = [concerned.id];
@@ -642,9 +642,9 @@ describe('what the readers do with a case', () => {
 
     await press(h, TG.bek, now(h, first), 'Done');
     const question = card(h, STAR);
-    expect(question.text).toBe(`Bek\nWhat was the result of case ${ref}?`);
+    expect(question.text).toBe(`Bek\nWhat was the result of feedback ${ref}?`);
     expect(h.tg.messagesIn(STAR, 5).at(-1)!.payload).toMatchObject({
-      text: `<a href="tg://user?id=${TG.bek.id}">Bek</a>\nWhat was the result of case ${ref}?`,
+      text: `<a href="tg://user?id=${TG.bek.id}">Bek</a>\nWhat was the result of feedback ${ref}?`,
       disable_notification: true,
       reply_parameters: { message_id: first.messageId },
       reply_markup: { force_reply: true, selective: true },
@@ -696,14 +696,14 @@ describe('what the readers do with a case', () => {
     expect(h.tg.answers.at(-1)!.text).toBe('Not available');
     await press(h, TG.bek, shown, 'Done');
     const question = card(h, TG.bek.id);
-    expect(question.text).toBe(`Bek\nWhat was the result of case ${ref}?`);
+    expect(question.text).toBe(`Bek\nWhat was the result of feedback ${ref}?`);
     expect(h.tg.messagesTo(TG.bek.id).at(-1)!.payload).not.toHaveProperty('reply_parameters');
     await h.send(answers(TG.bek, question, 'Meetings end on time now'));
     expect(await events()).toEqual([{ kind: 'STATUS_CHANGE', toStatus: 'IMPLEMENTED', actorName: 'Bek Testova', text: 'Meetings end on time now' }]);
 
     // The question that still stands in the group.
     await h.send(answers(TG.admin, old, 'Not our task'));
-    expect(sentTo(h, TG.admin.id).at(-1)).toBe(`Case ${ref} is already closed.`);
+    expect(sentTo(h, TG.admin.id).at(-1)).toBe(`Feedback ${ref} is already closed.`);
     expect(sentTo(h, STAR)).toEqual(before);
   });
 
@@ -713,7 +713,7 @@ describe('what the readers do with a case', () => {
     const shown = card(h, STAR);
     h.tg.cannotDelete.add(STAR);
     await press(h, TG.bek, shown, 'Note');
-    expect(card(h, TG.bek.id).text).toBe(`Bek\nInternal note on case ${ref}`);
+    expect(card(h, TG.bek.id).text).toBe(`Bek\nInternal note on feedback ${ref}`);
     await h.send(answers(TG.bek, card(h, TG.bek.id), 'he hit the table'));
     expect((await events()).map(({ text: written }) => written)).toEqual(['he hit the table']);
 
@@ -724,7 +724,7 @@ describe('what the readers do with a case', () => {
     h.tg.cannotDelete.clear();
     h.tg.failNext('getChatMember', 500, 'Internal Server Error', STAR);
     await press(h, TG.bek, shown, 'Reply');
-    expect(card(h, TG.bek.id).text).toBe(`Bek\nWhat should the sender of case ${ref} read?`);
+    expect(card(h, TG.bek.id).text).toBe(`Bek\nWhat should the sender of feedback ${ref} read?`);
     expect(sentTo(h, STAR)).toHaveLength(1);
   });
 
@@ -734,7 +734,7 @@ describe('what the readers do with a case', () => {
     const shown = card(before, STAR);
     await press(before, TG.bek, shown, 'Declined');
     const question = card(before, STAR);
-    expect(question.text).toBe(`Bek\nWhy is case ${ref} declined?`);
+    expect(question.text).toBe(`Bek\nWhy is feedback ${ref} declined?`);
 
     const h = await inGroups(before);
     await h.send(answers(TG.admin, question, 'The meeting is over'));
@@ -762,7 +762,7 @@ describe('what the readers do with a case', () => {
     // Words from the middle of the card, taken to another chat.
     const quoted = { external_reply: { origin: { type: 'user', sender_user: BOT_INFO, date: 0 }, chat: groupChat(STAR), message_id: shown.messageId }, quote: { text: 'regatta meeting', position: 90 } };
     await h.send(privateText(TG.bek, 'he hit the table, what now?', quoted));
-    expect(sentTo(h, TG.bek.id).at(-1)).toBe('Use the buttons under the case.');
+    expect(sentTo(h, TG.bek.id).at(-1)).toBe('Use the buttons under this feedback.');
     const long = answers(TG.bek, question, `he hit the table ${'x'.repeat(800)}`);
     await h.send(long);
     // An answer that stays in the group is no more for the model than the case is.
@@ -781,7 +781,7 @@ describe('what the readers do with a case', () => {
     const ref = await sendCase(h, TG.dilnoza, WORDS, 'Bek Testova');
     const [amina, admin] = [card(h, TG.amina.id), card(h, TG.admin.id)];
     await press(h, TG.amina, amina, 'Reply');
-    expect(card(h, TG.amina.id).text).toBe(`Amina\nWhat should the sender of case ${ref} read?`);
+    expect(card(h, TG.amina.id).text).toBe(`Amina\nWhat should the sender of feedback ${ref} read?`);
     await h.send(answers(TG.amina, card(h, TG.amina.id), 'Thank you, we are on it'));
     const withOther = (name: string): string =>
       `💬 Feedback · Germany · ${ref}\nConcerns: Bek Testova\nFrom: Dilnoza (@dilnoza_s), 8 Nov 2026\nAlso with ${name}\n\n${WORDS}\n\nReceived\n\nReply by Amina Testova\nThank you, we are on it`;
@@ -805,7 +805,7 @@ describe('what the readers do with a case', () => {
     expect(now(h, shown).text).toContain(`Done by Amina Testova\n${'x'.repeat(800)}`);
 
     await h.send(answers(TG.admin, other, 'Not our task'));
-    expect(sentTo(h, TG.admin.id).at(-1)).toBe(`Case ${ref} is already closed.`);
+    expect(sentTo(h, TG.admin.id).at(-1)).toBe(`Feedback ${ref} is already closed.`);
     expect((await events()).map((event) => event.toStatus)).toEqual(['IMPLEMENTED']);
   });
 
@@ -860,13 +860,13 @@ describe('what the readers do with a case', () => {
     await h.app.feedback!.tick();
     await Promise.all(second);
     h.tg.onCall = null;
-    expect(sentTo(h, STAR).slice(1)).toEqual([`The sender added to case ${ref}\n\nIt was <three> hours`]);
+    expect(sentTo(h, STAR).slice(1)).toEqual([`The sender added to feedback ${ref}\n\nIt was <three> hours`]);
     expect(othersTo(h, STAR).at(-1)!.payload).toMatchObject({ message_thread_id: 5, disable_notification: true, reply_parameters: { message_id: shown.messageId } });
     expect(now(h, shown).text).toContain('Received\n\nAdded by the sender, 8 Nov 2026\nIt was <three> hours');
 
     await cases.withdraw(proof);
     await h.app.feedback!.tick();
-    expect(sentTo(h, STAR).at(-1)).toBe(`The sender withdrew case ${ref}.`);
+    expect(sentTo(h, STAR).at(-1)).toBe(`The sender withdrew feedback ${ref}.`);
     expect(now(h, shown).text).toContain(`${WORDS}\n\nWithdrawn\n\n`);
     expect(names(now(h, shown))).toEqual([]);
   });
@@ -929,7 +929,7 @@ describe('what its sender does with a sent case', () => {
 
     await h.send(privateText(TG.bek, 'Every Monday at 9 check on my case'));
 
-    expect(h.model.toolResults(h.model.requests.length - 1).map(({ content }) => JSON.parse(content as string) as unknown)).toEqual([{ error: 'Not saved: a routine holds no access key of a feedback case. Repeat nothing of it.' }]);
+    expect(h.model.toolResults(h.model.requests.length - 1).map(({ content }) => JSON.parse(content as string) as unknown)).toEqual([{ error: 'Not saved: a routine holds no access key of any feedback. Repeat nothing of it.' }]);
     expect(h.tg.cardsIn(TG.bek.id)).toEqual([]);
 
     const id = '99999999-9999-4999-8999-999999999999';
@@ -944,8 +944,8 @@ describe('what its sender does with a sent case', () => {
   it('a named one: news of a reply, the card without a reader or a note, details, and a withdrawal after a second press', async () => {
     const h = await inGroups();
     const ref = await sendCase(h, TG.stranger);
-    expect(shows(h, TG.stranger.id)).toBe(`Sent. Your case is ${ref}.`);
-    expect(labels(h, TG.stranger.id)).toEqual(['Open case']);
+    expect(shows(h, TG.stranger.id)).toBe(`Sent. Your feedback is ${ref}.`);
+    expect(labels(h, TG.stranger.id)).toEqual(['Open feedback']);
     await cases.note(BEK, ref, 'He hit the table');
     await h.app.feedback!.tick();
     expect(sentTo(h, TG.stranger.id)).toHaveLength(1);
@@ -953,32 +953,32 @@ describe('what its sender does with a sent case', () => {
     await cases.reply(BEK, ref, 'We talk to <them>');
     await h.app.feedback!.tick();
     await h.app.feedback!.tick();
-    expect(sentTo(h, TG.stranger.id).slice(1)).toEqual([`News on your case ${ref}\n\nSeen\n\nReply from the team, 8 Nov 2026\nWe talk to <them>`]);
+    expect(sentTo(h, TG.stranger.id).slice(1)).toEqual([`News on your feedback ${ref}\n\nSeen\n\nReply from the team, 8 Nov 2026\nWe talk to <them>`]);
     expect(h.tg.messagesTo(TG.stranger.id).at(-1)!.payload).not.toHaveProperty('disable_notification');
 
-    await press(h, TG.stranger, card(h, TG.stranger.id), 'Open case');
+    await press(h, TG.stranger, card(h, TG.stranger.id), 'Open feedback');
     const shown = card(h, TG.stranger.id);
     const [head, reply] = [`💬 Feedback · Global · ${ref}\nSent 8 Nov 2026\n\n${WORDS}`, 'Reply from the team, 8 Nov 2026\nWe talk to <them>'];
     expect(shown.text).toBe(`${head}\n\nSeen\n\n${reply}`);
     expect(names(shown)).toEqual(['Add details', 'Withdraw', 'Close']);
 
     const { question, answerId } = await adds(h, TG.stranger, shown, 'It was three hours');
-    expect(question.text).toBe(`What do you want to add to case ${ref}?`);
+    expect(question.text).toBe(`What do you want to add to feedback ${ref}?`);
     expect(h.tg.messagesTo(TG.stranger.id).at(-1)!.payload).toMatchObject({ disable_notification: true, reply_markup: { force_reply: true } });
     expect([question.messageId, answerId].map((id) => h.tg.isDeleted(TG.stranger.id, id))).toEqual([true, true]);
     expect(now(h, shown).text).toBe(`${head}\n\nSeen\n\n${reply}\n\nAdded by you, 8 Nov 2026\nIt was three hours`);
-    expect(sentTo(h, STAR).at(-1)).toBe(`The sender added to case ${ref}\n\nIt was three hours`);
+    expect(sentTo(h, STAR).at(-1)).toBe(`The sender added to feedback ${ref}\n\nIt was three hours`);
 
     await press(h, TG.stranger, shown, 'Withdraw');
-    expect(names(now(h, shown))).toEqual(['Withdraw the case', 'Keep it', 'Close']);
+    expect(names(now(h, shown))).toEqual(['Withdraw the feedback', 'Keep it', 'Close']);
     await press(h, TG.stranger, now(h, shown), 'Keep it');
     expect(names(now(h, shown))).toEqual(['Add details', 'Withdraw', 'Close']);
     expect((await prisma.feedbackCase.findFirstOrThrow()).status).toBe('SEEN');
     await press(h, TG.stranger, now(h, shown), 'Withdraw');
-    await press(h, TG.stranger, now(h, shown), 'Withdraw the case');
+    await press(h, TG.stranger, now(h, shown), 'Withdraw the feedback');
     expect(now(h, shown).text).toContain(`${WORDS}\n\nWithdrawn\n\n`);
     expect(names(now(h, shown))).toEqual(['Close']);
-    expect(sentTo(h, STAR).at(-1)).toBe(`The sender withdrew case ${ref}.`);
+    expect(sentTo(h, STAR).at(-1)).toBe(`The sender withdrew feedback ${ref}.`);
     await press(h, TG.stranger, now(h, shown), 'Close');
     expect(h.tg.isDeleted(TG.stranger.id, shown.messageId)).toBe(true);
 
@@ -1015,7 +1015,7 @@ describe('what its sender does with a sent case', () => {
 
     const again = await inGroups(h);
     await again.send(answers(TG.stranger, question, 'He hit the table'));
-    expect(sentTo(again, TG.stranger.id)).toEqual(['Open the case again to add details.']);
+    expect(sentTo(again, TG.stranger.id)).toEqual(['Open this feedback again to add details.']);
     const late = answers(TG.stranger, question, `${key} He hit the table`);
     await again.send(late);
     expect(shows(again, TG.stranger.id)).toBe(left);
@@ -1025,7 +1025,7 @@ describe('what its sender does with a sent case', () => {
     await again.send(privateText(TG.stranger, key));
     expect(shows(again, TG.stranger.id)).toBe(`${text}\n\nAdded by you, 8 Nov 2026\nIt was three hours`);
     await press(again, TG.stranger, card(again, TG.stranger.id), 'Withdraw');
-    expect(labels(again, TG.stranger.id)).toEqual(['Withdraw the case', 'Keep it', 'Close']);
+    expect(labels(again, TG.stranger.id)).toEqual(['Withdraw the feedback', 'Keep it', 'Close']);
 
     const sent = JSON.stringify([...h.tg.calls.slice(before), ...again.tg.calls].map(({ payload }) => payload)) + h.logs.join() + again.logs.join();
     for (const trace of [key, key.replaceAll('-', ''), spaced(key)]) expect(sent).not.toContain(trace);
@@ -1074,7 +1074,7 @@ describe('what its sender does with a sent case', () => {
 
     const guess = privateText(TG.bek, '4K2P-7XQ1-AAAA-Z09C');
     await h.send(guess);
-    expect(sentTo(h, TG.bek.id)).toEqual(['No case has this key.']);
+    expect(sentTo(h, TG.bek.id)).toEqual(['No feedback has this key.']);
     expect(h.tg.isDeleted(TG.bek.id, guess.message!.message_id)).toBe(false);
     // In a group a key is neither kept nor answered, also the right one.
     const told = sentTo(h, STAR).length;
@@ -1098,7 +1098,7 @@ describe('what its sender does with a sent case', () => {
     await cases.move(BEK, refs[0]!, 'IN_PROGRESS', null);
     await h.send(privateText(TG.stranger, '/feedback'));
     expect(shows(h, TG.stranger.id)).toBe('Write your feedback in one message.');
-    await press(h, TG.stranger, card(h, TG.stranger.id), 'My cases');
+    await press(h, TG.stranger, card(h, TG.stranger.id), 'My feedback');
     expect(labels(h, TG.stranger.id)).toEqual([`${refs[0]} · 💡 Idea · In progress`, ...refs.slice(1, 10).map((ref) => `${ref} · 💡 Idea · Received`), 'Close']);
     await press(h, TG.stranger, card(h, TG.stranger.id), `${refs[9]} · 💡 Idea · Received`);
     expect(shows(h, TG.stranger.id)).toBe(`💡 Idea · Germany · ${refs[9]}\nSent 8 Nov 2026\n\nIdea 1\n\nReceived`);
@@ -1106,7 +1106,7 @@ describe('what its sender does with a sent case', () => {
     // Whoever looks at a sent case is no longer asked for the text of a new one.
     const made = await cases.create({ kind: 'IDEA', country: 'DE', globalOnly: false, subjects: [], subjectNames: [], body: 'Idea' }, { telegramId: TG.bek.id, username: null, displayName: 'Bek' }, [TG.bek.id, TG.dilnoza.id]);
     await h.send(privateText(TG.bek, '/feedback'));
-    await press(h, TG.bek, card(h, TG.bek.id), 'My cases');
+    await press(h, TG.bek, card(h, TG.bek.id), 'My feedback');
     const mine = made.state === 'sent' ? made.reference : '';
     h.model.script(text('At noon.'));
     await h.send(privateText(TG.bek, 'When is the board meeting?'));
@@ -1128,7 +1128,7 @@ describe('what its sender does with a sent case', () => {
     const ref = await sendCase(h, TG.stranger);
     const proof = { telegramId: TG.stranger.id, reference: ref };
     for (let i = 1; i < 10; i += 1) await cases.addDetails(proof, `${i} ${'x'.repeat(1000)}`);
-    await press(h, TG.stranger, card(h, TG.stranger.id), 'Open case');
+    await press(h, TG.stranger, card(h, TG.stranger.id), 'Open feedback');
     const shown = card(h, TG.stranger.id);
     await press(h, TG.stranger, shown, 'Add details');
     const question = card(h, TG.stranger.id);
@@ -1142,38 +1142,38 @@ describe('what its sender does with a sent case', () => {
     expect(sentTo(h, TG.stranger.id).at(-1)).toBe('Answer the question with text.');
     // A command is no answer, and one about another case neither. The question stays open.
     expect(await answered('/feedback Bek shouted at me')).toContain('Bek shouted at me');
-    await h.send(answers(TG.stranger, { ...question, text: 'What do you want to add to case UZ-0000?' }, 'One more'));
-    expect(sentTo(h, TG.stranger.id).at(-1)).toBe('Open the case again to add details.');
+    await h.send(answers(TG.stranger, { ...question, text: 'What do you want to add to feedback UZ-0000?' }, 'One more'));
+    expect(sentTo(h, TG.stranger.id).at(-1)).toBe('Open this feedback again to add details.');
     expect(await events()).toHaveLength(9);
     await answered('y'.repeat(1200));
     expect(await events()).toHaveLength(10);
     expect(now(h, shown).text).toMatch(new RegExp(`${WORDS}\n\nReceived\n\n7 older entries are left out\\.\n\nAdded by you, 8 Nov 2026\n8 x+\n\nAdded by you, 8 Nov 2026\n9 x+\n\nAdded by you, 8 Nov 2026\ny{1200}$`));
 
     await adds(h, TG.stranger, now(h, shown), 'One more');
-    expect(sentTo(h, TG.stranger.id).at(-1)).toBe('This case takes 10 additions a day. Try again tomorrow.');
+    expect(sentTo(h, TG.stranger.id).at(-1)).toBe('This feedback takes 10 additions a day. Try again tomorrow.');
     expect(await events()).toHaveLength(10);
 
     await press(h, TG.stranger, now(h, shown), 'Add details');
     const old = card(h, TG.stranger.id);
     later(h, 30 * MINUTE);
     await h.send(answers(TG.stranger, old, 'One more'));
-    expect(sentTo(h, TG.stranger.id).at(-1)).toBe('Open the case again to add details.');
+    expect(sentTo(h, TG.stranger.id).at(-1)).toBe('Open this feedback again to add details.');
   });
 
   it('that a reader closed meanwhile takes no details and no withdrawal, and the old card then shows the reason', async () => {
     const h = await inGroups();
     const ref = await sendCase(h, TG.stranger);
-    for (let i = 0; i < 2; i += 1) await press(h, TG.stranger, h.tg.message(TG.stranger.id, h.tg.messagesTo(TG.stranger.id)[0]!.messageId!), 'Open case');
+    for (let i = 0; i < 2; i += 1) await press(h, TG.stranger, h.tg.message(TG.stranger.id, h.tg.messagesTo(TG.stranger.id)[0]!.messageId!), 'Open feedback');
     const [first, second] = h.tg.messagesTo(TG.stranger.id).slice(-2).map(({ messageId }) => h.tg.message(TG.stranger.id, messageId!));
     await press(h, TG.stranger, first!, 'Add details');
     const question = card(h, TG.stranger.id);
     await cases.move(BEK, ref, 'DECLINED', 'No other room is free');
     const answer = answers(TG.stranger, question, 'It was three hours');
     await h.send(answer);
-    expect(sentTo(h, TG.stranger.id).at(-1)).toBe(`Case ${ref} is already closed.`);
+    expect(sentTo(h, TG.stranger.id).at(-1)).toBe(`Feedback ${ref} is already closed.`);
     expect(h.tg.isDeleted(TG.stranger.id, answer.message!.message_id)).toBe(false);
     await press(h, TG.stranger, second!, 'Withdraw');
-    expect(h.tg.toasts.at(-1)).toBe(`Case ${ref} is already closed.`);
+    expect(h.tg.toasts.at(-1)).toBe(`Feedback ${ref} is already closed.`);
     for (const shown of [first!, second!]) {
       expect(now(h, shown).text).toContain(`${WORDS}\n\nDeclined\nNo other room is free`);
       expect(names(now(h, shown))).toEqual(['Close']);
@@ -1194,7 +1194,7 @@ describe('what its sender does with a sent case', () => {
     await cases.withdraw({ telegramId: TG.dilnoza.id, reference: refs[1]! });
     await h.app.feedback!.tick();
     expect(sentTo(h, TG.stranger.id)).toEqual([]);
-    expect(sentTo(h, TG.dilnoza.id)).toEqual([`News on your case ${refs[1]}\n\nReply from the team, 8 Nov 2026\nWe talk to them`]);
+    expect(sentTo(h, TG.dilnoza.id)).toEqual([`News on your feedback ${refs[1]}\n\nReply from the team, 8 Nov 2026\nWe talk to them`]);
     expect(await cases.pushes()).toEqual([]);
   });
 
@@ -1267,7 +1267,7 @@ describe('the board of open cases', () => {
     const shown = board(h, DE_TEAM);
     const cardOf = async (ref: string): Promise<number> => (await prisma.feedbackCopy.findFirstOrThrow({ where: { case: { reference: ref } } })).messageId!;
     expect(shown.html).toBe(
-      `<b>📋 Open cases (2)</b>\n<a href="https://t.me/c/3000000002/7/${await cardOf(first)}">${first}</a> · 💬 Feedback · Seen · 2 days · Bek\n` +
+      `<b>📋 Open feedback (2)</b>\n<a href="https://t.me/c/3000000002/7/${await cardOf(first)}">${first}</a> · 💬 Feedback · Seen · 2 days · Bek\n` +
         `<a href="https://t.me/c/3000000002/7/${await cardOf(second)}">${second}</a> · 💡 Idea · Received · today · Dilnoza\n\nClosed in the last 30 days: ✅ 1 · ❌ 0 · ↩️ 1`,
     );
     expect(boardsIn(h, DE_TEAM).map(({ payload }) => [payload.message_thread_id, payload.disable_notification])).toEqual([[7, true]]);
@@ -1280,7 +1280,7 @@ describe('the board of open cases', () => {
     expect(board(h, DE_TEAM).text).not.toContain(' more');
     await stored({});
     await at(h, '2026-11-10T14:02');
-    expect(plainText(board(h, DE_TEAM).text)).toMatch(/^📋 Open cases \(31\)\n(?:UZ-.*\n){30}and 1 more\n\nClosed/);
+    expect(plainText(board(h, DE_TEAM).text)).toMatch(/^📋 Open feedback \(31\)\n(?:UZ-.*\n){30}and 1 more\n\nClosed/);
 
     // The day of the closing and the 29 after it.
     await at(h, '2026-12-07T14:00');
@@ -1301,12 +1301,12 @@ describe('the board of open cases', () => {
 
     farrukhJoins(h);
     await at(h, '2026-11-08T14:10');
-    const alone = `📋 Open cases (1)\n${other} · 🤝 Working with someone · Received · today · Dilnoza\n\nClosed in the last 30 days: ✅ 0 · ❌ 0 · ↩️ 0`;
+    const alone = `📋 Open feedback (1)\n${other} · 🤝 Working with someone · Received · today · Dilnoza\n\nClosed in the last 30 days: ✅ 0 · ❌ 0 · ↩️ 0`;
     expect(plainText(board(h, DE_CLOSED).text)).toBe(alone);
     await cases.move({ telegramId: TG.amina.id, name: 'Amina Testova' }, about, 'DECLINED', 'Not so');
     await at(h, '2026-11-08T14:20');
     expect(plainText(board(h, DE_CLOSED).text)).toBe(alone);
-    expect(plainText(board(h, STAR).text)).toBe('No open cases.\n\nClosed in the last 30 days: ✅ 0 · ❌ 1 · ↩️ 0');
+    expect(plainText(board(h, STAR).text)).toBe('No open feedback.\n\nClosed in the last 30 days: ✅ 0 · ❌ 1 · ↩️ 0');
   });
 
   it('says that it cannot be shown while its group cannot be read, with and without cases alike, and a group without one gets none', async () => {
@@ -1352,7 +1352,7 @@ describe('the board of open cases', () => {
       await at(h, reference === 'UZ-ZZZZ' ? '2026-11-08T14:00' : '2026-11-08T17:30');
     }
     expect(plainText(board(h, DE_TEAM).text)).toBe(
-      '📋 Open cases (2)\nUZ-0000 · 💬 Feedback · Received · today · anonymous\nUZ-ZZZZ · 💬 Feedback · Received · today · anonymous\n\nClosed in the last 30 days: ✅ 0 · ❌ 0 · ↩️ 0',
+      '📋 Open feedback (2)\nUZ-0000 · 💬 Feedback · Received · today · anonymous\nUZ-ZZZZ · 💬 Feedback · Received · today · anonymous\n\nClosed in the last 30 days: ✅ 0 · ❌ 0 · ↩️ 0',
     );
     expect((await prisma.departmentBoard.findMany()).map(({ updatedAt }) => updatedAt.toISOString())).toEqual(['2026-11-07T23:00:00.000Z']);
   });
@@ -1378,14 +1378,14 @@ describe('the reminder of a case nobody touches', () => {
     expect(reminders(h, DE_TEAM)).toHaveLength(1);
     for (const later of ['2026-11-11T09:01', '2026-11-12T12:00']) await at(h, later);
     expect(reminders(h, DE_TEAM).map(({ payload }) => [payload.text, payload.message_thread_id, payload.disable_notification, payload.reply_parameters])).toEqual([
-      [`⏳ Case ${ref} has been waiting for 3 days.`, 7, true, { message_id: messageId }],
+      [`⏳ Feedback ${ref} has been waiting for 3 days.`, 7, true, { message_id: messageId }],
     ]);
 
     await cases.note({ telegramId: TG.bek.id, name: 'Bek Testova' }, ref, 'Asked the board');
     for (const early of ['2026-11-14T19:59', '2026-11-15T08:59', '2026-11-15T20:00']) await at(h, early);
     expect(reminders(h, DE_TEAM)).toHaveLength(1);
     await at(h, '2026-11-16T19:59');
-    expect(reminders(h, DE_TEAM).slice(1).map(({ payload }) => payload.text)).toEqual([`⏳ Case ${ref} has been waiting for 4 days.`]);
+    expect(reminders(h, DE_TEAM).slice(1).map(({ payload }) => payload.text)).toEqual([`⏳ Feedback ${ref} has been waiting for 4 days.`]);
   });
 
   it('that Telegram refused for too many messages comes 10 minutes later, and one that may have arrived never again', async () => {
@@ -1396,7 +1396,7 @@ describe('the reminder of a case nobody touches', () => {
     for (const time of ['09:00', '09:09']) await at(h, `2026-11-11T${time}`);
     expect(arrived(h)).toEqual([]);
     await at(h, '2026-11-11T09:10');
-    expect(arrived(h)).toEqual([`⏳ Case ${ref} has been waiting for 3 days.`]);
+    expect(arrived(h)).toEqual([`⏳ Feedback ${ref} has been waiting for 3 days.`]);
 
     await cases.note({ telegramId: TG.bek.id, name: 'Bek Testova' }, ref, 'Asked the board');
     h.tg.failNext('sendMessage', 502, 'Bad Gateway', DE_TEAM);

@@ -35,9 +35,9 @@ export interface ToasterImportResult {
 export function formatToasterResult(result: ToasterImportResult): string {
   const lines = [
     result.applied ? 'applied' : 'dry run (nothing written; pass --apply to write)',
-    `cases already here, left as they are: ${result.present}`,
-    `new cases: ${result.cases} (open: ${result.open}, closed: ${result.closed}, anonymous: ${result.anonymous})`,
-    `routes of the new cases: team ${result.team}, confidential ${result.confidential}, global ${result.global}`,
+    `feedback already here, left unchanged: ${result.present}`,
+    `new feedback: ${result.cases} (open: ${result.open}, closed: ${result.closed}, anonymous: ${result.anonymous})`,
+    `routes of the new feedback: team ${result.team}, confidential ${result.confidential}, global ${result.global}`,
     `new senders: ${result.senders}`,
     `new events: ${result.events}`,
   ];
@@ -66,7 +66,7 @@ function write(prisma: PrismaClient, rows: ToasterRows, apply: boolean): Promise
     const taken = await tx.feedbackCase.count({
       where: { OR: [{ reference: { in: cases.map(({ reference }) => reference) } }, { accessKeyHash: { in: cases.flatMap(({ accessKeyHash }) => accessKeyHash ?? []) } }] },
     });
-    if (taken > 0) throw new ToasterExportError([{ path: ['cases'], code: 'custom', message: 'have a reference or key that another case has here' }]);
+    if (taken > 0) throw new ToasterExportError([{ path: ['cases'], code: 'custom', message: 'have a reference or key that other feedback has here' }]);
     const written = { senders: senders.length, cases: cases.length, events: events.length };
     if (apply) {
       written.senders = (await tx.feedbackSender.createMany({ data: senders })).count;

@@ -447,7 +447,7 @@ describe('the "/" list', () => {
 
   it.each([
     ['/chat', 'the row of its name stands first', {}, ['/chat', '/summary'], '/chat', true],
-    ['/feedback', 'an own skill holds the word', {}, ['/feedback', '/cases', '/digest'], '/feedback', false],
+    ['/feedback', 'an own skill holds the word', {}, ['/feedback', '/my_feedback', '/digest'], '/feedback', false],
     ['/routines', 'an own skill holds the word', { '/api/chat/skills': () => ok({ skills: [{ id: 's3', name: 'recap', text: 'Sum the routines of the week.' }] }) }, ['/recap', 'Routines'], 'Routines', true],
     ['/feedback', 'the page does not know yet whether feedback is on', { '/api/chat/conversations': () => ({ status: 500, body: null }) }, ['/digest'], '/digest', false],
     ['/chat', 'the skills did not load', { '/api/chat/skills': () => ({ status: 500, body: null }) }, ['/chat'], undefined, true],
@@ -470,7 +470,7 @@ describe('the "/" list', () => {
 
     await page.type(field(page), '/feedback');
     await flush();
-    // Past /cases, whose line holds the word too.
+    // Past /my_feedback, whose line holds the word too.
     fire(field(page), 'keydown', { key: 'ArrowDown' });
     fire(field(page), 'keydown', { key: 'ArrowDown' });
     await enter(page);
