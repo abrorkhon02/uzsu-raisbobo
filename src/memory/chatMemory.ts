@@ -348,8 +348,7 @@ export class ChatMemory {
     if (message.text.trim() === '') return;
     if (!(await this.policy.storable(message.chatId))) return;
     const { store } = this.options;
-    const shown = shownText !== null && message.chatId > 0 && message.answer?.card === true ? shownText : null;
-    await store.recordChatMessage(message, shown);
+    await store.recordChatMessage(message, shownText);
     if (message.conversationId !== null) await store.touchConversation(message.chatId, message.conversationId, message.date);
   }
 
@@ -412,8 +411,7 @@ export class ChatMemory {
   recordEdit(chatId: number, conversationId: ConversationId, messageId: number, text: string, shownText: string | null = null): Promise<void> {
     return this.inOrder(chatId, messageId, async () => {
       if (!(await this.policy.storable(chatId))) return;
-      const kept = text.trim() === '' ? '' : text;
-      await this.options.store.editChatMessage(chatId, conversationId, messageId, kept, chatId > 0 && kept !== '' ? shownText : null);
+      await this.options.store.editChatMessage(chatId, conversationId, messageId, text.trim() === '' ? '' : text, shownText);
     });
   }
 

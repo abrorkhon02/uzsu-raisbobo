@@ -10,6 +10,7 @@ import type { FileRefusal } from '../bot/attachments';
 import { BURST_MAX_FILES } from '../bot/bursts';
 import { DETAILS_MARKER } from '../format/html';
 import { unaskedPolicy, withBotUsername, type LinkPolicy } from '../format/links';
+import { redactAddresses, withoutPlaceholders } from '../format/cardAddresses';
 import { holdsQuote } from '../format/quotedWords';
 import { isReaction } from '../format/reactions';
 import { movedMarks, placedMarks } from '../format/citations';
@@ -359,6 +360,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // A row that names no chat is open to its reader whatever became of its page, whose text `pagedRowParts` judges.
     if (typeof judged === 'string' && drawnFromChats(messageOrigins(row))) return { reply: withoutQuote(reply) };
     const quoted = typeof judged === 'object' ? { quoted: judged } : {};
+    // A quote is stored and read by the model, so the addresses only the page shows stay out of it.
+    if (reply.quote !== undefined && conversationId === null && (await answer.store.cardShownTexts(userId, [reply.messageId])).size > 0) {
+      return { reply: { ...reply, quote: withoutPlaceholders(redactAddresses(reply.quote)) }, ...quoted };
+    }
     if (row.answerPageId === undefined) return { reply, ...quoted, ...(row.bot === true || typedBy(row, userId) ? {} : { othersText: true as const }) };
     const parts = page === null ? undefined : await pagedRowParts(answer, userId, [{ messageId: reply.messageId, bot: true, pageId: page.id, text: row.text }], now, decision);
     const text = parts?.whole.get(reply.messageId);
@@ -717,14 +722,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
   };
 
-  /** Card rows stored before the Mini App kept their text: no empty bracket, and invitees counted instead of `[email]` placeholders. */
-  const oldCardText = (text: string): string =>
-    text
-      .replace(/ \(\[email\]\)/g, '')
-      .replace(/Invitees: \[email\](?:, \[email\])*/g, (list) => {
-        const count = list.split('[email]').length - 1;
-        return `${count} ${count === 1 ? 'invitee' : 'invitees'}`;
-      });
+  /**
+   * What the page shows of a card's row: the text with its addresses while it still says the same as the row, which a build
+   * without it may have edited since, or else the row's text without a placeholder.
+   */
+  const cardText = (text: string, shown: string | undefined): string => (shown !== undefined && redactAddresses(shown) === text ? shown : withoutPlaceholders(text));
 
   /** The shown text of card rows in the person's own main chat page; none for any other chat or conversation. */
   const cardRowsText = async (userId: number, rows: readonly ChatContextRow[], main: boolean): Promise<Map<number, string>> => {
@@ -793,7 +795,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         rows: rows.map((row) => {
           const state = shut.get(row.messageId);
           const reply = row.reply !== undefined && shutQuotes.has(row.messageId) ? withoutQuote(row.reply) : row.reply;
-          const text = row.card === true && state === undefined ? (cardTexts.get(row.messageId) ?? oldCardText(row.text)) : row.text;
+          const text = row.card === true && state === undefined ? cardText(row.text, cardTexts.get(row.messageId)) : row.text;
           return {
             id: row.messageId,
             role: row.bot ? 'rais' : 'user',

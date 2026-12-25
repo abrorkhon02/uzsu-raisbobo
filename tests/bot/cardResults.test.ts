@@ -484,4 +484,33 @@ describe('the address in the app', () => {
     expect(rows).toContain('Schedule a meeting\n\nPlanning\n2 invitees');
     expect(rows).toContain('A note: ([email]) and Invitees: [email], [email]');
   });
+
+  it.each([
+    ['Invited [email] to team Operations.', 'Invited someone to team Operations.'],
+    ['Planning\nInvitees: Anna, [email]', 'Planning\nInvitees: Anna, someone'],
+  ])('leaves no placeholder in the old row %j', async (stored, shown) => {
+    const s = await start();
+    await exchange(s.h, null, MAIN_ROW, 'an old card', AMINA, { card: true, rank: 'exec', text: stored });
+    expect(await textsIn(s, null)).toContain(shown);
+  });
+
+  it('shows what the row says now when an older build edited it without its shown text', async () => {
+    const s = await start({ register: LINEAR_REGISTER });
+    const { card, address } = await finishedInvite(s);
+    await s.h.rawStore.editChatMessage(AMINA, null, card.messageId, 'Invited Newcomer Test ([email]) to team Operations.', `Invite to Linear\nNewcomer Test (${address})`);
+    expect(await textsIn(s, null)).toContain('Invited Newcomer Test to team Operations.');
+  });
+
+  it('stays out of the question when the card is quoted, for the model and in the stored row', async () => {
+    const s = await start({ register: LINEAR_REGISTER });
+    const { card, address } = await finishedInvite(s);
+    s.h.model.script(text('Yes.'));
+    answered(await ask(s, 'did this work?', { clientId: 'client-0002', reply: { messageId: card.messageId, quote: `Invited Newcomer Test (${address}) to team Operations.` } }));
+
+    const request = JSON.stringify(s.h.model.requests.at(-1));
+    expect(request).toContain('Invited Newcomer Test to team Operations.');
+    expect(request).not.toContain(address);
+    const { rows } = outcome(await call(s, 'history', {}))[1] as { rows: { reply?: { quote?: string } }[] };
+    expect(rows.flatMap((row) => row.reply?.quote ?? [])).toEqual(['Invited Newcomer Test to team Operations.']);
+  });
 });

@@ -1135,7 +1135,7 @@ Status: built, 2026-12-25. Replaces the typing rules of R2 and R3 in the specifi
 
 ### D-158 2026-12-25 Cards in the app show the real address
 
-Decision: the Mini App shows the person who asked for a card the real e-mail address in that card, on the waiting card and the finished one, for invites and meetings, only in their own private chat and only to them. The text kept in chat memory, prompts, groups, logs and exports keeps the address masked. Words a person quotes from their own card into a question count as typed by them.
+Decision: the Mini App shows the person who asked for a card the real e-mail address in that card, on the waiting card and the finished one, for invites and meetings, only in their own private chat and only to them. The text kept in chat memory, prompts, groups, logs and exports keeps the address masked. A quote of such a card in a question loses its addresses too.
 Why: owner, 2026-12-25, "the email is not being shown in the app itself". Follows D-113.
 Rules out: addresses in memory, prompts, groups and logs.
 Status: built, 2026-12-25.
