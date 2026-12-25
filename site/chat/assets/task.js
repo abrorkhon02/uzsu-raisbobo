@@ -4,10 +4,10 @@
 // with `task_comment`. Nothing of it is stored or logged; a comment not sent yet is kept while the app is open.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf, movement } from './feedbackShared.js?v=9c915ac8c0db';
+import { dayOf, movement } from './feedbackShared.js?v=8a2ce4ac3ceb';
 import { glyph, make, sheetFrame } from './formSheet.js?v=708d9439d35c';
 import { linkOf, openLink } from './links.js?v=05b81d165018';
-import { mount, parseInline, readBlocks } from './markdown.js?v=4a4feb8aeece';
+import { mount, parseInline, readBlocks } from './markdown.js?v=20ceb2654155';
 
 export const STATUS_NAMES = { progress: 'In progress', review: 'In review', todo: 'To do', backlog: 'Backlog', done: 'Done' };
 

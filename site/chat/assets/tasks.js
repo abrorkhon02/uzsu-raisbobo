@@ -3,9 +3,9 @@
 // Settings. Nothing of it is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf, movement } from './feedbackShared.js?v=9c915ac8c0db';
-import { mount } from './markdown.js?v=4a4feb8aeece';
-import { STATUS_NAMES, statusMark, taskPage } from './task.js?v=70f5db329a26';
+import { dayOf, movement } from './feedbackShared.js?v=8a2ce4ac3ceb';
+import { mount } from './markdown.js?v=20ceb2654155';
+import { STATUS_NAMES, statusMark, taskPage } from './task.js?v=c9e4aec2716a';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);

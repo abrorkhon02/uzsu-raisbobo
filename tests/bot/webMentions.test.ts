@@ -567,6 +567,31 @@ describe('a task named with a question', () => {
     expect(await server.h.rawStore.listActiveChatReminders({ chatId: AMINA })).toMatchObject([{ text: 'Book the hall' }]);
   });
 
+  it('sets the reminder asked for in the message before Rais asked back, though the task is read only then', async () => {
+    const server = await world();
+    server.h.model.script(text('When?'), tool('get_issue', { identifier: 'OPS-12' }), tool('set_reminder', { text: 'Book the hall', due: '2026-11-20T09:00:00+01:00', target: 'me' }), text('Done.'));
+
+    await ask(server, 'remind me about OPS-12');
+    await ask(server, 'on the 20th at 9', { clientId: 'client-0002' });
+
+    expect(await server.h.rawStore.listActiveChatReminders({ chatId: AMINA })).toMatchObject([{ text: 'Book the hall' }]);
+  });
+
+  it('takes no reminder from words passed on to Rais between the person’s own and Rais’s question', async () => {
+    const server = await world();
+    const row = { chatId: AMINA, conversationId: null, threadId: null, chatTitle: null };
+    const at = (minutes: number): Date => new Date(server.h.now.value.getTime() - minutes * MINUTE);
+    await server.h.rawStore.recordChatMessage({ ...row, messageId: 1, senderId: AMINA, senderName: 'Amina', date: at(3), text: 'remind me about OPS-12' });
+    await server.h.rawStore.recordChatMessage({ ...row, messageId: 2, senderId: AMINA, senderName: 'Amina', date: at(2), text: '[forwarded from Bek] remind me about the keys' });
+    await server.h.rawStore.recordChatMessage({ ...row, messageId: 3, senderId: null, senderName: 'RaisBobo', date: at(1), text: 'When?', answer: { replyTo: 2, askerId: AMINA, tier: 'exec', rank: 'exec', card: false } });
+    server.h.model.script(tool('get_issue', { identifier: 'OPS-12' }), tool('set_reminder', { text: 'Book the hall', due: '2026-11-20T09:00:00+01:00', target: 'me' }), text('Not set.'));
+
+    await ask(server, 'on the 20th at 9');
+
+    expect(toolAnswer(server, 2)).toEqual({ error: REMINDER_NOT_ASKED });
+    expect(await server.h.rawStore.listActiveChatReminders({ chatId: AMINA })).toEqual([]);
+  });
+
   it("leaves out alike a task of somebody else, of nobody, a deleted one and one of an account only a username ties to the person", async () => {
     const server = await world();
     const { h } = server;

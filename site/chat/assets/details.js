@@ -5,7 +5,7 @@
 import './press.js?v=0d2309d2454c';
 import { applyTheme, caller, centered, el, icon } from './common.js?v=98a0073fd3a5';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=a2e088128397';
-import { mount } from './markdown.js?v=4a4feb8aeece';
+import { mount } from './markdown.js?v=20ceb2654155';
 
 const FIELDS = ['name', 'email', 'position'];
 const LABELS = { name: 'Full name', email: 'Email', position: 'Position' };

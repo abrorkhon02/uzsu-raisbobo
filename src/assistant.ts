@@ -1335,7 +1335,11 @@ export class Assistant {
     const facts = turn.context.turn;
     const people = (lines: readonly ContextLine[]): string[] => lines.filter((line) => !line.bot).map((line) => line.text);
     noteMeetLinks(facts, people(recent));
-    if (facts !== undefined) facts.typedBefore = recent.filter((line) => typedBy(line, key.askerId)).map((line) => typedPart(line.text));
+    if (facts !== undefined) {
+      facts.typedBefore = recent.filter((line) => typedBy(line, key.askerId)).map((line) => typedPart(line.text));
+      const before = askedBackAbout(recent);
+      if (before !== undefined && typedBy(before, key.askerId)) facts.askedBefore = typedPart(before.text);
+    }
     const [earlier, recalled, otherChats] = await Promise.all([before(), this.autoRecall(key, turn.text, recent), this.otherChats(key)]);
     const { summary, brief, older, gap } = earlier;
     const blocks: string[] = [];
@@ -1746,6 +1750,14 @@ function answerText(content: Anthropic.ContentBlock[], citations: Citations): st
 function addTurnUrl(urls: Set<string>, raw: string): void {
   const normalized = normalizeTurnUrl(raw);
   if (normalized !== null) urls.add(normalized);
+}
+
+/** The message right before Rais's newest answer, of one row or several, when that answer asks something back. */
+function askedBackAbout(lines: readonly ContextLine[]): ContextLine | undefined {
+  let at = lines.findLastIndex((line) => line.bot);
+  let asks = false;
+  for (; at >= 0 && lines[at]!.bot; at -= 1) asks ||= lines[at]!.text.includes('?');
+  return asks ? lines[at] : undefined;
 }
 
 /** Where the short-term window of a turn is read: this chat, conversation and thread, for the asker at the turn's tier. */

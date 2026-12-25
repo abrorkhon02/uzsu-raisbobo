@@ -335,7 +335,7 @@ describe('one task of a person', () => {
           late: 2,
           status: 'progress',
           urgent: false,
-          text: 'd'.repeat(10_000),
+          text: `${'d'.repeat(9_999)}…`,
           url: urlOf(1),
           priority: 2,
           states: [
@@ -351,7 +351,7 @@ describe('one task of a person', () => {
             { id: 'DE:c3', name: 'Bek N.', at: '2026-11-07T12:00:00.000Z', text: 'Bek says hi' },
             { id: 'DE:c4', name: null, at: '2026-11-07T13:00:00.000Z', text: 'Mail author' },
             { id: 'DE:c5', name: 'Bek', at: '2026-11-07T14:00:00.000Z', text: 'Wrong person' },
-            { id: 'DE:c6', name: 'Bek N.', at: '2026-11-07T15:00:00.000Z', text: 'y'.repeat(10_000) },
+            { id: 'DE:c6', name: 'Bek N.', at: '2026-11-07T15:00:00.000Z', text: `${'y'.repeat(9_999)}…` },
           ],
         },
       },
@@ -479,7 +479,7 @@ describe('one task of a person', () => {
     expect(write).toContain('"code":"NETWORK"');
   });
 
-  it('never carries an e-mail address in any answer', async () => {
+  it('shows no e-mail address as the name of a comment’s author, and none in any answer', async () => {
     const { linearClient, de } = workspaces([task(1, 'Plain task', amina, null)]);
     de.comments['issue-1'] = [
       { id: 'c1', body: 'No address here', createdAt: '2026-11-07T10:00:00.000Z', authorName: 'amina@uzsu.example', own: false },

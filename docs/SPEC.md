@@ -762,6 +762,7 @@ the pages holds for answers too.
   sentence, and a list item or table cell that holds nothing else keeps its links. The page
   works this out from the stored text. A link that is part of a sentence stays there, and
   on the answer page every link stays in the text.
+- A table in the chat or on an answer page is drawn with at most 20 columns and 2,000 cells, the head included, and the rest is shown as text.
 
 ### Live status while answering
 
@@ -2063,7 +2064,7 @@ still answers who has switched the morning message off.
 
 **The calls of the Settings page.** Both are POST with `initData`, for every tier, checked fresh. They read nothing else of
 the body, so they answer about the signed-in person only, and each may be made 60 times in ten minutes. The code is
-`src/web/settingsCalls.ts`.
+`src/web/settingsCalls.ts`; `tasks` is in `src/web/taskCalls.ts`.
 
 | Call | Body | Answer |
 | --- | --- | --- |
@@ -2075,8 +2076,8 @@ lists the tasks assigned to them in every workspace. Open tasks are those `isOpe
 `DONE_STATE_NAME` state; deleted and archived ones never show. They stand in the groups `progress` (started), `review`
 (`DONE_STATE_NAME`), `todo` (unstarted) and `backlog` (backlog and triage), in that order, without empty groups, each sorted
 with `orderTasks`. The `done` group holds completed tasks (not canceled) whose `updatedAt` lies in the last 14 days, newest
-first, at most 10, and is left out when empty. Open tasks are capped at 50 in all, soonest first; `more` is the number left
-out. `status` is the group key, `late` the days past the due date in Berlin or 0, `urgent` priority 1. `first` is the id of
+first, at most 10, and is left out when empty. Open tasks are capped at 50 in all, soonest first. `status` is the group key,
+`late` the days past the due date in Berlin or 0, `urgent` priority 1. `first` is the id of
 the most pressing open task: the longest overdue (an urgent one before the others), else one due today, else an urgent one, else null. `done` and `total` count
 what is listed for the progress line. `open` and `late` count every open task, those past the 50 too. `none` is a person
 nobody knows in Linear; `down` means that a workspace or the register did not answer, and then no task is listed. The log
@@ -2087,10 +2088,10 @@ stands there, adds the task as a `task` pick with its title as a chip and puts t
 there twice; with five picks already, the press says so in a toast and the task stays open. A move or a comment that
 succeeds takes away the toast that said it failed. A file pasted while a page is open is not taken into the chat under it.
 
-**The calls of one task.** Three POST calls with `initData`, in `src/web/taskCalls.ts`, for every tier, checked fresh like
+**The calls of one task.** Four POST calls with `initData`, the list and three on one task, in `src/web/taskCalls.ts`, for every tier, checked fresh like
 the settings calls. Every read of one task goes through `ownTask` and every write takes `stillOwnTask` as its `authorize`. A
 task that is not the person's, a malformed id and `ACCESS_LAPSED` all answer the one refusal (`{ kind: "refused" }`). `task`
-may be made 60 times in ten minutes; `task_state` and `task_comment` 20 times a minute.
+may be made 60 times in ten minutes; `task_state` and `task_comment` 20 times a minute and, each counted apart, 100 times an hour.
 
 | Call | Body | Answer |
 | --- | --- | --- |
@@ -2101,7 +2102,7 @@ may be made 60 times in ten minutes; `task_state` and `task_comment` 20 times a 
 `task` answers the task's description as `text`, cut at 10,000 characters, its priority number and its url. `states` are the
 team's states in board order without canceled and triage, each with its group key. `comments` are the newest 50 comments,
 oldest first, each text cut at 10,000 characters; `at` is its `createdAt`, a name shaped like an e-mail address is null. A
-comment written with Rais's own key that starts with a `commentPrefix` line is shown under the name in that line
+comment written with Rais's own key that starts with the line `commentBody` writes is shown under the name in that line
 without the line; another own comment is shown under `Rais`; any other under its Linear author. `task_state` accepts only a
 state from `states`; anything else is refused. `task_comment` sends the comment as `commentBody(name, text)`, with the name
 of the signed-in person's entry, under the page's `key` as its Linear id, so a repeated key adds nothing twice. Any other
@@ -2167,7 +2168,8 @@ out of the words of a search.
   without a name for what the reader may no longer name. `namesake` says that another person the reader may name has the
   same name; for a group it compares the titles of the groups Telegram listed the person in, which may be older than now.
   A group that cannot be checked is `{ kind, id, unchecked: true }`, also without a name, and when the names cannot be read, the
-  messages come without them.
+  messages come without them. A page of the history reads at most its newest 10 tasks from Linear, the rest `unchecked`,
+  and what it showed of a task is kept for 60 seconds.
 - `find_people` and `summarize_chat` take a picked group's id as `chat`, and a meeting's invitees take it as `chat:<id>`,
   through the same checks as its title; an id the person may not use answers exactly like an unknown title.
 - A retry of a send goes with the picks of the first one, whatever it names.
@@ -2974,6 +2976,7 @@ Both tiers get three tools, `set_reminder`, `list_reminders` and `cancel_reminde
 - `target` `me` stores a private reminder at once, with no card, and the result says that nobody but the asker gets it; Rais sends it by private message, so the person must have started him in private; the result says so only when it was asked for in a group, and in the private chat says that it comes there. It is stored with the asker's Telegram id as the chat. Caps: 10 active per exec, 3 per member.
 - `target` `here` is for execs in a group or topic. It posts a card ("Set a reminder"); nothing is stored until the asker presses "Do it", and the press stores one reminder with the topic. The finished card says where and when it comes, in Berlin time ("✅ Rais posts it here on Fri 29 Jan 2027, 10:00."). The press ends the card without a reminder when the time has passed meanwhile or the chat holds 20 active reminders. A member asking for `here` in a chat is refused. In a private chat `here` means `me`.
 - A chat excluded from memory (`memory.exclude`) refuses every reminder, because a reminder keeps its text.
+- In a turn that holds words of other people, `set_reminder` and `cancel_reminder` run only when the person's own words ask for it (`src/reminders/words.ts`): the message being answered, or the one they typed right before Rais's last answer in the same chat, when that answer asks something back.
 - `list_reminders` shows an exec the active reminders of this chat and their own private ones, and a member only their own private ones, each with a short id, text, Berlin time, repeat and place.
 - `cancel_reminder` takes the short id (at least 4 characters) or words of the text. A member cancels only their own; an exec also cancels any reminder of the group they ask in, and never another person's private one. Several matches cancel nothing and ask which.
 - The per-turn context line carries the Berlin time of day and UTC offset (`Today is 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin).`), so the model can resolve "in 2 hours" and "at 18:00". It sits in the user message, never in a cached system block.
