@@ -1,11 +1,9 @@
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { berlinDate, type IsoDate } from '../clock';
-import type { LinearClient, LinearIssue } from '../linear/types';
+import type { LinearIssue } from '../linear/types';
 import { emailId } from '../linear/workspaces';
 import { logError } from '../logger';
-import type { People } from '../people';
 import { findRecipient } from '../reminders/directory';
-import type { LinearUsers } from '../reminders/dueReads';
 import { PERSON_ISSUE_LIMIT, isAssignedTo, isDoneState, isOpen, isRemoved, orderTasks } from '../reminders/issues';
 import { briefState } from '../skills/briefRoutine';
 import { clockTime } from '../skills/due';
@@ -13,15 +11,6 @@ import type { ChatOutcome } from './chat';
 import { admitted } from './noteCalls';
 import { briefHourOf } from './routineCalls';
 import { OPEN_TASK_GROUPS, shownTask, statusOfState, type ShownTask, type TaskStatus } from './taskCalls';
-
-/** What finds the open Linear tasks of a person. */
-export interface TaskReads {
-  linear: LinearClient;
-  users: Pick<LinearUsers, 'read'>;
-  people: People;
-  /** A task in the state of this name is no longer open. */
-  doneStateName: string;
-}
 
 export interface SettingsCallDeps {
   answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'brief' | 'briefRecipients' | 'briefHour' | 'tasks'>;

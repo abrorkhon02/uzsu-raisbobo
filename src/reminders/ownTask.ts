@@ -1,9 +1,25 @@
-import type { AnswerTurnDeps } from '../bot/answerTurn';
-import type { Authorize, LinearIssue } from '../linear/types';
-import { findRecipient, type Recipient } from '../reminders/directory';
-import { isAssignedTo } from '../reminders/issues';
+import type { Access } from '../access';
+import type { Authorize, LinearClient, LinearIssue } from '../linear/types';
+import type { People } from '../people';
+import type { Store } from '../store/types';
+import { findRecipient, type Recipient } from './directory';
+import type { LinearUsers } from './dueReads';
+import { isAssignedTo } from './issues';
 
-type OwnTaskDeps = Pick<AnswerTurnDeps, 'store' | 'tasks' | 'access'>;
+/** What finds the Linear tasks of a person. */
+export interface TaskReads {
+  linear: LinearClient;
+  users: Pick<LinearUsers, 'read'>;
+  people: People;
+  /** A task in the state of this name is no longer open. */
+  doneStateName: string;
+}
+
+interface OwnTaskDeps {
+  store: Pick<Store, 'findRegisterPeople'>;
+  tasks: Pick<TaskReads, 'linear' | 'users' | 'people'>;
+  access: Pick<Access, 'provenTier'>;
+}
 
 /** Who the signed-in person is in Linear; null for nobody, and for an entry that only a username ties to the Telegram id. */
 export async function taskOwner({ store, tasks }: Pick<OwnTaskDeps, 'store' | 'tasks'>, userId: number): Promise<Recipient | null> {

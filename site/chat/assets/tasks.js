@@ -5,7 +5,7 @@
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=9c915ac8c0db';
 import { mount } from './markdown.js?v=4a4feb8aeece';
-import { STATUS_NAMES, statusMark, taskPage } from './task.js?v=75b6aa8a11a8';
+import { STATUS_NAMES, statusMark, taskPage } from './task.js?v=70f5db329a26';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);

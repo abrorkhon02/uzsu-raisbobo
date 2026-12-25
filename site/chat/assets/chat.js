@@ -23,7 +23,7 @@ import { attachMenu, trayDrawing } from './attach.js?v=ad89047f5dd0';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=995120dec11e';
 import { settingsPage } from './settings.js?v=5ae718226734';
-import { tasksPage } from './tasks.js?v=30be43be7815';
+import { tasksPage } from './tasks.js?v=b02e4e92ebdc';
 import { remindersPage, routinesPage } from './routines.js?v=81f18df06898';
 import { examplesPage, skillsPage } from './skills.js?v=caee781be85d';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=722f276e99c3';
@@ -32,9 +32,9 @@ import { feedbackForm } from './feedbackForm.js?v=33fcea06f266';
 import { feedbackCases } from './feedbackCases.js?v=dc7a973c3fd7';
 import { chatCalls, conversationStore } from './conversations.js?v=9e73e0845046';
 import { threadViews } from './thread.js?v=91d8fcf3011a';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=cc37ed4b2659';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=b02a9c671707';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=aa5a8b5e8813';
+import { DELETE_FAILED, navigation } from './menu.js?v=db5e770f4d45';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=3896d4e1ea03';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
@@ -42,7 +42,7 @@ import { cardsView } from './cards.js?v=d34f8efce61b';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=1f37af9ad8cf';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=c7042c486b3d';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=c9459098b1ed';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=249d3f6af0a0';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
@@ -4584,10 +4584,18 @@ function boot() {
     api: calls,
     reduced,
     webApp,
-    toast: { tell: (words) => menu?.tell(words) },
+    toast: { tell: (words) => menu?.tell(words), unsay: (lines) => menu?.unsay(lines) },
     say,
     uuid,
     avatar: AVATAR_SRC,
+    ask: (task) => {
+      const pick = { kind: 'task', id: task.id, name: task.title, url: task.url };
+      if (!roomFor((entry === store.main ? mention.picks() : store.main.picks) ?? [], pick)) return void menu?.tell(PICKS_FULL);
+      clear(null);
+      void show(store.main);
+      mention.append(pick);
+      text.focus({ preventScroll: true });
+    },
     changed: () => settings.draw(),
     opened: () => {
       closeSmall();
@@ -4911,7 +4919,8 @@ function boot() {
   document.addEventListener('paste', (event) => {
     const data = event.clipboardData;
     const files = [...(data?.files ?? [])];
-    if (files.length === 0 || (!threads.isThread(entry) && !takesFiles())) return;
+    // A page has fields of its own; none of them takes a file.
+    if (files.length === 0 || pageOpen() || (!threads.isThread(entry) && !takesFiles())) return;
     // Text copied with a picture of itself, as office programs do, stays text; a copied file only brings its name along.
     const copied = data.getData?.('text/plain').trim() ?? '';
     if (copied !== '' && !files.some((file) => copied.includes(file.name))) return;

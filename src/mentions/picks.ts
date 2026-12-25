@@ -1,14 +1,16 @@
 import { singleLine } from '../text';
-import { MENTION_KINDS, type MentionKind, type MentionPick } from '../store/types';
+import { LISTED_KINDS, MENTION_KINDS, type ListedKind, type MentionKind, type MentionPick } from '../store/types';
 
 /** Things one message may name with "@". */
 export const MAX_PICKS = 5;
 /** The longest text the list searches for, and the longest search a pick holds. */
 export const MAX_QUERY_CHARS = 100;
-/** The ids the list gives out: page and register ids, chat ids, team words. */
+/** The ids a pick may carry: page and register ids, chat ids, team words, Linear issue ids with their workspace. */
 const PICK_ID = /^[\p{L}\p{N}:-]{1,80}$/u;
 
-export const isMentionKind = (value: unknown): value is MentionKind => MENTION_KINDS.some((kind) => kind === value);
+const isMentionKind = (value: unknown): value is MentionKind => MENTION_KINDS.some((kind) => kind === value);
+/** Whether the "@" list and its searches hold things of this kind. */
+export const isListedKind = (value: unknown): value is ListedKind => LISTED_KINDS.some((kind) => kind === value);
 
 /** The words of a search as they are looked up and stored, without control or format characters; undefined when there are none, too many, or half a character. */
 export function searchWords(value: unknown): string | undefined {
@@ -21,12 +23,12 @@ export function searchWords(value: unknown): string | undefined {
 function parsePick(value: unknown): MentionPick | null {
   if (typeof value !== 'object' || value === null) return null;
   const { kind, id, search } = value as { kind?: unknown; id?: unknown; search?: unknown };
-  if (kind !== undefined && !isMentionKind(kind)) return null;
   if (search !== undefined) {
+    if (kind !== undefined && !isListedKind(kind)) return null;
     const words = searchWords(search);
     return words === undefined || id !== undefined ? null : { ...(kind === undefined ? {} : { kind }), search: words };
   }
-  return kind === undefined || typeof id !== 'string' || !PICK_ID.test(id) ? null : { kind, id };
+  return !isMentionKind(kind) || typeof id !== 'string' || !PICK_ID.test(id) ? null : { kind, id };
 }
 
 /** One text per pick, the same for equal ones; a runbook is a page. */

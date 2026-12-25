@@ -1102,6 +1102,12 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       setToast(null);
       draw();
     },
+    /** Takes off the word that something failed, when it stands there as one of `lines`, once it went through. */
+    unsay: (lines) => {
+      if (toast?.plain !== true || !lines.includes(toast.words)) return;
+      setToast(null);
+      draw();
+    },
     /** Takes off the word that something was sent, when the form for the next one opens. */
     passed: () => {
       if (toast?.done !== true) return;

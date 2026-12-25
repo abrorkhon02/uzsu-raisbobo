@@ -1,13 +1,13 @@
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { berlinDate, type IsoDate } from '../clock';
-import { commentPrefix } from '../copy';
-import { LinearError, type LinearComment, type LinearIssue, type LinearState } from '../linear/types';
+import { shownComments } from '../linear/comments';
+import { LinearError, type LinearIssue, type LinearState } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import { isDoneState, snapshotOf } from '../reminders/issues';
+import { ownTask, stillOwnTask } from '../reminders/ownTask';
 import { commentBody } from '../tools/actions';
 import type { ChatOutcome } from './chat';
 import { admitted, isId } from './noteCalls';
-import { ownTask, stillOwnTask } from './ownTask';
 
 export const TASK_ACTIONS = ['task', 'task_state', 'task_comment'] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
@@ -78,24 +78,6 @@ function cut(text: string): string {
   return text.length > TASK_TEXT_MAX ? text.slice(0, TASK_TEXT_MAX) : text;
 }
 
-export interface ShownComment {
-  id: string;
-  name: string | null;
-  at: string;
-  text: string;
-}
-
-/** The line Rais puts over a comment written for somebody, with that person's name. */
-const WRITTEN_FOR = new RegExp(`^${commentPrefix('(.+)')}\\n\\n?`);
-
-/** A comment under the name it is shown by: one Rais wrote for somebody under that name without the line over it, his other ones under Rais, the rest under their author. */
-export function shownComments(comments: readonly LinearComment[]): ShownComment[] {
-  return comments.map(({ id, body, createdAt, authorName, own }) => {
-    const writer = own ? WRITTEN_FOR.exec(body) : null;
-    return { id, name: own ? (writer?.[1] ?? 'Rais') : authorName?.includes('@') === true ? null : authorName, at: createdAt, text: cut(writer === null ? body : body.slice(writer[0].length)) };
-  });
-}
-
 /** The states a task of this team may be moved to, in board order: every state but canceled and triage. */
 function statesForChoice(states: readonly LinearState[], doneStateName: string): { id: string; name: string; key: TaskStatus }[] {
   return [...states]
@@ -152,7 +134,7 @@ export function taskCalls({ answer, mayCall }: TaskCallDeps): Record<TaskAction,
                 priority: issue.priority ?? 0,
                 states: statesForChoice(states, doneStateName),
                 stateId: issue.state.id,
-                comments: shownComments(comments),
+                comments: shownComments(comments).map((comment) => ({ ...comment, text: cut(comment.text) })),
               },
             },
           };

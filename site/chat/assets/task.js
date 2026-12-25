@@ -201,6 +201,7 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
 
   /** A sent comment leaves the field, unless other words stand there by now. */
   const landed = (at, words) => {
+    toast.unsay([NOT_SENT, SEND_UNSURE]);
     if (drafts.get(at)?.text.trim() !== words) return;
     drafts.delete(at);
     if (at !== id) return;
@@ -245,6 +246,7 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     if (outcome === 'ok') {
       moving.delete(at);
       if (at === id && task !== null) Object.assign(task, { stateId, status: task.states.find((one) => one.id === stateId)?.key ?? task.status });
+      toast.unsay([NOT_MOVED, MOVE_UNSURE]);
       say('Moved');
       changed();
     } else {

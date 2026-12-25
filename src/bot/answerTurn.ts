@@ -21,7 +21,7 @@ import { resolveSkill, type ResolvedSkill } from '../skills/resolve';
 import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, MentionPick, NewConversation, PageOrigin, PageTier, StoredSource } from '../store/types';
 import type { RoutinePayload } from '../tools/actions';
 import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
-import type { TaskReads } from '../web/settingsCalls';
+import type { TaskReads } from '../reminders/ownTask';
 import { sendScheduledAnswer, type ScheduledRun } from './scheduledAnswer';
 import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeepSummary, type KeptAnswer } from './keepAnswer';
@@ -536,7 +536,7 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     askerText: text,
     ...(input.thread === true ? { thread: true as const } : {}),
     ...(input.scheduled === undefined ? {} : { scheduled: true as const, ...(input.scheduled.quiet ? { quiet: true as const } : {}) }),
-    ...(input.othersText === true ? { othersText: true as const } : {}),
+    ...(input.othersText === true || picks.othersText === true ? { othersText: true as const } : {}),
     ...(changes === undefined ? {} : { changes }),
     ...(input.quoted === undefined && changes === undefined ? {} : { quoted: joinOrigins(input.quoted, changes?.origins) }),
     // A follow-up carries the page's question and Markdown as quoted context; the runner allows only the follow-up reads.

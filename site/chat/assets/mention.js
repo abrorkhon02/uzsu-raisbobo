@@ -8,6 +8,7 @@ import { openLink, webAddress } from './links.js?v=05b81d165018';
 export { feedbackWords };
 
 export const MAX_PICKS = 5;
+export const PICKS_FULL = `Up to ${MAX_PICKS} in one message`;
 const MAX_ROWS = 8;
 const CUT = 24;
 /** The longest search the server takes. */
@@ -28,6 +29,8 @@ const KINDS = {
   runbook: { name: 'Runbooks', one: 'Runbook', icon: 'book', hint: 'title' },
   team: { name: 'Teams', one: 'Team', icon: 'team', hint: 'name' },
   group: { name: 'Groups', one: 'Group', icon: 'chat', hint: 'name' },
+  // Named from its own page only; the list never offers one.
+  task: { name: 'Tasks', one: 'Task', icon: 'tasks', hint: 'title' },
 };
 
 const isKind = (kind) => typeof kind === 'string' && Object.hasOwn(KINDS, kind);
@@ -49,6 +52,9 @@ export function joinPicks(...lists) {
   for (const pick of lists.flatMap((list) => list ?? [])) if (!all.has(keyOf(pick))) all.set(keyOf(pick), pick);
   return [...all.values()];
 }
+
+/** Whether one message can name `pick` beside `picks`, or does already. */
+export const roomFor = (picks, pick) => joinPicks(picks, [pick]).length <= MAX_PICKS;
 
 /** The picks a reply or the history names, as the page may show them; anything else is left out. */
 export function readPicks(value) {
@@ -757,7 +763,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     const label = kind === null ? 'Mention' : KINDS[kind].name;
     if (picks.length >= MAX_PICKS) {
       forget();
-      return drawPanel({ type: st.type, label, q: st.q, list: [], empty: `Up to ${MAX_PICKS} in one message` });
+      return drawPanel({ type: st.type, label, q: st.q, list: [], empty: PICKS_FULL });
     }
     if (tooLong(st.q)) {
       seq += 1;
@@ -814,6 +820,12 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     update();
   };
 
+  /** The chips with the last one in view. */
+  const drawAdded = () => {
+    drawChips();
+    chips.scrollTop = chips.scrollHeight;
+    chips.scrollLeft = chips.scrollWidth;
+  };
   const add = (pick) => {
     const st = state();
     if (st === null || picks.length >= MAX_PICKS) return;
@@ -823,13 +835,12 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     tag = null;
     picks = joinPicks(picks, [pick]);
     put((before + rest).trim() === '' ? '' : before + rest, (before + rest).trim() === '' ? 0 : before.length);
-    drawChips();
-    chips.scrollTop = chips.scrollHeight;
-    chips.scrollLeft = chips.scrollWidth;
+    drawAdded();
     forget();
     change();
-    tell(`${pick.search === undefined ? KINDS[pick.kind].one : 'Search'} added, ${picks.length} in this message`);
+    tellAdded(pick);
   };
+  const tellAdded = (pick) => tell(`${pick.search === undefined ? KINDS[pick.kind].one : 'Search'} added, ${picks.length} in this message`);
 
   /** Puts the tag of a kind between two parts of the text, where the next words are looked for. */
   const tagAt = (before, kind, rest) => {
@@ -1204,6 +1215,14 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     lacksHeight: () => {
       drawMirror();
       return tag === null && lacking ? mirror.scrollHeight : 0;
+    },
+    /** Adds a pick made outside the list behind the others; what stands in the field stays. */
+    append: (pick) => {
+      if (!roomFor(picks, pick)) return;
+      picks = joinPicks(picks, [pick]);
+      drawAdded();
+      changed();
+      tellAdded(pick);
     },
     /** Puts picks back ahead of any made since. */
     give: (given) => {
