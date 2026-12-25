@@ -1743,7 +1743,7 @@ html[data-scheme="dark"] .ui .pgswitch button[aria-pressed="true"]{background:co
 .pgslot>span.pgdraft{display:inline-block;margin-bottom:12px}
 .pgpage .rempty{min-height:0;padding-top:48px}
 .pgwait{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
-.pgwait .msk.pgsk-hero{height:208px;border-radius:20px}
+.pgwait .msk.pgsk-hero{height:226px;border-radius:20px}
 .pgwait .msk.pgsk-tile{height:122px;border-radius:18px}
 .pgwait .msk.pgsk-row{height:96px}
 
@@ -1767,7 +1767,10 @@ html[data-scheme="dark"] .pgpage .t6{--cover:linear-gradient(120deg,#70334d,#3b1
 .rtpage.pgdoc .mhead{position:relative;z-index:2;align-items:center}
 .pgdoc .mback{flex:0 1 auto;max-width:calc(100% - 56px)}
 .pgdoc.titled .mback{max-width:34%}
-.ui .pgdoc:not(.scrolled) :is(.mback,.pgout){color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.45);filter:drop-shadow(0 1px 1px rgba(0,0,0,.25))}
+/* On a light cover the two controls stand on white, since no one text color reads on every cover. */
+.ui .pgdoc:not(.scrolled) :is(.mback,.pgout){border:4px solid transparent;border-radius:22px;background:rgba(255,255,255,.94) padding-box}
+.ui .pgdoc:not(.scrolled) .mback{position:relative;left:-10px;padding:0 12px 0 6px}
+html[data-scheme="dark"] .ui .pgdoc:not(.scrolled) :is(.mback,.pgout){background:none;color:#fff}
 .rtpage.pgdoc.scrolled .mhead{background:var(--ground)}
 .pgpage.pgdoc .mbody{margin-top:-56px;padding-right:0;padding-left:0}
 /* Under the last block there is room for the pill, and a toast stands above it. */

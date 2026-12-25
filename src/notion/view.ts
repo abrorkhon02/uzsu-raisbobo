@@ -3,7 +3,7 @@ import type { Clock } from '../clock';
 import { logError, type Logger } from '../logger';
 import { registeredCountry } from '../register/country';
 import type { AnswerRank, KnowledgePage, KnowledgeWorkspace, Store } from '../store/types';
-import { truncate } from '../text';
+import { APOSTROPHES, truncate } from '../text';
 import { blocksToText } from './blocks';
 import { FRESH_MS, KEPT_MS, KeptReads } from './keptReads';
 import { shapeBlocks, type Block, type Resolve } from './shape';
@@ -91,7 +91,7 @@ const DRAFT_MARK = /\s*\[(?:pending|draft, not confirmed)\]/gi;
 /** A title without the marks people write on what is not final. */
 function nameOf({ title }: Pick<NotionTreeNode, 'title'>): { title: string; draft?: true } {
   const clean = title.replace(DRAFT_MARK, '');
-  return { title: clean.replace(/\s+/g, ' ').trim(), ...(clean === title ? {} : { draft: true as const }) };
+  return { title: clean.replace(/\s+/g, ' ').trim() || 'Untitled', ...(clean === title ? {} : { draft: true as const }) };
 }
 
 /** What says who holds which account, however its title is dressed up. It and everything below it open for the exec rank only. */
@@ -332,8 +332,9 @@ class BranchView {
   }
 }
 
-/** A text for comparing: small letters without accents. */
-const plain = (text: string): string => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+/** A text for comparing: small letters without accents and apostrophes. */
+const plain = (text: string): string =>
+  text.replace(APOSTROPHES, '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/ß/gu, 'ss');
 
 interface PageContent {
   nodes: NotionBlockNode[];

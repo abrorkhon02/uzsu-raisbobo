@@ -53,7 +53,7 @@ const MAIN_BLOCKS = [
   { type: 'todo', done: false, text: [{ t: 'Go' }] },
 ];
 const MAIN_PROPS = [
-  { name: 'Tickets', type: 'url', text: 'https://linear.app/uzsu/issue/UZ-2', url: 'https://linear.app/uzsu/issue/UZ-2' },
+  { name: 'Tickets', type: 'url', text: 'https://Linear.app/uzsu/übersicht', url: 'https://linear.app/uzsu/%C3%BCbersicht' },
   { name: 'City', type: 'select', text: 'Berlin' },
   { name: 'Empty', type: 'text', text: '' },
 ];
@@ -254,10 +254,11 @@ describe('the Pages page', () => {
     held[4]!({ status: 429, body: null });
     await vi.advanceTimersByTimeAsync(5000);
     const full = [requests(), viewWords(page)];
-    await page.type(field, '');
+    // Escape empties the field first and stays on the front.
+    fire(field, 'keydown', { key: 'Escape' });
     await vi.advanceTimersByTimeAsync(1000);
 
-    expect({ oneLetter, before, at, oneAtATime, stale, last, none, waiting, full, empty: [hero(), requests()] }).toEqual({
+    expect({ oneLetter, before, at, oneAtATime, stale, last, none, waiting, full, empty: [hero(), requests(), field.value] }).toEqual({
       oneLetter: [0, true],
       before: [0, ['loading']],
       at: [1, ['loading']],
@@ -267,7 +268,7 @@ describe('the Pages page', () => {
       none: [['Nothing found']],
       waiting: [4, ['Nothing found']],
       full: [5, ['Notion did not answer', 'Try again']],
-      empty: [true, 5],
+      empty: [true, 5, ''],
     });
   });
 
@@ -399,7 +400,7 @@ describe('the Pages page', () => {
         webLink: ['Handbook', 'https://studentsunion.uz/guide'],
         anchors: [['web', 'https://linear.app/uzsu/issue/UZ-1'], ['Handbook', 'https://studentsunion.uz/guide']],
         words: [0, ['bold'], ['italic'], ['struck'], ['code'], true, true],
-        props: [['Tickets', 'linear.app', 'https://linear.app/uzsu/issue/UZ-2'], ['City', 'Berlin', null]],
+        props: [['Tickets', 'linear.app', 'https://linear.app/uzsu/%C3%BCbersicht'], ['City', 'Berlin', null]],
         next: ['Continue in Notion'],
       },
       afterFile: [notionUrl(START)],

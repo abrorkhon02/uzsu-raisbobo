@@ -5,7 +5,7 @@ import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=8a2ce4ac3ceb';
 import { linkOf, openLink } from './links.js?v=05b81d165018';
 import { mount } from './markdown.js?v=20ceb2654155';
-import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=1b2c2b09afe6';
+import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=79e4ed7f350e';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;
@@ -435,7 +435,14 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     /** For Telegram's Back and Escape: what lies on top, then the front. */
     layers: [
       { open: () => stack.length > 0, close: () => back() },
-      { open: () => open, close: () => close() },
+      {
+        open: () => open,
+        close: (byKey) => {
+          if (!byKey || field.value === '') return close();
+          field.value = '';
+          typed();
+        },
+      },
     ],
   };
 }

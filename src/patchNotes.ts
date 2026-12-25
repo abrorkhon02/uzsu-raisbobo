@@ -434,7 +434,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
     date: '2026-12-25',
     title: 'The Notion pages in the app',
     items: [
-      'Pages in the menu of the Mini App shows the Notion pages of your branch: guides, rules, events and partners, with a search over all of them. No Notion account needed.',
+      'Pages in the menu of the Mini App shows the Notion pages of your branch: guides, rules, events and partners, with a search over all of them. No Notion account needed, except for attached files, which open in Notion.',
       'Open a page to read it with its checklists, tables and links, and go on to the next one.',
       'Ask Rais on a page takes that page along with your question.',
       'Pages is there for the team members Rais knows from the people register. Global sees Germany and the UK.',

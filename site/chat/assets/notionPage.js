@@ -205,7 +205,7 @@ function blockTrees(page) {
 
 const propTree = ({ name, text, url }) => {
   const address = url ? webAddress(url) : null;
-  return el('div', { class: 'pgprop' }, el('span', { class: 'pgkey' }, name), el('span', { class: 'pgval' }, address === null ? text : el('a', { href: url }, text === url ? address.hostname : text)));
+  return el('div', { class: 'pgprop' }, el('span', { class: 'pgkey' }, name), el('span', { class: 'pgval' }, address === null ? text : el('a', { href: url }, webAddress(text) === null ? text : address.hostname)));
 };
 
 /**

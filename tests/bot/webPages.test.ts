@@ -264,7 +264,8 @@ describe('the Notion pages in the app', () => {
   });
 
   it('are found by title first, then by text, in the branches of the person', async () => {
-    const { server } = await branches();
+    const { server, de } = await branches();
+    de.tree!.push(page(id(70), 'O\u02BBzbek Straße', under(TOP)), page(id(71), ' ', under(TOP)));
     await registered(server, MEMBER, 'Global');
 
     expect(await ask(server, 'pages_search', { query: ' Lighthouse ' })).toEqual([
@@ -274,6 +275,10 @@ describe('the Notion pages in the app', () => {
         items: [card(UK_RENT, 'Renting a lighthouse', 'Ask for the contract.', { branch: 'UK' }), card(WEEK2, 'Week 2', 'Meet the lighthouse keepers', { draft: true, branch: 'Germany' })],
       },
     ]);
+    for (const query of ["o'zbek", 'ozbek strasse', 'untitled']) {
+      const [, found] = (await ask(server, 'pages_search', { query })) as [number, { items: { title: string }[] }];
+      expect(found.items.map(({ title }) => title)).toEqual([query === 'untitled' ? 'Untitled' : 'O\u02BBzbek Straße']);
+    }
     expect((await ask(server, 'pages_search', { query: 'x'.repeat(100) }))[0]).toBe(200);
     for (const query of ['x'.repeat(101), '  ', 7]) expect((await ask(server, 'pages_search', { query }))[0]).toBe(400);
   });
