@@ -549,7 +549,26 @@ describe('logs and stored data', () => {
     expect(cards.length).toBeGreaterThan(0);
     expect(JSON.stringify(cards)).not.toContain('anna@example.com');
   });
+
+  it('writes no shown text for a meeting card posted in a group', async () => {
+    const { h } = await rig();
+    const result = await askInGroup(h, TG.member, DE_MEMBERS, 'create_meeting', { title: 'Planning', start: START, invitees: ['guest@example.test'] });
+    expect(parsed(result)).toEqual({ status: 'awaiting_confirmation' });
+    const card = h.tg.cardsIn(DE_MEMBERS).at(-1)!;
+    expect(card.text).toContain('guest@example.test');
+    expect(await shownTextOf(h, DE_MEMBERS, card.messageId)).toBeNull();
+    const row = (await h.rawStore.chatContext({ chatId: DE_MEMBERS, conversationId: null, threadId: null, since: new Date(0), excludeMessageId: null, limit: 50, includeExecRows: true })).find((line) => line.messageId === card.messageId);
+    expect(row?.text).toContain('Invitees: [email]');
+    expect(row?.card).toBe(true);
+  });
 });
+
+/** The shown_text column of a card row, in either store. */
+async function shownTextOf(h: Harness, chatId: number, messageId: number): Promise<string | null> {
+  if (!usingPrisma()) return (h.rawStore as MemoryStore).chatShownTexts.get(`${chatId}:${messageId}`) ?? null;
+  const rows = await testPrisma().$queryRaw<{ shown_text: string | null }[]>`SELECT "shown_text" FROM "chat_messages" WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId}`;
+  return rows[0]?.shown_text ?? null;
+}
 
 /** `who` asks in a group with a mention; the model calls one tool. Returns the tool result. */
 async function askInGroup(h: Harness, who: Who, chatId: number, name: string, input: unknown) {

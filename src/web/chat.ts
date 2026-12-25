@@ -717,6 +717,28 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     }
   };
 
+  /** Card rows stored before the Mini App kept their text: no empty bracket, and invitees counted instead of `[email]` placeholders. */
+  const oldCardText = (text: string): string =>
+    text
+      .replace(/ \(\[email\]\)/g, '')
+      .replace(/Invitees: \[email\](?:, \[email\])*/g, (list) => {
+        const count = list.split('[email]').length - 1;
+        return `${count} ${count === 1 ? 'invitee' : 'invitees'}`;
+      });
+
+  /** The shown text of card rows in the person's own main chat page; none for any other chat or conversation. */
+  const cardRowsText = async (userId: number, rows: readonly ChatContextRow[], main: boolean): Promise<Map<number, string>> => {
+    if (!main) return new Map();
+    const ids = rows.filter((row) => row.card).map((row) => row.messageId);
+    if (ids.length === 0) return new Map();
+    try {
+      return await answer.store.cardShownTexts(userId, ids);
+    } catch (error) {
+      logError(answer.logger, error, 'card_shown_texts_failed');
+      return new Map();
+    }
+  };
+
   const history = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const before = parseCursor(body.before);
     const from = parseCursor(body.from);
@@ -746,7 +768,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     // message that arrives during the read stays new.
     const row = before === undefined ? target.row : undefined;
     const read = shownAnswers(answer, { userId, conversationId: target.id, tier: () => tier.kind }, rows, decision, now);
-    const [limit, details, { summaries, shown, unproven, shut, shutQuotes }, sources, mentions, skills, memory] = await Promise.all([
+    const [limit, details, { summaries, shown, unproven, shut, shutQuotes }, sources, mentions, skills, memory, , cardTexts] = await Promise.all([
       tier.kind !== 'exec' && answer.assistant.memberCapReached(userId),
       before === undefined && owes(),
       read,
@@ -755,6 +777,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       rowSkills(userId, rows, tier.kind),
       rowMemory(userId, rows),
       row !== undefined && markSeen(userId, row),
+      cardRowsText(userId, rows, target.id === null),
     ]);
     return {
       kind: 'ok',
@@ -770,11 +793,12 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         rows: rows.map((row) => {
           const state = shut.get(row.messageId);
           const reply = row.reply !== undefined && shutQuotes.has(row.messageId) ? withoutQuote(row.reply) : row.reply;
+          const text = row.card === true && state === undefined ? (cardTexts.get(row.messageId) ?? oldCardText(row.text)) : row.text;
           return {
             id: row.messageId,
             role: row.bot ? 'rais' : 'user',
             at: row.date.toISOString(),
-            markdown: state === undefined ? row.text : CLOSED_ANSWER_LINE,
+            markdown: state === undefined ? text : CLOSED_ANSWER_LINE,
             ...(row.pageId === undefined || state !== undefined ? {} : { pageId: row.pageId }),
             ...(reply === undefined ? {} : { reply }),
             ...(row.reaction === undefined ? {} : { reaction: row.reaction }),

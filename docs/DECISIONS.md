@@ -1132,3 +1132,11 @@ Decision: for someone of the people register, Rais takes the person, team, proje
 Why: owner, 2026-12-25, about "the name has to be in your new message": "could you remove this stupid rules plz, it's obvious what I mean".
 Rules out: a card for an unknown address that came from a forward, file, web page or another person's message. Text the exec pasted into an earlier message of their own counts as theirs: the card shows the address before the press.
 Status: built, 2026-12-25. Replaces the typing rules of R2 and R3 in the specification for people of the register.
+
+### D-158 2026-12-25 Cards in the app show the real address
+
+Decision: the Mini App shows the person who asked for a card the real e-mail address in that card, on the waiting card and the finished one, for invites and meetings, only in their own private chat and only to them. The text kept in chat memory, prompts, groups, logs and exports keeps the address masked. Words a person quotes from their own card into a question count as typed by them.
+Why: owner, 2026-12-25, "the email is not being shown in the app itself". Follows D-113.
+Rules out: addresses in memory, prompts, groups and logs.
+Status: built, 2026-12-25.
+Overrules: the masked address in the app's cards.

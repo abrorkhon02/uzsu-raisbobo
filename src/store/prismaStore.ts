@@ -1037,20 +1037,34 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     });
   }
 
-  async recordChatMessage(message: ChatMessageRecord): Promise<boolean> {
+  async recordChatMessage(message: ChatMessageRecord, shownText: string | null = null): Promise<boolean> {
     const { conversationId } = message;
-    if (conversationId === null) return (await insertChatMessage(this.prisma, message, null)) > 0;
+    const shown = shownText !== null && message.chatId > 0 && message.answer?.card === true && message.text.trim() !== '' ? shownText : null;
+    if (conversationId === null) return (await insertChatMessage(this.prisma, message, null, shown)) > 0;
     return this.prisma.$transaction(async (tx) => {
       // The lock puts a deletion wholly before the message, which is then not stored, or wholly after it.
       const [row] = await tx.$queryRaw<{ deleted: boolean }[]>`SELECT "deleted_at" IS NOT NULL AS "deleted" FROM "conversations" WHERE "id" = ${conversationId}::uuid FOR UPDATE`;
-      return row?.deleted !== true && (await insertInConversation(tx, conversationId, message, conversationId));
+      return row?.deleted !== true && (await insertInConversation(tx, conversationId, message, conversationId, shown));
     });
   }
 
-  async editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<boolean> {
+  async editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string, shownText: string | null = null): Promise<boolean> {
+    const shown = shownText !== null && chatId > 0 && text.trim() !== '' ? shownText : null;
     const changed = await this.prisma.$executeRaw`
-      UPDATE "chat_messages" SET "text" = ${text}, "revision" = "revision" + 1 WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;
+      UPDATE "chat_messages" SET "text" = ${text},
+        "shown_text" = CASE WHEN "card" AND "chat_id" > 0 AND ${shown}::text IS NOT NULL THEN ${shown}::text ELSE NULL END,
+        "revision" = "revision" + 1
+      WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}`;
     return changed > 0;
+  }
+
+  async cardShownTexts(userId: number, messageIds: readonly number[]): Promise<Map<number, string>> {
+    if (userId <= 0 || messageIds.length === 0) return new Map();
+    const rows = await this.prisma.$queryRaw<{ message_id: number; shown_text: string }[]>`
+      SELECT "message_id", "shown_text" FROM "chat_messages"
+      WHERE "chat_id" = ${BigInt(userId)} AND "conversation_id" IS NULL AND "card" AND "shown_text" IS NOT NULL
+        AND "message_id" = ANY(${messageIds}::integer[])`;
+    return new Map(rows.map((row) => [row.message_id, row.shown_text]));
   }
 
   async getChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null> {
@@ -2685,8 +2699,8 @@ async function retitled<T>(tx: Prisma.TransactionClient, id: string, removal: ()
 }
 
 /** Stores a message in a conversation held by the caller. The first question of an emptied one gives it its title, unless the person chose one. */
-async function insertInConversation(tx: Prisma.TransactionClient, id: string, message: ChatMessageRecord, repliesIn: ConversationId): Promise<boolean> {
-  if ((await insertChatMessage(tx, message, repliesIn)) === 0) return false;
+async function insertInConversation(tx: Prisma.TransactionClient, id: string, message: ChatMessageRecord, repliesIn: ConversationId, shownText: string | null = null): Promise<boolean> {
+  if ((await insertChatMessage(tx, message, repliesIn, shownText)) === 0) return false;
   if (message.answer === undefined && (await firstQuestion(tx, id))?.message_id === message.messageId) {
     await tx.$executeRaw`
       UPDATE "conversations" SET "title" = ${titleOfStored(message.text)} WHERE "id" = ${id}::uuid AND "title" = ${UNTITLED} AND NOT "title_chosen"`;
@@ -2695,7 +2709,7 @@ async function insertInConversation(tx: Prisma.TransactionClient, id: string, me
 }
 
 /** Inserts a chat message unless its id is taken, or it answers a web chat question that is gone; the count of rows written. */
-function insertChatMessage(db: Prisma.TransactionClient, message: ChatMessageRecord, repliesIn: ConversationId): Promise<number> {
+function insertChatMessage(db: Prisma.TransactionClient, message: ChatMessageRecord, repliesIn: ConversationId, shownText: string | null = null): Promise<number> {
   // Web chat ids are negative and their question is stored before the model is asked, so a missing one was removed.
   const { answer } = message;
   const answered =
@@ -2720,10 +2734,10 @@ function insertChatMessage(db: Prisma.TransactionClient, message: ChatMessageRec
               ELSE EXISTS (SELECT 1 FROM "answer_pages" p WHERE p."id" = n."page_id" FOR KEY SHARE SKIP LOCKED) END)`;
   return db.$executeRaw`
     WITH "quoted" AS MATERIALIZED (SELECT ${quoted} AS "stands")
-    INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text",
+    INSERT INTO "chat_messages" ("chat_id", "message_id", "thread_id", "sender_id", "sender_name", "chat_title", "sent_at", "text", "shown_text",
       "reply_to", "asker_id", "tier", "card", "answer_rank", "page_id", "quoted_message_id", "quote_text", "quote_rank", "conversation_id", "origin_chat_id", "source_chat_ids", "sources", "mentions")
     SELECT ${BigInt(message.chatId)}::bigint, ${message.messageId}::integer, ${message.threadId}::integer, ${message.senderId === null ? null : BigInt(message.senderId)}::bigint,
-      ${message.senderName}, ${message.chatTitle}, ${message.date}::timestamptz, ${message.text},
+      ${message.senderName}, ${message.chatTitle}, ${message.date}::timestamptz, ${message.text}, ${shownText},
       ${message.answer?.replyTo ?? null}::integer, ${message.answer ? BigInt(message.answer.askerId) : null}::bigint, ${message.answer?.tier ?? null},
       ${message.answer?.card ?? false}::boolean, ${message.answer?.rank ?? null}, ${message.answer?.pageId ?? null},
       ${reply?.messageId ?? null}::integer, CASE WHEN "stands" THEN ${reply?.quote ?? null}::text END, CASE WHEN "stands" THEN ${message.quoteRank ?? null}::varchar END,

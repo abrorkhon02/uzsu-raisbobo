@@ -745,6 +745,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly savedFacts: SavedFact[] = [];
   /** The reaction column of chat_messages, by the same key; it goes with its row. */
   private readonly chatReactions = new Map<string, string>();
+  /** The shown_text column of chat messages, by the same key; it goes with its row. */
+  readonly chatShownTexts = new Map<string, string>();
   /** The action id of each fact a card saved, by fact id; unique like saved_facts.action_id. */
   readonly factActions = new Map<string, string>();
 
@@ -762,7 +764,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const standing = this.conversations.get(conversation.id);
     if (standing === undefined) this.conversations.set(conversation.id, { ...conversation, lastMessageAt: conversation.createdAt, seenAt: null, deletedAt: null, deletedWith: null, titleChosen: false });
     else if (!(await this.touchConversation(conversation.userId, conversation.id, conversation.createdAt))) return false;
-    if (first !== undefined) await this.recordChatMessage(first, parentConversationId);
+    if (first !== undefined) await this.recordChatMessage(first, null, parentConversationId);
     return true;
   }
 
@@ -914,6 +916,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       }
     }
     this.chatAnswers.delete(key);
+    this.chatShownTexts.delete(key);
     return this.chatMessages.delete(key);
   }
 
@@ -976,7 +979,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   }
 
   /** `repliesIn`: the conversation a quoted message must be in; the first question of a conversation replies in the one it was asked from. */
-  recordChatMessage(message: ChatMessageRecord, repliesIn: ConversationId = message.conversationId): Promise<boolean> {
+  recordChatMessage(message: ChatMessageRecord, shownText: string | null = null, repliesIn: ConversationId = message.conversationId): Promise<boolean> {
     const key = `${message.chatId}:${message.messageId}`;
     if (this.chatMessages.has(key)) return Promise.resolve(false);
     // As the foreign key: a row fits only a conversation of the private chat's own person.
@@ -1003,6 +1006,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       revision: 0,
     });
     if (answer) this.chatAnswers.set(key, { ...answer });
+    const shown = shownText !== null && message.chatId > 0 && message.answer?.card === true && message.text.trim() !== '' ? shownText : null;
+    if (shown !== null) this.chatShownTexts.set(key, shown);
     const conversation = this.conversations.get(message.conversationId ?? '');
     if (conversation?.title === UNTITLED && !conversation.titleChosen && answer === undefined && this.firstQuestion(conversation.id)?.messageId === message.messageId) {
       conversation.title = titleOfStored(message.text);
@@ -1010,13 +1015,28 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(true);
   }
 
-  editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<boolean> {
+  editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string, shownText: string | null = null): Promise<boolean> {
     const row = this.chatRow(chatId, conversationId, messageId);
     if (!row) return Promise.resolve(false);
     if (row.text !== text) this.forgetSummary(`${chatId}:${messageId}`);
     row.text = text;
     row.revision = (row.revision ?? 0) + 1;
+    const key = `${chatId}:${messageId}`;
+    const shown = shownText !== null && chatId > 0 && this.chatAnswers.get(key)?.card === true && text.trim() !== '' ? shownText : null;
+    if (shown === null) this.chatShownTexts.delete(key);
+    else this.chatShownTexts.set(key, shown);
     return Promise.resolve(true);
+  }
+
+  cardShownTexts(userId: number, messageIds: readonly number[]): Promise<Map<number, string>> {
+    const found = new Map<number, string>();
+    if (userId <= 0) return Promise.resolve(found);
+    for (const messageId of messageIds) {
+      const shown = this.chatShownTexts.get(`${userId}:${messageId}`);
+      const row = this.chatMessages.get(`${userId}:${messageId}`);
+      if (shown !== undefined && row !== undefined && row.conversationId === null && this.chatAnswers.get(`${userId}:${messageId}`)?.card === true) found.set(messageId, shown);
+    }
+    return Promise.resolve(found);
   }
 
   getChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null> {
