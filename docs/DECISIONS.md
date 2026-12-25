@@ -1096,7 +1096,7 @@ Overrules: D-124 where the app opening first everywhere comes before the video.
 
 Decision: a Settings page, opened from the person's name in the menu, holds everything: "My tasks" on top, what runs by itself (morning brief, routines, reminders), what is about the person (memory, details, Google Calendar) and more (skills, what Rais can do, "My feedback", giving feedback). Members see it without the parts for execs. "My cases" becomes "My feedback", and the word "cases" goes from the app.
 Why: owner, 2026-12-24, "host all settings and possibilities here too!", "yes build the settings page as drawn; put my tasks (call tasks not cases everywhere) to up top".
-Status: partly built, 2026-12-25, on `feat/settings`, not released. Done: the page itself, its server calls, "My feedback" in place of "My cases". Also built: the pages for skills and for what Rais can do, and the My tasks page (D-155). Missing: the release and the security review. The Google Calendar row is left out, since there is no connection per person.
+Status: done, live since 2026-12-25. Without the Google Calendar row: there is no calendar connection per person.
 Overrules: the Memory page as the only page behind the name.
 
 ### D-150 2026-12-24 The video follows the Settings page
@@ -1139,14 +1139,14 @@ Decision: My tasks lists a person's own Linear tasks by status, with what is don
 Decided by: owner. Why: "the mobile version of Line sucks ass"; on the colorful version, "less colorfullness that doesnt fit the task mgmt tool my man". The calm drawing (tasks-board-3) was approved the same day.
 Overrules: in D-149, the list by due date with a tap to Linear.
 Rules out: replacing Linear itself ("that one is too much tho. I'd keep it as is").
-Status: partial, 2026-12-25. Built on `feat/settings`, security review passed, not released yet.
+Status: done, live since 2026-12-25.
 
 ### D-156 2026-12-25 The Notion pages are shown in the app
 
-Decision: the app shows the Notion pages as a part of their own, in the colorful look of the approved drawing (notion-pages-board-2). Every team member of a branch reads the pages of that branch, and Global reads both branches in full. Notion stays the place where they are written.
+Decision: the app shows the Notion pages as a part of their own, in the colorful look of the approved drawing (notion-pages-board-2). Every team member of a branch reads the pages of that branch, and Global reads both branches in full. Notion stays the place where they are written. Ask Rais opens to a member the pages the member can read in the app. An answer drawn from such a page may be posted to a chat by the person who asked, as with a task.
 Decided by: owner. Why: "show in the app Notion pages. That's it."; "for notion that's why we need eye candy"; "all team members of the branch ofc + global full, germany same + global full".
 Rules out: moving Notion pages into Linear, and a split of the pages by topic. Hosting the pages in Rais in place of Notion was considered and put aside the same day ("leave notion as is for now").
-Status: not started. It follows My tasks.
+Status: partial, 2026-12-25. Built on `feat/notion-view`, not released. Until the owner decides otherwise the access register is open to leadership only. Left for later: the short summary at the top of a page.
 
 ### D-157 2026-12-25 The video follows My tasks and the Notion pages
 

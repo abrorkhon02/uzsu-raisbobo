@@ -26,6 +26,38 @@ export interface NotionBlockNode {
   children: NotionBlockNode[];
 }
 
+/** Where a page or a database stands. A page that is not in the tree is one Notion does not know (404). `unknown`: Notion does not say, or refuses to, so nothing may be concluded from it. */
+export type NotionParent = { type: 'page' | 'database'; id: string } | { type: 'workspace' } | { type: 'unknown' };
+
+/** One filled property of a page, for reading. */
+export interface NotionValue {
+  name: string;
+  type: string;
+  /** Empty for a relation, which has `pages` instead. */
+  text: string;
+  url?: string;
+  /** The ids of the pages a relation names. */
+  pages?: string[];
+  /** The first day of a date, as `2026-11-08` or with a time behind it. */
+  start?: string;
+}
+
+/** One page or database of a workspace, with its place in it. */
+export interface NotionTreeNode {
+  kind: 'page' | 'database';
+  id: string;
+  title: string;
+  url: string;
+  /** An emoji; null for none and for a picture. */
+  icon: string | null;
+  parent: NotionParent;
+  lastEditedTime: Date;
+  /** Without the title; empty for a database. */
+  values: NotionValue[];
+  /** Read only for the place of a page below it: it is not in the listing and not shown. */
+  unlisted?: true;
+}
+
 /** A block as the write endpoints take it: `type` names the payload key. */
 export type NotionBlockInput = Record<string, unknown> & { object: 'block'; type: string };
 
@@ -49,6 +81,10 @@ export interface NotionClient {
   listPages(): Promise<NotionPageSummary[]>;
   /** One page by id, as the listing summarizes it. Throws a NotionError when Notion refuses or cannot find it. */
   getPage(id: string): Promise<NotionPageSummary>;
+  /** Every page and database shared with the integration, with parents and properties, and the unlisted pages above them. Removed ones are left out. */
+  listTree(): Promise<NotionTreeNode[]>;
+  /** The first `max` blocks of a page in reading order; `cut` when it has more, some nested deeper than is read, or it takes too many requests. */
+  pageBlocks(id: string, max: number): Promise<{ nodes: NotionBlockNode[]; cut: boolean }>;
   /** The page's blocks rendered to plain text, cut to 40,000 characters. */
   pageText(id: string): Promise<string>;
   /**

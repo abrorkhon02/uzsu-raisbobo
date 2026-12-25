@@ -1663,7 +1663,7 @@ except the list, which takes the known one:
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `conversations` | none | the newest 200 by last message: `{ conversations: [{ id, kind, title, at, unread, parent?, pageId?, messageId?, messages?, startedBy? }] }`, `messages` being how many a thread holds and `startedBy` the client id of the send that started the conversation (see below). A thread whose answer closed is listed and says so when opened. |
+| `conversations` | none | the newest 200 by last message: `{ conversations: [{ id, kind, title, at, unread, parent?, pageId?, messageId?, messages?, startedBy? }] }`, `messages` being how many a thread holds and `startedBy` the client id of the send that started the conversation (see below). A thread whose answer closed is listed and says so when opened. `pages: true` stands when the person has a branch to read, from the register alone and with no Notion read. |
 | `rename` | `conversation`, `title` | `{ conversation, title }`. 1 to 60 characters on one line, control characters left out; anything else is a 400. |
 | `delete` | `conversation` | `{ state: "deleted" }`. Every thread under it goes with it. |
 | `restore` | `conversation` | `{ state: "restored" }` within 10 minutes of the delete: exactly what that delete took. Later, while the chat above it is deleted, or when it holds no message (its first question was withdrawn), the common 403. |
@@ -2110,6 +2110,60 @@ Linear failure answers `{ state: "down" }`, and when the write may have landed (
 carry `task_state_set`, `task_comment_added`, and `task_failed` with the error code; never a title, text, name or e-mail
 address.
 
+**The calls of the Notion pages (D-156).** Four POST calls with `initData` in `src/web/pageCalls.ts`, for every tier,
+checked fresh; the pages, who reads them and their shape are in `src/notion/view.ts` and `src/notion/shape.ts`. Each may be
+made 30 times a minute by one person, and two reads of a page may run at once for one person; more is a 429.
+
+*Who reads what.* The register entry with the person's Telegram id decides, never one whose id was attached by username.
+DE reads the Germany workspace, UK the UK one, Global both; so does everybody with a role in `globalRoles` of
+`config/access.json`. The country is `registeredCountry`: an entry without its own takes the branch its Structure roles agree
+on. Without a country nobody reads anything. A page or database whose title contains "access register", whatever the case,
+signs, emoji or words around it, and everything below it open for the exec rank only. When no title of a branch does, each
+read of its tree logs the warning `notion_access_register_missing` with the branch key. What cannot be placed is for the exec
+rank only too: below a database the listing lacks, or with a parent Notion does not tell. A parent page the listing lacks is
+looked up by id, up to a listed page or the workspace, at most 5 steps and each id once per read of the tree. It gives the
+place of what stands below it and its title counts for the rule above, but it is not shown itself. One in the trash, refused or
+not readable leaves what is below it to execs. Where Notion does not know the parent (404), the page below it is open only as
+the shared top page, which holds more than half of the tree. A
+page of another branch, one closed to the person, an unknown and a removed one all answer the one refusal. What is closed is
+in no list, count, search, relation or link either; where it stands on an open page, its title alone is shown.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `pages` | none | `{ state: "ok", branches: [{ key, name, stale?, down?, home: Card or null, groups: [{ id, title, icon, draft?, count, kind }], pages: Card[] }] }`, `{ state: "none" }` or `{ state: "down" }`. The person's own branch comes first. |
+| `pages_group` | `id` | `{ state: "ok", stale?, title, icon, draft?, page?, items: Card[] }` or `{ state: "down" }`. `page` is set when the group is a page with a text of its own. |
+| `pages_search` | `query`, 1 to 100 characters | `{ state: "ok", items: Card[], down? }`, `{ state: "none" }` or `{ state: "down" }`; at most 20, those with every word in the title first, then those with it in the text; `branch` on a card when the person reads two. |
+| `notion_page` | `id` | `{ state: "ok", stale?, page: { id, title, icon, draft?, url, edited, minutes, back, next, props: [{ name, type, text, url? }], blocks, cut? } }` or `{ state: "down" }`. |
+
+A Card is `{ id, title, icon, draft?, line, edited, group? }`; with `group`, `pages_group` opens it. `line` is the first
+sentence of the stored text, at most 120 characters, and for a row its date, city and status; an e-mail address is taken out.
+"[Pending]" and "[Draft, not confirmed]" leave the title and set `draft`. `groups` and `pages` stand right below the top page,
+the one page that holds the others, which is no card itself. Rows with a date come newest first, everything else by title with
+"Start here" ahead, groups by count. A page whose stored text is empty and that has no properties, and an empty database, are not
+listed. Of two branches one that does not answer has `down: true` and no pages, and a search names it in
+`down`; `{ state: "down" }` is for when none answers. Rollups and formulas are not shown: they can carry words of a database
+that is closed to the reader.
+
+*Page view.* The page's properties stand under the title, empty ones left out, and a url whose text is the address itself
+shows the host name. The pill Ask Rais stands on a page that loaded and puts the page among the picks of the main chat,
+keeping the draft.
+
+*Blocks.* `heading`, `text`, `bullet`, `number`, `todo`, `callout`, `quote`, `toggle`, `code`, `divider`, `table`, `file`,
+`page` and `link`, each field written by hand. Children go three levels deep, a page has 600 blocks at most and takes 60
+requests at most, and `cut` says that there is more. The copy of a synced block is left out, here and in the stored text, since
+it can carry words of a page the reader may not open; the original stands on its own page. Text is spans `{ t, b?, i?, s?, c?, a? }`; `a` is an http, https or mailto address, or `{ page, group? }`
+for a page or database the reader may open. A file has its name and kind, never its address.
+
+*Reading.* Everything is read live through the client's one queue and kept in memory only: the tree of a branch ten minutes;
+a page ten minutes and only while its edit time stays the same, or a day under that edit time when it was read at least two
+minutes after the edit; one read at a time for each however many ask. A successful `pages` call also reads the home page of
+each branch in the background, never waited for, only when it is not already kept, and its failure is only logged. When
+Notion does not answer, what was kept is served for a day with `stale: true`, and the next try comes after 30 seconds; after
+a timeout or a network failure that holds for the whole branch, its tree and every page. A refusal (401, 403, 404) drops what
+was kept. A 4xx answer other than 401 and 429 about one block or one parent leaves out the content of that block or the place of
+that parent, never the whole page or tree. The app asks once more, two seconds after a 429. An empty listing counts as no answer. Logs carry `notion_tree_failed` and
+`notion_page_failed` with the error code and the number of cards; never a title, a text, an id or a search.
+
 **The brief in the app.** `/brief` answers there with Markdown of its own (`src/brief/card.ts`): the date, then Today (the
 meetings of the person, asked for or invited to, that have not ended), Due today, Late, Next 3 days, Stuck, To review and
 Also, at most 8 rows each. The date line ends with an invisible word joiner, by which the server knows the card: it stands
@@ -2162,6 +2216,13 @@ out of the words of a search.
   `unchecked` when Linear cannot say. The answer is private like any other: a recap goes to its asker alone and is
   written from the typed words and the answer, chat summaries read registered groups only, and "Post to chat" treats it
   as it treats an answer with a picked page.
+- A page or runbook pick also stands when the app's Notion pages open it for this person (their own branch, the access
+  register for execs only, never an entry tied to the Telegram id by username alone); the "@" list, its search,
+  `search_knowledge` and `get_knowledge_page` keep their rules. Its line holds the text cut at 6,000 characters with
+  `truncated`, the properties when there is no text. The text is the one kept for the app while that is fresh, else the stored
+  one when it is of the page's last edit, else a live read, and the stored one again when that fails. The turn counts as
+  holding other people's words. Notion down with nothing kept is 503 `busy`, the history waits 3 seconds and shows
+  `unchecked`. Nothing of the page is stored or logged with the question.
 - The question's row keeps kind and id, or the words searched for and their kind (`chat_messages.mentions`), never a name.
 - The send answer's `question.mentions` and the `mentions` of a question in `history` are read at that moment:
   `{ kind, id, name, second?, url?, role?, team?, country?, namesake? }`, `{ kind?, search }`, or `{ kind, id, gone: true }`
@@ -3645,7 +3706,7 @@ Blocks render to plain text: paragraph, heading 1 to 3, bulleted and numbered
 list items, to_do (`[ ]` or `[x]`), toggle, quote, callout and code take their
 rich text; `child_page` renders "Page: <title>"; table rows render their cells
 joined by " | ". Other block types contribute no text, but their children
-still render. A `child_page` is synced as its own page and a
+still render. The copy of a synced block (`synced_from` set) is left out with its children. A `child_page` is synced as its own page and a
 `child_database`'s rows are not blocks of this page, so neither is expanded
 as a child. A heading starts with a blank line. Children are read up to
 three levels below the page, and the text is cut at 40,000 characters.

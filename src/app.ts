@@ -48,6 +48,7 @@ import { DEFAULT_MEMBER_MONTHLY_BUDGET_USD, DEFAULT_MODEL, DEFAULT_MONTHLY_BUDGE
 import { KeyedLock } from './keyedLock';
 import type { KnowledgeIndex } from './knowledge/index';
 import type { KnowledgeSource } from './notion/sync';
+import { NotionView } from './notion/view';
 import { OfficerScopes } from './linear/officerScope';
 import type { LinearClient } from './linear/types';
 import { logError, type Logger } from './logger';
@@ -539,7 +540,8 @@ export function createApp(options: AppOptions): App {
     : null;
 
   const tasks = { linear: options.linear, users: options.linearUsers ?? new LinearUsers([options.linear], clock), people: options.people, doneStateName: options.doneStateName };
-  const mentions = new Mentions({ store: options.store, access, tasks, clock, ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}) });
+  const notionView = options.notionSources === undefined ? null : new NotionView({ sources: options.notionSources, store: options.store, globalIds: (register.globalRoles ?? []).map(({ telegramId }) => telegramId), clock, logger });
+  const mentions = new Mentions({ store: options.store, access, tasks, clock, ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}), ...(notionView ? { pages: notionView } : {}) });
   const lock = new KeyedLock();
   const recaps =
     options.recaps === undefined || options.pages === undefined
@@ -693,6 +695,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, actions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
-    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

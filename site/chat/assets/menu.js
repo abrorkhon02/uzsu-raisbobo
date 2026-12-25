@@ -2,7 +2,7 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=98a0073fd3a5';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=9e73e0845046';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=6c9a50670388';
 import { mount } from './markdown.js?v=20ceb2654155';
 import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=22ceab49f190';
 
@@ -71,7 +71,7 @@ const glyph = (name, size, width) => mount(document, icon(name, size, width));
  * closes the popovers and menus of the page as it does. `keepingPlace` makes a change that re-wraps the chat and leaves
  * the reader where they were.
  */
-export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack, person, settings, keepingPlace }) {
+export function navigation({ root, store, avatar, ctx, reduced, current, show, showThread, back, home, fresh, notify, free, closeSmall, opened, reread, listChanged, say, holdPage, syncBack, person, settings, library, keepingPlace }) {
   const byId = (id) => document.getElementById(id);
   const parts = { menubtn: byId('menubtn'), who: byId('who'), chattl: byId('chattl'), newchat: byId('newchat'), thdots: byId('thdots'), renok: byId('renok'), scrim: byId('navscrim'), drawer: byId('drawer'), popslot: byId('navpop'), toastslot: byId('toastw'), composer: byId('composer'), text: byId('text') };
   if (Object.values(parts).includes(null)) return null;
@@ -381,6 +381,11 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
         );
       }
     }
+    // The Pages row stands above the chats, for a person whom the list says has a branch.
+    if (store.hasPages() && drawer.querySelector('.pagesrow') === null) {
+      drawer.insertBefore(make('button', { class: 'pagesrow', type: 'button', 'data-nav': 'pages' }, make('span', { class: 'pic', 'aria-hidden': 'true' }, glyph('book', 20)), make('span', {}, 'Pages')), drawer.querySelector('.mainrow'));
+    }
+    drawer.querySelector('.pagesrow')?.classList.toggle('on', beside() && library.isOpen());
     drawer.querySelector('.merow')?.classList.toggle('on', beside() && settings.isOpen());
     drawSearch();
     drawList();
@@ -873,6 +878,9 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       const from = wide ? target : menubtn;
       if (!wide) void closeMenu(false);
       settings.open(from);
+    } else if (nav === 'pages') {
+      if (!wide) void closeMenu(false);
+      library.open();
     } else if (nav === 'menu' && wide) void turnSide();
     else if (nav === 'menu') openMenu();
     else if (nav === 'close') void closeMenu();

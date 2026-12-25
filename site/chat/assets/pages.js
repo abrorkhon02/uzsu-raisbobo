@@ -1,0 +1,448 @@
+// The Pages part: the Notion pages of the person's branches. The front with its search, and on top of it the groups,
+// and the pages, each over the one it was opened from. Nothing of it is stored or logged.
+
+import { el, icon } from './common.js?v=98a0073fd3a5';
+import { dayOf, movement } from './feedbackShared.js?v=8a2ce4ac3ceb';
+import { linkOf, openLink } from './links.js?v=05b81d165018';
+import { mount } from './markdown.js?v=20ceb2654155';
+import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=79e4ed7f350e';
+
+const SEARCH_FROM = 2;
+const SEARCH_WAIT_MS = 250;
+/** Tiles take their colours in turn. */
+const TONES = 6;
+
+const COUNT_WORDS = { pages: ['page', 'pages'], rows: ['entry', 'entries'] };
+const countOf = ({ count, kind }) => `${count} ${COUNT_WORDS[kind][count === 1 ? 0 : 1]}`;
+const toneOf = (place) => `t${(place % TONES) + 1}`;
+/** What stands under a title: the day of the last edit, the branch of a search result, and whether it is a draft. */
+const metaTrees = ({ edited, branch, draft }) => {
+  const words = [edited ? dayOf(edited.slice(0, 10)) : '', branch ?? ''].filter(Boolean);
+  const trees = [...(words.length > 0 ? [el('span', null, words.join(' · '))] : []), ...(draft ? [draftTree()] : [])];
+  return trees.length === 0 ? [] : [el('span', { class: 'pgmeta' }, ...trees)];
+};
+
+const opens = (cls, item, ...children) => el('button', { class: cls, type: 'button', 'data-action': 'pg-open', 'data-id': tokenOf(item) }, ...children);
+const lineTrees = (line) => (line ? [el('span', { class: 'pgline' }, line)] : []);
+
+const rowTree = (card) =>
+  opens('pgrow', card, iconTree(card), el('span', { class: 'pgtext' }, el('span', { class: 'pgname' }, card.title), ...lineTrees(card.line), ...metaTrees(card)));
+const rowsTree = (cards) => el('div', { class: 'pgrows' }, ...cards.map(rowTree));
+
+const heroTree = (card) =>
+  opens(
+    'pghero',
+    card,
+    el('span', { class: 'pgcover' }, iconTree(card, ' big')),
+    el('span', { class: 'pgtext' }, ...metaTrees(card), el('span', { class: 'pgname' }, card.title), ...lineTrees(card.line)),
+  );
+
+const tileTree = (group, place) =>
+  opens(
+    `pgtile ${toneOf(place)}`,
+    group,
+    iconTree(group),
+    el('span', { class: 'pgname' }, group.title),
+    el('span', { class: 'pgcount' }, el('span', null, countOf(group)), ...(group.draft ? [draftTree()] : [])),
+  );
+
+const frontTrees = ({ home, groups, pages }) => {
+  const others = pages.filter(({ id }) => id !== home?.id);
+  const trees = [
+    ...(home === null ? [] : [heroTree(home)]),
+    ...(groups.length === 0 ? [] : [el('div', { class: 'pgtiles' }, ...groups.map(tileTree))]),
+    ...(others.length === 0 ? [] : [rowsTree(others)]),
+  ];
+  return trees.length > 0 ? trees : [nothing()];
+};
+
+const frontWait = () => loading(el('span', { class: 'msk pgsk-hero' }), el('div', { class: 'pgtiles' }, ...blanks('msk pgsk-tile', 6)));
+const rowsWait = () => loading(...blanks('msk pgsk-row', 4));
+
+/** `api.routine` posts the calls. `ask(page)` puts Ask Rais on an open page, with his picture at `avatar`. The rest is as for the other pages. */
+export function pagesPage({ root, behind, home, api, reduced, webApp, moved, focusElse, ask, avatar }) {
+  const make = (tree) => mount(document, tree);
+
+  /** A layer with its way back, which slides over `under`. */
+  const sheetOf = (under, label) => {
+    const node = make(el('section', { class: 'rtpage pgpage', 'aria-label': label }));
+    node.hidden = true;
+    const back = make(el('button', { class: 'mback', type: 'button', 'data-action': 'pg-back' }, icon('back'), el('span', null, '')));
+    const head = make(el('header', { class: 'mhead' }));
+    // The title and the way to Notion, which only a page has.
+    const top = make(el('span', { class: 'pgtop', 'aria-hidden': 'true' }, ''));
+    const out = make(el('button', { class: 'pgout', type: 'button', 'data-action': 'pg-out', 'aria-label': 'Open in Notion' }, icon('external')));
+    top.hidden = true;
+    out.hidden = true;
+    head.append(back, top, out);
+    const body = make(el('div', { class: 'mbody' }));
+    const asks = make(el('button', { class: 'tdask pgask', type: 'button', 'data-action': 'pg-ask' }, 'Ask Rais'));
+    asks.hidden = true;
+    // `make` takes no address of a picture.
+    const face = document.createElement('img');
+    face.setAttribute('src', avatar);
+    face.setAttribute('alt', '');
+    asks.prepend(face);
+    node.append(head, body, asks);
+    root.append(node);
+    const layer = { node, head, body, top, out, asks, back: back.querySelector('span'), slide: movement({ behind: under, reduced }).slide, known: new Map(), shape: '' };
+    node.addEventListener('click', press);
+    node.addEventListener('keydown', (event) => {
+      // Enter on a link inside the app; a web link is followed by the chat's handler of the whole page.
+      if (event.key === 'Enter' && event.target.closest('span[data-action="pg-link"]') !== null) press(event);
+    });
+    body.addEventListener('scroll', () => scrolled(layer));
+    return layer;
+  };
+
+  /** A page's cover lies under its header, which turns solid before the icon reaches it and takes the title after it. */
+  const scrolled = (layer) => {
+    const view = stack.find((each) => each.layer === layer);
+    const doc = layer.node.classList.contains('pgdoc');
+    layer.node.classList.toggle('scrolled', layer.body.scrollTop > (doc ? 40 : 0));
+    layer.node.classList.toggle('titled', doc && layer.body.scrollTop > (view?.heading.offsetTop ?? 0) + (view?.heading.offsetHeight ?? 0) - 56);
+  };
+
+  let open = false;
+  /** The branches as last read, kept to be shown at once while they are read anew. */
+  let kept = null;
+  /** The last read got no answer: 'failed', or 'none' for a person without a branch. */
+  let missed = null;
+  let reading = null;
+  /** The branch chosen with the switch, kept while the app is open. */
+  let chosen = null;
+
+  /** What the field asks for, what is asked of the server now and what it answered last. */
+  let wanted = '';
+  let asked = null;
+  let found = null;
+  let timer = null;
+
+  /** The groups and pages that are open, the lowest first, and the groups' answers by id. */
+  const stack = [];
+  const layers = [];
+  const groups = new Map();
+
+  const press = (event) => {
+    event.stopPropagation();
+    if (event.target.closest('a[href], a[data-url]') !== null) {
+      event.preventDefault();
+      void openLink(webApp, linkOf(event));
+      return;
+    }
+    const target = event.target.closest('[data-action]');
+    const action = target?.dataset.action;
+    if (action === 'pg-back') back();
+    else if (action === 'pg-open') pick(target.dataset.id, target);
+    else if (action === 'pg-branch') choose(target.dataset.id);
+    else if (action === 'pg-retry') retry();
+    else if (action !== undefined) stack.at(-1)?.press?.(action, target);
+  };
+
+  const front = sheetOf(behind, 'Pages');
+  const title = make(el('h1', { class: 'tktitle' }, 'Pages'));
+  title.setAttribute('tabindex', '-1');
+  const field = document.createElement('input');
+  field.setAttribute('type', 'search');
+  field.setAttribute('placeholder', 'Search');
+  field.setAttribute('aria-label', 'Search');
+  field.setAttribute('maxlength', '100');
+  const search = document.createElement('label');
+  search.setAttribute('class', 'pgsearch');
+  search.append(make(icon('search', 18)), field);
+  const slot = make(el('div', { class: 'pgslot' }));
+  front.body.append(title, search, slot);
+  const branches = make(el('div', { class: 'pgswitch', role: 'group', 'aria-label': 'Branch' }));
+  branches.hidden = true;
+  front.head.append(branches);
+
+  /** Puts `trees` into a slot, unless they say what is there; the focus stays with the same row. */
+  const draw = (layer, into, what, trees) => {
+    const next = JSON.stringify(what);
+    if (next === layer.shape) return;
+    layer.shape = next;
+    const active = into.contains(document.activeElement) ? document.activeElement.dataset?.id : undefined;
+    const top = layer.body.scrollTop;
+    into.replaceChildren(...trees().map(make));
+    layer.body.scrollTop = top;
+    if (active !== undefined) [...into.querySelectorAll('[data-id]')].find((node) => node.dataset.id === active)?.focus({ preventScroll: true });
+  };
+
+  const branchNow = () => kept?.find(({ key }) => key === chosen) ?? kept?.[0];
+
+  const drawSwitch = () => {
+    const two = (kept?.length ?? 0) > 1;
+    branches.hidden = !two;
+    const current = branchNow();
+    const next = two ? kept.map(({ key, name }) => el('button', { type: 'button', 'data-action': 'pg-branch', 'data-id': key, 'aria-pressed': String(key === current.key) }, name)) : [];
+    const shown = [...branches.children];
+    // The same buttons stay, so that the focus does too.
+    if (shown.length === next.length && shown.every((node, at) => node.dataset.id === next[at].attrs['data-id'])) {
+      shown.forEach((node, at) => node.setAttribute('aria-pressed', next[at].attrs['aria-pressed']));
+    } else branches.replaceChildren(...next.map(make));
+  };
+
+  const drawFront = () => {
+    if (!open) return;
+    drawSwitch();
+    front.known = new Map();
+    if (wanted !== '') {
+      if (found === null) return draw(front, slot, 'seeking', () => [rowsWait()]);
+      if (found.failed) return draw(front, slot, 'search failed', () => [failure()]);
+      found.items.forEach((card) => front.known.set(tokenOf(card), card));
+      return draw(front, slot, found.items, () => (found.items.length > 0 ? [rowsTree(found.items)] : [nothing()]));
+    }
+    const branch = branchNow();
+    if (branch === undefined) {
+      if (missed === 'none') return draw(front, slot, 'none', () => [nothing()]);
+      return missed === null ? draw(front, slot, 'loading', () => [frontWait()]) : draw(front, slot, 'failed', () => [failure()]);
+    }
+    if (branch.down) return draw(front, slot, ['down', branch.key], () => [failure()]);
+    for (const card of [...branch.pages, ...(branch.home === null ? [] : [branch.home])]) front.known.set(tokenOf(card), card);
+    for (const group of branch.groups) front.known.set(tokenOf(group), { group: true, ...group });
+    // The home page opens what its card says, also where it has pages of its own.
+    if (branch.home?.group) front.known.set(tokenOf(branch.home), branch.home);
+    draw(front, slot, [branch.key, branch.home, branch.groups, branch.pages], () => frontTrees(branch));
+  };
+
+  const read = () => {
+    reading ??= askPages(api, 'pages', {}).then(({ status, body }) => {
+      reading = null;
+      if (status === 200 && body?.state === 'ok') {
+        // A branch that does not answer keeps what was read of it.
+        kept = body.branches.map((branch) => (branch.down ? (kept?.find(({ key, down }) => key === branch.key && !down) ?? branch) : branch));
+        missed = null;
+      } else if (status === 200 && body?.state === 'none') {
+        kept = null;
+        missed = 'none';
+      } else missed = 'failed';
+      drawFront();
+    });
+    return reading;
+  };
+
+  /** One search at a time; what was typed meanwhile is asked after it. */
+  const seek = () => {
+    if (asked !== null || wanted === '') return;
+    asked = wanted;
+    void askPages(api, 'pages_search', { query: asked }, () => asked === wanted).then(({ status, body }) => {
+      const query = asked;
+      asked = null;
+      if (query !== wanted) {
+        if (timer === null) seek();
+        return;
+      }
+      const items = status === 200 && body?.state === 'ok' ? body.items : status === 200 && body?.state === 'none' ? [] : null;
+      found = items === null ? { failed: true } : { items };
+      drawFront();
+    });
+  };
+
+  const typed = () => {
+    const words = field.value.trim();
+    globalThis.clearTimeout(timer);
+    timer = null;
+    wanted = words.length < SEARCH_FROM ? '' : words;
+    if (wanted === '') {
+      found = null;
+      drawFront();
+      return;
+    }
+    // A failure does not stand over a new question.
+    if (found?.failed) found = null;
+    timer = globalThis.setTimeout(() => {
+      timer = null;
+      seek();
+    }, SEARCH_WAIT_MS);
+    drawFront();
+  };
+  // The side menu takes every search field's words for its own list.
+  field.addEventListener('input', (event) => {
+    event.stopPropagation();
+    typed();
+  });
+
+  const choose = (key) => {
+    if (chosen === key) return;
+    chosen = key;
+    front.body.scrollTop = 0;
+    drawFront();
+  };
+
+  const views = pageViews({ api, webApp, make, ask });
+
+  /** The way back and the name of each open layer, which an answer may have changed. */
+  const named = () =>
+    stack.forEach((view, depth) => {
+      view.layer.back.textContent = depth === 0 ? 'Pages' : stack[depth - 1].name();
+      view.layer.node.setAttribute('aria-label', view.name() || 'Pages');
+    });
+
+  const groupView = (layer, card, tone) => {
+    const heading = make(el('h1', { class: 'pgtitle' }, card.title));
+    heading.setAttribute('tabindex', '-1');
+    const mark = make(el('span', { class: 'pgicon big', 'aria-hidden': 'true' }));
+    const slot = make(el('div', { class: 'pgslot' }));
+    let failed = false;
+
+    const view = {
+      heading,
+      name: () => groups.get(card.id)?.title ?? card.title,
+      start: () => {
+        const head = make(el('div', { class: `pghead ${tone}` }));
+        head.append(mark, heading);
+        layer.body.replaceChildren(head, slot);
+        layer.shape = '';
+        drawGroup();
+      },
+      read: () =>
+        void askPages(api, 'pages_group', { id: card.id }).then(({ status, body }) => {
+          if (status === 200 && body?.state === 'ok') {
+            groups.set(card.id, body);
+            failed = false;
+          } else failed = true;
+          if (stack.includes(view)) drawGroup();
+        }),
+      retry: () => {
+        failed = false;
+        drawGroup();
+        view.read();
+      },
+    };
+
+    const drawGroup = () => {
+      const answer = groups.get(card.id);
+      const head = answer ?? card;
+      const items = answer === undefined ? [] : [...(answer.page === undefined ? [] : [{ ...card, id: answer.page, title: answer.title, icon: answer.icon, draft: answer.draft, group: false }]), ...answer.items];
+      layer.known = new Map(items.map((item) => [tokenOf(item), item]));
+      heading.textContent = head.title;
+      mark.textContent = iconTree(head).children[0];
+      const rest = answer === undefined ? (failed ? 'failed' : 'loading') : [card.id, answer.draft, items];
+      draw(layer, slot, rest, () => {
+        if (answer === undefined) return [failed ? failure() : rowsWait()];
+        return [...(answer.draft && answer.page === undefined ? [draftTree()] : []), ...(items.length > 0 ? [rowsTree(items)] : [nothing()])];
+      });
+      named();
+    };
+
+    return view;
+  };
+
+  const topLayer = () => (stack.length === 0 ? front : stack.at(-1).layer);
+
+  /** Puts a group or a page over what is shown; `from` is what was pressed, which takes the focus again. */
+  const openOver = (card, tone, from) => {
+    const under = topLayer();
+    const depth = stack.length;
+    layers[depth] ??= sheetOf([under.node], 'Pages');
+    const layer = layers[depth];
+    const doc = card.group !== true;
+    layer.node.classList.toggle('pgdoc', doc);
+    layer.top.hidden = !doc;
+    layer.out.hidden = !doc;
+    layer.asks.hidden = true;
+    layer.known = new Map();
+    const view = doc ? views({ layer, card, tone, follow: openOver, live: () => stack.includes(view), named }) : groupView(layer, card, tone);
+    Object.assign(view, { layer, tone, from, token: tokenOf(card) });
+    stack.push(view);
+    view.start();
+    layer.slide(layer.node, true);
+    // Only a shown layer takes a scroll place; a used one would keep its last.
+    layer.body.scrollTop = 0;
+    layer.node.classList.remove('scrolled', 'titled');
+    under.node.inert = true;
+    moved();
+    view.heading.focus({ preventScroll: true });
+    view.read();
+  };
+
+  const pick = (token, from) => {
+    const card = topLayer().known.get(token);
+    if (card === undefined) return;
+    const place = stack.length === 0 && card.group ? (branchNow()?.groups.findIndex(({ id }) => id === card.id) ?? -1) : -1;
+    openOver(card, place >= 0 ? toneOf(place) : (stack.at(-1)?.tone ?? toneOf(0)), from);
+  };
+
+  const back = () => {
+    if (stack.length === 0) return close();
+    const view = stack.pop();
+    const under = topLayer();
+    view.layer.slide(view.layer.node, false);
+    under.node.inert = false;
+    moved();
+    // What was pressed, or what a new draw put in its place.
+    const row = under.body.contains(view.from) ? view.from : [...under.body.querySelectorAll('[data-id]')].find((node) => node.dataset.id === view.token);
+    (row ?? (stack.length === 0 ? title : stack.at(-1).heading)).focus({ preventScroll: true });
+  };
+
+  const retry = () => {
+    const view = stack.at(-1);
+    if (view !== undefined) {
+      view.heading.focus({ preventScroll: true });
+      return view.retry();
+    }
+    title.focus({ preventScroll: true });
+    if (wanted !== '') {
+      found = null;
+      drawFront();
+      return seek();
+    }
+    missed = null;
+    if (branchNow()?.down) kept = null;
+    drawFront();
+    void read();
+  };
+
+  const show = () => {
+    if (open) return;
+    open = true;
+    missed = null;
+    wanted = '';
+    found = null;
+    field.value = '';
+    front.shape = '';
+    front.back.textContent = home();
+    drawFront();
+    front.slide(front.node, true);
+    front.body.scrollTop = 0;
+    front.node.classList.remove('scrolled');
+    moved();
+    title.focus({ preventScroll: true });
+    void read();
+  };
+
+  const close = ({ refocus = true } = {}) => {
+    if (!open) return true;
+    const top = topLayer();
+    open = false;
+    globalThis.clearTimeout(timer);
+    timer = null;
+    // Left from a group, the group slides away and what lies under it goes at once.
+    for (const layer of [front, ...stack.map((view) => view.layer)]) {
+      if (layer !== top) Object.assign(layer.node, { hidden: true, inert: true });
+    }
+    stack.length = 0;
+    top.slide(top.node, false);
+    moved();
+    if (refocus) focusElse();
+    return true;
+  };
+
+  return {
+    open: show,
+    close,
+    isOpen: () => open,
+    /** For Telegram's Back and Escape: what lies on top, then the front. */
+    layers: [
+      { open: () => stack.length > 0, close: () => back() },
+      {
+        open: () => open,
+        close: (byKey) => {
+          if (!byKey || field.value === '') return close();
+          field.value = '';
+          typed();
+        },
+      },
+    ],
+  };
+}

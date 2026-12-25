@@ -1,4 +1,4 @@
-import { NotionError, type NotionBlockInput, type NotionPartialWriteError, type NotionClient, type NotionPageProperty, type NotionPageSummary } from '../../src/notion/types';
+import { NotionError, type NotionBlockInput, type NotionPartialWriteError, type NotionClient, type NotionBlockNode, type NotionPageProperty, type NotionPageSummary, type NotionTreeNode } from '../../src/notion/types';
 import type { KnowledgePage } from '../../src/store/types';
 
 /** An in-memory Notion: the pages it lists and the text it returns by id. */
@@ -25,6 +25,34 @@ export class FakeNotion implements NotionClient {
   listPages(): Promise<NotionPageSummary[]> {
     if (this.listError) return Promise.reject(this.listError);
     return Promise.resolve(this.pages.map((page) => ({ ...page })));
+  }
+
+  /** The pages and databases with their places; null puts the listed pages side by side in the workspace. */
+  tree: NotionTreeNode[] | null = null;
+  /** The blocks of a page by id; without them its text is one paragraph a line. */
+  readonly blocks = new Map<string, NotionBlockNode[]>();
+  /** Every read of the tree (`tree`) or of a page's blocks (its id), in order. */
+  readonly viewReads: string[] = [];
+  /** When set, both fail with it. */
+  viewError: Error | null = null;
+  /** Both wait for it. */
+  viewGate: Promise<void> = Promise.resolve();
+
+  async listTree(): Promise<NotionTreeNode[]> {
+    this.viewReads.push('tree');
+    await this.viewGate;
+    if (this.viewError) throw this.viewError;
+    return this.tree ?? this.pages.map(({ id, url, title, lastEditedTime }) => ({ kind: 'page', id, url, title, lastEditedTime, icon: null, parent: { type: 'workspace' }, values: [] }));
+  }
+
+  async pageBlocks(id: string, max: number): Promise<{ nodes: NotionBlockNode[]; cut: boolean }> {
+    this.viewReads.push(id);
+    await this.viewGate;
+    const failure = this.viewError ?? this.readErrors.get(id);
+    if (failure) throw failure;
+    const lines = (this.texts.get(id) ?? '').split('\n');
+    const nodes = this.blocks.get(id) ?? lines.map((line, at) => ({ block: { id: `${id}-${at}`, type: 'paragraph', paragraph: { rich_text: [{ plain_text: line }] } }, children: [] }));
+    return { nodes: nodes.slice(0, max), cut: nodes.length > max };
   }
 
   /** Pages readable by id although the listing does not carry them, as a page created since the last sync. */

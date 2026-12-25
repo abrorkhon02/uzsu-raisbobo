@@ -7,7 +7,7 @@ import type { ChatOutcome } from './chat';
 import { isMessageId, LIST_MAX, parseConversation, type Conversations } from './conversations';
 
 export interface ConversationCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'memory'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'memory' | 'notionView' | 'logger'>;
   conversations: Conversations;
   now: () => Date;
   /** Whether feedback is on, for the menu of the page. */
@@ -59,6 +59,11 @@ export function conversationCalls({ answer, conversations, now, feedback, holdsK
       if (tier.kind === 'none') return { kind: 'refused' };
       const rows = await store.listConversations(userId, LIST_MAX);
       const starts = startedBy(userId);
+      // Whether the menu has its Pages row: the register alone says it, Notion is not asked. A failed check leaves the row out.
+      const pages = await answer.notionView?.reads(userId).catch((error: unknown) => {
+        answer.logger.warn({ event: 'pages_check_failed', err: { name: (error as Error).name } }, 'pages check failed');
+        return false;
+      });
       const threads = rows.filter((row) => row.kind === 'thread').map((row) => row.id);
       const messages = threads.length === 0 ? new Map<string, number>() : await store.countConversationMessages(userId, threads);
       return {
@@ -66,6 +71,7 @@ export function conversationCalls({ answer, conversations, now, feedback, holdsK
         count: rows.length,
         body: {
           ...(feedback ? { feedback } : {}),
+          ...(pages ? { pages } : {}),
           conversations: rows.map((row) => ({
             ...conversationName(row),
             at: row.lastMessageAt.toISOString(),
