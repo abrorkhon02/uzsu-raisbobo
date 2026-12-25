@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { saveStatus } from '../../src/copy';
-import { cardResultLink, cardResultText, cardText, singleIssueLink, type ActionPayload } from '../../src/tools/actions';
+import { cardResultLink, cardResultText, cardText, parsePayload, singleIssueLink, type ActionPayload } from '../../src/tools/actions';
 import { MAX_COMMENT_CHARS, MAX_NEW_DESCRIPTION_CHARS, MAX_TITLE_CHARS } from '../../src/tools/definitions';
 import { singleLine, TELEGRAM_MAX_TEXT, textBlock, visibleLength } from '../../src/text';
 
@@ -69,7 +69,7 @@ describe('card escaping', () => {
     expect(status('done')).toBe('✅ Done');
     expect(status('failed')).toBe('⚠️ Linear did not confirm. Check the issue before retrying.');
     expect(status('cancelled')).toBe('Cancelled.');
-    expect(status('expired')).toBe('⏳ Expired');
+    expect(status('expired')).toBe('⏳ Not confirmed in time, nothing changed.');
     expect(status('interrupted')).toBe('⚠️ Interrupted, nothing confirmed. Check Linear before asking again.');
     expect(cardText(due, 'pending')).not.toContain('Expires');
   });
@@ -123,9 +123,63 @@ describe('resolved card results', () => {
   it('prefixes failed, expired and interrupted results with their target', () => {
     const due: ActionPayload = { kind: 'set_due_date', ...base, dueDate: '2026-11-30' };
     expect(cardResultText(due, 'failed')).toBe('OPS-12: ⚠️ Linear did not confirm. Check the issue before retrying.');
-    expect(cardResultText(due, 'expired')).toBe('OPS-12: ⏳ Expired');
+    expect(cardResultText(due, 'expired')).toBe('OPS-12: ⏳ Not confirmed in time, nothing changed.');
     expect(cardResultText(due, 'interrupted')).toBe('OPS-12: ⚠️ Interrupted, nothing confirmed. Check Linear before asking again.');
     expect(cardResultText(due, 'done')).toBe('Due date of OPS-12 moved to 30 Nov.');
+  });
+
+  const create = (title: string) => ({ action: 'create' as const, teamId: 't', teamName: 'Operations', title, description: null, dueDate: null, assigneeId: null, assigneeName: null });
+  const change = (identifier: string) => ({ action: 'update' as const, issueId: identifier, identifier, title: 'Tea', url: `https://linear.app/x/issue/${identifier}`, stateName: 'Done' });
+  const list = (...steps: (ReturnType<typeof create> | ReturnType<typeof change>)[]): ActionPayload => ({ kind: 'linear_batch', askerName: 'Amina', steps });
+  const link = (identifier: string): string => `<a href="https://linear.app/x/issue/${identifier}">${identifier}</a>`;
+
+  it.each([
+    ['expired', list(create('Tea'), create('Hall')), '⏳ Not confirmed in time. 2 tasks were not created. Ask me again for a new card.'],
+    ['expired', list(create('Tea')), '⏳ Not confirmed in time. 1 task was not created. Ask me again for a new card.'],
+    ['expired', list(create('Tea'), change('OPS-1')), '⏳ Not confirmed in time. 2 changes were not made. Ask me again for a new card.'],
+    ['expired', list(change('OPS-1')), '⏳ Not confirmed in time. 1 change was not made. Ask me again for a new card.'],
+    ['interrupted', list(create('Tea'), change('OPS-1'), create('Hall'), change('OPS-2')), `Interrupted: some of these changes may already be in Linear, check them: ${link('OPS-1')}, ${link('OPS-2')}, Tea, Hall`],
+    ['interrupted', list(create('Tea')), 'Interrupted: some of these changes may already be in Linear, check them: Tea'],
+    [
+      'interrupted',
+      list(change('OPS-1'), ...Array.from({ length: 13 }, (_, index) => create(`T${index + 1}`))),
+      `Interrupted: some of these changes may already be in Linear, check them: ${link('OPS-1')}, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10 and 3 more`,
+    ],
+  ] as const)('ends a list without results as one line when it %s', (state, payload, line) => {
+    expect(cardResultText(payload, state)).toBe(line);
+  });
+
+  it.each(['expired', 'cancelled', 'interrupted'] as const)('says nothing of what was not on a list that is %s', (state) => {
+    const ended = cardResultText({ ...list(create('Tea'), create('Hall')), notIncluded: 'the budget' } as ActionPayload, state);
+
+    expect(ended).not.toBe('');
+    expect(ended).not.toContain('the budget');
+  });
+
+  it.each(['failed', 'interrupted'] as const)('still says what was not on a list that %s with some steps done', (state) => {
+    const ended = cardResultText({ ...list(create('Tea'), create('Hall')), notIncluded: 'the budget' } as ActionPayload, state, undefined, undefined, undefined, [{ state: 'done', identifier: 'OPS-1' }, { state: 'failed' }]);
+
+    expect(ended.split('\n').at(-1)).toBe('Not included: the budget');
+  });
+
+  it('reads a list stored before the note existed, and one with it', () => {
+    const { steps } = list(create('Tea')) as { steps: unknown[] };
+    const old = { kind: 'linear_batch', askerName: 'Amina', steps };
+
+    expect(parsePayload(old)).toEqual(old);
+    expect(parsePayload({ ...old, notIncluded: 'the budget' })).toEqual({ ...old, notIncluded: 'the budget' });
+  });
+
+  it('ends the card of one task for several people with the note', () => {
+    const forPeople = ['Ana', 'Bek'].map((name) => ({ ...create('Tea'), assigneeId: name, assigneeName: name }));
+
+    expect(cardText({ kind: 'linear_batch', askerName: 'Amina', steps: forPeople, notIncluded: 'the budget' }, 'pending')).toBe('New task for 2 people\n<b>Tea</b>\nOperations · no date\nAna, Bek\nNot included: the budget');
+  });
+
+  it('counts only the changes the press was to make', () => {
+    expect(cardResultText({ ...list(create('Tea'), create('Hall'), change('OPS-1')), leftOut: [3] } as ActionPayload, 'expired')).toBe(
+      '⏳ Not confirmed in time. 2 tasks were not created. Ask me again for a new card.',
+    );
   });
 
   it('falls back to one line when an update carries no fields or changes', () => {

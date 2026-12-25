@@ -528,6 +528,12 @@ html[data-scheme="dark"] .qpop{--accent:#2f2f2f;--on-accent:#ededed;box-shadow:0
 .turn .open .field{margin:var(--s4) 0 var(--s2)}
 /* The buttons of a long list stay at the visible bottom edge, just above the fade at the chat's end. There they close the card:
    the ground shows past their round corners, and the rows that run on below are covered. At the card's end the cover is cut off. */
+.ui .turn :is(.notin,.untouched){margin:var(--s2) 0 0;color:var(--muted);font:400 14px/20px var(--sans);text-wrap:pretty}
+.ui .turn .untouched{margin:0}
+.turn .bnote{padding:0 var(--s4)}
+/* The buttons at rest stand up to a step above their place: the note ends clear of them. */
+.turn .bnote:not(:empty){padding-bottom:var(--s2)}
+.ui .turn .closed>.notin{margin:0;padding:0 var(--s4) var(--s2) 41px}
 .turn .bfoot{position:sticky;bottom:var(--s1);z-index:2;display:grid;gap:var(--s2);padding:var(--s4);background:var(--ground)}
 .turn .bfoot::before{content:"";position:absolute;z-index:-1;inset:0;border-radius:0 0 20px 20px;background:var(--kard);box-shadow:inset 0 0 0 1px var(--kline)}
 .turn .bfoot::after{content:"";position:absolute;top:100%;left:0;right:0;height:var(--s5);background:var(--ground)}

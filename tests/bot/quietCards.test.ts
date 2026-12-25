@@ -86,6 +86,25 @@ describe('a turn that posts a confirmation card', () => {
     expect(sentTexts()[1]).toBe('What time tomorrow?');
   });
 
+  const TWO_TASKS = ['Tea', 'Hall'].map((title) => ({ action: 'create', team: 'OPS', title, no_due_date: true }));
+  const NOT_DONE = 'Not done: the budget, it has no team.';
+  it.each([
+    ['the card has no note on it', [tool('linear_batch', { steps: TWO_TASKS, not_included: ' ' }), text(NOT_DONE)], NOT_DONE],
+    ['the turn posted another card too', [tool('linear_batch', { steps: TWO_TASKS, not_included: 'the budget' }), tool('create_poll', { question: 'Lunch?', options: ['Pizza', 'Sushi'] }), text(NOT_DONE)], NOT_DONE],
+    [
+      'another tool failed in the turn',
+      [tool('linear_batch', { steps: TWO_TASKS, not_included: 'the budget' }), tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text(`${NOT_DONE}\nNot done: the due date of OPS-12, it needs a message of its own.`)],
+      `${NOT_DONE}\nNot done: the due date of OPS-12, it needs a message of its own.`,
+    ],
+    ['a question stands beside it', [tool('linear_batch', { steps: TWO_TASKS, not_included: 'the budget' }), text(`Which team pays?\n${NOT_DONE}`)], `Which team pays?\n${NOT_DONE}`],
+  ])('a "Not done:" line is sent when %s', async (_when, script, sent) => {
+    h.model.script(...script);
+
+    await h.send(privateText(TG.amina, 'tea, hall and the budget'));
+
+    expect(sentTexts().at(-1)).toBe(sent);
+  });
+
   it('a card that fails to post still gets the text answer', async () => {
     h.tg.failNext('sendMessage', 400, 'Bad Request: chat not found');
     h.model.script(tool('set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }), text('The card could not be posted, try again.'));

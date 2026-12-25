@@ -6,7 +6,7 @@ import { cardDateTime, weekdayDateTime } from '../clock';
 import { commentText } from '../linear/comments';
 import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
-import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
+import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
 import { redactEmails } from '../notion/write';
 import { clockTime, shortTimes } from '../skills/due';
 import { ROUTINE_TEXT_MAX, ROUTINE_TITLE_MAX } from '../skills/types';
@@ -23,6 +23,7 @@ import {
   batchResultText,
   commentFoundLine,
   issueFoundLine,
+  notIncludedLines,
   stepSentence,
   stepUrl,
   type IssueChangeFields,
@@ -196,6 +197,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     steps: z.array(batchStepSchema).min(1).max(MAX_BATCH_CARD_STEPS),
     /** The step numbers, counted from 1, the asker left out at the press; stored in the write of the claim, absent on a card that waits. */
     leftOut: z.array(z.number().int().min(1).max(MAX_BATCH_CARD_STEPS)).optional(),
+    /** What was asked for and is not on the card, with the reason, in the words of the model: read it through `notIncludedNote`. */
+    notIncluded: z.string().min(1).max(MAX_NOT_INCLUDED_CHARS).optional(),
   }),
   z.object({ kind: z.literal('add_comment'), askerName: z.string(), ...issueRef, body: z.string().min(1), writeId }),
   z.object({ kind: z.literal('create_issue'), askerName: z.string(), ...createIssueFields }).superRefine(checkLabels),
@@ -792,7 +795,7 @@ function listCardParts(payload: BatchPayload, today: string | undefined, page: B
   const from = page?.from ?? 0;
   const card = (heading: string, lines: (string | null)[]): CardParts => ({
     header: `${heading}${page !== undefined && page.pages > 1 ? updateIssuesStatus.cardPage(page.index + 1, page.pages) : ''}`,
-    issue: lines.filter((line): line is string => line !== null).join('\n'),
+    issue: [...lines.filter((line): line is string => line !== null), ...notIncludedLines(payload)].join('\n'),
     detail: null,
     block: null,
     list: true,
@@ -866,7 +869,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
       const owned = givesOwners(payload);
       return {
         header: `${payload.steps.length} Linear ${payload.steps.length === 1 ? 'change' : 'changes'}`,
-        issue: payload.steps.map((step, index) => `${index + 1}. ${batchStepLine(payload.askerName, step, today, owned)}`).join('\n'),
+        issue: [...payload.steps.map((step, index) => `${index + 1}. ${batchStepLine(payload.askerName, step, today, owned)}`), ...notIncludedLines(payload)].join('\n'),
         detail: null,
         block: null,
       };
@@ -1423,7 +1426,7 @@ export function cardResultText(
   page?: BatchPage,
 ): string {
   if (state === 'replaced') return cardStatus.replaced;
-  if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, note, results, page);
+  if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, results, page);
   if (state === 'cancelled') return cardStatus.cancelled;
   if (state === 'failed' && payload.kind === 'linear_invite' && targets !== undefined && targets.length > 0) {
     const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));

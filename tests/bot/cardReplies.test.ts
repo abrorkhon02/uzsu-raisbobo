@@ -305,7 +305,7 @@ describe('a card made on a change of a waiting card', () => {
   ])('is told from another request by who is invited and where: %s', (_what, next, taken) => {
     const old = { id: 'old', messageId: 5, payload: invite('new@example.org', 'team-ops'), questionId: 4, postedAt: new Date(0), origins: { rank: 'exec' as const } };
 
-    expect(correctedCards([old], { payload: next, titles: ['new@example.org'] }, 6, 'wrong one, fix it', { cardId: 'old', titles: ['new@example.org'] }).map(({ id }) => id)).toEqual(taken);
+    expect(correctedCards([old], { payload: next, titles: ['new@example.org'] }, 6, 'wrong one, fix it', { since: new Date(0) }, { cardId: 'old', titles: ['new@example.org'] }).map(({ id }) => id)).toEqual(taken);
   });
 
   it('is the only one of its turn to take the place, and a second one just comes', async () => {

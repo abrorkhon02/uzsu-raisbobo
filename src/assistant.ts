@@ -391,7 +391,9 @@ const markedAsker = (key: WindowKey): number | undefined => (key.tier === 'exec'
  */
 const readsCache = (turn: Turn): boolean => turn.plainChoice && !turn.files.some((file) => file.kind !== 'text');
 
-const hasWaitingCard = (...parts: (readonly ContextLine[])[]): boolean => parts.flat().some((line) => line.card && line.cardState === 'pending');
+/** Whether a card of `askerId` waits among the messages: nobody else's card is one they can press. */
+const hasWaitingCard = (askerId: number, ...parts: (readonly ContextLine[])[]): boolean =>
+  parts.flat().some((line) => line.card && line.cardState === 'pending' && line.cardAskerId === askerId);
 
 export class Assistant {
   private readonly limiter = new RateLimiter();
@@ -686,7 +688,10 @@ export class Assistant {
     // A turn is bound to one group, so a card of another group than the quoted answer is not told.
     const facts = turn.context.turn;
     const corrected = newest !== null && oneGroup(facts?.quoted, newest.origins) ? newest : null;
-    if (facts !== undefined && corrected !== null) facts.quoted = joinOrigins(facts.quoted, corrected.origins);
+    if (facts !== undefined && corrected !== null) {
+      facts.quoted = joinOrigins(facts.quoted, corrected.origins);
+      facts.namedCard = corrected.id;
+    }
     // Undefined outside a private conversation, and once the API refused the request it was in.
     let history = built;
     const lookups: Lookups = { historyCalls: 0, gaveResult: false, summaryHeld: false, searchFailed: false, badCalls: [], repaired: 0 };
@@ -969,8 +974,11 @@ export class Assistant {
       if (cardsPosted > 0) {
         const { notDone, rest } = splitNotDone(text);
         if (rest.length === 0 || (!lookups.summaryHeld && restatesCard(rest, failedTools))) {
-          logger.info({ event: 'answer_withheld', cards: cardsPosted, not_done: notDone.length > 0 }, 'the text beside a posted card is withheld');
-          return { ...finish(notDone), withheld: true };
+          // The turn's one card says itself what is not on it, so an answer of such lines alone would say it twice. A tool
+          // that failed may be told in them only: the card was written before the model knew of it.
+          const onCard = rest.length === 0 && cardsPosted === 1 && turn.context.turn?.cards?.saysNotIncluded === true && failedTools === lookups.repaired;
+          logger.info({ event: 'answer_withheld', cards: cardsPosted, not_done: notDone.length > 0, on_card: onCard }, 'the text beside a posted card is withheld');
+          return { ...finish(onCard ? '' : notDone), withheld: true };
         }
       }
       if (text.length === 0) return noOther('noAnswer');
@@ -1247,7 +1255,7 @@ export class Assistant {
     const { recent, older } = await this.options.memory.context(key);
     const [blocks] = await this.surroundings(turn, key, recent, async () => ({ summary: null, brief: older.length === 0 ? null : await this.briefOf(turn, key, older), older, gap: false }));
     if (recent.length > 0) blocks.push(`${RECENT_BLOCK}\n${transcript(recent, markedAsker(key))}`);
-    return { blocks, cardWaits: hasWaitingCard(older, recent) };
+    return { blocks, cardWaits: hasWaitingCard(key.askerId, older, recent) };
   }
 
   /** A private conversation: its history as earlier messages of the request, and as blocks what `surroundings` gives and the state of its cards and reactions. */
@@ -1259,7 +1267,7 @@ export class Assistant {
     if (states.length > 0) blocks.push(`${STATES_BLOCK}\n${states.join('\n')}`);
     return {
       blocks,
-      cardWaits: hasWaitingCard(older, history),
+      cardWaits: hasWaitingCard(key.askerId, older, history),
       history: {
         messages: historyMessages(history, HISTORY_INTRO, markedAsker(key), summary === null ? null : `${SUMMARY_BLOCK}\n  ${indentLaterLines(summary)}`),
         rows: history.length,

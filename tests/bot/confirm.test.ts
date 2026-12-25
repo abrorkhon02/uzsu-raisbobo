@@ -138,26 +138,42 @@ describe('a write tool', () => {
     expect(h.linear.mutations).toEqual([DUE_UPDATE, DUE_ATTRIBUTION]);
   });
 
-  it('cannot run once the card has expired, and the card says so', async () => {
+  it.each([
+    ['runs for an asker still in the group', 'member', [DUE_UPDATE, DUE_ATTRIBUTION]],
+    ['does nothing for one who just left it', 'left', []],
+  ] as const)('asks the rank fresh 59 minutes after it was posted: it %s', async (_, status, changes) => {
     const card = await proposeDueDate();
-    h.now.value = new Date(h.now.value.getTime() + 10 * MINUTE);
+    h.now.value = new Date(h.now.value.getTime() + 59 * MINUTE);
+    // A message just before leaves the rank in the cache, which the press must not take.
+    h.model.script(text('ok'));
+    await h.send(privateText(TG.amina, 'hello'));
+    h.tg.setStatus(GROUP_ID, TG.amina.id, status);
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(h.linear.mutations).toEqual(changes);
+  });
+
+  it.each([60, 61])('cannot run %i minutes after it was posted, and the card says so', async (minutes) => {
+    const card = await proposeDueDate();
+    h.now.value = new Date(h.now.value.getTime() + minutes * MINUTE);
 
     await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([]);
     expect(h.tg.toasts).toEqual([toast.expired]);
-    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('OPS-12: ⏳ Expired');
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('OPS-12: ⏳ Not confirmed in time, nothing changed.');
     expect((await h.actionLog()).map((e) => e.outcome)).toEqual(['expired']);
   });
 
   it('is expired by the minute sweep when nobody presses', async () => {
     const card = await proposeDueDate();
 
-    await h.advance(9 * MINUTE);
+    await h.advance(59 * MINUTE);
     expect(h.tg.message(TG.amina.id, card.messageId).buttons).toHaveLength(3);
     await h.advance(1 * MINUTE);
 
-    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: 'OPS-12: ⏳ Expired', buttons: [] });
+    expect(h.tg.message(TG.amina.id, card.messageId)).toMatchObject({ text: 'OPS-12: ⏳ Not confirmed in time, nothing changed.', buttons: [] });
     await h.press(TG.amina, card, '✅ Do it');
     expect(h.linear.mutations).toEqual([]);
     expect(h.tg.toasts).toEqual([toast.expired]);

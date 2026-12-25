@@ -1,15 +1,16 @@
 import type { Clock } from '../clock';
-import { MAX_LABEL_NAME_CHARS, MAX_TITLE_CHARS } from '../tools/definitions';
+import { MAX_LABEL_NAME_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS } from '../tools/definitions';
 import { cardStatus, linearStatus, updateIssuesStatus } from '../copy';
 import { KeyedLock } from '../keyedLock';
 import { recordUnloggedOfficerChange } from '../linear/officerScope';
+import { redactEmails } from '../notion/write';
 import { LinearError, priorityLabel, type Authorize, type LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
 import type { ActionLogEntry, PendingAction, Store } from '../store/types';
 import { escapeHtml, singleLine, truncate } from '../text';
-import { type ActionPayload, type CardNote, type CardState, type ExecutionResult, type FoundNote, type IssuesItemResult, type LinearNote, type BatchPayload, type BatchStep, isLeftOut, stepPayload, stepsToRun } from '../tools/actions';
+import { type ActionPayload, type CardState, type ExecutionResult, type FoundNote, type IssuesItemResult, type BatchPayload, type BatchStep, isLeftOut, stepPayload, stepsToRun } from '../tools/actions';
 import type { LookupLog } from '../access';
 import type { BatchPage, BatchResult, ShownResult } from './batchPages';
 import { builtResults, cardEnd, finishKeeping, type CardEnd, type CardResult } from './cardEnd';
@@ -25,6 +26,17 @@ export const MAX_RESULT_LINKS = 5;
 /** A name or title from Linear or the config, as one card row may show it. */
 export function shown(text: string, max: number = MAX_NAME_ON_CARD): string {
   return truncate(singleLine(text), max);
+}
+
+/** What a list card says was asked for and is not on it, as plain text without an e-mail address; null when it says nothing. */
+export function notIncludedNote({ notIncluded }: BatchPayload): string | null {
+  return notIncluded === undefined ? null : shown(redactEmails(notIncluded), MAX_NOT_INCLUDED_CHARS) || null;
+}
+
+/** The last line of a list card for `notIncludedNote`, escaped HTML; none when there is no note. */
+export function notIncludedLines(payload: BatchPayload): string[] {
+  const note = notIncludedNote(payload);
+  return note === null ? [] : [`${updateIssuesStatus.notIncluded} ${escapeHtml(note)}`];
 }
 
 /** A date as "18 Dec", with the year ("18 Dec 2027") when it is not `today`'s year; the text itself when it is not a calendar date. */
@@ -73,10 +85,6 @@ export function issueDoneLines(item: IssueChangeFields & { identifier: string; s
 /** Ends a short result with a period unless it already ends with punctuation. */
 export function sentence(text: string): string {
   return /[.!?]$/.test(text) ? text : `${text}.`;
-}
-
-function isLinearRejection(note: CardNote | undefined): note is LinearNote {
-  return note !== undefined && Object.prototype.hasOwnProperty.call(linearStatus.rejected, note);
 }
 
 /** What a step is about on its result line: the issue identifier, the created issue's key, or the new title. */
@@ -155,39 +163,30 @@ export function batchProblemLines(payload: BatchPayload, results: readonly Issue
  * steps the asker left out are named in the left-out line at the end. On a
  * card of several pages (`page` given) a result with a line for each step
  * shows the lines of that page under "Page N of M", and the first page also the
- * steps of later pages that did not succeed (`page.elsewhere`); a card that ended without
- * results (expired, interrupted by a restart) is too long to list step by step
- * and shows one line for all its changes.
+ * steps of later pages that did not succeed (`page.elsewhere`). A card
+ * that ended without results (expired, interrupted by a restart) shows
+ * one line for all its changes, however many pages it had; what they were stays
+ * in the chat memory (`batchTitles`).
  */
 export function batchResultText(
   payload: BatchPayload,
   state: CardState,
   today: string | undefined,
-  note: CardNote | undefined,
   results: readonly IssuesItemResult[] | undefined,
   page?: BatchPage,
 ): string {
   const chosen = stepsToRun(payload);
-  const interruptedLine = (steps: readonly BatchStep[]): string => {
-    const targets = steps.map((step) => {
-      const target = stepTarget(step);
-      const url = stepUrl(step);
-      return url === null ? target : `<a href="${escapeHtml(url)}">${target}</a>`;
-    });
-    return `${updateIssuesStatus.interrupted} ${targets.join(', ')}`;
-  };
   const paged = page !== undefined && page.pages > 1;
   const from = paged ? page.from : 0;
   const to = paged ? page.to : payload.steps.length;
   const pageLine = paged ? [updateIssuesStatus.page(page.index + 1, page.pages)] : [];
   const leftOut = payload.steps.slice(from, to).filter((_, offset) => isLeftOut(payload, from + offset));
   const leftOutLine = leftOut.length === 0 ? [] : [`${updateIssuesStatus.leftOut} ${leftOut.map((step) => stepTarget(step)).join(', ')}`];
+  // Only a card that lists its results still says what it did not hold: one that ended without a run is asked for again.
+  const noteLine = notIncludedLines(payload);
   const listed = results !== undefined && (state === 'done' || state === 'failed' || state === 'interrupted');
-  if (paged && !listed && state !== 'cancelled') {
-    const total = escapeHtml(`${chosen.length} Linear ${chosen.length === 1 ? 'change' : 'changes'}`);
-    return state === 'interrupted' ? `${updateIssuesStatus.interrupted} ${total}` : `${total}: ${cardStatus[state] ?? ''}`;
-  }
-  if (state === 'interrupted' && results === undefined) return [interruptedLine(chosen), ...leftOutLine].join('\n');
+  if (state === 'expired') return updateIssuesStatus.expired(chosen.length, chosen.every((step) => step.action === 'create'));
+  if (state === 'interrupted' && !listed) return `${updateIssuesStatus.interrupted} ${interruptedTargets(payload, from, to)}`;
   if (results !== undefined && listed) {
     const own = batchProblemLines(payload, results, from, to, state !== 'interrupted');
     const elsewhere = page?.elsewhere;
@@ -202,12 +201,52 @@ export function batchResultText(
       else if (state === 'interrupted' && result?.state !== 'failed' && result?.state !== 'unknown') unrun.push(stepTarget(step));
     }
     if (unrun.length > 0) lines.push(`${updateIssuesStatus.notChanged} ${unrun.join(', ')}`);
-    return [...pageLine, ...lines, ...leftOutLine].join('\n');
+    return [...pageLine, ...lines, ...leftOutLine, ...noteLine].join('\n');
   }
   if (state === 'cancelled') return cardStatus.cancelled;
-  if (state === 'done') return [...chosen.map((step) => stepDoneLine(step, { state: 'done' }, today)), ...leftOutLine].join('\n');
-  const status = state === 'failed' && isLinearRejection(note) ? linearStatus.rejected[note] : cardStatus[state];
-  return status === null ? '' : [...chosen.map((step) => `${stepTarget(step)}: ${status}`), ...leftOutLine].join('\n');
+  if (state === 'done') return [...chosen.map((step) => stepDoneLine(step, { state: 'done' }, today)), ...leftOutLine, ...noteLine].join('\n');
+  // A waiting card has no result yet, and a failed run always comes with its results.
+  return '';
+}
+
+const changeCount = (count: number): string => `${count} Linear ${count === 1 ? 'change' : 'changes'}`;
+
+/** The most new tasks the line of a broken-off run names. */
+const MAX_NEW_TASKS_NAMED = 10;
+
+/**
+ * What to check in Linear after a broken-off run, of the steps from `from` up to `to`, the page the chat had seen: each
+ * existing issue with its link, then the new tasks by title, and how many changes of the whole run are not named.
+ */
+function interruptedTargets(payload: BatchPayload, from: number, to: number): string {
+  const steps = payload.steps.slice(from, to).filter((_, offset) => !isLeftOut(payload, from + offset));
+  const existing = steps.filter((step) => step.action !== 'create').map((step) => {
+    const url = stepUrl(step);
+    return url === null ? stepTarget(step) : `<a href="${escapeHtml(url)}">${stepTarget(step)}</a>`;
+  });
+  const created = steps.filter((step) => step.action === 'create').slice(0, MAX_NEW_TASKS_NAMED).map((step) => stepTarget(step));
+  const names = [...existing, ...created];
+  const more = stepsToRun(payload).length - names.length;
+  if (names.length === 0) return changeCount(more);
+  return `${names.join(', ')}${more === 0 ? '' : ` ${updateIssuesStatus.more(more)}`}`;
+}
+
+/** The most the memory of a card repeats of the names of its changes. */
+const MAX_TITLES_IN_MEMORY = 3000;
+
+/**
+ * What the changes of a list that ended without results were about, as plain text for the chat memory, without addresses.
+ * Only what the posted card had shown: of a card of several pages its first one (`page`), since the others were never
+ * open to the whole chat. Null for any other end.
+ */
+export function batchTitles(payload: BatchPayload, state: CardState, results: readonly IssuesItemResult[] | undefined, page?: BatchPage): string | null {
+  if (results !== undefined || (state !== 'expired' && state !== 'interrupted')) return null;
+  const listed = payload.steps.slice(page?.from ?? 0, page?.to).filter((_, offset) => !isLeftOut(payload, (page?.from ?? 0) + offset));
+  const names = listed.map((step) => {
+    const title = shown(redactEmails(step.title), MAX_TITLE_ON_CARD);
+    return step.action === 'create' ? title : `${shown(step.identifier, 32)} ${title}`.trimEnd();
+  });
+  return truncate(names.join('; '), MAX_TITLES_IN_MEMORY);
 }
 
 /**

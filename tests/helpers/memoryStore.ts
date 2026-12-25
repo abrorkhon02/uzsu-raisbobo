@@ -120,9 +120,9 @@ function cardStateOf(actions: Iterable<PendingAction>, message: { chatId: number
   return {};
 }
 
-/** The same with when the action ended, as a context read gives it. */
-function cardOf(actions: Iterable<PendingAction>, message: { chatId: number; messageId: number }): { cardState?: PendingAction['state']; cardEndedAt?: Date } {
-  for (const action of actions) if (action.chatId === message.chatId && action.cardMessageId === message.messageId) return { cardState: action.state, ...(action.resolvedAt === null ? {} : { cardEndedAt: action.resolvedAt }) };
+/** The same with who asked for the card and when the action ended, as a context read gives it. */
+function cardOf(actions: Iterable<PendingAction>, message: { chatId: number; messageId: number }): { cardState?: PendingAction['state']; cardAskerId?: number; cardEndedAt?: Date } {
+  for (const action of actions) if (action.chatId === message.chatId && action.cardMessageId === message.messageId) return { cardState: action.state, cardAskerId: action.telegramUserId, ...(action.resolvedAt === null ? {} : { cardEndedAt: action.resolvedAt }) };
   return {};
 }
 

@@ -54,6 +54,69 @@ describe('two or more actions of a turn', () => {
     expect(page.kard().querySelectorAll('.rows .rs')[0]!.textContent).toBe(line);
   });
 
+  const NOTE = 'the budget, <b>no team</b>';
+  it.each([
+    ['under its steps', ['Tea', 'Hall'], '.bnote'],
+    ['under the words of its only step', ['Tea'], '.slide'],
+  ])('say as text what is not on a list card, %s, and no more once it has ended', async (_where, titles, place) => {
+    const { server, page } = await listOf([card('list', 3, { kind: 'linear_batch', notIncluded: NOTE, items: titles.map((title) => item(title)) })]);
+
+    expect(page.kard().querySelector(place)!.querySelectorAll('.notin').map((node) => node.textContent)).toEqual([`Not included: ${NOTE}`]);
+
+    server.end('list', 'expired');
+    await checked();
+    await settled();
+
+    expect(page.kard().querySelectorAll('.notin')).toHaveLength(0);
+  });
+
+  it('say it on every one of the actions once each is checked', async () => {
+    const { page } = await listOf([card('list', 3, { kind: 'linear_batch', notIncluded: NOTE, items: ['Tea', 'Hall'].map((title) => item(title)) })]);
+
+    await page.press('Check each');
+
+    expect(page.slides().map((slide) => slide.querySelectorAll('.notin').map((node) => node.textContent))).toEqual([[`Not included: ${NOTE}`], [`Not included: ${NOTE}`]]);
+  });
+
+  const HALF = [{ what: 'New task in Linear', title: 'Tea', state: 'done' }, { what: 'New task in Linear', title: 'Hall', state: 'unconfirmed' }];
+  it.each([
+    ['done', undefined, 1],
+    ['partly', HALF, 1],
+    ['failed', undefined, 1],
+    ['unconfirmed', HALF, 1],
+    ['unconfirmed', undefined, 0],
+    ['skipped', undefined, 0],
+  ])('say what was not on a list card that ended %s with the results %j as often as its message does: %i', async (state, results, times) => {
+    const { server, page } = await listOf([card('list', 3, { kind: 'linear_batch', notIncluded: NOTE, items: ['Tea', 'Hall'].map((title) => item(title)) })]);
+
+    server.end('list', state, results === undefined ? {} : { results });
+    await checked();
+    await settled();
+
+    expect(page.kard().querySelectorAll('.notin').map((node) => node.textContent)).toEqual(Array.from({ length: times }, () => `Not included: ${NOTE}`));
+  });
+
+  it('say once, where the buttons were, that nobody confirmed them in time', async () => {
+    const { server, page } = await listOf([card('list', 3, { kind: 'linear_batch', items: ['Tea', 'Hall'].map((title) => item(title)) })]);
+
+    server.end('list', 'expired');
+    await checked();
+    await settled();
+
+    expect(page.kard().querySelector('.bfoot')!.textContent).toBe('Not confirmed in time. Nothing was changed.');
+  });
+
+  it('do not say that nothing was changed when one of them was done', async () => {
+    const { server, page } = await listOf();
+
+    server.end('OPS-1', 'done');
+    for (const name of ['OPS-2', 'OPS-3', 'OPS-4']) server.end(name, 'expired');
+    await checked();
+    await settled();
+
+    expect(page.kard().querySelector('.bfoot')!.textContent).toBe('');
+  });
+
   it('leave a row out and bring it back, and do the rest', async () => {
     const { page } = await listOf();
 

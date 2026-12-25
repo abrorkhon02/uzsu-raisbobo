@@ -84,6 +84,49 @@ describe('linear_batch for an exec', () => {
     expect(shown.buttons.map((button) => button.text)).toEqual(['Open OPS-101', 'Open OPS-102', 'Open OPS-103', 'Open OPS-104', 'Open OPS-105']);
   });
 
+  it('says on the card of seven steps what is not on it, sends no other message, and still says it once done', async () => {
+    const steps = NAMES.map((name) => ({ action: 'create', team: 'OPS', title: `Homework for ${name}`, due_date: '2026-12-22' }));
+    h.model.script(
+      tool('linear_batch', { steps, not_included: 'adding Hana to Linear, she was invited yesterday' }),
+      text('Not done: adding Hana to Linear, she was invited yesterday.'),
+    );
+    await h.send(privateText(TG.amina, 'Create the homework issues for the seven circle members and add Hana to Linear.'));
+
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([card.text]);
+    expect(card.text.split('\n').slice(-2)).toEqual(['Tue 22 Dec', 'Not included: adding Hana to Linear, she was invited yesterday']);
+
+    await h.press(TG.amina, card, confirmLabel(card));
+
+    expect(h.tg.message(TG.amina.id, card.messageId).text.split('\n').slice(-2)).toEqual(['Created OPS-107: Homework for Gus.', 'Not included: adding Hana to Linear, she was invited yesterday']);
+  });
+
+  it('sends nothing beside the card when the only call that failed was made again and went through', async () => {
+    const steps = ['Tea', 'Hall'].map((title) => ({ action: 'create', team: 'OPS', title, no_due_date: true }));
+    h.model.script(tool('linear_batch', { steps, not_included: 'n'.repeat(301) }), tool('linear_batch', { steps, not_included: 'the budget' }), text('Not done: the budget.'));
+    await h.send(privateText(TG.amina, 'Tea, hall and the budget.'));
+
+    expect(h.tg.textsTo(TG.amina.id)).toEqual([h.tg.cardsIn(TG.amina.id)[0]!.text]);
+  });
+
+  it('shows the note on what is not on the card without its address, its link not to be opened and its markup as text', async () => {
+    const steps = ['Tea', 'Hall'].map((title) => ({ action: 'create', team: 'OPS', title, no_due_date: true }));
+    h.model.script(tool('linear_batch', { steps, not_included: 'the invite of guest@example.test,\nsee <b>https://a.bc</b>' }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'Tea, hall and the invite.'));
+
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    expect(card.text.split('\n').at(-1)).toBe('Not included: the invite of [redacted email] see <b>https[:]//a[.]bc</b>');
+    expect(card.html.split('\n').at(-1)).toBe('Not included: the invite of [redacted email] see &lt;b&gt;https[:]//a[.]bc&lt;/b&gt;');
+  });
+
+  it('takes a note of 300 characters on what is not on the card and posts no card for one of 301', async () => {
+    const steps = ['Tea', 'Hall'].map((title) => ({ action: 'create', team: 'OPS', title, no_due_date: true }));
+    h.model.script(tool('linear_batch', { steps, not_included: 'n'.repeat(301) }), tool('linear_batch', { steps, not_included: 'm'.repeat(300) }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'Tea, hall and the rest.'));
+
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text.split('\n').at(-1))).toEqual([`Not included: ${'m'.repeat(300)}`]);
+  });
+
   it('runs a create, an update and a comment from one card in order', async () => {
     addIssue(h, 'OPS-12', 'Book the hall', '2026-11-10');
     addIssue(h, 'OPS-13', 'Order tea', null);
@@ -423,7 +466,7 @@ describe('linear_batch card limit by tier', () => {
     expect(JSON.parse(target.model.toolResults(1)[0]!.content as string)).toEqual({
       status: 'awaiting_confirmation',
       not_on_card: ['4 more changes are not on this card; send them in your next message.'],
-      note: 'The lines in not_on_card are added in front of your answer by the bot. Do not mention them: write nothing about steps that are not on the card, did not fit or were not done, how many they are, or how many steps a card holds. Something you did not put in the call yourself still gets its own "Not done:" line.',
+      note: 'The lines in not_on_card are added in front of your answer by the bot. Do not mention them: write nothing about steps that are not on the card, did not fit or were not done, how many they are, or how many steps a card holds. Something you did not put in the call yourself is said on the card when you gave it in not_included; when you did not, it gets its own "Not done:" line.',
     });
   });
 
@@ -491,11 +534,12 @@ describe('linear_batch card limit by tier', () => {
 
 describe('linear_batch card pages', () => {
   it('shows page 1 with a Next button, shows page 2 on Next, and runs all 30 steps on Do it', async () => {
-    h.model.script(tool('linear_batch', { steps: tasks(30, DETAIL) }), text('Card is waiting.'));
+    h.model.script(tool('linear_batch', { steps: tasks(30, DETAIL), not_included: 'the budget, it has no team' }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'Thirty tasks.'));
 
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     expect(card.text.split('\n')[0]).toBe('30 new tasks · page 1 of 2');
+    expect(card.text.split('\n').at(-1)).toBe('Not included: the budget, it has no team');
     expect(card.buttons.map((button) => button.text)).toEqual(['Next ›', '✅ Create 30', 'Cancel']);
     const first = stepNumbers(card.text);
     expect(first[0]).toBe(1);
@@ -507,6 +551,7 @@ describe('linear_batch card pages', () => {
     expect(second.text.split('\n')[0]).toBe('30 new tasks · page 2 of 2');
     expect(stepNumbers(second.text)).toEqual(Array.from({ length: 30 - first.length }, (_, index) => first.length + index + 1));
     expect(second.text).toContain(DETAIL);
+    expect(second.text.split('\n').at(-1)).toBe('Not included: the budget, it has no team');
     expect(second.buttons.map((button) => button.text)).toEqual(['‹ Previous', '✅ Create 30', 'Cancel']);
     expect(h.linear.mutations).toEqual([]);
 
@@ -521,7 +566,7 @@ describe('linear_batch card pages', () => {
 
     const last = h.tg.message(TG.amina.id, card.messageId);
     expect(last.text.split('\n')[0]).toBe('Page 2 of 2');
-    expect(last.text.endsWith('Created OPS-130: Task 30.')).toBe(true);
+    expect(last.text.endsWith('Created OPS-130: Task 30.\nNot included: the budget, it has no team')).toBe(true);
     expect(last.buttons[0]!.text).toBe('‹ Previous');
   });
 
@@ -844,7 +889,7 @@ describe('linear_batch pages after the asker lost the exec tier', () => {
     h.model.script(tool('linear_batch', { steps: tasks(30, DETAIL) }), text('Card is waiting.'));
     await h.send(privateText(TG.amina, 'Thirty tasks.'));
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
-    h.now.value = new Date(h.now.value.getTime() + 11 * 60 * 1000);
+    h.now.value = new Date(h.now.value.getTime() + 61 * 60 * 1000);
 
     await h.press(TG.amina, card, 'Next ›');
 

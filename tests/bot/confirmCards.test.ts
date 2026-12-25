@@ -170,14 +170,23 @@ describe('the cards of a conversation', () => {
     expect((await shown(s, { conversation: TRIP })).mark).not.toBe(ended.mark);
   });
 
+  it('read as one line in the history once a list expired, without what the model reads of it', async () => {
+    const s = await start();
+    const { messageId } = await card(s, { name: 'linear_batch', input: { steps: [{ action: 'create', team: 'OPS', title: 'Order the tea' }, { action: 'create', team: 'OPS', title: 'Book a van' }] } });
+    await s.h.advance(60 * MINUTE);
+
+    const { rows } = JSON.parse((await call(s, 'history', {})).body) as { rows: { id: number; markdown: string }[] };
+    expect(rows.find((row) => row.id === messageId)!.markdown).toBe('⏳ Not confirmed in time. 2 tasks were not created. Ask me again for a new card.');
+  });
+
   it('read as expired at the minute their time is over, before the sweep has ended them', async () => {
     const s = await start();
     const { id, messageId } = await card(s, DUE);
     const asked = s.h.now.value.getTime();
 
-    s.h.now.value = new Date(asked + 10 * MINUTE - 1);
+    s.h.now.value = new Date(asked + 60 * MINUTE - 1);
     expect(await listedIn(s)).toEqual([[id, 'waiting']]);
-    s.h.now.value = new Date(asked + 10 * MINUTE);
+    s.h.now.value = new Date(asked + 60 * MINUTE);
     expect((await shown(s)).cards).toEqual([{ id, messageId, kind: 'set_due_date', state: 'expired' }]);
     expect((await s.h.rawStore.getPending(id))?.state).toBe('pending');
   });
@@ -370,7 +379,7 @@ describe('Do all', () => {
   it('answers expired for a card that expired, and does not run it', async () => {
     const s = await start();
     const { id } = await card(s, DUE);
-    s.h.now.value = new Date(s.h.now.value.getTime() + 10 * MINUTE);
+    s.h.now.value = new Date(s.h.now.value.getTime() + 60 * MINUTE);
 
     expect(await confirm(s, { cards: [id] })).toEqual([200, { cards: [{ id, state: 'expired' }] }]);
     expect(updates(s)).toEqual([]);
@@ -1141,7 +1150,7 @@ describe('the answer of a pressed card', () => {
       async () => {
         const s = await start();
         const arranged = await pressed(s, DUE);
-        s.h.now.value = new Date(s.h.now.value.getTime() + 10 * MINUTE);
+        s.h.now.value = new Date(s.h.now.value.getTime() + 60 * MINUTE);
         return arranged;
       },
     ],
@@ -1289,7 +1298,7 @@ async function stored({ h }: Started, payload: { kind: PendingKind } & Record<st
   await exchange(h, null, row, 'card', userId, { card: true, ...(userId === AMINA ? {} : { rank: 'officer' as const }) });
   const id = `99999999-9999-4999-8999-${String(inserted).padStart(12, '0')}`;
   const createdAt = h.now.value;
-  await h.rawStore.createPending({ id, telegramUserId: userId, chatId, kind: payload.kind, payload, createdAt, expiresAt: new Date(createdAt.getTime() + 10 * MINUTE) });
+  await h.rawStore.createPending({ id, telegramUserId: userId, chatId, kind: payload.kind, payload, createdAt, expiresAt: new Date(createdAt.getTime() + 60 * MINUTE) });
   await h.rawStore.setCardMessage(id, row + 1);
   return id;
 }
