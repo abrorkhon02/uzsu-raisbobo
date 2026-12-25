@@ -399,6 +399,21 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'The daily brief now starts with your meetings of the day, and in the Mini App it is a card you can read at a glance.',
     ],
   },
+  {
+    id: '2026-12-25-1',
+    version: '0.35',
+    date: '2026-12-25',
+    title: 'Routines',
+    items: [
+      'Tell Rais to do something regularly, such as "every Friday at 17:00 list what is still open", and he does it by himself. This is for executives and leadership.',
+      'Add "only when it matters" and he stays quiet when there is nothing to say.',
+      'Routines and reminders now have a page each. Type / and choose Routines or Reminders to change them, or to switch one on or off.',
+      'The same new task for people on several boards is one card.',
+      'When the iPhone keeps the microphone from Rais, the message about it has an Allow button that leads to the switch.',
+      'The card of an invite to Linear says which role the person gets. While the workspace is on the free plan, that is admin.',
+      'After an invite that failed, "try again" is enough. Rais no longer asks for the name a second time.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

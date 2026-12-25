@@ -4,41 +4,42 @@
 
 import './press.js?v=0d2309d2454c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
-import { cut, TEXT_MAX } from './formSheet.js?v=a7de14ccfc00';
-import { skillSheet } from './skillSheet.js?v=ac3d6325328a';
+import { cut, TEXT_MAX } from './formSheet.js?v=708d9439d35c';
+import { skillSheet } from './skillSheet.js?v=0dbb05adad7c';
 import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
 import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=4a4feb8aeece';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
 import { sourceLayers, sourceRow } from './sources.js?v=194a698bdcdb';
 import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=16021a93e540';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
-import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uuid } from './files.js?v=451ddda1ff90';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uuid } from './files.js?v=1eb2172d92c2';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=22ceab49f190';
 import { longTexts } from './fold.js?v=3541a342c526';
 import { messageJump, takePlace } from './launchPlace.js?v=f13635a3d24a';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
-import { attachMenu, trayDrawing } from './attach.js?v=24bfc3cf2dbc';
+import { attachMenu, trayDrawing } from './attach.js?v=ad89047f5dd0';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=00a5fd78781e';
 import { remindersPage, routinesPage } from './routines.js?v=9b4fb6fa4afd';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=69b1e8f5ee38';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=95bd08046409';
 import { briefBlocks, isBrief } from './brief.js?v=29707cfe84fb';
 import { feedbackForm } from './feedbackForm.js?v=3ab1a4a117e3';
 import { feedbackCases } from './feedbackCases.js?v=b84480887256';
-import { chatCalls, conversationStore } from './conversations.js?v=37f1e707b3f2';
-import { threadViews } from './thread.js?v=64caf53bdcb5';
+import { chatCalls, conversationStore } from './conversations.js?v=9e73e0845046';
+import { threadViews } from './thread.js?v=91d8fcf3011a';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, readPicks, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=118122c169c8';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=d8f49c79d5f4';
+import { DELETE_FAILED, navigation } from './menu.js?v=2bf6e45557be';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=c93610c956bb';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=3896d4e1ea03';
+import { micAccess } from './micAccess.js?v=78b92dc1e101';
 import { cardsView } from './cards.js?v=8a9f0c2393b3';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=1f37af9ad8cf';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=c7042c486b3d';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=28a06dd8ac4f';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=3564a55b735a';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
@@ -1214,7 +1215,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const voiceChip = (name, error) => {
     return { key: `f${nextSerial()}`, kind: 'other', name, format: '', size: 0, status: 'error', error, voice: true };
   };
-  const voiceNote = (line) => set({ tray: [...state.tray.filter((file) => file.voice !== true), voiceChip('Microphone', line)] });
+  const voiceNote = (line, { allow = false } = {}) => set({ tray: [...state.tray.filter((file) => file.voice !== true), { ...voiceChip('Microphone', line), allow }] });
   const clearVoiceNote = () => state.tray.some((file) => file.voice === true) && set({ tray: state.tray.filter((file) => file.voice !== true) });
 
   /** Takes the place of the one send while a recording is being finished; sendVoice gives it back. */
@@ -2914,6 +2915,7 @@ function boot() {
   /** The chat a recording was made in, which is where it goes. */
   let recordingFor = null;
   const player = voicePlayer({ root: msgs, voiceOf: (key) => chat.state.rows.find((row) => row.voice?.key === key)?.voice ?? null, blocked: () => recorder.running(), reduced });
+  const micSwitch = micAccess(globalThis.Telegram?.WebView, () => chat.clearVoiceNote());
   const recorder = voiceComposer({
     nodes: recNodes,
     reduced,
@@ -2929,7 +2931,12 @@ function boot() {
       player.stop();
     },
     started: () => player.stop(),
-    refused: (line) => chat.voiceNote(line),
+    refused: async (line, denied) => {
+      const asked = chat;
+      const allow = denied && (await micSwitch.refused().catch(() => false));
+      // Another tap on the microphone is under way by now: the line would be about the one before.
+      if (!recorder.active()) asked.voiceNote(line, { allow });
+    },
     announce: say,
     // The field may hold the draft of another chat by now.
     closed: () => autosize({ instant: true }),
@@ -5120,6 +5127,7 @@ function boot() {
       folds.toggle(target);
     }
     else if (action === 'file-remove') chat.removeFile(id);
+    else if (action === 'mic-allow') micSwitch.open();
     else if (action === 'file-cancel') chat.cancelFile(id);
     else if (action === 'skill-edit') {
       const own = mention.skillList()?.find((item) => item.title === undefined && item.id === id);

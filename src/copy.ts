@@ -321,8 +321,8 @@ export const linearStatus = {
 /** The status lines of a Linear invite card that ended without the change it showed. */
 export const inviteStatus = {
   failed: '⚠️ Linear did not confirm. Check the team or project before retrying.',
-  /** The key of one workspace is not an admin key, so it cannot invite or add people. */
-  noAdmin: (workspace: string | null): string => `⚠️ Rais's Linear key in ${workspace ?? 'this workspace'} cannot invite people. A workspace admin needs to give Rais an admin key.`,
+  /** Linear itself said no, for the key, the plan or the role; it does not say which in words that can be shown. */
+  refused: (workspace: string | null): string => `⚠️ Linear refused this${workspace === null ? '' : ` in ${workspace}`}. Nothing changed.`,
   /** A new address that already has an open invite: no second one was sent. */
   pending: (person: string): string => `${person} already has a pending Linear invite. Nothing changed.`,
   /** A new address that already belongs to a Linear user: no invite was sent. */

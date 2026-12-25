@@ -49,6 +49,8 @@ export interface OpenOptions {
   layoutHeight?: number;
   /** What the browser offers on top of its language, such as the microphone and the clipboard. */
   navigator?: Record<string, unknown>;
+  /** What a version of Telegram that knows these requests answers to each, as [event, data]. */
+  webView?: Record<string, [string, unknown]>;
   /** The content height of the elements a test cares about, there from the first draw. */
   layout?: (element: FakeElement) => number | undefined;
 }
@@ -163,7 +165,19 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
     vi.stubGlobal('scrollTo', () => {});
   }
   vi.stubGlobal('location', { pathname: options.pathname ?? '/', hash: '#tgWebAppData=TEST', assign: (url: string) => navigations.push(url), replace: (url: string) => navigations.push(url) });
-  vi.stubGlobal('Telegram', { WebApp: webApp });
+  const posted: string[] = [];
+  const viewEvents = new Map<string, Set<(type: string, data: unknown) => void>>();
+  const emitView = (type: string, data: unknown): void => [...(viewEvents.get(type) ?? [])].forEach((listener) => listener(type, data));
+  const webView = {
+    onEvent: (type: string, listener: (type: string, data: unknown) => void) => viewEvents.set(type, (viewEvents.get(type) ?? new Set()).add(listener)),
+    offEvent: (type: string, listener: (type: string, data: unknown) => void) => viewEvents.get(type)?.delete(listener),
+    postEvent: (type: string) => {
+      posted.push(type);
+      const answer = options.webView?.[type];
+      if (answer !== undefined) emitView(...answer);
+    },
+  };
+  vi.stubGlobal('Telegram', { WebApp: webApp, WebView: webView });
   vi.stubGlobal('visualViewport', viewport);
   vi.stubGlobal('sessionStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -212,6 +226,9 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
     navigations,
     storage,
     closes: () => closes,
+    /** The names of the raw requests to Telegram, in order, and an event of its answer. */
+    posted,
+    emitView,
     /** Telegram's Back button. */
     async back(): Promise<void> {
       back();
