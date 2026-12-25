@@ -78,10 +78,10 @@ export interface LookupLog {
   failed: boolean;
 }
 
-/** A list or a question that could not be decided, because Telegram did not say who is in a group: try again, never "no". */
+/** A list or a question that could not be decided, because Telegram did not say who is in a group or Notion who reads a page: try again, never "no". */
 export class MembershipUnknown extends Error {
-  constructor() {
-    super('Telegram could not say who is in a group');
+  constructor(message = 'Telegram could not say who is in a group') {
+    super(message);
     this.name = 'MembershipUnknown';
   }
 }

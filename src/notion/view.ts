@@ -265,6 +265,16 @@ class BranchView {
     return node?.kind === 'page' ? node : null;
   }
 
+  /** What the sync stored of a page, or its properties when that is empty; null for a page it has not read yet. */
+  storedWords(node: NotionTreeNode): string | null {
+    const text = this.texts.get(node.id);
+    return text === undefined ? null : this.wordsOf(node, text);
+  }
+
+  wordsOf(node: NotionTreeNode, text: string): string {
+    return text.trim() === '' ? this.props(node).map(({ name, text: said }) => `${name}: ${said}`).join('\n') : text;
+  }
+
   private readonly resolve: Resolve = (id) => {
     const node = this.open.get(id);
     if (node === undefined) return this.nodes.has(id) ? 'closed' : null;
@@ -363,6 +373,16 @@ interface PageContent {
 /** A branch as execs see it and as everybody else does. */
 type Tree = Record<'exec' | 'others', BranchView>;
 
+/** A page this person may open, as a question names it. */
+export interface NamedPage {
+  id: string;
+  title: string;
+  url: string;
+  workspace: KnowledgeWorkspace;
+  /** Its text, for the model; read from Notion only when the sync has not stored it yet. */
+  words: () => Promise<{ state: 'ok'; text: string } | Down | Closed>;
+}
+
 interface OpenBranch {
   key: KnowledgeWorkspace;
   view: BranchView;
@@ -460,16 +480,41 @@ export class NotionView {
     return { state: 'ok', items: items.slice(0, FOUND_MAX), ...(found.down.length > 0 ? { down: found.down } : {}) };
   }
 
-  async page(reader: PageReader, id: string): Promise<{ state: 'ok'; stale?: true; page: ShownPage } | Down | Closed> {
+  /** The page with this id where this person may read it. The one rule for who opens which page. */
+  private async find(reader: PageReader, id: string): Promise<(OpenBranch & { state: 'ok'; node: NotionTreeNode }) | Down | Closed> {
     const found = await this.branches(reader);
-    for (const { key, view, stale } of found?.open ?? []) {
-      const node = view.page(id);
-      if (node === null) continue;
-      const { notion } = this.options.sources.find(({ workspace }) => workspace === key)!;
-      const read = await this.contents.read(`${key}:${id}`, node.lastEditedTime.toISOString(), () => notion.pageBlocks(id, BLOCKS_MAX));
-      if (read.state !== 'ok') return read.state === 'gone' ? 'closed' : { state: 'down' };
-      return { state: 'ok', ...(stale || read.stale ? { stale: true } : {}), page: view.shownPage(node, read.value) };
+    for (const branch of found?.open ?? []) {
+      const node = branch.view.page(id);
+      if (node !== null) return { state: 'ok', ...branch, node };
     }
     return found !== null && found.down.length > 0 ? { state: 'down' } : 'closed';
+  }
+
+  private async content(key: KnowledgeWorkspace, { id, lastEditedTime }: NotionTreeNode): Promise<{ state: 'ok'; value: PageContent; stale: boolean } | Down | Closed> {
+    const { notion } = this.options.sources.find(({ workspace }) => workspace === key)!;
+    const read = await this.contents.read(`${key}:${id}`, lastEditedTime.toISOString(), () => notion.pageBlocks(id, BLOCKS_MAX));
+    return read.state === 'gone' ? 'closed' : read;
+  }
+
+  async page(reader: PageReader, id: string): Promise<{ state: 'ok'; stale?: true; page: ShownPage } | Down | Closed> {
+    const found = await this.find(reader, id);
+    if (found === 'closed' || found.state === 'down') return found;
+    const read = await this.content(found.key, found.node);
+    if (read === 'closed' || read.state === 'down') return read;
+    return { state: 'ok', ...(found.stale || read.stale ? { stale: true } : {}), page: found.view.shownPage(found.node, read.value) };
+  }
+
+  /** The same page for a question that names it, decided from the kept tree without reading the page. */
+  async opens(reader: PageReader, id: string): Promise<{ state: 'ok'; page: NamedPage } | Down | Closed> {
+    const found = await this.find(reader, id);
+    if (found === 'closed' || found.state === 'down') return found;
+    const { key, view, node } = found;
+    const words: NamedPage['words'] = async () => {
+      const stored = view.storedWords(node);
+      if (stored !== null) return { state: 'ok', text: stored };
+      const read = await this.content(key, node);
+      return read === 'closed' || read.state === 'down' ? read : { state: 'ok', text: view.wordsOf(node, blocksToText(read.value.nodes)) };
+    };
+    return { state: 'ok', page: { id: node.id, title: nameOf(node).title, url: node.url, workspace: key, words } };
   }
 }

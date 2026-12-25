@@ -194,14 +194,17 @@ function blockTrees(page) {
   };
 }
 
-const propTree = ({ name, text, url }) =>
-  el('div', { class: 'pgprop' }, el('span', { class: 'pgkey' }, name), el('span', { class: 'pgval' }, url && webAddress(url) !== null ? el('a', { href: url }, text) : text));
+const propTree = ({ name, text, url }) => {
+  const address = url ? webAddress(url) : null;
+  return el('div', { class: 'pgprop' }, el('span', { class: 'pgkey' }, name), el('span', { class: 'pgval' }, address === null ? text : el('a', { href: url }, text === url ? address.hostname : text)));
+};
 
 /**
  * Gives the view of one page on a layer. `follow(card, tone, from)` goes on to another page or group, `live` says
- * whether the view is still on the stack, and `named` runs after each draw, for what carries its title.
+ * whether the view is still on the stack, and `named` runs after each draw, for what carries its title. `ask(page)` takes
+ * the open page to the chat.
  */
-export function pageViews({ api, webApp, make }) {
+export function pageViews({ api, webApp, make, ask }) {
   /** The pages read, by id. */
   const kept = new Map();
 
@@ -252,6 +255,7 @@ export function pageViews({ api, webApp, make }) {
       heading.textContent = head.title;
       mark.textContent = glyphOf(head);
       layer.top.textContent = head.title;
+      layer.asks.hidden = page === undefined;
       const what = JSON.stringify(page ?? missed);
       if (what !== shape) {
         shape = what;
@@ -311,6 +315,7 @@ export function pageViews({ api, webApp, make }) {
       press: (action, target) => {
         if (action === 'pg-link') follow(found.links.get(target.dataset.id), tone, target);
         else if (action === 'pg-out') out();
+        else if (action === 'pg-ask' && page !== undefined) ask(page);
         else if (action === 'pg-copy') copy(target);
         else if (action === 'pg-toggle') {
           const path = target.dataset.id;

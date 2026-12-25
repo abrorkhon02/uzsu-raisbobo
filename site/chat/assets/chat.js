@@ -23,7 +23,7 @@ import { attachMenu, trayDrawing } from './attach.js?v=ad89047f5dd0';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
 import { memoryPage } from './notes.js?v=641d50337bb1';
 import { settingsPage } from './settings.js?v=c36950e91240';
-import { pagesPage } from './pages.js?v=95442d376e55';
+import { pagesPage } from './pages.js?v=392508e66760';
 import { tasksPage } from './tasks.js?v=de5dc67fd5d0';
 import { remindersPage, routinesPage } from './routines.js?v=9bf43e733ecc';
 import { examplesPage, skillsPage } from './skills.js?v=b3c4d352e74e';
@@ -4578,6 +4578,15 @@ function boot() {
     syncBack?.();
   };
 
+  /** Ask Rais on a page: one chip for what is open there at the field of the main chat, whose words stay. */
+  const askAbout = (pick) => {
+    if (!roomFor((entry === store.main ? mention.picks() : store.main.picks) ?? [], pick)) return void menu?.tell(PICKS_FULL);
+    clear(null);
+    void show(store.main);
+    mention.append(pick);
+    text.focus({ preventScroll: true });
+  };
+
   const myTasks = tasksPage({
     root,
     behind: underPages,
@@ -4589,14 +4598,7 @@ function boot() {
     say,
     uuid,
     avatar: AVATAR_SRC,
-    ask: (task) => {
-      const pick = { kind: 'task', id: task.id, name: task.title, url: task.url };
-      if (!roomFor((entry === store.main ? mention.picks() : store.main.picks) ?? [], pick)) return void menu?.tell(PICKS_FULL);
-      clear(null);
-      void show(store.main);
-      mention.append(pick);
-      text.focus({ preventScroll: true });
-    },
+    ask: ({ id, title, url }) => askAbout({ kind: 'task', id, name: title, url }),
     changed: () => settings.draw(),
     opened: () => {
       closeSmall();
@@ -4720,6 +4722,8 @@ function boot() {
     api: calls,
     reduced,
     webApp,
+    avatar: AVATAR_SRC,
+    ask: ({ id, title, url }) => askAbout({ kind: 'page', id, name: title, url }),
     // The row in the menu shows whether Pages is open.
     moved: () => {
       menu?.draw();

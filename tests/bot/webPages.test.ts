@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { RegisterCountry } from '../../src/store/types';
+import { KnowledgeIndex } from '../../src/knowledge/index';
+import type { MentionPick, RegisterCountry } from '../../src/store/types';
 import { NotionError, type NotionTreeNode, type NotionValue } from '../../src/notion/types';
 import type { ChatServerOptions, Started } from '../helpers/chatWeb';
+import { text } from '../helpers/fakeModel';
 import { FakeNotion, knowledgePage } from '../helpers/fakeNotion';
-import { AMINA, BEK, call, DAY, MEMBER, MEMBERS, outcome, REFUSED, register, start } from '../helpers/webConversations';
+import { AMINA, answered, ask as send, BEK, BUSY, call, DAY, MEMBER, MEMBERS, outcome, REFUSED, register, start } from '../helpers/webConversations';
 
 /** Every person and page here is invented. The harness starts on Sunday 8 November 2026, 13:00 in Berlin. */
 const EDITED = '2026-11-01T10:00:00.000Z';
@@ -304,5 +306,101 @@ describe('the Notion pages in the app', () => {
     expect(logged).toContain('notion_page_failed');
     expect(logged).toContain('"count":3');
     expect(logged).not.toMatch(/Start here|Welcome|Events|Gala|Week|lighthouse|00000000-0000/i);
+  });
+});
+
+describe('a page Ask Rais is pressed on', () => {
+  /** The branches, with every page of Germany in the search index and none of them published to the web, and a member of Germany. */
+  const world = async (): ReturnType<typeof branches> => {
+    const knowledgeIndex = new KnowledgeIndex(['DE', 'UK']);
+    const pages = germany().filter(({ kind }) => kind === 'page').map(({ id: at, title }) => knowledgePage({ id: at, title, text: TEXTS[at] ?? '' }));
+    knowledgeIndex.load(pages);
+    knowledgeIndex.applyListing('DE', pages);
+    const made = await branches({ knowledgeIndex, register: { ...register, members: { dailyRequests: 10, maxAnswerTokens: 400 } } });
+    await registered(made.server, MEMBER, 'DE');
+    return made;
+  };
+  const named = (...ids: string[]): { mentions: MentionPick[] } => ({ mentions: ids.map((at) => ({ kind: 'page', id: at })) });
+  const promptOf = ({ h }: Started): string[] => (h.model.requests.at(-1)!.messages[0]!.content as { text?: string }[]).flatMap((block) => block.text ?? []);
+  const pickedLines = (server: Started): unknown[] =>
+    promptOf(server)
+      .filter((block) => block.startsWith('What the person picked with'))
+      .flatMap((block) => block.split('\n').slice(1))
+      .map((line) => JSON.parse(line) as unknown);
+  const inHistory = async (server: Started, userId = MEMBER): Promise<unknown> => {
+    const [, body] = (await ask(server, 'history', {}, userId)) as [number, { rows: { role: string; mentions?: unknown }[] }];
+    return body.rows.filter(({ role }) => role === 'user').map(({ mentions }) => mentions);
+  };
+
+  it('reaches the model with the text its member can read in the app, and leaves only its kind and id behind', async () => {
+    const { server, de } = await world();
+    const { h } = server;
+    de.tree!.push(page(id(50), 'Packing list', under(TOP)));
+    de.texts.set(id(50), 'Bring a raincoat');
+    expect(await opened(server, WEEK2)).toBe('Week 2');
+    h.model.script(text('Meet the keepers.'));
+    h.logs.length = 0;
+
+    const body = answered(await send(server, 'what do I do in my second week?', named(WEEK2, GALA, id(50)), MEMBER));
+
+    expect(pickedLines(server)).toEqual([
+      { kind: 'page', id: WEEK2, title: 'Week 2', workspace: 'DE', text: 'Meet the lighthouse keepers', truncated: false },
+      { kind: 'page', id: GALA, title: 'Gala', workspace: 'DE', text: 'City: Berlin\nDate: 20 Nov 2026\nStatus: Planned\nTickets: https://tickets.example/gala\nAfter: Barbecue', truncated: false },
+      { kind: 'page', id: id(50), title: 'Packing list', workspace: 'DE', text: 'Bring a raincoat', truncated: false },
+    ]);
+    const week = { kind: 'page', id: WEEK2, name: 'Week 2', second: 'DE', url: `https://www.notion.so/${WEEK2}` };
+    expect(body).toMatchObject({ question: { mentions: [week, { name: 'Gala' }, { name: 'Packing list' }] }, answer: { markdown: 'Meet the keepers.' } });
+    expect(body).not.toHaveProperty('dropped');
+    expect(await h.rawStore.recentMentions(MEMBER, 5)).toEqual(named(WEEK2, GALA, id(50)).mentions);
+    expect(JSON.stringify(await h.rawStore.getChatMessage(MEMBER, null, (body.question as { id: number }).id))).not.toMatch(/lighthouse|raincoat|Week 2|Gala/);
+    expect(h.logs.join('')).not.toMatch(/lighthouse|raincoat|Week 2|Gala/);
+  });
+
+  it('is left out like an unknown one when the app does not open it for the person', async () => {
+    const { server } = await world();
+    const { h } = server;
+    await h.rawStore.insertRegisterPerson({ name: 'Lola', telegramUsername: 'lola_t', country: 'DE', source: 'card', now: h.now.value });
+    await h.rawStore.recordGroupMembership({ chatId: MEMBERS, telegramId: BEK, status: 'member', source: 'join', profile: { name: 'Lola', username: 'lola_t' }, at: h.now.value, allowNewPerson: true });
+    h.tg.setStatus(MEMBERS, BEK, 'member');
+    h.tg.setStatus(register.groups[0]!.chatId, BEK, 'left');
+    h.model.script(text('Which one?'), text('Which one?'));
+
+    const closed = [UK_RENT, INSTAGRAM, CODES, LOST, id(77)];
+    const member = answered(await send(server, 'what is this?', named(...closed), MEMBER));
+    const byUsername = answered(await send(server, 'what is this?', { ...named(START), clientId: 'client-0002' }, BEK));
+
+    expect(member).toMatchObject({ dropped: [0, 1, 2, 3, 4] });
+    expect(byUsername).toMatchObject({ dropped: [0] });
+    for (const body of [member, byUsername]) expect(body.question).not.toHaveProperty('mentions');
+    expect(JSON.stringify(h.model.requests)).not.toMatch(/What the person picked|Renting|Instagram|Recovery|not told|Welcome to the team/);
+    expect([...(await h.rawStore.recentMentions(MEMBER, 5)), ...(await h.rawStore.recentMentions(BEK, 5))]).toEqual([]);
+  });
+
+  it('is in no "@" list of the member, not even after it was named', async () => {
+    const { server } = await world();
+    server.h.model.script(text('Meet the keepers.'));
+    answered(await send(server, 'what is this?', named(WEEK2), MEMBER));
+
+    expect(await ask(server, 'mentions', { query: 'week' })).toMatchObject([200, { rows: [], kinds: [] }]);
+    expect(await ask(server, 'mentions', { query: '' })).toMatchObject([200, { rows: [], kinds: [] }]);
+  });
+
+  it('fails the send while Notion is down and nothing is kept, and shows as unchecked in the history', async () => {
+    const { server, de } = await world();
+    const { h } = server;
+    h.model.script(text('Meet the keepers.'));
+    de.viewError = new Error('Notion is down');
+
+    expect(outcome(await send(server, 'what is this?', named(WEEK2), MEMBER))).toEqual(BUSY);
+    expect([h.model.requests.length, await inHistory(server)]).toEqual([0, []]);
+
+    de.viewError = null;
+    h.now.value = new Date(h.now.value.getTime() + 60_000);
+    answered(await send(server, 'what is this?', named(WEEK2), MEMBER));
+    expect(await inHistory(server)).toMatchObject([[{ id: WEEK2, name: 'Week 2' }]]);
+
+    de.viewError = new Error('Notion is down');
+    h.now.value = new Date(h.now.value.getTime() + DAY + 60_000);
+    expect(await inHistory(server)).toEqual([[{ kind: 'page', id: WEEK2, unchecked: true }]]);
   });
 });

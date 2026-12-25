@@ -5,7 +5,7 @@ import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=8a2ce4ac3ceb';
 import { linkOf, openLink } from './links.js?v=05b81d165018';
 import { mount } from './markdown.js?v=20ceb2654155';
-import { blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=94268b989122';
+import { blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=c0e26e5772e9';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;
@@ -59,8 +59,8 @@ const frontTrees = ({ home, groups, pages }) => {
 const frontWait = () => loading(el('span', { class: 'msk pgsk-hero' }), el('div', { class: 'pgtiles' }, ...blanks('msk pgsk-tile', 6)));
 const rowsWait = () => loading(...blanks('msk pgsk-row', 4));
 
-/** `api.routine` posts the calls. The rest is as for the other pages. */
-export function pagesPage({ root, behind, home, api, reduced, webApp, moved, focusElse }) {
+/** `api.routine` posts the calls. `ask(page)` puts Ask Rais on an open page, with his picture at `avatar`. The rest is as for the other pages. */
+export function pagesPage({ root, behind, home, api, reduced, webApp, moved, focusElse, ask, avatar }) {
   const make = (tree) => mount(document, tree);
 
   /** A layer with its way back, which slides over `under`. */
@@ -76,9 +76,16 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     out.hidden = true;
     head.append(back, top, out);
     const body = make(el('div', { class: 'mbody' }));
-    node.append(head, body);
+    const asks = make(el('button', { class: 'tdask pgask', type: 'button', 'data-action': 'pg-ask' }, 'Ask Rais'));
+    asks.hidden = true;
+    // `make` takes no address of a picture.
+    const face = document.createElement('img');
+    face.setAttribute('src', avatar);
+    face.setAttribute('alt', '');
+    asks.prepend(face);
+    node.append(head, body, asks);
     root.append(node);
-    const layer = { node, head, body, top, out, back: back.querySelector('span'), slide: movement({ behind: under, reduced }).slide, known: new Map(), shape: '' };
+    const layer = { node, head, body, top, out, asks, back: back.querySelector('span'), slide: movement({ behind: under, reduced }).slide, known: new Map(), shape: '' };
     node.addEventListener('click', press);
     node.addEventListener('keydown', (event) => {
       // Enter on a link inside the app; a web link is followed by the chat's handler of the whole page.
@@ -262,7 +269,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     drawFront();
   };
 
-  const views = pageViews({ api, webApp, make });
+  const views = pageViews({ api, webApp, make, ask });
 
   /** The way back and the name of each open layer, which an answer may have changed. */
   const named = () =>
@@ -333,6 +340,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     layer.node.classList.toggle('pgdoc', doc);
     layer.top.hidden = !doc;
     layer.out.hidden = !doc;
+    layer.asks.hidden = true;
     layer.known = new Map();
     const view = doc ? views({ layer, card, tone, follow: openOver, live: () => stack.includes(view), named }) : groupView(layer, card, tone);
     Object.assign(view, { layer, tone, from, token: tokenOf(card) });

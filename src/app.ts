@@ -541,7 +541,7 @@ export function createApp(options: AppOptions): App {
 
   const tasks = { linear: options.linear, users: options.linearUsers ?? new LinearUsers([options.linear], clock), people: options.people, doneStateName: options.doneStateName };
   const notionView = options.notionSources === undefined ? null : new NotionView({ sources: options.notionSources, store: options.store, globalIds: (register.globalRoles ?? []).map(({ telegramId }) => telegramId), clock, logger });
-  const mentions = new Mentions({ store: options.store, access, tasks, clock, ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}) });
+  const mentions = new Mentions({ store: options.store, access, tasks, clock, ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}), ...(notionView ? { pages: notionView } : {}) });
   const lock = new KeyedLock();
   const recaps =
     options.recaps === undefined || options.pages === undefined
