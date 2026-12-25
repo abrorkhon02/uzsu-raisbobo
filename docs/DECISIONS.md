@@ -1154,3 +1154,11 @@ Decision: the promo video is made only after My tasks and the Notion pages are i
 Decided by: owner. Why: "concerning video, it now goes only after we'r done w Notion and Linear features".
 Overrules: D-150 on the order. Its length, format and style stay.
 Status: not started.
+
+### D-158 2026-12-25 Cards in the app show the real address
+
+Decision: the Mini App shows the person who asked for a card the real e-mail address in that card, on the waiting card and the finished one, for invites and meetings, only in their own private chat and only to them. The text kept in chat memory, prompts, groups, logs and exports keeps the address masked. A quote of such a card in a question loses its addresses too.
+Why: owner, 2026-12-25, "the email is not being shown in the app itself". Follows D-113.
+Rules out: addresses in memory, prompts, groups and logs.
+Status: built, 2026-12-25.
+Overrules: the masked address in the app's cards.

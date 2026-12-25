@@ -1261,15 +1261,21 @@ export interface Store extends ReminderStore {
    * False, with nothing stored, for a deleted conversation and for an answer to a web chat question that is gone. Rejects a conversation that is not one of the private chat's
    * person, and any conversation on a group row.
    */
-  recordChatMessage(message: ChatMessageRecord): Promise<boolean>;
+  recordChatMessage(message: ChatMessageRecord, shownText?: string | null): Promise<boolean>;
   /**
    * Replaces the text of a stored message after a Telegram edit. Never
    * inserts, so an edit cannot bring back a forgotten or purged message.
-   * Every edit adds one to the row's revision. True when a row changed.
+   * Every edit adds one to the row's revision and writes `shownText` with the
+   * text, null when none is needed. True when a row changed.
    */
-  editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<boolean>;
+  editChatMessage(chatId: number, conversationId: ConversationId, messageId: number, text: string, shownText?: string | null): Promise<boolean>;
   /** The stored message, with `answerTier` when it is one of the bot's own answers; null for one of a deleted conversation. */
   getChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null>;
+  /**
+   * The text the Mini App shows in place of `text` for card rows of this person's own main private chat, by message id.
+   * Only for those rows: none for a group, another conversation, a row that is not a card or a row written without one.
+   */
+  cardShownTexts(userId: number, messageIds: readonly number[]): Promise<Map<number, string>>;
   /** The sources stored with the answer that was shown on this page in this chat, whichever conversation it stands in, not yet judged for a reader; none when its row is gone. */
   answerPageSources(chatId: number, pageId: string): Promise<StoredSource[]>;
   /**

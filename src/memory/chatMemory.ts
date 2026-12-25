@@ -201,6 +201,8 @@ export interface AnswerRow {
   messageId: number;
   chatTitle: string | null;
   text: string;
+  /** What the Mini App shows the asker instead of a redacted card text; only for a card in a private chat. */
+  shownText?: string;
   /** The id of the asker's message it answers; null when that message is in another chat, and the row then stands alone. */
   replyTo: number | null;
   askerId: number;
@@ -342,11 +344,11 @@ export class ChatMemory {
     return this.inOrder(message.chatId, message.messageId, () => this.insert(message));
   }
 
-  private async insert(message: ChatMessageRecord): Promise<void> {
+  private async insert(message: ChatMessageRecord, shownText: string | null = null): Promise<void> {
     if (message.text.trim() === '') return;
     if (!(await this.policy.storable(message.chatId))) return;
     const { store } = this.options;
-    await store.recordChatMessage(message);
+    await store.recordChatMessage(message, shownText);
     if (message.conversationId !== null) await store.touchConversation(message.chatId, message.conversationId, message.date);
   }
 
@@ -395,7 +397,7 @@ export class ChatMemory {
           ...(row.sourceChatIds === undefined || row.sourceChatIds.length === 0 ? {} : { sourceChatIds: row.sourceChatIds }),
           ...(row.sources === undefined || row.sources.length === 0 ? {} : { sources: row.sources }),
         },
-      });
+      }, row.shownText ?? null);
     });
   }
 
@@ -406,10 +408,10 @@ export class ChatMemory {
    * chat that may not be stored now (a private chat of someone without a
    * tier). Never throws.
    */
-  recordEdit(chatId: number, conversationId: ConversationId, messageId: number, text: string): Promise<void> {
+  recordEdit(chatId: number, conversationId: ConversationId, messageId: number, text: string, shownText: string | null = null): Promise<void> {
     return this.inOrder(chatId, messageId, async () => {
       if (!(await this.policy.storable(chatId))) return;
-      await this.options.store.editChatMessage(chatId, conversationId, messageId, text.trim() === '' ? '' : text);
+      await this.options.store.editChatMessage(chatId, conversationId, messageId, text.trim() === '' ? '' : text, shownText);
     });
   }
 

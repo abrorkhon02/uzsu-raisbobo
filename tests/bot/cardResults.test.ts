@@ -6,8 +6,9 @@ import type { PendingKind } from '../../src/store/types';
 import type { Started } from '../helpers/chatWeb';
 import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '../helpers/fakeGoogle';
 import { text, tool, type Call } from '../helpers/fakeModel';
-import { GROUP_ID, MINUTE } from '../helpers/harness';
-import { AMINA, answered, ask, call, exchange, failLookups, MAIN_ROW, MEMBER, MEMBERS, outcome, seed, start } from '../helpers/webConversations';
+import { GROUP_ID, MINUTE, TG } from '../helpers/harness';
+import { privateText, type ShownMessage } from '../helpers/telegram';
+import { AMINA, answered, ask, BEK, call, exchange, failLookups, MAIN_ROW, MEMBER, MEMBERS, outcome, register, seed, start, textsIn } from '../helpers/webConversations';
 
 // What the Mini App is told of a card that ended: one result per action, for the person who pressed it.
 
@@ -184,7 +185,7 @@ describe('the result of a single action', () => {
 });
 
 describe('the result of an action made only in part', () => {
-  it('is failed and names what is missing, the address of the person masked', async () => {
+  it('is failed and names what is missing, with the address in full', async () => {
     const s = await start();
     const id = await stored(s, { kind: 'linear_invite', ...ASKER, email: 'bek@example.test', userId: 'lu-bek', personLabel: 'bek@example.test', workspace: 'DE', teamId: 'team-ops', teamName: 'Operations', projectId: 'project-1', projectName: 'Regatta', role: 'member' });
     s.h.linear.failOn.addProjectMember = new LinearError('no', 'INVALID_INPUT');
@@ -192,7 +193,20 @@ describe('the result of an action made only in part', () => {
     const { state, results } = await pressed(s, id);
 
     expect(state).toBe('partly');
-    expect(results).toEqual([{ what: 'Add in Linear', title: 'b***[@]example[.]test', state: 'failed', sentence: 'Could not add b***[@]example[.]test to project Regatta.' }]);
+    expect(results).toEqual([{ what: 'Add in Linear', title: 'bek@example.test', state: 'failed', sentence: 'Could not add bek@example.test to project Regatta.' }]);
+  });
+});
+
+describe('the invited address in a result', () => {
+  it('is shown in full and kept in the row for the page alone', async () => {
+    const s = await start();
+    const address = 'newcomer@example.test';
+    const id = await stored(s, { kind: 'linear_invite', ...ASKER, email: address, userId: null, personLabel: address, workspace: 'DE', teamId: 'team-ops', teamName: 'Operations', projectId: null, projectName: null, role: 'member' });
+
+    const { results } = await pressed(s, id);
+
+    expect(results).toMatchObject([{ what: 'Invite to Linear', title: address, state: 'done' }]);
+    expect(JSON.stringify((await s.h.rawStore.getPending(id))?.payload)).toContain(address);
   });
 });
 
@@ -216,17 +230,6 @@ describe('what the results never say', () => {
     const { results } = await pressed(s, await stored(s, { ...DUE, url: 'https://evil.example/OPS-12' }));
 
     expect(results).toEqual([{ ...task('OPS-12', 'Book the hall'), state: 'done' }]);
-  });
-
-  it('the address of an invited person', async () => {
-    const s = await start();
-    const address = 'newcomer@example.test';
-    const id = await stored(s, { kind: 'linear_invite', ...ASKER, email: address, userId: null, personLabel: address, workspace: 'DE', teamId: 'team-ops', teamName: 'Operations', projectId: null, projectName: null, role: 'member' });
-
-    const { results } = await pressed(s, id);
-
-    expect(results).toMatchObject([{ what: 'Invite to Linear', title: 'n***[@]example[.]test', state: 'done' }]);
-    expect(JSON.stringify((await s.h.rawStore.getPending(id))?.payload)).not.toContain(address);
   });
 
   it('the guests of a meeting', async () => {
@@ -423,5 +426,95 @@ describe('a restart', () => {
     await pressed(s, id);
 
     expect(await atEdit).toMatchObject({ state: 'done', payload: { end: 'done', results: [{ identifier: 'OPS-12', state: 'done' }] } });
+  });
+});
+
+const LINEAR_REGISTER = { ...register, groups: register.groups.map((group) => (group.kind === 'exec' ? { ...group, linearTeams: ['OPS'] } : group)) };
+
+/** Posts a private invite card for Amina with its address in full and presses it. */
+async function finishedInvite(s: Started): Promise<{ card: ShownMessage; address: string }> {
+  const address = 'newcomer@example.test';
+  await s.h.rawStore.insertRegisterPerson({ name: 'Newcomer Test', email: address, source: 'card', now: s.h.now.value });
+  s.h.model.script(tool('linear_invite', { person: address, team: 'OPS' }), text('The card is ready.'));
+  await s.h.send(privateText(TG.amina, 'invite Newcomer Test to OPS'));
+  const card = s.h.tg.cardsIn(AMINA)[0]!;
+  await s.h.press(TG.amina, card, '✅ Do it');
+  return { card, address };
+}
+
+describe('the address in the app', () => {
+  it('shows a finished invite with its address in the card row and the result', async () => {
+    const s = await start({ register: LINEAR_REGISTER });
+    const { address } = await finishedInvite(s);
+
+    expect(await textsIn(s, null)).toContain(`Invited Newcomer Test (${address}) to team Operations.`);
+    expect((await cardsOf(s))[0]?.results).toEqual([{ what: 'Invite to Linear', title: `Newcomer Test (${address})`, state: 'done' }]);
+  });
+
+  it('shows a waiting meeting card with its invitees\' addresses', async () => {
+    const s = await withCalendar(new FakeGoogle());
+    s.h.model.script(tool('create_meeting', { title: 'Planning', start: '2026-11-09T10:00:00+01:00', invitees: ['guest@example.test'] }), text('The card is ready.'));
+    answered(await ask(s, 'schedule Planning with guest@example.test', { clientId: 'client-0001' }));
+
+    const cards = (outcome(await call(s, 'changes', {}))[1] as { cards?: { lines: string[]; items: unknown[] }[] }).cards ?? [];
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.lines).toContain('Invitees: guest@example.test');
+    expect(JSON.stringify(cards[0]!.items)).toContain('guest@example.test');
+    const row = (await textsIn(s, null)).find((line) => line.startsWith('Schedule a meeting'));
+    expect(row).toContain('Invitees: guest@example.test');
+  });
+
+  it('is never shown to another person on their page', async () => {
+    const s = await start({ register: LINEAR_REGISTER });
+    const { card, address } = await finishedInvite(s);
+
+    expect(await textsIn(s, null, BEK)).not.toContain(address);
+    expect(JSON.stringify(outcome(await call(s, 'changes', {}, BEK))[1])).not.toContain(address);
+    expect(await s.h.rawStore.cardShownTexts(BEK, [card.messageId])).toEqual(new Map());
+  });
+
+  it('cleans an old card row without shown text and leaves a person\'s words alone', async () => {
+    const s = await start();
+    await exchange(s.h, null, MAIN_ROW, 'old invite', AMINA, { card: true, rank: 'exec', text: 'Invited Newcomer Test ([email]) to team Operations.' });
+    await exchange(s.h, null, MAIN_ROW + 2, 'old meeting', AMINA, { card: true, rank: 'exec', text: 'Schedule a meeting\n\nPlanning\nInvitees: [email], [email]' });
+    await s.h.rawStore.recordChatMessage({ chatId: AMINA, conversationId: null, threadId: null, messageId: MAIN_ROW + 4, senderId: AMINA, senderName: 'Amina', chatTitle: null, date: s.h.now.value, text: 'A note: ([email]) and Invitees: [email], [email]' });
+
+    const rows = await textsIn(s, null);
+    expect(rows).toContain('Invited Newcomer Test to team Operations.');
+    expect(rows).toContain('Schedule a meeting\n\nPlanning\n2 invitees');
+    expect(rows).toContain('A note: ([email]) and Invitees: [email], [email]');
+  });
+
+  it.each([
+    ['Invited [email] to team Operations.', 'Invited someone to team Operations.'],
+    ['Planning\nInvitees: Anna, [email]', 'Planning\nInvitees: Anna, someone'],
+  ])('leaves no placeholder in the old row %j', async (stored, shown) => {
+    const s = await start();
+    await exchange(s.h, null, MAIN_ROW, 'an old card', AMINA, { card: true, rank: 'exec', text: stored });
+    expect(await textsIn(s, null)).toContain(shown);
+  });
+
+  it('shows what the row says now when an older build edited it without its shown text', async () => {
+    const s = await start({ register: LINEAR_REGISTER });
+    const { card, address } = await finishedInvite(s);
+    await s.h.rawStore.editChatMessage(AMINA, null, card.messageId, 'Invited Newcomer Test ([email]) to team Operations.', `Invite to Linear\nNewcomer Test (${address})`);
+    expect(await textsIn(s, null)).toContain('Invited Newcomer Test to team Operations.');
+  });
+
+  it.each([
+    ['stands', 'Invited Newcomer Test ([email]) to team Operations.'],
+    ['was cancelled between the press on Reply and the send', 'Invite to Linear\n\nCancelled.'],
+  ])('stays out of the question when a card that %s is quoted, for the model and in the stored row', async (_, now) => {
+    const s = await start({ register: LINEAR_REGISTER });
+    const { card, address } = await finishedInvite(s);
+    await s.h.rawStore.editChatMessage(AMINA, null, card.messageId, now);
+    s.h.model.script(text('Yes.'));
+    answered(await ask(s, 'did this work?', { clientId: 'client-0002', reply: { messageId: card.messageId, quote: `Invited Newcomer Test (${address}) to team Operations.` } }));
+
+    const request = JSON.stringify(s.h.model.requests.at(-1));
+    expect(request).toContain('Invited Newcomer Test to team Operations.');
+    expect(request).not.toContain(address);
+    const { rows } = outcome(await call(s, 'history', {}))[1] as { rows: { reply?: { quote?: string } }[] };
+    expect(rows.flatMap((row) => row.reply?.quote ?? [])).toEqual(['Invited Newcomer Test to team Operations.']);
   });
 });
