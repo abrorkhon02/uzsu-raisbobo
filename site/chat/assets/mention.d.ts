@@ -11,6 +11,8 @@ export interface Pick {
   role?: string;
   team?: string;
   country?: string;
+  /** The words a question quotes from this page, as the history tells them. */
+  quote?: string;
   url?: string;
   gone?: boolean;
   namesake?: boolean;

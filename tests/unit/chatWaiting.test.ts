@@ -1227,3 +1227,287 @@ describe('the x of an unsent question', () => {
     expect(third).toEqual(first);
   });
 });
+
+describe('a question asked from a page', () => {
+  // Driven over the chat alone, by the call the pages make; no page of the app makes it yet.
+  const reply = (body: unknown, status = 200): Promise<ChatReply> => Promise.resolve({ status, body });
+  const PAGE = '1f2e3d4c5b6a79881f2e3d4c5b6a7988';
+  const PICK = { kind: 'page' as const, id: PAGE, name: 'Leave rules', url: 'https://www.notion.so/leave' };
+  const QUOTED = { quote: '14 days a year', page: PAGE, label: 'Quoting', icon: 'quote' as const };
+  const HOW = { mentions: [PICK], quoted: QUOTED };
+  const ON_PAGE = { page: PAGE, quote: '14 days a year' };
+
+  /** A loaded chat whose sends the test answers itself: `sent` holds the arguments of each, `news` what a later read finds. */
+  async function loaded(history: Record<string, unknown> = {}, arriving = () => false) {
+    const sent: unknown[][] = [];
+    const finish: Array<(result: ChatReply) => void> = [];
+    const news: unknown[] = [];
+    const api = {
+      history: () => reply({ rows: news.length === 0 ? HISTORY : news, mark: 'm', answering: false, ...history }),
+      changes: () => reply({ mark: news.length === 0 ? 'm' : 'n' }),
+      news: () => reply({ rows: news, mark: 'n', answering: false }),
+      removeMessage: () => reply({ removed: [] }),
+      unload: () => reply({ state: 'unloaded' }),
+      upload: () => ({ done: new Promise(() => {}), abort() {} }),
+      send: (...args: unknown[]) => {
+        sent.push(args);
+        return new Promise<ChatReply>((resolve) => finish.push(resolve));
+      },
+    } as unknown as ChatApi;
+    let ids = 0;
+    const chat = createChat({ api, newId: () => `client-id-${(ids += 1)}`, now: () => new Date('2026-03-10T10:00:00.000Z'), arriving });
+    await chat.load();
+    const answer = async (at: number, result: { status: number; body: unknown }) => {
+      finish[at]!(result);
+      await flush();
+    };
+    const asked = () => sent.map((args) => args[0]);
+    return { chat, sent, asked, news, answer };
+  }
+  type Loaded = Awaited<ReturnType<typeof loaded>>;
+
+  /** What the composer holds: a file, a quoted reply and words handed back to its field. */
+  function write({ chat }: Loaded) {
+    chat.keepTyped('Half written');
+    chat.keep({ reply: { messageId: 2, quote: 'line manager', label: 'Quoting', icon: 'quote' }, pageId: null });
+    chat.addFiles([{ name: 'rota.pdf', type: 'application/pdf', size: 100 } as unknown as File]);
+  }
+  const composer = ({ chat }: Loaded) => ({ draft: chat.state.draft, reply: chat.state.reply?.quote, files: chat.state.tray.map((file) => file.name), form: chat.state.form });
+  const UNTOUCHED = { draft: { text: 'Half written' }, reply: 'line manager', files: ['rota.pdf'], form: null };
+
+  it('goes with its page and the quoted words, and leaves the composer as it was', async () => {
+    const over = await loaded();
+    write(over);
+
+    over.chat.askFrom('Is that paid?', HOW);
+
+    expect(over.sent).toEqual([['Is that paid?', 'client-id-1', undefined, ON_PAGE, undefined, undefined, [{ kind: 'page', id: PAGE }]]]);
+    expect(composer(over)).toEqual(UNTOUCHED);
+  });
+
+  it('is sent once when pressed twice', async () => {
+    const over = await loaded();
+    const how = { ...HOW, clientId: 'page-ask-0001' };
+
+    const first = over.chat.askFrom('Is that paid?', how);
+    const second = over.chat.askFrom('Is that paid?', how);
+    await over.answer(0, stored(20, 'Yes.'));
+
+    expect([first, second]).toEqual([{ clientId: 'page-ask-0001' }, { clientId: 'page-ask-0001' }]);
+    expect(over.asked()).toEqual(['Is that paid?']);
+  });
+
+  it('joins the message that waits once when pressed twice', async () => {
+    const over = await loaded();
+    void over.chat.send('First');
+    void over.chat.send('And sick days?');
+    const how = { ...HOW, clientId: 'page-ask-0001' };
+
+    const first = over.chat.askFrom('Is that paid?', how);
+    const second = over.chat.askFrom('Is that paid?', how);
+
+    expect([first, second]).toEqual([{ clientId: 'client-id-2' }, { clientId: 'client-id-2' }]);
+    expect(over.chat.state.waiting?.text).toBe('And sick days?\nIs that paid?');
+  });
+
+  it('waits behind the answer under way, then goes with its page quote and is told as answered', async () => {
+    const over = await loaded();
+    void over.chat.send('First');
+    write(over);
+    const told: unknown[] = [];
+
+    const asked = over.chat.askFrom('Is that paid?', { ...HOW, clientId: 'page-ask-0001' });
+    over.chat.subscribe(() => told.push(over.chat.outcomeOf('page-ask-0001')));
+    const before = [over.chat.outcomeOf('page-ask-0001'), over.asked()];
+    await over.answer(0, stored(20, 'Ask your manager.'));
+    await over.answer(1, stored(30, 'Yes.'));
+
+    expect(asked).toEqual({ clientId: 'page-ask-0001' });
+    expect(before).toEqual(['sent', ['First']]);
+    expect(over.sent[1]).toEqual(['Is that paid?', 'page-ask-0001', undefined, ON_PAGE, undefined, undefined, [{ kind: 'page', id: PAGE }]]);
+    expect([...new Set(told)]).toEqual(['sent', 'answered']);
+    expect(composer(over)).toEqual(UNTOUCHED);
+  });
+
+  const CAME_TO_NOTHING = [
+    ['the day limit', 'limit', { status: 200, body: { answer: null, notice: 'limit' } }],
+    ['an access key', 'key', { status: 200, body: { state: 'access_key', keys: [[0, 4]] } }],
+    ['the feedback command', 'feedback', { status: 200, body: { state: 'feedback' } }],
+    ['an owed details form', 'details', { status: 409, body: { state: 'details' } }],
+    ['lost access', 'blocked', { status: 403, body: {} }],
+  ] as const;
+
+  it.each(CAME_TO_NOTHING)('comes back to its page on %s, with nothing put in the composer', async (_, why, result) => {
+    const over = await loaded();
+    write(over);
+    const heard: string[] = [];
+
+    over.chat.askFrom('Is that paid?', { ...HOW, clientId: 'page-ask-0001', back: (reason) => heard.push(reason) });
+    await over.answer(0, result);
+
+    expect(heard).toEqual([why]);
+    expect(over.chat.state.rows.map((row) => row.markdown)).toEqual(['Who approves leave?', 'Your line manager approves it.']);
+    expect(composer(over)).toEqual(UNTOUCHED);
+    expect([over.chat.outcomeOf('page-ask-0001'), over.chat.state.waiting]).toEqual([null, null]);
+  });
+
+  it.each(CAME_TO_NOTHING.slice(0, 4))('is held in the chat on %s once it has waited, with nothing put in the composer', async (_, _why, result) => {
+    const over = await loaded();
+    void over.chat.send('First');
+    over.chat.askFrom('Is that paid?', { ...HOW, clientId: 'page-ask-0001' });
+    await over.answer(0, stored(20, 'Ask your manager.'));
+
+    await over.answer(1, result);
+
+    expect([over.chat.state.waiting?.stage, over.chat.state.waiting?.text, over.chat.state.waiting?.bar?.quote]).toEqual(['held', 'Is that paid?', '14 days a year']);
+    expect([over.chat.state.draft, over.chat.state.reply, over.chat.state.form]).toEqual([null, null, null]);
+    expect(over.chat.outcomeOf('page-ask-0001')).toBe('unsent');
+  });
+
+  it('is refused before the send once the server has asked for the details form', async () => {
+    const over = await loaded();
+    over.chat.askFrom('Is that paid?', { ...HOW, back: () => {} });
+    await over.answer(0, { status: 409, body: { state: 'details' } });
+
+    const result = over.chat.askFrom('Is that paid?', HOW);
+
+    expect([result, over.asked()]).toEqual([{ refused: 'details' }, ['Is that paid?']]);
+  });
+
+  it('is never kept past the page once it waited and the server saw an access key in it', async () => {
+    const over = await loaded();
+    void over.chat.send('First');
+    over.chat.askFrom('Is that paid?', HOW);
+    await over.answer(0, stored(20, 'Ask your manager.'));
+
+    await over.answer(1, { status: 200, body: { state: 'access_key', keys: [[0, 4]] } });
+
+    expect(over.chat.state.unstored).toBe(true);
+  });
+
+  const REFUSED = [
+    ['unready', 'a chat that did not load', { rows: 'none' }, () => {}],
+    ['limit', 'a day that is used up', { limit: true }, () => {}],
+    ['details', 'an owed details form', { details: true }, () => {}],
+    [
+      'waiting',
+      'a held message ahead of it',
+      {},
+      async (over: Loaded) => {
+        void over.chat.send('First');
+        void over.chat.send('Second');
+        await over.answer(0, { status: 503, body: {} });
+        void over.chat.send('Third', null);
+      },
+    ],
+    [
+      'waiting',
+      'a waiting follow-up to an answer page',
+      {},
+      (over: Loaded) => {
+        void over.chat.send('First');
+        over.chat.keep({ reply: null, pageId: PAGE });
+        void over.chat.send('Second');
+      },
+    ],
+    ['unready', 'a recording being finished', {}, (over: Loaded) => over.chat.holdSend()],
+    [
+      'picks',
+      'a waiting message that names all it can',
+      {},
+      (over: Loaded) => {
+        void over.chat.send('First');
+        void over.chat.send('Second', undefined, undefined, ['1', '2', '3', '4', '5'].map((id) => ({ kind: 'person' as const, id })));
+      },
+    ],
+  ] as const;
+
+  it.each(REFUSED)('is refused as %s with %s, and nothing changes', async (refused, _, history, before) => {
+    const over = await loaded(history);
+    await before(over);
+    const was = [over.asked(), over.chat.state.waiting, over.chat.state.rows];
+
+    const result = over.chat.askFrom('Is that paid?', HOW);
+
+    expect(result).toEqual({ refused });
+    expect([over.asked(), over.chat.state.waiting, over.chat.state.rows]).toEqual(was);
+  });
+
+  it('goes alone past a held message, which stays', async () => {
+    const over = await loaded();
+    void over.chat.send('First');
+    void over.chat.send('Second');
+    await over.answer(0, { status: 503, body: {} });
+
+    over.chat.askFrom('Is that paid?', HOW);
+
+    expect(over.asked()).toEqual(['First', 'Is that paid?']);
+    expect([over.chat.state.waiting?.stage, over.chat.state.waiting?.text]).toEqual(['held', 'Second']);
+  });
+
+  it('joins a message that is due and goes with it at once', async () => {
+    const over = await loaded({}, () => true);
+    void over.chat.send('First');
+    void over.chat.send('And sick days?');
+    await over.answer(0, stored(20, 'Ask your manager.'));
+
+    over.chat.askFrom('Is that paid?', HOW);
+
+    expect(over.asked()).toEqual(['First', 'And sick days?\nIs that paid?']);
+    expect(over.sent[1]![3]).toEqual(ON_PAGE);
+  });
+
+  it.each([
+    ['a check', (chat: Loaded['chat']) => chat.sync()],
+    ['a reload', (chat: Loaded['chat']) => chat.load()],
+  ])('is told as answered, never as gone, when %s finds the answer whose reply was lost', async (_, read) => {
+    const over = await loaded();
+    over.chat.askFrom('Is that paid?', { ...HOW, clientId: 'page-ask-0001' });
+    await over.answer(0, { status: 0, body: null });
+    const lost = over.chat.outcomeOf('page-ask-0001');
+    const told: unknown[] = [];
+    over.chat.subscribe(() => told.push(over.chat.outcomeOf('page-ask-0001')));
+
+    over.news.push(...HISTORY, { id: 20, role: 'user', at: '2026-03-10T10:00:20.000Z', markdown: 'Is that paid?', clientId: 'page-ask-0001' }, { id: 21, role: 'rais', at: '2026-03-10T10:00:21.000Z', markdown: 'Yes.', clientId: 'page-ask-0001' });
+    await read(over.chat);
+
+    expect([lost, told.includes(null), told.at(-1)]).toEqual(['unsent', false, 'answered']);
+  });
+
+  const STORED_ON_PAGE = [
+    ...HISTORY,
+    { id: 3, role: 'user', at: '2026-03-10T09:20:00.000Z', markdown: 'Is that paid?', mentions: [{ ...PICK, quote: '14 days a year' }] },
+    { id: 4, role: 'rais', at: '2026-03-10T09:20:30.000Z', markdown: 'Yes.' },
+  ];
+
+  it('keeps its page quote when the answer is asked for once more', async () => {
+    const over = await loaded({ rows: STORED_ON_PAGE });
+
+    void over.chat.askAnswerAgain(4);
+
+    expect(over.sent).toEqual([['Is that paid?', 'client-id-1', undefined, ON_PAGE, undefined, undefined, [{ kind: 'page', id: PAGE }]]]);
+  });
+
+  it('shows the words of its page under the page name after a reload', async () => {
+    const page = await openPage('index.html', { serve: { '/api/chat/history': () => ok({ rows: STORED_ON_PAGE, mark: 'm', answering: false }), '/api/chat/changes': () => ok({ mark: 'm' }), '/api/chat/conversations': () => ok({ conversations: [] }) } });
+
+    const quote = page.byId('msgs').querySelector('.qblock')!;
+
+    expect([quote.tagName, quote.querySelector('.q-l')!.textContent, quote.querySelector('.q-t')!.textContent]).toEqual(['DIV', 'Leave rules', '14 days a year']);
+  });
+
+  it.each([
+    ['with its page quote while it still names the page', [PICK], ON_PAGE],
+    ['without a quote once the page is taken off it', [], undefined],
+  ])('goes from the composer, taken back there, %s', async (_, picks, sentReply) => {
+    const over = await loaded();
+    void over.chat.send('First');
+    over.chat.askFrom('Is that paid?', HOW);
+    over.chat.editWaiting();
+    await over.answer(0, stored(20, 'Ask your manager.'));
+
+    void over.chat.send('Is that paid?', undefined, undefined, picks);
+
+    expect(over.sent[1]![3]).toEqual(sentReply);
+  });
+});

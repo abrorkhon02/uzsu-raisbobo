@@ -68,7 +68,7 @@ export function readPicks(value) {
     if (item.gone === true) return [{ ...pick, gone: true }];
     if (item.unchecked === true) return [{ ...pick, unchecked: true }];
     if (item.namesake === true) pick.namesake = true;
-    for (const field of ['name', 'second', 'role', 'team', 'country', 'url']) if (typeof item[field] === 'string' && item[field] !== '') pick[field] = item[field];
+    for (const field of ['name', 'second', 'role', 'team', 'country', 'url', 'quote']) if (typeof item[field] === 'string' && item[field] !== '') pick[field] = item[field];
     return [pick];
   });
 }
