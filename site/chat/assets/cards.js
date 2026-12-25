@@ -1,6 +1,6 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=1f37af9ad8cf';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=d730c8c9a3fd';
 import { kit, rehome } from './draw.js?v=04346e32d293';
 import { iconOf, itemNodes, measure, metaOf, sayOf, shortOf, yesOf } from './items.js?v=4eccf822f3fa';
 import { linkAttributes, webAddress } from './links.js?v=05b81d165018';
@@ -194,6 +194,10 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     return record.view ?? 'list';
   };
 
+  /** What was asked for and is not on a card, as a quiet line; none on a card that ended or says nothing of it. */
+  const noteText = (item) => (OPEN.has(item.state) ? (item.notIncluded ?? '') : '');
+  const noteOf = (item) => (noteText(item) === '' ? [] : [words('p', { class: 'notin' }, `Not included: ${noteText(item)}`)]);
+
   // The carousel
 
   const busyOf = (item) => item.pending !== undefined || item.state === 'running';
@@ -260,7 +264,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   const carousel = (record, fresh) => {
     const entries = slideItems(record);
     const many = entries.length > 1;
-    const frame = `${record.shown} ${[...record.full].join()} ${JSON.stringify(entries.map(({ key, part }) => [key, part.what, part.title, part.text, part.facts]))}`;
+    const frame = `${record.shown} ${[...record.full].join()} ${JSON.stringify(entries.map(({ key, part }) => [key, part.what, part.title, part.text, part.facts]))} ${JSON.stringify(entries.map(({ card }) => noteText(card)))}`;
     if (fresh || record.frame !== frame) {
       record.frame = frame;
       record.slides = entries.map(({ card, part, key }) => {
@@ -269,7 +273,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
         // A routine card says when it runs under its words, in place of the facts of other cards.
         const head = [...(routine && !part.what.startsWith('Change') ? [] : [words('p', { class: 'where' }, part.what)]), words('h3', {}, part.title)];
         const told = detail(card.kind, routine ? { ...part, facts: [] } : part, key, record.full.has(key));
-        const node = make('div', { class: routine ? 'slide routine' : 'slide', role: 'group', tabindex: '-1' }, ...head, ...told, ...(routine ? whenOfCard(card, part) : []), box);
+        const node = make('div', { class: routine ? 'slide routine' : 'slide', role: 'group', tabindex: '-1' }, ...head, ...told, ...(routine ? whenOfCard(card, part) : []), ...(card.parts.length === 1 ? noteOf(card) : []), box);
         return { node, box, sig: '' };
       });
       const track = make('div', { class: 'track' }, ...record.slides.map((entry) => entry.node));
@@ -461,8 +465,9 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       record.rows.clear();
       record.head = make('div', { class: 'bhead' });
       record.list = make('ol', { class: 'rows', 'aria-label': 'Actions' });
+      record.notes = make('div', { class: 'bnote' });
       record.foot = make('div', { class: 'bfoot' });
-      record.card.replaceChildren(record.head, record.list, record.foot);
+      record.card.replaceChildren(record.head, record.list, record.notes, record.foot);
     }
     const mixed = new Set(entries.map(({ part }) => shortOf(part))).size > 1;
     const at = current === undefined ? 0 : record.run.ids.indexOf(current.card.id);
@@ -478,6 +483,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     rows.forEach((row, index) => {
       if (record.list.children[index] !== row.li) record.list.insertBefore(row.li, record.list.children[index] ?? null);
     });
+    record.notes.replaceChildren(...deck.items.flatMap(noteOf));
     record.foot.replaceChildren(...foot);
     record.card.setAttribute('class', 'kard ask batch');
     label(record, false);

@@ -43,6 +43,7 @@ export function readCards(body) {
         title: card.title,
         lines: (Array.isArray(card.lines) ? card.lines : []).filter((line) => typeof line === 'string'),
         parts: readParts(card),
+        ...(typeof card.notIncluded === 'string' && card.notIncluded !== '' ? { notIncluded: card.notIncluded } : {}),
         state,
         doAll: card.doAll === true,
         ...(card.kind === 'save_routine' && Array.isArray(card.routine?.days) && typeof card.routine.time === 'string' ? { routine: card.routine } : {}),

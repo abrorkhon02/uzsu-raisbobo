@@ -29,6 +29,7 @@ export interface Card {
   kind: string;
   title: string;
   lines: string[];
+  notIncluded?: string;
   items: Item[];
   state: 'waiting' | 'running';
   doAll: boolean;

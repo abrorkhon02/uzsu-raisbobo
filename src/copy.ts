@@ -341,6 +341,8 @@ export const updateIssuesStatus = {
   notRun: 'Not changed.',
   /** Leads the names of the steps the asker left out at the press. */
   leftOut: 'Left out:',
+  /** Leads what was asked for and is not on a card of several changes. */
+  notIncluded: 'Not included:',
   /** The first line of one page of a resolved linear_batch card that has several. */
   page: (page: number, pages: number): string => `Page ${page} of ${pages}`,
   /** The line of a long card while its steps run. */

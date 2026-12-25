@@ -223,7 +223,7 @@ export interface TurnFacts {
   /** The turn's pending stores; a card posted in the turn adds its own, so the turn ends only once the card is stored. */
   stored?: Promise<void>[];
   /** Cards this turn posted; a turn with a posted card and an empty final model text sends nothing, not even the fixed no-answer line. */
-  cards?: { posted: number; linearPosted?: boolean; /** Steps of a linear_batch call left off its card, as code-built lines the final reply leads with. */ notes?: string[]; /** How many steps each such call held past its card's limit. */ stepsLeft?: number[] };
+  cards?: { posted: number; linearPosted?: boolean; /** Whether a posted card says itself what was asked for and is not on it (`notIncluded`). */ saysNotIncluded?: boolean; /** Steps of a linear_batch call left off its card, as code-built lines the final reply leads with. */ notes?: string[]; /** How many steps each such call held past its card's limit. */ stepsLeft?: number[] };
   /** What the turn's tools changed at once, without a card, each as words that follow "Already done: "; set by the assistant. */
   changed?: string[];
   /** Whether the asker lost the chat of a file the turn holds, by the last check. */
@@ -476,7 +476,7 @@ const EVENT_UNREADABLE = 'Google did not answer clearly about that meeting. Try 
 const NO_ONE_INVITED = 'No one is invited.';
 /** Said with the code-built lines on steps a batch card leaves off, which code puts in front of the answer. */
 const STEPS_NOTE_ADDED =
-  'The lines in not_on_card are added in front of your answer by the bot. Do not mention them: write nothing about steps that are not on the card, did not fit or were not done, how many they are, or how many steps a card holds. Something you did not put in the call yourself still gets its own "Not done:" line.';
+  'The lines in not_on_card are added in front of your answer by the bot. Do not mention them: write nothing about steps that are not on the card, did not fit or were not done, how many they are, or how many steps a card holds. Something you did not put in the call yourself is said on the card when you gave it in not_included; when you did not, it gets its own "Not done:" line.';
 /** Words that name the United Kingdom or London in English, German, Russian and Uzbek, with their case endings. */
 const NAMES_THE_UK = new RegExp(
   `(?<![\\p{L}\\p{N}_])(?:${[
@@ -2936,6 +2936,7 @@ export class ToolRunner {
     if (posted && context.turn?.cards) {
       context.turn.cards.posted += 1;
       if (LINEAR_WRITE_TOOLS.has(payload.kind)) context.turn.cards.linearPosted = true;
+      if (payload.kind === 'linear_batch' && payload.notIncluded !== undefined) context.turn.cards.saysNotIncluded = true;
     }
     if (question?.pressed !== undefined) return fail(pressedMeanwhile(question.pressed));
     if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
@@ -3141,7 +3142,7 @@ export class ToolRunner {
     if (steps.length * 2 < onCard.length) throw new ToolInputError(`${steps.length === 0 ? 'Nothing' : 'Only a few changes'} could be resolved, so no card was posted. ${notes.join(' ')}`, hints.size === 0 ? undefined : [...hints].join('; '));
     const left = input.steps.length - onCard.length;
     if (left > 0) notes.push(`${left} more ${left === 1 ? 'change is' : 'changes are'} not on this card; send ${left === 1 ? 'it' : 'them'} in your next message.`);
-    const payload: BatchPayload = { kind: 'linear_batch', askerName, steps };
+    const payload: BatchPayload = { kind: 'linear_batch', askerName, steps, ...(input.not_included === undefined ? {} : { notIncluded: input.not_included }) };
     // Every page must fit as posted, as its result is shown once pressed and as plain text, each raw and with the delivery link rule.
     if (this.options.actions.batchPageStarts(payload) === null) {
       throw new ToolInputError('A step is too long to show on a card. Shorten its text and propose the changes again. Nothing was proposed.');

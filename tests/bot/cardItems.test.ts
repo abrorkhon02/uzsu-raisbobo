@@ -12,6 +12,7 @@ interface Listed {
   messageId: number;
   title: string;
   lines: string[];
+  notIncluded?: string;
   items: unknown[];
 }
 
@@ -45,6 +46,18 @@ const ISSUE = { issueId: 'issue-OPS-12', identifier: 'OPS-12', title: 'Book the 
 const TARGET = { workspace: 'DE', targetId: 'page-de', targetTitle: 'Spring event', targetUrl: 'https://www.notion.so/page-de' };
 const INVITE = { kind: 'linear_invite' as const, ...ASKER, email: 'newcomer@example.test', userId: null, personLabel: 'newcomer@example.test', workspace: 'DE', teamId: 'team-ops', teamName: 'Operations', projectId: null, projectName: null, role: 'member' };
 const MEETING = { title: 'Planning', startAt: '2026-11-09T09:00:00.000Z', durationMin: 60 };
+
+describe('what is not on a waiting list card', () => {
+  it('is told beside its items, without an address and with its link not to be opened', async () => {
+    const steps = ['Tea', 'Hall'].map((title) => ({ action: 'create', team: 'OPS', title, no_due_date: true }));
+
+    const card = await proposed(await start(), { name: 'linear_batch', input: { steps, not_included: 'the invite of guest@example.test, see https://a.bc' } });
+
+    expect(card.notIncluded).toBe('the invite of [redacted email] see https[:]//a[.]bc');
+    expect(card.lines.at(-1)).toBe('Not included: the invite of [redacted email] see https[:]//a[.]bc');
+    expect(card.items).toHaveLength(2);
+  });
+});
 
 describe('the items of a waiting card', () => {
   it('are one per step of a list of Linear changes, in the order of the steps, with the old values of a change', async () => {

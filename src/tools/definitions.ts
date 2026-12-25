@@ -88,6 +88,8 @@ export const MIN_BATCH_STEPS = 2;
 export const MAX_BATCH_STEPS = 120;
 export const MAX_BATCH_CARD_STEPS = 100;
 export const MAX_MEMBER_BATCH_CARD_STEPS = 10;
+/** The note on a linear_batch card that says what was asked for and is not on it. */
+export const MAX_NOT_INCLUDED_CHARS = 300;
 
 /** Release notes one whats_new call returns: 1 to 10, 3 by default. */
 export const MIN_WHATS_NEW_COUNT = 1;
@@ -585,6 +587,13 @@ export const inputSchemas = {
         )
         .min(MIN_BATCH_STEPS, `give at least ${MIN_BATCH_STEPS} steps; use the single tool for one change`)
         .max(MAX_BATCH_STEPS, `give at most ${MAX_BATCH_STEPS} steps`),
+      /** An empty note is no note. */
+      not_included: z
+        .string({ error: 'not_included must be a string' })
+        .transform(singleLine)
+        .pipe(z.string().max(MAX_NOT_INCLUDED_CHARS, `not_included must be at most ${MAX_NOT_INCLUDED_CHARS} characters`))
+        .transform((note) => (note === '' ? undefined : note))
+        .optional(),
     })
     .superRefine((value, ctx) => {
       const seen = new Set<string>();
@@ -941,7 +950,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'linear_batch',
-    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. ${EXEC_BATCH_LIMIT}; the reply names any step that could not be resolved or did not fit, so write nothing about them. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. ${BATCH_CONFIRM_NOTE}`,
+    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. ${EXEC_BATCH_LIMIT}; the reply names any step that could not be resolved or did not fit, so write nothing about them. What was asked for and you make no step of goes into not_included, which the card shows, never into a "Not done:" line. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. ${BATCH_CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {
@@ -972,6 +981,11 @@ export const TOOLS: Anthropic.Tool[] = [
             },
             required: ['action'],
           },
+        },
+        not_included: {
+          type: 'string',
+          maxLength: MAX_NOT_INCLUDED_CHARS,
+          description: 'What the person asked for in this message that you make no step of, and why, in one short sentence in their language. The card shows it after "Not included:", so leave those words out. Never name a step of this call here. Leave out when everything asked for is a step.',
         },
       },
       required: ['steps'],

@@ -54,6 +54,22 @@ describe('two or more actions of a turn', () => {
     expect(page.kard().querySelectorAll('.rows .rs')[0]!.textContent).toBe(line);
   });
 
+  const NOTE = 'the budget, <b>no team</b>';
+  it.each([
+    ['under its steps', ['Tea', 'Hall'], '.bnote'],
+    ['under the words of its only step', ['Tea'], '.slide'],
+  ])('say as text what is not on a list card, %s, and no more once it has ended', async (_where, titles, place) => {
+    const { server, page } = await listOf([card('list', 3, { kind: 'linear_batch', notIncluded: NOTE, items: titles.map((title) => item(title)) })]);
+
+    expect(page.kard().querySelector(place)!.querySelectorAll('.notin').map((node) => node.textContent)).toEqual([`Not included: ${NOTE}`]);
+
+    server.end('list', 'expired');
+    await checked();
+    await settled();
+
+    expect(page.kard().querySelectorAll('.notin')).toHaveLength(0);
+  });
+
   it('leave a row out and bring it back, and do the rest', async () => {
     const { page } = await listOf();
 

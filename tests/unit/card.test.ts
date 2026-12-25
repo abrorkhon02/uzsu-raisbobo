@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { saveStatus } from '../../src/copy';
-import { cardResultLink, cardResultText, cardText, singleIssueLink, type ActionPayload } from '../../src/tools/actions';
+import { cardResultLink, cardResultText, cardText, parsePayload, singleIssueLink, type ActionPayload } from '../../src/tools/actions';
 import { MAX_COMMENT_CHARS, MAX_NEW_DESCRIPTION_CHARS, MAX_TITLE_CHARS } from '../../src/tools/definitions';
 import { singleLine, TELEGRAM_MAX_TEXT, textBlock, visibleLength } from '../../src/text';
 
@@ -144,6 +144,27 @@ describe('resolved card results', () => {
     ['interrupted', list(create('Tea')), 'Interrupted: some of these changes may already be in Linear, check them: 1 new task'],
   ] as const)('ends a list without results as one line when it %s', (state, payload, line) => {
     expect(cardResultText(payload, state)).toBe(line);
+  });
+
+  it.each(['expired', 'cancelled', 'failed', 'interrupted'] as const)('says nothing of what was not on a list that is %s', (state) => {
+    const ended = cardResultText({ ...list(create('Tea'), create('Hall')), notIncluded: 'the budget' } as ActionPayload, state);
+
+    expect(ended).not.toBe('');
+    expect(ended).not.toContain('the budget');
+  });
+
+  it('reads a list stored before the note existed, and one with it', () => {
+    const { steps } = list(create('Tea')) as { steps: unknown[] };
+    const old = { kind: 'linear_batch', askerName: 'Amina', steps };
+
+    expect(parsePayload(old)).toEqual(old);
+    expect(parsePayload({ ...old, notIncluded: 'the budget' })).toEqual({ ...old, notIncluded: 'the budget' });
+  });
+
+  it('ends the card of one task for several people with the note', () => {
+    const forPeople = ['Ana', 'Bek'].map((name) => ({ ...create('Tea'), assigneeId: name, assigneeName: name }));
+
+    expect(cardText({ kind: 'linear_batch', askerName: 'Amina', steps: forPeople, notIncluded: 'the budget' }, 'pending')).toBe('New task for 2 people\n<b>Tea</b>\nOperations · no date\nAna, Bek\nNot included: the budget');
   });
 
   it('counts only the changes the press was to make', () => {

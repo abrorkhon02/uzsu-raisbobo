@@ -76,7 +76,7 @@ import { builtResults, cardEnd, finishKeeping, keptResults, mayHaveLanded, press
 import { judgeCard } from './confirmCards';
 import { correctedCards, type CardChange, type PostedCard } from './corrections';
 import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
-import { batchTitles, dropCancelled, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
+import { batchTitles, dropCancelled, notIncludedNote, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
 class NotionRejection extends Error {
@@ -373,6 +373,8 @@ export interface OpenCard {
   title: string;
   /** Every line under it, all steps of a long card included. */
   lines: string[];
+  /** What was asked for and is not on a card of several Linear changes, with the reason. */
+  notIncluded?: string;
   /** The card as data: one item per action, for a list of Linear changes one per step, step 1 first. */
   items: CardItem[];
   state: 'waiting' | 'running';
@@ -922,7 +924,7 @@ export class ActionService {
         continue;
       }
       const [title = '', ...lines] = cardLines(payload, today).map((line) => filterPlainLinks(line, this.cardLinkPolicy()));
-      cards.push({ id: row.id, messageId: row.cardMessageId, kind: row.kind, title, lines, items: this.shownItems(payload, today), state: row.state === 'running' ? 'running' : 'waiting', doAll: runsWithOthers(payload), ...(payload.kind === 'save_routine' ? { routine: routineCard(payload) } : {}) });
+      cards.push({ id: row.id, messageId: row.cardMessageId, kind: row.kind, title, lines, items: this.shownItems(payload, today), ...this.shownNote(payload), state: row.state === 'running' ? 'running' : 'waiting', doAll: runsWithOthers(payload), ...(payload.kind === 'save_routine' ? { routine: routineCard(payload) } : {}) });
     }
     return { cards, mark };
   }
@@ -962,6 +964,12 @@ export class ActionService {
       ...(item.text === undefined ? {} : { text: ruled(item.text) }),
       facts: item.facts.map(({ label, value, before }) => ({ label: ruled(label), value: ruled(value), ...(before === undefined ? {} : { before: ruled(before) }) })),
     }));
+  }
+
+  /** What a list card says is not on it, with the link rule applied. */
+  private shownNote(payload: ActionPayload): { notIncluded?: string } {
+    const note = payload.kind === 'linear_batch' ? notIncludedNote(payload) : null;
+    return note === null ? {} : { notIncluded: filterPlainLinks(note, this.cardLinkPolicy()) };
   }
 
   /**

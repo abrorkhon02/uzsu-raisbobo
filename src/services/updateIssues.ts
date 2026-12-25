@@ -1,5 +1,5 @@
 import type { Clock } from '../clock';
-import { MAX_LABEL_NAME_CHARS, MAX_TITLE_CHARS } from '../tools/definitions';
+import { MAX_LABEL_NAME_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS } from '../tools/definitions';
 import { cardStatus, linearStatus, updateIssuesStatus } from '../copy';
 import { KeyedLock } from '../keyedLock';
 import { recordUnloggedOfficerChange } from '../linear/officerScope';
@@ -26,6 +26,17 @@ export const MAX_RESULT_LINKS = 5;
 /** A name or title from Linear or the config, as one card row may show it. */
 export function shown(text: string, max: number = MAX_NAME_ON_CARD): string {
   return truncate(singleLine(text), max);
+}
+
+/** What a list card says was asked for and is not on it, as plain text without an e-mail address; null when it says nothing. */
+export function notIncludedNote({ notIncluded }: BatchPayload): string | null {
+  return notIncluded === undefined ? null : shown(redactEmails(notIncluded), MAX_NOT_INCLUDED_CHARS) || null;
+}
+
+/** The last line of a list card for `notIncludedNote`, escaped HTML; none when there is no note. */
+export function notIncludedLines(payload: BatchPayload): string[] {
+  const note = notIncludedNote(payload);
+  return note === null ? [] : [`${updateIssuesStatus.notIncluded} ${escapeHtml(note)}`];
 }
 
 /** A date as "18 Dec", with the year ("18 Dec 2027") when it is not `today`'s year; the text itself when it is not a calendar date. */
@@ -176,6 +187,8 @@ export function batchResultText(
   const pageLine = paged ? [updateIssuesStatus.page(page.index + 1, page.pages)] : [];
   const leftOut = payload.steps.slice(from, to).filter((_, offset) => isLeftOut(payload, from + offset));
   const leftOutLine = leftOut.length === 0 ? [] : [`${updateIssuesStatus.leftOut} ${leftOut.map((step) => stepTarget(step)).join(', ')}`];
+  // Only a card that is done still says what it did not hold: any other end is asked for again.
+  const noteLine = state === 'done' ? notIncludedLines(payload) : [];
   const listed = results !== undefined && (state === 'done' || state === 'failed' || state === 'interrupted');
   if (state === 'expired') return updateIssuesStatus.expired(chosen.length, chosen.every((step) => step.action === 'create'));
   if (state === 'interrupted' && !listed) return `${updateIssuesStatus.interrupted} ${paged ? changeCount(chosen.length) : interruptedTargets(chosen)}`;
@@ -193,10 +206,10 @@ export function batchResultText(
       else if (state === 'interrupted' && result?.state !== 'failed' && result?.state !== 'unknown') unrun.push(stepTarget(step));
     }
     if (unrun.length > 0) lines.push(`${updateIssuesStatus.notChanged} ${unrun.join(', ')}`);
-    return [...pageLine, ...lines, ...leftOutLine].join('\n');
+    return [...pageLine, ...lines, ...leftOutLine, ...noteLine].join('\n');
   }
   if (state === 'cancelled') return cardStatus.cancelled;
-  if (state === 'done') return [...chosen.map((step) => stepDoneLine(step, { state: 'done' }, today)), ...leftOutLine].join('\n');
+  if (state === 'done') return [...chosen.map((step) => stepDoneLine(step, { state: 'done' }, today)), ...leftOutLine, ...noteLine].join('\n');
   const status = state === 'failed' && isLinearRejection(note) ? linearStatus.rejected[note] : cardStatus[state];
   return status === null ? '' : `${chosen.length === 1 ? stepTarget(chosen[0]!) : changeCount(chosen.length)}: ${status}`;
 }

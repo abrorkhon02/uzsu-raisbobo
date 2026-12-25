@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { batchPageAt, batchPageStarts } from '../../src/services/batchPages';
+import { BatchPages, batchPageAt, batchPageStarts, type BatchPagesDeps } from '../../src/services/batchPages';
 import { pageCallbackData, parseCallbackData } from '../../src/services/actions';
+
+import { visibleLength } from '../../src/text';
+import { cardText, type BatchPayload } from '../../src/tools/actions';
 
 const ID = '3f2b8c1e-5d4a-4c9b-8a7e-1b2c3d4e5f60';
 
@@ -18,6 +21,21 @@ describe('batchPageStarts', () => {
 
   it('gives no pages when a single step does not fit one', () => {
     expect(batchPageStarts(3, room([100, 1200, 100], 1000))).toBeNull();
+  });
+});
+
+describe('BatchPages.startsOf', () => {
+  it('leaves room on every page for the note on what is not on the card', () => {
+    const pages = new BatchPages({ linkPolicy: () => ({ telegram: { chatIds: [], usernames: [], invites: [] }, asker: '' }) } as unknown as BatchPagesDeps);
+    const steps = Array.from({ length: 12 }, () => ({ action: 'create' as const, teamId: 't', teamName: 'Operations', title: 'Tea', description: 'd'.repeat(880), dueDate: null, assigneeId: null, assigneeName: null }));
+    const payload: BatchPayload = { kind: 'linear_batch', askerName: 'Amina', steps, notIncluded: 'n'.repeat(300) };
+
+    const starts = pages.startsOf(payload)!;
+
+    expect(starts).toEqual([0, 3, 6, 9]);
+    expect(pages.startsOf({ ...payload, notIncluded: undefined })).toEqual([0, 4, 8]);
+    const lengths = starts.map((_, index) => visibleLength(cardText(payload, 'pending', undefined, undefined, undefined, batchPageAt(steps.length, starts, index))));
+    expect(lengths.filter((length) => length > 3796)).toEqual([]);
   });
 });
 
