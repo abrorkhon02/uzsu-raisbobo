@@ -145,6 +145,9 @@ export class TelegramStub {
   clock: (() => Date) | null = null;
   /** What getChatMemberCount answers by chat id, bots included. */
   readonly memberCounts = new Map<number, number>();
+
+  /** Basic groups that became a supergroup: old chat id to new. */
+  readonly movedGroups = new Map<number, number>();
   /** The chats whose administrators may not delete messages. */
   readonly cannotDelete = new Set<number>();
   /** Membership statuses by "<chatId>:<userId>", as getChatMember answers them. */
@@ -285,6 +288,11 @@ export class TelegramStub {
       this.throws.splice(throwIndex, 1);
       call.failed = true;
       return Promise.reject(new Error('network down'));
+    }
+    const movedTo = this.movedGroups.get(plain.chat_id as number);
+    if (movedTo !== undefined && method === 'getChatMemberCount') {
+      call.failed = true;
+      return Promise.resolve({ ok: false, error_code: 400, description: 'Bad Request: group chat was upgraded to a supergroup chat', parameters: { migrate_to_chat_id: movedTo } } as never);
     }
     // HTML parse mode is only for the door and the reminder features (allowHtml); every HTML message turns link previews off.
     if (plain.parse_mode !== undefined && !(this.allowHtml && plain.parse_mode === 'HTML')) {

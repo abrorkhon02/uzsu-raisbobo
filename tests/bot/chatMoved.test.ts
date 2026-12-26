@@ -99,4 +99,22 @@ describe('a registered group that moved to a new id', () => {
     expect(left()).toEqual([NEW_ID]);
     expect(h.tg.textsTo(OWNER)).toEqual([]);
   });
+
+  it('stays when the news of being in the new chat comes before the service messages', async () => {
+    const basic = -5000000123;
+    h = await createHarness({ register: { ...REGISTER, groups: [...REGISTER.groups, { key: 'strategy', chatId: basic, country: 'DE', kind: 'exec' }] }, ideasOwner: OWNER });
+    h.tg.movedGroups.set(basic, NEW_ID);
+    h.tg.throwNext('getChatMemberCount');
+
+    await h.send(botMembership({ id: NEW_ID, type: 'supergroup' }, 'member', TG.bek));
+    expect(left()).toEqual([]);
+    await h.send(botMembership({ id: NEW_ID, type: 'supergroup' }, 'member', TG.bek));
+    await h.send(service(basic, { migrate_to_chat_id: NEW_ID }));
+    await h.send(botMembership({ id: -1001000000555, type: 'supergroup' }, 'member', TG.bek));
+
+    expect(left()).toEqual([-1001000000555]);
+    expect(h.tg.textsTo(OWNER)).toEqual([
+      `The Telegram id of the group "Some chat" (strategy) changed from ${basic} to ${NEW_ID}. Replace the old id everywhere in config/access.json and .env, the excluded chats included, then restart me. After a restart without it I leave the new group.`,
+    ]);
+  });
 });

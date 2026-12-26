@@ -177,7 +177,7 @@ describe('the tasks of the My tasks page', () => {
     const [, { groups }] = (await tasks(server)) as [number, { groups: { tasks: Record<string, unknown>[] }[] }];
 
     expect(groups.flatMap((group) => group.tasks).map(({ workspace, priority, updatedAt, identifier }) => [workspace, priority, updatedAt, identifier])).toEqual([
-      ['Germany IT', 0, '2026-11-01T08:00:00.000Z', 'T-1'],
+      ['Germany Exec & IT', 0, '2026-11-01T08:00:00.000Z', 'T-1'],
       ['Germany', 1, '2026-11-02T08:00:00.000Z', 'T-2'],
       ['UK', 2, '2026-11-03T08:00:00.000Z', 'T-3'],
       ['UK Exec', 3, '2026-11-04T08:00:00.000Z', 'T-4'],

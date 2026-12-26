@@ -10,7 +10,7 @@ import { NotionError, WRITABLE_PROPERTY_TYPES, type WritablePropertyType } from 
 import type { KnowledgeSource } from '../notion/sync';
 import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type LinearIssue, type LinearLabel, type LinearProject, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
 import { commentBody } from '../linear/comments';
-import { decodeIdentifier, idWorkspacePrefix, teamHoldsIdentifier } from '../linear/identifier';
+import { decodeIdentifier, idWorkspacePrefix, storedLabel, teamHoldsIdentifier, withShownLabels, withStoredLabels } from '../linear/identifier';
 import { OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScope, type OfficerScopes } from '../linear/officerScope';
 import { logError, type Logger } from '../logger';
 import type { AccessStatus } from '../access';
@@ -771,7 +771,8 @@ export class ToolRunner {
   constructor(private readonly options: ToolRunnerOptions) {}
 
   async run(name: string, input: unknown, context: ToolContext): Promise<ToolOutcome> {
-    const outcome = await this.dispatch(name, input, context);
+    const answered = await this.dispatch(name, withStoredLabels(input), context);
+    const outcome = { ...answered, content: withShownLabels(answered.content) };
     return context.turn === undefined ? outcome : countEmptyLookup(name, input, outcome, (context.turn.emptyLookups ??= new Map<string, number>()));
   }
 
@@ -3432,7 +3433,7 @@ function writtenQualifier(text: string, wanted: string): boolean {
   const [workspace = '', key = ''] = wanted.toLowerCase().split(/:(.*)/su);
   const haystack = text.toLowerCase();
   for (const match of haystack.matchAll(/(?<![\p{L}\p{N}_-])([\p{L}\p{N}_-]+):/gu)) {
-    if (match[1] !== workspace) continue;
+    if (storedLabel(match[1]!).toLowerCase() !== workspace) continue;
     const rest = haystack.slice(match.index + match[0].length);
     if (rest.startsWith(key) && !/^[\p{L}\p{N}]/u.test(rest.slice(key.length))) return true;
   }

@@ -4,6 +4,7 @@ import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { cardDateTime, weekdayDateTime } from '../clock';
 import { commentText } from '../linear/comments';
+import { withShownLabels } from '../linear/identifier';
 import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
@@ -708,7 +709,7 @@ function batchStepLine(askerName: string, step: BatchStep, today: string | undef
         step.labelNames && step.labelNames.length > 0 ? `${labelWord(step.labelNames)} ${step.labelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}` : null,
         step.sourceUrl ? 'from the replied message' : null,
       ].filter((fact): fact is string => fact !== null);
-      const team = `${step.teamWorkspace ? `${shown(step.teamWorkspace, 32)}: ` : ''}${shown(step.teamName)}`;
+      const team = `${step.teamWorkspace ? `${workspaceShown(step.teamWorkspace)}: ` : ''}${shown(step.teamName)}`;
       const line = escapeHtml(`Create in ${team}: ${facts.join(', ')}`);
       return step.description ? `${line}\n${quote(step.description)}` : line;
     }
@@ -741,9 +742,12 @@ function extraFacts(step: CreateStep): string[] {
   ].filter((fact): fact is string => fact !== null);
 }
 
+/** A workspace as a card names it. */
+const workspaceShown = (label: string): string => shown(withShownLabels(label), 32);
+
 /** The team of a new task, with its workspace only when another workspace has a team of the same name. */
 const teamOf = ({ teamName, teamWorkspace, teamNameShared }: CreateStep): string =>
-  teamNameShared && teamWorkspace ? `${shown(teamWorkspace, 32)}: ${shown(teamName)}` : shown(teamName);
+  teamNameShared && teamWorkspace ? `${workspaceShown(teamWorkspace)}: ${shown(teamName)}` : shown(teamName);
 
 /** Everything two new tasks must share to read as one task for several people; the board may differ. */
 const taskKey = (step: CreateStep): string =>
@@ -878,7 +882,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
       return { header: 'Comment', issue: issueLine(payload), detail: null, block: quote(commentText(payload.askerName, payload.body)) };
     case 'linear_invite': {
       const rows = [
-        payload.workspace === null ? null : `Workspace: ${shown(payload.workspace, 32)}`,
+        payload.workspace === null ? null : `Workspace: ${workspaceShown(payload.workspace)}`,
         payload.teamName === null ? null : `Team: ${shown(payload.teamName)}`,
         payload.projectName === null ? null : `Project: ${shown(payload.projectName)}`,
         payload.userId === null ? `Role: ${payload.role}` : null,
@@ -1012,7 +1016,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
       const labels = payload.labelNames && payload.labelNames.length > 0 ? `Labels: ${payload.labelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}` : null;
       const fromReply = payload.sourceUrl ? 'From the replied message' : null;
       return {
-        header: `Create issue in ${payload.teamWorkspace ? `${shown(payload.teamWorkspace, 32)}: ` : ''}${shown(payload.teamName)}`,
+        header: `Create issue in ${payload.teamWorkspace ? `${workspaceShown(payload.teamWorkspace)}: ` : ''}${shown(payload.teamName)}`,
         issue: escapeHtml(singleLine(payload.title)),
         detail:
           facts.length === 0 && !priority && labels === null && fromReply === null
@@ -1220,7 +1224,7 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
         title: singleLine(payload.title),
         ...textOf(payload.description),
         facts: [
-          ...fact('Team', `${payload.teamWorkspace ? `${shown(payload.teamWorkspace, 32)}: ` : ''}${shown(payload.teamName)}`),
+          ...fact('Team', `${payload.teamWorkspace ? `${workspaceShown(payload.teamWorkspace)}: ` : ''}${shown(payload.teamName)}`),
           ...fact('Assignee', payload.assigneeName === null ? (owned ? 'Nobody' : null) : shown(payload.assigneeName)),
           ...fact('Due', payload.dueDate === null ? null : dayLabel(payload.dueDate, today)),
           ...fact('Priority', payload.priority ? priorityName(payload.priority) : null),
@@ -1233,7 +1237,7 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
         what: payload.userId === null ? 'Invite to Linear' : 'Add in Linear',
         title: singleLine(payload.personLabel),
         facts: [
-          ...fact('Workspace', payload.workspace === null ? null : shown(payload.workspace, 32)),
+          ...fact('Workspace', payload.workspace === null ? null : workspaceShown(payload.workspace)),
           ...fact('Team', payload.teamName === null ? null : shown(payload.teamName)),
           ...fact('Project', payload.projectName === null ? null : shown(payload.projectName)),
           ...fact('Role', payload.userId === null ? payload.role : null),
@@ -1432,7 +1436,7 @@ export function cardResultText(
     const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
     const lines = targets.flatMap((target) => inviteTargetLines(person, target));
     // An add whose answer was lost may be in Linear: then this says no more than its own line does.
-    if (note === 'refused' && targets.every((target) => target.outcome === 'failed')) lines.push(inviteStatus.refused(payload.workspace));
+    if (note === 'refused' && targets.every((target) => target.outcome === 'failed')) lines.push(inviteStatus.refused(payload.workspace === null ? null : withShownLabels(payload.workspace)));
     return lines.join('\n');
   }
   if (state !== 'done') {
@@ -1456,7 +1460,7 @@ export function cardResultText(
     case 'linear_invite': {
       const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
       const where = [payload.teamName === null ? null : `team ${shown(payload.teamName)}`, payload.projectName === null ? null : `project ${shown(payload.projectName)}`].filter((part): part is string => part !== null);
-      const place = escapeHtml(where.length === 0 ? (payload.workspace === null ? 'Linear' : `${shown(payload.workspace, 32)} in Linear`) : where.join(' and '));
+      const place = escapeHtml(where.length === 0 ? (payload.workspace === null ? 'Linear' : `${workspaceShown(payload.workspace)} in Linear`) : where.join(' and '));
       if (note === 'already') return `${person} is already in ${place}. Nothing changed.`;
       if (note === 'pending') return inviteStatus.pending(person);
       if (note === 'existing') return inviteStatus.existing(person);
@@ -1694,7 +1698,7 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
     case 'linear_batch':
       return state === 'failed' && isLinearNote(note) ? linearStatus.rejected[note] : cardStatus[state];
     case 'linear_invite':
-      if (state === 'failed') return note === 'refused' ? inviteStatus.refused(payload.workspace) : inviteStatus.failed;
+      if (state === 'failed') return note === 'refused' ? inviteStatus.refused(payload.workspace === null ? null : withShownLabels(payload.workspace)) : inviteStatus.failed;
       return cardStatus[state];
     case 'save_fact':
       return saveCardStatus(payload.visibility, state);
