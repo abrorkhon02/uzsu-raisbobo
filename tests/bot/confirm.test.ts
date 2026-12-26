@@ -308,7 +308,7 @@ describe('each write tool', () => {
       { method: 'updateIssue', args: ['issue-OPS-12', { assigneeId: 'lu-bek' }] },
       { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to reassign from Amina K. to Bek. Done.'] },
       { method: 'updateIssue', args: ['issue-OPS-12', { assigneeId: null }] },
-      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to remove the assignee Amina K. Done.'] },
+      { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to remove the assignee Bek N. Done.'] },
     ]);
   });
 

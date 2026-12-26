@@ -354,13 +354,13 @@ export class HttpLinearClient implements LinearClient {
     for (;;) {
       const data: { team?: { members?: { nodes?: unknown[]; pageInfo?: unknown } } } = await this.request(
         `query TeamMembers($id: String!, $after: String) {
-           team(id: $id) { members(first: 100, after: $after) { nodes { id name email active } pageInfo { hasNextPage endCursor } } }
+           team(id: $id) { members(first: 100, after: $after) { nodes { id name email active app } pageInfo { hasNextPage endCursor } } }
          }`,
         { id: teamId, after },
       );
       for (const node of data.team?.members?.nodes ?? []) {
         const user = parseUser(node);
-        if (user && (node as { active?: unknown }).active !== false) users.push(user);
+        if (user && (node as { active?: unknown }).active !== false) users.push({ ...user, ...((node as { app?: unknown }).app === true ? { app: true as const } : {}) });
       }
       const info = asObject(data.team?.members?.pageInfo);
       const next = str(info?.endCursor);
@@ -657,6 +657,7 @@ export class HttpLinearClient implements LinearClient {
   async updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void> {
     const input: Record<string, unknown> = {};
     if (update.title !== undefined) input.title = update.title;
+    if (update.description !== undefined) input.description = update.description;
     if (update.addedLabelIds !== undefined) input.addedLabelIds = update.addedLabelIds;
     if (update.removedLabelIds !== undefined) input.removedLabelIds = update.removedLabelIds;
     if (update.dueDate !== undefined) input.dueDate = update.dueDate;

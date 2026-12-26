@@ -55,6 +55,10 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 
   briefHour?: number;
   /** What finds a person's open Linear tasks, for the Settings page. */
   tasks: TaskReads;
+  /** `ActionService.createRights`. */
+  createRights: ActionService['createRights'];
+  /** `ActionService.createByPerson`. */
+  createByPerson: ActionService['createByPerson'];
   /** The Notion pages of the app; absent while Notion is not configured. */
   notionView?: NotionView;
   /** What a question may name with "@", and what the web chat's list offers. */

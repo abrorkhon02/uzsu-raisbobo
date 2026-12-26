@@ -1902,7 +1902,7 @@ export interface ExecutionResult {
   targets?: InviteTargetResult[];
 }
 
-type ChangePayload = Extract<ActionPayload, { kind: 'set_due_date' | 'set_state' | 'assign' | 'update_issue' }>;
+export type ChangePayload = Extract<ActionPayload, { kind: 'set_due_date' | 'set_state' | 'assign' | 'update_issue' }>;
 
 /** The change clauses for the log comment, with each old value when the issue could be read. */
 function changeClauses(payload: ChangePayload, before: LinearIssue | null): string[] {
@@ -1940,7 +1940,7 @@ async function readIssueBefore(linear: LinearClient, issueId: string): Promise<L
 }
 
 /** The bot is the Linear author of every change, so every change leaves a log comment of what was asked and done. */
-async function logChange(linear: LinearClient, payload: ChangePayload, before: LinearIssue | null, authorize?: () => Promise<boolean>): Promise<void> {
+export async function logChange(linear: LinearClient, payload: ChangePayload, before: LinearIssue | null, authorize?: () => Promise<boolean>): Promise<void> {
   const clauses = changeClauses(payload, before);
   if (clauses.length === 0) return;
   try {

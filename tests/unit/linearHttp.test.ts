@@ -291,16 +291,16 @@ describe('HttpLinearClient', () => {
     expect(sent[0]!.query).toContain('labels(first: 50) { nodes { id name } pageInfo { hasNextPage } }');
   });
 
-  it('sends the title and the label delta of an update, and the labels of a new issue', async () => {
+  it('sends the title, the description and the label delta of an update, and the labels of a new issue', async () => {
     const { linear, sent } = client([
       json({ data: { issueUpdate: { success: true } } }),
       json({ data: { issueCreate: { success: true, issue: { id: 'uuid-99', identifier: 'OPS-99', url: 'https://linear.app/x/issue/OPS-99' } } } }),
     ]);
 
-    await linear.updateIssue('uuid-1', { title: 'Hall booked', addedLabelIds: ['l1'], removedLabelIds: ['l2'] });
+    await linear.updateIssue('uuid-1', { title: 'Hall booked', description: '', addedLabelIds: ['l1'], removedLabelIds: ['l2'] });
     await linear.createIssue({ teamId: 't1', title: 'New', labelIds: ['l1', 'l3'] });
 
-    expect(sent[0]!.variables).toEqual({ id: 'uuid-1', input: { title: 'Hall booked', addedLabelIds: ['l1'], removedLabelIds: ['l2'] } });
+    expect(sent[0]!.variables).toEqual({ id: 'uuid-1', input: { title: 'Hall booked', description: '', addedLabelIds: ['l1'], removedLabelIds: ['l2'] } });
     expect(sent[1]!.variables).toEqual({ input: { teamId: 't1', title: 'New', labelIds: ['l1', 'l3'] } });
   });
 
@@ -505,6 +505,21 @@ describe('HttpLinearClient', () => {
     ]);
     expect(sent.map((request) => request.variables)).toEqual([{ after: null }, { after: 'c1' }]);
   });
+  it('lists the members of a team without the deactivated ones and tells which are applications', async () => {
+    const nodes = [
+      { id: 'u1', name: 'Amina K.', email: 'amina@uzsu.example', active: true, app: false },
+      { id: 'u2', name: 'Gone', email: 'gone@uzsu.example', active: false, app: false },
+      { id: 'u3', name: 'Deploy Bot', email: 'bot@apps.example', active: true, app: true },
+    ];
+    const { linear, sent } = client([json({ data: { team: { members: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } })]);
+
+    expect(await linear.teamMembers('t1')).toEqual([
+      { id: 'u1', name: 'Amina K.', email: 'amina@uzsu.example' },
+      { id: 'u3', name: 'Deploy Bot', email: 'bot@apps.example', app: true },
+    ]);
+    expect(sent[0]!.query).toContain('active app');
+  });
+
   it('adds a user to a team only when they are not a member, and sends the membership input', async () => {
     const empty = { data: { team: { members: { nodes: [{ id: 'u1', name: 'A', email: 'a@example.test', active: true }], pageInfo: { hasNextPage: false, endCursor: null } } } } };
     const { linear, sent } = client([json(empty), json(empty), json({ data: { teamMembershipCreate: { success: true } } })]);

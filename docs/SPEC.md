@@ -2156,14 +2156,14 @@ stands there, adds the task as a `task` pick with its title as a chip and puts t
 there twice; with five picks already, the press says so in a toast and the task stays open. A move or a comment that
 succeeds takes away the toast that said it failed. A file pasted while a page is open is not taken into the chat under it.
 
-**The calls of one task.** Four POST calls with `initData`, the list and three on one task, in `src/web/taskCalls.ts`, for every tier, checked fresh like
-the settings calls. Every read of one task goes through `ownTask` and every write takes `stillOwnTask` as its `authorize`. A
+**The calls of one task.** POST calls with `initData`, the list and three on one task in `src/web/taskCalls.ts`, the changes and
+the new task in `src/web/taskEdits.ts`, for every tier, checked fresh like the settings calls. Every read of one task goes through `ownTask` and every write takes `stillOwnTask` as its `authorize`. A
 task that is not the person's, a malformed id and `ACCESS_LAPSED` all answer the one refusal (`{ kind: "refused" }`). `task`
 may be made 60 times in ten minutes; `task_state` and `task_comment` 20 times a minute and, each counted apart, 100 times an hour.
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `task` | `id` | `{ state: "ok", task: { id, title, team, due, late, status, urgent, text, url, priority, states: [{ id, name, key }], stateId, comments: [{ id, name, at, text }] } }`, or `{ state: "down" }`. |
+| `task` | `id` | `{ state: "ok", task: { id, title, team, due, late, status, urgent, text, url, priority, labels: [{ id, name }], assignee, version, states: [{ id, name, key }], stateId, comments: [{ id, name, at, text }] } }`, or `{ state: "down" }`. |
 | `task_state` | `id`, `stateId` | `{ state: "ok" }` (also when the task is in that state already, with nothing written), `{ state: "down" }` or `{ state: "unsure" }`. |
 | `task_comment` | `id`, `key` (a UUID), `text` | `{ state: "ok" }`, `{ state: "down" }` or `{ state: "unsure" }`; text is trimmed, 1 to 4,000 characters; a malformed key or text is a 400. |
 
@@ -2176,7 +2176,49 @@ state from `states`; anything else is refused. `task_comment` sends the comment 
 of the signed-in person's entry, under the page's `key` as its Linear id, so a repeated key adds nothing twice. Any other
 Linear failure answers `{ state: "down" }`, and when the write may have landed (`mayHaveWritten`) `{ state: "unsure" }`. Logs
 carry `task_state_set`, `task_comment_added`, and `task_failed` with the error code; never a title, text, name or e-mail
-address.
+address. `task` answers `assignee` as the person's name and `version` as the issue's `updatedAt`.
+
+**Changing a task.** Every change is of the person's own task, checked fresh before it and again right before the write
+(`stillOwnTask`), and every value is judged by what Linear says at that moment, never by what the page was shown.
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `task_choices` | `id`, or `team` for a new task | `{ state: "ok", states: [{ id, name, key }], labels: [{ id, name, group? }], members: [{ id, name }], present: { stateId, priority, due, assigneeId, labels: [{ id, name }] } }` or `{ state: "down" }`. |
+| `task_change` | `id` and exactly one of `stateId`; `priority` (0 to 4); `due` (a date or null); `assignee` (a member id); `labels: { added?, removed? }`; `title` with `text` and `version` | `{ state: "ok", undo? }`, `{ state: "changed" }`, `{ state: "long" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
+| `task_undo` | `undo` | `{ state: "ok" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
+| `task_teams` | none | `{ state: "ok", teams: [{ id, name, workspace }] }` or `{ state: "down" }`. |
+| `task_create` | `id` (a UUID, the issue's), `team`, `title`, and any of `stateId`, `priority`, `assignee` (a member id or null), `due`, `labels` (ids), `text` | `{ state: "ok", id }`, `{ state: "day_limit" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
+
+- **What may be chosen.** `states` are the team's board states, then its canceled state (`resolveState`), `key` as in `task`
+  or `canceled`; for a new task without the canceled one. `labels` are the team's and the workspace's, none retired;
+  `group.single` marks a group a task takes one label of. `members` are the team's active members without applications, by
+  their name in `config/people.json`, else their Linear name, else what stands before the `@` of their address. No e-mail
+  address is sent. `present.assigneeId` is null when the person is not among them. For a new task `members` also holds the
+  person, when they have an account in that workspace, and `present` holds the column of D-194 and the person.
+- **Refused** are a task that is not the person's, a state, label or assignee that is not among the choices, and a second label
+  of a group that takes one (the labels are judged again on the last read before the write). A body with no change, two
+  changes or a value of the wrong kind is a 400.
+- **Same value.** A change to what the task already has answers `ok` and writes nothing.
+- **Title and text.** `version` is the one `task` gave. A task changed since, also right before the write, answers
+  `changed` and nothing is written. A description longer than the 10,000 characters `task` gives is kept as it is: the
+  title can still be changed, and another text answers `long`.
+- **Log.** A new assignee or deadline leaves the log comment a card leaves (`logChange`), with the person's name; the other
+  changes leave none. A comment that fails leaves the change standing.
+- **Undo.** `undo` comes with a new assignee and with a move to the canceled state. `task_undo` puts back the former assignee
+  or state up to 60 seconds later, once, for the same signed-in person, only while the task still has what that change gave
+  it and is still in its team; a state only while the task is the person's. The holds are in memory, at most 500, and end with
+  the process. After `down` the same id can be asked again.
+- **A new task** has the rights of a create card of the person's private chat (`ActionService.createRights` and
+  `createByPerson`, on the role rule and `writeGate` of the cards): an exec any team, a linked officer their own teams with
+  members of the team as assignee and within the 20 Linear changes of the day, anyone else no team (`task_teams` answers an
+  empty list) and the one refusal. It is written as a card writes it: the line "Requested by (name) through RaisBobo." under
+  the text, the log comment, and an audit row of kind `create_issue`. Without `stateId` it goes to the column of D-194, without
+  `assignee` to the person, when they have an account there, with `null` to nobody. A repeated `id` makes no second task.
+  Its assignee hears of it through the new-task notices.
+- **Limits.** `task_choices` and `task_teams` 60 times in ten minutes; `task_change`, `task_undo` and `task_create` 20 times
+  a minute and 100 times an hour, each counted apart. A body of `task_change` and `task_create` may be 64 KiB.
+- **Logs** carry `task_changed` with the kind (and the number of labels added and removed), `task_change_undone` with the
+  kind and `task_created` with the number of labels; never a title, text, name, address, task id or undo id.
 
 **The calls of the Notion pages (D-156).** Four POST calls with `initData` in `src/web/pageCalls.ts`, for every tier,
 checked fresh; the pages, who reads them and their shape are in `src/notion/view.ts` and `src/notion/shape.ts`. Each may be

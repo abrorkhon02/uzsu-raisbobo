@@ -447,6 +447,20 @@ export interface ActionServiceOptions {
   brief?: BriefFacts;
 }
 
+/** A new task as a create card holds it. */
+export type NewTaskPayload = Extract<ActionPayload, { kind: 'create_issue' }>;
+
+/** What a create card of a person's private chat would let them make. */
+export interface CreateRights {
+  /** The name the task and its log comment carry. */
+  askerName: string;
+  /** The teams the task may go to; null for every team. */
+  teamIds: ReadonlySet<string> | null;
+}
+
+/** How a task made without a card ended; `unchecked` when an officer's teams could not be read, with nothing written. */
+export type CreatedByPerson = 'done' | 'refused' | 'day_limit' | 'unchecked';
+
 /**
  * Confirmation cards. A write tool proposes an action; the asker's "Do it"
  * runs it once, "Cancel" drops it, and the minute sweep expires what nobody
@@ -501,6 +515,57 @@ export class ActionService {
 
   async execNow(telegramUserId: number, chatId: number): Promise<boolean> {
     return (await this.options.access.execIn(telegramUserId, chatId, { fresh: true })) !== null;
+  }
+
+  /** The rights of a create card of the person's private chat, read now; null for somebody who gets no such card. */
+  async createRights(telegramUserId: number): Promise<CreateRights | null> {
+    const role = await this.role(telegramUserId, telegramUserId, 'create_issue', true);
+    if (role === 'exec') {
+      const person = await this.options.access.execIn(telegramUserId, telegramUserId);
+      return person === null ? null : { askerName: person.name, teamIds: null };
+    }
+    if (role !== 'officer') return null;
+    const scope = await this.options.officers?.forTelegram(telegramUserId, { fresh: true });
+    return scope == null ? null : { askerName: scope.name, teamIds: scope.teamIds };
+  }
+
+  /**
+   * A task the person makes in the app themselves. It is written as the press on a create card of their private chat
+   * writes it: the same role, the same gate right before every send, one officer change at a time, and an audit row that
+   * the officer's daily cap counts. A repeat under the same `writeId` makes no second task. Rejects with the LinearError
+   * of a write that failed.
+   */
+  async createByPerson(telegramUserId: number, payload: NewTaskPayload & { writeId: string }): Promise<CreatedByPerson> {
+    const lookups: LookupLog = { failed: false };
+    const role = await this.role(telegramUserId, telegramUserId, 'create_issue', true, lookups);
+    if (role === null) return 'refused';
+    const row = { id: payload.writeId, telegramUserId, chatId: telegramUserId, kind: 'create_issue' as const };
+    const authorize = writeGate(this.gateDeps(row, lookups), row, payload, role);
+    const create = async (): Promise<CreatedByPerson> => {
+      try {
+        const result = await executeAction(this.options.linear, payload, authorize);
+        // Refused under an id Linear holds: an earlier send made the task, and that send has its row.
+        if (result.found !== 'refused') await this.logCreate(telegramUserId, role, 'done', result.identifier);
+        return 'done';
+      } catch (error) {
+        if (error instanceof LinearRejection) return error.note === 'limit' ? 'day_limit' : error.note === 'unchecked' ? 'unchecked' : 'refused';
+        if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') return 'refused';
+        if (error instanceof LinearError && error.mayHaveWritten) await this.logCreate(telegramUserId, role, 'unconfirmed', null);
+        throw error;
+      }
+    };
+    return role === 'officer' ? withOfficerLock(telegramUserId, create) : create();
+  }
+
+  /** The audit row of a task made without a card; a row that cannot be stored still counts against an officer's cap. */
+  private async logCreate(telegramUserId: number, role: AskerRole, outcome: ActionOutcome, identifier: string | null): Promise<void> {
+    const { store, clock, logger } = this.options;
+    try {
+      await store.logAction({ at: clock(), telegramUserId, kind: 'create_issue', linearIdentifier: identifier, outcome });
+    } catch (error) {
+      logError(logger, error, 'action_log_failed');
+      if (role === 'officer') recordUnloggedOfficerChange(store, clock, telegramUserId);
+    }
   }
 
   /**
@@ -1282,7 +1347,7 @@ export class ActionService {
   }
 
   /** What the write gate reads for this card: the role is asked of Telegram past the cache on every call. */
-  private gateDeps(row: PendingAction, lookups: LookupLog): WriteGateDeps {
+  private gateDeps(row: Pick<PendingAction, 'telegramUserId' | 'chatId' | 'kind'>, lookups: LookupLog): WriteGateDeps {
     const { store, linear, clock, logger, officers } = this.options;
     return { store, linear, clock, logger, officers, lookups, role: () => this.role(row.telegramUserId, row.chatId, row.kind, true, lookups) };
   }

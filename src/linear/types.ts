@@ -7,6 +7,8 @@ export interface LinearUser {
   id: string;
   name: string;
   email: string;
+  /** An installed application, not a person. Only `teamMembers` tells. */
+  app?: true;
 }
 
 export interface LinearState {
@@ -87,6 +89,8 @@ export interface IssueQuery {
 /** Fields an issue update may change; a field left out stays as it is. */
 export interface IssueUpdate {
   title?: string;
+  /** The whole Markdown description; an empty string clears it. */
+  description?: string;
   /** Labels to add; the issue's other labels stay as they are. */
   addedLabelIds?: string[];
   /** Labels to remove; the issue's other labels stay as they are. */
