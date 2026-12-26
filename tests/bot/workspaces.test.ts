@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { LinearIssue, LinearState, LinearTeam, LinearUser } from '../../src/linear/types';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import { createHarness, testPrisma, TG, usingPrisma } from '../helpers/harness';
-import { text, tool, tools } from '../helpers/fakeModel';
+import { bareTools, text, tool, tools } from '../helpers/fakeModel';
 import { privateText } from '../helpers/telegram';
 import { FakeLinear } from '../helpers/fakeLinear';
 
@@ -186,7 +186,7 @@ describe('two Linear workspaces', () => {
     await h.press(TG.amina, card, '✅ Do it');
 
     expect(hr.mutations).toEqual([
-      { method: 'createIssue', args: [{ teamId: 'hr-team', title: 'Buy tea', description: 'Requested by Amina through RaisBobo.' }] },
+      { method: 'createIssue', args: [{ teamId: 'hr-team', title: 'Buy tea', description: 'Requested by Amina through RaisBobo.', stateId: 'hr-todo' }] },
       { method: 'addComment', args: ['issue-HR-101', 'Log: Amina asked to create this issue. Done.'] },
     ]);
     expect(it.mutations).toEqual([]);
@@ -215,13 +215,13 @@ describe('two Linear workspaces', () => {
     twins.model.script(tool('linear_batch', { steps: [{ action: 'create', team: 'IT:OPS', title: 'Buy tea' }, { action: 'create', team: 'OPS:OPS', title: 'Buy cups' }] }), text('Proposed.'));
     await twins.send(privateText(TG.amina, 'two tasks'));
 
-    expect(twins.tg.cardsIn(TG.amina.id)[0]!.text).toBe(['2 new tasks', '1. Buy tea', 'no date · IT: Operations', '2. Buy cups', 'no date · OPS: Operations'].join('\n'));
+    expect(twins.tg.cardsIn(TG.amina.id)[0]!.text).toBe(['2 new tasks', 'column Todo', '1. Buy tea', 'no date · IT: Operations', '2. Buy cups', 'no date · OPS: Operations'].join('\n'));
 
     const one = await createHarness({ linearClient: sharedKey().linear });
     one.model.script(tool('linear_batch', { steps: [{ action: 'create', team: 'OPS:OPS', title: 'Buy tea' }, { action: 'create', team: 'OPS:OPS', title: 'Buy cups' }] }), text('Proposed.'));
     await one.send(privateText(TG.amina, 'two tasks'));
 
-    expect(one.tg.cardsIn(TG.amina.id)[0]!.text).toBe(['2 new tasks', 'OPS: Operations', '1. Buy tea', 'no date', '2. Buy cups', 'no date'].join('\n'));
+    expect(one.tg.cardsIn(TG.amina.id)[0]!.text).toBe(['2 new tasks', 'OPS: Operations · column Todo', '1. Buy tea', 'no date', '2. Buy cups', 'no date'].join('\n'));
 
     const it = workspace('it', 'IT', 'Germany IT', { users: [AMINA] });
     const hr = workspace('hr', 'HR', 'People Ops', { users: [AMINA] });
@@ -229,7 +229,19 @@ describe('two Linear workspaces', () => {
     apart.model.script(tool('linear_batch', { steps: [{ action: 'create', team: 'IT', title: 'Buy tea' }, { action: 'create', team: 'HR', title: 'Buy cups' }] }), text('Proposed.'));
     await apart.send(privateText(TG.amina, 'two tasks'));
 
-    expect(apart.tg.cardsIn(TG.amina.id)[0]!.text).toBe(['2 new tasks', '1. Buy tea', 'no date · Germany IT', '2. Buy cups', 'no date · People Ops'].join('\n'));
+    expect(apart.tg.cardsIn(TG.amina.id)[0]!.text).toBe(['2 new tasks', 'column Todo', '1. Buy tea', 'no date · Germany IT', '2. Buy cups', 'no date · People Ops'].join('\n'));
+  });
+
+  it('lists the labels of two teams with one name apart, each under its workspace', async () => {
+    const { linear } = sharedKey();
+    const h = await createHarness({ linearClient: linear });
+    const steps = [{ action: 'create', team: 'IT:OPS', title: 'Buy tea' }, { action: 'create', team: 'OPS:OPS', title: 'Buy cups' }];
+    h.model.script(bareTools({ name: 'linear_batch', input: { steps } }), text(''));
+
+    await h.send(privateText(TG.amina, 'two tasks'));
+
+    const given = (h.model.requests[1]!.messages.at(-1)!.content as { content: string }[])[0]!.content;
+    expect(given).toContain('Labels of IT: Operations: design. Labels of OPS: Operations: design.');
   });
 
   it('posts a confirmation card that names the workspace when the team is qualified', async () => {

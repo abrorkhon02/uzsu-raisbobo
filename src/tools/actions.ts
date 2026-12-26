@@ -140,6 +140,9 @@ const createIssueFields = {
   priority: z.number().int().min(0).max(4).optional(),
   labelIds: labelIdList.optional(),
   labelNames: labelNameList.optional(),
+  /** The column the press creates it in; absent on a card posted before cards carried one. */
+  stateId: z.string().min(1).optional(),
+  stateName: z.string().optional(),
   writeId,
 };
 
@@ -705,6 +708,7 @@ function batchStepLine(askerName: string, step: BatchStep, today: string | undef
         shown(step.title, MAX_TITLE_ON_CARD),
         step.assigneeName === null ? (owned ? 'nobody assigned' : null) : shown(step.assigneeName),
         step.dueDate === null ? null : `due ${dayLabel(step.dueDate, today)}`,
+        step.stateName ? `column ${shown(step.stateName)}` : null,
         step.priority ? `priority ${priorityLabel(step.priority) ?? String(step.priority)}` : null,
         step.labelNames && step.labelNames.length > 0 ? `${labelWord(step.labelNames)} ${step.labelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}` : null,
         step.sourceUrl ? 'from the replied message' : null,
@@ -736,6 +740,7 @@ function taskDay(date: string, today: string | undefined): string {
 /** What a new task writes beyond its title, team, owner and date. */
 function extraFacts(step: CreateStep): string[] {
   return [
+    step.stateName ? `column ${shown(step.stateName)}` : null,
     step.priority ? `priority ${priorityLabel(step.priority) ?? String(step.priority)}` : null,
     step.labelNames && step.labelNames.length > 0 ? `${labelWord(step.labelNames)} ${step.labelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}` : null,
     step.sourceUrl ? 'from the replied message' : null,
@@ -749,7 +754,7 @@ const workspaceShown = (label: string): string => shown(withShownLabels(label), 
 const teamOf = ({ teamName, teamWorkspace, teamNameShared }: CreateStep): string =>
   teamNameShared && teamWorkspace ? `${workspaceShown(teamWorkspace)}: ${shown(teamName)}` : shown(teamName);
 
-/** Everything two new tasks must share to read as one task for several people; the board may differ. */
+/** Everything two new tasks must share to read as one task for several people; the board, and with it the column, may differ. */
 const taskKey = (step: CreateStep): string =>
   JSON.stringify([step.title, step.description, step.dueDate, step.priority ?? 0, [...(step.labelIds ?? [])].sort(), step.sourceUrl ?? null]);
 
@@ -761,6 +766,8 @@ function isOneTaskForPeople(steps: readonly BatchStep[]): steps is CreateStep[] 
   const owners = steps.flatMap((step) => (step.assigneeId === null ? [] : [step.assigneeId]));
   const key = taskKey(steps[0]!);
   if (owners.length === 0 || new Set(owners).size !== owners.length || !steps.every((step) => taskKey(step) === key)) return false;
+  // Two columns on one board are two different tasks.
+  if (steps.some((step) => steps.some((other) => other.teamId === step.teamId && other.stateName !== step.stateName))) return false;
   // One person has an account of their own in each workspace, so across boards the names tell people apart.
   const names = steps.flatMap((step) => (step.assigneeName === null ? [] : [step.assigneeName]));
   return onOneBoard(steps) || new Set(names).size === names.length;
@@ -813,13 +820,16 @@ function listCardParts(payload: BatchPayload, today: string | undefined, page: B
     const onPage = steps.slice(from, page?.to);
     const together = onOneBoard(steps);
     const boards = [...new Set(onPage.map((step) => step.teamId))].map((board) => onPage.filter((step) => step.teamId === board));
+    // Read from every step, so each page of a long card reads the same way.
+    const oneColumn = steps.every((step) => step.stateName === task.stateName);
+    const columnOf = ({ stateName }: CreateStep): string => (oneColumn || !stateName ? '' : ` · column ${escapeHtml(shown(stateName))}`);
     const people = together
       ? [namesOf(onPage)].filter((names) => names !== '').map(escapeHtml)
-      : ['', ...boards.map((of) => `<b>${escapeHtml(teamOf(of[0]!))}:</b> ${escapeHtml(namesOf(of) || 'nobody assigned')}`)];
+      : ['', ...boards.map((of) => `<b>${escapeHtml(teamOf(of[0]!))}:</b> ${escapeHtml(namesOf(of) || 'nobody assigned')}${columnOf(of[0]!)}`)];
     const due = task.dueDate === null ? 'no date' : `due ${taskDay(task.dueDate, today)}`;
     return card(`New task for ${named} ${named === 1 ? 'person' : 'people'}`, [
       `<b>${escapeHtml(shown(task.title, MAX_TITLE_ON_CARD))}</b>`,
-      escapeHtml([...(together ? [teamOf(task)] : []), due, ...extraFacts(task)].join(' · ')),
+      escapeHtml([...(together ? [teamOf(task)] : []), due, ...extraFacts(oneColumn ? task : { ...task, stateName: undefined })].join(' · ')),
       ...people,
       nobody === 0 ? null : `⚠️ ${nobody} ${nobody === 1 ? 'task has' : 'tasks have'} nobody assigned`,
       task.description ? folded(task.description) : null,
@@ -1015,13 +1025,14 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
       const priority = payload.priority ? priorityLabel(payload.priority) : null;
       const labels = payload.labelNames && payload.labelNames.length > 0 ? `Labels: ${payload.labelNames.map((name) => shown(name, MAX_LABEL_NAME_CHARS)).join(', ')}` : null;
       const fromReply = payload.sourceUrl ? 'From the replied message' : null;
+      const column = payload.stateName ? `Column: ${shown(payload.stateName)}` : null;
       return {
         header: `Create issue in ${payload.teamWorkspace ? `${workspaceShown(payload.teamWorkspace)}: ` : ''}${shown(payload.teamName)}`,
         issue: escapeHtml(singleLine(payload.title)),
         detail:
-          facts.length === 0 && !priority && labels === null && fromReply === null
+          facts.length === 0 && column === null && !priority && labels === null && fromReply === null
             ? null
-            : escapeHtml([facts.join(' · '), priority ? `Priority: ${priority}` : '', labels ?? '', fromReply ?? ''].filter((row) => row !== '').join('\n')),
+            : escapeHtml([facts.join(' · '), column ?? '', priority ? `Priority: ${priority}` : '', labels ?? '', fromReply ?? ''].filter((row) => row !== '').join('\n')),
         block: payload.description ? quote(payload.description) : null,
       };
     }
@@ -1227,6 +1238,7 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
           ...fact('Team', `${payload.teamWorkspace ? `${workspaceShown(payload.teamWorkspace)}: ` : ''}${shown(payload.teamName)}`),
           ...fact('Assignee', payload.assigneeName === null ? (owned ? 'Nobody' : null) : shown(payload.assigneeName)),
           ...fact('Due', payload.dueDate === null ? null : dayLabel(payload.dueDate, today)),
+          ...fact('Column', payload.stateName ? shown(payload.stateName) : null),
           ...fact('Priority', payload.priority ? priorityName(payload.priority) : null),
           ...labelsFact('Labels', payload.labelNames),
           ...fact('From', payload.sourceUrl === undefined ? null : 'the replied message'),
@@ -2036,6 +2048,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         ...(payload.assigneeId ? { assigneeId: payload.assigneeId } : {}),
         ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),
         ...(payload.priority ? { priority: payload.priority } : {}),
+        ...(payload.stateId ? { stateId: payload.stateId } : {}),
       }, authorize);
       // A found issue may have been moved to another team since it was made, so nothing more is written to it.
       if (created.found) return { identifier: created.identifier, url: created.url, found: created.found };

@@ -290,6 +290,8 @@ const CREATE_ISSUE_FIELDS = {
   no_due_date: z.boolean({ error: 'no_due_date must be true or false' }).optional(),
   priority: z.enum(PRIORITY_CHOICES, { error: `priority must be one of ${PRIORITY_CHOICES.join(', ')}` }).optional(),
   labels: labelNames('labels').optional(),
+  no_labels: z.boolean({ error: 'no_labels must be true or false' }).optional(),
+  state: z.string({ error: 'state must be a string' }).trim().min(1, 'state must not be empty').max(64).optional(),
   from_reply: z.boolean({ error: 'from_reply must be true or false' }).optional(),
 };
 
@@ -950,7 +952,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'linear_batch',
-    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. ${EXEC_BATCH_LIMIT}; the reply names any step that could not be resolved or did not fit, so write nothing about them. What was asked for and you make no step of goes into not_included, which the card shows, never into a "Not done:" line. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. ${BATCH_CONFIRM_NOTE}`,
+    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. ${EXEC_BATCH_LIMIT}; the reply names any step that could not be resolved or did not fit, so write nothing about them. What was asked for and you make no step of goes into not_included, which the card shows, never into a "Not done:" line. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. When correcting a card, repeat the column, priority and labels of each new task, but for what the person changes. ${BATCH_CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {
@@ -969,14 +971,15 @@ export const TOOLS: Anthropic.Tool[] = [
               description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS, description: 'For create only: what is to be done, as the asker would write it, never a report about them such as "the user wants".' },
               assignee: { type: 'string', description: 'For create: the name or @username of the person the task is for, never only in its title. The same task for several people is one step per person, each with that person here. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.' },
               from_reply: { type: 'boolean', description: 'For create: true only when the issue is made from the message the person replied to.' },
-              labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For create: label names, as Linear has them.' },
+              labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For create: as in create_issue.' },
+              no_labels: { type: 'boolean', description: 'For create: as in create_issue.' },
               add_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For update: label names to add.' },
               remove_labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For update: label names to remove.' },
-              state: { type: 'string', enum: [...STATE_CHOICES], description: 'For update.' },
+              state: { type: 'string', description: `For update: ${STATE_CHOICES.join(', ')}. For create: as in create_issue.` },
               due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD. For update, null clears the due date; leave out to keep it.' },
               person: { type: 'string', description: 'For update: the name or @username of a person, or "nobody" to remove the assignee.' },
               no_due_date: { type: 'boolean', description: 'For create: as in create_issue.' },
-              priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'For create or update.' },
+              priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'For create: as in create_issue. For update: the new priority.' },
               text: { type: 'string', maxLength: MAX_COMMENT_CHARS, description: 'For comment: the comment, as the asker would write it, never a report about them.' },
             },
             required: ['action'],
@@ -1005,7 +1008,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'create_issue',
-    description: `Propose a new Linear issue. ${CONFIRM_NOTE}`,
+    description: `Propose a new Linear issue. ${CONFIRM_NOTE} When correcting a card, repeat its column, priority and labels, but for what the person changes.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -1015,8 +1018,10 @@ export const TOOLS: Anthropic.Tool[] = [
         assignee: { type: 'string', description: 'The name or @username of the person the task is for, never only in its title. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.' },
         due_date: { type: 'string', description: 'YYYY-MM-DD.' },
         no_due_date: { type: 'boolean', description: 'true only when the asker said there is no date, or named none after being asked.' },
-        priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'Leave out for no priority.' },
-        labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'Label names, as Linear has them. Leave out for none.' },
+        priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'Always choose one unless the person wants none (none). urgent: blocks people now or is due today or tomorrow. high: a fixed deadline within a week, or leadership waits. medium: normal work. low: nice to have, no date.' },
+        labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'One to three label names that clearly fit, as Linear has them. Leave labels out on the first call unless you know the names of the team: the tool answers with them. Never one that states how things stand (Blocked, Approval needed, Flag, merge-order) unless the person says it.' },
+        no_labels: { type: 'boolean', description: 'true when no label fits or the person wants none.' },
+        state: { type: 'string', description: 'Only when the person names a column, or to repeat the column of a card you correct: its name, or todo or backlog. Otherwise leave out.' },
         from_reply: { type: 'boolean', description: 'true only when the issue is made from the message the person replied to. With an assignee and no due date, say in a few words that without a date nobody is reminded.' },
       },
       required: ['team', 'title'],
