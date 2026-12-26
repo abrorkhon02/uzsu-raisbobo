@@ -3,10 +3,10 @@
 // from the answer's own line on the page, so a list that was drawn again stays right.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { linkOf, linkQuestion, openLink } from './links.js?v=d33a43ec27fe';
-import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=c21035abf750';
-import { CALM_MS, wayOut } from './motion.js?v=f753671dfd68';
-import { keepsVertical, sheetPull } from './sheet.js?v=0b9c83295e2f';
+import { linkOf, linkQuestion, openLink } from './links.js?v=73dfb4d5d46a';
+import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=7c7d97bcf790';
+import { CALM_MS, wayOut } from './motion.js?v=35a6a3d6c143';
+import { keepsVertical, sheetPull } from './sheet.js?v=f7007949d77f';
 
 const POPOVER_FROM = '(min-width: 560px)';
 /** Room between a popover and the window's edges, and between it and what opened it. */

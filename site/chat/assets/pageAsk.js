@@ -2,7 +2,8 @@
 // where the question stands. The question goes to the main chat. Nothing typed here is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { quotedIn, quoteOf, selectionPop } from './quote.js?v=09235cc44ca7';
+import { farewell } from './motion.js?v=35a6a3d6c143';
+import { quotedIn, quoteOf, selectionPop } from './quote.js?v=4d406f7f72de';
 
 /** How long "Sent to Rais" stands before Ask Rais returns. */
 const SENT_MS = 4000;
@@ -72,7 +73,7 @@ function unfold(host, node) {
  * its limits. `top()` is the layer on top with the page it shows, if it shows one, or null with the pages closed.
  * `released` runs once a page may be drawn anew.
  */
-export function pageAsk({ asking, avatar, make, top, released }) {
+export function pageAsk({ asking, avatar, make, reduced, top, released }) {
   /** The words typed for a page and not sent yet, by its id. */
   const kept = new Map();
   /** The open field. */
@@ -93,6 +94,7 @@ export function pageAsk({ asking, avatar, make, top, released }) {
   const pop = selectionPop({
     build: (trees) => trees.map(make),
     buttons: [['ask-sel', 'chat', 'Ask']],
+    parting: (node) => farewell(node, { reduced }),
     hostOf: (element) => {
       const at = top();
       if (at?.page === undefined || element === null || element.closest('.pgfield') !== null) return null;

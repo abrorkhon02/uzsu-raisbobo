@@ -4,12 +4,13 @@
 
 import { feedbackWords } from './common.js?v=98a0073fd3a5';
 import './press.js?v=28a8f0ff262c';
-import { linkOf, linkQuestion, openLink } from './links.js?v=d33a43ec27fe';
-import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=c21035abf750';
+import { linkOf, linkQuestion, openLink } from './links.js?v=73dfb4d5d46a';
+import { farewell } from './motion.js?v=35a6a3d6c143';
+import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=7c7d97bcf790';
 import { FOLLOWUP_KEY, followUpEntry, keyShaped, takeFromChat } from './handoff.js?v=a2e088128397';
 import { pageHold } from './layers.js?v=25f450368393';
-import { sourceLayers, sourceRow } from './sources.js?v=10d6605a19b5';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=09235cc44ca7';
+import { sourceLayers, sourceRow } from './sources.js?v=f765e1f38488';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=4d406f7f72de';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=a2e088128397';
 
@@ -263,6 +264,7 @@ function boot() {
   };
   const pop = selectionPop({
     build,
+    parting: (node) => farewell(node, { reduced: () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true }),
     // Without a composer there is nothing to quote for.
     hostOf: (element) => (composer !== null && !composer.hidden && app.contains(element) ? app : null),
     pick: (host, range) => {

@@ -3,7 +3,8 @@
 // server told is shown and never sent, stored or logged.
 
 import { el, feedbackWords, icon } from './common.js?v=98a0073fd3a5';
-import { openLink, webAddress } from './links.js?v=d33a43ec27fe';
+import { openLink, webAddress } from './links.js?v=73dfb4d5d46a';
+import { takeOff } from './motion.js?v=35a6a3d6c143';
 
 export { feedbackWords };
 
@@ -952,7 +953,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     card = null;
     const inside = node.contains(document.activeElement);
     anchor.setAttribute('aria-expanded', 'false');
-    node.remove();
+    takeOff(node);
     layers();
     if (restore && inside && anchor.isConnected) anchor.focus({ preventScroll: true });
   }

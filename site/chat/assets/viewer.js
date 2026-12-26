@@ -2,6 +2,7 @@
 // double tap zoom it, a swipe or the arrow keys go to the next one, and a tap beside it closes it.
 
 import { el, icon, keepsVertical } from './common.js?v=98a0073fd3a5';
+import { takeOff } from './motion.js?v=35a6a3d6c143';
 
 const DOUBLE_ZOOM = 2.5;
 const MAX_ZOOM = 6;
@@ -71,7 +72,7 @@ export function pictureViewer({ root, build, webApp, changed }) {
     if (view === null) return;
     const { node, from } = view;
     view = null;
-    node.remove();
+    takeOff(node);
     document.removeEventListener('keydown', keyed);
     keepsVertical(webApp, false, 'viewer');
     changed();

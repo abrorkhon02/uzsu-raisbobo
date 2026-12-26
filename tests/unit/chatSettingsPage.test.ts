@@ -564,9 +564,9 @@ describe('the Settings page', () => {
     expect([silent, listed(page)]).toEqual([['Linear did not answer', 'Try again'], ['No open tasks']]);
   });
 
-  it('narrows the tasks by every searched word and by the chosen filters, and sorts them inside their status', async () => {
+  it('narrows the tasks by every searched word and by the chosen filters, sorts them inside their status, and lets the panel of a wide window leave by its motion', async () => {
     // A Friday: the week ends on Sunday the 27th.
-    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: new Date('2026-12-25T10:00:00Z') });
     const made = (id: string, title: string, workspace: string, team: string, due: string | null, status: string, priority: number, changed: string, identifier: string) =>
       task(id, title, team, due, 0, status, { workspace, priority, updatedAt: `2026-12-${changed}T10:00:00.000Z`, identifier });
     const mine = {
@@ -641,6 +641,22 @@ describe('the Settings page', () => {
     await pick('Last changed');
     seen.byChange = all().slice(all().indexOf('# To do 3'), all().indexOf('# Done 1'));
 
+    // On a wide window the choices stand in a panel. A press beside it closes it, and it is seen going.
+    page.byId('root').setAttribute('data-side', 'open');
+    const button = page.find('.tkfilterbtn');
+    const panels = () => page.doc.body.querySelectorAll('.tkpoplayer').map((node) => `${node.classList.contains('leaving') ? 'leaving' : 'open'}${node.inert ? ', out of reach' : ''}`);
+    await page.click(button);
+    const first = page.find('.tkpoplayer');
+    Object.assign(first, { animate: () => undefined });
+    await page.click(first);
+    seen.panelClosed = [panels(), page.doc.activeElement === button, button.getAttribute('aria-expanded')];
+    await page.click(button);
+    seen.openedMeanwhile = panels();
+    await vi.advanceTimersByTimeAsync(119);
+    seen.almostGone = panels().length;
+    await vi.advanceTimersByTimeAsync(1);
+    seen.gone = panels();
+
     const whole = ['First: Book the room', '# In progress 1', 'Oʻtkir’s café budget', '# To do 3', 'Call the venue', 'Order badges', 'Collect photos', '# Done 1', 'Print the flyers'];
     expect(seen).toEqual({
       unfiltered: whole,
@@ -658,7 +674,24 @@ describe('the Settings page', () => {
       cleared: [[], 'First: Book the room'],
       byPriority: ['# To do 3', 'Order badges', 'Collect photos', 'Call the venue'],
       byChange: ['# To do 3', 'Collect photos', 'Call the venue', 'Order badges'],
+      panelClosed: [['leaving, out of reach'], true, 'false'],
+      openedMeanwhile: ['leaving, out of reach', 'open'],
+      almostGone: 2,
+      gone: ['open'],
     });
+  });
+
+  it('takes the closed filter panel off at once on a page nobody sees', async () => {
+    const page = await toTasks(await chat());
+    page.byId('root').setAttribute('data-side', 'open');
+    await page.click(page.find('.tkfilterbtn'));
+    Object.assign(page.find('.tkpoplayer'), { animate: () => undefined });
+
+    Object.assign(page.doc, { hidden: true });
+    fire(page.doc.body, 'keydown', { key: 'Escape' });
+    await flush();
+
+    expect(page.doc.body.querySelector('.tkpoplayer')).toBeNull();
   });
 
   it('shows five of a long group, twenty more on each press with the focus on the first new one, and keeps them open', async () => {

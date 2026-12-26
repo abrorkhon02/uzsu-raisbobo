@@ -2,11 +2,11 @@
 // and the pages, each over the one it was opened from. Nothing of it is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf, movement } from './feedbackShared.js?v=3e22c5563a20';
-import { linkOf, openLink } from './links.js?v=d33a43ec27fe';
-import { mount } from './markdown.js?v=c21035abf750';
-import { pageAsk } from './pageAsk.js?v=1b9aee2e9b05';
-import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=ac5990410c02';
+import { dayOf, movement } from './feedbackShared.js?v=77d9a3f0c52a';
+import { linkOf, openLink } from './links.js?v=73dfb4d5d46a';
+import { mount } from './markdown.js?v=7c7d97bcf790';
+import { pageAsk } from './pageAsk.js?v=6f14236cc15a';
+import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=52e5a06a6c45';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;
@@ -279,6 +279,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     asking,
     avatar,
     make,
+    reduced,
     top: () => (open ? { layer: topLayer(), page: stack.at(-1)?.page?.() } : null),
     released: () => stack.forEach((view) => view.settle?.()),
   });

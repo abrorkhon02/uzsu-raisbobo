@@ -241,7 +241,7 @@ button.rx::after{content:"";position:absolute;inset:-8px 0}
 /* Under its row: the row's own height and the 6 px the menu stands off above */
 .acts>.moremenu.below,.foot>.moremenu.below{top:calc(100% + 6px);bottom:auto;transform-origin:24px 0;animation-name:popDown}
 @keyframes popIn{from{opacity:0;transform:translateY(4px) scale(.95)}to{opacity:1;transform:translateY(0) scale(1)}}
-@keyframes popOut{from{opacity:1;transform:translateY(0) scale(1)}to{opacity:0;transform:translateY(4px) scale(.95)}}
+@keyframes popOut{to{opacity:0;transform:translateY(4px) scale(.95)}}
 @keyframes popFade{from{opacity:0}to{opacity:1}}
 
 /* Reply bar above the composer: icon, label, one ellipsised line and cancel */
@@ -683,7 +683,6 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .popmenu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:7;width:max-content;min-width:212px;padding:6px;border-radius:20px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 12px 28px -10px rgba(0,0,0,.5);transform-origin:24px 100%;animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
 .popmenu[hidden],.popmenu button[hidden]{display:none}
 .popmenu.leaving{animation:popOut .1s ease-in both}
-@keyframes popOut{to{opacity:0;transform:translateY(4px) scale(.95)}}
 .popmenu button{display:flex;align-items:center;gap:12px;width:100%;height:48px;padding:0 14px;border:0;border-radius:14px;background:none;color:var(--text);font:500 16px/22px var(--sans);text-align:left;cursor:pointer}
 .popmenu button svg{flex:none;color:var(--muted)}
 @media (hover:hover) and (pointer:fine){.popmenu button:hover,.pb:hover:not(:disabled){background:var(--box)}}
@@ -757,6 +756,8 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .pv-next{right:12px}
 @media (hover:hover) and (pointer:fine){.pv-prev,.pv-next{display:grid}}
 @keyframes pvIn{from{opacity:0}}
+.pv.leaving{pointer-events:none;animation:pvOut .12s ease-in both}
+@keyframes pvOut{to{opacity:0}}
 .scrim{position:absolute;inset:0;z-index:4;background:rgba(0,0,0,.5)}
 .scrim.entering{animation:scrimIn .24s ease-out both}
 .scrim.leaving:not(.navscrim){animation:scrimOut var(--sheet-ms,.2s) var(--sheet-ease,cubic-bezier(.2,.8,.2,1)) both}
@@ -1190,11 +1191,11 @@ button.cmdtag:active{transform:scale(.97)}
 .atcard.card button.open{grid-column:1/-1;width:auto;height:44px;margin:12px 6px 0 0;border-radius:14px;background:color-mix(in srgb,var(--text) 10%,var(--raise));color:var(--text);font:600 15px/20px var(--sans)}
 .ui .atcard p{flex:1;min-width:0;margin:0;padding:11px 0;font:500 15px/22px var(--sans)}
 .atpanel.enter,.atcard.enter{animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
-.atpanel.leaving{pointer-events:none;animation:atOut .1s ease-in both}
+.atpanel.leaving,.atcard.leaving{pointer-events:none;animation:atOut .1s ease-in both}
 @keyframes atOut{from{opacity:1;transform:scale(1)}to{opacity:0;transform:scale(.98)}}
 @media (prefers-reduced-motion:reduce){
 .atpanel.enter,.atcard.enter,.chip.new{animation:popFade .12s linear both}
-.atpanel.leaving{animation:atOut .1s linear both;transform:none}
+.atpanel.leaving,.atcard.leaving{animation:atOut .1s linear both;transform:none}
 @keyframes atOut{from{opacity:1}to{opacity:0}}
 .atpanel .spin{animation:none}
 }
@@ -1400,7 +1401,9 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tkpop{position:absolute;top:var(--top);right:var(--right);display:flex;flex-direction:column;width:400px;max-width:calc(100% - 24px);max-height:calc(100% - var(--top) - 12px);padding-top:16px;border-radius:20px;background:var(--ground);box-shadow:0 0 0 1px var(--edge),0 16px 40px -10px rgba(0,0,0,.4);font-family:var(--sans);transform-origin:right top;animation:popIn .16s ease-out both}
 .tkpophead{display:flex;flex:none;align-items:center;justify-content:space-between;gap:var(--s3);padding:0 var(--s4)}
 .tkpophead h2{font:700 21px/27px var(--sans)}
-@media (prefers-reduced-motion:reduce){.tkpop{animation:fadeIn .12s linear both}}
+.tkpoplayer.leaving{pointer-events:none}
+.tkpoplayer.leaving .tkpop{animation:popOut .12s ease-in both}
+@media (prefers-reduced-motion:reduce){.tkpop{animation:fadeIn .12s linear both}.tkpoplayer.leaving .tkpop{animation:popFade .12s linear reverse both}}
 .ui .tdext{display:grid;place-items:center;flex:none;width:44px;height:44px;margin-left:auto;padding:0;border:0;border-radius:12px;background:none;color:var(--ink);cursor:pointer}
 .ui .tdext[hidden]{display:none}
 .ui .tdtitle{margin-top:6px;overflow-wrap:anywhere;font:700 27px/33px var(--sans);letter-spacing:-.018em}

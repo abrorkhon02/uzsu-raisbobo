@@ -1,8 +1,9 @@
 // The search, the filters and the order of the My tasks page, and the sheet or panel they are chosen in. All of it works
 // on the answer the page holds: nothing is asked of the server or stored.
 
-import { make, sheetFrame } from './formSheet.js?v=d2c76332b095';
-import { STATUS_NAMES } from './task.js?v=82640f724d3d';
+import { make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
+import { takeOff } from './motion.js?v=35a6a3d6c143';
+import { STATUS_NAMES } from './task.js?v=0c71a08635ac';
 
 const DUE_NAMES = { late: 'Late', today: 'Today', week: 'This week', later: 'Later', none: 'No date' };
 const PRIORITY_NAMES = { 1: 'Urgent', 2: 'High', 3: 'Medium', 4: 'Low' };
@@ -144,7 +145,7 @@ export function filterSheet({ root, anchor, page, choice, groups, shown, changed
     const frame = root.getBoundingClientRect();
     panel.style.setProperty('--top', `${Math.max(12, Math.min(box.bottom - frame.top + 8, frame.height - 320))}px`);
     panel.style.setProperty('--right', `${Math.max(12, frame.right - box.right)}px`);
-    return { sheet: panel, leave: () => layer.remove(), stops: () => [...panel.querySelectorAll('button')] };
+    return { sheet: panel, leave: () => takeOff(layer), stops: () => [...panel.querySelectorAll('button')] };
   };
 
   const show = () => {

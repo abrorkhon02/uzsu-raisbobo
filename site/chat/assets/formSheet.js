@@ -2,9 +2,9 @@
 // and stands in the middle of a wide window, the way it leaves, and the microphone that writes into a field.
 
 import { icon, keepsVertical } from './common.js?v=98a0073fd3a5';
-import { CALM_MS, wayOut } from './motion.js?v=f753671dfd68';
-import { sheetPull } from './sheet.js?v=0b9c83295e2f';
-import { micLine, openRecording, voiceRefusalLine, voiceType } from './voice.js?v=6cb4586a1216';
+import { CALM_MS, wayOut } from './motion.js?v=35a6a3d6c143';
+import { sheetPull } from './sheet.js?v=f7007949d77f';
+import { micLine, openRecording, voiceRefusalLine, voiceType } from './voice.js?v=33d48dd3e9f0';
 
 /** What a sentence of a skill or a routine holds at most, in characters. */
 export const TEXT_MAX = 1000;
