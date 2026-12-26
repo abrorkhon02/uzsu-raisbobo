@@ -4,8 +4,8 @@
 // nothing of it is written to the browser's storage.
 
 import { caller } from './common.js?v=98a0073fd3a5';
-import { uploadRequest } from './files.js?v=1eb2172d92c2';
-import { voiceRequest } from './voice.js?v=3896d4e1ea03';
+import { uploadRequest } from './files.js?v=91b9aa0c88b3';
+import { voiceRequest } from './voice.js?v=6cb4586a1216';
 
 const UNLOAD_LIMIT_MS = 5000;
 const CHECK_LIMIT_MS = 20000;
@@ -208,7 +208,7 @@ export function chatCalls(initData, told = () => {}) {
         return { status, body: { unborn: true, work: body.work }, seeking };
       },
       send: (text, clientId, pageId, reply, files, change, mentions) => sends(clientId, pageId, { text, ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }), ...(change === undefined ? {} : { change }), ...(mentions === undefined ? {} : { mentions }) }),
-      sendVoice: (clientId, pageId, reply) => sends(clientId, pageId, { voice: true, ...(reply === undefined ? {} : { reply }) }),
+      sendVoice: (clientId, pageId, reply, files) => sends(clientId, pageId, { voice: true, ...(reply === undefined ? {} : { reply }), ...(files === undefined ? {} : { files }) }),
       // Uploads wait for an unload, so one that gets no answer ends as a network failure.
       unload: (fileId) => within(UNLOAD_LIMIT_MS, '/api/chat/unload', { ...own(), ...(fileId === undefined ? {} : { fileId }) }),
       upload: (blob, fileId, sendName, onProgress) => upload(blob, fileId, sendName, onProgress, entry.id),

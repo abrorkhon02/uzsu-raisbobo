@@ -541,7 +541,7 @@ describe('a thread as a view in its chat', () => {
     expect(paragraphs(31)).toEqual(['On Monday.', 'The caterer calls first.']);
     expect([msgs(page).querySelectorAll('.open').length, lines(page).length]).toEqual([0, 0]);
     await page.click(page.find('[data-action="more"][data-id="31"]', msgs(page)));
-    expect(msgs(page).querySelectorAll('[data-action="delete"]').length).toBe(1);
+    expect(msgs(page).querySelectorAll('.moremenu [data-action="delete"]').length).toBe(1);
     expect(msgs(page).querySelectorAll('[data-action="thread-start"]').length).toBe(0);
   });
 

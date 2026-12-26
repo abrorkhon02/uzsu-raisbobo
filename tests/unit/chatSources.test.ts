@@ -150,6 +150,16 @@ describe('web sources in a chat bubble', () => {
 
     expect(copied).toEqual([`Berlin is cloudy, 4 °C ([WMO](${WMO}), [Weather25](${W25})).`]);
   });
+
+  it('copies a block made for copying exactly as it was typed, from its own button', async () => {
+    const copied: string[] = [];
+    const page = await open('Send this.\n\n```text\nHello Aziza,\n\tthe hall is booked.\n```', {}, { clipboard: { writeText: (text: string) => Promise.resolve(void copied.push(text)) } });
+
+    await page.click(page.find('[data-action="pre-copy"]'));
+
+    expect(copied).toEqual(['Hello Aziza,\n\tthe hall is booked.']);
+    expect(page.find('.icw', page.find('[data-action="pre-copy"]')).classList.contains('on')).toBe(true);
+  });
 });
 
 // The line under an answer, the sheet and the popover it opens and the numbers of the text, used as a person does.
@@ -632,8 +642,7 @@ describe('the popover of a wide screen', () => {
     expect(focused(page) === lineOf(bubble(page))).toBe(true);
   });
 
-  it('only closes on a tap on a bubble', async () => {
-    // The newest answer has its actions in a row of their own, so the tapped one is the older answer.
+  it('closes on a tap on a bubble', async () => {
     const page = await chat([answer(2, 'Earlier.'), answer(3, TEXT, CITED)]);
     widen();
     await press(page, lineOf(bubble(page, 3)));
@@ -641,10 +650,6 @@ describe('the popover of a wide screen', () => {
     await press(page, bubble(page, 2), { detail: 1 });
 
     expect(isOpen(page)).toBe(false);
-    expect(bubble(page, 2).querySelectorAll('.pick.on').length).toBe(0);
-    // The same tap selects it once nothing is open.
-    await press(page, bubble(page, 2), { detail: 1 });
-    expect(bubble(page, 2).querySelectorAll('.pick.on').length).toBe(1);
   });
 
   it('closes on a tap beside on the composer and leaves the focus where it went', async () => {

@@ -105,8 +105,6 @@ export const MAX_GOOGLE_URL_CHARS = 500;
 export const MAX_REMINDER_TEXT_CHARS = 500;
 export const MAX_IDEA_TITLE_CHARS = 80;
 export const MAX_IDEA_SUMMARY_CHARS = 600;
-/** Idea cards one person may be offered per Berlin day. */
-export const MAX_IDEA_PROPOSALS_PER_DAY = 3;
 /** A reminder is set at most this many days ahead. */
 export const MAX_REMINDER_DAYS = 365;
 /** Active reminders at most: per chat, per person (private ones), and per member. */
@@ -1409,7 +1407,7 @@ export const CODE_TOOLS: Anthropic.Tool[] = [
 export const IDEA_TOOLS: Anthropic.Tool[] = [
   {
     name: 'propose_idea',
-    description: `Offer the asker to send a feature idea to the developer, as a card they may press. Call it whenever they ask you to do something no tool of yours does, errands included (book a train, order food, call someone), also when you can name a website or a person for it; never for a question or a request refused by policy (code, secrets, access). Call it once per request. Title and summary are the person's own wish, written as they would say it, in their language. Title at most ${MAX_IDEA_TITLE_CHARS} characters. Summary one or two short sentences, at most ${MAX_IDEA_SUMMARY_CHARS} characters, saying what they want, and what for if they said it. Never "the user", "the bot" or "tool", and never what you cannot do. Example: title "Delete tasks from chat", summary "I want to delete a Linear task by asking Rais, with a card to confirm." No personal data beyond what the asker wrote. At most ${MAX_IDEA_PROPOSALS_PER_DAY} per person per day.`,
+    description: `Offer the asker to send a feature idea to the developer, as a card they may press. Call it whenever they ask you to do something no tool of yours does, errands included (book a train, order food, call someone), also when you can name a website or a person for it; never for a question or a request refused by policy (code, secrets, access). Call it once per request. Title and summary are the person's own wish, written as they would say it, in their language. Title at most ${MAX_IDEA_TITLE_CHARS} characters. Summary one or two short sentences, at most ${MAX_IDEA_SUMMARY_CHARS} characters, saying what they want, and what for if they said it. Never "the user", "the bot" or "tool", and never what you cannot do. Example: title "Delete tasks from chat", summary "I want to delete a Linear task by asking Rais, with a card to confirm." No personal data beyond what the asker wrote.`,
     input_schema: {
       type: 'object',
       properties: {

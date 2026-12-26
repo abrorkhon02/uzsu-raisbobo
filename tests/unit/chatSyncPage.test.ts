@@ -306,9 +306,9 @@ describe('an open chat: what stays', () => {
 
     await lateNews(server);
 
-    // The answer is no longer the newest, so its menu hangs in a toolbar that only `open` keeps on screen.
-    const toolbar = page.find('.moremenu').parentElement!;
-    expect([toolbar.classList.contains('pick'), toolbar.classList.contains('open')]).toEqual([true, true]);
+    // The answer is no longer the newest: its menu still hangs in its own row.
+    const row = page.find('.moremenu').parentElement!;
+    expect([row.classList.contains('acts'), row.previousElementSibling?.getAttribute('data-id')]).toEqual([true, '2']);
   });
 
   it('keeps the place of a reader who scrolled up, and offers the way down', async () => {
@@ -719,7 +719,8 @@ describe('an open chat: an answer the server holds no row of', () => {
   it('offers only Copy on it', async () => {
     const page = await asked();
 
-    expect(page.find('.acts').querySelectorAll('[data-action]').map((node) => node.getAttribute('data-action'))).toEqual(['copy']);
+    const answers = page.byId('msgs').querySelectorAll('.acts').filter((node) => !node.classList.contains('mine'));
+    expect(answers.at(-1)!.querySelectorAll('[data-action]').map((node) => node.getAttribute('data-action'))).toEqual(['copy']);
   });
 
   it('offers no Quote or Reply over a selection of it', async () => {

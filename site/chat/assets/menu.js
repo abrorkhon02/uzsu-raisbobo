@@ -2,9 +2,9 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=98a0073fd3a5';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=9fbcdd392444';
-import { mount } from './markdown.js?v=20ceb2654155';
-import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=22ceab49f190';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=fe43848c597b';
+import { mount } from './markdown.js?v=300698602733';
+import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=f753671dfd68';
 
 const SEARCH_ABOVE = 8;
 const NAME_MS = 140;
@@ -1045,7 +1045,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (pop !== null && origin.closest('.moremenu') === null && !['titlemenu', 'rowmenu'].includes(target?.dataset.nav)) {
       closePop();
       // The chat's own listener on the page comes after this one: a tap on a bubble only closes the popover.
-      if (origin.closest('[data-action="select"]') !== null) event.stopImmediatePropagation();
+      if (origin.closest('.me, .ai') !== null) event.stopImmediatePropagation();
       // A tap beside the popover, on a row or on the scrim, only closes it.
       if (target === null || ['open', 'close'].includes(target.dataset.nav)) return;
     }

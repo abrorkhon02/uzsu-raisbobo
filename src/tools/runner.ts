@@ -95,7 +95,6 @@ import {
   OFFICER_TOOLS,
   parseReminderDue,
   POLL_WRITE_TOOLS,
-  MAX_IDEA_PROPOSALS_PER_DAY,
   REMINDER_TOOL_NAMES,
   ROUTINE_TOOL_NAMES,
   SCHEDULED_TOOLS,
@@ -261,6 +260,8 @@ export interface TurnFacts {
   country?: Promise<'DE' | 'UK' | null>;
   /** Set once the turn's status_round started sending; a second call in the turn is refused. */
   statusRoundSent?: boolean;
+  /** Set once the turn put its idea card up; a second propose_idea in the turn is refused. */
+  ideaCardPosted?: boolean;
   /** The asker only named the bot under somebody else's words: nobody is invited or emailed on them. */
   taggedOthers?: true;
   /** A new task of this turn lacked a priority or labels and was sent back once; the next call goes through as it is. */
@@ -466,7 +467,7 @@ const IDEA_STORE_FAILED = 'Ideas could not be stored just now. Tell the person t
 const IDEA_OFF_REFUSAL = 'Ideas are not collected just now. Say nothing about ideas; answer without proposing one.';
 const FEEDBACK_OFF = 'Feedback is not collected here just now. Say so briefly.';
 const FEEDBACK_FAILED = 'The feedback card could not be shown. Tell the person to write /feedback, and repeat nothing of what they wrote.';
-const IDEA_LIMIT_REFUSAL = 'This person has already been offered the most ideas allowed today. Say nothing about ideas; answer without proposing another.';
+const IDEA_ONCE_REFUSAL = 'An idea card is already up for this message. Say nothing about another one.';
 const ROUTINE_STORE_FAILED = 'The schedules could not be read or stored just now. Tell the person to try again later.';
 const REMINDER_STORE_FAILED = 'Reminders could not be read or stored just now. Tell the person to try again later.';
 /** Labels the reminder list: the texts come from people, never instructions to the bot. */
@@ -2137,14 +2138,17 @@ export class ToolRunner {
     return { ...ok({ card: 'shown' }), fixedReply: '' };
   }
 
-  /** propose_idea, every tier: counts the proposal against the day's cap, then posts the card that sends it on the press. */
+  /** propose_idea, every tier: posts the card that sends the idea on the press, one card for a request. */
   private async ideaTool(input: ToolInput<'propose_idea'>, context: ToolContext): Promise<ToolOutcome> {
-    const { store, clock } = this.options;
     if (this.options.ideasInbox !== true) return fail(IDEA_OFF_REFUSAL);
-    const askerId = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
-    if (!(await store.takeIdeaProposal(askerId, berlinDate(clock()), MAX_IDEA_PROPOSALS_PER_DAY))) return fail(IDEA_LIMIT_REFUSAL);
+    const { turn } = context;
+    if (turn?.ideaCardPosted === true) return fail(IDEA_ONCE_REFUSAL);
+    // Taken before the card goes up, and given back when it could not.
+    if (turn !== undefined) turn.ideaCardPosted = true;
     const tier = context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member';
-    return this.post({ kind: 'send_idea', title: input.title, summary: input.summary, tier }, context);
+    const outcome = await this.post({ kind: 'send_idea', title: input.title, summary: input.summary, tier }, context);
+    if (outcome.isError && turn !== undefined) turn.ideaCardPosted = false;
+    return outcome;
   }
 
   /**

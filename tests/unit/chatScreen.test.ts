@@ -114,7 +114,8 @@ describe('chat screen: history', () => {
     const screen = view(chat.state, CTX);
 
     expect(screen.msgs.className).toBe('msgs');
-    expect(screen.msgs.nodes.map(textIn)).toEqual(['Today 9:12 AM', 'Who approves leave?', 'Your line manager approves it.', 'Continue in a thread', 'Thanks']);
+    // Each message has its row of actions; its buttons are icons, so only the thread button has words.
+    expect(screen.msgs.nodes.map(textIn)).toEqual(['Today 9:12 AM', 'Who approves leave?', '', 'Your line manager approves it.', 'Continue in a thread', 'Thanks', '']);
     const open = withClass(screen.msgs.nodes, 'open');
     expect(open.map((node) => [node.tag, node.attrs?.['data-id']])).toEqual([['button', '2']]);
   });
@@ -194,9 +195,12 @@ describe('chat screen: history', () => {
 
   it('keeps a note that is not the limit note when a reload clears the limit', async () => {
     const { api } = fakeApi({ history: [reply(200, { rows: HISTORY }), reply(200, { rows: HISTORY })], send: [reply(200, { question: { id: 20, at: '2026-03-10T10:00:01.000Z' }, answer: null, notice: 'card_in_chat' })] });
+    // The check after the answer lists no card, so the note says where it is.
+    api.changes = () => Promise.resolve(reply(200, { mark: 'm' }));
     const { chat } = chatWith(api);
     await chat.load();
     await chat.send('Hello');
+    await chat.sync();
 
     await chat.load();
 
@@ -259,7 +263,6 @@ describe('chat screen: history', () => {
       'retryTargets',
       'savedCard',
       'seeCard',
-      'select',
       'send',
       'sendVoice',
       'sendWaiting',
@@ -319,14 +322,7 @@ describe('chat screen: history', () => {
   });
 });
 
-describe('chat screen: toolbar', () => {
-  async function ready() {
-    const { api } = fakeApi({ history: [reply(200, { rows: HISTORY })] });
-    const made = chatWith(api);
-    await made.chat.load();
-    return made.chat;
-  }
-
+describe('chat screen: action rows', () => {
   const TWO_ANSWERS = [
     { id: 1, role: 'user', at: '2026-03-10T09:12:00.000Z', markdown: 'Who approves leave?' },
     { id: 2, role: 'rais', at: '2026-03-10T09:12:30.000Z', markdown: 'Your line manager approves it.' },
@@ -341,43 +337,17 @@ describe('chat screen: toolbar', () => {
     return made.chat;
   }
 
-  it('shows Copy, React, Reply and More under the newest answer without a tap', async () => {
-    const chat = await ready();
-
-    expect(labels(view(chat.state, CTX).msgs.nodes)).toEqual(['Copy', 'React', 'Reply', 'More', 'Scroll to latest']);
-    expect(withClass(view(chat.state, CTX).msgs.nodes, 'acts')).toHaveLength(1);
-  });
-
-  it('offers Copy, React, Reply and More on an older answer shown on tap', async () => {
+  it('has a row under every answer and under every own message, without a tap', async () => {
     const chat = await withTwo();
 
-    chat.select(2);
-    const nodes = view(chat.state, CTX).msgs.nodes;
+    const rows = withClass(view(chat.state, CTX).msgs.nodes, 'acts').map((node) => labels([node]));
 
-    expect(withClass(nodes, 'pick').filter((node) => node.attrs?.class === 'pick on').map((node) => labels([node]))).toEqual([['Copy', 'React', 'Reply', 'More']]);
-  });
-
-  it('offers Copy and Delete on the reader’s own selected message', async () => {
-    const chat = await ready();
-
-    chat.select(1);
-    const pick = withClass(view(chat.state, CTX).msgs.nodes, 'pick').find((node) => node.attrs?.class === 'pick on');
-
-    expect(pick === undefined ? null : labels([pick])).toEqual(['Copy', 'Save as skill', 'Delete']);
-  });
-
-  it('keeps the newest answer’s action row and hides an older answer’s pick until it is selected', async () => {
-    const chat = await withTwo();
-
-    const before = view(chat.state, CTX).msgs.nodes;
-    expect(withClass(before, 'pick').map((node) => node.attrs?.class)).toEqual(['pick auto']);
-    chat.select(2);
-    const after = view(chat.state, CTX).msgs.nodes;
-    expect(withClass(after, 'pick').map((node) => node.attrs?.class)).toEqual(['pick on']);
-    expect(withClass(after, 'acts')).toHaveLength(1);
-
-    chat.select(2);
-    expect(withClass(view(chat.state, CTX).msgs.nodes, 'pick').map((node) => node.attrs?.class)).toEqual(['pick auto']);
+    expect(rows).toEqual([
+      ['Copy', 'Save as skill', 'Delete'],
+      ['Copy', 'React', 'Reply', 'More'],
+      ['Copy', 'Save as skill', 'Delete'],
+      ['Copy', 'React', 'Reply', 'More'],
+    ]);
   });
 
   it('offers Start thread, Post to chat and Delete in the More menu, and marks a posted answer as Posted', async () => {
@@ -394,7 +364,7 @@ describe('chat screen: toolbar', () => {
     expect(menu.map((node) => allElements([node]).filter((item) => item.tag === 'button').map((item) => [textIn(item), item.attrs?.disabled]))).toEqual([
       [['Start thread', undefined], ['Post to chat', undefined], ['Delete', undefined]],
     ]);
-    expect(withClass(view(chat.state, CTX).msgs.nodes, 'acts')[0]?.attrs).toEqual({ class: 'foot acts', role: 'toolbar', 'aria-label': 'Message actions' });
+    expect(withClass(view(chat.state, CTX).msgs.nodes, 'foot')[0]?.attrs).toEqual({ class: 'foot acts', role: 'toolbar', 'aria-label': 'Message actions' });
 
     await chat.openSheet(2);
     expect(chat.state.menu).toBeNull();

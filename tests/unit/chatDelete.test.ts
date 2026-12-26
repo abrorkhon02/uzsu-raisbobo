@@ -118,10 +118,10 @@ const wait = async (ms: number): Promise<void> => {
   await flush();
 };
 
-/** Presses Delete on a message: in its action row, under More, or after a tap on its bubble. */
+/** Presses Delete on a message: in its action row or under More. */
 async function remove(page: Page, id: number, detail = 1): Promise<void> {
   const control = () => msgs(page).querySelector(`[data-action="delete"][data-id="${id}"]`);
-  if (control() === null) await page.click(msgs(page).querySelector(`[data-action="more"][data-id="${id}"]`) ?? page.find(`[data-action="select"][data-id="${id}"]`, msgs(page)));
+  if (control() === null) await page.click(page.find(`[data-action="more"][data-id="${id}"]`, msgs(page)));
   fire(control()!, 'click', { detail });
   await flush();
 }
@@ -129,7 +129,6 @@ async function remove(page: Page, id: number, detail = 1): Promise<void> {
 describe('deleting a message', () => {
   it('takes a question and its answer off at once, and Undo restores all of it and asks the server nothing', async () => {
     const page = await open(world());
-    await page.click(page.find('[data-action="select"][data-id="2"]', msgs(page)));
     await page.click(page.find('[data-action="reply"][data-id="2"]', msgs(page)));
     expect(page.byId('reply').querySelector('.rb-t')?.textContent).toBe(A1);
 
@@ -322,7 +321,6 @@ describe('deleting a message', () => {
 
   it('does not hand the focus to the text field after a tap on Delete, which would call up the keyboard', async () => {
     const page = await open(world());
-    await page.click(page.find('[data-action="select"][data-id="1"]', msgs(page)));
     const control = page.find('[data-action="delete"][data-id="1"]', msgs(page));
     control.focus();
 

@@ -3,7 +3,7 @@
  * only named here, in the lists of its kind. A control with a transition of its own declares it as --pt.
  *
  * Round or icon (up to 48 px): scale .9, and a --box circle behind a bare icon or a slightly darker fill.
- * Pill, button with words, card that is one button: scale .97, and --box or slightly darker. An answer only darkens: it may be taller than the screen.
+ * Pill, button with words, card that is one button: scale .97, and --box or slightly darker.
  * Row of a list or menu: a fill in its own radius. Link in text: opacity .6. Neither scales.
  */
 @property --pt{syntax:'*';inherits:false}
@@ -14,19 +14,19 @@
 
 @media (prefers-reduced-motion:no-preference){
   /* round */
-  :root :is(.ib,.ab,.emo-b,.pb,.go,.composer .go,.play,.sh-x,.src-x,.rm,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.latest,.jump,.tile.up,.cite,.turn .pager button,.turn .rdrop,.turn .snd)[data-press="down"]{scale:.9}
+  :root :is(.ib,.ab,.emo-b,.pb,.go,.composer .go,.play,.sh-x,.src-x,.rm,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.latest,.jump,.tile.up,.cite,.pcopy,.turn .pager button,.turn .rdrop,.turn .snd,.pv-b)[data-press="down"]{scale:.9}
   /* pills, words, cards */
-  :root :is(.hdr .who.chattl,.way,.tline,.ml-t,.qp,button.rx,.qblock,.sug,.act,.primary,.btn,.gr:not(.sk),.src .src-line,.me[data-action],.fold,.foot>button.open,.turn .kard .yes,.turn .kard .no:not(.link),.turn .swap button,.lq-btn)[data-press="down"]{scale:.97}
+  :root :is(.hdr .who.chattl,.way,.tline,.ml-t,.qp,button.rx,.qblock,.sug,.act,.primary,.btn,.gr:not(.sk),.src .src-line,.fold,.foot>button.open,.turn .kard .yes,.turn .kard .no:not(.link),.turn .swap button,.lq-btn,.seepic)[data-press="down"]{scale:.97}
 }
 
 /* bare icons: a round fill; the radius stays while it fades */
-:root :is(.ib,.ab,.emo-b,.pb,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.turn .pager button,.turn .rdrop)[data-press]{border-radius:999px}
-:root :is(.ib,.ab,.emo-b,.pb,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.hdr .who.chattl,.way,.tline,.ml-t,.moremenu button,.popmenu button,.turn .pager button,.turn .rdrop,.turn .swap button,.turn .rtx:not([aria-disabled]),.turn .phead,.turn .steps button.row,.turn a.dres)[data-press="down"]{background-color:var(--box,color-mix(in srgb,var(--text) 9%,var(--bg)))}
+:root :is(.ib,.ab,.emo-b,.pb,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.pcopy,.turn .pager button,.turn .rdrop)[data-press]{border-radius:999px}
+:root :is(.ib,.ab,.emo-b,.pb,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.pcopy,.hdr .who.chattl,.way,.tline,.ml-t,.moremenu button,.popmenu button,.turn .pager button,.turn .rdrop,.turn .swap button,.turn .rtx:not([aria-disabled]),.turn .phead,.turn .steps button.row,.turn a.dres)[data-press="down"]{background-color:var(--box,color-mix(in srgb,var(--text) 9%,var(--bg)))}
 :root :is(.src .src-line,.src-layer a.src-row)[data-press="down"]{background-color:var(--src-box)}
 /* the selection popover is filled with the accent: its buttons darken what is under them */
 :root .qp[data-press="down"]{background-color:rgba(0,0,0,.16)}
 /* filled: slightly darker */
-:root :is(.go,.composer .go,.play,.sh-x,.src-x,.rm,.latest,.jump,.tile.up,.cite,button.rx,.qblock,.sug,.act,.primary,.btn,.gr:not(.sk),.me[data-action],.ai[data-action],.turn .kard .yes,.turn .kard .no:not(.link),.lq-open,.lq-copy)[data-press="down"]{filter:brightness(.9)}
+:root :is(.go,.composer .go,.play,.sh-x,.src-x,.rm,.latest,.jump,.tile.up,.cite,button.rx,.qblock,.sug,.act,.primary,.btn,.gr:not(.sk),.turn .kard .yes,.turn .kard .no:not(.link),.lq-open,.lq-copy,.pv-b,.seepic)[data-press="down"]{filter:brightness(.9)}
 /* links in text, buttons of bare words with no room for a fill, the voice waveform */
 :root :is(a:not(.src-row),.fold,.foot>button.open,.vw,.turn .more,.turn .ask-again.link,.lq-cancel,button.lq-addr)[data-press="down"]{opacity:.6}
 

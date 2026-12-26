@@ -3,13 +3,13 @@
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
 import { feedbackWords } from './common.js?v=98a0073fd3a5';
-import './press.js?v=0d2309d2454c';
-import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
-import { cards, mount as mountTree } from './markdown.js?v=20ceb2654155';
+import './press.js?v=28a8f0ff262c';
+import { linkOf, linkQuestion, openLink } from './links.js?v=d33a43ec27fe';
+import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=300698602733';
 import { FOLLOWUP_KEY, followUpEntry, keyShaped, takeFromChat } from './handoff.js?v=a2e088128397';
 import { pageHold } from './layers.js?v=25f450368393';
-import { sourceLayers, sourceRow } from './sources.js?v=6fc7c72b35fb';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=9b356159bd54';
+import { sourceLayers, sourceRow } from './sources.js?v=0e3b130e07df';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=dc7a1a2e6036';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=a2e088128397';
 
@@ -71,7 +71,7 @@ export function answerTree(answer, locale, timeZone) {
   const tree = [
     { tag: 'h1', children: [answer.question] },
     { tag: 'p', attrs: { class: 'by' }, children: [{ tag: 'time', attrs: { datetime: answer.createdAt }, children: [formatDate(answer.createdAt, locale, timeZone, false)] }] },
-    ...parse(answer.markdown, answer),
+    ...withCopy(parse(answer.markdown, answer)),
   ];
   const sources = sourceRow(answer.sources);
   if (sources !== null) tree.push(sources);
@@ -367,7 +367,12 @@ function boot() {
     void openLink(webApp, address);
   };
   document.addEventListener('click', (event) => {
-    const action = event.target instanceof Element ? event.target.closest('[data-action]')?.dataset.action : undefined;
+    const control = event.target instanceof Element ? event.target.closest('[data-action]') : null;
+    const action = control?.dataset.action;
+    if (action === 'pre-copy') {
+      void copyBlock(control);
+      return;
+    }
     if (action === 'cancel-reply') quote(null);
     else if (action === 'quote-sel' || action === 'reply-sel') {
       const picked = pop.take();

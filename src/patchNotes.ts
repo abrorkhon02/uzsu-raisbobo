@@ -467,6 +467,23 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Reply to a message with only his name, and Rais works on that message.',
     ],
   },
+  {
+    id: '2026-12-26-2',
+    version: '0.40',
+    date: '2026-12-26',
+    title: 'A calmer chat',
+    items: [
+      'The actions of every message now stand right under it, on answers of Rais and on your own messages, with no tap first.',
+      'A tap on a message no longer lifts or moves it.',
+      'The popup about your Telegram chat no longer shows when the card is already in front of you.',
+      'Rais takes every request for the developer, with no daily limit.',
+      'Text made for copying has its own copy button, and its words wrap instead of running off the side.',
+      'A copied picture can be pasted into the message field, on Android too.',
+      'With pictures or files attached, the microphone stands beside the send button, and they go with your voice message.',
+      'Tap a picture to see it full screen, then pinch or double tap to zoom. This works until you close the app.',
+      'On Android, voice messages recorded one after another ask for the microphone only once. It is asked again after you leave the app or after 10 minutes.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

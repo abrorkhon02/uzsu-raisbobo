@@ -271,7 +271,8 @@ function taskWrites(): (userId: number, at: number) => boolean {
  * included, and hands the page's question and Markdown to the model as context; the stored question stays the typed text.
  * A send that replies to a chat summary follows the summary's page the same way.
  * Uploaded files wait in memory for the send that names them and leave when it is answered; a replay needs none.
- * A spoken send carries no text: its question is the transcript held under its client id, with the request slot taken for it.
+ * A spoken send carries no text: its question is the transcript held under its client id, with the request slot taken for it. It may
+ * name files like a typed one, and the turn gets the words and the files together.
  * Every call but `targets` works in one conversation of the person, the main chat unless it names another, checked against
  * the signed-in person before anything else of the call; a send may start one instead.
  */
@@ -472,10 +473,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     if (current?.sent !== undefined) return unlessRefused({ replayed: current.sent, start: current.start });
     // Before the files are held and a request slot is taken; no await comes between this and the start of the turn.
     if (crowded(userId, runsIn)) return unlessRefused<ChatOutcome>({ kind: 'busy', crowded: true });
+    // Asked before the files are held: a send that stops here holds nothing.
+    if (spoken === null) return unlessRefused<ChatOutcome>({ kind: 'voice_gone' });
     const held = waiting.hold(userId, waitsIn, fileIds);
     if (held === null) return unlessRefused<ChatOutcome>({ kind: 'files_gone' });
     if (spoken === undefined) return { text: typed, claim: current?.claim ?? { counted: false }, held };
-    if (spoken === null) return unlessRefused<ChatOutcome>({ kind: 'voice_gone' });
     return { text: spoken.transcript, claim: current?.claim ?? spoken.claim, held };
   };
 
@@ -486,7 +488,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const send = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
     const { clientId, pageId } = body;
     const voice = body.voice === true;
-    if (body.voice !== undefined && (!voice || body.text !== undefined || body.files !== undefined)) return { kind: 'bad_request' };
+    if (body.voice !== undefined && (!voice || body.text !== undefined)) return { kind: 'bad_request' };
     const text = voice ? '' : body.text;
     if (typeof text !== 'string' || typeof clientId !== 'string' || !CLIENT_ID.test(clientId)) return { kind: 'bad_request' };
     if (pageId !== undefined && (typeof pageId !== 'string' || !isPageId(pageId))) return { kind: 'bad_request' };

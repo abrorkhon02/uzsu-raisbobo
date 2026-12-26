@@ -2,8 +2,8 @@
 // memory while the app is open; nothing of it is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf } from './feedbackShared.js?v=8a2ce4ac3ceb';
-import { openLink, webAddress } from './links.js?v=05b81d165018';
+import { dayOf } from './feedbackShared.js?v=15ea25ebdd5f';
+import { openLink, webAddress } from './links.js?v=d33a43ec27fe';
 
 /** A page read longer ago than this is read again when it is opened. */
 const FRESH_MS = 10 * 60_000;

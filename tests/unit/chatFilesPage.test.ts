@@ -223,6 +223,53 @@ describe('chat files: the plus menu, paste and drop', () => {
     expect([taken, chips(page), FakeXhr.sent.length]).toEqual([false, [], 0]);
   });
 
+  // Telegram for Android puts the address of a copied picture beside it, and one picture may come without a name.
+  it.each([
+    ['the address of the picture in the phone', 'image.png', 'content://media/external/images/media/1000012345'],
+    ['its place as a file', 'shot.png', 'file:///storage/emulated/0/Pictures/Screenshot_1.png'],
+    ['its web address', 'image.png', 'https://example.org/a%20b.png'],
+    ['an address, itself without a name', '', 'content://org.telegram.messenger.web.provider/media/7'],
+    ['its name', 'shot.png', 'Pictures/shot.png'],
+  ])('takes a pasted picture with %s beside it', async (_name, file, beside) => {
+    const page = await open();
+
+    const taken = paste(page, [png(file)], beside);
+    await flush();
+
+    expect([taken, chips(page).length, FakeXhr.sent.length]).toEqual([true, 1, 1]);
+  });
+
+  it.each([
+    ['words beside a nameless picture', '', 'Quarterly numbers'],
+    ['an address inside words', 'image.png', 'see https://example.org/a.png'],
+  ])('leaves %s to the field', async (_name, file, beside) => {
+    const page = await open();
+
+    const taken = paste(page, [png(file)], beside);
+    await flush();
+
+    expect([taken, chips(page)]).toEqual([false, []]);
+  });
+
+  it('takes a pasted picture that the clipboard lists as an item only', async () => {
+    const page = await open();
+    const items = [{ kind: 'string', getAsFile: () => null }, { kind: 'file', getAsFile: () => png('') }];
+
+    fire(page.byId('text'), 'paste', { clipboardData: { files: [], items, getData: () => '' } } as never);
+    await flush();
+
+    expect(chips(page)).toEqual([['Pasted image', 'PNG · 1 MB']]);
+  });
+
+  it.each(['beforeinput', 'input'])('takes a picture a keyboard puts in with %s', async (type) => {
+    const page = await open();
+
+    fire(page.byId('text'), type, { inputType: 'insertFromPaste', dataTransfer: { files: [png('image.png')], getData: () => '' } } as never);
+    await flush();
+
+    expect(chips(page)).toEqual([['Pasted image', 'PNG · 1 MB']]);
+  });
+
   it('takes dropped files and keeps the browser from opening them', async () => {
     const page = await open();
     const held: string[] = [];
@@ -890,5 +937,118 @@ describe('chat files: a new chat whose first question is under way', () => {
     await flush();
 
     expect([during, chips(page).length, FakeXhr.sent.length]).toEqual([[0, 0], 1, 1]);
+  });
+});
+
+describe('chat files: a picture in full', () => {
+  const dialog = (page: Page) => page.doc.body.querySelector('.pv');
+  const shown = (page: Page) => {
+    const image = dialog(page)?.querySelector('.pv-img');
+    return image === undefined || image === null ? null : [image.getAttribute('src'), image.getAttribute('alt'), dialog(page)!.querySelector('.pv-n')?.textContent ?? null];
+  };
+  const thumbs = (node: FakeElement) => node.querySelectorAll('[data-action="photo-open"]');
+  const image = (page: Page) => dialog(page)!.querySelector('.pv-img')!;
+  const stage = (page: Page) => dialog(page)!.querySelector('.pv-stage')!;
+  const key = async (page: Page, name: string) => {
+    fire(page.doc.body, 'keydown', { key: name });
+    await flush();
+  };
+  const pointer = (node: FakeElement, type: string, pointerId: number, clientX: number, clientY = 100) => fire(node, type, { pointerId, clientX, clientY } as never);
+
+  /** A sent message with two pictures. */
+  async function sent(): Promise<Page> {
+    const page = await open({ send: [answered()] });
+    await choose(page, png('one.png'), png('two.png'));
+    await took(0);
+    await took(1);
+    await submit(page, 'look');
+    return page;
+  }
+
+  /** The second of them opened. */
+  async function viewing(): Promise<Page> {
+    const page = await sent();
+    await page.click(thumbs(lastMine(page))[1]!);
+    return page;
+  }
+
+  it('opens on a tap with the focus inside, and the arrow keys go through the pictures of the message', async () => {
+    const page = await viewing();
+    const opened = [shown(page), page.doc.activeElement.getAttribute('aria-label'), page.byId('composer').inert];
+
+    await key(page, 'ArrowLeft');
+    const left = shown(page);
+    await key(page, 'ArrowRight');
+    await key(page, 'ArrowRight');
+
+    expect(opened).toEqual([['blob:test/2', 'two.png', '2 of 2'], 'Close picture', true]);
+    expect([left, shown(page)]).toEqual([['blob:test/1', 'one.png', '1 of 2'], ['blob:test/1', 'one.png', '1 of 2']]);
+  });
+
+  it.each([
+    ['its close button', async (page: Page) => page.click(dialog(page)!.querySelector('.pv-x')!)],
+    ['a tap beside the picture', async (page: Page) => page.click(stage(page))],
+    ['Telegram’s Back', async (page: Page) => page.back()],
+    ['Escape', async (page: Page) => key(page, 'Escape')],
+  ])('closes by %s, back on the picture it came from', async (_name, close) => {
+    const page = await viewing();
+
+    await close(page);
+
+    expect([dialog(page), page.doc.activeElement === thumbs(lastMine(page))[1], page.byId('composer').inert]).toEqual([null, true, false]);
+  });
+
+  it('zooms on a double tap and back on the next one, and one tap on the picture does nothing', async () => {
+    const page = await viewing();
+    const zoom = () => image(page).style.transform;
+
+    await page.click(image(page));
+    const one = [zoom(), shown(page) !== null];
+    await page.click(image(page));
+    const two = zoom();
+    await vi.advanceTimersByTimeAsync(400);
+    await page.click(image(page));
+    await page.click(image(page));
+
+    expect([one, two, zoom()]).toEqual([['', true], 'translate(0px, 0px) scale(2.5)', '']);
+  });
+
+  it('zooms with two fingers, and the tap that ends it does not close', async () => {
+    const page = await viewing();
+
+    pointer(image(page), 'pointerdown', 1, 100);
+    pointer(image(page), 'pointerdown', 2, 200);
+    pointer(image(page), 'pointermove', 2, 300);
+    pointer(image(page), 'pointerup', 2, 300);
+    pointer(image(page), 'pointerup', 1, 100);
+    await page.click(stage(page));
+
+    expect(image(page).style.transform).toContain('scale(2)');
+  });
+
+  it.each([
+    [-60, '1 of 2'],
+    [-40, '2 of 2'],
+  ])('goes on by a swipe of %i px: %s', async (across, count) => {
+    const page = await viewing();
+
+    pointer(image(page), 'pointerdown', 1, 200);
+    pointer(image(page), 'pointermove', 1, 200 + across);
+    pointer(image(page), 'pointerup', 1, 200 + across);
+    await page.click(stage(page));
+
+    expect(shown(page)![2]).toBe(count);
+  });
+
+  it('opens a picture of the tray with the others there, and leaves the focus on it', async () => {
+    const page = await open();
+    await choose(page, png('one.png'), pdf(), png('two.png'));
+    const thumb = thumbs(page.byId('tray'))[0]!;
+
+    await page.click(thumb);
+    const opened = shown(page);
+    await key(page, 'Escape');
+
+    expect([opened, page.doc.activeElement === thumbs(page.byId('tray'))[0]]).toEqual([['blob:test/1', 'one.png', '1 of 2'], true]);
   });
 });

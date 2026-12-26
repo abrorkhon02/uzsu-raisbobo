@@ -149,7 +149,6 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly chatReminders = new Map<string, ChatReminder>();
   readonly devMessages = new Map<string, NewDevMessage & { id: string; readAt: Date | null }>();
   readonly ideas = new Map<string, Idea>();
-  readonly ideaProposals = new Map<string, { day: string; proposals: number }>();
   /** Current votes by "<poll id>:<telegram user id>". */
   readonly pollVotes = new Map<string, PollAnswer>();
   /** Group memberships by "<chat id>:<telegram user id>". */
@@ -1819,15 +1818,6 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(structuredClone(saved));
   }
 
-  takeIdeaProposal(telegramUserId: number, day: string, cap: number): Promise<boolean> {
-    const key = `${telegramUserId}:${day}`;
-    const row = this.ideaProposals.get(key) ?? { day, proposals: 0 };
-    if (row.proposals >= cap) return Promise.resolve(false);
-    row.proposals += 1;
-    this.ideaProposals.set(key, row);
-    return Promise.resolve(true);
-  }
-
   listIdeas(filter: IdeaFilter): Promise<Idea[]> {
     const found = [...this.ideas.values()]
       .filter((i) => filter.status === undefined || i.status === filter.status)
@@ -1863,17 +1853,6 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       }
     }
     return Promise.resolve(purged);
-  }
-
-  pruneIdeaProposalUsage(beforeDay: string): Promise<number> {
-    let pruned = 0;
-    for (const [key, row] of this.ideaProposals) {
-      if (row.day < beforeDay) {
-        this.ideaProposals.delete(key);
-        pruned += 1;
-      }
-    }
-    return Promise.resolve(pruned);
   }
 
   createChatReminder(reminder: NewChatReminder): Promise<ChatReminder> {

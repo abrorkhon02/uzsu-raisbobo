@@ -35,3 +35,10 @@ it('draws 2,000 cells of a table and shows the rows past them as text', () => {
   expect(all(cut!, 'th', 'td')).toHaveLength(2000);
   expect([rest!.tag, wordsOf(rest!)]).toEqual(['p', 'n1000|\nn1001|']);
 });
+
+it('wraps a block of words, and keeps the lines of code and of drawings', () => {
+  const wraps = (language: string, body: string): boolean => nodesOf(`\`\`\`${language}\n${body}\n\`\`\``)[0]!.attrs?.class === 'wrap';
+
+  expect([wraps('', 'Hello, the hall is booked for Friday.'), wraps('text', 'Hello.'), wraps('markdown', '# Agenda')]).toEqual([true, true, true]);
+  expect([wraps('bash', 'npm run build'), wraps('', 'Mon  12'), wraps('', '| a | b |'), wraps('', '└── src'), wraps('', 'May ████'), wraps('', 'a\tb')]).toEqual([false, false, false, false, false, false]);
+});

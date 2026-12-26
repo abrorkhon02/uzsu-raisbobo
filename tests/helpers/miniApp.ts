@@ -47,6 +47,8 @@ export interface OpenOptions {
   reduced?: boolean;
   /** The height Telegram reports. */
   telegramHeight?: number;
+  /** The kind of Telegram app, as `WebApp.platform` names it. */
+  platform?: string;
   /** The visual viewport: its height and pinch zoom scale. */
   viewport?: { height: number; scale?: number };
   /** The height of the page's layout, which the keyboard does not shrink. */
@@ -138,6 +140,7 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
     initData: 'query_id=TEST',
     initDataUnsafe: { ...(options.startParam === undefined ? {} : { start_param: options.startParam }), ...(options.authDate === undefined ? {} : { auth_date: options.authDate }), ...(options.userId === undefined ? {} : { user: { id: options.userId, ...(options.userName === undefined ? {} : { first_name: options.userName }) } }) },
     colorScheme: 'light',
+    platform: options.platform,
     viewportHeight: options.telegramHeight,
     ...(options.requestWriteAccess === undefined ? {} : { isVersionAtLeast: () => true, requestWriteAccess: options.requestWriteAccess }),
     ready() {},

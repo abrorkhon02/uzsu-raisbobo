@@ -243,7 +243,7 @@ describe('the message list: its movement', () => {
       places.push(msgs.scrollTop);
     }
 
-    expect(places).toEqual([720, 720, 720]);
+    expect(places).toEqual([1080, 1080, 1080]);
   });
 
   it('brings an answer in above a question that was not sent', async () => {
@@ -301,10 +301,6 @@ describe('the message list: what comes and goes', () => {
     fire(page.doc.body, 'keydown', { key: 'Escape' });
     await flush();
   };
-  const toolbar = async ({ page }: Awaited<ReturnType<typeof open>>) => {
-    await page.click(bubble(page, 2));
-    await page.click(bubble(page, 2));
-  };
   const quote = async ({ page }: Awaited<ReturnType<typeof open>>) => {
     await select(page, 8, 'Fourth.');
     await select(page, 8, '');
@@ -313,7 +309,6 @@ describe('the message list: what comes and goes', () => {
   it.each([
     ['Try again once it is pressed', '.retry', retry],
     ['the More menu closed by Escape', '.moremenu', more],
-    ['the toolbar of an older message', '.pick', toolbar],
     ['Quote and Reply of an ended selection', '.qpop', quote],
   ])('leaves %s out of reach while it fades', async (_what, selector, close) => {
     const chat = await open(EIGHT);
@@ -359,14 +354,14 @@ describe('the button into a thread under an answer', () => {
   it('leaves a reader below it at the message in view when the line of its thread comes', async () => {
     lined();
     const { page, server, msgs } = await open(OFFERED);
-    // The third message starts at 254, under the time, two messages and the button.
+    // The third message starts at 300, under the time, two messages and their rows.
     scrollTo(page, 300);
 
     server.conversations = [THREAD];
     await page.telegram('activated');
 
     expect(msgs.querySelectorAll('.tline').length).toBe(1);
-    expect(msgs.scrollTop).toBe(306);
+    expect(msgs.scrollTop).toBe(340);
     expect(slides()).toEqual([]);
   });
 });
@@ -517,7 +512,7 @@ describe('a message that waits while Rais answers', () => {
     expect(page.find('.wi', page.byId('waiting')).getAttribute('aria-label')).toBe('Not sent');
   });
 
-  // In the three lists below the long answer starts 520 px down, so 436 leaves it just under the header.
+  // In the three lists below the long answer starts 720 px down, so 636 leaves it just under the header.
   /** A question under way with one waiting behind it, then the long answer, walked and settled. */
   async function keeping(options: Parameters<typeof asking>[0] = {}) {
     const opened = await asking(options);
@@ -531,7 +526,7 @@ describe('a message that waits while Rais answers', () => {
   it('keeps the start of a long answer under the header when the message goes by itself', async () => {
     const { msgs, sent } = await keeping();
 
-    expect([sent, msgs.scrollTop, msgs.classList.contains('up')]).toEqual([['Three?', 'By date'], 436, true]);
+    expect([sent, msgs.scrollTop, msgs.classList.contains('up')]).toEqual([['Three?', 'By date'], 636, true]);
   });
 
   it('moves down after a short answer only until that answer starts under the header', async () => {
@@ -540,8 +535,8 @@ describe('a message that waits while Rais answers', () => {
 
     await reply(0, answered(20, 'Yes.'));
 
-    // The end is 84 px further down.
-    expect([sent, msgs.scrollTop, msgs.scrollHeight - msgs.clientHeight]).toEqual([['Three?', 'By date'], 436, 520]);
+    // The end is 164 px further down.
+    expect([sent, msgs.scrollTop, msgs.scrollHeight - msgs.clientHeight]).toEqual([['Three?', 'By date'], 636, 800]);
     // Less than a screen, yet the message that went lies there.
     expect(page.find('.latest').classList.contains('on')).toBe(true);
   });
@@ -592,7 +587,7 @@ describe('a message that waits while Rais answers', () => {
 
     await send(page, 'Thanks');
 
-    expect([kept, msgs.scrollTop]).toEqual([436, msgs.scrollHeight - msgs.clientHeight]);
+    expect([kept, msgs.scrollTop]).toEqual([636, msgs.scrollHeight - msgs.clientHeight]);
   });
 
   it('goes to the end by the button to the end', async () => {
@@ -600,7 +595,7 @@ describe('a message that waits while Rais answers', () => {
 
     await page.click(page.find('[data-action="jump"]'));
 
-    expect([msgs.scrollTop, msgs.scrollHeight - msgs.clientHeight]).toEqual([820, 820]);
+    expect([msgs.scrollTop, msgs.scrollHeight - msgs.clientHeight]).toEqual([1100, 1100]);
   });
 
   it.each([['the x', 'waiting-remove'], ['the pencil', 'waiting-edit']])('goes on to the end of the answer when the message is taken back by %s on the way', async (_name, action) => {

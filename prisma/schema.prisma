@@ -232,7 +232,7 @@ model WebSearchDailyUsage {
   @@map("web_search_daily_usage")
 }
 
-// Ideas per person per Berlin date that Rais offered to send to the developer; the cap is checked against it.
+// Unused since 0.40: it counted a daily cap on idea cards that is gone. The table stays until a migration drops it.
 model IdeaProposalDailyUsage {
   telegramUserId BigInt @map("telegram_user_id")
   day            String @db.VarChar(10)

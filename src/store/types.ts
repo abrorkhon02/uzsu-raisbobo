@@ -1119,8 +1119,6 @@ export interface Store extends ReminderStore {
   pruneDevMessages(before: Date): Promise<number>;
   /** Stores a new idea with status `new` and no digest yet. */
   createIdea(idea: NewIdea): Promise<Idea>;
-  /** Counts one idea proposal for this Telegram id and Berlin date; false, and counts nothing, when `cap` is already reached. Atomic. */
-  takeIdeaProposal(telegramUserId: number, day: string, cap: number): Promise<boolean>;
   /** Ideas matching the filter, newest first (oldest first with order 'oldest', applied before the limit). */
   listIdeas(filter: IdeaFilter): Promise<Idea[]>;
   /** Marks these ideas as included in a digest at `at`. */
@@ -1129,8 +1127,6 @@ export interface Store extends ReminderStore {
   decideIdea(id: string, status: 'taken' | 'skipped', at: Date): Promise<boolean>;
   /** Deletes decided ideas decided before the date, keeping `new` ones; returns the count. */
   purgeIdeas(before: Date): Promise<number>;
-  /** Deletes the idea proposal counts of every date before `beforeDay`; returns the count. */
-  pruneIdeaProposalUsage(beforeDay: string): Promise<number>;
   /**
    * Absent -> running: inserts the key. False when any row already exists
    * (another tick, a second process, a failed run, or a finished one).

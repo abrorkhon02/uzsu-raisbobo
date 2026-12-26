@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardsNamed, checked, fakeClock, oneByOne, open, settled, world, type CardPage } from '../helpers/cardWorld';
+import { at, card, cardRow, cardsNamed, checked, fakeClock, ok, oneByOne, open, row, settled, world, type CardPage } from '../helpers/cardWorld';
 
 fakeClock();
 
@@ -132,5 +132,29 @@ describe('a card the server tells only by its state', () => {
     await checked();
 
     expect([page.decks().length, page.slides().length, page.title()]).toEqual([1, 1, 'Create OPS-2']);
+  });
+});
+
+describe('a turn whose answer is a card alone', () => {
+  it('is said to be in Telegram only when its card does not show in the app', async () => {
+    const server = world([]);
+    server.rows.main = [];
+    const page = await open(server);
+    const asked = async (words: string, id: number, added: ReturnType<typeof card>[]): Promise<boolean> => {
+      await page.type(page.byId('text'), words);
+      await page.click(page.byId('go'));
+      server.rows.main = [...server.rows.main!, row(id, 'user', words), ...added.map((item) => cardRow(item.messageId))];
+      server.cards.main = [...server.cards.main!, ...added];
+      server.changed();
+      await server.sends.at(-1)!.finish(ok({ question: { id, at: at(id) }, answer: null, notice: 'card_in_chat' }));
+      await checked();
+      return page.said.includes('Rais sent the answer to your Telegram chat.');
+    };
+
+    const shown = await asked('I want to book a train from chat.', 20, [card('train', 21)]);
+    const cards = page.decks().length;
+    const missing = await asked('And a boat.', 30, []);
+
+    expect([shown, cards, missing]).toEqual([false, 1, true]);
   });
 });

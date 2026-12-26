@@ -2,52 +2,53 @@
 // that turns the state into plain node trees, and the browser glue. Answer and history text is only ever put on the
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
-import './press.js?v=0d2309d2454c';
+import './press.js?v=28a8f0ff262c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
-import { cut, TEXT_MAX } from './formSheet.js?v=a1629da0e810';
-import { skillSheet } from './skillSheet.js?v=9d38fcf04a15';
-import { linkOf, linkQuestion, openLink } from './links.js?v=05b81d165018';
-import { cardsOf, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf } from './markdown.js?v=20ceb2654155';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f55b9ff539bd';
-import { sourceLayers, sourceRow } from './sources.js?v=6fc7c72b35fb';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=9b356159bd54';
+import { cut, TEXT_MAX } from './formSheet.js?v=d2c76332b095';
+import { skillSheet } from './skillSheet.js?v=761ccc6384d3';
+import { linkOf, linkQuestion, openLink } from './links.js?v=d33a43ec27fe';
+import { cardsOf, copyBlock, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=300698602733';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=0b9c83295e2f';
+import { sourceLayers, sourceRow } from './sources.js?v=0e3b130e07df';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=dc7a1a2e6036';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
-import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uuid } from './files.js?v=1eb2172d92c2';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uuid } from './files.js?v=91b9aa0c88b3';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
-import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=22ceab49f190';
-import { longTexts } from './fold.js?v=3541a342c526';
+import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=f753671dfd68';
+import { longTexts } from './fold.js?v=d3bb98b73956';
 import { messageJump, takePlace, takeSettings } from './launchPlace.js?v=eef684142286';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
-import { attachMenu, trayDrawing } from './attach.js?v=ad89047f5dd0';
+import { attachMenu, trayDrawing } from './attach.js?v=b5fae60f509d';
+import { pictureViewer } from './viewer.js?v=3cf1d1780dac';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
-import { memoryPage } from './notes.js?v=641d50337bb1';
-import { settingsPage } from './settings.js?v=8632208eee4d';
-import { pagesPage } from './pages.js?v=4b085ad5ed0b';
-import { tasksPage } from './tasks.js?v=ad67a7632079';
-import { remindersPage, routinesPage } from './routines.js?v=9bf43e733ecc';
-import { examplesPage, skillsPage } from './skills.js?v=b3c4d352e74e';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=3252834ed215';
-import { briefBlocks, isBrief } from './brief.js?v=e5d1aef785b0';
-import { feedbackForm } from './feedbackForm.js?v=baa47fc14cf9';
-import { feedbackCases } from './feedbackCases.js?v=77a64b3511e8';
-import { chatCalls, conversationStore } from './conversations.js?v=9fbcdd392444';
-import { threadViews } from './thread.js?v=b4b0813dcf5d';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=71a644a6ec49';
+import { memoryPage } from './notes.js?v=d86694d31933';
+import { settingsPage } from './settings.js?v=c29fa264ff3c';
+import { pagesPage } from './pages.js?v=edbd29eefbd1';
+import { tasksPage } from './tasks.js?v=f1d60a28186b';
+import { remindersPage, routinesPage } from './routines.js?v=d3461aaf9af0';
+import { examplesPage, skillsPage } from './skills.js?v=bb96095597db';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=57eff7a86e9e';
+import { briefBlocks, isBrief } from './brief.js?v=4bfe3425014d';
+import { feedbackForm } from './feedbackForm.js?v=8ef5ad82a171';
+import { feedbackCases } from './feedbackCases.js?v=75ca71535852';
+import { chatCalls, conversationStore } from './conversations.js?v=fe43848c597b';
+import { threadViews } from './thread.js?v=7c243e2f1d95';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=e4cb24e46709';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=401ef60d4e4b';
+import { DELETE_FAILED, navigation } from './menu.js?v=7e8efa928543';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=3896d4e1ea03';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=6cb4586a1216';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=141e150ae24e';
+import { cardsView } from './cards.js?v=26bd109942f2';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=d730c8c9a3fd';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=c7042c486b3d';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=45203910eedc';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=989f3bea8106';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=a48898a238c7';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
-export { quoteOf } from './quote.js?v=9b356159bd54';
+export { quoteOf } from './quote.js?v=dc7a1a2e6036';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -107,6 +108,22 @@ const REVEAL_BLOCK_MS = 220;
 const REVEAL_STAGGER_MS = 22;
 /** Room kept under the newest revealed word while the list walks down a long answer. */
 const FOLLOW_ROOM_PX = 24;
+/** The files of a paste or of what a keyboard put in; some browsers list them only as items. */
+function pastedFiles(transfer) {
+  const files = [...(transfer?.files ?? [])];
+  if (files.length > 0) return files;
+  return [...(transfer?.items ?? [])].flatMap((item) => (item.kind === 'file' ? [item.getAsFile()] : [])).filter((file) => file !== null);
+}
+
+/** The text beside a copied picture that is its address: Telegram for Android puts one there. */
+const ADDRESS = /^(?:(?:https?|content|file):\/\/|data:|blob:)\S+$/i;
+
+/**
+ * Whether a paste is meant as its files. Text copied with a picture of itself, as office programs do, stays text; a
+ * copied file brings only its name or its address along.
+ */
+const goesAsFile = (copied, files) => copied === '' || ADDRESS.test(copied) || files.some((file) => file.name !== '' && copied.includes(file.name));
+
 /** Keys that scroll a list. */
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
@@ -160,14 +177,12 @@ function rowFrom(value) {
   // Whether its page opens could not be told just now: what the page shows of it already stays.
   if (value.role === 'rais' && value.unproven === true) row.unproven = true;
   if (value.role === 'user') {
-    const spoken = storedVoice(value.markdown);
-    if (spoken !== null) {
-      Object.assign(row, { voice: { caption: spoken.caption }, markdown: spoken.words });
-    } else {
-      // A stored question names its files on lines of their own; they are drawn as tiles, never as brackets.
-      const { files, text } = splitStored(value.markdown);
-      if (files.length > 0) Object.assign(row, { files, markdown: text });
-    }
+    // A stored question names its files on lines of their own; they are drawn as tiles, never as brackets. What is left
+    // may be a recording.
+    const { files, text } = splitStored(value.markdown);
+    if (files.length > 0) Object.assign(row, { files, markdown: text });
+    const spoken = storedVoice(files.length > 0 ? text : value.markdown);
+    if (spoken !== null) Object.assign(row, { voice: { caption: spoken.caption }, markdown: spoken.words });
   }
   const picks = value.role === 'user' ? readPicks(value.mentions) : [];
   if (picks.length > 0) row.mentions = picks;
@@ -258,7 +273,6 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     limit: false,
     draft: null,
     draftPage: null,
-    selected: null,
     copied: null,
     posted: {},
     sheet: null,
@@ -309,6 +323,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const bars = new WeakMap();
   /** The mark of the state the rows were last read in, as the history gave it; null has the next check read again. */
   let mark = null;
+  /**
+   * Set as a send is answered by a card alone, with the cards the page held as it went out: until the next check says
+   * whether that card shows here. One that does not is said to be in Telegram.
+   */
+  let cardOwed = null;
   /** How often the reader has opened this chat or come back to it. */
   let visits = 0;
   /**
@@ -434,9 +453,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // The limit is set from every read, so a reload of a chat that was locked unlocks it once the day has a free request again.
     const limit = body.limit === true;
     const note = limit ? { kind: 'info', text: LIMIT_NOTE } : state.note !== null && state.note.text === LIMIT_NOTE ? null : state.note;
-    const selected = rows.some((row) => row.id === state.selected) ? state.selected : null;
     const menu = state.menu !== null && rows.some((row) => row.id === state.menu) ? state.menu : null;
-    set({ phase: 'ready', answering: body.answering === true && asksElsewhere(rows, state.pending), details: body.details === true, rows, failed, hasMore, limit, note, selected, menu, highlight: null, reply: state.reply?.kept === true ? barOn(state.reply, { rows, hasMore }) : null, reactions: {}, picker: null }, 'end', body);
+    set({ phase: 'ready', answering: body.answering === true && asksElsewhere(rows, state.pending), details: body.details === true, rows, failed, hasMore, limit, note, menu, highlight: null, reply: state.reply?.kept === true ? barOn(state.reply, { rows, hasMore }) : null, reactions: {}, picker: null }, 'end', body);
     goOn();
   };
 
@@ -490,7 +508,6 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
         reactions,
         ...flags,
         answered: state.answered + (rows.some((row) => row.role === 'rais' && rowOf(row.id) === undefined) ? 1 : 0),
-        selected: still(state.selected),
         menu: still(state.menu),
         picker: ids.has(state.picker?.id) ? state.picker : null,
         reply: barOn(state.reply, { rows, hasMore }),
@@ -517,6 +534,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   const sync = async ({ offScreen = false } = {}) => {
     if (state.phase !== 'ready') return true;
     const sought = state.failed.filter((item) => item.seeking === true);
+    const owed = cardOwed;
     const check = await api.changes(state.pending?.clientId);
     // The look for the conversation a lost first send may have started has ended: other questions may go out again.
     if (check.seeking !== true && state.failed.some((item) => sought.includes(item))) {
@@ -531,6 +549,12 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       return true;
     }
     if (check.status !== 200 || typeof check.body?.mark !== 'string') return false;
+    // Only a check asked after the answer can tell whether its card is here.
+    if (owed !== null && owed === cardOwed) {
+      cardOwed = null;
+      const shows = readCards(check.body)?.some((card) => card.bare !== true && !owed.has(card.id)) === true;
+      if (!shows) set({ note: { kind: 'info', text: CARD_NOTE } });
+    }
     const unchanged = check.body.mark === mark;
     if (busy(offScreen)) {
       // Only a read may end a run whose rows have changed: a check that says it is over waits for that read.
@@ -698,19 +722,20 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   /**
    * Takes a question that was not sent out of the thread: its text and quoted reply return to the composer, `back` to
    * the tray. It stays as a question not sent when the composer has no room for the text, or holds another quote than
-   * the question's own; the files in the tray are then its own, and go with its retry alone.
+   * the question's own; the files in the tray are then its own, and go with its retry alone. With `keep` it stays in
+   * any case, under the id it has: a recording cannot be typed again.
    */
-  const withdraw = ({ back = [], ...patch } = {}) => {
+  const withdraw = ({ back = [], keep = false, ...patch } = {}) => {
     const { text, pageId, reply, localId, voice, mentions } = state.pending;
     const picked = picksOf(mentions);
     const tray = [...back, ...state.tray];
     const asks = text !== '' || back.some(goesAlong) || (voice !== undefined && patch.limit === true);
-    if (patch.form === undefined && asks && ((text !== '' && !fits(text)) || (reply !== undefined && state.reply !== null))) {
+    if (keep || (patch.form === undefined && asks && ((text !== '' && !fits(text)) || (reply !== undefined && state.reply !== null)))) {
       const rows = state.rows.map((row) => (row.id === localId ? { ...row, files: [] } : row));
       for (const file of back) file.waitsFor = localId;
-      // A recording is heard again under the new id.
-      if (voice !== undefined) voice.words = undefined;
-      return set({ rows, pending: null, tray, failed: [...state.failed, notSent({ clientId: newId(), text, localId, pageId, reply, ...picked })], ...patch }, 'end');
+      // A recording is heard again under a new id.
+      if (voice !== undefined && !keep) voice.words = undefined;
+      return set({ rows, pending: null, tray, failed: [...state.failed, notSent({ clientId: keep ? state.pending.clientId : newId(), text, localId, pageId, reply, ...picked })], ...patch }, 'end');
     }
     const bar = bars.get(reply);
     return set({
@@ -759,12 +784,12 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const { waiting } = state;
     if (waiting === null || !waiting.files.includes(file)) return waiting;
     const files = waiting.files.filter((item) => item !== file);
-    return files.length === 0 && waiting.text === '' ? null : { ...waiting, files, stage: 'held', behind: undefined };
+    return files.length === 0 && waiting.text === '' && waiting.voice === undefined ? null : { ...waiting, files, stage: 'held', behind: undefined };
   };
 
   const filesGone = () => {
     sentFiles().forEach(drop);
-    withdraw({ note: { kind: 'info', text: FILES_GONE_NOTE } });
+    withdraw({ keep: state.pending.voice !== undefined, note: { kind: 'info', text: FILES_GONE_NOTE } });
   };
 
   /** Takes what an upload came to. */
@@ -799,7 +824,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       return set({ tray: state.tray.filter((item) => item !== file) });
     }
     Object.assign(file, { status: 'error', error: uploadLine(status, body, file.size), url: undefined });
-    if (waiting) return withdraw({ back: sentFiles() });
+    if (waiting) return withdraw({ back: sentFiles(), keep: state.pending.voice !== undefined });
     if (state.waiting?.files.includes(file)) return set({ waiting: waitingWithout(file), tray: [file, ...state.tray] });
     return set({ tray: [...state.tray] });
   };
@@ -878,7 +903,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (file === undefined) return removeFile(key);
     const files = sent.filter((item) => item !== file);
     drop(file);
-    if (files.length === 0 && state.pending.text === '') return withdraw();
+    if (files.length === 0 && state.pending.text === '' && state.pending.voice === undefined) return withdraw();
     set({ rows: state.rows.map((row) => (row.id === state.pending.localId ? { ...row, files } : row)) });
   };
 
@@ -926,14 +951,15 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const over = () => state.pending === null && (state.phase === 'blocked' || state.phase === 'removed');
     let status;
     let body;
+    const cardsHad = new Set(state.decks.flatMap((deck) => deck.items.map((item) => item.id)));
     if (voice === undefined) ({ status, body } = await api.send(text, clientId, pageId, reply, ...(mentions !== undefined ? [fileIds.length > 0 ? fileIds : undefined, change, pickBody(mentions)] : change !== undefined ? [undefined, change] : fileIds.length > 0 ? [fileIds] : [])));
     else {
       const onHeard = () => set({ rows: state.rows.map((row) => (row.id === localId ? { ...row, markdown: voice.words } : row)) });
-      const result = await hearAndSend(api, voice, { clientId, pageId, reply, onHeard });
+      const result = await hearAndSend(api, voice, { clientId, pageId, reply, files: fileIds.length > 0 ? fileIds : undefined, onHeard });
       if (over()) return;
       if ('refusal' in result) {
         const chip = voiceChip('Voice message', voiceRefusalLine(result.refusal));
-        if (FINAL_REFUSALS.has(result.refusal)) return withdraw({ back: [chip] });
+        if (FINAL_REFUSALS.has(result.refusal)) return withdraw({ back: [...files, chip] });
         return fail({ tray: [chip, ...state.tray.filter((file) => file.voice !== true)] });
       }
       ({ status, body } = result);
@@ -975,7 +1001,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       if (status === 422 && body.state === 'file_refused') {
         const pdfs = files.filter((file) => file.kind === 'pdf');
         const why = { key: `f${nextSerial()}`, kind: 'pdf', name: pdfs.length === 1 ? pdfs[0].name : 'These PDFs', size: 0, status: 'error', error: refusalLine(body, 0) };
-        return withdraw({ back: [...files, why] });
+        return withdraw({ back: [...files, why], keep: voice !== undefined });
       }
     }
     // The details form comes first: nothing was kept, so the bubble goes and the message is handed on to the composer
@@ -1038,7 +1064,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // `answered` counts the sends whose result added a Rais row; the screen announces on each increase.
     // An answered send says that no details form is owed.
     const patch = { rows, pending: null, details: false, answering: false, answered: state.answered + (answered && !known ? 1 : 0) };
-    if (body.notice === 'card_in_chat') Object.assign(patch, { note: { kind: 'info', text: CARD_NOTE } });
+    if (body.notice === 'card_in_chat') cardOwed = cardsHad;
     // A fixed line in place of an answer: the files still wait, so they return to the tray to be sent again.
     if (body.filesKept === true) patch.tray = [...files, ...state.tray];
     // Likewise the words of a recording: they go to an empty field, to be sent as a typed question.
@@ -1087,6 +1113,15 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
   };
 
   /**
+   * The tray once a question took `files` from it. A recording takes the line about the microphone with it. With `clears`
+   * the refused files go too, but not for a recording without files, which leaves them to be read.
+   */
+  const trayWithout = (files, voice, clears = true) => {
+    const refusals = clears && (voice === undefined || files.length > 0);
+    return state.tray.filter((file) => !files.includes(file) && !(voice !== undefined && file.voice === true) && !(refusals && file.status === 'error'));
+  };
+
+  /**
    * Starts a turn for typed text, files or a recording, all in one change of state: the question's bubble and what the
    * composer gives up. A question that was not sent stays above it. `pageId` is named by an answer page (its id) or a
    * suggestion (null),
@@ -1100,10 +1135,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const spoken = voice === undefined ? {} : { voice };
     const bar = own ? quoted : state.reply;
     const { local, reply } = bubbleOf(clientId, { text, files, voice, bar, mentions });
-    // A recording clears only the line about the microphone; typed text clears the refusals and takes its files.
-    let stay = state.tray;
-    if (voice !== undefined) stay = state.tray.filter((file) => file.voice !== true);
-    else stay = state.tray.filter((file) => !files.includes(file) && (own || file.status !== 'error'));
+    const stay = trayWithout(files, voice, !own);
     const waits = files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {};
     const followUp = (own ? pageId : state.draftPage) ?? undefined;
     set({
@@ -1115,7 +1147,6 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       tray: stay,
       sealing: false,
       draft: voice === undefined && !own ? null : state.draft,
-      selected: null,
       sheet: null,
       note: null,
       reply: own ? state.reply : null,
@@ -1237,7 +1268,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       if (!canSend(state) && (!canWait(state) || waiting === null)) return;
       // Typed while he answers, it waits; typed after a message that was held, it goes together with that one.
       if (!canSend(state) || (state.waiting !== null && waiting !== null)) {
-        set({ waiting: { ...waiting, clientId: waiting.clientId ?? newId() }, tray: state.tray.filter((file) => file.status !== 'error' && !files.includes(file)), reply: null, draftPage: null, draft: null });
+        set({ waiting: { ...waiting, clientId: waiting.clientId ?? newId() }, tray: trayWithout(files), reply: null, draftPage: null, draft: null });
         return void (canSend(state) && (await sendWaiting()));
       }
     } else if (!canSend(state)) return;
@@ -1321,14 +1352,16 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const clientId = newId();
     const voice = { key: `v-${clientId}`, url: urls.createObjectURL(blob), blob, type, seconds, bars: shape };
     pictures.add(voice.url);
+    // What is in the tray goes with the recording, as with typed text.
+    const files = freeFiles();
     if (!canSend(free)) {
-      const spoken = { clientId, text: '', files: [], voice, bar: barWith(state.reply, [], voice), pageId: state.draftPage, stage: 'waiting' };
-      const composer = { sealing: false, reply: null, draftPage: null, tray: state.tray.filter((file) => file.voice !== true) };
+      const spoken = { clientId, text: '', files, voice, bar: barWith(state.reply, files, voice), pageId: state.draftPage, stage: 'waiting' };
+      const composer = { sealing: false, reply: null, draftPage: null, tray: trayWithout(files, voice) };
       // A message brought back meanwhile has the one place.
       if (state.waiting !== null) return asUnsent(spoken, composer);
       return set({ waiting: spoken, ...composer });
     }
-    const { followUp, reply } = startTurn(clientId, { voice });
+    const { followUp, reply } = startTurn(clientId, { voice, files });
     await dispatch(clientId, '', followUp, reply);
   };
 
@@ -1351,7 +1384,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const voice = rowOf(failed.localId)?.voice;
     const spoken = voice === undefined ? {} : { voice };
     const waiting = releasedBy(localId);
-    set({ decks: seenCards(state.decks), failed: others, rows, waiting, tray: state.tray.filter((file) => !files.includes(file) && !(voice !== undefined && file.voice === true)), pending: { ...spoken, localId: failed.localId, clientId: failed.clientId, ...picksOf(failed.mentions), text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
+    set({ decks: seenCards(state.decks), failed: others, rows, waiting, tray: state.tray.filter((file) => !files.includes(file) && !(voice !== undefined && file.voice === true) && !(file.waitsFor === localId && file.status === 'error')), pending: { ...spoken, localId: failed.localId, clientId: failed.clientId, ...picksOf(failed.mentions), text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
     await dispatch(failed.clientId, failed.text, failed.pageId, reply, failed.localId, failed.lost === true ? failed.change : undefined);
   };
 
@@ -1382,15 +1415,6 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     return true;
   };
 
-  const select = (id) => {
-    const row = rowOf(id);
-    if (row === undefined || row.local === true || row.closed === true) return;
-    if (row.role === 'rais' && answerWithRow(shownState(state))?.id === row.id) return;
-    // A question of files alone has no text, so it has no action to offer.
-    if (row.role === 'user' && row.markdown === '') return;
-    set({ selected: state.selected === row.id ? null : row.id, copied: null, menu: null, picker: null });
-  };
-
   /** Marks a reply that quotes a summary, so its quote stays out of the browser's storage. */
   const ofSummary = (row) => (row.summary === true ? { summary: true } : {});
 
@@ -1398,7 +1422,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const row = rowOf(id);
     if (state.limit || row === undefined || row.role !== 'rais' || row.unsaved === true || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text === undefined ? plainTextOf(row.markdown) : text);
-    set({ reply: { messageId: row.id, ...replying(quote), ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
+    set({ reply: { messageId: row.id, ...replying(quote), ...ofSummary(row) }, menu: null, picker: null, highlight: null });
   };
 
   const startQuote = (id, text) => {
@@ -1406,11 +1430,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (state.limit || row === undefined || row.role !== 'rais' || row.unsaved === true || row.local === true || typeof row.id !== 'number') return;
     const quote = quoteOf(text);
     if (quote === '') return;
-    set({ reply: { messageId: row.id, ...quoting(quote), ...ofSummary(row) }, menu: null, picker: null, selected: null, highlight: null });
+    set({ reply: { messageId: row.id, ...quoting(quote), ...ofSummary(row) }, menu: null, picker: null, highlight: null });
   };
 
   /** Puts a quote of the answer a thread follows into the bar: `bar.at` is its place in that answer, and its words stay out of the state. */
-  const quoteAnswer = (bar) => !state.limit && set({ reply: { ...bar, quote: '' }, menu: null, picker: null, selected: null, highlight: null });
+  const quoteAnswer = (bar) => !state.limit && set({ reply: { ...bar, quote: '' }, menu: null, picker: null, highlight: null });
 
   const cancelReply = () => state.reply !== null && set({ reply: null });
 
@@ -1578,7 +1602,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const pages = taken.flatMap((item) => (item.pageId === undefined ? [] : [item.pageId]));
     const bar = state.reply !== null && ids.includes(state.reply.messageId) ? state.reply : null;
     const shownAgain = () => state.hidden.filter((item) => !ids.includes(item));
-    set({ hidden: [...state.hidden, ...ids], ...(bar === null ? {} : { reply: null }), menu: null, picker: null, selected: null });
+    set({ hidden: [...state.hidden, ...ids], ...(bar === null ? {} : { reply: null }), menu: null, picker: null });
     return {
       ids,
       pages,
@@ -1656,7 +1680,6 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       uploadListeners.add(listener);
       return () => uploadListeners.delete(listener);
     },
-    select,
     startReply,
     startQuote,
     quoteAnswer,
@@ -1898,17 +1921,17 @@ function chipRow(row, emoji) {
   );
 }
 
-function answerTools(row, state, cls, options) {
+function answerTools(row, state, options) {
   // A closed summary has nothing to copy, react to or reply to.
   if (row.closed === true) return [];
   const copied = state.copied === row.id;
   const open = state.menu === row.id;
   const picking = state.picker?.id === row.id;
   const action = (label, name, iconName, extra = {}) =>
-    el('button', { class: cls, type: 'button', 'aria-label': label, 'data-action': name, 'data-id': String(row.id), ...extra }, icon(iconName));
+    el('button', { class: 'ab', type: 'button', 'aria-label': label, 'data-action': name, 'data-id': String(row.id), ...extra }, icon(iconName));
   const more = moreItems(row, state, options);
   return [
-    el('button', { class: cls, type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
+    el('button', { class: 'ab', type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
     ...(row.card === true || row.unsaved === true ? [] : [action('React', 'react', 'smile', { 'aria-expanded': String(picking) })]),
     ...(row.unsaved === true ? [] : [action('Reply', 'reply', 'reply')]),
     ...(more.length === 0 ? [] : [action('More', 'more', 'dots', { 'aria-expanded': String(open) })]),
@@ -1917,18 +1940,22 @@ function answerTools(row, state, cls, options) {
   ];
 }
 
-function toolbar(row, state, options) {
-  if (row.role === 'rais') {
-    const shown = state.selected === row.id ? 'pick on' : 'pick auto';
-    return el('div', { class: state.picker?.id === row.id || state.menu === row.id ? `${shown} open` : shown, role: 'toolbar', 'aria-label': 'Message actions' }, ...answerTools(row, state, 'ib', options));
-  }
-  const copied = state.copied === row.id;
+/**
+ * The row under the person's own message: copy, save as skill and delete. A message on its way has no id of the server
+ * yet, so what needs one holds its place, unseen, and nothing moves when the answer comes.
+ */
+function ownBar(row, state) {
+  const sending = row.local === true;
+  const action = (label, name, content, extra = {}) =>
+    el('button', { class: 'ab', type: 'button', 'aria-label': label, 'data-action': name, 'data-id': String(row.id), ...extra }, content);
+  const later = sending ? { disabled: '' } : {};
   return el(
     'div',
-    { class: 'pick on', role: 'toolbar', 'aria-label': 'Message actions' },
-    el('button', { class: 'ib', type: 'button', 'aria-label': 'Copy', 'data-action': 'copy', 'data-id': String(row.id) }, copyIcon(copied)),
-    ...(savesAsSkill(row) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Save as skill', title: 'Save as skill', 'data-action': 'save-skill', 'data-id': String(row.id) }, icon('bolt'))] : []),
-    ...(isMessage(row) ? [el('button', { class: 'ib', type: 'button', 'aria-label': 'Delete', 'data-action': 'delete', 'data-id': String(row.id) }, icon('trash'))] : []),
+    { class: 'acts mine', role: 'toolbar', 'aria-label': 'Message actions' },
+    // Files alone have no words to copy.
+    ...(row.markdown === '' ? [] : [action('Copy', 'copy', copyIcon(state.copied === row.id))]),
+    ...(savesAsSkill(row) ? [action('Save as skill', 'save-skill', icon('bolt'), { title: 'Save as skill', ...later })] : []),
+    ...(isMessage(row) || sending ? [action('Delete', 'delete', icon('trash'), later)] : []),
   );
 }
 
@@ -1937,16 +1964,16 @@ const threadWay = (row) =>
   el('button', { class: row.thread === 'offer' ? 'open offer' : 'open', type: 'button', 'data-action': 'thread-start', 'data-id': String(row.id) }, icon('thread', 18), 'Continue in a thread', icon('chevron', 16, '2.25'));
 
 /**
- * The row under an answer: the button into its thread first, then the actions of the newest answer. An older answer keeps
- * the button alone. Both rows are of the class `foot`, so the node stays and the button with it as the actions go. The
- * menu stands beside the actions, not in them, to be placed by the whole row.
+ * The row under an answer: the button into its thread first, where it has one, then the answer's actions. The menu and the
+ * picker stand beside the actions, not in them, to be placed by the whole row. A closed summary keeps its button alone.
  */
 function actsBar(row, state, options) {
-  const tools = answerTools(row, state, 'ab', options);
+  const tools = answerTools(row, state, options);
   const attrs = { class: 'acts', role: 'toolbar', 'aria-label': 'Message actions' };
-  if (row.thread === undefined) return el('div', attrs, ...tools);
-  const isMenu = (node) => node.attrs.class === 'moremenu';
-  return el('div', { ...attrs, class: 'foot acts' }, threadWay(row), el('div', { class: 'tools' }, ...tools.filter((node) => !isMenu(node))), ...tools.filter(isMenu));
+  if (row.thread === undefined) return tools.length === 0 ? null : el('div', attrs, ...tools);
+  if (tools.length === 0) return el('div', { class: 'foot' }, threadWay(row));
+  const isButton = (node) => node.tag === 'button';
+  return el('div', { ...attrs, class: 'foot acts' }, threadWay(row), el('div', { class: 'tools' }, ...tools.filter(isButton)), ...tools.filter((node) => !isButton(node)));
 }
 
 function jumpButton() {
@@ -2016,7 +2043,6 @@ const wordsUnder = (row) => {
 };
 
 function userBubble(row, state, skills) {
-  const selected = state.selected === row.id;
   const quote = row.reply?.quote;
   const classes = ['me', ...voiceClasses(row)];
   if (quote !== undefined && quote !== '') classes.push('reply');
@@ -2028,8 +2054,7 @@ function userBubble(row, state, skills) {
     children.push(...bubbleFiles(row.files));
   }
   children.push(...pickRow(row), ...ownWords(row, skills));
-  if (selected) children.push(toolbar(row, state));
-  return el('div', { class: classes.join(' '), 'data-id': String(row.id), 'data-action': 'select', tabindex: '0' }, ...children);
+  return el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...children);
 }
 
 /** What the line under an answer lists: its stored sources, then the web sources taken from its text that are not among them, each address once. */
@@ -2051,7 +2076,7 @@ const richCard = (node) => (node.attrs.class === 'rais' ? node : { ...node, attr
 const isTable = (node) => node.tag === 'div' && node.attrs?.class === 'tbl';
 const namedTable = (node) => (isTable(node) ? { ...node, attrs: { ...node.attrs, role: 'region', 'aria-label': 'Table, scrolls sideways' } } : node);
 
-function answerBubble(row, state, withRow, options) {
+function answerBubble(row, state, options) {
   let taken = [];
   // Two sections or more stand as cards, the text before them as a bubble.
   const deck = readBlocks(row.markdown).filter((block) => block.opener !== undefined).length > 1;
@@ -2064,22 +2089,19 @@ function answerBubble(row, state, withRow, options) {
   // The tables of a card are laid out as in a thread; those of a bubble scroll sideways.
   const wide = !deck && blocks.some(isTable);
   const lit = state.highlight === row.id;
-  const children = deck ? blocks.map((node) => (node.attrs.class === 'rais' ? { ...node, children: node.children.map(namedTable) } : node)) : blocks.map(namedTable);
+  const children = withCopy(deck ? blocks.map((node) => (node.attrs.class === 'rais' ? { ...node, children: node.children.map(namedTable) } : node)) : blocks.map(namedTable));
   if (lit && typeof state.highlightPart === 'number') {
     const part = children.filter((node) => /\b(rais|card)\b/.test(node.attrs?.class ?? ''))[state.highlightPart];
     if (part !== undefined) children[children.indexOf(part)] = { ...part, attrs: { ...part.attrs, class: `${part.attrs.class} hl` } };
   }
   const line = sourceRow(lineSources(row, taken));
   if (line !== null) children.push(line);
-  // A closed summary has no actions, so it is neither selected nor given an empty toolbar.
-  const selectable = !withRow && row.closed !== true;
-  if (selectable) children.push(toolbar(row, state, options));
   const classes = ['ai'];
   if (deck) classes.push('deck');
   if (brief) classes.push('brief');
   if (wide) classes.push('wide');
   if (lit && state.highlightPart === null) classes.push('hl');
-  return el('div', { class: classes.join(' '), 'data-id': String(row.id), ...(selectable ? { 'data-action': 'select', tabindex: '0' } : {}) }, ...children);
+  return el('div', { class: classes.join(' '), 'data-id': String(row.id) }, ...children);
 }
 
 /** What is known of a question that was not sent, by its row; undefined for any other row. */
@@ -2127,26 +2149,8 @@ const thinks = (state) => (state.pending !== null ? state.pending.uploading !== 
 /** Whether nothing but what is known of the answer under way differs between two states of a chat. */
 const workOnly = (was, state) => (was.run !== state.run || was.answering !== state.answering) && Object.keys(state).every((key) => key === 'run' || key === 'answering' || key === 'anchor' || state[key] === was[key]);
 
-/**
- * The answer with the action row under it: the newest one, until a question sent here, or one that waits for its answer,
- * follows it. The row goes with the question, so the answer to come moves nothing when it arrives. A question that was not
- * sent does not count.
- */
-function answerWithRow(state) {
-  const carded = new Set((state.decks ?? []).flatMap((deck) => deck.items.map((item) => item.messageId)));
-  for (let at = state.rows.length - 1; at >= 0; at -= 1) {
-    const row = state.rows[at];
-    if (carded.has(row.id)) continue;
-    if (row.role === 'rais') return row;
-    if (failureOf(state, row) !== undefined) continue;
-    if (row.local === true || row.localId !== undefined || thinks(state)) break;
-  }
-  return undefined;
-}
-
 function messageNodes(state, ctx, options) {
   const nodes = [];
-  const acted = answerWithRow(state);
   let lastUser = null;
   for (let at = state.rows.length - 1; at >= 0; at -= 1) {
     const row = state.rows[at];
@@ -2189,7 +2193,7 @@ function messageNodes(state, ctx, options) {
     if (row.role === 'user') {
       asked = row;
       const bubble = userBubble(row, state, ctx.skills);
-      nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip, ...wordsUnder(row), ...memoryLines(row));
+      nodes.push(lastUser !== null && lastUser.id === row.id ? el('div', { class: 'mrow' }, jumpButton(), bubble) : bubble, ...chip, ...wordsUnder(row), ...memoryLines(row), ownBar(row, state));
       place(spots.after.get(row.id));
       // Questions that were not sent may stand below the one Rais is answering.
       if (state.pending?.localId === row.id) nodes.push(...thinking.splice(0));
@@ -2197,14 +2201,9 @@ function messageNodes(state, ctx, options) {
       nodes.push(errorCard({ 'data-action': 'ask-again', 'data-id': String(row.id) }), ...memoryLines(row));
       place(spots.after.get(row.id));
     } else {
-      const withRow = acted !== undefined && acted.id === row.id;
-      const actions = withRow && row.closed !== true ? actsBar(row, state, options) : null;
-      const under = actions ?? (row.thread === undefined ? null : el('div', { class: 'foot' }, threadWay(row)));
-      // The button stands right under the answer, where the line of its thread comes; actions without one follow the cards.
-      const close = row.thread === undefined ? [] : [under];
-      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, withRow, { ...options, question: asked }), ...chip, ...memoryLines(row), ...close);
+      const actions = actsBar(row, state, options);
+      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, { ...options, question: asked }), ...chip, ...memoryLines(row), ...(actions === null ? [] : [actions]));
       place(spots.after.get(row.id));
-      if (actions !== null && row.thread === undefined) nodes.push(actions);
     }
   }
   place(tail);
@@ -2310,10 +2309,8 @@ export function view(full, ctx, { thread = false, started = () => false } = {}) 
     ];
   } else if (state.phase === 'ready') {
     nodes = messageNodes(state, ctx, { thread, started });
-    const last = state.rows[state.rows.length - 1];
-    if (state.selected !== null && last !== undefined && last.id === state.selected) className = 'msgs selend';
     // The limit note stays on the screen: the list keeps clear of it from the start, so the note never moves it.
-    else if (state.limit) className = 'msgs lim';
+    if (state.limit) className = 'msgs lim';
   }
   const note =
     state.note === null ? null : { kind: state.note.kind, nodes: [icon(state.note.kind === 'ok' ? 'check' : 'alert', 16), el('span', null, state.note.text)] };
@@ -2764,15 +2761,7 @@ function boot() {
     const usable = (node) => node instanceof globalThis.HTMLElement && node.tabIndex >= 0 && !node.hasAttribute('disabled');
     return usable(nodes[key.at]) ? nodes[key.at] : (nodes.find(usable) ?? null);
   };
-  /**
-   * Focuses a control of the message list. An older answer's toolbar is shown with a fine pointer only while its bubble
-   * holds focus, so the bubble takes focus first and the control inside it becomes focusable.
-   */
-  const focusControl = (node) => {
-    const bubble = node.closest('.pick.auto')?.parentElement;
-    if (bubble instanceof globalThis.HTMLElement) bubble.focus({ preventScroll: true });
-    node.focus({ preventScroll: true });
-  };
+  const focusControl = (node) => node.focus({ preventScroll: true });
   /** Focuses the composer's field; while that is locked, the newest question, or else a file of the tray. */
   const focusField = () => (text.disabled ? (msgs.querySelector('.mrow')?.querySelector('.me') ?? tray.querySelector('button')) : text)?.focus({ preventScroll: true });
   /** The control of a question's bubble that takes focus: Retry on one that failed, else the bubble; null once it is gone or cannot be tried again now. */
@@ -2796,43 +2785,19 @@ function boot() {
   };
   /** The More menu's items that take focus, in order. */
   const menuItems = () => [...msgs.querySelectorAll('.moremenu')].filter((menu) => !menu.inert).flatMap((menu) => [...menu.querySelectorAll('button')]).filter((node) => node instanceof globalThis.HTMLElement && !node.hasAttribute('disabled'));
-  /**
-   * Notes the menu, the toolbars that a tap opened and the actions beside a thread button, before a draw; what this
-   * returns lets those that it took away fade.
-   */
+  /** Notes the menu before a draw; what this returns lets one that it took away fade. */
   const closing = () => {
-    const open = [...msgs.querySelectorAll('.moremenu, .pick.on, .foot>.tools')].filter((node) => !node.inert).map((node) => {
+    const open = [...msgs.querySelectorAll('.moremenu')].filter((node) => !node.inert).map((node) => {
       const host = node.parentElement;
-      const to = node.matches('.pick') ? 'translateY(-4px)' : node.matches('.tools') ? 'none' : undefined;
-      return { node, host, go: farewell(node, { reduced, to }) };
+      return { node, host, go: farewell(node, { reduced }) };
     });
     return () => {
-      for (const { node, host, go } of open) if (msgs.contains(host) && (!host.contains(node) || (node.matches('.pick') && !node.matches('.on')))) go();
+      for (const { node, host, go } of open) if (msgs.contains(host) && !host.contains(node)) go();
     };
   };
   /** The reaction picker that is open, not one on its way out. */
   const openPanel = () => [...msgs.querySelectorAll('.rxp')].find((node) => !node.classList.contains('leaving')) ?? null;
   const pickerOptions = () => [...(openPanel()?.querySelectorAll('.emo-b') ?? [])];
-  /**
-   * With a mouse, an older answer's floating toolbar goes with the picker once an emoji is chosen and is back at the next
-   * hover, so the chip never moves it under the pointer. `spent` names that answer meanwhile.
-   */
-  let spent = null;
-  const toolbarOf = (id) => msgs.querySelector(`.ai[data-id="${id}"]`)?.querySelector('.pick') ?? null;
-  const unspend = () => {
-    if (spent === null) return;
-    toolbarOf(spent)?.classList.remove('spent');
-    spent = null;
-  };
-  const spend = (id) => {
-    const bar = toolbarOf(id);
-    if (bar === null || globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches !== true) return;
-    unspend();
-    spent = id;
-    bar.classList.add('spent');
-    // Focus left in the answer would show the toolbar again without a hover.
-    if (bar.parentElement.contains(document.activeElement)) document.activeElement.blur();
-  };
   /** Gives focus back to the React button of an answer, or to the answer when the button is gone. */
   const focusReact = (id) => {
     const back = msgs.querySelector(`[data-action="react"][data-id="${id}"]`) ?? msgs.querySelector(`.ai[data-id="${id}"]`);
@@ -2900,6 +2865,8 @@ function boot() {
     const words = typed();
     go.classList.toggle('on', words.trim() !== '' || hasFiles(chat.state) ? chat.takes(words, mention.picks()) : sendsWaiting(chat.state));
     recorder.sync();
+    // With files in the tray both stand: the microphone beside the send button.
+    pill.classList.toggle('both', !recNodes.mic.hidden && go.classList.contains('on'));
   };
 
   const drawTray = trayDrawing({ tray, trayslot, add, build, reduced, focusField, say });
@@ -2914,6 +2881,27 @@ function boot() {
     },
     changed: () => syncBack?.(),
   });
+  const viewer = pictureViewer({
+    root,
+    build,
+    webApp,
+    changed: () => {
+      holdPage?.();
+      syncBack?.();
+    },
+  });
+  /** Opens the picture of `node` with the others of its message or of the tray, in their order. */
+  const openPictures = (node) => {
+    const held = allFiles(chat.state);
+    const nodes = [...(node.closest('.tray') ?? node.closest('.me')).querySelectorAll('[data-action="photo-open"]')];
+    const pictures = nodes.map((item) => held.find((file) => file.key === item.dataset.id));
+    const { id } = node.dataset;
+    viewer.open(
+      pictures.map((file) => ({ src: file.url, name: file.name })),
+      nodes.indexOf(node),
+      () => root.querySelector(`[data-action="photo-open"][data-id="${id}"]`),
+    );
+  };
   /** What the server last said of whether this person plans routines; null while it has not. */
   let mayPlan = null;
   const planned = (body) => {
@@ -3012,7 +3000,7 @@ function boot() {
     nodes: recNodes,
     reduced,
     open: () => chat.state.phase === 'ready' && !chat.state.limit,
-    empty: () => typed().trim() === '' && !hasFiles(chat.state) && !sendsWaiting(chat.state),
+    empty: () => typed().trim() === '' && (hasFiles(chat.state) || !sendsWaiting(chat.state)),
     ready: () => takesVoice(chat.state),
     opening: () => {
       mention.hide();
@@ -3176,12 +3164,12 @@ function boot() {
   // Live answer reveal. The whole answer is in the DOM from the first frame; CSS only fades words and lifts blocks.
   const isRevealSkip = (node) => {
     const tag = node.tagName.toLowerCase();
-    return tag === 'img' || tag === 'svg' || tag === 'br' || node.classList.contains('pick');
+    return tag === 'img' || tag === 'svg' || tag === 'br';
   };
-  /** Shown in one piece: code, a table, the sources, a number and any link, so its underline never shows ahead of its words. */
+  /** Shown in one piece: code with its copy button, a table, the sources, a number and any link, so its underline never shows ahead of its words. */
   const isRevealWhole = (node) => {
     const tag = node.tagName.toLowerCase();
-    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('cite') || node.classList.contains('tbl') || node.classList.contains('src');
+    return tag === 'pre' || tag === 'code' || tag === 'a' || node.classList.contains('codebox') || node.classList.contains('cite') || node.classList.contains('tbl') || node.classList.contains('src');
   };
   /** Inline code, a number and a link in the text only fade: a transform does not apply to them. */
   const isInlineWhole = (node) => {
@@ -3896,6 +3884,13 @@ function boot() {
     panel.inert = true;
     window.setTimeout(() => panel.remove(), reduced() ? CALM_MS : 100);
   };
+  /** A More menu stands above its row, and below it where the header leaves no room for it there. */
+  const placeMenus = () => {
+    const top = msgs.getBoundingClientRect().top;
+    for (const node of msgs.querySelectorAll('.moremenu')) {
+      if (node.parentElement.getBoundingClientRect().top - top - 6 - node.offsetHeight < CLEAR) node.classList.add('below');
+    }
+  };
   /** The change of the open picker's height that is under way. */
   let picking = null;
   const syncPicker = (was, state) => {
@@ -3912,7 +3907,6 @@ function boot() {
       if (row === undefined || trigger === null) return;
       [panel] = build([reactPicker(row, state)]);
       trigger.parentElement.appendChild(panel);
-      if (trigger.parentElement.classList.contains('pick')) trigger.parentElement.classList.add('open');
       // Its row was drawn anew under an open picker.
       if (was?.picker?.id === picker.id) panel.classList.add('still');
     } else {
@@ -3941,14 +3935,14 @@ function boot() {
   };
   /** Draws the chip of each answer whose reaction changed, without drawing the list again. */
   const syncChips = (was, state) => {
-    const acted = answerWithRow(shownState(state));
     for (const row of state.rows) {
       const reaction = reactionIn(state, row);
       if (reaction === reactionIn(was, row)) continue;
       const bubble = msgs.querySelector(`.ai[data-id="${String(row.id)}"]`);
       if (bubble === null) continue;
       const top = msgs.scrollTop;
-      const under = acted?.id === row.id;
+      // At the end of the list the row under the answer stays where the finger is; further up, the answer does.
+      const under = state.rows.at(-1)?.id === row.id;
       // A short thread stands at its end by its first child's auto margin. An older answer keeps its place under the
       // reader's hand, so that margin is pinned until the next full draw and what follows the answer gives way.
       const first = msgs.firstElementChild;
@@ -3962,7 +3956,6 @@ function boot() {
       const height = motion.height();
       const chip = list.put(`rxs:${listId(String(row.id))}`, reaction === undefined ? null : chipRow(row, reaction), bubble);
       chip?.querySelector('.rx').classList.add('pop');
-      // The action row sits under the chip and stays where the finger is.
       const want = under ? top + (motion.height() - height) : top;
       // A chip that goes at the end of the list leaves too little to scroll for the place to hold: what the place needs of
       // that room stays.
@@ -4015,7 +4008,7 @@ function boot() {
   const draw = (state) => {
     const was = drawn;
     if (was?.rows.at(-1)?.id !== state.rows.at(-1)?.id) watch.touch();
-    // A copy confirmation only swaps icons: drawing the list again would replay the entry of a floating toolbar.
+    // A copy confirmation only swaps icons: the list is not drawn again for it.
     const onlyCopied = drawn !== null && Object.keys(state).every((key) => key === 'copied' || key === 'anchor' || state[key] === drawn[key]);
     // Closing the More menu only takes the menu away: a redraw would drop the control that focus or a tap is heading to.
     const closedMenu = drawn?.phase === 'ready' && drawn.menu !== null && state.menu === null && Object.keys(state).every((key) => key === 'menu' || key === 'anchor' || state[key] === drawn[key]) ? drawn.menu : null;
@@ -4036,12 +4029,12 @@ function boot() {
       patchCards(state);
       return;
     }
-    // News of the run alone changes its card. Where it also takes or gives back the answer's actions, the list is drawn.
-    if (was !== null && workOnly(was, state) && was.run?.key === state.run?.key && answerWithRow(shownState(was))?.id === answerWithRow(shownState(state))?.id) {
+    // News of the run alone changes its card.
+    if (was !== null && workOnly(was, state) && was.run?.key === state.run?.key) {
       patchWork(state);
       return;
     }
-    // A picker or a reaction is patched in place: a redraw would replay the toolbar's entry and end a running reveal.
+    // A picker or a reaction is patched in place: a redraw would end a running reveal.
     const changed = was === null ? [] : Object.keys(state).filter((key) => key !== 'anchor' && state[key] !== was[key]);
     // Holding the send for a recording changes what the composer's buttons take, and in the list only Try again.
     if (changed.length === 1 && changed[0] === 'sealing') {
@@ -4178,7 +4171,6 @@ function boot() {
     closed?.();
     const noted = was?.phase === 'ready' ? state.rows.filter((row) => row.noted !== undefined && was.rows.some((old) => old.noted === undefined && (old.id === row.id || old.id === row.localId))) : [];
     for (const id of [...liveAnswers, ...noted.map((row) => String(row.id))]) linesCome(msgs.querySelector(`.memo[data-id="${id}"]`), reduced());
-    if (spent !== null) toolbarOf(spent)?.classList.add('spent');
     threads.paint(state);
     paintWork(state);
     actionsOf().paint(msgs, state.decks ?? [], inCard);
@@ -4189,8 +4181,7 @@ function boot() {
     }
     read?.();
     // What is open on a row that was drawn anew does not enter a second time.
-    for (const node of msgs.querySelectorAll('.pick.still')) if (!node.classList.contains('on')) node.classList.remove('still');
-    if (background) for (const node of msgs.querySelectorAll('.moremenu, .pick.on')) node.classList.add('still');
+    if (background) for (const node of msgs.querySelectorAll('.moremenu')) node.classList.add('still');
     if (selPop.isOpen() && (!selecting() || !canQuote(state))) selPop.clear();
     player.paint();
     // Before anything reads a height or sets the scroll: a long message is never drawn in full first.
@@ -4199,8 +4190,9 @@ function boot() {
     for (const more of msgs.querySelectorAll('[data-action="more"]')) more.setAttribute('aria-haspopup', 'menu');
     for (const react of msgs.querySelectorAll('[data-action="react"]')) react.setAttribute('aria-haspopup', 'dialog');
     for (const id of popping) msgs.querySelector(`.rxs[data-id="${id}"]`)?.querySelector('.rx')?.classList.add('pop');
-    // The answer with the action row cannot be selected, so it is no Tab stop; the jump to latest still focuses it. The mount allows only tabindex 0.
-    for (const node of msgs.querySelectorAll('.ai[data-id]')) if (node.dataset.action === undefined) node.setAttribute('tabindex', '-1');
+    placeMenus();
+    // A message is no Tab stop, its row is; the jump to latest and a locked composer still focus it. The mount allows only tabindex 0.
+    for (const node of msgs.querySelectorAll('.ai[data-id], .me[data-id]')) node.setAttribute('tabindex', '-1');
     if (animated.size > 0) {
       for (const node of msgs.querySelectorAll('.me[data-id], .ai[data-id]')) {
         const id = node.dataset.id ?? '';
@@ -4591,6 +4583,7 @@ function boot() {
   const leaveConversation = ({ exact = false } = {}) => {
     // What was deleted here is asked of the server before the reader goes elsewhere.
     menu?.settle();
+    viewer.close();
     if (recorder.active()) recorder.cancel();
     player.stop();
     plusMenu.close();
@@ -4601,7 +4594,6 @@ function boot() {
     chat.closeSheet();
     chat.closeMenu();
     chat.closePicker();
-    spent = null;
     chat.clearHighlight();
     chat.clearNote();
     mention.settle();
@@ -4975,7 +4967,7 @@ function boot() {
   const zoomed = () => (globalThis.visualViewport?.scale ?? 1) > 1;
   globalThis.visualViewport?.addEventListener?.('resize', () => root.classList.toggle('zoomed', zoomed()));
   /** A finger at the left edge pulls the menu in, but in a thread, over a sheet, while recording, zoomed in or with text selected. */
-  const edgeIsFree = () => !pageOpen() && !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
+  const edgeIsFree = () => !viewer.isOpen() && !pageOpen() && !zoomed() && !threads.isThread(entry) && chat.state.sheet === null && sourcesLayer.stops() === null && !recorder.active() && !selPop.isOpen() && (document.getSelection?.()?.isCollapsed ?? true);
   /** A pull of the menu closes what a tap on its button closes. */
   const closeSmall = () => {
     sourcesLayer.close(false);
@@ -5004,7 +4996,7 @@ function boot() {
   });
 
   holdPage = pageHold({
-    sheet: () => linkQuestion.stops() ?? sourcesLayer.stops() ?? fullPages.reduce((stops, page) => stops ?? page.stops?.() ?? null, null) ?? skill.stops() ?? routineForm.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
+    sheet: () => viewer.stops() ?? linkQuestion.stops() ?? sourcesLayer.stops() ?? fullPages.reduce((stops, page) => stops ?? page.stops?.() ?? null, null) ?? skill.stops() ?? routineForm.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
     page: pageOpen,
     behindBoth: [root.querySelector('.hdr'), stage, composer],
@@ -5036,6 +5028,7 @@ function boot() {
   syncBack = backSteps({
     webApp,
     layers: [
+      { open: viewer.isOpen, close: viewer.close },
       { open: linkQuestion.isOpen, close: linkQuestion.close },
       { open: sourcesLayer.isOpen, close: () => sourcesLayer.close() },
       { open: skill.isOpen, close: skill.close },
@@ -5067,18 +5060,21 @@ function boot() {
     if (takesFiles()) chat.addFiles([...input.files]);
     input.value = '';
   });
-  document.addEventListener('paste', (event) => {
-    const data = event.clipboardData;
-    const files = [...(data?.files ?? [])];
+  /** Takes the files a paste or a keyboard puts in; `transfer` is its DataTransfer. */
+  const takePasted = (event, transfer) => {
+    const files = pastedFiles(transfer);
     // A page has fields of its own; none of them takes a file.
     if (files.length === 0 || pageOpen() || (!threads.isThread(entry) && !takesFiles())) return;
-    // Text copied with a picture of itself, as office programs do, stays text; a copied file only brings its name along.
-    const copied = data.getData?.('text/plain').trim() ?? '';
-    if (copied !== '' && !files.some((file) => copied.includes(file.name))) return;
+    if (!goesAsFile(transfer.getData?.('text/plain').trim() ?? '', files)) return;
     event.preventDefault();
     if (threads.isThread(entry)) chat.notify(THREAD_FILES_NOTE);
     else chat.addFiles(files, { pasted: true });
-  });
+  };
+  document.addEventListener('paste', (event) => takePasted(event, event.clipboardData));
+  // A keyboard may put a picture in without a paste, where the browser hands it over: before the input, or only with it
+  // where that one cannot be stopped.
+  text.addEventListener('beforeinput', (event) => event.cancelable !== false && takePasted(event, event.dataTransfer));
+  text.addEventListener('input', (event) => takePasted(event, event.dataTransfer));
   const carriesFiles = (event) => [...(event.dataTransfer?.types ?? [])].includes('Files');
   // Without these the browser opens a dropped file in place of the chat.
   root.addEventListener('dragover', (event) => {
@@ -5210,12 +5206,7 @@ function boot() {
   msgs.addEventListener('touchstart', () => (touching = true), { passive: true });
   for (const type of ['touchend', 'touchcancel']) msgs.addEventListener(type, (event) => (touching = event.touches?.length > 0), { passive: true });
   globalThis.addEventListener?.('resize', reading.rewrapped);
-  msgs.addEventListener('pointerout', (event) => {
-    const bubble = spent === null ? null : event.target.closest?.(`.ai[data-id="${spent}"]`);
-    if (bubble && !bubble.contains(event.relatedTarget)) unspend();
-  });
   document.addEventListener('keydown', (event) => {
-    unspend();
     // With nothing focused the keys still scroll the list; in the composer or the sheet they belong to that field.
     if (SCROLL_KEYS.has(event.key) && (event.target === document.body || msgs.contains(event.target))) yieldToReader();
   });
@@ -5350,8 +5341,7 @@ function boot() {
   const act = async (target, keyboard = false) => {
     const { action, id } = target.dataset;
     if (action !== 'reload') launchJump?.drop();
-    if (action === 'select') chat.select(id);
-    else if (action === 'thread-open') {
+    if (action === 'thread-open') {
       const row = chat.state.rows.find((item) => String(item.id) === id);
       const thread = row === undefined ? undefined : threads.of(row);
       if (thread !== undefined) await followIn(threads.open(thread, { from: entry, at: 'end' }), keyboard);
@@ -5386,6 +5376,7 @@ function boot() {
       yieldToReader();
       folds.toggle(target);
     }
+    else if (action === 'photo-open') openPictures(target);
     else if (action === 'file-remove') chat.removeFile(id);
     else if (action === 'mic-allow') micSwitch.open();
     else if (action === 'file-cancel') chat.cancelFile(id);
@@ -5397,9 +5388,9 @@ function boot() {
       if (row === undefined) return;
       // As much as the sheet takes, never half of a character.
       const words = cut(typedOf(row), TEXT_MAX);
-      chat.select(row.id);
       void mention.readSkills().then((skills) => skill.open({ name: suggestedName(words, skills ?? []), text: words }));
     }
+    else if (action === 'pre-copy') await copyBlock(target);
     else if (action === 'copy') {
       const row = chat.state.rows.find((item) => String(item.id) === id);
       if (row === undefined) return;
@@ -5420,7 +5411,6 @@ function boot() {
       const options = pickerOptions();
       (options.find((node) => node.getAttribute('aria-pressed') === 'true') ?? options[0])?.focus({ preventScroll: true });
     } else if (action === 'react-pick') {
-      if (!keyboard) spend(id);
       const inPicker = document.activeElement?.closest?.('.rxp') != null;
       void chat.react(id, target.textContent);
       if (inPicker) focusReact(id);
@@ -5496,29 +5486,13 @@ function boot() {
       void openLink(webApp, linkOf(event));
       return;
     }
-    if (origin.closest('.pick, .acts, .moremenu, .popmenu') !== null && origin.closest('button') === null) return;
+    if (origin.closest('.acts, .moremenu, .popmenu') !== null && origin.closest('button') === null) return;
     const target = origin.closest('[data-action]');
-    if (plusMenu.isOpen() && origin.closest('.popmenu') === null && target?.dataset.action !== 'attach') {
-      plusMenu.close();
-      // As with the other menus: a tap on a bubble only closes this one.
-      if (target?.dataset.action === 'select') return;
-    }
-    if (chat.state.picker !== null && origin.closest('.rxp') === null && target?.dataset.action !== 'react') {
-      chat.closePicker();
-      // As with the menu: a tap on a bubble only closes the picker.
-      if (target?.dataset.action === 'select') return;
-    }
-    if (chat.state.menu !== null && (target === null || (target.dataset.action !== 'more' && target.closest('.moremenu') === null))) {
-      chat.closeMenu();
-      // A tap on a bubble only closes the menu; a tap on a control also runs it.
-      if (target?.dataset.action === 'select') return;
-    }
+    if (plusMenu.isOpen() && origin.closest('.popmenu') === null && target?.dataset.action !== 'attach') plusMenu.close();
+    if (chat.state.picker !== null && origin.closest('.rxp') === null && target?.dataset.action !== 'react') chat.closePicker();
+    if (chat.state.menu !== null && (target === null || (target.dataset.action !== 'more' && target.closest('.moremenu') === null))) chat.closeMenu();
     if (sourcesLayer.press(event)) return;
     if (target instanceof globalThis.HTMLElement && root.contains(target)) {
-      if (target.dataset.action === 'select') {
-        const selection = document.getSelection();
-        if (selection !== null && !selection.isCollapsed) return;
-      }
       // A click without a count of taps comes from the keyboard.
       void act(target, event.detail === 0);
     }

@@ -19,25 +19,6 @@ function idea(title: string, at: Date = T0): NewIdea {
   return { createdAt: at, askerId: 42, chatId: 42, tier: 'member', title, summary: `${title} summary` };
 }
 
-describe('idea proposals per day', () => {
-  it('refuses the fourth proposal of a day and counts again the next day', async () => {
-    const taken = [];
-    for (let i = 0; i < 4; i += 1) taken.push(await store.takeIdeaProposal(42, '2026-12-21', 3));
-    expect(taken).toEqual([true, true, true, false]);
-    expect(await store.takeIdeaProposal(7, '2026-12-21', 3)).toBe(true);
-    expect(await store.takeIdeaProposal(42, '2026-12-22', 3)).toBe(true);
-  });
-
-  it('prunes the counts of earlier days only', async () => {
-    await store.takeIdeaProposal(42, '2026-12-20', 3);
-    await store.takeIdeaProposal(42, '2026-12-21', 3);
-    expect(await store.pruneIdeaProposalUsage('2026-12-21')).toBe(1);
-    const results = [];
-    for (let i = 0; i < 4; i += 1) results.push(await store.takeIdeaProposal(42, '2026-12-21', 2));
-    expect(results).toEqual([true, false, false, false]);
-  });
-});
-
 describe('idea decisions', () => {
   it('changes the status of a new idea once', async () => {
     const saved = await store.createIdea(idea('Export'));

@@ -553,8 +553,7 @@ Answers and Sources, option A). Code: `src/format/`.
   stands there only for a source the server marks `ours`, one with the id of one of our Notion pages;
   a link from the text and a web result, also one on Notion, show their host. Where the text has numbers, each row carries its number. Under 560 px the
   list is a sheet that holds the focus and Tab, from 560 px a popover. Escape, Telegram's Back,
-  the close button of the sheet and a tap beside close it, a tap on a bubble only closes it, and
-  the focus returns to what opened it.
+  the close button of the sheet and a tap beside close it, and the focus returns to what opened it.
 - A number in the text opens a small card with its sources, at any width, by a tap, Enter or
   Space; a long press, a drag and a tap that selects text open nothing. A popover or card stays
   with what opened it while the page moves by itself. It closes once that leaves the screen, its
@@ -1296,9 +1295,22 @@ lookup failed for a moment is not closed: its row, in a thread that of any answe
 history again at its next check.
 
 An own message, typed or a voice transcript, of more than 12 lines shows its first 9 with `Show more`, which opens it
-in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`). The action row under the last
-answer goes as a question is sent from the chat, or while one asked elsewhere waits for its answer, and returns if the
-send fails.
+in place until a reload; the whole text stays in the page (`site/chat/assets/fold.js`).
+
+**Rows under messages.** A row of quiet grey icons stands under every message, with no tap: under an answer of Rais
+Copy, the reaction, Reply and More, as far as each applies to it, after "Continue in a thread" where it has that; under
+an own message, at its right, Copy, "Save as skill" where it applies, and Delete. A closed summary and a card have
+none, a message that was not sent has Try again and Remove instead, and a message still on its way shows its row with
+everything but Copy switched off. A tap on a message does nothing; words are selected for a quote as before. The menus
+open from the row, above it, or below it where the header leaves no room.
+
+**Text made for copying.** Every code block of an answer, in the chat, in a thread and on the answer page, has a copy
+button at its top right, which copies the text as it was typed. A block wraps when it names no code language (or
+`text`, `txt`, `md`, `markdown`) and none of its lines draws columns (a tab, two or more spaces between words, a `|`, a
+box or block character); any other keeps its lines and scrolls sideways. `site/chat/assets/markdown.js`.
+
+**A turn that ends in a card alone** (`notice: "card_in_chat"`) shows the card in the app and says nothing more. The note
+"Rais sent the answer to your Telegram chat." stands only when the next check lists no new card for the page to show.
 
 **The list on the page.** The message list keeps the node of each row by its kind and message id and changes only what
 differs, so focus, a selection and an open text survive a draw; a sent question keeps its node when the server gives it
@@ -1635,8 +1647,8 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   line for a summary, and leaves no way to the page.
 - "Continue in a thread" is a button in the accent with the thread icon in front, alike under a cut
   answer and an answer shown whole. It stands under the bubble, first from the left; the actions of the
-  newest answer follow it on the same line, or below it where the screen is too narrow for both. The
-  toolbar of an older answer opens under it. Under an answer shown whole it gives way to the thread line.
+  answer follow it on the same line, or below it where the screen is too narrow for both. Under an answer shown
+  whole it gives way to the thread line.
 - The open plus menu has the focus, on a phone too, so no keyboard stands under it. Going one step
   back (Escape or Telegram's Back) returns the focus to the plus. A press on a person in a sent message
   takes the focus off the field, so their card never comes with the keyboard.
@@ -1884,8 +1896,27 @@ file checked writes one log line, read or refused. Logs
 carry kind, format, bytes, characters, pages, state and reason, never a name, a file id or the
 sign-in header.
 
-**Voice messages.** While the field is empty and no file waits, the composer
-shows a microphone, only where the browser records `audio/webm` with Opus,
+**A pasted picture.** A paste goes into the tray when the clipboard holds a file
+(in `files`, else in `items`) and the text beside it is empty, holds the file's
+name or is nothing but one address: Telegram for Android puts the address of a
+copied picture there. Text copied together with a picture of itself, as office
+programs do, goes into the field. A picture a keyboard puts in (`beforeinput` or
+`input` with `dataTransfer`) is taken the same way where the browser hands it
+over. An Android keyboard may refuse to put a picture into a text field, and the
+page cannot read the clipboard by itself, since the Android web view denies it.
+
+**A picture in full.** A tap on a picture in a sent message or in the tray, while
+the page still holds it, opens it over the whole window on a dark ground, fitted,
+from the original file (`site/chat/assets/viewer.js`). Two fingers or a double
+tap zoom, and one finger moves a zoomed picture. The pictures of one message, or
+of the tray, follow each other by a swipe or the arrow keys, with arrow buttons
+for a mouse. The close button, a tap beside the picture, Telegram's Back and
+Escape close it, and the focus returns to the picture it came from. After a new
+start only the name of a file is left, and nothing about it looks tappable. No
+picture is stored on the server.
+
+**Voice messages.** While the field is empty the composer shows a microphone, with
+files in the tray beside the send button, only where the browser records `audio/webm` with Opus,
 `audio/mp4` or `audio/ogg` with Opus. A tap puts a recording pill (cancel,
 clock, live level bars, send) in the composer's place and, once that is on
 screen, asks for the microphone; send is disabled until the microphone runs. A
@@ -1896,8 +1927,20 @@ microphone, the line takes the whole width and has the button `Allow`, which ope
 the bot's profile with the switch (`site/chat/assets/micAccess.js`). Switched on, the
 line goes. Other versions of Telegram do not answer, and the line stands without it. Recording stops by itself at 295 seconds, when the page is hidden or left,
 when the system ends the track and when it keeps it muted for more than a second,
-and keeps what it has; stopping releases the microphone. Cancel and a send
-under one second drop the recording. From the tap on send until the
+and keeps what it has. Cancel and a send
+under one second drop the recording. The files and the quoted reply that are there
+when the recording is finished go with it as one message, like typed text with
+files: a file still going up is waited for, and the bubble, the message that waits
+while Rais answers, Retry and a message that was not sent keep them together.
+
+Stopping releases the microphone, except in Telegram for Android
+(`Telegram.WebApp.platform` is `android`), which asks its own question at every
+`getUserMedia` and remembers no answer. There the opened microphone is kept for the
+next recording with its track disabled, so it hears nothing, and is let go when
+the page is hidden or left or Telegram minimises it (`deactivated`), when the
+track ends or stays muted and after 10 minutes without a recording. A kept microphone that turns out dead is asked for
+once again. The system may show its microphone sign for as long as it is kept.
+The recording of the feedback pages uses the same one. From the tap on send until the
 recording is finished no other question starts, a typed one stays in the field,
 and an empty recording shows a line. The site is `site/chat/assets/voice.js`; the
 calls are under "Web chat" in "Voice messages".
@@ -1905,7 +1948,11 @@ calls are under "Web chat" in "Voice messages".
 A sent recording is a bubble with a player (one plays at a time, the arrow keys
 move by two seconds) and, once heard, a `Transcript` line under it. A refusal
 shows one line; after `off`, `too_big`, `too_long`, `capped`, `budget` or `empty`
-the bubble goes, after `failed` it stays with Retry under the same client id. On
+the bubble goes and its files return to the tray, after `failed` it stays with them
+and Retry under the same client id. A recording with files outlasts them: when one
+fails to upload or they are refused together, it stays as a message not sent with
+the files in the tray for its Retry, when they are gone on the server it stays
+without them, and cancelling the last of them leaves it. On
 `voice_gone` the page sends the recording again once. A stored voice message has
 no audio: its bubble says `Voice message`, shows its caption and the transcript,
 and copy takes the words. A forwarded recording stays plain text.
@@ -3238,7 +3285,7 @@ The length is never taken from the page. 300 seconds are reserved for every reco
 
 The transcript is held in process memory for ten minutes, under the person and the client id together, and a restart loses it. The same client id sent again gets the held transcript without a second transcription, also while the first is still running; `too_long` and `empty` are held and repeated in the same way. After any other refusal the recording is transcribed again, and each transcription counts towards the ten voice messages a day. A member's request slot is claimed once for the recording and its send, in either order: a recording sent again under the client id of a send that may still be retried uses the slot that send holds.
 
-`POST /api/chat/send` takes `voice: true` instead of text, and the question is the held transcript, never text from the page. `voice: true` together with `text` or `files` is a 400; a reply, a quote or a `pageId` is allowed. Without a held transcript (none, expired, another person's or spoken for another conversation) it answers 409 `{ state: "voice_gone" }` before anything is stored or asked, and the page sends the recording again. The stored question is `[voice message] <transcript>`, so history, search and memory treat it like a Telegram voice message, and the transcript counts as the person's own words: the turn keeps the tools of a typed question. A spoken send whose turn ends without a model answer returns `wordsKept: true`, also on a replay, unless the turn changed something, or failed after posting a card (asking the same again would do it twice), and the page puts the transcript into the empty field to be sent as text; the server does not ask again under another id. `/api/chat/history` adds `details: true` for a person who still owes the details form, and the page then opens the form on a tap of the microphone, without asking for it or recording.
+`POST /api/chat/send` takes `voice: true` instead of text, and the question is the held transcript, never text from the page. `voice: true` together with `text` is a 400; `files`, a reply, a quote or a `pageId` are allowed, `files` as for a typed send (not with a `pageId`, not in a thread). Without a held transcript (none, expired, another person's or spoken for another conversation) it answers 409 `{ state: "voice_gone" }` before anything is stored or asked, and the page sends the recording again. The stored question is `[voice message] <transcript>`, behind the marker lines of its files when it has any, and the model gets the words and the files in one turn, so history, search and memory treat it like a Telegram voice message, and the transcript counts as the person's own words: the turn keeps the tools of a typed question. A spoken send whose turn ends without a model answer returns `wordsKept: true`, also on a replay, unless the turn changed something, or failed after posting a card (asking the same again would do it twice), and the page puts the transcript into the empty field to be sent as text; the server does not ask again under another id. `/api/chat/history` adds `details: true` for a person who still owes the details form, and the page then opens the form on a tap of the microphone, without asking for it or recording.
 
 ## Prompt injection
 
@@ -3321,9 +3368,9 @@ is kept apart, see "Feedback"):
   600 characters), status (`new`, `taken` or `skipped`), decided at and
   notified at. A `new` idea is kept until it is decided; a decided idea is
   deleted 180 days after its decision by the nightly memory purge. See "Idea box".
-- `IdeaProposalDailyUsage` (table `idea_proposal_daily_usage`): Telegram user id
-  and Berlin date (together the primary key) and the number of idea cards
-  proposed that day. It holds no idea text. The sweep keeps today and yesterday.
+- `IdeaProposalDailyUsage` (table `idea_proposal_daily_usage`): unused since
+  0.40. It counted a daily cap on idea cards, which is gone; the table and its
+  last rows stay until a migration drops it.
 - `DevMessage` (table `dev_messages`): id, created at, Telegram message id
   (unique), text (up to 4096 characters), reply text, file id and file kind of a
   message the owner sent for the development session, and read at. An unread row
@@ -3363,8 +3410,8 @@ reader. With no owner the tool, its prompt rule and the buttons are absent.
   does, errands included (book a train), also when the answer can name a
   website for it; never for a request refused by policy or a
   question. The asker is the person of the turn, never a model
-  input. At most 3 proposals per person per Berlin day, counted atomically
-  before the card is posted; a fourth is refused with no card.
+  input. There is no limit per person or per day. One message gets one card:
+  a second proposal in the same turn is refused with no card.
 - Words: the title and summary are the person's own wish in their language,
   one or two short sentences saying what they want, and what for if they said
   it. They never say "the user", "the bot" or "tool", or what Rais cannot do.

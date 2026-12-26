@@ -2,7 +2,7 @@
 // into a plain node tree and mounted with createElement, createElementNS, setAttribute and createTextNode only:
 // answer text is never handed to an HTML parser, so it cannot become markup.
 
-import { linkAttributes, webAddress } from './links.js?v=05b81d165018';
+import { linkAttributes, webAddress } from './links.js?v=d33a43ec27fe';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_LIST_DEPTH = 6;
@@ -297,6 +297,10 @@ export function parseInline(src, links = true, depth = 0) {
 
 const FENCE_OPEN = /^\s*```/;
 const FENCE_CLOSE = /^\s*```\s*$/;
+/** A fence that names none of these holds code. */
+const PROSE_LANGUAGES = new Set(['', 'text', 'txt', 'md', 'markdown']);
+/** A line that draws columns: a tab, two or more spaces between words, a `|`, or a box or block character. */
+const COLUMNS = /\t|\S {2,}\S|\||[\u2500-\u259F]/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
@@ -397,7 +401,8 @@ function buildList(entries, start, depth) {
 /** Flat entries and blocks in document order: openers (h1, h2, bold-only paragraph) and ready nodes. */
 export function readBlocks(markdown) {
   let heading = null;
-  const lines = markdown.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').split('\n');
+  const typed = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const lines = typed.map((line) => line.replace(/\t/g, '    '));
   const blocks = [];
   let i = 0;
   while (i < lines.length) {
@@ -405,14 +410,18 @@ export function readBlocks(markdown) {
     if (isBlank(line)) {
       i += 1;
     } else if (FENCE_OPEN.test(line)) {
+      const language = line.trim().slice(3).trim().split(' ')[0].toLowerCase();
+      // As it was typed, tabs and all: this is what a copy takes.
       const code = [];
       i += 1;
       while (i < lines.length && !FENCE_CLOSE.test(lines[i])) {
-        code.push(lines[i]);
+        code.push(typed[i]);
         i += 1;
       }
       i += 1;
-      blocks.push({ node: { tag: 'pre', attrs: { tabindex: '0' }, children: [{ tag: 'code', children: [code.join('\n')] }] } });
+      // Words wrap; code and drawings keep their lines and scroll.
+      const wraps = PROSE_LANGUAGES.has(language) && !code.some((row) => COLUMNS.test(row));
+      blocks.push({ node: { tag: 'pre', attrs: { ...(wraps ? { class: 'wrap' } : {}), tabindex: '0' }, children: [{ tag: 'code', children: [code.join('\n')] }] } });
     } else if (RULE.test(line)) {
       i += 1;
     } else if ((heading = headingOf(line)) !== null) {
@@ -471,6 +480,52 @@ export function readBlocks(markdown) {
     }
   }
   return blocks;
+}
+
+// Text made for copying
+
+/** How long the check mark stands on a copy button. */
+const COPIED_MS = 1500;
+const copiedTimers = new WeakMap();
+
+const sprite = (name) => ({
+  tag: 'svg',
+  attrs: { width: '18', height: '18', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.75', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+  children: [{ tag: 'use', attrs: { href: `#i-${name}` } }],
+});
+
+const copyBlockButton = () => ({
+  tag: 'button',
+  attrs: { type: 'button', class: 'pcopy', 'aria-label': 'Copy', 'data-action': 'pre-copy' },
+  children: [{ tag: 'span', attrs: { class: 'icw' }, children: [sprite('copy'), sprite('check')] }],
+});
+
+/** A tree of an answer with a copy button on every block of text made for copying. */
+export function withCopy(nodes) {
+  return nodes.map((node) => {
+    if (typeof node === 'string' || node.children === undefined) return node;
+    if (node.tag === 'pre') return { tag: 'div', attrs: { class: 'codebox' }, children: [node, copyBlockButton()] };
+    return { ...node, children: withCopy(node.children) };
+  });
+}
+
+/** A press on a copy button of `withCopy`: the text of its block goes to the clipboard, and the check mark says so. */
+export async function copyBlock(button, clipboard = navigator.clipboard) {
+  try {
+    await clipboard.writeText(button.parentNode.querySelector('pre').textContent);
+  } catch {
+    // The clipboard may be refused inside the webview; the button simply does not confirm.
+    return;
+  }
+  const pair = button.querySelector('.icw');
+  const paint = (on) => {
+    pair.classList.toggle('on', on);
+    pair.classList.toggle('swap', on);
+    pair.classList.toggle('swapback', !on);
+  };
+  paint(true);
+  globalThis.clearTimeout(copiedTimers.get(button));
+  copiedTimers.set(button, globalThis.setTimeout(() => paint(false), COPIED_MS));
 }
 
 // Web sources

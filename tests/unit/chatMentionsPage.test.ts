@@ -719,7 +719,6 @@ describe('a command of a skill', () => {
 
 describe('"Save as skill" on a sent message', () => {
   const save = async (page: Page) => {
-    await page.click(page.find('.me'));
     await page.click(page.find('[aria-label="Save as skill"]'));
     await flush();
   };
@@ -732,7 +731,7 @@ describe('"Save as skill" on a sent message', () => {
 
     await save(page);
 
-    expect([sheetHolds(page), page.byId('msgs').querySelectorAll('[aria-label="Message actions"]').length]).toEqual([[name, 'Gaps in our rota'], 0]);
+    expect(sheetHolds(page)).toEqual([name, 'Gaps in our rota']);
   });
 
   it.each([
@@ -742,8 +741,6 @@ describe('"Save as skill" on a sent message', () => {
   ])('is not offered on a message that %s', async (_name, words, extra) => {
     const page = await server({ ...withOwn, ...history([asked(2, words, extra)]) }).open();
 
-    await page.click(page.find('.me'));
-
-    expect(page.byId('msgs').querySelectorAll('.pick button').map((node) => node.getAttribute('aria-label'))).toEqual(['Copy', 'Delete']);
+    expect(page.byId('msgs').querySelectorAll('.acts.mine button').map((node) => node.getAttribute('aria-label'))).toEqual(['Copy', 'Delete']);
   });
 });
