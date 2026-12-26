@@ -1228,3 +1228,158 @@ Status: partial, 2026-12-25. The opening exists as a clip; the rest is not built
 Decision: when every failed membership check of a person is a refusal that names the person or the chat, the morning reminders count the person as without access for that run and the day can finish. A real failure (network, rate limit) is still tried again. The refusal only ever withholds, it never gives access. The same reading serves the new-task notices, commands and buttons of the reminders. Accepted: when the bot cannot see a group at the time of the run, the day closes without reminders for everybody whose only access is that group, and the next morning does not catch up. Counting only refusals of the person was rejected: 19 of 24 configured groups are never visible to the bot, so the run would still never end.
 Decided by: technical decision under the standing release approval. Why: one saved account that Telegram no longer knows kept the run failing every ten minutes all day.
 Status: done with the release of this change.
+
+### D-168 2026-12-25 Rais and Mosh, the mascot duo of UzSU
+Decision: the orange tabby Mosh is the permanent companion of Rais, unimpressed by everything, in film, stickers, Mini App and website, and stands in every scene. Old solo storyboards are not redrawn, Mosh is placed in 3D. The movement is funny: whole body, a surprise, a dry look at the end. Three students (Dilnoza, Timur, Lena) get the same look.
+Decided by: owner ("change of plans, we'r adding that cat as permanent companion of rb", "Mosh is good", "we can add the cat everywhere"). Why: a comedy duo.
+Overrules: the cat as a rare surprise. Rules out: the original OIIA sound ("OFC not!").
+Order of the 3D work, owner "good": film gags, first ten stickers, app moments, the rest bit by bit (64 scenes planned).
+Status: partial, 2026-12-25. 24 storyboards and master sheets exist; both 3D figures are being built.
+
+### D-169 2026-12-25 Gags and ending of the film
+Decision: gags of Rais play in the film (map briefs/promo-gags-map.md); the last scene is the secret dance of Rais and Mosh in step, both caught, tea and a paw.
+Decided by: owner ("let's actually those gags in the video why the fuck not", "+++", "yes").
+Overrules: the plain tea ending. Status: not started, needs both 3D figures.
+
+### D-170 2026-12-25 Animated Telegram stickers and gags in the Mini App
+Decision: a sticker pack everybody can use; Rais sends some himself in private chats and groups; the same gags inside the Mini App where they fit.
+Decided by: owner ("YES ANIMATED TG Stickers THAT HE CAN BE SENDING HIMSELF", "both ofc", "and inside tg app too where applicable").
+Status: first plan briefs/rais-stickers.md; rarity (one a day per chat, silent, never at serious moments) is a proposal nobody objected to; /grill-plan and design OK before building.
+
+### D-171 2026-12-25 No usage stop at 85 percent
+Decision: the stop at 85 percent of the week's usage was for one night. Decided by: owner ("it was for the overnight, now it's ok, cancel that rule"). Status: in force.
+- 25 Dec evening: owner on Mosh stage 1: "yes, but eyes got messed up, facial expression is diff, not enough ear hair, it's not as cute as the astra's". Sent to a600b1bcd4ecb3658 (face first, up to four rounds, movements after). Do not show Mosh again before the face matches at an enlarged side-by-side look.
+- 2026-12-25, owner on film 10: no sound disturbs him, "but I'd add more sound effects, perhaps more fitting sound effects"; and "we have missed a point where you can just chat w him about anything you want" (new scene `talk` before the tea, briefs/promo-round11.md).
+- 2026-12-25: master sheets v2 of Dilnoza, Timur and Lena arrived from the owner's ChatGPT chat (promo/face/team-zip, 7 pictures); being built in 3D (briefs/team-3d-1.md). The owner tops up ElevenLabs ("will do in a sec").
+- 2026-12-25, owner on the 3D Rais stage 3: beard needs the sweep from the top to the left and must be fluffy, not rectangular; hands and arms too long; hair too far back; moustache ends too curly; "thinking" great but far too fast (about 7.5 s now). briefs/rais-3d-4b.md. Pace holds for all gags.
+- 2026-12-25, owner on the sounds of film 11: "the sound effects are really good", but the gear-like clicking (file hands.mp3) is "too much", makes no sense in the room; paper ripping only where paper is. Room now has door, curtain, cloth and air sounds. Rule: every sound comes from the thing that is seen.
+- 2026-12-25, owner on film 11b: second sound still like ripping paper, "the rest is good"; and "he's this old man. I think we need to change it to something more funny ... a funny old man". Done: old-man noises (hehe, oop, hup, huff, ahem) in the opening. Open: whether the hook line itself changes; proposal "Who let this old man in?".
+- 2026-12-25, owner: the throat clearing in the opening stays ("that's fine"); the other noises were not audible, remade with an old man's voice.
+- 2026-12-25, owner on Mosh stage 2: better, but eyes (lids missing) are the worst part; stripes, outer ear, tufts, thicker whiskers, mouth with depth, chin, head separated from body (briefs/mosh-3d-3b.md).
+- 2026-12-25, owner: no voices of Rais in the film except clearing his throat in the opening. Rules out giggle, oop, hoppa, sigh, hm, ahh.
+- 2026-12-25, owner on the 3D Rais stage 4: "good ... the rest is perfect, it's really great"; beard too separated, must be seamless; inner ends of the brows a bit higher, more chilled, happier, friendlier. Rejected line "Who let this old man in?" (too long); shorter ideas offered, "Who invited him?" recommended, open.
+- 2026-12-25, owner: the opening question is "Who's that?" ("Who's that is good"). Overrules "Who is this old man?" (film text only). briefs/promo-round12.md.
+
+## Ready to copy, continued (numbers after D-171)
+
+### D-172 2026-12-25 Film, new scene "Or just talk to him."
+Decision: before the tea a scene shows that people can chat with Rais about anything ("Football?", "Exams?", "Plov?", "About anything.", his "Tea?").
+Decided by: owner ("we have missed a point where you can just chat w him about anything you want"). Status: done in film 11, 2026-12-25, flat figure until the 3D one replaces it.
+
+### D-173 2026-12-25 Film, the opening asks "Who's that?"
+Decided by: owner ("Who's that is good"). Overrules: "Who is this old man?" as film text. Rejected: "Who let this old man in?" (too long). Status: superseded by D-178.
+
+### D-174 2026-12-25 Film sounds
+Decision: more sounds, each from the thing that is seen; no gear-like clicking, paper sounds only for paper; Rais has no voice except clearing his throat in the opening; the stare behind the curtain has its own sound. Made with ElevenLabs, credit topped up by the owner.
+Decided by: owner ("remove all of his voices except for clearing his throat"). Rules out: giggle, oop, hoppa, sigh, hm. Status: done in film 12; sounds for gags, Mosh and the team not started.
+
+### D-175 2026-12-25 Look of the 3D Rais
+Decision: Astra's drawing is the measure. Nose as in the drawing; beard with a sweep from the nose to the lower left, fluffy, in one seamless piece; hands and arms short; hair forward; one open hook at each moustache end; inner ends of the brows a bit higher, chilled and friendly. "thinking" about 8 s instead of 5, the same pace for all gags.
+Decided by: owner ("the rest is perfect, I think it's really great"). Status: superseded by D-179 for beard and brows.
+
+### D-176 2026-12-25 Look of the 3D Mosh
+Decision: as cute as the drawing; real eyelids first, then stripes, outer ears, tufts, thicker whiskers, mouth with depth, chin, head separated from the body.
+Decided by: owner ("the eyes is the worst part"). Status: partial, continued in D-180.
+
+### D-177 2026-12-25 Dilnoza, Timur and Lena, look version 2
+Decision: the drawings directed by the owner in ChatGPT (promo/face/team-zip) are the measure for the 3D figures. Status: partial, Dilnoza nearly, Lena and Timur being built.
+- 2026-12-25, owner: opening line is "Umm... who is that?" (his words "Umm.. who is that?"). Supersedes "Who's that?" of D-173. briefs/promo-round13.md.
+- 2026-12-25, owner: words on the beard after he is at the camera make no sense. New order: empty room with "Umm... who is that?", then he rises in front of the words, clears his throat, camera goes into his glasses.
+- 2026-12-25, owner on Mosh stage 3: rest almost the same; eyes must be wide slanted almonds with real lids, nose a real nose with nostrils (briefs/mosh-3d-4.md).
+- 2026-12-25, owner on the film 13 opening (question in the empty room): "Yeah, that's fine". Status: done.
+- 2026-12-25, owner on Mosh stage 3: head too fat, must be widest at the middle as drawn; mouth line and shadow too strong, muzzle stays white (briefs/mosh-3d-4.md).
+- 2026-12-25, owner on 3D Rais stage 5: "almost perfect"; a little separation of the beard back, all edges of beard and moustache completely round (briefs/rais-3d-6.md).
+- 2026-12-25, owner on the 3D animation: beard must not jiggle ("beards do not really jiggle that way"); one piece with the head, small slow lag, no bounce, for all gags (briefs/rais-3d-6.md).
+- 2026-12-25, owner on the gag "done" (stamp): "speed is good, funny yes", rest good; arm must not cut through the beard, stamp and boot not through the paper (rais-3d-6.md). Movement and timing approved.
+- 2026-12-25, owner on 3D Rais: moustache as smooth as the beard "yes, last thing"; all beard edges as round as in the drawing. With that the look is closed.
+- 2026-12-25, owner on the gag "idle" (the lean): "yup! good!", joke and speed approved; only the calmer beard and clipping still change.
+- 2026-12-25, owner on 3D Lena (stage 4 picture): face shape degraded in side view, pencil sticks out weirdly (briefs/team-3d-5.md).
+- 2026-12-25, owner on 3D Mosh stage 5: "almost perfect", rest good; head a bit too squeezed/oval, fur not furry enough (briefs/mosh-3d-6.md). Asked for a CAD-like geometry view, drawing beside 3D model.
+- 2026-12-25, owner on 3D Mosh: face near the eyes bland, no markings; pale spot below the eyes must go; face too wide (briefs/mosh-3d-6.md).
+- 2026-12-25, owner on 3D Mosh: legs more definition, body wider, white belly (briefs/mosh-3d-6.md).
+- 2026-12-25, owner on 3D Mosh: stripes not well defined enough (briefs/mosh-3d-6.md).
+- 2026-12-25, owner on 3D Lena: eyes, nose, mouth shifted towards the centre; positions measured in all views (briefs/team-3d-5.md).
+- 2026-12-25, owner on the geometry view: drawing, drawing as vectors in the middle, 3D model below; no overlay.
+- 2026-12-25, owner on 3D Rais stage 6: almost perfect; beard lobes must overlap like waves without gaps, eye shape a tad different; then the look is closed (briefs/rais-3d-7.md).
+
+
+## Ready to copy, continued (loose dated lines above from 2026-12-25 evening are merged here)
+
+### D-178 2026-12-25 Film opening, question in the empty room
+Decision: the room is empty, "Umm..." then "who is that?" stands over it, he rises in front of the words as the answer, comes to the camera, clears his throat, the camera goes into his glasses. No words on his beard.
+Decided by: owner ("we're literally showing the text on his beard after he's right up the camera ... I don't think this makes sense"; result "Yeah, that's fine"). Overrules: D-173. Status: done in film 13, 2026-12-25.
+
+### D-179 2026-12-25 3D Rais, final points of the look and the gags
+Decision: beard of round lobes that lie upon each other like waves, no gaps, all edges round as drawn; moustache as smooth as the beard; brows higher inside; eyes as drawn; the beard does not jiggle ("it's beard, beards do not really jiggle that way"); no arm through the beard, nothing through the paper. Gags "idle" (the lean) and "done" (the stamp): joke and speed approved.
+Decided by: owner ("almost perfect ... fix that and we'r good"). Rules out: bouncing beard, one flat mass, dark folds, woolly hair. Status: look done, see D-185; renders of "done" and "thinking" open.
+
+### D-180 2026-12-25 3D Mosh, points against the drawing
+Decision: slanted almond eyes with lids, real nose, white muzzle with thin lines (built); rounder, less oval head; markings round the eyes, no pale patch; well defined stripes; white belly; wider body; legs with definition; furrier fur (open).
+Decided by: owner ("cat is almost perfect ... the rest is good"). Status: partial, continued in D-186.
+
+### D-181 2026-12-25 3D Lena and team
+Decision: face outline as drawn, eyes, nose and mouth in the drawn place, pencil close behind the ear; same measure for Dilnoza and Timur.
+Decided by: owner. Status: Lena done (D-183), Dilnoza done (D-185), Timur approved 26 Dec, frozen (promo/face/team-timur-approved).
+
+### D-182 2026-12-25 Geometry view of a figure
+Decision: drawing, drawing as vectors, 3D model, one below the other; no overlay.
+Decided by: owner ("3d model on the drawing isnt needed"). Status: done for Mosh, promo/face/mosh-3d-geometry.html; small flaw at the paws.
+- 2026-12-25, owner on Mosh stage 7: "the stripes are perfect"; the fur is too sharp, must be plush and soft (briefs/mosh-3d-8.md). On 3D Rais: nose colour must equal the drawing, "otherwise it is good".
+- Owner on Lena: jeans from behind look like chaps over a dark hip piece; one plain pair wanted (team-3d-6.md).
+- 2026-12-25 late, owner on 3D Rais: "beard is perfect"; add soft diagonal shadow lines along the seams up to the nose; back hair regressed, restore as drawn; then "we are golden" (briefs/rais-3d-8.md).
+- Owner on Lena: pencil tucked behind the ear, lower end never on the face (team-3d-6.md).
+- Owner on Lena: front centre of the jeans and the hands are wrong, as drawn (team-3d-6.md).
+
+### D-183 2026-12-25 3D Lena approved
+Decision: the look of 3D Lena as in promo/face/team-6-lena.png is approved and closed (one-piece jeans, relaxed hands, fine knit, pencil tucked behind the ear). Decided by: owner ("lena is approved"). Closes the Lena part of D-181. Rules out: further changes to face, hair shape or proportions. Status: look done; faces, poses and small clean-ups open (team-3d-7.md). Same method for Dilnoza and Timur.
+
+### D-184 2026-12-25 3D Rais look approved except the beard lines
+Decision: the look of 3D Rais as in promo/face/3d-stage8-compare.png is closed, back hair included; only the shadow lines between the beard lobes are to equal the drawing exactly. Decided by: owner ("could we have these exact lines plz? the rest is PERFECT"). Follows D-179. Rules out: further changes to eyes, nose, brows, moustache, beard shape or hair. Status: lines done, superseded by D-185.
+- 2026-12-25 late, owner on Mosh faces: open eyes look rectangular; smooth oval as drawn, pupil centred, soft highlights (mosh-3d-9.md, first point).
+- 2026-12-25 late, owner on 3D Mosh: facial fur and stripes look wrong, part above the nose discoloured; body stripes stay as approved. Face colour to be taken from the drawing itself (mosh-3d-9.md).
+- 2026-12-25 late, owner on Mosh forehead: hair looks gelled; matte plush short hair with lift (mosh-3d-9.md).
+
+### D-185 2026-12-25 3D Rais and Dilnoza approved
+Decision: the look of 3D Rais is done, beard lines included (promo/face/3d-stage9-compare.png, 3d-rais-approved/build_stage9.py, model_stage9.blend). 3D Dilnoza approved as in promo/face/team-9-dilnoza.png (scripts in team-dilnoza-9). Decided by: owner ("Dilnoza looks good. RaisBobo is actually done now. Really good"). Closes D-179 and D-184 for the look, the Dilnoza part of D-181. Rules out: further changes to their looks. Status: looks done; gag renders, Dilnoza's faces and poses open.
+- Same message on Mosh: stripes and complexity of the face are right now, but yellow spots and the fur look like a sickness (state stage 9).
+- 2026-12-26, owner on 3D Mosh: head still a bit too wide; take the head outline row by row from the drawing (mosh-3d-11.md, first point).
+
+### D-186 2026-12-26 3D Mosh, state of the owner's remarks (merges the loose lines of 25 Dec evening)
+Decision: body, leg and tail stripes are perfect and closed; the face pattern (forehead M, cheek lines, pale patch above the nose) is right as in stage 9; open eyes are smooth ovals as drawn; the coat is plush and soft, neither sharp nor gelled nor mangy; no yellow, pink or green; the head outline is taken row by row from the drawing. No movement is rendered before the owner has seen the face.
+Decided by: owner ("the stripes are perfect", "why can't we just map it width by width?", "as if it had a sickness, what the hell is that yellow"). Overrules: tuning the head by feel, colour fitting from the drawing. Continues D-180. Status: done; look approved by the owner 26 Dec after stage 14 (promo/face/mosh-approved), frozen.
+
+### D-187 2026-12-26 What the storyboards become
+Decision: the best storyboards are picked and become animated stickers; the same gags are used in the app, and Rais sends a sticker himself when it fits the moment. When exactly he does so is open. A game with the figures stays a maybe for later.
+Decided by: owner ("we can just pick the best ones ... make animated stickers out of them + use them within the app so that rais sends when it applies idk we'll find out smth and maybe as I said we'll create a game"). Rules out: building all 68 boards. Extends the sticker and app decision of 25 Dec ("both ofc", in the app "where applicable"). Status: not started; after the film; /grill-plan and the owner's design OK before anything is live. Register: stickers bf58b5fa, game 5b69d1d3 (Tamagotchi).
+
+### D-188 2026-12-26 Game direction, Mosh the team cat as a calm idle game
+Decision: of three ideas (catch game, team cat, do not wake Mosh) the owner picked Mosh, the team cat, one cat shared by a team, in the manner of cute idle games with cooking cats.
+Decided by: owner ("WAIT, yes. Remember cute aesthetic games like cats cooking chilling idle games?"). Keeps: light companion, no guilt mechanics (25 Dec), so the proposed "offended when nobody visits" is dropped. Decided 26 Dec: the place is a choyxona on the yellow, Mosh cooks Uzbek dishes, Rais is the tasting guest ("yes", "yeaah, aesthetics, chill idle game"); teams share it and add to it, UzSU UK and Germany are both in it together ("yup yup, uzsu uk + germany together we can include them smh"), how is open. The catch game is liked too ("also a great idea tho!"). One house with a UK side, a Germany side and Global as a third group ("add global too, I'll be global player at the very least"), one shared weekly plov; the catch game sits inside it as an optional mini game, Lena throws the bazaar shopping ("also good"). Proposed, not decided: Global keeps the middle (samovar, big table), nothing waits for Global; no points for finished tasks; no payments. Rules out: copying characters or art of existing games. Status: idea only, after film and stickers, /grill-plan and design OK first. Register: 4047fa02, 5b69d1d3.
+- 2026-12-26, owner on the game (D-188): first step is one still picture of the choyxona (UK side left, Germany side right, Global and Rais at the big table in the middle, Mosh at the kazan, sleeping place on the warm bread, warm light on the yellow), made with the finished 3D figures, before any build. "good, save that for later". Order: film, stickers, then the choyxona.
+
+### D-189 2026-12-26 No film version with flat figures
+Decision: the film is finished only in 3D (Rais, Mosh, team). No in-between version with the flat drawings, no deadline.
+Decided by: owner ("the flat version of the film, we don't need it. Just continue working on 3D. If it takes longer, it takes longer then"). Overrules: "let's try to finish the video by morning" (same night) and the plan of a mixed film 14. Status: in progress; all five figures approved; hello and task shown (owner on speed: "Ok for now"); parcels, opening, meeting staged; full renders with the final Mosh running; found in work; ending, reminder, typing and small shots, sound and music not started.
+- 2026-12-26, for the choyxona game (D-188), link from the owner: https://x.com/cryptowluha/status/2136446577828856049 (eight prompt pages by a third party, "based on Anthropic's tips", not by Anthropic). Worth using, in own words: 1. a rough playable version with grey boxes first, start to end; 2. the still picture of the room as the reference, game and picture compared side by side; 3. screenshots, repair the worst thing, look again, rebuild a part when small fixes fail; 4. the builder plays it through before the owner does; 5. a fresh, picky reviewer who did not build it. Points 3 and 5 also for Mosh and Timur now.
+
+- 26 Dec 2026, owner: Mosh "almost perfect", four last points: sad ears must be part of the head and the backs of the ears the head's colour, whiskers thicker and clearly separate, lighter lids when the eyes are shut, white hairs beside the forehead stripes; "the rest is good enough ... we don't have to change anything there". Status: done (mosh-3d-14.md), approved; film scenes with Mosh are being rendered again.
+
+- 26 Dec 2026, owner: "Yes, Timur is also approved." Look frozen (promo/face/team-timur-approved/). With Rais, Lena and Dilnoza the whole team is approved; only Mosh's four last points are open. Status: done.
+
+- 26 Dec 2026, owner on the speed of the film scenes "hello" and "task": "Ok for now". Status: timing stays, both rendered again only with the final Mosh.
+
+- 26 Dec 2026, owner on Mosh with the four points (and the forehead hairs made softer): "Yep, we're good. Good job. This is great ... we're done." Mosh is approved, look frozen after the softer hairs. All five figures are approved. Status: done; film scenes are rendered again with him.
+
+### D-190 2026-12-26 Clearer names for the two German Linear workspaces
+Decision: the workspace DE_IT is called DE_EXEC_IT, DE_OPS is called DE_OPS_INFOCOM, everywhere Rais names them. UK_EXEC and UK_OPS stay. In the task list of the app "Germany IT" reads "Germany Exec & IT".
+How: only what people and the model read and write changes, at the one place where tool answers leave and tool inputs arrive, and on the cards. Server keys, config/departments.json and stored ids keep the former label. Ruled out: renaming the stored ids with a migration, because buttons of reminders already sent, open cards and a rollback would have broken (review of 26 Dec).
+Decided by: owner ("doesnt make much sense. DE_IT should be DE_EXEC_IT DE_OPS => DE_OPS_INFOCOM"). Why: the workspace also holds the Superheroes, so "IT" misleads. Status: in this PR.
+
+### D-191 2026-12-26 A group that gets a new Telegram id is not left
+Decision: before Rais leaves an unknown supergroup he compares it with where Telegram says the registered basic groups went. A moved group is kept and the owner is told, whichever message arrives first. When Telegram gives no clear answer he neither answers nor leaves and asks again at the next message.
+Why: the group "Strategy & Development" moved on 26 Dec; the news of being in the new chat came first and Rais left it in the same second. Status: in this PR.
+
+- 26 Dec 2026, owner on Mosh's light forehead hairs: "a bit too much, meaning too many hairs, we need to make it less". Four single fine hairs a side instead of twelve. Status: done, scenes render with it.
+- 26 Dec 2026, owner on the four separate invite cards in Telegram for one request ("why am I receiving 4 confirm cards again in tg?"). Overrules for one person in several workspaces the rule of D-087 that every invite keeps its own press: one card names all workspaces. Status: not started, next PR.
+- 26 Dec 2026, owner on the empty preview of the bot profile (up to 12 videos and screenshots): "would be nice to do that". Status: not started; content is shown to him before the upload.
+- 26 Dec 2026, owner on the four hairs a side: "good but need to make them a bit thicker now". Number, place and colour stay, half as thick again. Status: done, picture sent 26 Dec 12:15, scenes render with it.

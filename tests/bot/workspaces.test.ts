@@ -192,6 +192,24 @@ describe('two Linear workspaces', () => {
     expect(it.mutations).toEqual([]);
   });
 
+  it('shows a renamed workspace by its clearer name and takes that name back, with the label behind it unchanged', async () => {
+    const it = workspace('it', 'OPS', 'Exec Ops', { users: [AMINA] });
+    const ops = workspace('ops', 'OPS', 'Operations', { users: [AMINA] });
+    const linear = new WorkspaceLinearClient([{ label: 'DE_IT', client: it }, { label: 'DE_OPS', client: ops }]);
+    const h = await createHarness({ linearClient: linear });
+    h.model.script(tool('list_teams'), tool('linear_invite', { person: 'new.person@uzsu.example', team: 'DE_OPS_INFOCOM:ops-team' }), tool('linear_invite', { person: 'new.person@uzsu.example', team: 'DE_OPS_INFOCOM:OPS' }), text('Card is up.'));
+
+    await h.send(privateText(TG.amina, 'invite new.person@uzsu.example to DE_OPS_INFOCOM:OPS'));
+
+    expect(JSON.stringify(h.model.requests[1]!.messages)).toContain('DE_EXEC_IT');
+    expect(JSON.stringify(h.model.requests.at(-1)!.messages)).not.toMatch(/DE_IT|DE_OPS(?!_INFOCOM)/);
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+    expect(card.text).toContain('Workspace: DE_OPS_INFOCOM');
+    await h.press(TG.amina, card, '✅ Do it');
+    expect(it.mutations).toEqual([]);
+    expect(ops.mutations.map(({ method }) => method)).toContain('inviteToWorkspace');
+  });
+
   it('names the workspace on a list card only when another workspace has a team of the same name', async () => {
     const twins = await createHarness({ linearClient: sharedKey().linear });
     twins.model.script(tool('linear_batch', { steps: [{ action: 'create', team: 'IT:OPS', title: 'Buy tea' }, { action: 'create', team: 'OPS:OPS', title: 'Buy cups' }] }), text('Proposed.'));

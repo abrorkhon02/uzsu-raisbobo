@@ -62,6 +62,7 @@ import type { Transcriber } from './model/transcribe';
 import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { LinearUsers } from './reminders/dueReads';
+import { withShownLabels } from './linear/identifier';
 import { homeTeam, NO_GROUPS } from './reminders/departments';
 import { ActionService, type SavedRoutine } from './services/actions';
 import { confirmCards, type ConfirmOutcome, type PressedCards } from './services/confirmCards';
@@ -443,7 +444,10 @@ export function createApp(options: AppOptions): App {
       return offered().toolDefinitions;
     },
     ...(mail ? { mail: mail.access } : {}),
-    homeTeam: (chatId) => homeTeam(options.reminders?.departments ?? NO_GROUPS, chatId),
+    homeTeam: (chatId) => {
+      const team = homeTeam(options.reminders?.departments ?? NO_GROUPS, chatId);
+      return team === null ? null : withShownLabels(team);
+    },
     get groupRules() {
       return offered().groupRules;
     },
@@ -585,7 +589,7 @@ export function createApp(options: AppOptions): App {
       })
     : null;
   // Ahead of the group guard: a group that moved to a new id is not left for it.
-  bot.use(chatMovedComposer({ groups: register.groups, store: options.store, logger, clock, ownerId: options.ideasOwner ?? null }));
+  bot.use(chatMovedComposer({ groups: register.groups, store: options.store, logger, clock, ownerId: options.ideasOwner ?? null, ...(doorOptions ? { memberChatId: doorOptions.memberChatId } : {}) }));
   bot.use(groupGuard(logger, register.groups.map((group) => group.chatId), doorOptions ? { memberChatId: doorOptions.memberChatId, wrongDoor } : undefined));
   // Learns forum topic names from every group message of the allowed chats, before the handlers.
   bot.use(topicRecorder({ store: options.store, clock, logger, background }));

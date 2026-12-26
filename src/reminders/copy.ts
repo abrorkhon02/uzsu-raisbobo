@@ -1,5 +1,6 @@
 import { DAYS_BEFORE, daysBetween, formatDayMonth, formatDueDate } from './dates';
 import { orderTasks } from './issues';
+import { withShownLabels } from '../linear/identifier';
 import type { LinearIssue } from '../linear/types';
 import { bold, cutTitle, escapeHtml, link, oneLine, truncate } from './html';
 import type { IsoDate, IssueSnapshot, ReminderKind } from './types';
@@ -193,7 +194,7 @@ function postLine({ id }: LinearIssue, posts: PostLinks): string[] {
 }
 
 /** The last line of a morning message that is missing a workspace. */
-const unreadLine = (workspaces: readonly string[]): string => `I could not read ${workspaces.map(escapeHtml).join(' and ')} today.`;
+const unreadLine = (workspaces: readonly string[]): string => `I could not read ${workspaces.map((label) => escapeHtml(withShownLabels(label))).join(' and ')} today.`;
 
 /**
  * The morning message: the one task, or all of them by section, at most
