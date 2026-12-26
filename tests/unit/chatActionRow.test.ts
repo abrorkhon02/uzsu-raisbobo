@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createChat, view, type ChatApi, type ViewNode } from '../../site/chat/assets/chat.js';
-import { type FakeElement, type FakeNode, type FakeText } from '../helpers/fakeDom';
+import { fire, type FakeElement, type FakeNode, type FakeText } from '../helpers/fakeDom';
 import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
 
-// The action row under the last answer: it goes as a question is sent, so that the answer to come moves nothing above it.
+// The row of actions under every message: it is there without a tap and stays, and what comes moves nothing above it.
 
 const at = (second: number): string => new Date(Date.UTC(2026, 2, 10, 9, 0, second)).toISOString();
 const HISTORY = [
@@ -41,8 +40,15 @@ const pass = async (ms: number): Promise<void> => {
 };
 
 const list = (page: Page): FakeElement => page.byId('msgs');
-/** The ids of the answers that have the action row under them. */
-const rowUnder = (page: Page) => list(page).querySelectorAll('.acts').map((node) => node.previousElementSibling?.getAttribute('data-id'));
+/** Each row, by the message it stands under and on its side or not, with the buttons it offers. */
+const rows = (page: Page) =>
+  list(page)
+    .querySelectorAll('.acts')
+    .map((node) => {
+      const before = node.previousElementSibling!;
+      const message = before.matches('[data-id]') ? before : before.querySelector('[data-id]')!;
+      return [message.getAttribute('data-id'), node.classList.contains('mine') ? 'own' : 'answer', node.querySelectorAll('button').map((button) => `${button.getAttribute('data-action')}${button.hasAttribute('disabled') ? ' (held)' : ''}`).join(', ')];
+    });
 
 /** A node as it is drawn: its tag, every attribute and what it holds. */
 const drawn = (node: FakeNode): string => {
@@ -79,134 +85,78 @@ afterEach(() => {
   vi.resetModules();
 });
 
-describe('action row: a question sent from the chat', () => {
-  it('takes the actions off the last answer as the question is sent, and leaves its thread button where it was', async () => {
+describe('action rows', () => {
+  it('stand under every answer and every own message without a tap, and not under a closed summary', async () => {
     const server = chatServer();
-    server.rows = [HISTORY[0]!, { ...HISTORY[1], thread: 'button' }];
+    server.rows = [
+      HISTORY[0]!,
+      { ...HISTORY[1], thread: 'button' },
+      { id: 3, role: 'user', at: at(3), markdown: '', files: [{ kind: 'document', name: 'plan.pdf' }] },
+      { id: 4, role: 'rais', at: at(4), markdown: 'This summary isn’t available to you.', summary: true, closed: true },
+    ];
+
     const page = await open(server);
-    const under = () => page.find('.ai[data-id="2"]', list(page)).nextElementSibling!;
-    const buttons = () => under().querySelectorAll('button').map((node) => node.getAttribute('data-action'));
-    const way = page.find('[data-action="thread-start"]', list(page));
-    expect(rowUnder(page)).toEqual(['2']);
-    expect(buttons()).toEqual(['thread-start', 'copy', 'react', 'reply', 'more']);
+
+    expect(rows(page)).toEqual([
+      ['1', 'own', 'copy, save-skill, delete'],
+      ['2', 'answer', 'thread-start, copy, react, reply, more'],
+      ['3', 'own', 'delete'],
+    ]);
+  });
+
+  it('stay as a question is sent, and the new message holds the place of what it cannot do yet', async () => {
+    const page = await open(chatServer());
 
     await ask(page, 'And travel?');
 
-    expect(rowUnder(page)).toEqual([]);
-    expect(buttons()).toEqual(['thread-start']);
-    expect(under().querySelector('button')).toBe(way);
+    const sent = list(page).querySelectorAll('.me').at(-1)!.getAttribute('data-id')!;
+    expect(rows(page)).toEqual([
+      ['1', 'own', 'copy, save-skill, delete'],
+      ['2', 'answer', 'copy, react, reply, more'],
+      [sent, 'own', 'copy, save-skill (held), delete (held)'],
+    ]);
   });
 
-  it('changes nothing above the new answer when it arrives', async () => {
+  it('change nothing above the new answer when it arrives', async () => {
     const server = chatServer();
     const page = await open(server);
     await ask(page, 'And travel?');
     const before = above(page, 'And travel?');
 
     await answer(server, ok(ANSWERED));
+    // React waits until the words of the answer have come in.
+    await pass(2000);
 
-    expect(rowUnder(page)).toEqual(['21']);
-    expect(before.classes).toEqual(['ts', 'me', 'ai']);
+    expect(rows(page).slice(2)).toEqual([
+      ['20', 'own', 'copy, save-skill, delete'],
+      ['21', 'answer', 'copy, react, reply, more'],
+    ]);
+    expect(before.classes).toEqual(['ts', 'me', 'acts', 'ai', 'acts']);
     expect(above(page, 'And travel?').nodes).toEqual(before.nodes);
   });
 
-  it('offers the actions of the answer that lost its row on a tap', async () => {
+  it('leave a message that was not sent to Try again and Remove', async () => {
+    const server = chatServer();
+    const page = await open(server);
+    await ask(page, 'And travel?');
+
+    await answer(server, { status: 0, body: null });
+
+    expect(rows(page).map(([id]) => id)).toEqual(['1', '2']);
+    expect(list(page).querySelectorAll('.again button').map((node) => node.getAttribute('data-action'))).toEqual(['retry', 'unsent-remove']);
+  });
+
+  it('are all a message has to press: a tap on one selects nothing and it is no control', async () => {
     const page = await open(chatServer());
-    await ask(page, 'And travel?');
+    const bubbles = () => list(page).querySelectorAll('.me, .ai');
+    const before = list(page).children.map(drawn);
 
-    await page.click(page.find('.ai[data-id="2"]', list(page)));
+    for (const bubble of bubbles()) {
+      fire(bubble, 'pointerdown');
+      await page.click(bubble);
+    }
 
-    expect(page.find('.pick', page.find('.ai[data-id="2"]', list(page))).className).toBe('pick on');
-  });
-
-  it('puts the row back under the last answer when the send fails', async () => {
-    const server = chatServer();
-    const page = await open(server);
-    await ask(page, 'And travel?');
-
-    await answer(server, { status: 500, body: null });
-
-    expect(list(page).querySelector('[data-action="retry"]')).not.toBeNull();
-    expect(rowUnder(page)).toEqual(['2']);
-  });
-
-  it('puts the row back when a refused question leaves the chat', async () => {
-    const server = chatServer();
-    const page = await open(server);
-    await ask(page, 'And travel?');
-
-    await answer(server, ok({ notice: 'limit' }));
-
-    expect(rowUnder(page)).toEqual(['2']);
-    expect(list(page).querySelectorAll('.me[data-id]').map((node) => node.textContent)).toEqual(['Who approves leave?']);
-  });
-
-  it('keeps the row off when the question gets a reaction and no answer', async () => {
-    const server = chatServer();
-    const page = await open(server);
-    await ask(page, 'Thanks');
-
-    await answer(server, ok({ question: { id: 20, at: '2026-03-10T10:00:01.000Z', reaction: '👍' } }));
-
-    expect(list(page).querySelectorAll('.rx').map((node) => node.getAttribute('aria-label'))).toEqual(['Rais reacted with thumbs up']);
-    expect(rowUnder(page)).toEqual([]);
-  });
-
-  it('takes the row off while the files of the question still go up', async () => {
-    const never = () => new Promise<never>(() => undefined);
-    const api: ChatApi = {
-      history: () => Promise.resolve(ok({ rows: HISTORY })),
-      changes: never,
-      news: never,
-      send: never,
-      targets: never,
-      post: never,
-      react: never,
-      unload: never,
-      upload: () => ({ done: never(), abort: () => undefined }),
-      voice: never,
-      sendVoice: never,
-    };
-    const chat = createChat({ api, newId: () => 'client-id-0001', now: () => new Date('2026-03-10T10:00:00.000Z') });
-    await chat.load();
-    chat.addFiles([{ name: 'budget.pdf', type: 'application/pdf', size: 1000 } as unknown as Blob]);
-
-    void chat.send('Here it is');
-    await flush();
-
-    const nodes: ViewNode[] = view(chat.state, { now: '2026-03-10T10:00:00.000Z', locale: 'en-US', timeZone: 'UTC' }).msgs.nodes;
-    const classes = nodes.map((node) => (typeof node === 'string' ? '' : node.attrs?.class));
-    expect(chat.state.pending?.uploading).toBe(true);
-    expect(classes).not.toContain('acts');
-  });
-});
-
-describe('action row: a question asked elsewhere', () => {
-  it('goes while the question waits for its answer, which then changes nothing above itself', async () => {
-    const server = chatServer();
-    const page = await open(server);
-
-    server.rows.push({ id: 20, role: 'user', at: at(20), markdown: 'And travel?' });
-    server.answering = true;
-    await pass(5000);
-    expect(rowUnder(page)).toEqual([]);
-    const before = above(page, 'And travel?');
-
-    server.rows.push({ id: 21, role: 'rais', at: at(21), markdown: 'Noted.' });
-    server.answering = false;
-    await pass(5000);
-
-    expect(rowUnder(page)).toEqual(['21']);
-    expect(before.classes).toEqual(['ts', 'me', 'ai']);
-    expect(above(page, 'And travel?').nodes).toEqual(before.nodes);
-  });
-
-  it('stays when the stored chat ends in a question nobody waits for', async () => {
-    const server = chatServer();
-    server.rows.push({ id: 3, role: 'user', at: at(3), markdown: 'Thanks' });
-
-    const page = await open(server);
-
-    expect(rowUnder(page)).toEqual(['2']);
+    expect(bubbles().map((bubble) => [bubble.getAttribute('data-press'), bubble.getAttribute('data-action')])).toEqual([[null, null], [null, null]]);
+    expect(list(page).children.map(drawn)).toEqual(before);
   });
 });

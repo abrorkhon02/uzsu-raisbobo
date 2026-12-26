@@ -1427,3 +1427,12 @@ Overrules: priority and labels only on request. Status: in this PR.
 ### D-195 2026-12-26 Only his name under a message means that message
 Decision: when somebody replies to a message with nothing but the mention of Rais, he works on that message. The own message counts as the request itself. Words of somebody else stay quoted data: he answers a question, opens a card for a task or asks one short question, and pings nobody.
 Decided by: owner (reported as a bug with a picture). Why: the request stood right above and Rais answered that he heard only his name. Status: in this PR.
+
+### D-196 2026-12-26 Eight changes to the app from the owner's own use
+Decision: no popup after a confirmed developer card; pasting works; a voice message can go out with pictures; sent pictures open; copy, emoji and reply stand under every message, his and Rais's, not only after a tap; the tap animation of own messages goes; more than three developer cards a day; a copy button on text made for copying.
+Decided by: owner (list pasted on 26 Dec). Why: found while using the app. Overrules: the actions of older answers and own messages only on tap or hover (round 4 of the chat design), the limit of three idea cards a day for leadership.
+Answers of the owner the same evening: he uses Android; pasting pictures fails, text works; pictures need to open only while the chat is open; the row under messages is grey icons without a box, "just like ChatGPT"; "Remove the limit completely for developer cards" (rejected: 20 a day for leadership). The microphone stays open between recordings on Android only, because Telegram for Android asks at every recording; let go when the app is hidden or after 10 minutes. Ruled out for now: keeping pictures on the server (no space). Status: in this PR.
+
+- 26 Dec 2026, owner on shared tasks with sub-tasks (his idea through Rais): "you could proceed". Order: after the Linear people build (D-192). Status: not started, /grill-plan first.
+
+- 26 Dec 2026, owner on the 3D work: "after they have hit their limits again continue yourself but stop at 99% if the limit is hit". When both Astra accounts are at their limit again, Claude (Opus) goes on with Mosh and the scenes on the main account and stops at 99 percent of the Claude limit. Overrules for the 3D work: no Claude agents before the reset on Sun 27 Dec 15:00. Status: in force.

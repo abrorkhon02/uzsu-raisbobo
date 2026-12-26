@@ -113,7 +113,7 @@ describe('chat reactions: chips', () => {
     expect(chips(page)).toEqual(['Rais reacted with party']);
     const children = list(page).children;
     const chipAt = children.findIndex((node) => node.className === 'rxs end');
-    expect([children[chipAt - 1]?.textContent, children[chipAt + 1]?.textContent]).toEqual(['We won', 'The quick brown fox jumps over the lazy dog.']);
+    expect([children[chipAt - 1]?.textContent, children[chipAt + 1]?.className, children[chipAt + 2]?.textContent]).toEqual(['We won', 'acts mine', 'The quick brown fox jumps over the lazy dog.']);
   });
 
   it('gives the chip its own line between the answer and the action row', async () => {
@@ -121,7 +121,7 @@ describe('chat reactions: chips', () => {
 
     await pick(page, 4, 'thumbs up');
 
-    expect(thread(page)).toEqual(['ts', 'me', 'ai', 'mrow', 'ai', 'rxs', 'acts']);
+    expect(thread(page)).toEqual(['ts', 'me', 'acts', 'ai', 'acts', 'mrow', 'acts', 'ai', 'rxs', 'acts']);
   });
 
   it('keeps a reaction set on the page when a later message is sent', async () => {
@@ -362,14 +362,14 @@ describe('chat reactions: the picker', () => {
     expect(picker(page)).toBe(null);
   });
 
-  it('only closes on a tap on a message, which is not selected by it', async () => {
+  it('closes on a tap on a message', async () => {
     const page = await open();
     await page.click(reactButton(page, 4));
 
     expect(picker(page)).not.toBe(null);
     await page.click(page.find('.ai[data-id="2"]'));
 
-    expect([picker(page), list(page).querySelector('.pick.on')]).toEqual([null, null]);
+    expect(picker(page)).toBe(null);
   });
 
   it('closes when the thread is scrolled', async () => {
@@ -482,85 +482,12 @@ describe('chat reactions: the picker', () => {
     expect([list(page).scrollTop, picker(page) !== null]).toEqual([1200, true]);
   });
 
-  it('opens from the toolbar of an older answer and holds that toolbar open', async () => {
+  it('opens from the row of an older answer, which holds it', async () => {
     const page = await open();
-    const bar = () => page.find('.ai[data-id="2"]').querySelector('.pick')!;
-    await page.click(page.find('.ai[data-id="2"]'));
 
     await page.click(reactButton(page, 2));
 
-    expect([bar().classList.contains('open'), picker(page)?.parentElement === bar()]).toEqual([true, true]);
-  });
-});
-
-describe('chat reactions: the toolbar of an older answer once an emoji is chosen', () => {
-  const bubble = (page: Page): FakeElement => page.find('.ai[data-id="2"]');
-  const bar = (page: Page): FakeElement => bubble(page).querySelector('.pick')!;
-  const away = (page: Page): boolean => bar(page).classList.contains('spent');
-  /** A mouse over the older answer picks an emoji; `rows` and the rest as for `open`. */
-  async function chosen(setup: Setup = {}): Promise<Page> {
-    const page = await open({ mouse: true, ...setup });
-    await pick(page, 2, 'thumbs up');
-    return page;
-  }
-
-  it('goes with the picker when a mouse chose, and lets go of the focus it held', async () => {
-    const page = await open({ mouse: true });
-    await page.click(reactButton(page, 2));
-    option(page, 'thumbs up').focus();
-
-    await page.click(option(page, 'thumbs up'));
-
-    expect([away(page), page.doc.activeElement === page.doc.body, chips(page)]).toEqual([true, true, ['Reacted with thumbs up, remove']]);
-  });
-
-  it('stays away while the pointer moves within the answer', async () => {
-    const page = await chosen();
-
-    fire(bar(page), 'pointerout', { relatedTarget: bubble(page) });
-
-    expect(away(page)).toBe(true);
-  });
-
-  it('is back for the next hover once the pointer has left the answer', async () => {
-    const page = await chosen();
-
-    fire(bar(page), 'pointerout', { relatedTarget: list(page) });
-
-    expect(away(page)).toBe(false);
-  });
-
-  it('is back at a key press', async () => {
-    const page = await chosen();
-
-    key(page, 'Tab');
-
-    expect(away(page)).toBe(false);
-  });
-
-  it('stays away when the list is drawn again under the pointer', async () => {
-    const page = await chosen({ send: [answered()] });
-
-    await submit(page, 'We won');
-
-    expect([chips(page).length, away(page)]).toEqual([1, true]);
-  });
-
-  it('stays for the keyboard, which goes back to React', async () => {
-    const page = await open({ mouse: true });
-    await page.click(reactButton(page, 2));
-    option(page, 'thumbs up').focus();
-
-    fire(option(page, 'thumbs up'), 'click', { detail: 0 });
-    await flush();
-
-    expect([away(page), focused(page)]).toEqual([false, 'React']);
-  });
-
-  it('stays on a touch screen', async () => {
-    const page = await chosen({ mouse: false });
-
-    expect([away(page), chips(page)]).toEqual([false, ['Reacted with thumbs up, remove']]);
+    expect(picker(page)?.parentElement?.previousElementSibling?.getAttribute('data-id')).toBe('2');
   });
 });
 

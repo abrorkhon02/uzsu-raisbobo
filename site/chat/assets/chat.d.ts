@@ -233,7 +233,6 @@ export interface ChatState {
   draft: { text: string; mentions?: NamedPick[] } | null;
   /** The answer page the composer's kept follow-up belongs to. */
   draftPage: string | null;
-  selected: number | string | null;
   copied: number | string | null;
   posted: Record<string, string>;
   sheet: ChatSheet | null;
@@ -300,7 +299,7 @@ export interface ChatApi {
   unborn?(): boolean;
   send(text: string, clientId: string, pageId?: string, reply?: ChatReplyRef, fileIds?: string[], change?: string, mentions?: NamedPick[]): Promise<ChatReply>;
   voice(blob: Blob, clientId: string, type: string): Promise<ChatReply>;
-  sendVoice(clientId: string, pageId?: string, reply?: ChatReplyRef): Promise<ChatReply>;
+  sendVoice(clientId: string, pageId?: string, reply?: ChatReplyRef, files?: string[]): Promise<ChatReply>;
   unload(fileId?: string): Promise<ChatReply>;
   upload(blob: Blob, fileId: string, name: string, onProgress: (part: number) => void): { done: Promise<ChatReply>; abort(): void };
   targets(): Promise<ChatReply>;
@@ -355,7 +354,6 @@ export interface ChatController {
   cancelFile(key: string): void;
   unsent(): { text: string; mentions?: NamedPick[]; reply: ChatReplyDraft | null; pageId: null } | null;
   onUpload(listener: (type: 'start' | 'progress' | 'done', value?: unknown) => void): () => void;
-  select(id: number | string): void;
   startReply(id: number | string, text?: string): void;
   startQuote(id: number | string, text: string): void;
   /** Quotes the answer a thread follows; `bar.at` is where the words stand in it. */

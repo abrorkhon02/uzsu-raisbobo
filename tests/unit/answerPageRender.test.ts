@@ -64,7 +64,7 @@ describe('answer page parse: untrusted text', () => {
 
   it('does not parse inline Markdown inside a code fence', () => {
     const tree = parse('## Code\n\n```\n**not bold** [x](https://e.com)\n```');
-    expect(tree).toEqual([card('Code', { tag: 'pre', attrs: { tabindex: '0' }, children: [{ tag: 'code', children: ['**not bold** [x](https://e.com)'] }] })]);
+    expect(tree).toEqual([card('Code', { tag: 'pre', attrs: { class: 'wrap', tabindex: '0' }, children: [{ tag: 'code', children: ['**not bold** [x](https://e.com)'] }] })]);
   });
 });
 

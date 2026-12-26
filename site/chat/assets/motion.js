@@ -60,8 +60,6 @@ export function farewell(node, { reduced, host = node.parentElement, to = 'trans
   const ghost = node.cloneNode(true);
   return () => {
     retire(ghost);
-    // A toolbar that is on makes room below its answer.
-    ghost.classList.remove('on');
     ghost.classList.add('leaving');
     for (const named of [ghost, ...ghost.querySelectorAll('[id]')]) named.removeAttribute('id');
     Object.assign(ghost.style, { ...place, position: 'absolute', right: 'auto', gridArea: 'auto', boxSizing: 'border-box', margin: '0', animation: 'none', visibility: 'visible', pointerEvents: 'none' });
@@ -368,7 +366,8 @@ export function listMotion({ msgs, stage, field, reduced, shown = () => {} }) {
       }
       if (!seen(now) || comers.some(([other]) => other === row)) continue;
       const { node } = now;
-      if (node.classList.contains('tr')) lines.push([row, node]);
+      // The row under an own message travels with it, as the words of a recording do.
+      if (node.classList.contains('tr') || node.classList.contains('mine')) lines.push([row, node]);
       else if (node.classList.contains('think')) {
         if (calm) fade(node, { duration: CALM_MS });
         else {
@@ -426,7 +425,7 @@ export function listMotion({ msgs, stage, field, reduced, shown = () => {} }) {
       if (wait > 0) fade(arrived.node, { duration: calm ? CALM_MS : GONE_MS, delay: wait });
     }
     const thread = arrived === undefined ? null : msgs.querySelector(`[data-action="thread-start"][data-id="${arrived.node.dataset.id}"]`);
-    const acts = brings ? [...after.keys()].filter((row) => row.matches('.acts') && !before.has(row)) : [];
+    const acts = brings ? [...after.keys()].filter((row) => row.matches('.acts:not(.mine)') && !before.has(row)) : [];
     // A row with the button into a thread comes in as two: the button, then the actions beside it.
     const ways = [thread, ...acts.map((row) => row.querySelector('button.open'))].filter((node) => node != null && !node.hidden);
     const words = Math.max(0, ...[...after.keys()].filter((row) => row.matches('.ai.rv')).map(wordsLeft));

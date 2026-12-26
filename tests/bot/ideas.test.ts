@@ -89,18 +89,19 @@ describe('the idea card', () => {
     expect(h.tg.message(card.chatId, card.messageId).text).toContain('Cancelled.');
   });
 
-  it('refuses the fourth proposal of a Berlin day and posts no card for it', async () => {
-    for (let i = 1; i <= 3; i += 1) {
-      const result = await propose(OWNER, `Idea ${i}`);
-      expect(result.is_error).not.toBe(true);
-    }
-    expect(h.tg.cardsIn(OWNER.id)).toHaveLength(3);
+  it('puts a card up for every request, however many a person has made that day', async () => {
+    for (let i = 1; i <= 5; i += 1) expect((await propose(TG.member, `Idea ${i}`)).is_error).not.toBe(true);
 
-    const fourth = await propose(OWNER, 'Idea 4');
+    expect(h.tg.cardsIn(TG.member.id)).toHaveLength(5);
+  });
 
-    expect(fourth.is_error).toBe(true);
-    expect(fourth.content as string).toContain('already been offered the most ideas allowed today');
-    expect(h.tg.cardsIn(OWNER.id)).toHaveLength(3);
+  it('puts up one card for one request, also when the model proposes a second one', async () => {
+    h.model.script(tool('propose_idea', { title: TITLE, summary: SUMMARY }), tool('propose_idea', { title: 'Book a train', summary: 'I want to book a train here.' }), text('Offered.'));
+
+    await h.send(privateText(TG.member, 'please add a weekly digest and train booking'));
+
+    expect(h.tg.cardsIn(TG.member.id)).toHaveLength(1);
+    expect(h.model.toolResults(2).map((result) => result.is_error)).toEqual([true]);
   });
 
   it('lets the member who was offered the card press it, and nobody else', async () => {
@@ -333,18 +334,12 @@ describe('the inbox switched off', () => {
 
   it('leaves the idea prompt out, refuses a propose_idea call that arrives anyway, and posts no card', async () => {
     h = await createHarness({ register: REGISTER, ideasOwner: null });
-    let counted = 0;
-    h.onStore('takeIdeaProposal', () => {
-      counted += 1;
-    });
-
     await proposeAnyway(OWNER);
 
     const request = h.model.requests[1]!;
     expect(JSON.stringify(request)).not.toContain(IDEA_PROMPT);
     expect((request.tools as { name: string }[]).map((t) => t.name)).not.toContain('propose_idea');
     expect(h.model.toolResults(1).map((result) => result.content)).toEqual([IDEAS_OFF]);
-    expect(counted).toBe(0);
     expect(h.tg.cardsIn(OWNER.id)).toEqual([]);
     expect(await ideas()).toEqual([]);
   });

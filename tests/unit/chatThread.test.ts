@@ -182,7 +182,7 @@ const enter = async (page: Page, element: FakeElement): Promise<void> => {
 /** Presses an entry of a message's More menu. */
 async function more(page: Page, id: number, action: 'thread-start' | 'delete'): Promise<void> {
   const control = () => msgs(page).querySelector(`[data-action="${action}"][data-id="${id}"]`);
-  if (control() === null) await page.click(msgs(page).querySelector(`[data-action="more"][data-id="${id}"]`) ?? page.find(`[data-action="select"][data-id="${id}"]`, msgs(page)));
+  if (control() === null) await page.click(page.find(`[data-action="more"][data-id="${id}"]`, msgs(page)));
   await page.click(control()!);
 }
 /** Opens the menu, then the popover of the row that has this title. */
@@ -541,7 +541,7 @@ describe('a thread as a view in its chat', () => {
     expect(paragraphs(31)).toEqual(['On Monday.', 'The caterer calls first.']);
     expect([msgs(page).querySelectorAll('.open').length, lines(page).length]).toEqual([0, 0]);
     await page.click(page.find('[data-action="more"][data-id="31"]', msgs(page)));
-    expect(msgs(page).querySelectorAll('[data-action="delete"]').length).toBe(1);
+    expect(msgs(page).querySelectorAll('.moremenu [data-action="delete"]').length).toBe(1);
     expect(msgs(page).querySelectorAll('[data-action="thread-start"]').length).toBe(0);
   });
 

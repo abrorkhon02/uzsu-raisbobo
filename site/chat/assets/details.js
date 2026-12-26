@@ -2,11 +2,11 @@
 // two calls; the browser glue paints it into the static shell, so nothing on the page is built from a string of markup.
 // Typed values go into the bodies of the calls only: never into a URL, storage or the console.
 
-import './press.js?v=0d2309d2454c';
+import './press.js?v=28a8f0ff262c';
 import { applyTheme, caller, centered, el, icon } from './common.js?v=98a0073fd3a5';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=a2e088128397';
 import { backSteps } from './layers.js?v=25f450368393';
-import { mount } from './markdown.js?v=20ceb2654155';
+import { mount } from './markdown.js?v=c21035abf750';
 
 const FIELDS = ['name', 'email', 'position'];
 const LABELS = { name: 'Full name', email: 'Email', position: 'Position' };

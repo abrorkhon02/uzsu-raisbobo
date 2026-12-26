@@ -3,12 +3,12 @@
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
 import { centered, el, icon } from './common.js?v=98a0073fd3a5';
-import { cutTitle } from './conversations.js?v=9fbcdd392444';
+import { cutTitle } from './conversations.js?v=fe43848c597b';
 import { byAge } from './sync.js?v=8e579a0b582b';
-import { cards } from './markdown.js?v=20ceb2654155';
-import { sourceRow } from './sources.js?v=6fc7c72b35fb';
-import { answerText } from './quote.js?v=9b356159bd54';
-import { appear, CALM_MS, CURVE, farewell } from './motion.js?v=22ceab49f190';
+import { cards, withCopy } from './markdown.js?v=c21035abf750';
+import { sourceRow } from './sources.js?v=10d6605a19b5';
+import { answerText } from './quote.js?v=09235cc44ca7';
+import { appear, CALM_MS, CURVE, farewell } from './motion.js?v=f753671dfd68';
 
 const IN_MS = 320;
 const OUT_MS = 240;
@@ -336,7 +336,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     if (entry.block?.print !== print) {
       const paged = entry.pageId !== undefined;
       const head = page.state === 'ready' ? [el('h1', null, page.question), el('p', { class: 'by' }, el('time', { datetime: page.createdAt }, day(page.createdAt, ctx())))] : [];
-      const [node] = build([el('div', { class: paged ? 'ans' : 'ans short' }, ...head, ...cards(markdown, avatar, cited), ...(sources === null ? [] : [sources]))]);
+      const [node] = build([el('div', { class: paged ? 'ans' : 'ans short' }, ...head, ...withCopy(cards(markdown, avatar, cited)), ...(sources === null ? [] : [sources]))]);
       entry.block = { print, node, text: answerText(markdown) };
     }
     return entry.block.node;

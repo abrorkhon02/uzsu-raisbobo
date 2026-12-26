@@ -2,7 +2,7 @@
 // and the one upload request. The chat only wires these together.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { pillMotion } from './motion.js?v=22ceab49f190';
+import { pillMotion } from './motion.js?v=f753671dfd68';
 
 /** The types asked for, in this order; the first one the browser records is used. */
 export const VOICE_TYPES = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
@@ -31,6 +31,87 @@ const SENT_BARS = 28;
 /** The live bars of a reader who asked for reduced motion: a fixed shape that never moves. */
 const STILL_BARS = [8, 9, 14, 19, 12, 8, 15, 22, 17, 10, 8, 12, 20, 24, 15, 9, 8];
 const SEEK_SECONDS = 2;
+
+/** A kept microphone nobody recorded with for this long is let go. */
+const KEPT_MS = 10 * 60_000;
+
+/** The one opened microphone kept between two recordings: its stream, whether a recording has it, and how to let it go. */
+let kept = null;
+
+const usable = (stream) => stream.getTracks().every((track) => track.readyState !== 'ended' && track.muted !== true);
+const stopTracks = (stream) => stream.getTracks().forEach((track) => track.stop());
+
+/**
+ * The microphone for one recording: `stream`, `reused` for one kept from before, `done()` once the recording has ended.
+ * Telegram for Android asks its own question at every `getUserMedia` and remembers no answer, so there the stream stays
+ * open with its track disabled, which hears nothing. It is let go when the page is hidden, left or minimised, when the
+ * track ends or stays muted and after KEPT_MS without a recording. Everywhere else it is stopped at once.
+ */
+async function takeMicrophone() {
+  if (kept !== null && !kept.busy && !usable(kept.stream)) kept.drop();
+  const held = kept !== null && !kept.busy ? kept : null;
+  if (held !== null) {
+    held.use();
+    return { stream: held.stream, reused: true, done: held.done };
+  }
+  const stream = await globalThis.navigator.mediaDevices.getUserMedia({ audio: true });
+  if (globalThis.Telegram?.WebApp?.platform !== 'android' || kept !== null) return { stream, reused: false, done: () => stopTracks(stream) };
+  const made = keep(stream);
+  return { stream, reused: false, done: made.done };
+}
+
+function keep(stream) {
+  let idle = 0;
+  let muted = 0;
+  /** The page went away while a recording had the microphone: it is let go once that has ended. */
+  let gone = false;
+  const holder = { stream, busy: true };
+  const enable = (on) => {
+    for (const track of stream.getTracks()) track.enabled = on;
+  };
+  const away = () => {
+    if (holder.busy) gone = true;
+    else holder.drop();
+  };
+  const hiddenNow = () => document.visibilityState === 'hidden' && away();
+  const ended = () => !holder.busy && holder.drop();
+  const onMute = () => {
+    window.clearTimeout(muted);
+    muted = window.setTimeout(ended, MUTE_GRACE_MS);
+  };
+  const onUnmute = () => window.clearTimeout(muted);
+  holder.use = () => {
+    holder.busy = true;
+    window.clearTimeout(idle);
+    enable(true);
+  };
+  holder.drop = () => {
+    if (kept === holder) kept = null;
+    window.clearTimeout(idle);
+    window.clearTimeout(muted);
+    document.removeEventListener('visibilitychange', hiddenNow);
+    globalThis.removeEventListener?.('pagehide', away);
+    globalThis.Telegram.WebApp.offEvent?.('deactivated', away);
+    stopTracks(stream);
+  };
+  holder.done = () => {
+    holder.busy = false;
+    if (gone || !usable(stream) || document.visibilityState === 'hidden') return holder.drop();
+    enable(false);
+    idle = window.setTimeout(holder.drop, KEPT_MS);
+  };
+  for (const track of stream.getTracks()) {
+    track.addEventListener('ended', ended);
+    track.addEventListener('mute', onMute);
+    track.addEventListener('unmute', onUnmute);
+  }
+  document.addEventListener('visibilitychange', hiddenNow);
+  globalThis.addEventListener?.('pagehide', away);
+  // A minimised Mini App is put away too, and may still count as visible.
+  globalThis.Telegram.WebApp.onEvent?.('deactivated', away);
+  kept = holder;
+  return holder;
+}
 
 /** The type this browser records in, null when it cannot record: then there is no microphone button. */
 export function voiceType() {
@@ -110,28 +191,42 @@ function levelMeter() {
  * Asks for the microphone and records it; rejects when there is none to be had. The recording stops by itself at
  * MAX_VOICE_MS, when the page is hidden or left, when the system ends the track and when it keeps it muted, and keeps
  * what it has.
- * Stopping releases the microphone. `onTick(level, ms)` runs while it records, `onStop` once when it stops.
+ * Stopping gives the microphone back (takeMicrophone). `onTick(level, ms)` runs while it records, `onStop` once when
+ * it stops.
  */
 export async function openRecording(type, { onTick, onStop, meter = levelMeter() }) {
-  let stream = null;
+  let microphone = null;
   const release = () => {
-    for (const track of stream?.getTracks() ?? []) track.stop();
+    microphone?.done();
+    microphone = null;
     meter.close();
   };
   let recorder;
   const chunks = [];
-  try {
-    stream = await globalThis.navigator.mediaDevices.getUserMedia({ audio: true });
-    recorder = new globalThis.MediaRecorder(stream, { mimeType: type, audioBitsPerSecond: VOICE_BITS });
+  const begin = async () => {
+    microphone = await takeMicrophone();
+    recorder = new globalThis.MediaRecorder(microphone.stream, { mimeType: type, audioBitsPerSecond: VOICE_BITS });
     recorder.ondataavailable = (event) => {
       if (event.data.size > 0) chunks.push(event.data);
     };
     // Parts every second, so what was said before a mute is already here.
     recorder.start(1000);
+  };
+  try {
+    try {
+      await begin();
+    } catch (error) {
+      if (microphone?.reused !== true) throw error;
+      // The kept microphone turned out dead: it is let go and asked for once more.
+      stopTracks(microphone.stream);
+      microphone.done();
+      await begin();
+    }
   } catch (error) {
     release();
     throw error;
   }
+  const { stream } = microphone;
   meter.listen(stream);
   const started = Date.now();
   const levels = [];
@@ -152,6 +247,8 @@ export async function openRecording(type, { onTick, onStop, meter = levelMeter()
     window.clearTimeout(muted);
     document.removeEventListener('visibilitychange', onHidden);
     globalThis.removeEventListener?.('pagehide', stop);
+    // A kept microphone serves the next recording, which must not hear from this one.
+    for (const track of stream.getTracks()) for (const [event, listener] of listening) track.removeEventListener?.(event, listener);
     if (recorder.state === 'inactive') ended();
     else recorder.stop();
     release();
@@ -162,14 +259,18 @@ export async function openRecording(type, { onTick, onStop, meter = levelMeter()
     ended();
   };
   recorder.onerror = () => stop();
-  for (const track of stream.getTracks()) {
-    track.addEventListener('ended', stop);
-    track.addEventListener('mute', () => {
-      window.clearTimeout(muted);
-      muted = window.setTimeout(stop, MUTE_GRACE_MS);
-    });
-    track.addEventListener('unmute', () => window.clearTimeout(muted));
-  }
+  const listening = [
+    ['ended', stop],
+    [
+      'mute',
+      () => {
+        window.clearTimeout(muted);
+        muted = window.setTimeout(stop, MUTE_GRACE_MS);
+      },
+    ],
+    ['unmute', () => window.clearTimeout(muted)],
+  ];
+  for (const track of stream.getTracks()) for (const [event, listener] of listening) track.addEventListener(event, listener);
   document.addEventListener('visibilitychange', onHidden);
   globalThis.addEventListener?.('pagehide', stop);
   timer = window.setInterval(() => {
@@ -216,8 +317,8 @@ export const micLine = (name) => MIC_LINES.get(name) ?? 'Couldn’t start';
 
 /**
  * The microphone of the composer and the pill that takes the composer's place while it records. `open()` says whether
- * the composer takes a question at all, `empty()` whether it holds neither text nor a file, `ready()` whether a send
- * would go out now.
+ * the composer takes a question at all, `empty()` whether it holds no words of its own (files go with a recording),
+ * `ready()` whether a send would go out now.
  */
 export function voiceComposer({ nodes: { pill, mic, field, rec, time, wave, send }, reduced, open, empty, ready, opening, started, closed, refused, announce, holding, hold, deliver }) {
   const type = voiceType();
@@ -501,7 +602,7 @@ export const voiceRefusalLine = (reason) => REFUSAL_LINES.get(reason) ?? REFUSAL
  * the reason the recording was not heard. The words are kept on `voice`; a transcript the server no longer holds is made
  * again once, without a word to the reader.
  */
-export async function hearAndSend(api, voice, { clientId, pageId, reply, onHeard }) {
+export async function hearAndSend(api, voice, { clientId, pageId, reply, files, onHeard }) {
   for (let again = false; ; again = true) {
     if (voice.words === undefined) {
       const heard = await api.voice(voice.blob, clientId, voice.type);
@@ -510,7 +611,7 @@ export async function hearAndSend(api, voice, { clientId, pageId, reply, onHeard
       voice.words = heard.body.transcript;
       onHeard();
     }
-    const sent = await api.sendVoice(clientId, pageId, reply);
+    const sent = await api.sendVoice(clientId, pageId, reply, ...(files === undefined ? [] : [files]));
     if (again || sent.status !== 409 || sent.body?.state !== 'voice_gone') return sent;
     voice.words = undefined;
   }

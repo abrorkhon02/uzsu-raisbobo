@@ -94,19 +94,22 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .msgs{position:relative;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;display:flex;flex-direction:column;padding:var(--hh) var(--pad) var(--s4);font:400 17px/27px var(--sans);-webkit-font-smoothing:antialiased;overflow-wrap:anywhere;overscroll-behavior:contain;-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 calc(var(--hh) + 12px));mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 calc(var(--hh) + 12px))}
 .msgs.up{-webkit-mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 calc(var(--hh) + 12px),#000 calc(100% - 20px),transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,transparent 30px,#000 calc(var(--hh) + 12px),#000 calc(100% - 20px),transparent 100%)}
 .msgs>:first-child{margin-top:auto}
-.msgs.selend,.msgs.lim{padding-bottom:52px}
+.msgs.lim{padding-bottom:52px}
 .msgs>*{flex:none}
 .msgs>*+*{margin-top:28px}
 .msgs>.ai+.ai,.msgs>.me+.me,.msgs>.me+.mrow{margin-top:var(--s1)}
 .msgs>.ts+*{margin-top:var(--s3)}
 .msgs>*+.ts{margin-top:28px}
-.msgs>.ai+.acts,.msgs>.ai+.foot,.msgs>.rxs+.foot{margin-top:4px}
-.msgs>.foot:has(>.open:not([hidden]))+.ai{margin-top:var(--s2)}
+/* The row of actions stands tight to its message, and the next message clearly further off, so whose row it is is seen */
+.msgs>.ai+.acts,.msgs>.ai+.foot,.msgs>.me+.acts,.msgs>.mrow+.acts,.msgs>.tr+.acts,.msgs>.fold+.acts{margin-top:2px}
+.msgs>.tline+.acts{margin-top:4px}
+.msgs>.acts+*,.msgs>.foot+*{margin-top:var(--s4)}
+.msgs>.acts+.ts,.msgs>.foot+.ts{margin-top:28px}
 /* What was noted: lines under an answer, or at a question that got none. */
 .memo{align-self:stretch;display:grid;gap:var(--s2);min-width:0}
 .memo.end{justify-items:end}
 .msgs>.ai+.memo,.msgs>.rxs+.memo,.msgs>.me+.memo,.msgs>.mrow+.memo{margin-top:4px}
-.msgs>.memo+.acts,.msgs>.memo+.foot{margin-top:8px}
+.msgs>.memo+.acts,.msgs>.memo+.foot{margin-top:4px}
 .ml{display:flex;align-items:center;gap:var(--s1);min-width:0;max-width:100%;height:36px}
 .ml-t{position:relative;display:flex;align-items:center;gap:8px;flex:0 1 auto;min-width:44px;height:36px;padding:0 8px;border:0;border-radius:12px;background:none;color:var(--muted);cursor:pointer;font:400 14px/20px var(--sans);text-align:left}
 .ml-t::after{content:"";position:absolute;inset:-4px 0}
@@ -114,7 +117,6 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .ml span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ml-u{display:grid;place-items:center;flex:none;width:44px;height:44px;margin:-4px 0;padding:0;border:0;border-radius:12px;background:none;color:var(--ink);cursor:pointer}
 .ml.done{padding:0 8px;gap:8px;color:var(--muted);font:400 14px/20px var(--sans)}
-.msgs>.ai:has(>.pick.on)+*,.msgs>.me:has(>.pick.on)+*,.msgs>.mrow:has(>.me>.pick.on)+*{margin-top:42px}
 .ts{align-self:center;max-width:100%;color:var(--muted);font:400 13px/18px var(--sans);text-align:center}
 .ts.enter{animation:tsIn .18s cubic-bezier(.2,.8,.2,1) .1s backwards}
 @keyframes tsIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
@@ -137,7 +139,15 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .ai a[data-url],.ans a[data-url]{cursor:pointer}
 .ai a{position:relative;z-index:1;color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 .ai code{font:400 15px/22px ui-monospace,SFMono-Regular,Menlo,monospace}
-.ai pre{margin:var(--s3) 0 0;padding:10px 14px;overflow-x:auto;border-radius:14px;background:color-mix(in srgb,var(--text) 6%,var(--surface));overscroll-behavior-x:contain}
+/* A block made for copying: the button stands in the corner of its box, so it stays there while the block scrolls, and the
+   block keeps clear of it. Words wrap (markdown.js says which), code and drawings keep their lines. */
+.codebox{position:relative;min-width:0}
+.codebox>pre{min-height:44px;margin:0 44px 0 0;overflow-x:auto;overscroll-behavior-x:contain;tab-size:4}
+.codebox>pre.wrap{white-space:pre-wrap;overflow-wrap:anywhere}
+.pcopy{position:absolute;top:1px;right:0;display:grid;place-items:center;width:44px;height:40px;padding:0;border:0;border-radius:12px;background:none;color:var(--muted);cursor:pointer}
+.ai .codebox{margin-top:var(--s3);border-radius:14px;background:color-mix(in srgb,var(--text) 6%,var(--surface))}
+.ai .codebox>pre{padding:10px 4px 10px 14px}
+.ai .codebox+:is(p,ul,ol,h3){margin-top:var(--s3)}
 .tbl{margin-top:var(--s3);overflow-x:auto;border:1px solid var(--tline);border-radius:14px;overscroll-behavior-x:contain}
 .tbl table{width:100%;min-width:480px;border-collapse:separate;border-spacing:0;font:400 15px/22px var(--sans)}
 .tbl th,.tbl td{padding:10px 14px;text-align:left;white-space:nowrap;overflow-wrap:normal;border-top:1px solid var(--tline)}
@@ -164,18 +174,19 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 @keyframes rvIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
 /* Reduced motion: one short cross-fade of the whole answer, no per-word motion */
 .ai.rev{animation:msgFade .15s ease-out both}
-/* A message that opens its toolbar on tap; not while a control in it is the one pressed */
 
-/* Actions: the newest answer always carries a row in flow: Copy, React, Reply, More */
+/* Actions: every message carries a quiet row in flow. An answer: Copy, React, Reply, More. An own message, on its side:
+   Copy, Save as skill, Delete */
 .acts{position:relative;display:flex;align-items:center;gap:2px;align-self:flex-start}
+.acts.mine{align-self:flex-end}
 .ab{position:relative;display:grid;place-items:center;flex:none;width:44px;height:36px;padding:0;border:0;border-radius:12px;background:none;color:var(--muted);cursor:pointer}
 .ab::after{content:"";position:absolute;inset:-4px 0}
 .ab[aria-expanded="true"]{background:var(--box);color:var(--text)}
 @media (hover:hover) and (pointer:fine){.ab:hover{background:var(--box)}}
-/* React while its answer is still being revealed: not there, its place held */
+/* Not there yet, its place held: React while its answer is being revealed, and what a message on its way cannot do yet */
 .ab:disabled{visibility:hidden}
 
-/* Under an answer: the button into its thread, first in the row; the newest answer's actions follow it, and wrap below it where both do not fit */
+/* Under an answer: the button into its thread, first in the row; the answer's actions follow it, and wrap below it where both do not fit */
 .foot{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:8px 2px;align-self:flex-start}
 .foot>.tools{position:relative;display:flex;gap:2px}
 .foot>.moremenu{left:max(0px,calc(100% - 196px));transform-origin:calc(100% - 24px) 100%}
@@ -186,30 +197,13 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .foot>button.open::after{content:"";position:absolute;inset:-3px 0}
 @media (hover:hover) and (pointer:fine){.foot>button.open:hover{background:color-mix(in srgb,var(--accent) 22%,transparent)}}
 
-/* The boxed toolbar of an older answer: shown on tap (on) or hover with a fine pointer, floating clear of the bubble below */
-.pick{position:absolute;left:8px;top:calc(100% - 10px);z-index:2;display:flex;height:36px;padding:0 4px;border-radius:18px;background:var(--raise);box-shadow:0 0 0 1px var(--line),0 6px 16px -6px rgba(0,0,0,.45);opacity:0;visibility:hidden;pointer-events:none}
-.pick .ib{width:44px;height:36px;border-radius:14px}
-.pick .ib::after{inset:-4px 0}
-.me>.pick{left:auto;right:8px}
-.pick.on{visibility:visible;pointer-events:auto;animation:pickIn .14s ease-out both}
-@keyframes pickIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
-@keyframes pickFade{from{opacity:0}to{opacity:1}}
-@media (hover:hover) and (pointer:fine){
-  /* It leaves after a beat, so the pointer can cross from a short bubble into it */
-  .ai>.pick.auto{pointer-events:auto;transform:translateY(-4px);transition:opacity .14s ease-out .25s,transform .14s ease-out .25s,visibility 0s linear .39s}
-  .ai:hover>.pick.auto,.ai:focus-within>.pick.auto{visibility:visible;opacity:1;transform:translateY(0);transition-delay:0s}
-}
-
-.ai>.pick.open,.ai>.pick.auto.open{visibility:visible;pointer-events:auto;opacity:1;transform:none}
-
 /* Reaction picker: a pill above the action row, below it near the top edge; the plus adds rows of the same columns */
 .rxp{position:absolute;left:0;bottom:calc(100% + 6px);z-index:3;display:grid;grid-template-columns:repeat(7,36px);row-gap:8px;width:max-content;padding:6px;border-radius:24px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 8px 20px -8px rgba(0,0,0,.5);transform-origin:24px 100%;animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
 .rxp.below{top:calc(100% + 6px);bottom:auto;transform-origin:24px 0;animation-name:popDown}
 .rxp.still,.moremenu.still{animation:none}
-.pick.on.still{animation:none;opacity:1}
 .rxp.leaving{pointer-events:none;animation:popOut .1s ease-in both}
 @keyframes popDown{from{opacity:0;transform:translateY(-4px) scale(.95)}to{opacity:1;transform:translateY(0) scale(1)}}
-.msgs>.ai:has(.rxp){z-index:3}
+.msgs>.acts:has(.rxp,.moremenu),.msgs>.foot:has(.rxp,.moremenu){z-index:3}
 .emo-b{position:relative;display:grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
 .emo-b::after{content:"";position:absolute;inset:-4px}
 .emo-b[aria-pressed="true"],.emo-b[aria-expanded="true"]{background:var(--box)}
@@ -222,7 +216,7 @@ html[data-scheme="dark"] .ui{--bg:#121212;--ground:#000000;--text:#ededed;--surf
 .msgs>.me+.rxs,.msgs>.mrow+.rxs{margin-top:6px}
 .msgs>.ai+.rxs{margin-top:10px}
 .msgs>.rxs+*{margin-top:24px}
-.msgs>.rxs+.acts{margin-top:4px}
+.msgs>.rxs+.acts,.msgs>.rxs+.foot{margin-top:4px}
 /* The newest answer's chip takes its 44 px upward: the action row's buttons start right under it */
 .msgs>.rxs:has(+.acts) button.rx::after,.msgs>.rxs:has(+.foot) button.rx::after{inset:-16px 0 0}
 .rx{position:relative;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px 0 8px;border:0;border-radius:14px;background:var(--raise);box-shadow:0 0 0 1px var(--edge);color:var(--text);font:500 13px/18px var(--sans)}
@@ -235,21 +229,17 @@ button.rx::after{content:"";position:absolute;inset:-8px 0}
 .rxc{font-variant-numeric:tabular-nums}
 .rx.pop{animation:rxpop .22s cubic-bezier(.34,1.56,.64,1) both}
 @keyframes rxpop{from{opacity:0;transform:scale(.82)}to{opacity:1;transform:scale(1)}}
-/* The floating toolbar of an older answer stands beside its chip, on one line with it: the 28 px chip and the 36 px
-   toolbar share their middle, 24 px under the bubble */
-.ui .msgs>.ai:has(+.rxs)>.pick{left:56px;top:calc(100% + 6px)}
-.msgs>.ai:has(>.pick.on)+.rxs{margin-top:10px}
 .msgs>.ai+.rxs+.foot{margin-top:10px}
-/* An emoji chosen with a mouse: the toolbar leaves with the picker, where it stands, until the next hover */
-.ui .msgs>.ai>.pick.spent{visibility:hidden;opacity:0;pointer-events:none;transform:none;animation:none;transition:opacity .1s ease-in,visibility 0s linear .1s,left 0s linear .1s,top 0s linear .1s}
 
-/* More menu: popover growing from the action row */
+/* More menu: popover growing from the action row, below it where the header leaves no room above */
 .moremenu{position:absolute;left:0;right:auto;bottom:calc(100% + 6px);z-index:3;width:196px;padding:6px;border-radius:18px;background:var(--raise);box-shadow:0 0 0 1px var(--edge),0 10px 24px -8px rgba(0,0,0,.5);transform-origin:24px 100%;animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
 .moremenu button{display:flex;align-items:center;gap:10px;width:100%;height:44px;padding:0 12px;border:0;border-radius:12px;background:none;color:var(--text);font:500 15px/20px var(--sans);text-align:left;cursor:pointer}
 .moremenu button svg{flex:none;color:var(--muted)}
 .moremenu button:disabled{color:var(--muted);cursor:default}
 .moremenu button.posted svg{color:var(--accent)}
 @media (hover:hover) and (pointer:fine){.moremenu button:hover:not(:disabled){background:var(--box)}}
+/* Under its row: the row's own height and the 6 px the menu stands off above */
+.acts>.moremenu.below,.foot>.moremenu.below{top:calc(100% + 6px);bottom:auto;transform-origin:24px 0;animation-name:popDown}
 @keyframes popIn{from{opacity:0;transform:translateY(4px) scale(.95)}to{opacity:1;transform:translateY(0) scale(1)}}
 @keyframes popOut{from{opacity:1;transform:translateY(0) scale(1)}to{opacity:0;transform:translateY(4px) scale(.95)}}
 @keyframes popFade{from{opacity:0}to{opacity:1}}
@@ -417,7 +407,7 @@ html[data-scheme="dark"] .qpop{--accent:#2f2f2f;--on-accent:#ededed;box-shadow:0
 /* The requests that wait for a yes: the same card, one request at a time and from four on as one list */
 .msgs>*+.turn.deckrow{margin-top:var(--s2)}
 .msgs>.me+.turn.deckrow,.msgs>.mrow+.turn.deckrow,.msgs>.ts+.turn.deckrow,.msgs>.tr+.turn.deckrow{margin-top:var(--s3)}
-.msgs>.turn.deckrow+.acts{margin-top:var(--s1)}
+.msgs>.acts+.turn,.msgs>.foot+.turn.deckrow{margin-top:var(--s3)}
 /* A question whose turn broke: its card takes the whole width under it */
 .mw.broke{align-self:stretch}
 .mw.broke>.turn{align-self:stretch;margin-top:var(--s2)}
@@ -547,7 +537,7 @@ html[data-scheme="dark"] .qpop{--accent:#2f2f2f;--on-accent:#ededed;box-shadow:0
 /* After the last request, and a single request once answered: one line in the same card */
 /* The quiet line: the steps under an answer and what was done after a card. No box; opened, the list stands in its own. */
 .turn .kard.folded,.turn .kard.closed{background:none;box-shadow:none;border-radius:0;overflow:visible}
-.ui .msgs>.me+.turn.quietline,.ui .msgs>.ai+.turn.quietline,.ui .msgs>.turn.quietline+.ai,.ui .msgs>.turn.quietline+.acts,.ui .msgs>.foot+.turn.quietline{margin-top:0}
+.ui .msgs>.me+.turn.quietline,.ui .msgs>.ai+.turn.quietline,.ui .msgs>.turn.quietline+.ai,.ui .msgs>.acts+.turn.quietline,.ui .msgs>.foot+.turn.quietline{margin-top:0}
 .ui .turn .folded>.phead,.ui .turn .closed>.phead,.ui .turn .closed>.line{display:inline-flex;align-items:center;gap:var(--s2);width:auto;max-width:100%;min-height:44px;padding:var(--s1) var(--s4) var(--s1) 17px;border-radius:12px;color:var(--muted);font:500 15px/20px var(--sans);font-variant-numeric:tabular-nums;text-align:left}
 .ui .turn .folded>.phead>.slot,.ui .turn .closed>:is(.phead,.line)>.slot{color:var(--muted)}
 .ui .turn :is(.folded,.closed)>[data-worst="failed"]>.slot{color:var(--bad)}
@@ -602,6 +592,8 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 /* It and send take turns by a cross-fade, so away it is out of reach but still drawn. */
 .pill>.mic[hidden]{display:grid;visibility:hidden;opacity:0;transform:scale(.8);--pt:opacity .16s ease-out,transform .16s ease-out,visibility 0s linear .16s;transition:var(--pt)}
 /* A tap leaves the focus on the microphone; the composer is ringed for the keyboard only. */
+/* With files in the tray the microphone stands before the send button. */
+.pill.both>.mic{position:static}
 .pill:has(>.mic:focus:not(:focus-visible)){box-shadow:inset 0 0 0 1px var(--edge)}
 .pill.rec{align-items:center}
 .pill.rec:focus-within{box-shadow:inset 0 0 0 1px var(--edge)}
@@ -743,6 +735,28 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .photo>.tile.up{position:absolute;z-index:1;left:calc(50% - 20px);top:calc(50% - 20px)}
 .photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;width:220px;max-width:100%}
 .photos>.photo{width:100%;aspect-ratio:1;border-radius:12px}
+/* Under a recording the pictures take the bubble's width, which the player sets. */
+.ui .me.voice.media>:is(.photo,.photos){width:100%}
+.me.voice.media>.vrow{padding:2px 8px 0 2px}
+.seepic{display:block;width:100%;height:100%;padding:0;border:0;border-radius:inherit;background:none;cursor:pointer;line-height:0}
+.thumbw>.seepic{width:44px;height:44px;border-radius:10px}
+.ui .photo>.seepic:focus-visible{outline-offset:-4px}
+/* A picture in full, over the whole window. Dark in both themes. */
+.pv{position:absolute;inset:0;z-index:9;background:#000;color:#fff;font-family:var(--sans);animation:pvIn .16s ease-out both}
+.pv-stage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;overflow:hidden;touch-action:none;overscroll-behavior:contain}
+.pv-img{display:block;max-width:100%;max-height:100%;-webkit-user-select:none;user-select:none;-webkit-user-drag:none}
+.pv-img.ease{transition:transform .2s cubic-bezier(.2,.8,.2,1)}
+.pv.zoomed .pv-img{cursor:grab}
+.pv-b{position:absolute;display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:rgba(32,32,32,.8);box-shadow:inset 0 0 0 1px rgba(255,255,255,.22);color:#fff;cursor:pointer}
+.ui .pv-b{color:#fff}
+.ui .pv-b:focus-visible{outline-color:#fff}
+.pv-x{top:calc(env(safe-area-inset-top,0px) + 12px);right:12px}
+.pv-n{position:absolute;top:calc(env(safe-area-inset-top,0px) + 20px);left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:14px;background:rgba(32,32,32,.8);font:500 14px/20px var(--sans);font-variant-numeric:tabular-nums;white-space:nowrap}
+.pv-prev,.pv-next{top:calc(50% - 22px);display:none}
+.pv-prev{left:12px}
+.pv-next{right:12px}
+@media (hover:hover) and (pointer:fine){.pv-prev,.pv-next{display:grid}}
+@keyframes pvIn{from{opacity:0}}
 .scrim{position:absolute;inset:0;z-index:4;background:rgba(0,0,0,.5)}
 .scrim.entering{animation:scrimIn .24s ease-out both}
 .scrim.leaving:not(.navscrim){animation:scrimOut var(--sheet-ms,.2s) var(--sheet-ease,cubic-bezier(.2,.8,.2,1)) both}
@@ -898,14 +912,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
   .me.enter,.ai.enter{animation:msgFade .12s linear both}
   .ts.enter{animation:msgFade .12s linear backwards}
   .ai.rv .w,.ai.rv .rb{animation:none}
-  .pick{transition:none}
-  .pick.on{animation:pickFade .12s linear both;transform:none}
-  @media (hover:hover) and (pointer:fine){
-    /* The same beat and fade as with motion, in place */
-    .ai>.pick.auto{transform:none;transition:opacity .14s ease-out .25s,visibility 0s linear .39s}
-    .ai:hover>.pick.auto,.ai:focus-within>.pick.auto{transition-delay:0s}
-  }
-  .moremenu,.navpop .moremenu.below,.qpop,.rxp,.rxp.below{animation:popFade .12s linear both}
+  .moremenu,.acts>.moremenu.below,.foot>.moremenu.below,.navpop .moremenu.below,.qpop,.rxp,.rxp.below{animation:popFade .12s linear both}
   .rxp.leaving{animation:popFade .12s linear reverse both}
   .rxp.still{animation:none}
   .rx.pop{animation:msgFade .12s linear both}
@@ -933,6 +940,7 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
   .sheet.entering{animation:sheetSeen .12s linear both}
   .sheet.leaving{animation:sheetGone .12s linear both}
   .pill textarea{transition:none}
+  .pv-img.ease{transition:none}
   .popmenu,.pend.enter{animation:popFade .12s linear both}
   .popmenu.leaving{animation:popFade .12s linear reverse both}
   .trayslot,.pill{transition:none}
@@ -1030,8 +1038,10 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
   :is(.ans,.rich) .tbl td:last-child{padding-bottom:var(--s3)}
   :is(.ans,.rich) .tbl td::before{content:attr(data-l);color:var(--muted)}
 }
-:is(.ans,.rich) pre{margin:0;padding:var(--s4);overflow-x:auto;border-radius:12px;background:var(--ground);box-shadow:inset 0 0 0 1px var(--line);font:400 14px/22px ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-ligatures:none;tab-size:2}
+:is(.ans,.rich) .codebox{margin:0;border-radius:12px;background:var(--ground);box-shadow:inset 0 0 0 1px var(--line)}
+:is(.ans,.rich) .codebox>pre{padding:var(--s4) 4px var(--s4) var(--s4);font:400 14px/22px ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-ligatures:none}
 :is(.ans,.rich) pre code{font:inherit}
+:is(.ans,.rich) .pcopy{top:7px}
 :is(.ans,.rich) .files{display:grid;gap:var(--s3)}
 :is(.ans,.rich) .file{display:flex;align-items:center;gap:var(--s3);min-width:0;padding:var(--s3);border-radius:12px;background:var(--ground)}
 :is(.ans,.rich) .file-n{overflow:hidden;font:500 15px/22px var(--sans);text-overflow:ellipsis;white-space:nowrap}
@@ -1071,19 +1081,6 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
 .ai.deck>.card:first-child{margin-top:0}
 .ai.deck>.src{margin-left:var(--s4)}
 .ai.deck>.src{margin-top:var(--s2);margin-bottom:0}
-/* The toolbar clears the sources, whose line ends close to the bubble's edge */
-.ai:has(>.src)>.pick{top:calc(100% + 4px)}
-.msgs>.ai:has(>.src):has(>.pick.on)+*{margin-top:52px}
-/* An older answer with the button or the line of its thread right under it: the toolbar stands below that, and a tapped one leaves it
-   in its place and makes its room after it */
-.ui .msgs>.ai:has(+.foot)>.pick,.ui .msgs>.ai:has(+.tline)>.pick{top:calc(100% + 46px)}
-.msgs>.ai:has(>.pick.on)+:is(.foot,.tline),.msgs>.ai:has(>.src):has(>.pick.on)+:is(.foot,.tline){margin-top:4px}
-.msgs>.ai:has(>.src):has(>.pick.on)+.rxs{margin-top:10px}
-.msgs>.ai:has(>.pick.on)+:is(.foot,.tline)+*{margin-top:52px}
-/* Both are outside the bubble, so the toolbar is held while the pointer or the keyboard is on them */
-@media (hover:hover) and (pointer:fine){
-  .msgs>.ai:has(+:is(.foot,.tline):hover)>.pick.auto:not(.spent),.msgs>.ai:has(+:is(.foot,.tline):focus-within)>.pick.auto:not(.spent){visibility:visible;opacity:1;transform:none;transition-delay:0s}
-}
 /* A phone holds the button and the four actions on one line: a smaller pill without its chevron, its touch area still 44 px.
    The thread line keeps its icon where the button's stands. */
 @media (max-width:439px){
@@ -1093,7 +1090,6 @@ html[data-scheme="dark"] .drawer{--hover:color-mix(in srgb,var(--text) 11%,var(-
   .foot>button.open::after{inset:-4px 0}
   .foot>button.open svg:last-child{display:none}
   .tline{padding-left:10px}
-  .ui .msgs>.ai:has(+.foot)>.pick{top:calc(100% + 44px)}
 }
 .ai.deck.hl{animation:none;box-shadow:none}
 .ai.deck.hl::after{content:"";position:absolute;inset:-6px;border-radius:26px;box-shadow:0 0 0 2px var(--accent);animation:hlflash 1.8s ease-out both;pointer-events:none}
@@ -1429,7 +1425,7 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tdbox[aria-label="Done"]+.tdckwords{color:var(--muted)}
 .tdmd a,.tdmd [role="link"]{color:var(--ink);text-decoration:underline;cursor:pointer}
 .tdmd code{font-size:.9em}
-.tdmd pre{padding:10px 12px;border-radius:10px;background:var(--ground);white-space:pre-wrap;font-size:13px;line-height:20px}
+.tdmd pre{padding:10px 12px;border-radius:10px;background:var(--ground);white-space:pre-wrap;tab-size:4;font-size:13px;line-height:20px}
 .tdcard .tbl thead th{background:var(--ground)}
 .tdcomments{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:10px}
 .tdcm{display:flex;align-items:flex-start;gap:10px;min-width:0}

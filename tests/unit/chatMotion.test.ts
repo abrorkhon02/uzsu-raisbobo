@@ -524,24 +524,24 @@ describe('chat clicks while the More menu is open', () => {
     expect(env.doc.activeElement.id).toBe(focus);
   });
 
-  it('only closes the menu on a tap on a message bubble', async () => {
+  it('closes the menu on a tap on a message bubble', async () => {
     const env = await mountWith(TWO_TURNS);
     await openMenu(env, 4);
 
     fire(answerOf(env, 2), 'click');
 
-    expect([menuOpen(env), env.msgs.querySelector('.pick.on')]).toEqual([false, null]);
+    expect(menuOpen(env)).toBe(false);
   });
 });
 
 describe('chat keyboard: the newest answer', () => {
-  it('is no Tab stop and leaves Space to the list, unlike an older answer', async () => {
+  it('is no Tab stop, nor is an older one, and leaves Space to the list', async () => {
     const env = await mountWith(TWO_TURNS);
     let prevented = false;
 
     fire(answerOf(env, 4), 'keydown', { key: ' ', preventDefault: () => (prevented = true) });
 
-    expect([answerOf(env, 2).tabIndex, answerOf(env, 4).tabIndex, answerOf(env, 4).getAttribute('data-action'), prevented]).toEqual([0, -1, null, false]);
+    expect([answerOf(env, 2).tabIndex, answerOf(env, 4).tabIndex, answerOf(env, 4).getAttribute('data-action'), prevented]).toEqual([-1, -1, null, false]);
   });
 });
 

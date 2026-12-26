@@ -1,6 +1,6 @@
 // The composer's two parts for files: the tray of chosen files and the menu of the plus button.
 
-import { trayItem } from './files.js?v=1eb2172d92c2';
+import { trayItem } from './files.js?v=91b9aa0c88b3';
 
 /** Draws the tray for the files given; chips are kept from one draw to the next, so only a new one enters. */
 export function trayDrawing({ tray, trayslot, add, build, reduced, focusField, say }) {
@@ -16,6 +16,7 @@ export function trayDrawing({ tray, trayslot, add, build, reduced, focusField, s
     const active = document.activeElement;
     const heldAt = tray.contains(active) ? [...tray.children].findIndex((node) => node.contains(active)) : -1;
     const heldKey = heldAt < 0 ? null : tray.children[heldAt].dataset.id;
+    const heldAction = heldAt < 0 ? null : active.dataset.action;
     window.clearTimeout(trayTimer);
     if (files.length === 0) {
       trayslot.classList.remove('on');
@@ -55,7 +56,8 @@ export function trayDrawing({ tray, trayslot, add, build, reduced, focusField, s
     if (added || atEnd) tray.scrollLeft = tray.scrollWidth;
     if (heldKey !== null && !tray.contains(document.activeElement)) {
       const next = nodes.find((node) => node.dataset.id === heldKey) ?? nodes[Math.min(heldAt, nodes.length - 1)];
-      (next.querySelector('button') ?? add).focus({ preventScroll: true });
+      // The same control of the chip, else its x, which stands where a gone control was.
+      (next.querySelector(`[data-action="${heldAction}"]`) ?? next.querySelector('.rm') ?? next.querySelector('button') ?? add).focus({ preventScroll: true });
     }
   };
 }

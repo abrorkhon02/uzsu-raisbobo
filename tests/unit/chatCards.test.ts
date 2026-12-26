@@ -16,7 +16,7 @@ const open = (rows: unknown[], send?: Reply): Promise<Page> =>
 
 const row = (page: Page, id = 2): FakeElement => page.find(`.ai[data-id="${id}"]`, page.byId('msgs'));
 /** The blocks of an answer in order: the class of each and the words it shows. */
-const blocks = (node: FakeElement) => node.children.filter((child) => !child.classList.contains('pick')).map((child) => [child.getAttribute('class'), child.textContent]);
+const blocks = (node: FakeElement) => node.children.map((child) => [child.getAttribute('class'), child.textContent]);
 
 /** Selects `words` inside one text of the answer, which offers Quote and Reply over them. */
 async function select(page: Page, holder: FakeElement, words: string): Promise<void> {

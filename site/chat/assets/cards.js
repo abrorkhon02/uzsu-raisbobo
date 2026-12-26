@@ -1,10 +1,10 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
 import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=d730c8c9a3fd';
-import { kit, rehome } from './draw.js?v=04346e32d293';
+import { kit, rehome } from './draw.js?v=0b762855b27d';
 import { iconOf, itemNodes, measure, metaOf, sayOf, shortOf, yesOf } from './items.js?v=4eccf822f3fa';
-import { linkAttributes, webAddress } from './links.js?v=05b81d165018';
-import { berlin, whenOf } from './routines.js?v=9bf43e733ecc';
+import { linkAttributes, webAddress } from './links.js?v=d33a43ec27fe';
+import { berlin, whenOf } from './routines.js?v=1788bb802a39';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
 
 /** Taps are ignored while a card is on its way, so a double tap never answers the next one. */

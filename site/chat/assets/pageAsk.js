@@ -2,7 +2,7 @@
 // where the question stands. The question goes to the main chat. Nothing typed here is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { quotedIn, quoteOf, selectionPop } from './quote.js?v=9b356159bd54';
+import { quotedIn, quoteOf, selectionPop } from './quote.js?v=09235cc44ca7';
 
 /** How long "Sent to Rais" stands before Ask Rais returns. */
 const SENT_MS = 4000;

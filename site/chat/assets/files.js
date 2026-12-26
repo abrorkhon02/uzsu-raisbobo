@@ -89,7 +89,7 @@ export function uuid() {
 /** The record of one chosen file; `status` is up, ready, error or gone, and only the chat changes it. */
 export function fileRecord(file, key, pasted) {
   const kind = kindOf(file);
-  const unnamed = pasted && PASTED_NAME.test(file.name);
+  const unnamed = pasted && (PASTED_NAME.test(file.name) || (file.name === '' && kind === 'image'));
   return {
     key,
     // The page names the file for the server, so it can give up an upload whose answer never came.
@@ -224,6 +224,9 @@ const names = (file) => el('span', { class: 'file-t' }, el('span', { class: 'fil
 
 const thumb = (file) => el('img', { class: 'thumb', src: file.url, alt: '' });
 
+/** A picture the page holds opens in full on a tap. */
+const openable = (file, image) => el('button', { class: 'seepic', type: 'button', 'data-action': 'photo-open', 'data-id': file.key, 'aria-label': `Open ${file.name}` }, image);
+
 const removeButton = (file) => el('button', { class: 'rm', type: 'button', 'data-action': 'file-remove', 'data-id': file.key, 'aria-label': `Remove ${file.name}` }, icon('close', 12, '2.5'));
 
 /** A chip of the composer's tray: a file going up or waiting for its question, or why one was not taken. */
@@ -241,7 +244,7 @@ export function trayItem(file) {
   const up = file.status === 'up';
   const picture = file.url !== undefined;
   let lead;
-  if (picture) lead = el('span', { class: 'thumbw' }, thumb(file), ...(up ? ring(file) : []));
+  if (picture) lead = el('span', { class: 'thumbw' }, openable(file, thumb(file)), ...(up ? ring(file) : []));
   else lead = up ? el('span', { class: 'ringw' }, ...ring(file)) : kindTile(file);
   return el('span', { class: picture ? 'pend pic' : 'pend', role: 'listitem', 'data-id': file.key }, lead, names(file), ...(up ? [] : [removeButton(file)]));
 }
@@ -258,7 +261,7 @@ export function bubbleFiles(files) {
     const up = file.status === 'up';
     if (file.url !== undefined) {
       const image = el('img', { class: 'shot', src: file.url, alt: file.name });
-      pictures.push(el('div', { class: 'photo fx', ...(up ? { 'data-id': file.key } : {}) }, image, ...(up ? ring(file) : [])));
+      pictures.push(el('div', { class: 'photo fx', ...(up ? { 'data-id': file.key } : {}) }, openable(file, image), ...(up ? ring(file) : [])));
       continue;
     }
     flush();

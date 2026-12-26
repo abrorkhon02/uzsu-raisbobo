@@ -1145,7 +1145,7 @@ describe('a tap beside a popover', () => {
     expect([popover(page), menuOpen(page)]).toEqual([false, true]);
   });
 
-  it('does not select the bubble it lands on', async () => {
+  it('closes the popover when it lands on a bubble', async () => {
     const page = await open(budget());
     await goTo(page, 'Budget');
     const bubble = () => page.find('.me[data-id="3"]', page.byId('msgs'));
@@ -1154,9 +1154,6 @@ describe('a tap beside a popover', () => {
     await page.click(bubble());
 
     expect(popover(page)).toBe(false);
-    expect(bubble().querySelectorAll('.pick')).toHaveLength(0);
-    await page.click(bubble());
-    expect(bubble().querySelectorAll('.pick')).toHaveLength(1);
   });
 });
 

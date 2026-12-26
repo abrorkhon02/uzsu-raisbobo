@@ -109,6 +109,22 @@ function speak({ h, port }: Started, userId: number, bytes: Buffer = WEBM, heade
 
 const as = (clientId: string): Record<string, string> => ({ 'x-client-id': clientId });
 
+const FILE_ID = '00000000-0000-4000-8000-000000000001';
+
+/** Uploads one picture of the tray as the page does. */
+function attach({ h, port }: Started, userId: number, fileId = FILE_ID): Promise<number> {
+  const bytes = Buffer.from('\x89PNG\r\n\x1a\n picture', 'latin1');
+  const headers = { connection: 'close', 'content-type': 'application/octet-stream', 'content-length': String(bytes.length), 'x-init-data': signed(h, userId), 'x-file-id': fileId, 'x-file-name': 'a.png' };
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ host: '127.0.0.1', port, method: 'POST', path: '/api/chat/upload', headers }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode ?? 0));
+    });
+    req.on('error', reject);
+    req.end(bytes);
+  });
+}
+
 /** Sends the message whose recording was heard. */
 const send = ({ h, port }: Started, userId: number, more: object = {}): Promise<Raw> => post(port, 'send', { initData: signed(h, userId), clientId: 'client-0001', voice: true, ...more });
 
@@ -322,13 +338,42 @@ describe('the question of a recording', () => {
   it.each([
     ['text beside it', { text: 'something else' }],
     ['an empty text beside it', { text: '' }],
-    ['files beside it', { files: ['00000000-0000-4000-8000-000000000001'] }],
     ['a voice flag that is not true', { voice: 'where is the ladder?' }],
   ])('is refused with %s', async (_name, more) => {
     const started = await start(stt().transcribe);
     await speak(started, MEMBER);
 
     expect(outcome(await send(started, MEMBER, more))).toEqual([400, { state: 'bad_request' }]);
+  });
+
+  it('takes the files of the tray along in one turn, stored behind their markers, for one request of the day', async () => {
+    const started = await start(stt().transcribe);
+    started.h.model.script(text('A blue ladder.'));
+    expect(await attach(started, MEMBER)).toBe(200);
+    await speak(started, MEMBER);
+
+    expect(answerOf(await send(started, MEMBER, { files: [FILE_ID] }))).toBe('A blue ladder.');
+
+    const sent = started.h.model.requests[0]!.messages.flatMap(({ content }) => (typeof content === 'string' ? [] : content));
+    expect(sent.flatMap((block) => (block.type === 'image' && block.source.type === 'base64' ? [block.source.media_type] : []))).toEqual(['image/png']);
+    expect(prompt(started).at(-1)).toBe('where is the ladder?');
+    expect(await questions(started, MEMBER)).toEqual(['[image: a.png]\n[voice message] where is the ladder?']);
+    expect(await started.h.store.memberRequestsUsed(MEMBER, DAY)).toBe(1);
+  });
+
+  it('gives the files of a send whose transcript was gone their full room back once it is answered', async () => {
+    const started = await start(stt().transcribe);
+    started.h.model.script(text('A blue ladder.'));
+    await attach(started, MEMBER);
+    expect(outcome(await send(started, MEMBER, { files: [FILE_ID] }))).toEqual(GONE);
+    await speak(started, MEMBER);
+    await send(started, MEMBER, { files: [FILE_ID] });
+
+    // One person has room for five files.
+    const next: number[] = [];
+    for (const n of [2, 3, 4, 5, 6]) next.push(await attach(started, MEMBER, `00000000-0000-4000-8000-00000000000${n}`));
+
+    expect(next).toEqual([200, 200, 200, 200, 200]);
   });
 
   it('may answer a quoted message', async () => {

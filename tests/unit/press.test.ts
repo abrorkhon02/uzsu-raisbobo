@@ -81,23 +81,23 @@ describe('the press of a control', () => {
     expect(pressed(button)).toBeNull();
   });
 
-  it('presses the control a tapped icon sits in, not the bubble around it', () => {
+  it('presses the control a tapped icon sits in, not the one around it', () => {
     const send = page();
-    const bubble = node('div', { 'data-action': 'select' });
-    const button = node('button', {}, bubble);
+    const around = node('div', { role: 'button' });
+    const button = node('button', {}, around);
     const icon = node('svg', {}, button);
     send('pointerdown', icon);
-    expect([pressed(button), pressed(bubble), pressed(icon)]).toEqual(['down', null, null]);
+    expect([pressed(button), pressed(around), pressed(icon)]).toEqual(['down', null, null]);
   });
 
-  it('presses neither a disabled control nor the bubble around it', () => {
+  it('presses neither a disabled control nor the one around it', () => {
     const send = page();
-    const bubble = node('div', { 'data-action': 'select' });
-    const off = node('button', { disabled: '' }, bubble);
-    const posted = node('button', { 'aria-disabled': 'true' }, bubble);
+    const around = node('div', { role: 'button' });
+    const off = node('button', { disabled: '' }, around);
+    const posted = node('button', { 'aria-disabled': 'true' }, around);
     send('pointerdown', off);
     send('pointerdown', posted);
-    expect([pressed(off), pressed(posted), pressed(bubble)]).toEqual([null, null, null]);
+    expect([pressed(off), pressed(posted), pressed(around)]).toEqual([null, null, null]);
   });
 
   it('ignores the right mouse button and a second finger', () => {

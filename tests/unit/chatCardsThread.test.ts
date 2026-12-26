@@ -8,7 +8,7 @@ async function openTrip(page: CardPage): Promise<void> {
   const found = page.byId('drawer').querySelectorAll('.trow').find((node) => node.querySelector('.rt')?.textContent === 'Harbour trip')!;
   await page.click(found.querySelector('[data-nav="open"]')!);
 }
-/** The list in order: the answers by id, the cards, and the action bar. */
+/** The list in order: the answers by id, the cards, and the rows of actions. */
 const order = (page: CardPage): string[] =>
   page.msgs.children.flatMap((node) => {
     if (node.classList.contains('deckrow')) return ['cards'];
@@ -25,12 +25,12 @@ function thread() {
 }
 
 describe('cards in a thread', () => {
-  it('stand under the newest answer and above its action bar', async () => {
+  it('stand under the newest answer and its row of actions', async () => {
     const page = await open(thread());
 
     await openTrip(page);
 
-    expect(order(page)).toEqual(['answer 51', 'cards', 'actions']);
+    expect(order(page)).toEqual(['actions', 'answer 51', 'actions', 'cards']);
   });
 
   it('stay under that answer when the reader writes on', async () => {
@@ -45,6 +45,6 @@ describe('cards in a thread', () => {
     server.changed();
     await checked();
 
-    expect(order(page)).toEqual(['answer 51', 'cards', 'answer 53', 'actions']);
+    expect(order(page)).toEqual(['actions', 'answer 51', 'actions', 'cards', 'actions', 'answer 53', 'actions']);
   });
 });

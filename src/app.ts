@@ -677,7 +677,6 @@ export function createApp(options: AppOptions): App {
         doorService?.sweep(),
         register.members === null ? undefined : options.store.pruneMemberUsage(addDays(berlinDate(clock()), -1)),
         options.store.pruneWebSearchUsage(addDays(berlinDate(clock()), -1)),
-        options.store.pruneIdeaProposalUsage(addDays(berlinDate(clock()), -1)),
         options.store.pruneDevMessages(new Date(clock().getTime() - DEV_MESSAGE_READ_DAYS * 24 * 60 * 60 * 1000)),
         calendar?.sweep(),
         meetings?.sweep(),

@@ -96,8 +96,21 @@ body{margin:0;background:var(--bg);color:var(--text);font:400 17px/27px var(--sa
   .rb td::before{content:attr(data-l);color:var(--soft)}
 }
 
-.rb pre{margin:0;padding:var(--s4);overflow-x:auto;border-radius:12px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--line);font:400 14px/22px var(--mono);font-variant-ligatures:none;tab-size:2}
+/* A block made for copying: the button stays in the corner while the block scrolls, and the block keeps clear of it. */
+.rb .codebox{position:relative;min-width:0;border-radius:12px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--line)}
+.rb pre{min-height:44px;margin:0 44px 0 0;padding:var(--s4) 4px var(--s4) var(--s4);overflow-x:auto;font:400 14px/22px var(--mono);font-variant-ligatures:none;tab-size:4}
+.rb pre.wrap{white-space:pre-wrap;overflow-wrap:anywhere}
 .rb pre code{font:inherit}
+.rb .pcopy{position:absolute;top:7px;right:0;display:grid;place-items:center;width:44px;height:40px;padding:0;border:0;border-radius:12px;background:none;color:var(--muted);cursor:pointer}
+.rb .pcopy:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.icw{display:grid;place-items:center;width:20px;height:20px}
+.icw svg{grid-area:1/1}
+.icw svg:last-child,.icw.on svg:first-child{opacity:0}
+.icw.on svg:last-child{opacity:1}
+.icw.swap svg:first-child,.icw.swapback svg:last-child{animation:icOut .1s ease-out both}
+.icw.swap svg:last-child,.icw.swapback svg:first-child{animation:icIn .14s ease-out both}
+@keyframes icIn{from{opacity:0}to{opacity:1}}
+@keyframes icOut{from{opacity:1}to{opacity:0}}
 
 .rb .files{display:grid;gap:var(--s3)}
 .rb .file{display:flex;align-items:center;gap:var(--s3);min-width:0;padding:var(--s3);border-radius:12px;background:var(--bg)}
@@ -203,7 +216,7 @@ body{margin:0;background:var(--bg);color:var(--text);font:400 17px/27px var(--sa
 @media (min-width:560px){
   .rb{padding-inline:max(24px,50% - 480px)}
   .rb.sk{padding-inline:max(24px,50% - 360px)}
-  .rb:not(.center,.sk)>:is(h1,.by,.src,.gone),.rb :is(.rais,.card)>:not(.tbl,pre){max-width:720px;margin-inline:auto}
+  .rb:not(.center,.sk)>:is(h1,.by,.src,.gone),.rb :is(.rais,.card)>:not(.tbl,.codebox){max-width:720px;margin-inline:auto}
   .composer{padding-inline:max(20px,50% - 484px,612px - 100%)}
 }
 /* The skeleton's bars stand in the text column; its card blocks are as wide as the cards that replace them. */

@@ -548,16 +548,6 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return toIdea(rows[0]!);
   }
 
-  async takeIdeaProposal(telegramUserId: number, day: string, cap: number): Promise<boolean> {
-    const counted = await this.prisma.$queryRaw<{ proposals: number }[]>`
-      INSERT INTO "idea_proposal_daily_usage" ("telegram_user_id", "day", "proposals")
-      SELECT ${BigInt(telegramUserId)}, ${day}, 1 WHERE ${cap} > 0
-      ON CONFLICT ("telegram_user_id", "day") DO UPDATE SET "proposals" = "idea_proposal_daily_usage"."proposals" + 1
-      WHERE "idea_proposal_daily_usage"."proposals" < ${cap}
-      RETURNING "proposals"`;
-    return counted.length > 0;
-  }
-
   async listIdeas(filter: IdeaFilter): Promise<Idea[]> {
     const status = filter.status === undefined ? Prisma.empty : Prisma.sql`AND "status" = ${filter.status}`;
     const notified = filter.notified === undefined ? Prisma.empty : filter.notified ? Prisma.sql`AND "notified_at" IS NOT NULL` : Prisma.sql`AND "notified_at" IS NULL`;
@@ -581,10 +571,6 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   purgeIdeas(before: Date): Promise<number> {
     return this.prisma.$executeRaw`DELETE FROM "ideas" WHERE "status" <> 'new' AND "decided_at" < ${before}`;
-  }
-
-  async pruneIdeaProposalUsage(beforeDay: string): Promise<number> {
-    return this.prisma.$executeRaw`DELETE FROM "idea_proposal_daily_usage" WHERE "day" < ${beforeDay}`;
   }
 
   async claimJobRun(key: string, at: Date): Promise<boolean> {

@@ -7,7 +7,7 @@ export const PRESS_MS = 120;
 export const LIFT_MS = 220;
 /** A finger that travels this far is scrolling or swiping, not pressing. */
 const SLOP_PX = 10;
-const CONTROLS = 'button,a,summary,[role="button"],[role="radio"],[role="menuitem"],[role="slider"],[data-action="select"]';
+const CONTROLS = 'button,a,summary,[role="button"],[role="radio"],[role="menuitem"],[role="slider"]';
 
 export function watchPresses(doc) {
   let held = null;
