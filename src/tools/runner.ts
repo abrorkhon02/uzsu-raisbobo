@@ -55,7 +55,7 @@ import { groupMessageUrl, mentionToken } from '../format/links';
 import { AssigneeFinder, handleOf, joinedNames, missClauses, personWithHandle, type AssigneeMiss } from './assignee';
 import { dueDateFor } from './dueDates';
 import { countEmptyLookup } from './emptyLookups';
-import { detailsNote, namedColumn, NewTaskColumns, proposableLabels, resolveState, type Lacking } from './newTask';
+import { detailsNote, fitLabels, namedColumn, NewTaskColumns, proposableLabels, resolveState, type Lacking } from './newTask';
 import { GUEST_CHECK_FAILED, guestMeetings, NOT_A_GUEST } from './guestMeetings';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
 import { CARD_MARGIN } from '../services/batchPages';
@@ -261,6 +261,8 @@ export interface TurnFacts {
   country?: Promise<'DE' | 'UK' | null>;
   /** Set once the turn's status_round started sending; a second call in the turn is refused. */
   statusRoundSent?: boolean;
+  /** The asker only named the bot under somebody else's words: nobody is invited or emailed on them. */
+  taggedOthers?: true;
   /** A new task of this turn lacked a priority or labels and was sent back once; the next call goes through as it is. */
   detailsAsked?: true;
   /** Every file of the turn is in the message it replies to: the person may still ask to forget that message. */
@@ -373,6 +375,13 @@ const ROUTINE_HOLDS_KEY = 'Not saved: a routine holds no access key of any feedb
 
 /** The tools that let the answer ping people; refused in a turn with a file or search results. */
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
+
+/** The tools whose card invites or emails people: none in a turn of a bare tag under somebody else's words. */
+const TAGGED_REFUSED: ReadonlySet<string> = new Set(['linear_invite', 'create_meeting', 'update_meeting']);
+
+/** What the model hears back for one of them. */
+export const TAGGED_TURN_REFUSAL =
+  'Not done: the person only tagged you under somebody else\'s message, and nobody is invited or emailed on its words. Nothing was proposed. Tell them to ask for it in their own words.';
 
 /** What the model hears back for status_round refused in a turn with a file, search results or another person's recording. */
 export const STATUS_ROUND_TURN_REFUSAL = 'Status rounds are not available in a turn with a file, search results or another person\'s recording. Nothing was sent.';
@@ -600,7 +609,7 @@ function resolveLabels(available: readonly LinearLabel[], names: readonly string
   for (const name of names) {
     const label = available.find((candidate) => candidate.name.trim().toLowerCase() === name.trim().toLowerCase());
     if (!label) {
-      const names = available.map((candidate) => candidate.name).sort((a, b) => a.localeCompare(b));
+      const names = available.filter((candidate) => candidate.retired !== true).map((candidate) => candidate.name).sort((a, b) => a.localeCompare(b));
       const more = names.length > MAX_LABEL_NAMES_SHOWN ? ` (+${names.length - MAX_LABEL_NAMES_SHOWN} more)` : '';
       const list = names.slice(0, MAX_LABEL_NAMES_SHOWN).join(', ');
       throw new ToolInputError(`no label "${truncate(name, MAX_LABEL_NAME_CHARS)}" exists for this team; ${list === '' ? 'it has no labels' : `use one of: ${list}${more}`}`);
@@ -608,14 +617,6 @@ function resolveLabels(available: readonly LinearLabel[], names: readonly string
     if (!found.some((known) => known.id === label.id)) found.push(label);
   }
   return found;
-}
-
-/** Two labels of a group that takes only one cannot be on one task. */
-function refuseTwoOfAGroup(labels: readonly LinearLabel[]): void {
-  for (const [index, label] of labels.entries()) {
-    const other = labels.slice(0, index).find((known) => known.group?.single === true && known.group.id === label.group?.id);
-    if (other) throw new ToolInputError(`labels "${other.name}" and "${label.name}" are both in the group "${label.group!.name}"; a task takes one of them`);
-  }
 }
 
 /** An input the tool refuses. `problem` may be shown to the person; `hint` tells the model what to call next and stays in the tool result. */
@@ -897,6 +898,10 @@ export class ToolRunner {
     if (fileTurn && FILE_TURN_REFUSED.has(name) && !mayForget) {
       this.options.logger.warn({ event: 'file_turn_tool_refused', tool: name }, 'tool refused in a file turn');
       return fail(FILE_TURN_REFUSAL);
+    }
+    if (context.turn?.taggedOthers === true && TAGGED_REFUSED.has(name)) {
+      this.options.logger.warn({ event: 'tagged_turn_tool_refused', tool: name }, 'tool refused in a tag under others\' words');
+      return fail(TAGGED_TURN_REFUSAL);
     }
     if ((name === 'set_reminder' || name === 'cancel_reminder') && context.turn?.othersText === true && ![context.turn.askerText, context.turn.askedBefore].some((words) => asksForReminder(words ?? '', name === 'set_reminder' ? 'set' : 'cancel'))) {
       this.options.logger.warn({ event: 'reminder_tool_refused', tool: name }, 'reminder tool refused: the person did not ask for it');
@@ -2881,8 +2886,9 @@ export class ToolRunner {
     const missing = await this.askForDetails(name, taken, scope, context);
     if (missing !== null) return { missing };
     if (name === 'linear_batch') return { ...(await this.buildBatch(taken as ToolInput<'linear_batch'>, askerName, scope, context)), moved };
-    const payload = await this.buildPayload(name, taken, askerName, scope, context);
-    return { payload, notes: [], moved, askDue: name === 'create_issue' && lacksDueDate(taken as ToolInput<'create_issue'>) };
+    const notes: string[] = [];
+    const payload = await this.buildPayload(name, taken, askerName, scope, context, notes);
+    return { payload, notes, moved, askDue: name === 'create_issue' && lacksDueDate(taken as ToolInput<'create_issue'>) };
   }
 
   /**
@@ -2912,8 +2918,9 @@ export class ToolRunner {
 
   /**
    * The one answer for every new task of a call that lacks a priority or labels, once per turn; null when nothing is
-   * missing. A task the due date question holds back is not asked about, and one whose team cannot be resolved is left to
-   * the builder, which says why.
+   * missing. A label the team does not have, or a second one of a group that takes one, counts as missing. A task the
+   * due date question holds back is not asked about, and one whose team cannot be resolved is left to the builder, which
+   * says why.
    */
   private async askForDetails(name: ToolName, input: unknown, scope: OfficerScope | null, context: ToolContext): Promise<string | null> {
     const turn = context.turn;
@@ -2930,7 +2937,7 @@ export class ToolRunner {
     for (const { step, value } of creates) {
       const noPriority = value.priority === undefined;
       const noLabels = value.labels === undefined && value.no_labels !== true;
-      if (!noPriority && !noLabels) continue;
+      if (!noPriority && !noLabels && value.labels === undefined) continue;
       let choice: Awaited<ReturnType<ToolRunner['findTeam']>>;
       try {
         choice = await this.findTeam(value.team, scope);
@@ -2939,17 +2946,43 @@ export class ToolRunner {
         continue;
       }
       const { id, name: teamName } = choice.team;
-      if (noLabels && !teamLabels.has(id)) {
-        // A team whose labels cannot be read, or that has none to propose, is not asked for them.
-        teamLabels.set(id, proposableLabels(await this.options.linear.listTeamLabels(id).catch(() => [])));
+      const team = choice.workspaceCount > 1 ? `${choice.workspace}: ${teamName}` : teamName;
+      let available: LinearLabel[] | null = null;
+      if (noLabels || value.labels !== undefined) {
+        // A team whose labels cannot be read is not asked for them, and none it was given is judged.
+        available = await this.options.linear.listTeamLabels(id).catch(() => null);
+        teamLabels.set(id, proposableLabels(available ?? []));
       }
       const labels = noLabels && teamLabels.get(id)!.length > 0;
-      const team = choice.workspaceCount > 1 ? `${choice.workspace}: ${teamName}` : teamName;
-      if (noPriority || labels) lacking.push({ ...(step === undefined ? {} : { step }), teamId: id, team, priority: noPriority, labels });
+      const unfit: string[] = [];
+      if (value.labels !== undefined && available !== null) {
+        const fitted = fitLabels(available, value.labels);
+        unfit.push(...fitted.unknown.map((label) => `"${truncate(label, MAX_LABEL_NAME_CHARS)}" does not exist in ${team}`));
+        unfit.push(...fitted.clashes.map(({ kept, dropped }) => `"${kept.name}" and "${dropped.name}" are both in the group "${dropped.group!.name}", which takes one`));
+      }
+      if (noPriority || labels || unfit.length > 0) lacking.push({ ...(step === undefined ? {} : { step }), teamId: id, team, priority: noPriority, labels, unfit });
     }
     if (lacking.length === 0) return null;
     turn.detailsAsked = true;
     return detailsNote(lacking, teamLabels);
+  }
+
+  /**
+   * The labels of a new task. One that does not fit is left off and never costs the task or the card; `notes` says so
+   * when the asker's own words hold its name, and theirs is the one kept of two of a group.
+   */
+  private async labelsFor(value: ToolInput<'create_issue'>, team: LinearTeam, context: ToolContext | null, notes: string[]): Promise<LinearLabel[]> {
+    if (value.labels === undefined) return [];
+    const typed = context?.turn?.askerText ?? '';
+    const written = (name: string): boolean => writtenIn(typed, name, false);
+    const names = [...value.labels].sort((a, b) => Number(written(b)) - Number(written(a)));
+    const { fit, unknown, clashes } = fitLabels(await this.options.linear.listTeamLabels(team.id), names);
+    const task = `"${truncate(singleLine(value.title), MAX_COMPACT_TITLE_CHARS)}"`;
+    notes.push(
+      ...unknown.filter(written).map((name) => `No label "${truncate(name, MAX_LABEL_NAME_CHARS)}" exists in team ${team.name}, so ${task} has it left off.`),
+      ...clashes.filter(({ dropped }) => written(dropped.name)).map(({ kept, dropped }) => `${task} takes only one label of the group "${dropped.group!.name}": "${kept.name}" is on it, "${dropped.name}" is not.`),
+    );
+    return fit;
   }
 
   /** The column of a new task: the one the person named, else the team's own choice. */
@@ -3097,7 +3130,7 @@ export class ToolRunner {
     return { kind: 'update_issue', askerName, ...this.ref(issue, askerName), ...change };
   }
 
-  private async buildPayload(name: ToolName, input: unknown, askerName: string, scope: OfficerScope | null, context: ToolContext | null = null): Promise<ActionPayload> {
+  private async buildPayload(name: ToolName, input: unknown, askerName: string, scope: OfficerScope | null, context: ToolContext | null = null, notes: string[] = []): Promise<ActionPayload> {
     switch (name) {
       case 'set_due_date': {
         const { identifier, due_date } = input as ToolInput<'set_due_date'>;
@@ -3125,7 +3158,7 @@ export class ToolRunner {
       case 'add_comment':
         return this.buildComment(askerName, input as ToolInput<'add_comment'>, scope);
       case 'create_issue':
-        return this.buildCreate(askerName, input as ToolInput<'create_issue'>, scope, context);
+        return this.buildCreate(askerName, input as ToolInput<'create_issue'>, scope, context, this.newReads(), notes);
       default:
         throw new ToolInputError('not a write tool');
     }
@@ -3144,6 +3177,7 @@ export class ToolRunner {
     scope: OfficerScope | null,
     context: ToolContext | null,
     reads: BuildReads = this.newReads(),
+    notes: string[] = [],
   ): Promise<Extract<ActionPayload, { kind: 'create_issue' }>> {
     const choice = await this.findTeam(value.team, scope);
     const source = value.from_reply === true && context !== null ? sourceLink(context) : null;
@@ -3154,9 +3188,11 @@ export class ToolRunner {
       assigneeId = user.id;
       assigneeName = user.name;
     }
-    const labels = value.labels === undefined ? [] : resolveLabels(await this.options.linear.listTeamLabels(choice.team.id), value.labels);
-    refuseTwoOfAGroup(labels);
+    const labelNotes: string[] = [];
+    const labels = await this.labelsFor(value, choice.team, context, labelNotes);
     const column = await this.columnFor(value.state, choice.team);
+    // Only for a task that is built: one that fails above says why it is not on the card.
+    notes.push(...labelNotes);
     return {
       kind: 'create_issue',
       askerName,
@@ -3198,9 +3234,10 @@ export class ToolRunner {
     const hints = new Set<string>();
     const reads = this.newReads();
     let askDue = false;
+    const labelNotes: string[] = [];
     for (const step of onCard) {
       try {
-        steps.push(await this.buildStep(askerName, step, scope, context, reads));
+        steps.push(await this.buildStep(askerName, step, scope, context, reads, labelNotes));
         if (step.action === 'create' && lacksDueDate(step)) askDue = true;
       } catch (error) {
         const reason = stepProblem(error);
@@ -3216,6 +3253,7 @@ export class ToolRunner {
     const notes = [...leftOff].map(([problem, off]) => `Not done: ${joinedNames(off, 'and')}: ${problem}`);
     if (misses.length > 0) throw new ToolInputError(`No card yet: ${[`${missClauses(misses, true).join('. ')}.`, ...notes.map((note) => `${note}.`)].join(' ')} ${CORRECT_NAMES}`);
     if (steps.length * 2 < onCard.length) throw new ToolInputError(`${steps.length === 0 ? 'Nothing' : 'Only a few changes'} could be resolved, so no card was posted. ${notes.join(' ')}`, hints.size === 0 ? undefined : [...hints].join('; '));
+    notes.push(...labelNotes);
     const left = input.steps.length - onCard.length;
     if (left > 0) notes.push(`${left} more ${left === 1 ? 'change is' : 'changes are'} not on this card; send ${left === 1 ? 'it' : 'them'} in your next message.`);
     const payload: BatchPayload = { kind: 'linear_batch', askerName, steps, ...(input.not_included === undefined ? {} : { notIncluded: input.not_included }) };
@@ -3233,10 +3271,11 @@ export class ToolRunner {
     scope: OfficerScope | null,
     context: ToolContext,
     reads: BuildReads,
+    notes: string[],
   ): Promise<BatchStep> {
     switch (step.action) {
       case 'create': {
-        const { kind: _kind, askerName: _askerName, ...fields } = await this.buildCreate(askerName, step, scope, context, reads);
+        const { kind: _kind, askerName: _askerName, ...fields } = await this.buildCreate(askerName, step, scope, context, reads, notes);
         return { action: 'create', ...fields };
       }
       case 'update': {

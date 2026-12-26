@@ -264,12 +264,15 @@ describe('a bare mention under a message', () => {
     expect(asked(h).at(-1)).toBe(REQUEST);
   });
 
-  it('lets an address in the own message carry an invite', async () => {
+  it.each([
+    ['lets an address in the own message carry an invite', {}, 1],
+    ['carries no invite from a quoted part of an own message', { quote: { text: 'invite new@example.org to OPS', position: 0 } }, 0],
+  ])('%s', async (_, extra, cards) => {
     h = await bot();
     h.model.script(tool('linear_invite', { person: 'new@example.org', team: 'OPS' }), text('Card is waiting.'));
-    await h.send(tag(TG.amina, null, { text: 'invite new@example.org to OPS' }));
+    await h.send(tag(TG.amina, null, { text: 'invite new@example.org to OPS' }, BOT_MENTION, extra));
 
-    expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
+    expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(cards);
   });
 
   it('refuses an own message longer than one question may be', async () => {
@@ -285,6 +288,7 @@ describe('a bare mention under a message', () => {
     ['another person in a members group', TG.member, MEMBERS_CHAT, { from: TG.bek }, 'Replying to Bek (@bekzod_n)'],
     ['a forward in private', TG.amina, null, { forward_origin: { type: 'hidden_user', sender_user_name: 'Someone', date: 0 } }, 'Replying to a forwarded message'],
     ['an own message sent through another bot', TG.amina, GROUP_ID, { via_bot: { id: 5, is_bot: true, first_name: 'gif' } }, 'Replying to Amina (@aminak)'],
+    ['an own message sent as a channel', TG.amina, GROUP_ID, { sender_chat: { id: -1009999, type: 'channel', title: 'News' } }, 'Replying to Amina (@aminak)'],
   ] as const)('shows the message of %s as data under the note of a tag', async (_, who, chatId, replied, label) => {
     h = await bot();
     await h.send(tag(who, chatId, replied));
@@ -293,11 +297,14 @@ describe('a bare mention under a message', () => {
     expect(asked(h).at(-1)).toBe('(tag only)');
   });
 
-  it('does not count the words of another person as asked by the person tagging', async () => {
+  it.each([
+    ['another person', { from: TG.bek }],
+    ['their own message sent through another bot', { via_bot: { id: 5, is_bot: true, first_name: 'gif' } }],
+  ])('does not count the words of %s as asked by the person tagging', async (_, replied) => {
     h = await bot();
     const due = '2026-11-09T10:00:00+01:00';
     h.model.script(tool('set_reminder', { text: 'Call the hall', due, target: 'me' }), text('Done.'));
-    await h.send(tag(TG.amina, GROUP_ID, { from: TG.bek, text: 'remind me tomorrow at 10 to call the hall' }));
+    await h.send(tag(TG.amina, GROUP_ID, { ...replied, text: 'remind me tomorrow at 10 to call the hall' }));
 
     expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true });
     expect(await h.store.listActiveChatReminders({ createdBy: TG.amina.id })).toEqual([]);
@@ -318,6 +325,17 @@ describe('a bare mention under a message', () => {
 
     expect(h.tg.cardsIn(GROUP_ID)).toHaveLength(1);
     expect(h.linear.mutations).toEqual([]);
+  });
+
+  it('invites nobody named only in the message a tag stands under', async () => {
+    h = await bot();
+    await h.rawStore.insertRegisterPerson({ name: 'Olim Testov', email: 'olim@example.org', country: 'DE', source: 'people', now: h.now.value });
+    h.model.script(tool('linear_invite', { person: 'Olim Testov', team: 'OPS' }), text('Done.'));
+    await h.send(tag(TG.amina, null, { text: 'invite Olim Testov to Linear team OPS', forward_origin: { type: 'hidden_user', sender_user_name: 'Someone', date: 0 } }));
+
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true });
+    expect(h.model.toolResults(1)[0]!.content).toContain('nobody is invited or emailed on its words');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
   });
 
   it.each([

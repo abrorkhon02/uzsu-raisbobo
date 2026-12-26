@@ -307,7 +307,7 @@ export class HttpLinearClient implements LinearClient {
       const data: { issueLabels?: { nodes?: unknown[]; pageInfo?: unknown } } = await this.request(
         `query TeamLabels($team: ID, $after: String) {
            issueLabels(filter: { or: [{ team: { id: { eq: $team } } }, { team: { null: true } }] }, first: 100, after: $after) {
-             nodes { id name isGroup parent { id name groupType } }
+             nodes { id name isGroup retiredBy { id } parent { id name groupType } }
              pageInfo { hasNextPage endCursor }
            }
          }`,
@@ -1017,7 +1017,8 @@ function parseLabel(value: unknown): LinearLabel | null {
   const groupName = str(parent?.name);
   // Only a group that says so takes one label; Linear itself refuses what it does not take.
   const single = parent?.groupType === 'singleSelect';
-  return { id, name, ...(groupId && groupName ? { group: { id: groupId, name: groupName, ...(single ? { single: true as const } : {}) } } : {}) };
+  const retired = str(asObject(node.retiredBy)?.id) !== null;
+  return { id, name, ...(retired ? { retired: true as const } : {}), ...(groupId && groupName ? { group: { id: groupId, name: groupName, ...(single ? { single: true as const } : {}) } } : {}) };
 }
 
 function parseState(value: unknown): LinearState | null {

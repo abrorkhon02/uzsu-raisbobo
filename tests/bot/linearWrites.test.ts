@@ -639,16 +639,15 @@ describe('steps that did not go through are never out of sight', () => {
   });
 
   it('names every step left off the card of an officer, past the 1200 characters their details may have', async () => {
-    const { h, linear, propose } = await officer();
-    linear.labels['team-ops'] = ['Venue', 'Forms', 'Outreach'].map((name) => ({ id: `label-${name}`, name: `${name} work of the winter meetup volunteers` }));
+    const { h, propose } = await officer();
     const title = (n: number): string => `Collect the signed membership forms of circle number ${n} before Friday`;
-    // Half of the steps fail, the most a card is still posted with; every label gives its own reason.
-    const steps = Array.from({ length: 10 }, (_, index) => ({ action: 'create', team: 'OPS', title: title(index + 1), ...(index < 5 ? {} : { labels: [`Desk of the volunteer who looks after circle ${index + 1}`] }) }));
+    // Half of the steps fail, the most a card is still posted with; every column gives its own reason.
+    const steps = Array.from({ length: 10 }, (_, index) => ({ action: 'create', team: 'OPS', title: title(index + 1), ...(index < 5 ? {} : { state: `Desk of the volunteer who looks after meetup circle no ${index + 1}` }) }));
 
     await propose('linear_batch', { steps });
 
     const notes = h.tg.textsTo(GROUP_ID).slice(-2).join('\n').split('\n').filter((line) => line.startsWith('Not done: '));
-    expect(notes.map((line) => /^Not done: create "(.*?)": no label/.exec(line)?.[1])).toEqual([6, 7, 8, 9, 10].map(title));
+    expect(notes.map((line) => /^Not done: create "(.*?)": team Operations has no column/.exec(line)?.[1])).toEqual([6, 7, 8, 9, 10].map(title));
     expect(notes.join('\n').length).toBeGreaterThan(1200);
   });
 });

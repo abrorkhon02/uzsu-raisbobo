@@ -299,6 +299,16 @@ describe('what the turn of a complaint noted about the person', () => {
     expect((await chatRows()).join()).not.toMatch(/regatta|sails/i);
   });
 
+  it('takes no card from the name of Rais alone under a complaint', async () => {
+    const h = await world();
+    h.model.script(text('I hear you.'));
+    await h.send(privateText(TG.bek, WORDS));
+    h.model.script(tool('propose_feedback', { kind: 'FEEDBACK', country: 'DE', persons: [] }));
+    await h.send(privateText(TG.bek, BOT_MENTION, { reply_to_message: { message_id: 900, date: 0, chat: privateChat(TG.bek), from: TG.bek, text: WORDS } }));
+
+    expect(sentTo(h, TG.bek.id)).toEqual(['I hear you.', 'Write it as text after /feedback.']);
+  });
+
   it('leaves no row of a caption either, though a caption gets no card', async () => {
     const h = await world();
     h.tg.addFile('photo-1', Buffer.from('fake-jpeg-bytes'));

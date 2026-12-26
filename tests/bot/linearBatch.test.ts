@@ -1166,6 +1166,25 @@ describe('the Telegram card of several new tasks', () => {
     expect(card.buttons.map((button) => button.text)).toEqual(['✅ Create 4', 'Cancel']);
   });
 
+  it.each([
+    ['two boards', ['OPS', 'IT'], [undefined, undefined], ['New task for 2 people', '<b>Test task</b>', 'no date', '', '<b>Operations:</b> Nodira · column Todo', '<b>Germany IT:</b> Farrux · column Request']],
+    ['one board', ['OPS', 'OPS'], [undefined, 'backlog'], ['2 new tasks', 'Operations', '1. <b>Test task</b>', 'Nodira · no date · column Todo', '2. <b>Test task</b>', 'Farrux · no date · column Backlog']],
+  ])('keeps the columns of one task for several people apart on %s', async (_what, teams, states, lines) => {
+    const people = ['Nodira', 'Farrux'];
+    const linear = new FakeLinear({
+      users: people.map((name, index) => ({ id: `lu-card-${index}`, name, email: `card${index}@uzsu.example` })),
+      states: {
+        'team-ops': [{ id: 'ops-backlog', name: 'Backlog', type: 'backlog', position: 0 }, { id: 'ops-todo', name: 'Todo', type: 'unstarted', position: 1 }],
+        'team-it': [{ id: 'it-request', name: 'Request', type: 'unstarted', position: 0 }],
+      },
+    });
+    h = await createHarness({ linearClient: linear });
+
+    const card = await proposed([], people.map((assignee, index) => ({ action: 'create', team: teams[index], title: 'Test task', assignee, no_due_date: true, state: states[index] })));
+
+    expect(card.html).toBe(lines.join('\n'));
+  });
+
   it('numbers different new tasks with owner and day under each title, the shared team once', async () => {
     const card = await proposed(
       ['Nodira', 'Farrux'],
@@ -1279,6 +1298,7 @@ describe('a new task comes with its column, priority and labels', () => {
     const labels = [
       { id: 'label-event', name: 'Event' },
       { id: 'label-blocked', name: 'Blocked' },
+      { id: 'label-feature', name: 'Feature', retired: true as const },
       { id: 'label-merge', name: 'merge-order-1' },
       { id: 'label-red', name: 'Red', group: { id: 'group-flag', name: 'Flag' } },
       { id: 'label-web', name: 'Web', group: { id: 'group-area', name: 'Area', single: true as const } },
@@ -1320,14 +1340,17 @@ describe('a new task comes with its column, priority and labels', () => {
     expect((await createdWith({ target, linear }, {})).stateId).toBe('ops-todo');
   });
 
-  it('lets an officer whose create comes after the last round still make the card once it is complete', async () => {
+  it.each([
+    ['has no priority or labels', {}],
+    ['has a label the team does not have', { priority: 'low', labels: ['Marketing'] }],
+  ])('lets an officer whose create after the last round %s still make the card', async (_what, input) => {
     const { target, officer } = await officerHarness();
-    const task = { team: 'OPS', title: 'Print posters' };
+    const task = { team: 'OPS', title: 'Print posters', ...input };
     target.model.script(tool('list_teams'), tool('list_issues'), bareTools({ name: 'create_issue', input: task }), tool('create_issue', task), text(''));
 
     await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} a task: print posters`));
 
-    expect(target.tg.cardsIn(GROUP_ID).map((card) => card.text)).toEqual(['Create issue in Operations\n\nPrint posters\nColumn: Todo']);
+    expect(target.tg.cardsIn(GROUP_ID).map((card) => card.text.split('\n').slice(0, 4).join('\n'))).toEqual(['Create issue in Operations\n\nPrint posters\nColumn: Todo']);
   });
 
   it('runs a card stored before cards carried a column', async () => {
@@ -1349,14 +1372,42 @@ describe('a new task comes with its column, priority and labels', () => {
     expect(target.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['Create issue in Operations\n\nPrint posters\nColumn: Todo\nPriority: Low\nLabels: Finance, Cooperation']);
   });
 
-  it('refuses two labels of a group that takes one', async () => {
-    const group = { id: 'group-area', name: 'Area', single: true as const };
-    const target = await createHarness({ linearClient: new FakeLinear({ labels: { 'team-ops': [{ id: 'label-web', name: 'Web', group }, { id: 'label-hall', name: 'Hall', group }] } }) });
-    target.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters', labels: ['Web', 'Hall'] }), text('One of them.'));
+  const AREA = { id: 'group-area', name: 'Area', single: true as const };
+  const TEAM_LABELS = [
+    { id: 'label-web', name: 'Web', group: AREA },
+    { id: 'label-hall', name: 'Hall', group: AREA },
+    { id: 'label-feature', name: 'Feature', retired: true as const },
+  ];
 
-    await target.send(privateText(TG.amina, 'a task'));
+  it.each([
+    ['two of a group that takes one', 'a task', ['Web', 'Hall'], '"Web" and "Hall" are both in the group "Area", which takes one', ['Web'], []],
+    ['two of a group, both written by the asker', 'a task for Web and Hall', ['Web', 'Hall'], '"Web" and "Hall" are both in the group "Area", which takes one', ['Web'], ['"Print posters" takes only one label of the group "Area": "Web" is on it, "Hall" is not.']],
+    ['two of a group, the second written by the asker', 'a Hall task', ['Web', 'Hall'], '"Web" and "Hall" are both in the group "Area", which takes one', ['Hall'], []],
+    ['one the team does not have', 'a task', ['Marketing', 'Web'], '"Marketing" does not exist in Operations', ['Web'], []],
+    ['a retired one the asker wrote', 'a Feature task', ['Feature'], '"Feature" does not exist in Operations', [], ['No label "Feature" exists in team Operations, so "Print posters" has it left off.']],
+  ])('asks once about labels that are %s, then opens the card without what does not fit', async (_what, typed, labels, why, kept, said) => {
+    const target = await createHarness({ linearClient: new FakeLinear({ labels: { 'team-ops': TEAM_LABELS } }) });
+    const call = { name: 'create_issue', input: { team: 'OPS', title: 'Print posters', priority: 'low', labels } };
+    target.model.script(bareTools(call), bareTools(call), text('Card is waiting.'));
 
-    expect(toolResult(target.model)).toContain('labels \\"Web\\" and \\"Hall\\" are both in the group \\"Area\\"; a task takes one of them');
-    expect(target.tg.cardsIn(TG.amina.id)).toEqual([]);
+    await target.send(privateText(TG.amina, typed));
+
+    expect((JSON.parse(toolResult(target.model)) as { note: string }).note).toContain(`labels cannot be used: ${why}. They count as missing: give names from the list, or no_labels true. Labels of Operations: Hall (group Area, one of it), Web (group Area, one of it).`);
+    expect(target.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([['Create issue in Operations', '', 'Print posters', 'Column: Todo', 'Priority: Low', ...(kept.length === 0 ? [] : [`Labels: ${kept.join(', ')}`])].join('\n')]);
+    // Beside the card only the lines the code adds are sent.
+    expect(target.tg.textsTo(TG.amina.id).slice(1)).toEqual(said);
+  });
+
+  it('keeps a task of a list on the card when its label does not exist', async () => {
+    const steps = [
+      { action: 'create', team: 'OPS', title: 'Print posters', priority: 'low', labels: ['Marketing'] },
+      { action: 'create', team: 'OPS', title: 'Order tea', priority: 'low', labels: ['Event'] },
+    ];
+    const call = { name: 'linear_batch', input: { steps } };
+    h.model.script(bareTools(call), bareTools(call), text('Card is waiting.'));
+
+    await h.send(privateText(TG.amina, 'two tasks'));
+
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['2 new tasks\nOperations · column Todo · priority Low\n1. Print posters\nno date\n2. Order tea\nno date · label Event']);
   });
 });

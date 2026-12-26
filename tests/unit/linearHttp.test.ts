@@ -237,8 +237,9 @@ describe('HttpLinearClient', () => {
         data: {
           issueLabels: {
             nodes: [
-              { id: 'l1', name: 'Event', isGroup: false },
+              { id: 'l1', name: 'Event', isGroup: false, retiredBy: null },
               { id: 'l2', name: 'Priority', isGroup: true },
+              { id: 'l6', name: 'Bug', isGroup: false, retiredBy: { id: 'u1' } },
               { id: 'bad', name: '' },
             ],
             pageInfo: { hasNextPage: true, endCursor: 'c1' },
@@ -261,6 +262,7 @@ describe('HttpLinearClient', () => {
 
     expect(await linear.listTeamLabels('t1')).toEqual([
       { id: 'l1', name: 'Event' },
+      { id: 'l6', name: 'Bug', retired: true },
       { id: 'l3', name: 'design', group: { id: 'g1', name: 'Area', single: true } },
       { id: 'l4', name: 'Finance', group: { id: 'g2', name: 'Department' } },
       { id: 'l5', name: 'Berlin', group: { id: 'g3', name: 'Region' } },
@@ -273,6 +275,7 @@ describe('HttpLinearClient', () => {
     expect(sent[0]!.query).toContain('filter: { or: [{ team: { id: { eq: $team } } }, { team: { null: true } }] }');
     expect(sent[0]!.query).toContain('isGroup');
     expect(sent[0]!.query).toContain('parent { id name groupType }');
+    expect(sent[0]!.query).toContain('retiredBy { id }');
   });
 
   it('reads the labels of an issue, bounds the nested connection and gives no names when there are more', async () => {

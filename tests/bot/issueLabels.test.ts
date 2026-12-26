@@ -67,16 +67,14 @@ describe('labels', () => {
     expect(created[0]!.args[0]).toMatchObject({ teamId: 'team-ops', labelIds: ['label-high-prio', 'label-design'] });
   });
 
-  it('refuses an unknown label with the available names and posts no card', async () => {
+  it('answers an unknown label with the available names and posts no card yet', async () => {
     h.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters', labels: ['Nonsense'] }), text('No card.'));
     await h.send(privateText(TG.amina, 'new issue'));
 
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
-    const error = h.model.toolResults(1)[0]!;
-    expect(error.is_error).toBe(true);
-    expect(error.content as string).toContain('High Prio');
-    expect(error.content as string).toContain('Event');
-    expect(error.content as string).toContain('design');
+    const { note } = JSON.parse(h.model.toolResults(1)[0]!.content as string) as { note: string };
+    expect(note).toContain('"Nonsense" does not exist in Operations');
+    expect(note).toContain('Labels of Operations: design, Event, High Prio.');
     expect(h.linear.mutations).toEqual([]);
   });
 

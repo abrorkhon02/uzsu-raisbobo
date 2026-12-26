@@ -448,7 +448,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     // A forward, another person's recording, or an uploaded audio or video file, is untrusted input like a file: no pinging in that turn.
     const untrusted = forwarded.length > 0 || voices.some(untrustedVoice(from.id));
     if (untrusted || launch.pointed === 'others') closePings(facts.pings);
-    if (launch.othersWords) facts.othersText = true;
+    if (launch.pointed === 'others') facts.taggedOthers = true;
+    if (launch.othersWords || launch.pointed === 'others') facts.othersText = true;
     return {
       ctx,
       options,

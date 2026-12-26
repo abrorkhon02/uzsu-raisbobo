@@ -952,7 +952,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'linear_batch',
-    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. ${EXEC_BATCH_LIMIT}; the reply names any step that could not be resolved or did not fit, so write nothing about them. What was asked for and you make no step of goes into not_included, which the card shows, never into a "Not done:" line. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. ${BATCH_CONFIRM_NOTE}`,
+    description: `Propose several Linear changes as ONE card: each step creates an issue, changes an existing issue (a new title, labels to add or remove, a new state, a new or cleared due date, a new or removed assignee, a new priority) or comments on one. Use it whenever one message asks for two or more Linear changes of any mix, for example one new issue per person: call it once with every step, never one card per change. ${EXEC_BATCH_LIMIT}; the reply names any step that could not be resolved or did not fit, so write nothing about them. What was asked for and you make no step of goes into not_included, which the card shows, never into a "Not done:" line. Each update step gives at least one change, and each issue has at most one update step. Invites are never steps. When correcting a card, repeat the column, priority and labels of each new task, but for what the person changes. ${BATCH_CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {
@@ -1008,7 +1008,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'create_issue',
-    description: `Propose a new Linear issue. ${CONFIRM_NOTE}`,
+    description: `Propose a new Linear issue. ${CONFIRM_NOTE} When correcting a card, repeat its column, priority and labels, but for what the person changes.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -1019,9 +1019,9 @@ export const TOOLS: Anthropic.Tool[] = [
         due_date: { type: 'string', description: 'YYYY-MM-DD.' },
         no_due_date: { type: 'boolean', description: 'true only when the asker said there is no date, or named none after being asked.' },
         priority: { type: 'string', enum: [...PRIORITY_CHOICES], description: 'Always choose one unless the person wants none (none). urgent: blocks people now or is due today or tomorrow. high: a fixed deadline within a week, or leadership waits. medium: normal work. low: nice to have, no date.' },
-        labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'Always give one to three label names that clearly fit, as Linear has them. Never one that states how things stand (Blocked, Approval needed, Flag, merge-order) unless the person says it.' },
+        labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'One to three label names that clearly fit, as Linear has them. Leave labels out on the first call unless you know the names of the team: the tool answers with them. Never one that states how things stand (Blocked, Approval needed, Flag, merge-order) unless the person says it.' },
         no_labels: { type: 'boolean', description: 'true when no label fits or the person wants none.' },
-        state: { type: 'string', description: 'Only when the person names a column: its name, or todo or backlog. Otherwise leave out.' },
+        state: { type: 'string', description: 'Only when the person names a column, or to repeat the column of a card you correct: its name, or todo or backlog. Otherwise leave out.' },
         from_reply: { type: 'boolean', description: 'true only when the issue is made from the message the person replied to. With an assignee and no due date, say in a few words that without a date nobody is reminded.' },
       },
       required: ['team', 'title'],

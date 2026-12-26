@@ -144,6 +144,8 @@ export class FeedbackChat {
     const from = words[0]?.from;
     // A case takes typed text only, so a caption or a voice message beside it is not left out in silence.
     if (from === undefined || words.length < turn.messageIds.length) return { state: 'line', text: turn.inTelegram ? copy.asText : copy.inApp };
+    const body = words.map(({ text }) => text).filter((text) => text !== '').join('\n').trim();
+    if (body === '') return { state: 'line', text: copy.asText };
     const open = this.drafts.get(turn.from);
     if (open !== undefined) {
       // It may stand far above, or be gone from the chat.
@@ -152,7 +154,6 @@ export class FeedbackChat {
     }
     const today = berlinDate(this.options.clock());
     if (this.offered.get(turn.from) === today) return { state: 'line', text: copy.offered };
-    const body = words.map(({ text }) => text).join('\n').trim();
     if (body.length > SENDER_TEXT_MAX) return { state: 'line', text: copy.tooLong(body.length) };
     const draft = draftOf(from, newChoices(body, proposal.kind, proposal.country));
     for (const name of new Set(proposal.persons)) if (!isFull(draft.choices)) await this.addPerson(draft, name);
@@ -236,7 +237,7 @@ export class FeedbackChat {
           this.asked.delete(id);
           if (draft !== undefined) draft.askedName = null;
         }
-        this.keepWords(message, from);
+        this.keepWords(message, from, ctx.me);
         return passOn(message, belonging, next);
     }
   }
@@ -439,13 +440,15 @@ export class FeedbackChat {
     this.taken.set(chatId, [...(this.taken.get(chatId) ?? []), ...ids].slice(-TAKEN_MAX));
   }
 
-  private keepWords(message: Message, from: User): void {
+  private keepWords(message: Message, from: User, me: BotContext['me']): void {
     const now = this.options.clock().getTime();
     const fresh = ({ at }: { at: number }): boolean => now - at < TYPED_MS;
     for (const [person, kept] of this.typed) if (!kept.some(fresh)) this.typed.delete(person);
     // The words of somebody else are nobody's feedback.
     if (message.text === undefined || message.forward_origin !== undefined || message.via_bot !== undefined) return;
-    this.typed.set(from.id, [...(this.typed.get(from.id) ?? []).filter(fresh), { id: message.message_id, from, text: message.text, at: now }].slice(-10));
+    // Rais's name alone is no words of a case; kept empty, so a text beside it still counts.
+    const text = message.text.trim().toLowerCase() === `@${me.username}`.toLowerCase() ? '' : message.text;
+    this.typed.set(from.id, [...(this.typed.get(from.id) ?? []).filter(fresh), { id: message.message_id, from, text, at: now }].slice(-10));
   }
 
   private async say(chatId: number, text: string, keyboard?: InlineKeyboard): Promise<void> {

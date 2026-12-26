@@ -15,7 +15,8 @@ const NEWEST_NOTE_HTML = [
   '<b>Rais 0.39</b> · 26 Dec 2026 · New tasks come complete',
   '<blockquote expandable>• Rais now proposes a priority and labels for every new task, and the card shows them with the column.',
   '• New tasks go to the To do column, unless the team really works from its backlog.',
-  '• Name a column, a priority or a label yourself and yours is used.</blockquote>',
+  '• Name a column, a priority or a label yourself and yours is used.',
+  '• Reply to a message with only his name, and Rais works on that message.</blockquote>',
 ].join('\n');
 
 const VERSION_0_1_HTML = [

@@ -94,7 +94,34 @@ export class NewTaskColumns {
 const STATE_LABEL = /^(blocked( \(old\))?|approval needed|flag|merge-order-.*)$/i;
 
 export const proposableLabels = (labels: readonly LinearLabel[]): LinearLabel[] =>
-  labels.filter((label) => !STATE_LABEL.test(label.name.trim()) && label.group?.name.trim().toLowerCase() !== 'flag');
+  labels.filter((label) => label.retired !== true && !STATE_LABEL.test(label.name.trim()) && label.group?.name.trim().toLowerCase() !== 'flag');
+
+const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Which of these label names a new task of the team can carry, taking them in order. */
+export interface FittedLabels {
+  fit: LinearLabel[];
+  /** Names the team has no label for, retired ones included. */
+  unknown: string[];
+  /** Labels left out because `kept`, of the same group, stands and the group takes one. */
+  clashes: { kept: LinearLabel; dropped: LinearLabel }[];
+}
+
+export function fitLabels(available: readonly LinearLabel[], names: readonly string[]): FittedLabels {
+  const fitted: FittedLabels = { fit: [], unknown: [], clashes: [] };
+  for (const name of names) {
+    const label = available.find((candidate) => candidate.retired !== true && sameName(candidate.name, name));
+    if (!label) {
+      fitted.unknown.push(name);
+      continue;
+    }
+    if (fitted.fit.some((known) => known.id === label.id)) continue;
+    const kept = fitted.fit.find((known) => label.group?.single === true && known.group?.id === label.group.id);
+    if (kept) fitted.clashes.push({ kept, dropped: label });
+    else fitted.fit.push(label);
+  }
+  return fitted;
+}
 
 /** The most label names one team is listed with. */
 const MAX_LABELS_LISTED = 40;
@@ -107,6 +134,8 @@ export interface Lacking {
   team: string;
   priority: boolean;
   labels: boolean;
+  /** Why labels it was given cannot stand on it; they count as missing. */
+  unfit: string[];
 }
 
 /** What the model is told when new tasks lack a priority or labels: one answer for all of them, never shown to a person. */
@@ -114,17 +143,19 @@ export function detailsNote(lacking: readonly Lacking[], teamLabels: ReadonlyMap
   const where = (of: readonly Lacking[]): string => (of.some((task) => task.step === undefined) ? '' : ` on step ${of.map((task) => task.step).join(', ')}`);
   const noPriority = lacking.filter((task) => task.priority);
   const noLabels = lacking.filter((task) => task.labels);
-  const lists = [...new Map(noLabels.map((task) => [task.teamId, task.team]))].map(([teamId, team]) => {
+  const unfit = lacking.filter((task) => task.unfit.length > 0);
+  const lists = [...new Map([...noLabels, ...unfit].map((task) => [task.teamId, task.team]))].map(([teamId, team]) => {
     const names = (teamLabels.get(teamId) ?? [])
       .map((label) => (label.group ? `${label.name} (group ${label.group.name}${label.group.single ? ', one of it' : ''})` : label.name))
       .sort((a, b) => a.localeCompare(b));
     const more = names.length > MAX_LABELS_LISTED ? ` (+${names.length - MAX_LABELS_LISTED} more)` : '';
-    return `Labels of ${team}: ${names.slice(0, MAX_LABELS_LISTED).join(', ')}${more}.`;
+    return names.length === 0 ? `${team} has no labels to choose.` : `Labels of ${team}: ${names.slice(0, MAX_LABELS_LISTED).join(', ')}${more}.`;
   });
   return [
     'No card yet. Choose these yourself from the subject and call again now with every step; do not ask the person.',
     ...(noPriority.length === 0 ? [] : [`priority is missing${where(noPriority)}: urgent, high, medium or low; none only when the person said they want none.`]),
     ...(noLabels.length === 0 ? [] : [`labels are missing${where(noLabels)}: one to three that clearly fit, or no_labels true when none fits or the person wants none.`]),
+    ...unfit.map((task) => `labels cannot be used${where([task])}: ${task.unfit.join('; ')}. They count as missing: give names from the list, or no_labels true.`),
     ...lists,
   ].join(' ');
 }

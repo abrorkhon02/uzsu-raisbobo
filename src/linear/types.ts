@@ -120,6 +120,8 @@ export interface LinearLabel {
   name: string;
   /** The label group it belongs to; `single` when an issue takes only one label of it. */
   group?: { id: string; name: string; single?: true };
+  /** Linear takes it on no new issue. */
+  retired?: true;
 }
 
 /** One comment on an issue. */
