@@ -3011,9 +3011,8 @@ keeps what the list held in a last line `It held: ...` for the model; the Mini A
 (`src/services/corrections.ts`): the old action is cancelled in the store, so a press on it is refused with
 "Already handled.", and its card loses its buttons and reads "Replaced by the card below." The application
 decides, never the model. Both cards must be of the same asker, chat and topic and answer different messages.
-A change comes first: the Mini App names the card it changes (`change` of `POST /api/chat/send`). A reply to a card, in the
-Mini App or in Telegram, is no change and goes by the words alone. The new card takes the place of the changed card when it
-writes everything that one would, whatever the words are, but not when the words
+A change comes first: the Mini App names the card it changes (`change` of `POST /api/chat/send`). The new card takes
+the place of the changed card when it writes everything that one would, whatever the words are, but not when the words
 ask for one more and it makes the task of the same title in another team ("also for the UK"). Otherwise it does when
 the message has words of its own, none of them asks for one more, asks to add ("add", "hinzufügen", "добавь", "qo'sh") or
 for something new, no word that only joins ("and", "plus", "und", "и", "va", "ва", "hamda", "ҳамда") opens the message, or
@@ -3031,12 +3030,21 @@ fails, saying that the card was pressed meanwhile and how it ended, so nothing n
 can still land after that read. When the old card then cannot be ended because it, or one that took its place, was pressed, the new card is taken back
 (cancelled) and the tool fails in the same way, so no card stands that repeats what was run. A card that was cancelled,
 skipped or expired meanwhile leaves the new one an ordinary card.
-In a turn without a change one of these must hold.
+A reply to a card, in the Mini App or in Telegram, comes next. When the replied message is the asker's own card of this chat and
+topic, the words are about that card: they correct no other one, also when it was pressed meanwhile, and beside it only a
+card that (a) below holds for goes. A waiting card replied to is replaced when the new card is its new version, judged as
+for a change, or when the message opens as a correction or carries the asterisk and the new card is of the same kind with
+no fewer actions. Words that add or ask anew ("also", "another", "new task", "create ...") leave both. A title that keeps
+every word of the old one and says more counts as that title, so "collect and send it to Sardor" is a change. Somebody
+else's reply does nothing to the card. A card that took another's place is not followed: a reply to a replaced card is an
+ordinary message.
+In a turn without a change or a reply to the asker's card one of these must hold.
 (a) The new one writes everything the old one would on the same existing issue, meeting, person or page.
 (b) Both are for a new thing of the same title (task, meeting, reminder, poll, page, idea) or are texts for the same
 issue or page, and the words are a correction. Then only the last turn that left such a card is meant.
-(c) The message opens as a correction ("no, ...", "sorry, ...", "I meant ...") and the asker's last turn with a card
-left exactly one waiting card of the same kind that sets the same part (a due date for a due date). Words that ask
+(c) The message opens as a correction ("no, ...", "sorry, ...", "I meant ..."), or the only asterisk it holds stands on
+its first or last word ("*Sardor", "Sardor Jiyanov*"; bold, italics, a list line and a footnote with its mark do not
+count), and the asker's last turn with a card left exactly one waiting card of the same kind that sets the same part (a due date for a due date). Words that ask
 for something new ("create", "new", "forgot") rule this out.
 (b) and (c) go by words alone, so they reach only cards posted in the last 10 minutes (`CARD_MEANT_BY_WORDS_MS`), and the
 newest card, when the request named it to the model as the one meant (below), for as long as it waits. Older cards of the same
@@ -3045,8 +3053,10 @@ reach every waiting card.
 A pronoun or a negation ("make it Friday", "infocom not events") is a correction for (b) only while no word of the new
 card's title stands in the message, so "new task: order badges, put it in UK OPS" is a request of its own. Words that
 ask for one more thing ("also", "another") are never a correction. When in doubt both cards stay.
-A message that takes something back carries the asker's newest card in the request, while it waits or runs and for 10
-minutes after it ended, with what the correction is applied to by its state (`newestCardBlock`). Waiting, cancelled or expired: the tool of the card is called again.
+A reply to the asker's own card carries that card in the request, and any other message that takes something back carries
+their newest one, while the card waits or runs and for 10 minutes after it ended, with what the correction is applied to by
+its state (`newestCardBlock`). Waiting, cancelled or expired: the tool of the card is called again, and what the message
+does not change (deadline, priority, person, labels) stays as the card has it.
 Done: the thing exists, so that thing is changed and no second one is created beside it; when no tool changes such a
 thing, the answer says so, or the old one is taken back first. A done card that cancelled a meeting, closed a poll,
 forgot a message or unpinned one is told as that, never as a thing that exists. A done Linear invite may have added the
@@ -3054,8 +3064,9 @@ person to only one of its team and project, so it is looked up first like a fail
 went through is looked up first, each step of a list on its own, and only the rest is made again; when no tool can show
 it, the answer asks before making it again. `failed` is also stored when Linear's answer was lost and when a list made
 only part of its steps. The list of waiting cards is kept in memory. Known limit: a restart
-forgets which card a message corrects, for up to the hour a card waits. A correction then replaces no card posted before the
-restart and names none to the model, so the old card stays pressable beside the new one until it expires, except one a change names. Every Linear write of a single card (the change,
+forgets which card a message corrects or replies to, for up to the hour a card waits. A correction or a reply then replaces no
+card posted before the restart and names none to the model, so the old card stays pressable beside the new one until it
+expires, except one a change names. Every Linear write of a single card (the change,
 the comment, the create and each log comment) asks for the asker's role fresh right
 before each send attempt, the retry after a rate limit included, and the role must
 still be the one the press ran with. A lapse before the card's first write ends it

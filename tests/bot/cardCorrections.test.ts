@@ -7,7 +7,7 @@ import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '.
 import { FakeLinear, USERS } from '../helpers/fakeLinear';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_MENTION, callback, groupText, privateText, topicText, confirmLabel } from '../helpers/telegram';
+import { BOT_INFO, BOT_MENTION, callback, groupText, privateText, privateChat, replyToBot, topicText, confirmLabel } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -194,7 +194,7 @@ describe('a card that corrects a waiting one', () => {
   /** The text blocks of the last answering request that name the card a correction means. */
   const namedCard = (h: Harness): string[] => {
     const content = turnContent(h.model.requests.at(-1)!);
-    return typeof content === 'string' ? [] : content.flatMap((block) => (block.type === 'text' && block.text.startsWith('The last card you sent this person') ? [block.text] : []));
+    return typeof content === 'string' ? [] : content.flatMap((block) => (block.type === 'text' && /^The (?:last )?card you sent this person/.test(block.text) ? [block.text] : []));
   };
 
   it('names the newest card with its fields to the model when the message corrects a card', async () => {
@@ -250,7 +250,7 @@ describe('a card that corrects a waiting one', () => {
     expect(await named()).toEqual([]);
   });
 
-  const AGAIN = 'Apply the correction by calling its tool again. Do not ask which one they mean.';
+  const AGAIN = 'Apply the correction by calling its tool again, keeping every detail of the card that they do not change (deadline, priority, person, labels). Do not ask which one they mean.';
   const LOOK =
     'Look up with the fitting tool what of it went through before anything else, each step of a list on its own: change what is already there, and call the tool of the card again only for what did not go through. When no tool can show it, say that it may already be there and ask before making it again.';
   it.each([
@@ -510,6 +510,110 @@ describe('a card that corrects a waiting one', () => {
     expect(await teamOf(h, 'Zilola Karimova')).toEqual(['Events']);
     expect(shown(h)[0]!.text).not.toBe(REPLACED);
     expect(shown(h)[1]!.buttons).toBe(2);
+  });
+
+  // The owner's messages of 26 December 2026 in a group: the reply to the card left it open, and two tasks came out of one request.
+  const ASKED = `${BOT_MENTION} create a task to collect all cvs of key leadership + execs in Germany deadline 30.12 high prio`;
+  const REPLY = 'collect and send it to Sardor Jiyanov*';
+  const CVS = 'Collect all CVs of key leadership and execs in Germany';
+  const CVS_SENT = 'Collect all CVs of key leadership and execs in Germany and send them to Sardor Jiyanov';
+  const cvs = (title: string, more: object = {}) => ({ team: 'OPS', title, due_date: '2026-12-30', priority: 'high', ...more });
+  const inGroup = (h: Harness) => h.tg.cardsIn(GROUP_ID);
+  const openInGroup = (h: Harness) => inGroup(h).map((card) => card.buttons.length > 0);
+  const createdIn = (h: Harness) => h.linear.mutations.filter(({ method }) => method === 'createIssue').map(({ args }) => args[0] as { title: string; dueDate?: string });
+  /** Amina asks for the task in the group, and `from` replies to its card with `words`; the model proposes `input`. */
+  async function replied(words: string, input: object, from = TG.amina) {
+    const h = await createHarness();
+    h.model.script(tool('create_issue', cvs(CVS)), text(''));
+    await h.send(groupText(TG.amina, GROUP_ID, ASKED));
+    // As it was posted, with its buttons.
+    const posted = inGroup(h).at(-1)!;
+    h.model.script(tool('create_issue', input), text(''));
+    await h.send(replyToBot(from, GROUP_ID, posted.messageId, words));
+    return { h, posted };
+  }
+
+  it.each([
+    ['the words as they were sent', REPLY, CVS_SENT],
+    ['no asterisk, and a title that keeps every word', 'collect and send it to Sardor Jiyanov', CVS_SENT],
+    ['the asterisk, and a title worded anew', REPLY, 'Send the CVs of German leadership to Sardor Jiyanov'],
+  ])('takes the place of the card replied to, and one task is made: %s', async (_case, words, title) => {
+    const { h, posted } = await replied(words, cvs(title));
+    expect(namedCard(h)).toEqual([expect.stringContaining(`that their message replies to. It is still waiting for their press.`)]);
+    expect(namedCard(h)[0]).toContain(CVS);
+    const [old, now] = inGroup(h);
+    expect([old!.text, old!.buttons]).toEqual([REPLACED, []]);
+
+    await h.press(TG.amina, posted, confirmLabel(posted));
+    expect(h.tg.toasts).toEqual(['Already handled.']);
+    expect(createdIn(h)).toEqual([]);
+
+    await h.press(TG.amina, now!, confirmLabel(now!));
+    expect(createdIn(h)).toEqual([expect.objectContaining({ title, dueDate: '2026-12-30' })]);
+  });
+
+  it.each([
+    ['one more for somebody else', 'also one for Lena', cvs(CVS, { assignee: 'Lena' })],
+    ['another task of the same title', 'create a new one for Lena', cvs(CVS, { assignee: 'Lena' })],
+    ['a task of its own', 'new task: order badges', { team: 'OPS', title: 'Order badges' }],
+  ])('leaves the card replied to when the reply asks for %s', async (_case, words, input) => {
+    const h = await createHarness();
+    h.linear.users.push({ id: 'lu-lena', name: 'Lena', email: 'lena@uzsu.example' });
+    h.model.script(tool('create_issue', cvs(CVS)), text(''));
+    await h.send(groupText(TG.amina, GROUP_ID, ASKED));
+    h.model.script(tool('create_issue', input), text(''));
+
+    await h.send(replyToBot(TG.amina, GROUP_ID, inGroup(h).at(-1)!.messageId, words));
+
+    expect(openInGroup(h)).toEqual([true, true]);
+  });
+
+  it('changes nothing for the card when somebody else replies to it', async () => {
+    const { h } = await replied(REPLY, cvs(CVS_SENT), TG.bek);
+    expect(openInGroup(h)).toEqual([true, true]);
+    expect(namedCard(h)).toEqual([]);
+  });
+
+  it('means the card replied to and not the newest one', async () => {
+    const h = await createHarness();
+    const first = await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });
+    await propose(h, 'create a task: book the hall', 'create_issue', { team: 'OPS', title: 'Book the hall' });
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Order badges', due_date: '2026-11-27' }), text(''));
+
+    await h.send(privateText(TG.amina, 'make it Friday', { reply_to_message: { message_id: first.messageId, date: 0, chat: privateChat(TG.amina), from: BOT_INFO, text: 'Order badges' } }));
+
+    expect(shown(h).map((card) => card.buttons > 0)).toEqual([false, true, true]);
+    expect(namedCard(h)).toEqual([expect.stringContaining('Order badges')]);
+    expect(namedCard(h)[0]).not.toContain('Book the hall');
+  });
+
+  it('names a pressed card as done on a reply to it, and replaces no other card by the words', async () => {
+    const h = await createHarness();
+    const first = await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });
+    await h.press(TG.amina, first, confirmLabel(first));
+    await propose(h, 'create a task: book the hall', 'create_issue', { team: 'OPS', title: 'Book the hall' });
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Order lanyards' }), text(''));
+
+    await h.send(privateText(TG.amina, 'no, lanyards', { reply_to_message: { message_id: first.messageId, date: 0, chat: privateChat(TG.amina), from: BOT_INFO, text: 'Order badges' } }));
+
+    expect(namedCard(h)).toEqual([expect.stringContaining('that their message replies to. They pressed it, so the change is made and the thing exists.')]);
+    expect(namedCard(h)[0]).toContain('never create a second one beside it');
+    expect(shown(h).slice(1).map((card) => card.buttons > 0)).toEqual([true, true]);
+  });
+
+  it.each([
+    ['Sardor Jiyanov*', [false, true]],
+    ['*Sardor', [false, true]],
+    ['*Sardor*', [true, true]],
+    ['**Sardor**', [true, true]],
+    ['* Sardor', [true, true]],
+    ['order mugs* and tape*', [true, true]],
+  ])('reads one asterisk on the first or last word as a correction of the newest card: "%s"', async (words, waiting) => {
+    const h = await createHarness();
+    await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });
+    await propose(h, words, 'create_issue', { team: 'OPS', title: 'Ask Sardor' });
+    expect(shown(h).map((card) => card.buttons > 0)).toEqual(waiting);
+    expect(namedCard(h)).toHaveLength(waiting[0] === false ? 1 : 0);
   });
 
   it('replaces a card posted from Telegram when the correction is written in the web chat', async () => {

@@ -8,8 +8,7 @@ import { createHarness, TG } from '../helpers/harness';
 import { BOT_INFO, privateChat, privateText } from '../helpers/telegram';
 import { AMINA, answered, ask, call, heard, outcome, register, seed, speak, start, TRIP, uploaded } from '../helpers/webConversations';
 
-// Which waiting card a new one replaces when the asker changes that card, which the Mini App names, and that a plain reply
-// to a card is no change of it.
+// Which waiting card a new one replaces when the asker changes that card, which the Mini App names, or replies to it.
 
 interface Listed {
   id: string;
@@ -382,13 +381,16 @@ describe('a card made on a change of a waiting card', () => {
     expect(await waiting(s)).toEqual([['Order 60 cards']]);
   });
 
-  it('stands beside it when the same words are a plain reply', async () => {
+  it.each([
+    ['takes its place when the same words are a plain reply', 'make it 40 cards', [['Order 40 cards']]],
+    ['stands beside it when a plain reply asks for one more', 'also 40 cards', [['Print menus'], ['Order 40 cards']]],
+  ])('%s', async (_what, words, cards) => {
     const s = await start();
     const old = await asked(s, 'menus please', [one('Print menus')]);
 
-    await asked(s, 'make it 40 cards', [one('Order 40 cards')], replyTo(old));
+    await asked(s, words, [one('Order 40 cards')], replyTo(old));
 
-    expect(await waiting(s)).toEqual([['Print menus'], ['Order 40 cards']]);
+    expect(await waiting(s)).toEqual(cards);
   });
 
   it('takes its place in a separate conversation too', async () => {
@@ -401,7 +403,7 @@ describe('a card made on a change of a waiting card', () => {
     expect(await waiting(s, { conversation: TRIP })).toEqual([['Order 40 cards']]);
   });
 
-  it('stands beside it on a reply in Telegram', async () => {
+  it('takes its place on a reply in Telegram too', async () => {
     const h = await createHarness();
     h.model.script(tool('create_issue', { team: 'OPS', title: 'Print menus' }), text(''));
     await h.send(privateText(TG.amina, 'menus please'));
@@ -411,7 +413,7 @@ describe('a card made on a change of a waiting card', () => {
     await h.send(privateText(TG.amina, 'make it 40 cards', { reply_to_message: { message_id: old.messageId, date: 0, chat: privateChat(TG.amina), from: BOT_INFO, text: 'Print menus' } }));
 
     expect(h.tg.cardsIn(AMINA).map((card) => [card.text.split('\n')[0], card.buttons.length])).toEqual([
-      ['Create issue in Operations', 2],
+      ['Replaced by the card below.', 0],
       ['Create issue in Operations', 2],
     ]);
   });

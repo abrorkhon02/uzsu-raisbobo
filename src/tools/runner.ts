@@ -213,8 +213,12 @@ export interface TurnFacts {
   chatTitle: string | null;
   /** The message it replies to in the same chat, if any. */
   replyTo?: { messageId: number; date: Date; /** The topic of the replied message, null outside a topic. */ topicId?: number | null; /** The replied message was written by a bot (Rais itself included). */ fromBot?: boolean };
+  /** The message a Mini App question replies to; `replyTo` is set for a Telegram message only. */
+  appReplyTo?: number;
   /** The waiting card the message changes, as the Mini App names it; `quoted` holds what it was drawn from. */
   changes?: CardUnderChange;
+  /** The asker's own card the message replies to, once the question told the model so. */
+  repliedCard?: string;
   /** The asker's newest card, once the question told the model that a correction means it. */
   namedCard?: string;
   /** The refs a search of this turn returned from another conversation of the asker's private chat, each with its label. */
@@ -802,10 +806,10 @@ export class ToolRunner {
     return results.length === 0 ? null : ok({ results }, results.map((result) => result.url));
   }
 
-  /** The newest card the asker was sent in this conversation; null without one or when it cannot be read. */
-  async newestCard(context: ToolContext): Promise<NewestCard | null> {
+  /** The newest card the asker was sent in this conversation, or their card in the message `messageId`; null without one or when it cannot be read. */
+  async newestCard(context: ToolContext, messageId?: number): Promise<NewestCard | null> {
     try {
-      return await this.options.actions.newestCard(context.tier === 'exec' ? context.asker.telegramId : context.askerId, context.placement, context.conversationId);
+      return await this.options.actions.newestCard(context.tier === 'exec' ? context.asker.telegramId : context.askerId, context.placement, context.conversationId, messageId);
     } catch (error) {
       logError(this.options.logger, error, 'newest_card_failed');
       return null;
@@ -3033,6 +3037,7 @@ export class ToolRunner {
       ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
       ...(context.turn.namedCard === undefined ? {} : { namedCard: context.turn.namedCard }),
       ...(context.turn.changes === undefined ? {} : { changes: context.turn.changes }),
+      ...(context.turn.repliedCard === undefined ? {} : { repliedCard: context.turn.repliedCard }),
       replaced,
     };
     const posted = await this.options.actions.propose(

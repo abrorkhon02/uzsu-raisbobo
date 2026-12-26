@@ -3,8 +3,8 @@ import { stepPayload, type ActionPayload } from '../tools/actions';
 
 // Which waiting card a new card corrects. Decided here from the two payloads and the asker's own words, never by the
 // model: a card takes the place of an earlier one when it writes everything the earlier one would on the same existing
-// thing, when the asker's words correct it for certain, or when the asker changes that card and the new one is its new
-// version. When in doubt both cards stay: an extra card costs a press, a lost one costs the request.
+// thing, when the asker's words correct it for certain, or when the asker changes that card or replies to it and the new
+// one is its new version. When in doubt both cards stay: an extra card costs a press, a lost one costs the request.
 
 /** One thing a card writes: what it is about, and which parts of it the card sets. */
 interface Write {
@@ -112,6 +112,15 @@ const OPENS_CORRECTION = new RegExp(
     `(?:${word("no|sorry|oops|wait|actually|nein|нет|yo[ʻʼ'‘’`]?q|йўқ")}[^\\p{L}]+)?${word('i meant?|ich meinte?|я имела? в виду')})`,
   'iu',
 );
+/**
+ * The mark of a correction in chats: the only asterisk of the message, on its last word ("Sardor Jiyanov*") or its first
+ * ("*Sardor"). Two are bold, italics or a footnote with its mark, and one before a space starts a list line or a footnote.
+ */
+const starred = (words: string): boolean => {
+  const text = words.trim();
+  return text.split('*').length === 2 && (/^\*[\p{L}\p{N}]/u.test(text) || /[\p{L}\p{N}.!?)"'’”]\s*\*$/u.test(text));
+};
+const opensCorrection = (words: string): boolean => OPENS_CORRECTION.test(words) || starred(words);
 /** Wording that may point back at a card, or belong to a request of its own ("new task: order badges, put it in UK OPS"). */
 const POINTS_BACK = new RegExp(
   word("instead|(?:make|change|move|set|put|push|switch|rename|call|assign) (?:it|that|this|them)|not|wait|no|actually|stattdessen|lieber|nicht|вместо|лучше|не|emas"),
@@ -177,12 +186,12 @@ function namesSubject(words: string, payload: ActionPayload): boolean {
 }
 
 /** Whether the message may take an earlier request back: then the asker's newest card is named to the model with it. */
-export const takesBack = (words: string): boolean => TAKES_OUT.test(words) || (!ADDS.test(words) && (OPENS_CORRECTION.test(words) || POINTS_BACK.test(words)));
+export const takesBack = (words: string): boolean => TAKES_OUT.test(words) || (!ADDS.test(words) && (opensCorrection(words) || POINTS_BACK.test(words)));
 
-/** Whether the asker's words take an earlier request back; `certain` when the message opens that way. */
+/** Whether the asker's words take an earlier request back; `certain` when the message opens that way or carries the asterisk. */
 function correction(words: string, next: ActionPayload): 'certain' | 'pointing' | null {
   if (ADDS.test(words)) return null;
-  if (OPENS_CORRECTION.test(words)) return 'certain';
+  if (opensCorrection(words)) return 'certain';
   return POINTS_BACK.test(words) && !namesSubject(words, next) ? 'pointing' : null;
 }
 
@@ -349,11 +358,13 @@ function sharesThing(next: ActionPayload, old: ActionPayload): boolean {
   return stepsOf(next).some((step) => things.includes(thingOf(step))) && sameInvite(stepsOf(next), stepsOf(old));
 }
 
-/** Whether every title of `old` is among those of `next`, each as often. */
+/** Whether every title of `old` stands in one of `next`, each in its own: as it is, or with all its words and more said. */
 function holdsTitles(next: readonly string[], old: readonly string[]): boolean {
   const free = next.map(plain);
   return old.map(plain).every((title) => {
-    const at = free.indexOf(title);
+    const words = title.split(' ');
+    const same = free.indexOf(title);
+    const at = same >= 0 ? same : free.findIndex((other) => words.every((part) => other.split(' ').includes(part)));
     if (at >= 0) free.splice(at, 1);
     return at >= 0;
   });
@@ -389,12 +400,14 @@ function newVersion(next: ActionPayload, nextTitles: readonly string[], old: Act
 
 /**
  * The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. In a turn that `changes` a
- * card the words are about that one, so they correct no other: beside it only a card the new one writes all of goes.
+ * card the words are about that one, so they correct no other: beside it only a card the new one writes all of goes. So
+ * too in a turn that replies to a card of the asker, `replied`, which goes when the new card is its new version or the
+ * words correct it for certain, never when they add or ask anew.
  * Words alone correct only a card posted after `wordsSince` and `named`, the card the turn told the model they mean; one
  * the new card writes all of goes however long it waits. The named one, once older, goes by words that open as a
  * correction only when the new card is for the same thing: by then "no, ..." may start another request.
  */
-export function correctedCards(waiting: readonly PostedCard[], { payload: next, titles }: NextCard, questionId: number, words: string, { since: wordsSince, named }: { since: Date; named?: string | undefined }, changes?: CardChange): PostedCard[] {
+export function correctedCards(waiting: readonly PostedCard[], { payload: next, titles }: NextCard, questionId: number, words: string, { since: wordsSince, named }: { since: Date; named?: string | undefined }, changes?: CardChange, replied?: CardChange): PostedCard[] {
   const earlier = waiting.filter((card) => card.questionId !== questionId);
   const same = earlier.flatMap((card) => {
     const covered = covers(next, card.payload);
@@ -402,6 +415,13 @@ export function correctedCards(waiting: readonly PostedCard[], { payload: next, 
   });
   const covered = same.filter(({ named }) => !named).map(({ card }) => card);
   if (changes !== undefined) return earlier.filter((card) => (card.id === changes.cardId ? newVersion(next, titles, card.payload, changes.titles, words) : covered.includes(card)));
+  const alike = (card: PostedCard): boolean => familyOf(card.payload.kind) === familyOf(next.kind) && sharesPart(next, card.payload);
+  if (replied !== undefined) {
+    const another = ADDS.test(words) || ASKS_ANEW.test(words);
+    // A certain correction may say it in other words than the card, but never with fewer actions than the card holds.
+    const corrects = (card: PostedCard): boolean => correction(words, next) === 'certain' && alike(card) && stepsOf(next).length >= stepsOf(card.payload).length;
+    return earlier.filter((card) => covered.includes(card) || (!another && card.id === replied.cardId && (newVersion(next, titles, card.payload, replied.titles, words) || corrects(card))));
+  }
   if (covered.length > 0) return covered;
   const meantByWords = (card: PostedCard): boolean => card.postedAt > wordsSince || card.id === named;
   // The older cards beside the named one stay, but count when the words leave open which card of that turn is meant.
@@ -420,6 +440,5 @@ export function correctedCards(waiting: readonly PostedCard[], { payload: next, 
   const titled = same.map(({ card }) => card).filter((card) => recent.includes(card));
   if (titled.length > 0) return lastOnly(titled, titled.at(-1)!.questionId);
   if (wording !== 'certain' || ASKS_ANEW.test(words)) return [];
-  const alike = (card: PostedCard): boolean => familyOf(card.payload.kind) === familyOf(next.kind) && sharesPart(next, card.payload);
   return lastOnly(recent.filter(alike), recent.at(-1)?.questionId).filter((card) => card.postedAt > wordsSince || sharesThing(next, card.payload));
 }

@@ -675,18 +675,27 @@ export class Assistant {
       return left.sourceLost === true ? { ...this.fixedEnding('chatFileNoAccess'), record: false } : null;
     };
     const changes = turn.context.turn?.changes;
+    // A reply to a card of this person means that card, and words that take something back mean the newest card they were sent, so the question carries
+    // that card; a change of a card carries its own.
+    const meantCard = async () => {
+      if (changes !== undefined || turn.context.turn?.followUpContext !== undefined) return null;
+      const messageId = turn.context.turn?.replyTo?.messageId ?? turn.context.turn?.appReplyTo;
+      const replied = messageId === undefined ? null : await this.options.tools.newestCard(turn.context, messageId);
+      if (replied !== null) return { ...replied, replied: true };
+      return takesBack(turn.context.turn?.askerText ?? turn.text) ? this.options.tools.newestCard(turn.context) : null;
+    };
     const [{ blocks: context, cardWaits, history: built }, rosters, recentFiles, country, newest, openCard] = await Promise.all([
       this.turnContext(turn),
       this.rosters(turn),
       chatFiles?.listing() ?? null,
       this.options.tools.askerCountry(turn.context),
-      // Words that take something back mean the newest card this person was sent, so the question carries that card; a change of a card carries its own.
-      changes === undefined && turn.context.turn?.followUpContext === undefined && takesBack(turn.context.turn?.askerText ?? turn.text) ? this.options.tools.newestCard(turn.context) : null,
+      meantCard(),
       turn.context.turn?.followUpContext === undefined ? this.options.tools.openCardKind(turn.context) : null,
     ]);
     // What is made of the words of that card is bound to the chats it was drawn from, also when one closes while the model works.
     // A turn is bound to one group, so a card of another group than the quoted answer is not told.
     const facts = turn.context.turn;
+    if (facts !== undefined && newest !== null && 'replied' in newest) facts.repliedCard = newest.id;
     const corrected = newest !== null && oneGroup(facts?.quoted, newest.origins) ? newest : null;
     if (facts !== undefined && corrected !== null) {
       facts.quoted = joinOrigins(facts.quoted, corrected.origins);
