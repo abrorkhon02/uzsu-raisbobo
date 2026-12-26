@@ -338,7 +338,6 @@ describe('a reply to an answer, come back to', () => {
   const bar = (page: Page) => page.doc.body.querySelector('.replybar')?.querySelector('.rb-t')?.textContent ?? null;
   const replyTo = async (page: Page, id: number) => {
     const control = () => msgs(page).querySelector(`[data-action="reply"][data-id="${id}"]`);
-    if (control() === null) await page.click(page.find(`.ai[data-id="${id}"]`, msgs(page)));
     await page.click(control()!);
   };
   const quoted = (page: Page) => msgs(page).querySelectorAll('.q-t').map((node) => node.textContent);

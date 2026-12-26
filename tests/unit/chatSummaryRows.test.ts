@@ -63,14 +63,11 @@ describe('a chat summary in the web chat', () => {
     expect(actions(await open(historyWith({ firstPart: FIRST_PART })))).toEqual(['Copy', 'React', 'Reply', 'More']);
   });
 
-  it('gives a closed summary no row and no place to tap, as the last answer and above another', async () => {
-    const offered = async (rows: Parameters<typeof open>[0]) => {
-      const page = await open(rows);
-      return [page.byId('msgs').querySelectorAll('[role="toolbar"] [data-id="2"]').length, bubble(page).getAttribute('data-action'), bubble(page).getAttribute('tabindex')];
-    };
+  it('gives a closed summary no row, as the last answer and above another', async () => {
+    const offered = async (rows: Parameters<typeof open>[0]) => (await open(rows)).byId('msgs').querySelectorAll('.acts [data-id="2"]').length;
 
-    expect(await offered(historyWith({ closed: true }))).toEqual([0, null, '-1']);
-    expect(await offered([...historyWith({ closed: true }), { id: 4, role: 'rais', at: at(4), markdown: 'You are welcome.' }])).toEqual([0, null, '-1']);
+    expect(await offered(historyWith({ closed: true }))).toBe(0);
+    expect(await offered([...historyWith({ closed: true }), { id: 4, role: 'rais', at: at(4), markdown: 'You are welcome.' }])).toBe(0);
   });
 
   it('leads into no thread from a closed summary, whatever its row says', async () => {

@@ -183,21 +183,15 @@ describe('a number', () => {
     expect(copied).toEqual(['Pay **now**.']);
   });
 
-  it('does not select its bubble when it is pressed', async () => {
-    const page = await openPage('index.html', {
-      replies: { [HISTORY]: [ok({ rows: [{ id: 2, role: 'rais', at: at(2), ...answer('Pay{2} now.') }, { id: 3, role: 'user', at: at(3), markdown: 'Thanks' }, { id: 4, role: 'rais', at: at(4), markdown: 'Any time.' }] })] },
-    });
-    const selected = () => bubble(page).querySelector('.pick.on') !== null;
+  it('opens its source when it is pressed, and leaves the message and the composer as they were', async () => {
+    const page = await chat(answer('Pay{2} now.'));
+    const around = () => [...msgs(page).children, page.byId('composer')].map((node) => [node.className, node.textContent]);
+    const before = around();
 
     await page.click(page.find('.cite', bubble(page)));
-    expect(selected()).toBe(false);
 
-    // As with the menus, the first tap beside its open card only closes the card.
-    await page.click(page.find('p', bubble(page)));
-    expect(selected()).toBe(false);
-
-    await page.click(page.find('p', bubble(page)));
-    expect(selected()).toBe(true);
+    expect(page.doc.body.querySelectorAll('.src-layer .src-title').map((node) => node.textContent)).toEqual(['Booking a room']);
+    expect(around()).toEqual(before);
   });
 
   it.each([

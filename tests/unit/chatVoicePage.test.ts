@@ -932,7 +932,7 @@ describe('voice messages: with files in the tray', () => {
     expect([pictures(page), transcripts(page), page.byId('pill').classList.contains('both')]).toEqual([['shot.png'], ['Transcript where is the ladder?'], false]);
   });
 
-  it('keeps the recording and the file when it could not be heard, and sends both by Try again', async () => {
+  it('keeps the recording and its file when it could not be heard, and Try again leaves a picture attached since in the tray', async () => {
     const page = await open({ send: [answered()] });
     await attach(page);
     await uploaded(0);
@@ -940,11 +940,13 @@ describe('voice messages: with files in the tray', () => {
 
     await answer(1, 422, { state: 'voice_refused', reason: 'failed' });
     const kept = [bubbles(page).length, pictures(page), retries(page)];
+    await attach(page);
+    await uploaded(2);
     await page.click(page.find('[data-action="retry"]', list(page)));
-    await heard(2);
+    await heard(3);
 
     expect(kept).toEqual([1, ['shot.png'], 1]);
-    expect(sends(page).map((body) => body.files)).toEqual([[fileId(0)]]);
+    expect([sends(page).map((body) => body.files), trayNames(page)]).toEqual([[[fileId(0)]], ['shot.png']]);
   });
 
   it('gives the file back to the tray when the recording is refused for good', async () => {
@@ -972,6 +974,56 @@ describe('voice messages: with files in the tray', () => {
     expect([sends(page).map((body) => [body.voice, body.files]), trayNames(page)]).toEqual([[[true, undefined]], []]);
   });
 
+  it('takes the picture attached again by Try again, and waits until it is up', async () => {
+    const page = await open({ send: [answered()] });
+    await attach(page);
+    await speak(page);
+    await answer(0, 422, { state: 'file_refused', reason: 'broken' });
+
+    await attach(page);
+    await page.click(page.find('[data-action="retry"]', list(page)));
+    const waiting = [requested(), pictures(page), trayNames(page)];
+    await uploaded(1);
+    await heard(2);
+
+    expect(waiting).toEqual([['upload', 'upload'], ['shot.png'], []]);
+    expect([sends(page).map((body) => [body.voice, body.files]), pictures(page), trayNames(page)]).toEqual([[[true, [fileId(1)]]], ['shot.png'], []]);
+  });
+
+  it('takes a picture attached after a try that failed before the recording was heard', async () => {
+    const page = await open({ send: [answered()] });
+    await attach(page);
+    await speak(page);
+    await answer(0, 422, { state: 'file_refused', reason: 'broken' });
+    await page.click(page.find('[data-action="retry"]', list(page)));
+    // The connection is gone: nothing of the recording reached the server.
+    FakeXhr.sent[1]!.onerror!();
+    await flush();
+
+    await attach(page);
+    await uploaded(2);
+    await page.click(page.find('[data-action="retry"]', list(page)));
+    await heard(3);
+
+    expect(sends(page).map((body) => body.files)).toEqual([[fileId(2)]]);
+  });
+
+  it('leaves a picture in the tray when the recording may already be stored as it was sent', async () => {
+    const page = await open({ send: [{ status: 0, body: null }, answered()] });
+    await attach(page);
+    await speak(page);
+    await answer(0, 422, { state: 'file_refused', reason: 'broken' });
+    await page.click(page.find('[data-action="retry"]', list(page)));
+    await heard(1);
+
+    await attach(page);
+    await uploaded(2);
+    await page.click(page.find('[data-action="retry"]', list(page)));
+    await flush();
+
+    expect([sends(page).map((body) => body.files), trayNames(page)]).toEqual([[undefined, undefined], ['shot.png']]);
+  });
+
   it('sends the recording alone when its only file is cancelled on the way', async () => {
     const page = await open({ send: [answered()] });
     await attach(page);
@@ -984,9 +1036,9 @@ describe('voice messages: with files in the tray', () => {
   });
 
   it.each([
-    ['gone on the server', { status: 410, body: { state: 'files_gone' } }, [], undefined],
-    ['refused together for their pages', { status: 422, body: { state: 'file_refused', reason: 'pages', limit: 30 } }, ['shot.png', 'These PDFs'], 'files'],
-  ])('keeps a heard recording whose files are %s, to be sent again without a second hearing', async (_name, reply, tray, again) => {
+    ['gone on the server, with the file added again', { status: 410, body: { state: 'files_gone' } }, [], true],
+    ['refused together for their pages', { status: 422, body: { state: 'file_refused', reason: 'pages', limit: 30 } }, ['shot.png', 'These PDFs'], false],
+  ])('keeps a heard recording whose files are %s, to be sent again without a second hearing', async (_name, reply, tray, readded) => {
     const page = await open({ send: [reply, answered()] });
     await attach(page);
     await uploaded(0);
@@ -994,11 +1046,15 @@ describe('voice messages: with files in the tray', () => {
     await heard(1);
 
     const kept = [bubbles(page).length, retries(page), trayNames(page)];
+    if (readded) {
+      await attach(page);
+      await uploaded(2);
+    }
     await page.click(page.find('[data-action="retry"]', list(page)));
     await flush();
 
     expect(kept).toEqual([1, 1, tray]);
-    expect([FakeXhr.sent.length, sends(page)[1]!.files, sends(page)[1]!.clientId === sends(page)[0]!.clientId]).toEqual([2, again === undefined ? undefined : [fileId(0)], true]);
+    expect([requested().filter((path) => path === 'voice').length, sends(page)[1]!.files, sends(page)[1]!.clientId === sends(page)[0]!.clientId]).toEqual([1, [fileId(readded ? 2 : 0)], true]);
   });
 
   it('waits with its file while Rais answers, and goes by itself after the answer', async () => {

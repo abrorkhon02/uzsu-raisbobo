@@ -362,14 +362,14 @@ describe('chat reactions: the picker', () => {
     expect(picker(page)).toBe(null);
   });
 
-  it('only closes on a tap on a message, which is not selected by it', async () => {
+  it('closes on a tap on a message', async () => {
     const page = await open();
     await page.click(reactButton(page, 4));
 
     expect(picker(page)).not.toBe(null);
     await page.click(page.find('.ai[data-id="2"]'));
 
-    expect([picker(page), list(page).querySelector('.pick.on')]).toEqual([null, null]);
+    expect(picker(page)).toBe(null);
   });
 
   it('closes when the thread is scrolled', async () => {

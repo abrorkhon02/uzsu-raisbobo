@@ -98,6 +98,8 @@ export function pictureViewer({ root, build, webApp, changed }) {
     });
     stage.addEventListener('pointermove', (event) => {
       if (view === null || !fingers.has(event.pointerId)) return;
+      // A mouse whose button came up out of reach drags no longer.
+      if (event.pointerType === 'mouse' && event.buttons === 0) return lift(event);
       fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       const points = [...fingers.values()];
       if (pinch !== null && points.length > 1) {

@@ -1299,15 +1299,18 @@ in place until a reload; the whole text stays in the page (`site/chat/assets/fol
 
 **Rows under messages.** A row of quiet grey icons stands under every message, with no tap: under an answer of Rais
 Copy, the reaction, Reply and More, as far as each applies to it, after "Continue in a thread" where it has that; under
-an own message, at its right, Copy, "Save as skill" where it applies, and Delete. A closed summary and a card have
-none, a message that was not sent has Try again and Remove instead, and a message still on its way shows its row with
-everything but Copy switched off. A tap on a message does nothing; words are selected for a quote as before. The menus
-open from the row, above it, or below it where the header leaves no room.
+an own message, at its right, Copy, "Save as skill" where it applies, and Delete. A screen reader hears each row as a
+group, "Your message" or "Rais’s answer". A closed summary and a card have none, a message that was not sent has Try
+again and Remove instead, and a message still on its way shows its row with everything but Copy switched off. A tap on a
+message does nothing; words are selected for a quote as before. The menus open from the row, above it, or below it where
+the header leaves no room.
 
 **Text made for copying.** Every code block of an answer, in the chat, in a thread and on the answer page, has a copy
 button at its top right, which copies the text as it was typed. A block wraps when it names no code language (or
-`text`, `txt`, `md`, `markdown`) and none of its lines draws columns (a tab, two or more spaces between words, a `|`, a
-box or block character); any other keeps its lines and scrolls sideways. `site/chat/assets/markdown.js`.
+`text`, `txt`, `md`, `markdown`) and draws no columns (a tab, two or more spaces between words other than after `.`,
+`!`, `?` or `:`, a box or block character, a line that starts with `|` or two lines that hold one); any other keeps its
+lines and scrolls sideways. A block inside a list is drawn and copied without the indent of its opening fence.
+`site/chat/assets/markdown.js`.
 
 **A turn that ends in a card alone** (`notice: "card_in_chat"`) shows the card in the app and says nothing more. The note
 "Rais sent the answer to your Telegram chat." stands only when the next check lists no new card for the page to show.
@@ -1952,7 +1955,8 @@ the bubble goes and its files return to the tray, after `failed` it stays with t
 and Retry under the same client id. A recording with files outlasts them: when one
 fails to upload or they are refused together, it stays as a message not sent with
 the files in the tray for its Retry, when they are gone on the server it stays
-without them, and cancelling the last of them leaves it. On
+without them, and cancelling the last of them leaves it. After a failed upload or files gone on the server, its Retry
+also takes the files added to the tray since and waits for them, unless the recording may already be stored. On
 `voice_gone` the page sends the recording again once. A stored voice message has
 no audio: its bubble says `Voice message`, shows its caption and the transcript,
 and copy takes the words. A forwarded recording stays plain text.

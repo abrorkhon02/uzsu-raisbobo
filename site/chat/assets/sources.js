@@ -4,7 +4,7 @@
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { linkOf, linkQuestion, openLink } from './links.js?v=d33a43ec27fe';
-import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=300698602733';
+import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=c21035abf750';
 import { CALM_MS, wayOut } from './motion.js?v=f753671dfd68';
 import { keepsVertical, sheetPull } from './sheet.js?v=0b9c83295e2f';
 

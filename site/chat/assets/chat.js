@@ -7,10 +7,10 @@ import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073
 import { cut, TEXT_MAX } from './formSheet.js?v=d2c76332b095';
 import { skillSheet } from './skillSheet.js?v=761ccc6384d3';
 import { linkOf, linkQuestion, openLink } from './links.js?v=d33a43ec27fe';
-import { cardsOf, copyBlock, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=300698602733';
+import { cardsOf, copyBlock, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=c21035abf750';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=0b9c83295e2f';
-import { sourceLayers, sourceRow } from './sources.js?v=0e3b130e07df';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=dc7a1a2e6036';
+import { sourceLayers, sourceRow } from './sources.js?v=10d6605a19b5';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=09235cc44ca7';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uuid } from './files.js?v=91b9aa0c88b3';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
@@ -20,27 +20,27 @@ import { messageJump, takePlace, takeSettings } from './launchPlace.js?v=eef6841
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=b5fae60f509d';
-import { pictureViewer } from './viewer.js?v=3cf1d1780dac';
+import { pictureViewer } from './viewer.js?v=fed1beba3140';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
-import { memoryPage } from './notes.js?v=d86694d31933';
-import { settingsPage } from './settings.js?v=c29fa264ff3c';
-import { pagesPage } from './pages.js?v=edbd29eefbd1';
-import { tasksPage } from './tasks.js?v=f1d60a28186b';
-import { remindersPage, routinesPage } from './routines.js?v=d3461aaf9af0';
-import { examplesPage, skillsPage } from './skills.js?v=bb96095597db';
+import { memoryPage } from './notes.js?v=d788b5f373e3';
+import { settingsPage } from './settings.js?v=1d3be6c3b5e3';
+import { pagesPage } from './pages.js?v=8e912306a1b1';
+import { tasksPage } from './tasks.js?v=20fa4bd5fd6a';
+import { remindersPage, routinesPage } from './routines.js?v=1788bb802a39';
+import { examplesPage, skillsPage } from './skills.js?v=7adf54cd24fe';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=57eff7a86e9e';
-import { briefBlocks, isBrief } from './brief.js?v=4bfe3425014d';
-import { feedbackForm } from './feedbackForm.js?v=8ef5ad82a171';
-import { feedbackCases } from './feedbackCases.js?v=75ca71535852';
+import { briefBlocks, isBrief } from './brief.js?v=08c3ad042db4';
+import { feedbackForm } from './feedbackForm.js?v=ea13f2b9d843';
+import { feedbackCases } from './feedbackCases.js?v=c420d96af24f';
 import { chatCalls, conversationStore } from './conversations.js?v=fe43848c597b';
-import { threadViews } from './thread.js?v=7c243e2f1d95';
+import { threadViews } from './thread.js?v=c7a9ae214dcf';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=e4cb24e46709';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=7e8efa928543';
+import { DELETE_FAILED, navigation } from './menu.js?v=0ef83ad9070b';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=6cb4586a1216';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=26bd109942f2';
+import { cardsView } from './cards.js?v=9bff425a752c';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=d730c8c9a3fd';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=989f3bea8106';
@@ -48,7 +48,7 @@ import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
-export { quoteOf } from './quote.js?v=dc7a1a2e6036';
+export { quoteOf } from './quote.js?v=09235cc44ca7';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -787,7 +787,13 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     return files.length === 0 && waiting.text === '' && waiting.voice === undefined ? null : { ...waiting, files, stage: 'held', behind: undefined };
   };
 
+  /** A recording that loses its files here takes what is added to the tray afterwards along on its next try. */
+  const lostFiles = () => {
+    if (state.pending.voice !== undefined) state.pending.voice.lostFile = true;
+  };
+
   const filesGone = () => {
+    lostFiles();
     sentFiles().forEach(drop);
     withdraw({ keep: state.pending.voice !== undefined, note: { kind: 'info', text: FILES_GONE_NOTE } });
   };
@@ -824,7 +830,10 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       return set({ tray: state.tray.filter((item) => item !== file) });
     }
     Object.assign(file, { status: 'error', error: uploadLine(status, body, file.size), url: undefined });
-    if (waiting) return withdraw({ back: sentFiles(), keep: state.pending.voice !== undefined });
+    if (waiting) {
+      lostFiles();
+      return withdraw({ back: sentFiles(), keep: state.pending.voice !== undefined });
+    }
     if (state.waiting?.files.includes(file)) return set({ waiting: waitingWithout(file), tray: [file, ...state.tray] });
     return set({ tray: [...state.tray] });
   };
@@ -1374,14 +1383,17 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const bar = barNow(bars.get(failed.reply));
     const moved = failed.lost !== true && bar !== bars.get(failed.reply);
     const reply = moved ? replyUnder(bar) : failed.reply;
-    const files = [...filesOn(localId), ...state.tray.filter((file) => goesAlong(file) && file.waitsFor === localId)];
+    const voice = rowOf(localId)?.voice;
+    // Only a recording that lost a file takes what stands free in the tray, and none that may be stored as it was sent.
+    const added = voice?.lostFile === true && (failed.lost !== true || voice.words === undefined) ? freeFiles() : [];
+    if (added.length > 0) voice.lostFile = false;
+    const files = [...filesOn(localId), ...state.tray.filter((file) => goesAlong(file) && file.waitsFor === localId), ...added];
     for (const file of files) file.waitsFor = undefined;
     const waits = files.length > 0 ? { uploading: files.some((file) => file.status === 'up') } : {};
     const others = state.failed.filter((item) => item !== failed);
     const drawn = state.rows.map((row) => (row.id === localId ? { ...row, ...(files.length > 0 ? { files } : {}), ...(moved ? { reply } : {}) } : row));
     // It is asked now, so it follows everything that was said meanwhile.
     const rows = placeUnsent([...drawn.filter((row) => row.local !== true), ...drawn.filter((row) => row.id === localId)], drawn, others);
-    const voice = rowOf(failed.localId)?.voice;
     const spoken = voice === undefined ? {} : { voice };
     const waiting = releasedBy(localId);
     set({ decks: seenCards(state.decks), failed: others, rows, waiting, tray: state.tray.filter((file) => !files.includes(file) && !(voice !== undefined && file.voice === true) && !(file.waitsFor === localId && file.status === 'error')), pending: { ...spoken, localId: failed.localId, clientId: failed.clientId, ...picksOf(failed.mentions), text: failed.text, ...(failed.pageId === undefined ? {} : { pageId: failed.pageId }), ...(reply === undefined ? {} : { reply }), ...waits }, menu: null, picker: null }, 'end');
@@ -1951,7 +1963,7 @@ function ownBar(row, state) {
   const later = sending ? { disabled: '' } : {};
   return el(
     'div',
-    { class: 'acts mine', role: 'toolbar', 'aria-label': 'Message actions' },
+    { class: 'acts mine', role: 'group', 'aria-label': 'Your message' },
     // Files alone have no words to copy.
     ...(row.markdown === '' ? [] : [action('Copy', 'copy', copyIcon(state.copied === row.id))]),
     ...(savesAsSkill(row) ? [action('Save as skill', 'save-skill', icon('bolt'), { title: 'Save as skill', ...later })] : []),
@@ -1969,7 +1981,7 @@ const threadWay = (row) =>
  */
 function actsBar(row, state, options) {
   const tools = answerTools(row, state, options);
-  const attrs = { class: 'acts', role: 'toolbar', 'aria-label': 'Message actions' };
+  const attrs = { class: 'acts', role: 'group', 'aria-label': 'Rais’s answer' };
   if (row.thread === undefined) return tools.length === 0 ? null : el('div', attrs, ...tools);
   if (tools.length === 0) return el('div', { class: 'foot' }, threadWay(row));
   const isButton = (node) => node.tag === 'button';
@@ -2761,7 +2773,6 @@ function boot() {
     const usable = (node) => node instanceof globalThis.HTMLElement && node.tabIndex >= 0 && !node.hasAttribute('disabled');
     return usable(nodes[key.at]) ? nodes[key.at] : (nodes.find(usable) ?? null);
   };
-  const focusControl = (node) => node.focus({ preventScroll: true });
   /** Focuses the composer's field; while that is locked, the newest question, or else a file of the tray. */
   const focusField = () => (text.disabled ? (msgs.querySelector('.mrow')?.querySelector('.me') ?? tray.querySelector('button')) : text)?.focus({ preventScroll: true });
   /** The control of a question's bubble that takes focus: Retry on one that failed, else the bubble; null once it is gone or cannot be tried again now. */
@@ -2775,13 +2786,13 @@ function boot() {
   const refocus = (key) => {
     if (key === null || document.activeElement !== document.body) return;
     const target = focusMatch(msgs, key) ?? (key.home === undefined ? null : questionNode(key.home));
-    if (target !== null) focusControl(target);
+    if (target !== null) target.focus({ preventScroll: true });
     else if (key.home !== undefined) focusField();
   };
   /** Gives focus back to the More button of an answer, or to the answer when the button is gone. */
   const focusTrigger = (id) => {
     const back = msgs.querySelector(`[data-action="more"][data-id="${id}"]`) ?? msgs.querySelector(`[data-id="${id}"]`);
-    if (back instanceof globalThis.HTMLElement) focusControl(back);
+    if (back instanceof globalThis.HTMLElement) back.focus({ preventScroll: true });
   };
   /** The More menu's items that take focus, in order. */
   const menuItems = () => [...msgs.querySelectorAll('.moremenu')].filter((menu) => !menu.inert).flatMap((menu) => [...menu.querySelectorAll('button')]).filter((node) => node instanceof globalThis.HTMLElement && !node.hasAttribute('disabled'));
@@ -2801,7 +2812,7 @@ function boot() {
   /** Gives focus back to the React button of an answer, or to the answer when the button is gone. */
   const focusReact = (id) => {
     const back = msgs.querySelector(`[data-action="react"][data-id="${id}"]`) ?? msgs.querySelector(`.ai[data-id="${id}"]`);
-    if (back instanceof globalThis.HTMLElement) focusControl(back);
+    if (back instanceof globalThis.HTMLElement) back.focus({ preventScroll: true });
   };
   /** Opens the picker above its row, or below it near the top edge, and keeps it inside the list's sides. */
   const placePicker = (panel) => {

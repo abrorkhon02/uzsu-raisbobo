@@ -41,4 +41,12 @@ it('wraps a block of words, and keeps the lines of code and of drawings', () => 
 
   expect([wraps('', 'Hello, the hall is booked for Friday.'), wraps('text', 'Hello.'), wraps('markdown', '# Agenda')]).toEqual([true, true, true]);
   expect([wraps('bash', 'npm run build'), wraps('', 'Mon  12'), wraps('', '| a | b |'), wraps('', '└── src'), wraps('', 'May ████'), wraps('', 'a\tb')]).toEqual([false, false, false, false, false, false]);
+  // Two spaces after the end of a sentence and the one `|` of a signature are no columns; two lines with a `|` are.
+  expect([wraps('', 'Thank you.  Great!  Ready?  Bring:  a pen.'), wraps('text', 'Kind regards,\nAziza | UzSU Germany'), wraps('', 'Name | Age\nAziza | 30')]).toEqual([true, true, false]);
+});
+
+it('takes the indent of a block in a list off each of its lines, as far as the line has it', () => {
+  const [, block] = nodesOf('- Send this:\n\n   ```text\n   Hello Aziza,\n     see you soon.\n Best\n   ```');
+
+  expect(wordsOf(block!)).toBe('Hello Aziza,\n  see you soon.\nBest');
 });

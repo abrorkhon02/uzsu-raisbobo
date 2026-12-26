@@ -5,11 +5,11 @@
 import { feedbackWords } from './common.js?v=98a0073fd3a5';
 import './press.js?v=28a8f0ff262c';
 import { linkOf, linkQuestion, openLink } from './links.js?v=d33a43ec27fe';
-import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=300698602733';
+import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=c21035abf750';
 import { FOLLOWUP_KEY, followUpEntry, keyShaped, takeFromChat } from './handoff.js?v=a2e088128397';
 import { pageHold } from './layers.js?v=25f450368393';
-import { sourceLayers, sourceRow } from './sources.js?v=0e3b130e07df';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=dc7a1a2e6036';
+import { sourceLayers, sourceRow } from './sources.js?v=10d6605a19b5';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=09235cc44ca7';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=a2e088128397';
 

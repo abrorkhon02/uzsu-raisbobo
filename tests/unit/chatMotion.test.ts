@@ -524,7 +524,7 @@ describe('chat clicks while the More menu is open', () => {
     expect(env.doc.activeElement.id).toBe(focus);
   });
 
-  it('only closes the menu on a tap on a message bubble', async () => {
+  it('closes the menu on a tap on a message bubble', async () => {
     const env = await mountWith(TWO_TURNS);
     await openMenu(env, 4);
 

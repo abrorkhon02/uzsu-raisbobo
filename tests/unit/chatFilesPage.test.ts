@@ -1026,6 +1026,24 @@ describe('chat files: a picture in full', () => {
     expect(image(page).style.transform).toContain('scale(2)');
   });
 
+  it('lets go of a zoomed picture when the mouse moves with no button down', async () => {
+    const page = await viewing();
+    Object.assign(image(page), { offsetWidth: 400, offsetHeight: 400 });
+    Object.assign(stage(page), { clientWidth: 400, clientHeight: 400 });
+    await page.click(image(page));
+    await page.click(image(page));
+    const mouse = (type: string, buttons: number, clientX: number) => fire(image(page), type, { pointerId: 1, pointerType: 'mouse', button: 0, buttons, clientX, clientY: 100 } as never);
+
+    mouse('pointerdown', 1, 100);
+    mouse('pointermove', 1, 160);
+    const dragged = image(page).style.transform;
+    // The button came up outside the window, so no pointerup arrived.
+    mouse('pointermove', 0, 220);
+    mouse('pointermove', 0, 250);
+
+    expect([dragged, image(page).style.transform]).toEqual(['translate(60px, 0px) scale(2.5)', 'translate(60px, 0px) scale(2.5)']);
+  });
+
   it.each([
     [-60, '1 of 2'],
     [-40, '2 of 2'],

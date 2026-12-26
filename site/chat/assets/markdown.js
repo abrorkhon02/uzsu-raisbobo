@@ -299,8 +299,10 @@ const FENCE_OPEN = /^\s*```/;
 const FENCE_CLOSE = /^\s*```\s*$/;
 /** A fence that names none of these holds code. */
 const PROSE_LANGUAGES = new Set(['', 'text', 'txt', 'md', 'markdown']);
-/** A line that draws columns: a tab, two or more spaces between words, a `|`, or a box or block character. */
-const COLUMNS = /\t|\S {2,}\S|\||[\u2500-\u259F]/;
+/** A line that draws columns: a tab, two or more spaces between words but not after a sentence, or a box or block character. */
+const COLUMNS = /\t|[^\s.!?:] {2,}\S|[\u2500-\u259F]/;
+/** Whether a block draws columns. One `|` is a signature; a line that starts with it, or two lines that hold it, are a table. */
+const drawsColumns = (code) => code.some((row) => COLUMNS.test(row) || row.trimStart().startsWith('|')) || code.filter((row) => row.includes('|')).length > 1;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
@@ -411,16 +413,19 @@ export function readBlocks(markdown) {
       i += 1;
     } else if (FENCE_OPEN.test(line)) {
       const language = line.trim().slice(3).trim().split(' ')[0].toLowerCase();
-      // As it was typed, tabs and all: this is what a copy takes.
+      // As it was typed, tabs and all, less the indent of the fence, as a block in a list has: this is what a copy takes.
+      const indent = /^\s*/.exec(typed[i])[0];
       const code = [];
       i += 1;
       while (i < lines.length && !FENCE_CLOSE.test(lines[i])) {
-        code.push(typed[i]);
+        let cut = 0;
+        while (cut < indent.length && typed[i][cut] === indent[cut]) cut += 1;
+        code.push(typed[i].slice(cut));
         i += 1;
       }
       i += 1;
       // Words wrap; code and drawings keep their lines and scroll.
-      const wraps = PROSE_LANGUAGES.has(language) && !code.some((row) => COLUMNS.test(row));
+      const wraps = PROSE_LANGUAGES.has(language) && !drawsColumns(code);
       blocks.push({ node: { tag: 'pre', attrs: { ...(wraps ? { class: 'wrap' } : {}), tabindex: '0' }, children: [{ tag: 'code', children: [code.join('\n')] }] } });
     } else if (RULE.test(line)) {
       i += 1;

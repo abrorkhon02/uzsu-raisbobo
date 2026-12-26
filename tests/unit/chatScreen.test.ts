@@ -340,13 +340,13 @@ describe('chat screen: action rows', () => {
   it('has a row under every answer and under every own message, without a tap', async () => {
     const chat = await withTwo();
 
-    const rows = withClass(view(chat.state, CTX).msgs.nodes, 'acts').map((node) => labels([node]));
+    const rows = withClass(view(chat.state, CTX).msgs.nodes, 'acts').map((node) => [node.attrs?.role, node.attrs?.['aria-label'], labels([node])]);
 
     expect(rows).toEqual([
-      ['Copy', 'Save as skill', 'Delete'],
-      ['Copy', 'React', 'Reply', 'More'],
-      ['Copy', 'Save as skill', 'Delete'],
-      ['Copy', 'React', 'Reply', 'More'],
+      ['group', 'Your message', ['Copy', 'Save as skill', 'Delete']],
+      ['group', 'Rais’s answer', ['Copy', 'React', 'Reply', 'More']],
+      ['group', 'Your message', ['Copy', 'Save as skill', 'Delete']],
+      ['group', 'Rais’s answer', ['Copy', 'React', 'Reply', 'More']],
     ]);
   });
 
@@ -364,7 +364,7 @@ describe('chat screen: action rows', () => {
     expect(menu.map((node) => allElements([node]).filter((item) => item.tag === 'button').map((item) => [textIn(item), item.attrs?.disabled]))).toEqual([
       [['Start thread', undefined], ['Post to chat', undefined], ['Delete', undefined]],
     ]);
-    expect(withClass(view(chat.state, CTX).msgs.nodes, 'foot')[0]?.attrs).toEqual({ class: 'foot acts', role: 'toolbar', 'aria-label': 'Message actions' });
+    expect(withClass(view(chat.state, CTX).msgs.nodes, 'foot')[0]?.attrs).toEqual({ class: 'foot acts', role: 'group', 'aria-label': 'Rais’s answer' });
 
     await chat.openSheet(2);
     expect(chat.state.menu).toBeNull();
