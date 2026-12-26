@@ -1046,6 +1046,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       row && !this.isDeleted(row.conversationId)
         ? {
             ...withoutQuote(row),
+            ...(answer?.card === true ? { card: true } : {}),
             ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, answerReplyTo: answer.replyTo, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }), ...answerOrigins(answer) }),
           }
         : null,

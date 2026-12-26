@@ -541,6 +541,7 @@ describe('a card that corrects a waiting one', () => {
     const { h, posted } = await replied(words, cvs(title));
     expect(namedCard(h)).toEqual([expect.stringContaining(`that their message replies to. It is still waiting for their press.`)]);
     expect(namedCard(h)[0]).toContain(CVS);
+    expect(namedCard(h)[0]).toContain('it means this card and no other, unless they say it is about another card or task.');
     const [old, now] = inGroup(h);
     expect([old!.text, old!.buttons]).toEqual([REPLACED, []]);
 
@@ -574,15 +575,21 @@ describe('a card that corrects a waiting one', () => {
     expect(namedCard(h)).toEqual([]);
   });
 
+  /** Amina replies in her private chat to the card `to` with `words`; the model proposes one card. */
+  async function reply(h: Harness, to: { messageId: number }, words: string, name: string, input: unknown): Promise<void> {
+    h.model.script(tool(name, input), text(''));
+    await h.send(privateText(TG.amina, words, { reply_to_message: { message_id: to.messageId, date: 0, chat: privateChat(TG.amina), from: BOT_INFO, text: 'a card' } }));
+  }
+  const pressable = (h: Harness): boolean[] => shown(h).map((card) => card.buttons > 0);
+
   it('means the card replied to and not the newest one', async () => {
     const h = await createHarness();
     const first = await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });
     await propose(h, 'create a task: book the hall', 'create_issue', { team: 'OPS', title: 'Book the hall' });
-    h.model.script(tool('create_issue', { team: 'OPS', title: 'Order badges', due_date: '2026-11-27' }), text(''));
 
-    await h.send(privateText(TG.amina, 'make it Friday', { reply_to_message: { message_id: first.messageId, date: 0, chat: privateChat(TG.amina), from: BOT_INFO, text: 'Order badges' } }));
+    await reply(h, first, 'make it Friday', 'create_issue', { team: 'OPS', title: 'Order badges', due_date: '2026-11-27' });
 
-    expect(shown(h).map((card) => card.buttons > 0)).toEqual([false, true, true]);
+    expect(pressable(h)).toEqual([false, true, true]);
     expect(namedCard(h)).toEqual([expect.stringContaining('Order badges')]);
     expect(namedCard(h)[0]).not.toContain('Book the hall');
   });
@@ -592,13 +599,105 @@ describe('a card that corrects a waiting one', () => {
     const first = await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });
     await h.press(TG.amina, first, confirmLabel(first));
     await propose(h, 'create a task: book the hall', 'create_issue', { team: 'OPS', title: 'Book the hall' });
-    h.model.script(tool('create_issue', { team: 'OPS', title: 'Order lanyards' }), text(''));
 
-    await h.send(privateText(TG.amina, 'no, lanyards', { reply_to_message: { message_id: first.messageId, date: 0, chat: privateChat(TG.amina), from: BOT_INFO, text: 'Order badges' } }));
+    await reply(h, first, 'no, lanyards', 'create_issue', { team: 'OPS', title: 'Order lanyards' });
 
     expect(namedCard(h)).toEqual([expect.stringContaining('that their message replies to. They pressed it, so the change is made and the thing exists.')]);
     expect(namedCard(h)[0]).toContain('never create a second one beside it');
     expect(shown(h).slice(1).map((card) => card.buttons > 0)).toEqual([true, true]);
+  });
+
+  it.each([
+    ['book the hall for Friday', { title: 'Book the hall' }],
+    ['Lena should book the hall', { title: 'Book the hall', assignee: 'Lena' }],
+    ['Lena should order the badges', { title: 'Lena to order the badges', assignee: 'Lena' }],
+    ['and one for Lena', { title: 'Order badges', assignee: 'Lena' }],
+    ['add one for Lena', { title: 'Order badges', assignee: 'Lena' }],
+    ['add the same for Lena', { title: 'Order badges', assignee: 'Lena' }],
+    ['same for Lena', { title: 'Order badges', assignee: 'Lena' }],
+    ['das Gleiche für Lena', { title: 'Order badges', assignee: 'Lena' }],
+    ['то же самое для Lena', { title: 'Order badges', assignee: 'Lena' }],
+    ['не забудь купить чай', { title: 'Buy tea' }],
+  ])('leaves the card replied to when the reply is a request of its own: "%s"', async (words, input) => {
+    const h = await createHarness();
+    h.linear.users.push({ id: 'lu-lena', name: 'Lena', email: 'lena@uzsu.example' });
+    const old = await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });
+
+    await reply(h, old, words, 'create_issue', { team: 'OPS', no_due_date: true, ...input });
+
+    expect(pressable(h)).toEqual([true, true]);
+  });
+
+  const listed = (...steps: object[]) => ({ steps: steps.map((step) => ({ team: 'OPS', action: 'create', no_due_date: true, ...step })) });
+  const due = (identifier: string) => ({ action: 'update', identifier, due_date: '2026-11-27', no_due_date: undefined });
+
+  it.each<[string, string, object, string, object]>([
+    ['takes a task out of its list', 'linear_batch', listed({ title: 'Test task', assignee: 'Laylo' }, { title: 'Test task', assignee: 'Farrux' }, { title: 'Test task', assignee: 'Oyat' }), 'without Oyat', listed({ title: 'Test task', assignee: 'Laylo' }, { title: 'Test task', assignee: 'Farrux' })],
+    ['keeps one task of its list and swaps another', 'linear_batch', listed(due('OPS-12'), due('OPS-13')), 'OPS-12 with OPS-14, the 27th', listed(due('OPS-12'), due('OPS-14'))],
+  ])('takes the place of the card replied to when the reply %s', async (_case, name, first, words, second) => {
+    const h = await createHarness();
+    for (const person of ['Laylo', 'Farrux', 'Oyat']) h.linear.users.push({ id: `lu-${person}`, name: person, email: `${person.toLowerCase()}@uzsu.example` });
+    const old = await propose(h, 'please', name, first);
+
+    await reply(h, old, words, name, second);
+
+    expect(pressable(h)).toEqual([false, true]);
+  });
+
+  it.each<[string, string, object, string, string, object]>([
+    ['list replied to by a correction with fewer tasks', 'linear_batch', listed({ title: 'Order badges' }, { title: 'Order tape' }, { title: 'Order mugs' }), 'no, lanyards and banners', 'linear_batch', listed({ title: 'Order lanyards' }, { title: 'Order banners' })],
+    ['new task replied to by a correction about another kind of thing', 'create_issue', { team: 'OPS', title: 'Order badges' }, 'no, OPS-12 is due on the 30th', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' }],
+  ])('keeps a %s', async (_case, name, first, words, other, second) => {
+    const h = await createHarness();
+    const old = await propose(h, 'please', name, first);
+
+    await reply(h, old, words, other, second);
+
+    expect(pressable(h)).toEqual([true, true]);
+  });
+
+  it('replaces the card that the new one writes all of, also in a reply to another card', async () => {
+    const h = await createHarness();
+    await propose(h, 'move OPS-12 to the 30th', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-30' });
+    const badges = await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });
+
+    await reply(h, badges, 'OPS-12 is due on the 28th', 'set_due_date', { identifier: 'OPS-12', due_date: '2026-11-28' });
+
+    expect(pressable(h)).toEqual([false, true, true]);
+  });
+
+  it('corrects no other card by a reply to a card pressed 11 minutes ago, and tells the model which card it is', async () => {
+    const h = await createHarness();
+    const first = await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });
+    await h.press(TG.amina, first, confirmLabel(first));
+    await h.advance(11 * MINUTE);
+    await propose(h, 'create a task: book the hall', 'create_issue', { team: 'OPS', title: 'Book the hall' });
+
+    await reply(h, first, 'no, lanyards', 'create_issue', { team: 'OPS', title: 'Order lanyards' });
+
+    expect(pressable(h).slice(1)).toEqual([true, true]);
+    expect(namedCard(h)).toEqual([expect.stringContaining('that their message replies to. They pressed it, so the change is made and the thing exists.')]);
+  });
+
+  it.each([
+    ['', false],
+    [', also when the kept messages cannot be read', true],
+  ])('corrects no card by a reply to the card of another person%s', async (_case, unreadable) => {
+    const h = await createHarness();
+    const ask = async (from: typeof TG.amina, title: string) => {
+      h.model.script(tool('create_issue', { team: 'OPS', title }), text(''));
+      await h.send(groupText(from, GROUP_ID, `${BOT_MENTION} create a task: ${title}`));
+      return inGroup(h).at(-1)!;
+    };
+    const theirs = await ask(TG.bek, 'Order badges');
+    await ask(TG.amina, 'Book the hall');
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Order lanyards' }), text(''));
+    if (unreadable) h.onStore('getChatMessage', () => Promise.reject(new Error('the database is gone')));
+
+    await h.send(replyToBot(TG.amina, GROUP_ID, theirs.messageId, 'no, lanyards'));
+
+    expect(openInGroup(h)).toEqual([true, true, true]);
+    expect(namedCard(h)).toEqual([]);
   });
 
   it.each([
@@ -608,6 +707,7 @@ describe('a card that corrects a waiting one', () => {
     ['**Sardor**', [true, true]],
     ['* Sardor', [true, true]],
     ['order mugs* and tape*', [true, true]],
+    ['ask Sardor, 5 *', [true, true]],
   ])('reads one asterisk on the first or last word as a correction of the newest card: "%s"', async (words, waiting) => {
     const h = await createHarness();
     await propose(h, 'create a task: order badges', 'create_issue', { team: 'OPS', title: 'Order badges' });

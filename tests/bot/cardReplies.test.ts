@@ -304,7 +304,7 @@ describe('a card made on a change of a waiting card', () => {
   ])('is told from another request by who is invited and where: %s', (_what, next, taken) => {
     const old = { id: 'old', messageId: 5, payload: invite('new@example.org', 'team-ops'), questionId: 4, postedAt: new Date(0), origins: { rank: 'exec' as const } };
 
-    expect(correctedCards([old], { payload: next, titles: ['new@example.org'] }, 6, 'wrong one, fix it', { since: new Date(0) }, { cardId: 'old', titles: ['new@example.org'] }).map(({ id }) => id)).toEqual(taken);
+    expect(correctedCards([old], { payload: next, titles: ['new@example.org'] }, 6, 'wrong one, fix it', new Date(0), { cardId: 'old', titles: ['new@example.org'], by: 'change' }).map(({ id }) => id)).toEqual(taken);
   });
 
   it('is the only one of its turn to take the place, and a second one just comes', async () => {
@@ -416,6 +416,61 @@ describe('a card made on a change of a waiting card', () => {
       ['Replaced by the card below.', 0],
       ['Create issue in Operations', 2],
     ]);
+  });
+});
+
+describe('a card pressed while a reply to it is answered', () => {
+  const press = async (s: Started, id: string): Promise<void> => void (await call(s, 'confirm', { cards: [id] }));
+  /** Amina replies to `card` with `words`, and `meanwhile` happens before the model answers with `next`; what its tool was told. */
+  async function replied(s: Started, card: Listed, words: string, next: Call, meanwhile: () => Promise<unknown>): Promise<string> {
+    s.h.model.script(async () => {
+      await meanwhile();
+      return tools(next);
+    }, text('Ready.'));
+    answered(await ask(s, words, { clientId: 'client-y0001', ...replyTo(card) }));
+    const [result] = s.h.model.toolResults(s.h.model.requests.length - 1);
+    return (JSON.parse(result!.content as string) as { error?: string }).error ?? '';
+  }
+  const TOLD = 'The person pressed the card this message replies to while you worked, and it is done. No new card was made. Tell the person that the card was pressed and how it ended. Make no new card unless the person asks for one in a later message.';
+
+  it('gets no corrected card, and one task is made', async () => {
+    const s = await start();
+    const old = await asked(s, 'menus please', [one('Print menus')]);
+
+    const told = await replied(s, old, 'make it 40 cards', one('Order 40 cards'), () => press(s, old.id));
+
+    expect(told).toBe(TOLD);
+    expect((await cardsOf(s)).map(({ id, state }) => [id, state])).toEqual([[old.id, 'done']]);
+    expect(created(s)).toEqual(['Print menus']);
+  });
+
+  it('has the corrected card taken back when the press lands while it is posted', async () => {
+    const s = await start();
+    const old = await asked(s, 'menus please', [one('Print menus')]);
+
+    const told = await replied(s, old, 'make it 40 cards', one('Order 40 cards'), () => {
+      s.h.onStore('cancelPending', async () => {
+        s.h.onStore('cancelPending', null);
+        await press(s, old.id);
+      });
+      return Promise.resolve();
+    });
+
+    expect(told).toBe(TOLD);
+    const cards = await cardsOf(s);
+    expect(cards.map(({ state }) => state)).toEqual(['done', 'changed']);
+    await press(s, cards[1]!.id);
+    expect(created(s)).toEqual(['Print menus']);
+  });
+
+  it('still gets the card of a reply that is a request of its own', async () => {
+    const s = await start();
+    const old = await asked(s, 'menus please', [one('Print menus')]);
+
+    const told = await replied(s, old, 'book the hall for Friday', one('Book the hall'), () => press(s, old.id));
+
+    expect(told).toBe('');
+    expect(await waiting(s)).toEqual([['Book the hall']]);
   });
 });
 

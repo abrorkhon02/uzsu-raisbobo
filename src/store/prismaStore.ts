@@ -1054,14 +1054,15 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async getChatMessage(chatId: number, conversationId: ConversationId, messageId: number): Promise<ChatMessageRecord | null> {
-    const rows = await this.prisma.$queryRaw<(ChatMessageRow & { tier: 'exec' | 'member' | null; answer_rank: AnswerRank | null; page_id: string | null; origin_chat_id: bigint | null; source_chat_ids: bigint[]; reply_to: number | null })[]>`
-      SELECT ${CHAT_MESSAGE_COLUMNS}, "tier", "answer_rank", "page_id", "origin_chat_id", "source_chat_ids", "reply_to" FROM "chat_messages" m
+    const rows = await this.prisma.$queryRaw<(ChatMessageRow & { tier: 'exec' | 'member' | null; answer_rank: AnswerRank | null; page_id: string | null; origin_chat_id: bigint | null; source_chat_ids: bigint[]; reply_to: number | null; card: boolean })[]>`
+      SELECT ${CHAT_MESSAGE_COLUMNS}, "tier", "answer_rank", "page_id", "origin_chat_id", "source_chat_ids", "reply_to", "card" FROM "chat_messages" m
       WHERE "chat_id" = ${BigInt(chatId)} AND "message_id" = ${messageId} AND ${inConversation(chatId, conversationId)}
         AND NOT EXISTS (SELECT 1 FROM "conversations" d WHERE d."id" = m."conversation_id" AND d."deleted_at" IS NOT NULL)`;
     const row = rows[0];
     if (!row) return null;
     return {
       ...toChatMessage(row),
+      ...(row.card ? { card: true } : {}),
       ...(row.tier === null ? {} : { answerTier: row.tier, answerRank: row.answer_rank, ...(row.reply_to === null ? {} : { answerReplyTo: row.reply_to }), ...(row.page_id === null ? {} : { answerPageId: row.page_id }), ...toAnswerOrigins(row) }),
     };
   }

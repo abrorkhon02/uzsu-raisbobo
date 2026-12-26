@@ -22,7 +22,7 @@ import { withoutOldFaces } from './format/oldFaces';
 import { REACTIONS, takeReaction, type Reaction } from './format/reactions';
 import { Citations, markedSources, movedMarks, type MarkedText } from './format/citations';
 import { takeSources } from './format/sources';
-import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, teamNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, newestCardBlock, MANNER_RULE, NOTES_BLOCK, NOTES_OFF, NOTHING_NEW, QUIET_RUN_RULE, ROUTINE_ELSEWHERE, SCHEDULED_RUN_RULE } from './model/prompt';
+import { BRIEF_BLOCK, changedCardBlock, currentMessageLabel, EARLIER_GAP, HISTORY_NOTICE, memberMessageLabel, memberPreamble, preamble, mailNote, teamNote, HISTORY_INTRO, NOT_DONE_PREFIX, OTHER_CHATS_BLOCK, PAGES_BLOCK, RECALL_BLOCK, RECENT_BLOCK, ROSTER_BLOCK, STATES_BLOCK, SUMMARY_BLOCK, countryNote, sentCardBlock, MANNER_RULE, NOTES_BLOCK, NOTES_OFF, NOTHING_NEW, QUIET_RUN_RULE, ROUTINE_ELSEWHERE, SCHEDULED_RUN_RULE } from './model/prompt';
 import { languageOf } from './language';
 import type { People } from './people';
 import { namesOwnCard, NO_CARD_POSTED } from './model/cardClaims';
@@ -676,30 +676,37 @@ export class Assistant {
     };
     const changes = turn.context.turn?.changes;
     // A reply to a card of this person means that card, and words that take something back mean the newest card they were sent, so the question carries
-    // that card; a change of a card carries its own.
-    const meantCard = async () => {
+    // that card; a change of a card carries its own. A reply to any other card of Rais means that one: no card is named beside it.
+    const sentCard = async () => {
       if (changes !== undefined || turn.context.turn?.followUpContext !== undefined) return null;
       const messageId = turn.context.turn?.replyTo?.messageId ?? turn.context.turn?.appReplyTo;
-      const replied = messageId === undefined ? null : await this.options.tools.newestCard(turn.context, messageId);
-      if (replied !== null) return { ...replied, replied: true };
-      return takesBack(turn.context.turn?.askerText ?? turn.text) ? this.options.tools.newestCard(turn.context) : null;
+      if (messageId !== undefined) {
+        const replied = await this.options.tools.sentCard(turn.context, messageId);
+        if (replied !== null) return { by: 'reply' as const, card: replied };
+        if (await this.options.tools.isCard(turn.context, messageId)) return { by: 'reply' as const, card: null };
+      }
+      if (!takesBack(turn.context.turn?.askerText ?? turn.text)) return null;
+      const newest = await this.options.tools.sentCard(turn.context);
+      return newest === null ? null : { by: 'words' as const, card: newest };
     };
-    const [{ blocks: context, cardWaits, history: built }, rosters, recentFiles, country, newest, openCard] = await Promise.all([
+    const [{ blocks: context, cardWaits, history: built }, rosters, recentFiles, country, sent, openCard] = await Promise.all([
       this.turnContext(turn),
       this.rosters(turn),
       chatFiles?.listing() ?? null,
       this.options.tools.askerCountry(turn.context),
-      meantCard(),
+      sentCard(),
       turn.context.turn?.followUpContext === undefined ? this.options.tools.openCardKind(turn.context) : null,
     ]);
     // What is made of the words of that card is bound to the chats it was drawn from, also when one closes while the model works.
     // A turn is bound to one group, so a card of another group than the quoted answer is not told.
     const facts = turn.context.turn;
-    if (facts !== undefined && newest !== null && 'replied' in newest) facts.repliedCard = newest.id;
-    const corrected = newest !== null && oneGroup(facts?.quoted, newest.origins) ? newest : null;
-    if (facts !== undefined && corrected !== null) {
-      facts.quoted = joinOrigins(facts.quoted, corrected.origins);
-      facts.namedCard = corrected.id;
+    const corrected = sent !== null && sent.card !== null && oneGroup(facts?.quoted, sent.card.origins) ? sent.card : null;
+    if (facts !== undefined) {
+      if (changes !== undefined) facts.meant = { cardId: changes.cardId, titles: changes.titles, by: 'change' };
+      // A card replied to that had ended cannot be replaced, but the words are about it all the same.
+      else if (sent?.by === 'reply') facts.meant = { cardId: sent.card?.state === 'pending' || sent.card?.state === 'running' ? sent.card.id : null, titles: sent.card?.titles ?? [], by: 'reply' };
+      else if (corrected !== null) facts.meant = { cardId: corrected.id, titles: corrected.titles, by: 'words' };
+      if (corrected !== null) facts.quoted = joinOrigins(facts.quoted, corrected.origins);
     }
     // Undefined outside a private conversation, and once the API refused the request it was in.
     let history = built;
@@ -727,7 +734,7 @@ export class Assistant {
       ...(turn.reactions === true ? [{ type: 'text' as const, text: REACTION_RULE }] : []),
       ...(turn.context.turn?.scheduled === true ? [{ type: 'text' as const, text: SCHEDULED_RUN_RULE }] : []),
       ...(turn.context.turn?.quiet === true ? [{ type: 'text' as const, text: QUIET_RUN_RULE }] : []),
-      ...(corrected === null ? [] : [{ type: 'text' as const, text: newestCardBlock(corrected) }]),
+      ...(corrected === null ? [] : [{ type: 'text' as const, text: sentCardBlock(corrected, sent!.by === 'reply') }]),
       ...(changes === undefined ? [] : [{ type: 'text' as const, text: changedCardBlock(changes.card) }]),
       { type: 'text', text: turn.messageLabel },
       ...turn.files.map(fileBlock),
@@ -1004,7 +1011,7 @@ export class Assistant {
       const unchecked = noLookup && claimsUnchecked(text, turn.text, rosters.length > 0);
       // The rows of cards stand in the main chat, so a separate chat asks for the newest card asked for in it.
       const noCard =
-        cardsPosted === 0 && !cardWaits && namesOwnCard(text) && (turn.context.conversationId === null || (await this.options.tools.newestCard(turn.context))?.state !== 'pending');
+        cardsPosted === 0 && !cardWaits && namesOwnCard(text) && (turn.context.conversationId === null || (await this.options.tools.sentCard(turn.context))?.state !== 'pending');
       if (!sentBack && !lastCall && (unchecked || noCard)) {
         sentBack = true;
         if (noCard) firstAnswer = { text, cited, used, reaction, changed: changed.length };

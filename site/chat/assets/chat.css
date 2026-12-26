@@ -1402,7 +1402,8 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tkpophead{display:flex;flex:none;align-items:center;justify-content:space-between;gap:var(--s3);padding:0 var(--s4)}
 .tkpophead h2{font:700 21px/27px var(--sans)}
 .tkpoplayer.leaving{pointer-events:none}
-.tkpoplayer.leaving .tkpop{animation:popOut .12s ease-in both}
+.tkpoplayer.leaving .tkpop{animation:tkOut .12s ease-in both}
+@keyframes tkOut{to{opacity:0;transform:scale(.95)}}
 @media (prefers-reduced-motion:reduce){.tkpop{animation:fadeIn .12s linear both}.tkpoplayer.leaving .tkpop{animation:popFade .12s linear reverse both}}
 .ui .tdext{display:grid;place-items:center;flex:none;width:44px;height:44px;margin-left:auto;padding:0;border:0;border-radius:12px;background:none;color:var(--ink);cursor:pointer}
 .ui .tdext[hidden]{display:none}

@@ -3030,21 +3030,27 @@ fails, saying that the card was pressed meanwhile and how it ended, so nothing n
 can still land after that read. When the old card then cannot be ended because it, or one that took its place, was pressed, the new card is taken back
 (cancelled) and the tool fails in the same way, so no card stands that repeats what was run. A card that was cancelled,
 skipped or expired meanwhile leaves the new one an ordinary card.
-A reply to a card, in the Mini App or in Telegram, comes next. When the replied message is the asker's own card of this chat and
-topic, the words are about that card: they correct no other one, also when it was pressed meanwhile, and beside it only a
-card that (a) below holds for goes. A waiting card replied to is replaced when the new card is its new version, judged as
-for a change, or when the message opens as a correction or carries the asterisk and the new card is of the same kind with
-no fewer actions. Words that add or ask anew ("also", "another", "new task", "create ...") leave both. A title that keeps
-every word of the old one and says more counts as that title, so "collect and send it to Sardor" is a change. Somebody
-else's reply does nothing to the card. A card that took another's place is not followed: a reply to a replaced card is an
-ordinary message.
+A reply to a card, in the Mini App or in Telegram, comes next. A reply to any card of Rais means that card: the words
+correct no other one by themselves, and beside it only a card that (a) below holds for goes. So too when the card
+replied to is another person's, or ended long ago; the kept row of its message says that it is a card. The asker's own
+card of this chat and topic is told to the model however long ago it ended. While it waits it is replaced when the reply
+is about it and the new card is its new version. About it are words that open as a correction or carry the asterisk, that
+point back ("instead", "actually"; a negation alone does not) without naming what the new card is for, that open with a command about something already said ("make it
+..."), or that take something out of its list; and a new card that keeps its title (the same one, or that one with more
+said after it) or acts on an existing thing it acts on. Its new version is judged as for a change; a certain correction
+may also say it in other words, with a card of the same kind that holds no fewer actions. A reply that may be a request
+of its own shows none of these and leaves both, as do words that ask for one more thing ("also", "another", "new task",
+"create ...", "add ...", "same for Lena") or open with "and". A card that took another's place is not followed: a reply to
+a replaced card corrects no card. A replied card pressed while the reply is being answered is
+handled as a changed card is (above), but only when the new card would have replaced it: a separate request still gets its
+card.
 In a turn without a change or a reply to the asker's card one of these must hold.
 (a) The new one writes everything the old one would on the same existing issue, meeting, person or page.
 (b) Both are for a new thing of the same title (task, meeting, reminder, poll, page, idea) or are texts for the same
 issue or page, and the words are a correction. Then only the last turn that left such a card is meant.
-(c) The message opens as a correction ("no, ...", "sorry, ...", "I meant ..."), or the only asterisk it holds stands on
-its first or last word ("*Sardor", "Sardor Jiyanov*"; bold, italics, a list line and a footnote with its mark do not
-count), and the asker's last turn with a card left exactly one waiting card of the same kind that sets the same part (a due date for a due date). Words that ask
+(c) The message opens as a correction ("no, ...", "sorry, ...", "I meant ..."), or the only asterisk it holds stands
+directly before its first word or after its last one ("*Sardor", "Sardor Jiyanov*"; bold, italics, a list line, a footnote
+with its mark and an asterisk beside a space do not count), and the asker's last turn with a card left exactly one waiting card of the same kind that sets the same part (a due date for a due date). Words that ask
 for something new ("create", "new", "forgot") rule this out.
 (b) and (c) go by words alone, so they reach only cards posted in the last 10 minutes (`CARD_MEANT_BY_WORDS_MS`), and the
 newest card, when the request named it to the model as the one meant (below), for as long as it waits. Older cards of the same
@@ -3056,7 +3062,8 @@ ask for one more thing ("also", "another") are never a correction. When in doubt
 A reply to the asker's own card carries that card in the request, and any other message that takes something back carries
 their newest one, while the card waits or runs and for 10 minutes after it ended, with what the correction is applied to by
 its state (`newestCardBlock`). Waiting, cancelled or expired: the tool of the card is called again, and what the message
-does not change (deadline, priority, person, labels) stays as the card has it.
+does not change (deadline, priority, person, labels) stays as the card has it. A replied card is meant unless the person
+says the message is about another card or task; naming another person is no such thing.
 Done: the thing exists, so that thing is changed and no second one is created beside it; when no tool changes such a
 thing, the answer says so, or the old one is taken back first. A done card that cancelled a meeting, closed a poll,
 forgot a message or unpinned one is told as that, never as a thing that exists. A done Linear invite may have added the

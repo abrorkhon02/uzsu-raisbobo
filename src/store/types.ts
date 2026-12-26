@@ -251,7 +251,7 @@ export interface ChatMessageRecord {
   answer?: ChatAnswerOf;
   /** Set by `searchChatMessages`: the row is one of the bot's own answers (the stored bot flag, not the sender name). Writes ignore it. */
   bot?: boolean;
-  /** Set by `searchChatMessages` on a confirmation card: what became of its action, absent once that is no longer kept. Writes ignore both. */
+  /** Set by `searchChatMessages` and `getChatMessage` on a confirmation card; the first also tells what became of its action, absent once that is no longer kept. Writes ignore both. */
   card?: boolean;
   cardState?: PendingState;
   /** Set by `searchChatMessages` on a row of a separate chat or a thread. Writes ignore it. */

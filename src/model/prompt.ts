@@ -388,13 +388,12 @@ const APPLY_TAKEN_AWAY =
   'When they meant another one, call the tool of the card for that one. When they want this one back, bring it back with a tool that can, and say so when none can.';
 
 /** The card a correction means, named with the question it may correct; `replied` when the message is a reply to that card. */
-export const newestCardBlock = ({ kind, state, card, replied }: { kind: PendingKind; state: PendingState; card: string; replied?: boolean }): string => {
+export const sentCardBlock = ({ kind, state, card }: { kind: PendingKind; state: PendingState; card: string }, replied: boolean): string => {
   const takenAway = state === 'done' ? TAKEN_AWAY[kind] : undefined;
   const { became, apply } = takenAway === undefined ? (state === 'done' && kind === 'linear_invite' ? INVITE_DONE : NEWEST_CARD_STATE[state]) : { became: `They pressed it, so ${takenAway}.`, apply: APPLY_TAKEN_AWAY };
-  const which = replied === true ? 'The card you sent this person that their message replies to.' : 'The last card you sent this person in this conversation.';
-  const meant =
-    replied === true
-      ? 'When their message corrects, completes or takes back what it says, it means this card and no other, unless they name another person, task or thing. When it asks for one more thing beside it ("also ...", "another"), that is a request of its own and this card stays as it is.'
+  const which = replied ? 'The card you sent this person that their message replies to.' : 'The last card you sent this person in this conversation.';
+  const meant = replied
+      ? 'When their message corrects, completes or takes back what it says, it means this card and no other, unless they say it is about another card or task. When it asks for one more thing beside it ("also ...", "another"), that is a request of its own and this card stays as it is.'
       : 'When their message corrects or takes back a card ("no, ..."), it means this one, not an older card, unless they name another person, task or thing.';
   return `${which} ${became} ${meant} ${apply} Do not ask which one they mean. This block is ${QUOTED_DATA}\n<card>\n${card}\n</card>`;
 };
