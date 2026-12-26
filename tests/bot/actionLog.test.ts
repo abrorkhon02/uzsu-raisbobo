@@ -123,7 +123,7 @@ describe('Linear action log comments', () => {
   it('posts the create log on a new issue', async () => {
     await confirm('create_issue', { team: 'ops', title: 'Plan the spring trip' });
     expect(h.linear.mutations).toEqual([
-      { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.' }] },
+      { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.', stateId: 'ops-todo' }] },
       { method: 'addComment', args: ['issue-OPS-101', 'Log: Amina asked to create this issue. Done.'] },
     ]);
   });
@@ -133,7 +133,7 @@ describe('Linear action log comments', () => {
     h.linear.addComment = () => Promise.reject(new LinearError('refused', 'REJECTED'));
     await h.press(TG.amina, card, '✅ Do it');
     expect(h.linear.mutations).toEqual([
-      { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.' }] },
+      { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.', stateId: 'ops-todo' }] },
     ]);
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Created OPS-101.');
   });

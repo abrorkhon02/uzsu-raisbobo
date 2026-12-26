@@ -208,6 +208,12 @@ export class WorkspaceLinearClient implements LinearClient {
     return states.map((state) => ({ ...state, id: prefixId(target.workspace.label, state.id) }));
   }
 
+  async teamDefaultStateId(teamId: string): Promise<string | null> {
+    const target = this.decode(teamId);
+    const stateId = await target.workspace.client.teamDefaultStateId(target.rawId);
+    return stateId === null ? null : prefixId(target.workspace.label, stateId);
+  }
+
   async listTeamLabels(teamId: string): Promise<LinearLabel[]> {
     const target = this.decode(teamId);
     const labels = await target.workspace.client.listTeamLabels(target.rawId);
@@ -359,6 +365,7 @@ export class WorkspaceLinearClient implements LinearClient {
       scoped.assigneeId = resolved;
     }
     if (issue.labelIds !== undefined) scoped.labelIds = issue.labelIds.map((id) => this.inWorkspace(target.workspace, id, 'label'));
+    if (issue.stateId !== undefined) scoped.stateId = this.inWorkspace(target.workspace, issue.stateId, 'state');
     const created = await target.workspace.client.createIssue(scoped, authorize);
     return { ...created, id: prefixId(target.workspace.label, created.id) };
   }

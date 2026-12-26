@@ -71,7 +71,7 @@ describe('the items of a waiting card', () => {
     const card = await proposed(s, { name: 'linear_batch', input: { steps } });
 
     expect(card.items).toEqual([
-      { what: 'New task in Linear', title: 'Order the tea', text: 'Green and black.', facts: [{ label: 'Team', value: 'Operations' }, { label: 'Assignee', value: 'Bek' }, { label: 'Due', value: '4 Dec' }, { label: 'Priority', value: 'High' }] },
+      { what: 'New task in Linear', title: 'Order the tea', text: 'Green and black.', facts: [{ label: 'Team', value: 'Operations' }, { label: 'Assignee', value: 'Bek' }, { label: 'Due', value: '4 Dec' }, { label: 'Column', value: 'Todo' }, { label: 'Priority', value: 'High' }] },
       {
         what: 'Change a task in Linear',
         title: 'Book the hall for the winter meetup',

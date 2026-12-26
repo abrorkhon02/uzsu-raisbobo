@@ -214,7 +214,7 @@ describe('numbers in an answer', () => {
     await h.send(privateText(TG.amina, 'remind me to book a room, and create a task to order keys'));
 
     expect((await h.rawStore.listActiveChatReminders({ createdBy: TG.amina.id })).map((reminder) => reminder.text)).toEqual(['Book a room with anna@example.com']);
-    expect(h.tg.cardsIn(TG.amina.id)[0]!.text).toBe('Create issue in Operations\n\nOrder keys');
+    expect(h.tg.cardsIn(TG.amina.id)[0]!.text).toBe('Create issue in Operations\n\nOrder keys\nColumn: Todo');
   });
 
   it('stand where the web search cites a result, and not where the model writes a mark for one', async () => {
@@ -259,7 +259,7 @@ describe('numbers in an answer', () => {
     h.model.script(tools({ name: 'create_issue', input: { team: 'OPS', title: 'Rooms [s1] and [s2] are closed' } }), text(''));
     await h.send(privateText(TG.amina, 'create a task that rooms [s1] and [s2] are closed'));
 
-    expect(h.tg.cardsIn(TG.amina.id)[0]!.text).toBe('Create issue in Operations\n\nRooms [s1] and [s2] are closed');
+    expect(h.tg.cardsIn(TG.amina.id)[0]!.text).toBe('Create issue in Operations\n\nRooms [s1] and [s2] are closed\nColumn: Todo');
   });
 
   it('are left out under a single source, and without any source', async () => {

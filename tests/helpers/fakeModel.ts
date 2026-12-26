@@ -55,8 +55,26 @@ export interface Call {
   input: unknown;
 }
 
-/** A response asking for one or several tool calls. */
+/** A new task as a model that follows the tool descriptions writes it: a priority and labels are always chosen, here none. */
+function complete(task: object): object {
+  return { ...('priority' in task ? {} : { priority: 'none' }), ...('labels' in task ? {} : { no_labels: true }), ...task };
+}
+
+function completed({ name, input }: Call): unknown {
+  if (typeof input !== 'object' || input === null) return input;
+  if (name === 'create_issue') return complete(input);
+  const { steps } = input as { steps?: unknown };
+  if (name !== 'linear_batch' || !Array.isArray(steps)) return input;
+  return { ...input, steps: steps.map((step: { action?: string }) => (step.action === 'create' ? complete(step) : step)) };
+}
+
+/** A response asking for one or several tool calls; a new task in them gets a priority and labels unless it names its own. */
 export function tools(...calls: Call[]): Anthropic.Message {
+  return bareTools(...calls.map((call) => ({ name: call.name, input: completed(call) })));
+}
+
+/** The same with every input exactly as written. */
+export function bareTools(...calls: Call[]): Anthropic.Message {
   const blocks = calls.map((call): Anthropic.ToolUseBlock => {
     counter += 1;
     return { type: 'tool_use', id: `toolu_${counter}`, name: call.name, input: call.input, caller: { type: 'direct' } };

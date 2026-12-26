@@ -1383,3 +1383,47 @@ Why: the group "Strategy & Development" moved on 26 Dec; the news of being in th
 - 26 Dec 2026, owner on the four separate invite cards in Telegram for one request ("why am I receiving 4 confirm cards again in tg?"). Overrules for one person in several workspaces the rule of D-087 that every invite keeps its own press: one card names all workspaces. Status: not started, next PR.
 - 26 Dec 2026, owner on the empty preview of the bot profile (up to 12 videos and screenshots): "would be nice to do that". Status: not started; content is shown to him before the upload.
 - 26 Dec 2026, owner on the four hairs a side: "good but need to make them a bit thicker now". Number, place and colour stay, half as thick again. Status: done, picture sent 26 Dec 12:15, scenes render with it.
+
+### D-192 2026-12-26 Rais removes, suspends and reactivates people in Linear
+Decision: Rais may remove a person from a team, suspend an account and reactivate it, always on a card of its own in a private chat. Global (the owner) for everybody, the top leadership of UK and Germany for all departments of its country, execs only within their own teams. One card holds one person and all named workspaces, invites included.
+Decided by: owner ("yup we need that, doing it myself sucks ass"; "UK top leadership => all deps within UK, execs => within their teams; same for uk; global (me) => everyone"; the second "uk" read as Germany).
+Derived, told to the owner: an exec suspends only when all teams of the person in the workspace are the exec's own; nobody acts on a person of the same or a higher rank except the owner. Ruled out: changing admin roles; only the eight named leaders for everything (the first proposal).
+Overrules: a press for every invite (D-087) for one person in several workspaces. Status: not started, plan in briefs/linear-people.md, trial on a throwaway account first.
+
+### D-193 2026-12-26 Astra builds the remaining 3D film scenes
+Decision: Astra (Codex) builds the remaining 3D scenes of the film on the owner's two Codex accounts, first "Rais listens" as the test, then reminder, typing, the small shots and, if those are good, the ending. Claude writes the briefs and checks each scene against the storyboard. Approved figures stay locked.
+Decided by: owner ("let's use those limits where it takes most, astra 6.3 is also real good in 3d we can use it in exceptional cases like this"). Why: building scenes uses most of the Claude limit.
+Overrules, for exceptional cases like this only: 3D designed by Opus only (global D-191) and Codex as reviewer only (global D-160). Falls back to Opus if the test scene is not good enough. Extended the same day: "use astra as you see fit, offload the 3d work to him since he's also real good at it, we need to distribute the usage between accounts", so all 3D work goes to Astra first, spread over both accounts. Status: both accounts signed in, "listen" in work since 12:36.
+- 26 Dec 2026, owner: storyboards stop at 44 of 68 ("I'm stopping here"). Status: closed, the 44 are the stock for film, app and stickers.
+
+- 26 Dec 2026, owner idea: "allow petting Mosh", then "I approve it". Status: approved, not started; part of the team cat (D-188), /grill-plan and design first.
+- 26 Dec 2026, owner on the sleeping clip (Mosh before the final face): "his eyes are a bit blurry, need to be clear". Status: in work, compared with the final Mosh.
+
+- 26 Dec 2026, owner: "Accept" for the idea of an exec, Rais sends a request to chosen people and collects the replies into one list. Order: after the Linear people build (D-192) and the routines. Status: not started, /grill-plan first.
+
+- 26 Dec 2026, owner on the 3D opening: "yup but why is he angry?" The opening stays; his look must be curious and dry, never cross (brows no longer turned inwards). Status: in work, opening.py dry(), old version work/opening_angry.py.
+
+- 26 Dec 2026, owner on the feedback he gets: "understanding your feedback better matters a lot", then "say short in general, without dates". Ideas are rated on a fixed scale (I love it, I like it, it could work, I'd leave it) with main reason and biggest doubt; answers are short, without dates. Status: in force, kept in the memory files.
+- 26 Dec 2026, owner on the loaf picture: "no get me what we have". No new picture is drawn for it. Status: done.
+
+- 26 Dec 2026, owner: the friendly face of Rais "is good!" (all scenes). On parcels: "hands are clipping through the head textures", "Mosh paws arent on the actual box". Status: in work with Astra; every later scene is checked for arms in heads and paws or hands in the air.
+
+- 26 Dec 2026, owner on the sleeping Mosh: "His leg is clipping through his chin ... realistically his tail should be around the body while his body is fully on the ground." Status: in work with Astra; opening, meeting and paper tower use the same pose and follow.
+
+- 26 Dec 2026, owner on the final Mosh in the clip: "his ears have definitely become worse. His fur is gone ... This is a clear degradation of his body ... I think the head shape is better". Overrules the approval of the look for fur and ears; head shape, eyes, colours and markings stay. Rules out: sending any film scene with the smooth coat. Status: in work with Astra.
+
+- 26 Dec 2026, owner on the side view of Mosh: "We have a blob there, a molten blob. The legs are not well defined ... his belly is kind of a blob together with his legs too." Overrules the approval of the body shape for legs and belly; the outline follows the drawing. Status: in work with Astra.
+
+- 26 Dec 2026, owner on hello (Dilnoza and the bubble): the face of the cat after the catch and the place of its paw are "really bad" and do not change over the last pictures. New end: paw on the bubble, mouth closed, looks change, alive to the last picture. Status: brief film-3d-15-astra.md, runs after stage 14.
+
+- 26 Dec 2026, owner on the parcels scene: the arms and paws are to be fixed "too" in the other videos; every scene is checked for arms in heads and hair, and for hands or paws that float. Status: parcels draft good (enlarged pictures), task, meeting and hello in work.
+- State of #191 (DE_EXEC_IT, DE_OPS_INFOCOM, moved group kept): done, live since 26 Dec, checked in the running build; not tried in a chat.
+
+### D-194 2026-12-26 New Linear tasks come complete
+Decision: Rais proposes a priority and labels for every new task by himself and shows them with the column on the card; people adjust there. A new task goes to the to-do column and not to the backlog, unless the team really uses its backlog: at least 10 open tasks in it and at least half of the open tasks of the team, read live. On 26 Dec that is UK IT and the German IT team. The person's word always wins. Labels that say how things stand (Blocked, Approval needed, Flag) are set only when a person says so.
+Decided by: owner ("Let him propose priority, labels etc by default bcs he's adding them without it unless we say so and we will adjust if needed"; "we dont use backlog we use TODO col by default (unless the backlog is actually used)"). Why: tasks were created bare and in the backlog, which the boards do not show.
+Overrules: priority and labels only on request. Status: in this PR.
+
+### D-195 2026-12-26 Only his name under a message means that message
+Decision: when somebody replies to a message with nothing but the mention of Rais, he works on that message. The own message counts as the request itself. Words of somebody else stay quoted data: he answers a question, opens a card for a task or asks one short question, and pings nobody.
+Decided by: owner (reported as a bug with a picture). Why: the request stood right above and Rais answered that he heard only his name. Status: in this PR.

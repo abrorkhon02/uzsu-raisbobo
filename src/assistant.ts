@@ -929,12 +929,18 @@ export class Assistant {
             if (lateWrite) lateWriteUsed = true;
             const guardRefusalCounts = turn.context.turn?.cards?.linearPosted === true;
             const held = turn.files.length;
+            const askedBefore = turn.context.turn?.detailsAsked === true;
             const results = await this.runTools(calls, turn, sources, citations, lookups, searchedInTurn, refusedLinear, turnUrls, changed);
             if (calls.length > 0) lookedUp = true;
             if (results === null) return lost();
             if (!Array.isArray(results)) {
               if (results.kind === 'model') logger.info({ event: 'answered', tier: turn.context.tier, model: turn.choice.model, rounds }, 'answered');
               return results;
+            }
+            // A new task sent back for its priority or labels is no step: the model asks for the same card again, once.
+            if (!askedBefore && turn.context.turn?.detailsAsked === true && !freeRound) {
+              rounds -= 1;
+              if (lateWrite) lateWriteUsed = false;
             }
             if (mayOpen && (pastLast || turn.files.length > held)) {
               freeOpenRoundUsed = true;

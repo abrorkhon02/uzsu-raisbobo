@@ -118,6 +118,8 @@ export interface FakeLinearOptions {
   /** Project id to the ids of its members. */
   projectMembers?: Record<string, string[]>;
   views?: LinearView[];
+  /** Team id to the state Linear gives its new issues; a team left out has none. */
+  defaultStates?: Record<string, string>;
   /** Ids of users whose account is deactivated: listed by `teamMembersWithState` only. */
   inactive?: string[];
   /** Addresses with an open workspace invite: inviting one sends nothing and answers 'pending'. */
@@ -148,6 +150,7 @@ export class FakeLinear implements LinearClient {
   /** Project id to the ids of its members; a mutation changes it. */
   readonly projectMembers: Record<string, string[]>;
   readonly views: LinearView[];
+  readonly defaultStates: Record<string, string>;
   readonly inactive: string[];
   readonly pendingInvites: string[];
   readonly comments: Record<string, LinearComment[]>;
@@ -184,6 +187,7 @@ export class FakeLinear implements LinearClient {
     this.projects = options.projects ?? [];
     this.projectMembers = options.projectMembers ?? {};
     this.views = options.views ?? [];
+    this.defaultStates = options.defaultStates ?? {};
     this.inactive = options.inactive ?? [];
     this.pendingInvites = options.pendingInvites ?? [];
     this.comments = Object.fromEntries(Object.entries(options.comments ?? {}).map(([issueId, list]) => [issueId, [...list]]));
@@ -254,6 +258,12 @@ export class FakeLinear implements LinearClient {
       .slice(0, query.limit)
       .map((i) => ({ ...i, description: null }));
     return Promise.resolve(result);
+  }
+
+  teamDefaultStateId(teamId: string): Promise<string | null> {
+    this.reads.push('teamDefaultStateId');
+    this.check();
+    return Promise.resolve(this.defaultStates[teamId] ?? null);
   }
 
   listTeams(): Promise<LinearTeam[]> {

@@ -109,6 +109,8 @@ export interface NewIssue {
   labelIds?: string[];
   assigneeId?: string;
   dueDate?: IsoDate;
+  /** The column of the new issue; left out, the team's default. */
+  stateId?: string;
   /** Linear priority: 0 none, 1 urgent, 2 high, 3 medium, 4 low. */
   priority?: number;
 }
@@ -116,6 +118,8 @@ export interface NewIssue {
 export interface LinearLabel {
   id: string;
   name: string;
+  /** The label group it belongs to; `single` when an issue takes only one label of it. */
+  group?: { id: string; name: string; single?: true };
 }
 
 /** One comment on an issue. */
@@ -264,6 +268,8 @@ export interface LinearClient {
   workspaceLabels?(): readonly string[];
   /** The workflow states of one team. */
   listTeamStates(teamId: string): Promise<LinearState[]>;
+  /** The id of the state the team gives a new issue; null when Linear names none. */
+  teamDefaultStateId(teamId: string): Promise<string | null>;
   /** The labels an issue of this team may carry: the team's own and the workspace's. */
   listTeamLabels(teamId: string): Promise<LinearLabel[]>;
   /**

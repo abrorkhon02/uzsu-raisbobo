@@ -455,6 +455,18 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Select words on a Notion page and ask Rais about them without leaving the page.',
     ],
   },
+  {
+    id: '2026-12-26-1',
+    version: '0.39',
+    date: '2026-12-26',
+    title: 'New tasks come complete',
+    items: [
+      'Rais now proposes a priority and labels for every new task, and the card shows them with the column.',
+      'New tasks go to the To do column, unless the team really works from its backlog.',
+      'Name a column, a priority or a label yourself and yours is used.',
+      'Reply to a message with only his name, and Rais works on that message.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

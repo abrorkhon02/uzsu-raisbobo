@@ -131,7 +131,7 @@ describe('the cards of a conversation', () => {
     expect(s.h.tg.cardsIn(AMINA).at(-1)!.buttons.map((button) => button.text)).toContain('Next ›');
     expect(listed.title).toBe('40 Linear changes');
     expect(listed.lines).toHaveLength(40);
-    expect(listed.lines[39]).toBe(`40. Create in Operations: Kite 40 ${'x'.repeat(80)}`);
+    expect(listed.lines[39]).toBe(`40. Create in Operations: Kite 40 ${'x'.repeat(80)}, column Todo`);
   });
 
   it('belong to the conversation that asked for them and to their asker alone', async () => {

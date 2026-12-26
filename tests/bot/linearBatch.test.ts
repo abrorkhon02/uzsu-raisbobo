@@ -3,9 +3,10 @@ import type { AccessRegister } from '../../src/accessRegister';
 import { LinearError, type LinearIssue, type LinearUser } from '../../src/linear/types';
 import { toast } from '../../src/copy';
 import { parseCallbackData } from '../../src/services/actions';
+import { executeAction, payloadSchema } from '../../src/tools/actions';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { text, tool } from '../helpers/fakeModel';
-import { FakeLinear, USERS } from '../helpers/fakeLinear';
+import { bareTools, text, tool, type ScriptedModel } from '../helpers/fakeModel';
+import { FakeLinear, TEAMS, USERS } from '../helpers/fakeLinear';
 import { BOT_MENTION, callback, groupChat, groupText, privateText, confirmLabel } from '../helpers/telegram';
 
 let h: Harness;
@@ -56,7 +57,7 @@ describe('linear_batch for an exec', () => {
     expect(card.text).toBe(
       [
         '7 new tasks',
-        'Operations',
+        'Operations · column Todo',
         '1. Homework for Ana',
         'Tue 22 Dec',
         '2. Homework for Bek',
@@ -147,7 +148,7 @@ describe('linear_batch for an exec', () => {
       [
         '3 Linear changes',
         '1. Create Print posters',
-        'no date · Operations',
+        'no date · Operations · column Todo',
         '2. Change OPS-12 Book the hall for the winter meetup',
         'Move due date to 22 Nov (was 20 Nov)',
         '3. Comment on OPS-13 Order tea for the meetup (assigned to Bek)',
@@ -158,7 +159,7 @@ describe('linear_batch for an exec', () => {
       [
         '3 Linear changes',
         '1. Create <b>Print posters</b>',
-        'no date · Operations',
+        'no date · Operations · column Todo',
         '2. Change <a href="https://linear.app/example/issue/OPS-12">OPS-12</a> <b>Book the hall for the winter meetup</b>',
         'Move due date to 22 Nov (was 20 Nov)',
         '3. Comment on <a href="https://linear.app/example/issue/OPS-13">OPS-13</a> <b>Order tea for the meetup</b> (assigned to Bek)',
@@ -170,7 +171,7 @@ describe('linear_batch for an exec', () => {
     await h.press(TG.amina, card, confirmLabel(card));
 
     expect(h.linear.mutations).toEqual([
-      { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Print posters', description: 'Requested by Amina through RaisBobo.' }] },
+      { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Print posters', description: 'Requested by Amina through RaisBobo.', stateId: 'ops-todo' }] },
       { method: 'addComment', args: ['issue-OPS-101', 'Log: Amina asked to create this issue. Done.'] },
       { method: 'updateIssue', args: ['issue-OPS-12', { dueDate: '2026-11-22' }] },
       { method: 'addComment', args: ['issue-OPS-12', 'Log: Amina asked to update deadline from 2026-11-20 to 2026-11-22. Done.'] },
@@ -196,7 +197,7 @@ describe('linear_batch for an exec', () => {
 
     const card = h.tg.cardsIn(TG.amina.id)[0]!;
     expect(card.text).toBe(
-      ['2 new tasks', 'Operations', '1. Homework for Bek', 'Bek · no date', '2. Homework for Amina', 'Amina · no date'].join('\n'),
+      ['2 new tasks', 'Operations · column Todo', '1. Homework for Bek', 'Bek · no date', '2. Homework for Amina', 'Amina · no date'].join('\n'),
     );
     expect(h.tg.textsTo(TG.amina.id)[1]).toBe('Not done: create "Homework for Zorro": no team "Space"');
     expect(JSON.parse(h.model.toolResults(1)[0]!.content as string)).toMatchObject({
@@ -269,7 +270,7 @@ describe('linear_batch for an exec', () => {
       [
         '2 Linear changes',
         '1. Create Print posters',
-        'no date · Operations · from the replied message',
+        'no date · Operations · column Todo · from the replied message',
         'A3, colour.',
         'Fifty copies & a proof first.',
         '2. Comment on OPS-13 Order tea for the meetup (assigned to Bek)',
@@ -510,7 +511,7 @@ describe('linear_batch card limit by tier', () => {
     await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} please`));
 
     const card = target.tg.cardsIn(GROUP_ID)[0]!;
-    expect(card.text.startsWith('10 new tasks\nOperations\n1. Task 1\nno date\n')).toBe(true);
+    expect(card.text.startsWith('10 new tasks\nOperations · column Todo\n1. Task 1\nno date\n')).toBe(true);
     expect(card.text.endsWith('10. Task 10\nno date')).toBe(true);
     expect(card.buttons.map((button) => button.text)).toEqual(['✅ Create 10', 'Cancel']);
     expect(target.tg.textsTo(GROUP_ID).at(-1)).toBe('90 more changes are not on this card; send them in your next message.');
@@ -961,7 +962,7 @@ describe('who a task is given to', () => {
 
     await h.send(privateText(TG.amina, 'two tasks'));
 
-    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['2 new tasks\nOperations\n1. Order badges\nBek · no date\n2. Order tea\nnobody assigned · no date']);
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['2 new tasks\nOperations · column Todo\n1. Order badges\nBek · no date\n2. Order tea\nnobody assigned · no date']);
   });
 
   it('never takes the account of a namesake with another surname', async () => {
@@ -981,7 +982,7 @@ describe('who a task is given to', () => {
 
     await h.send(privateText(TG.amina, 'a task please'));
 
-    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['Create issue in Operations\n\nPrint posters\nZarina Yusupova']);
+    expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['Create issue in Operations\n\nPrint posters\nZarina Yusupova\nColumn: Todo']);
   });
 
   /** Register names, Linear users and what comes of a written name: the name on the card, or the refusal. */
@@ -1047,7 +1048,7 @@ describe('who a task is given to', () => {
     expect(h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual([
       [
         '6 new tasks',
-        'Operations',
+        'Operations · column Todo',
         '1. Desk 1',
         'Zarina Yusupova · no date',
         '2. Desk 2',
@@ -1125,7 +1126,7 @@ describe('the Telegram card of several new tasks', () => {
       [
         'New task for 5 people',
         '<b>Fill in the feedback page</b>',
-        'Operations · due Sun 27 Dec · priority High',
+        'Operations · due Sun 27 Dec · column Todo · priority High',
         'Nodira, Farrux, Laylo, Sardor, Kamila',
         '<blockquote expandable>Open the page and write two lines.</blockquote>',
       ].join('\n'),
@@ -1146,7 +1147,7 @@ describe('the Telegram card of several new tasks', () => {
       [
         'New task for 4 people',
         '<b>Fill in the feedback page</b>',
-        'Operations · due Sun 27 Dec · priority High',
+        'Operations · due Sun 27 Dec · column Todo · priority High',
         'Nodira, Farrux, Laylo, Sardor',
         '⚠️ 1 task has nobody assigned',
         '<blockquote expandable>Open the page and write two lines.</blockquote>',
@@ -1161,7 +1162,7 @@ describe('the Telegram card of several new tasks', () => {
 
     const card = await proposed(people, people.map((assignee, index) => ({ action: 'create', team: teams[index], title: 'Test task', assignee, no_due_date: true })));
 
-    expect(card.html).toBe(['New task for 4 people', '<b>Test task</b>', 'no date', '', '<b>Operations:</b> Nodira, Laylo', '<b>Germany IT:</b> Farrux, Sardor'].join('\n'));
+    expect(card.html).toBe(['New task for 4 people', '<b>Test task</b>', 'no date · column Todo', '', '<b>Operations:</b> Nodira, Laylo', '<b>Germany IT:</b> Farrux, Sardor'].join('\n'));
     expect(card.buttons.map((button) => button.text)).toEqual(['✅ Create 4', 'Cancel']);
   });
 
@@ -1178,7 +1179,7 @@ describe('the Telegram card of several new tasks', () => {
     expect(card.html).toBe(
       [
         '3 new tasks',
-        'Operations',
+        'Operations · column Todo',
         '1. <b>Book the room</b>',
         'Nodira · Fri 25 Dec',
         '<blockquote expandable>Room 2 on the ground floor.</blockquote>',
@@ -1194,13 +1195,13 @@ describe('the Telegram card of several new tasks', () => {
   it('numbers the same task instead of merging it when one person has it twice', async () => {
     const card = await proposed(['Nodira'], [{ ...task, assignee: 'Nodira' }, { ...task, assignee: 'Nodira' }]);
 
-    expect(card.text.split('\n').slice(0, 3)).toEqual(['2 new tasks', 'Operations · priority High', '1. Fill in the feedback page']);
+    expect(card.text.split('\n').slice(0, 3)).toEqual(['2 new tasks', 'Operations · column Todo · priority High', '1. Fill in the feedback page']);
   });
 
   it('says "1 new task" and "Create 1" when only one step is left on the card', async () => {
     const card = await proposed([], [{ action: 'create', team: 'OPS', title: 'Book the room' }, { action: 'create', team: 'Space', title: 'Fly a kite' }]);
 
-    expect(card.html).toBe(['1 new task', 'Operations', '1. <b>Book the room</b>', 'no date'].join('\n'));
+    expect(card.html).toBe(['1 new task', 'Operations · column Todo', '1. <b>Book the room</b>', 'no date'].join('\n'));
     expect(card.buttons.map((button) => button.text)).toEqual(['✅ Create 1', 'Cancel']);
   });
 
@@ -1213,10 +1214,149 @@ describe('the Telegram card of several new tasks', () => {
     const second = h.tg.message(TG.amina.id, card.messageId);
 
     const [first, last] = [card.text.split('\n'), second.text.split('\n')];
-    expect(first.slice(0, 3)).toEqual(['New task for 40 people · page 1 of 2', title, 'Operations · no date']);
-    expect(last.slice(0, 3)).toEqual(['New task for 40 people · page 2 of 2', title, 'Operations · no date']);
+    expect(first.slice(0, 3)).toEqual(['New task for 40 people · page 1 of 2', title, 'Operations · no date · column Todo']);
+    expect(last.slice(0, 3)).toEqual(['New task for 40 people · page 2 of 2', title, 'Operations · no date · column Todo']);
     expect(`${first[3]!}, ${last[3]!}`).toBe(people.join(', '));
     expect(card.buttons.map((button) => button.text)).toEqual(['Next ›', '✅ Create 40', 'Cancel']);
     expect(second.buttons.map((button) => button.text)).toEqual(['‹ Previous', '✅ Create 40', 'Cancel']);
+  });
+});
+
+describe('a new task comes with its column, priority and labels', () => {
+  const COLUMNS = [
+    { id: 'ops-backlog', name: 'Backlog', type: 'backlog', position: 0 },
+    { id: 'ops-todo', name: 'Todo', type: 'unstarted', position: 1 },
+    { id: 'ops-progress', name: 'In Progress', type: 'started', position: 2 },
+  ];
+  const OPS = TEAMS[0]!;
+
+  /** The first tool result the model was given, as its text. */
+  const toolResult = (model: ScriptedModel): string => (model.requests[1]!.messages.at(-1)!.content as { content: string }[])[0]!.content;
+
+  /** A team whose new issues go to its backlog, with that many open tasks in the backlog and in progress. */
+  async function team(waiting: number, running: number): Promise<{ target: Harness; linear: FakeLinear }> {
+    const issues = [...Array.from({ length: waiting }, () => COLUMNS[0]!), ...Array.from({ length: running }, () => COLUMNS[2]!)].map((state, index): LinearIssue => ({
+      id: `issue-OPS-${index + 1}`, identifier: `OPS-${index + 1}`, title: `Old ${index + 1}`, url: `https://linear.app/example/issue/OPS-${index + 1}`,
+      dueDate: null, updatedAt: '2026-11-01T10:00:00.000Z', team: OPS, state, assigneeId: null, assigneeName: null, assigneeEmail: null, description: null,
+    }));
+    const linear = new FakeLinear({ states: { 'team-ops': COLUMNS }, defaultStates: { 'team-ops': 'ops-backlog' }, issues });
+    return { target: await createHarness({ linearClient: linear }), linear };
+  }
+
+  async function createdWith({ target, linear }: { target: Harness; linear: FakeLinear }, input: Record<string, unknown>): Promise<{ card: string; stateId: unknown }> {
+    target.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters', ...input }), text(''));
+    await target.send(privateText(TG.amina, 'a task: print posters'));
+    const card = target.tg.cardsIn(TG.amina.id)[0]!;
+    await target.press(TG.amina, card, '✅ Do it');
+    const create = linear.mutations.find((mutation) => mutation.method === 'createIssue')!;
+    return { card: card.text, stateId: (create.args[0] as { stateId?: string }).stateId };
+  }
+
+  it.each([
+    ['nine tasks in its backlog of nine open', 9, 0, 'ops-todo'],
+    ['ten in its backlog, half of twenty open', 10, 10, 'ops-backlog'],
+    ['ten in its backlog, under half of twenty-one open', 10, 11, 'ops-todo'],
+  ])('creates it where a team with %s works', async (_what, waiting, running, column) => {
+    expect((await createdWith(await team(waiting, running), {})).stateId).toBe(column);
+  });
+
+  it('puts it in the column the person named', async () => {
+    const created = await createdWith(await team(0, 0), { state: 'backlog' });
+
+    expect(created).toEqual({ card: 'Create issue in Operations\n\nPrint posters\nColumn: Backlog', stateId: 'ops-backlog' });
+  });
+
+  it('refuses a column the team does not have, naming those it has', async () => {
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters', state: 'Ideas' }), text('No such column.'));
+
+    await h.send(privateText(TG.amina, 'put it in Ideas'));
+
+    expect(toolResult(h.model)).toContain('team Operations has no column \\"Ideas\\"; it has: Backlog, Todo, In Progress, In Review, Done, Canceled');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  it('sends a task without priority and labels back once with the labels of the team, and takes the next call', async () => {
+    const labels = [
+      { id: 'label-event', name: 'Event' },
+      { id: 'label-blocked', name: 'Blocked' },
+      { id: 'label-merge', name: 'merge-order-1' },
+      { id: 'label-red', name: 'Red', group: { id: 'group-flag', name: 'Flag' } },
+      { id: 'label-web', name: 'Web', group: { id: 'group-area', name: 'Area', single: true as const } },
+      { id: 'label-finance', name: 'Finance', group: { id: 'group-department', name: 'Department' } },
+    ];
+    const target = await createHarness({ linearClient: new FakeLinear({ labels: { 'team-ops': labels } }) });
+    const task = { team: 'OPS', title: 'Print posters' };
+    target.model.script(bareTools({ name: 'create_issue', input: task }), bareTools({ name: 'create_issue', input: task }), text(''));
+
+    await target.send(privateText(TG.amina, 'a task: print posters'));
+
+    expect(JSON.parse(toolResult(target.model))).toEqual({
+      status: 'not_proposed',
+      note: 'No card yet. Choose these yourself from the subject and call again now with every step; do not ask the person. priority is missing: urgent, high, medium or low; none only when the person said they want none. labels are missing: one to three that clearly fit, or no_labels true when none fits or the person wants none. Labels of Operations: Event, Finance (group Department), Web (group Area, one of it).',
+    });
+    expect(target.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['Create issue in Operations\n\nPrint posters\nColumn: Todo']);
+  });
+
+  it('sends a list back in one answer that names what each step lacks and the labels once', async () => {
+    const steps = [
+      { action: 'create', team: 'OPS', title: 'Print posters', labels: ['Event'] },
+      { action: 'create', team: 'OPS', title: 'Order tea', priority: 'low' },
+      { action: 'create', team: 'OPS', title: 'Book the room' },
+    ];
+    h.model.script(bareTools({ name: 'linear_batch', input: { steps } }), text(''));
+
+    await h.send(privateText(TG.amina, 'three tasks'));
+
+    expect((JSON.parse(toolResult(h.model)) as { note: string }).note).toBe(
+      'No card yet. Choose these yourself from the subject and call again now with every step; do not ask the person. priority is missing on step 1, 3: urgent, high, medium or low; none only when the person said they want none. labels are missing on step 2, 3: one to three that clearly fit, or no_labels true when none fits or the person wants none. Labels of Operations: design, Event, High Prio.',
+    );
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  it('uses the to-do column when the team default cannot be read', async () => {
+    const { target, linear } = await team(10, 0);
+    linear.teamDefaultStateId = () => Promise.reject(new LinearError('Linear could not be reached', 'NETWORK'));
+
+    expect((await createdWith({ target, linear }, {})).stateId).toBe('ops-todo');
+  });
+
+  it('lets an officer whose create comes after the last round still make the card once it is complete', async () => {
+    const { target, officer } = await officerHarness();
+    const task = { team: 'OPS', title: 'Print posters' };
+    target.model.script(tool('list_teams'), tool('list_issues'), bareTools({ name: 'create_issue', input: task }), tool('create_issue', task), text(''));
+
+    await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} a task: print posters`));
+
+    expect(target.tg.cardsIn(GROUP_ID).map((card) => card.text)).toEqual(['Create issue in Operations\n\nPrint posters\nColumn: Todo']);
+  });
+
+  it('runs a card stored before cards carried a column', async () => {
+    const stored = payloadSchema.parse({ kind: 'create_issue', askerName: 'Amina', teamId: 'team-ops', teamName: 'Operations', title: 'Print posters', description: null, assigneeId: null, assigneeName: null, dueDate: null });
+    const linear = new FakeLinear();
+
+    await executeAction(linear, stored);
+
+    expect(linear.mutations[0]).toEqual({ method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Print posters', description: 'Requested by Amina through RaisBobo.' }] });
+  });
+
+  it('puts two labels of a group that takes several on the card', async () => {
+    const group = { id: 'group-department', name: 'Department' };
+    const target = await createHarness({ linearClient: new FakeLinear({ labels: { 'team-ops': [{ id: 'label-finance', name: 'Finance', group }, { id: 'label-coop', name: 'Cooperation', group }] } }) });
+    target.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters', priority: 'low', labels: ['Finance', 'Cooperation'] }), text(''));
+
+    await target.send(privateText(TG.amina, 'a task'));
+
+    expect(target.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['Create issue in Operations\n\nPrint posters\nColumn: Todo\nPriority: Low\nLabels: Finance, Cooperation']);
+  });
+
+  it('refuses two labels of a group that takes one', async () => {
+    const group = { id: 'group-area', name: 'Area', single: true as const };
+    const target = await createHarness({ linearClient: new FakeLinear({ labels: { 'team-ops': [{ id: 'label-web', name: 'Web', group }, { id: 'label-hall', name: 'Hall', group }] } }) });
+    target.model.script(tool('create_issue', { team: 'OPS', title: 'Print posters', labels: ['Web', 'Hall'] }), text('One of them.'));
+
+    await target.send(privateText(TG.amina, 'a task'));
+
+    expect(toolResult(target.model)).toContain('labels \\"Web\\" and \\"Hall\\" are both in the group \\"Area\\"; a task takes one of them');
+    expect(target.tg.cardsIn(TG.amina.id)).toEqual([]);
   });
 });

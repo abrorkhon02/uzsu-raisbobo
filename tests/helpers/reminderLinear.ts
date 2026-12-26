@@ -191,6 +191,11 @@ export class FakeLinear implements LinearClient {
   }
 
   /** Not used by the reminder features. */
+  teamDefaultStateId(): Promise<string | null> {
+    return Promise.resolve(null);
+  }
+
+  /** Not used by the reminder features. */
   listTeamLabels(): Promise<LinearLabel[]> {
     return Promise.resolve([]);
   }

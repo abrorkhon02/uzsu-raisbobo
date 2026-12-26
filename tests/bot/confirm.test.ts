@@ -329,12 +329,12 @@ describe('each write tool', () => {
       due_date: '2026-12-15',
     });
     expect(card).toBe(
-      'Create issue in Operations\n\nPlan the spring trip\nBek · due 15 Dec\nBudget first.',
+      'Create issue in Operations\n\nPlan the spring trip\nBek · due 15 Dec\nColumn: Todo\nBudget first.',
     );
     expect(h.linear.mutations).toEqual([
       {
         method: 'createIssue',
-        args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Budget first.\n\nRequested by Amina through RaisBobo.', assigneeId: 'lu-bek', dueDate: '2026-12-15' }],
+        args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Budget first.\n\nRequested by Amina through RaisBobo.', assigneeId: 'lu-bek', dueDate: '2026-12-15', stateId: 'ops-todo' }],
       },
       { method: 'addComment', args: ['issue-OPS-101', 'Log: Amina asked to create this issue. Done.'] },
     ]);
@@ -346,18 +346,18 @@ describe('each write tool', () => {
 
   it('create_issue with a priority shows it on the card and posts the Linear number on the press', async () => {
     const card = await confirm('create_issue', { team: 'ops', title: 'Plan the spring trip', priority: 'high' });
-    expect(card).toBe('Create issue in Operations\n\nPlan the spring trip\nPriority: High');
+    expect(card).toBe('Create issue in Operations\n\nPlan the spring trip\nColumn: Todo\nPriority: High');
     expect(h.linear.mutations).toEqual([
-      { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.', priority: 2 }] },
+      { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.', priority: 2, stateId: 'ops-todo' }] },
       { method: 'addComment', args: ['issue-OPS-101', 'Log: Amina asked to create this issue. Done.'] },
     ]);
   });
 
   it('create_issue with priority "none" shows no priority row and sends no priority', async () => {
     const card = await confirm('create_issue', { team: 'ops', title: 'Plan the spring trip', priority: 'none' });
-    expect(card).toBe('Create issue in Operations\n\nPlan the spring trip');
+    expect(card).toBe('Create issue in Operations\n\nPlan the spring trip\nColumn: Todo');
     expect(h.linear.mutations).toEqual([
-      { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.' }] },
+      { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.', stateId: 'ops-todo' }] },
       { method: 'addComment', args: ['issue-OPS-101', 'Log: Amina asked to create this issue. Done.'] },
     ]);
   });
@@ -430,7 +430,7 @@ describe('a single Linear card asks for the role again right before each write',
     await h.press(TG.amina, card, '✅ Do it');
 
     expect(h.linear.mutations).toEqual([
-      { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.' }] },
+      { method: 'createIssue', args: [{ teamId: 'team-ops', title: 'Plan the spring trip', description: 'Requested by Amina through RaisBobo.', stateId: 'ops-todo' }] },
     ]);
     expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Created OPS-101.');
     expect(await h.actionLog()).toEqual([{ telegramUserId: TG.amina.id, kind: 'create_issue', linearIdentifier: 'OPS-101', outcome: 'done' }]);

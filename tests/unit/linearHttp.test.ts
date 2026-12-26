@@ -192,6 +192,20 @@ describe('HttpLinearClient', () => {
     ]);
   });
 
+  it('sends the column of a new issue', async () => {
+    const { linear, sent } = client([json({ data: { issueCreate: { success: true, issue: { id: 'uuid-99', identifier: 'OPS-99', url: 'https://linear.app/x/issue/OPS-99' } } } })]);
+
+    await linear.createIssue({ teamId: 't1', title: 'New', stateId: 's-todo' });
+
+    expect(sent[0]!.variables).toEqual({ input: { teamId: 't1', title: 'New', stateId: 's-todo' } });
+  });
+
+  it('reads the state a team gives its new issues', async () => {
+    const { linear } = client([json({ data: { team: { defaultIssueState: { id: 's-backlog' } } } })]);
+
+    expect(await linear.teamDefaultStateId('t1')).toBe('s-backlog');
+  });
+
   it('sends the priority of a new issue', async () => {
     const { linear, sent } = client([json({ data: { issueCreate: { success: true, issue: { id: 'uuid-99', identifier: 'OPS-99', url: 'https://linear.app/x/issue/OPS-99' } } } })]);
 
@@ -231,12 +245,25 @@ describe('HttpLinearClient', () => {
           },
         },
       }),
-      json({ data: { issueLabels: { nodes: [{ id: 'l3', name: 'design', isGroup: false }], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+      json({
+        data: {
+          issueLabels: {
+            nodes: [
+              { id: 'l3', name: 'design', isGroup: false, parent: { id: 'g1', name: 'Area', groupType: 'singleSelect' } },
+              { id: 'l4', name: 'Finance', isGroup: false, parent: { id: 'g2', name: 'Department', groupType: 'multiSelect' } },
+              { id: 'l5', name: 'Berlin', isGroup: false, parent: { id: 'g3', name: 'Region' } },
+            ],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        },
+      }),
     ]);
 
     expect(await linear.listTeamLabels('t1')).toEqual([
       { id: 'l1', name: 'Event' },
-      { id: 'l3', name: 'design' },
+      { id: 'l3', name: 'design', group: { id: 'g1', name: 'Area', single: true } },
+      { id: 'l4', name: 'Finance', group: { id: 'g2', name: 'Department' } },
+      { id: 'l5', name: 'Berlin', group: { id: 'g3', name: 'Region' } },
     ]);
 
     expect(sent.map((s) => s.variables)).toEqual([
@@ -245,6 +272,7 @@ describe('HttpLinearClient', () => {
     ]);
     expect(sent[0]!.query).toContain('filter: { or: [{ team: { id: { eq: $team } } }, { team: { null: true } }] }');
     expect(sent[0]!.query).toContain('isGroup');
+    expect(sent[0]!.query).toContain('parent { id name groupType }');
   });
 
   it('reads the labels of an issue, bounds the nested connection and gives no names when there are more', async () => {

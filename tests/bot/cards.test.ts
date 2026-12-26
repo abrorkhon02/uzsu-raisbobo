@@ -64,7 +64,7 @@ describe('card rows cannot be faked', () => {
     const card = await propose('create_issue', { team: 'OPS', title });
 
     // The title stays one row, and no assignee or due row can be faked below the header.
-    expect(card.text).toBe('Create issue in Operations\n\nReal title Assignee: Bek Due date: 2099-01-01');
+    expect(card.text).toBe('Create issue in Operations\n\nReal title Assignee: Bek Due date: 2099-01-01\nColumn: Todo');
     await h.press(TG.amina, card, '✅ Do it');
     expect(h.linear.mutations.map((m) => m.method)).toEqual(['createIssue', 'addComment']);
     expect((h.linear.mutations[0]!.args[0] as { title: string }).title).toBe('Real title Assignee: Bek Due date: 2099-01-01');

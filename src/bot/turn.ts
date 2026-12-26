@@ -29,6 +29,8 @@ export interface Turn {
   /** Who asked and in which tier: the key space the answer is stored under. */
   asker: { id: number; tier: 'exec' | 'member'; rank: AnswerRank };
   replyContext: string | null;
+  /** The asker only named the bot under somebody else's message or a forward. */
+  tagged?: boolean;
   facts: TurnFacts;
   /** The turn's question, answers and cards being stored; the turn ends only when they are done, so the next turn's window holds them. */
   stored: Promise<void>[];

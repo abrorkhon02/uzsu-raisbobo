@@ -295,6 +295,11 @@ export class HttpLinearClient implements LinearClient {
     });
   }
 
+  async teamDefaultStateId(teamId: string): Promise<string | null> {
+    const data = await this.request<{ team?: { defaultIssueState?: unknown } }>('query TeamDefaultState($id: String!) { team(id: $id) { defaultIssueState { id } } }', { id: teamId });
+    return str(asObject(data.team?.defaultIssueState)?.id);
+  }
+
   async listTeamLabels(teamId: string): Promise<LinearLabel[]> {
     const labels: LinearLabel[] = [];
     let after: string | null = null;
@@ -302,7 +307,7 @@ export class HttpLinearClient implements LinearClient {
       const data: { issueLabels?: { nodes?: unknown[]; pageInfo?: unknown } } = await this.request(
         `query TeamLabels($team: ID, $after: String) {
            issueLabels(filter: { or: [{ team: { id: { eq: $team } } }, { team: { null: true } }] }, first: 100, after: $after) {
-             nodes { id name isGroup }
+             nodes { id name isGroup parent { id name groupType } }
              pageInfo { hasNextPage endCursor }
            }
          }`,
@@ -726,6 +731,7 @@ export class HttpLinearClient implements LinearClient {
     if (issue.assigneeId !== undefined) input.assigneeId = issue.assigneeId;
     if (issue.dueDate !== undefined) input.dueDate = issue.dueDate;
     if (issue.priority !== undefined) input.priority = issue.priority;
+    if (issue.stateId !== undefined) input.stateId = issue.stateId;
     return this.orLanded<CreatedIssue>(
       issue.id,
       async () => {
@@ -1005,7 +1011,13 @@ function parseLabel(value: unknown): LinearLabel | null {
   const node = asObject(value);
   const id = str(node?.id);
   const name = str(node?.name);
-  return node && id && name ? { id, name } : null;
+  if (!node || !id || !name) return null;
+  const parent = asObject(node.parent);
+  const groupId = str(parent?.id);
+  const groupName = str(parent?.name);
+  // Only a group that says so takes one label; Linear itself refuses what it does not take.
+  const single = parent?.groupType === 'singleSelect';
+  return { id, name, ...(groupId && groupName ? { group: { id: groupId, name: groupName, ...(single ? { single: true as const } : {}) } } : {}) };
 }
 
 function parseState(value: unknown): LinearState | null {
