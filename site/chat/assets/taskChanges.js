@@ -1,0 +1,148 @@
+// The changes made to tasks from the app, before and after Linear has them. A change shows at once; one request is under
+// way for a task at a time, the last choice wins, a refused one is taken back, and what was given away or canceled can be
+// taken back for a while. It draws nothing: the pages ask what lies over the data they read, and are told what happened.
+
+/** What became of a write: `ok`, `failed` when nothing was changed, `unsure` when it may have been, or `changed` and `long` as the server says of a text. */
+export const outcomeOf = ({ status, body }) => {
+  if (status === 200) return ({ ok: 'ok', down: 'failed', changed: 'changed', long: 'long' })[body?.state] ?? 'unsure';
+  return status >= 400 && status < 500 ? 'failed' : 'unsure';
+};
+
+const ids = (labels) => (labels ?? []).map((label) => label.id).sort().join();
+
+/** Whether a choice is what the task has already. */
+function same(kind, a, b) {
+  if (a === undefined || b === undefined) return false;
+  if (kind === 'labels') return ids(a) === ids(b);
+  if (kind === 'state' || kind === 'assignee') return a.id === b.id;
+  return a === b;
+}
+
+/** What the call carries for a choice; labels go as what was added and removed since the last one the server took. */
+function bodyOf(kind, value, base) {
+  if (kind === 'state') return { stateId: value.id };
+  if (kind === 'priority') return { priority: value };
+  if (kind === 'due') return { due: value };
+  if (kind === 'assignee') return { assignee: value.id };
+  if (kind === 'text') return { title: value.title, text: value.text, version: value.version };
+  const had = new Set((base ?? []).map((label) => label.id));
+  const has = new Set(value.map((label) => label.id));
+  return { labels: { added: [...has].filter((id) => !had.has(id)), removed: [...had].filter((id) => !has.has(id)) } };
+}
+
+/** Takes a task that somebody else has now, or that was canceled, off the person's list. */
+const takesAway = (values) => values.state?.key === 'canceled' || values.assignee?.me === false;
+
+/**
+ * `api.routine` posts the calls. `changed()` follows every change of what lies over the data; `told(id, kind, value,
+ * outcome, body)` follows every answer.
+ */
+export function taskChanges({ api, changed, told }) {
+  /** Counts reads and answers, so that data read before a change was confirmed still shows it. */
+  let clock = 0;
+  const records = new Map();
+  const recordOf = (id) => {
+    let record = records.get(id);
+    if (record === undefined) records.set(id, (record = { want: new Map(), base: {}, done: new Map(), busy: false, flight: null, back: null }));
+    return record;
+  };
+
+  const pump = async (id, record) => {
+    if (record.busy) return;
+    record.busy = true;
+    while (record.want.size > 0) {
+      const [kind, value] = record.want.entries().next().value;
+      if (same(kind, value, record.base[kind])) {
+        record.want.delete(kind);
+        changed();
+        continue;
+      }
+      record.flight = kind;
+      const reply = await api.routine('task_change', { id, ...bodyOf(kind, value, record.base[kind]) });
+      record.flight = null;
+      const outcome = outcomeOf(reply);
+      if (outcome === 'ok') {
+        record.base[kind] = value;
+        clock += 1;
+        record.done.set(kind === 'text' ? 'title' : kind, { value: kind === 'text' ? value.title : value, at: clock });
+        if (record.want.get(kind) === value) record.want.delete(kind);
+      } else {
+        // It may have happened, so nothing is taken for what the task has.
+        if (outcome === 'unsure') record.base[kind] = undefined;
+        // A newer choice still goes out.
+        if (record.want.get(kind) === value) record.want.delete(kind);
+      }
+      changed();
+      told(id, kind, value, outcome, reply.body);
+      if (kind === 'text') value.settle(outcome);
+    }
+    record.busy = false;
+  };
+
+  /** What lies over data read at `since`: what was confirmed after that, and what is wanted. */
+  const overrides = (id, since = 0) => {
+    const record = records.get(id);
+    const values = {};
+    if (record === undefined) return values;
+    for (const [kind, done] of record.done) if (done.at > since) values[kind] = done.value;
+    for (const [kind, value] of record.want) if (kind !== 'text') values[kind] = value;
+    return values;
+  };
+
+  return {
+    /** The mark of a read that starts now. */
+    mark: () => {
+      clock += 1;
+      return clock;
+    },
+    overrides,
+    hidden: (id, since) => takesAway(overrides(id, since)),
+    /** Whether the row is held in the list although the data read at `since` may lack it. */
+    kept: (id, since) => (records.get(id)?.back?.at ?? 0) > since,
+    /** A choice for a task that shows `from` now. */
+    pick(id, kind, value, from) {
+      const record = recordOf(id);
+      if (!record.want.has(kind)) record.base[kind] = from;
+      record.want.set(kind, value);
+      // Chosen back before anything was sent.
+      if (record.flight !== kind && same(kind, value, record.base[kind])) record.want.delete(kind);
+      changed();
+      void pump(id, record);
+    },
+    /** Title and text, which wait their turn like every change; resolves to what became of them. */
+    text(id, value) {
+      const record = recordOf(id);
+      return new Promise((settle) => {
+        record.base.text = undefined;
+        record.want.set('text', { ...value, settle });
+        void pump(id, record);
+      });
+    },
+    /** A row that is in the list although no read has it yet, as a new task. */
+    show(id) {
+      clock += 1;
+      recordOf(id).back = { at: clock };
+      changed();
+    },
+    /** Takes back a task given away or canceled; the row is back at once. */
+    async undo(id, token, kind) {
+      const record = recordOf(id);
+      const done = record.done.get(kind);
+      record.done.delete(kind);
+      record.back = { at: Number.POSITIVE_INFINITY };
+      changed();
+      const outcome = outcomeOf(await api.routine('task_undo', { undo: token }));
+      if (outcome === 'ok') {
+        clock += 1;
+        record.back = { at: clock };
+        record.base[kind] = undefined;
+      } else {
+        clock += 1;
+        record.back = null;
+        if (done !== undefined && outcome === 'failed') record.done.set(kind, { value: done.value, at: clock });
+      }
+      changed();
+      return outcome;
+    },
+  };
+}

@@ -2130,7 +2130,7 @@ the body, so they answer about the signed-in person only, and each may be made 6
 | Call | Body | Answer |
 | --- | --- | --- |
 | `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, notes: { enabled, count }, skills }`. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
-| `tasks` | none | `{ state: "ok", open, late, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent, workspace, priority, updatedAt, identifier }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
+| `tasks` | none | `{ state: "ok", open, late, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent, workspace, priority, updatedAt, identifier, url }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
 
 `tasks` finds the person as the reminders do (`findRecipient`): an id that only a username ties to an entry is nobody. It
 lists the tasks assigned to them in every workspace. Open tasks are those `isOpen` accepts plus those in the
@@ -2150,6 +2150,16 @@ finds in Linear, from the cached list of Linear users; either is left out otherw
 no row for My tasks. `none` is a person
 nobody knows in Linear; `down` means that a workspace or the register did not answer, and then no task is listed. The log
 line has the number of open tasks only.
+
+**Changing from the page.** A right click, a long press or the context menu key on a row, and "More" on the open task,
+open one menu: status, priority, assignee, deadline, labels, edit, Ask Rais, copy the link, open in Linear (the list
+answers `url` for the last three). With a mouse it stands at the pointer with the choice beside it, else it is a sheet
+whose choices take its place. The chips of the open task open a choice directly. A change shows at once and is taken back
+with one line when refused; one request runs per task and of the choices made meanwhile the last goes out. A task given
+away or canceled leaves the list with a note that offers Undo for about 10 seconds. The plus beside the filter makes a new
+task for somebody `task_teams` names a team for. Edit reads the task again as it opens; a title or text changed in Linear
+meanwhile is not overwritten without asking. The page moves a status with `task_change`; `task_state` stays for pages
+opened before. Deleting is not in the app.
 
 **Ask Rais.** The open task has an "Ask Rais" button. It closes the pages, opens the main chat, keeps a draft that
 stands there, adds the task as a `task` pick with its title as a chip and puts the focus in the field. A task is never

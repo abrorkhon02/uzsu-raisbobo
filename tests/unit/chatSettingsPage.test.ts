@@ -401,7 +401,8 @@ describe('the Settings page', () => {
     const down = words();
     await retry();
     const read = words();
-    await page.click(page.find('[data-action="td-open"]'));
+    await page.click(page.find('.tdmore'));
+    await page.click(page.doc.body.querySelectorAll('[data-run]').find((node) => node.textContent === 'Open in Linear')!);
     await page.click(page.find('[data-action="td-back"]'));
 
     expect({ failed, down, read, opened, task: isOpen(page, '.tdpage'), list: isOpen(page, '.tkpage') }).toEqual({
@@ -414,60 +415,65 @@ describe('the Settings page', () => {
     });
   });
 
+  const STATES = [
+    { id: 'DE:s1', name: 'In Progress', key: 'progress' },
+    { id: 'DE:s2', name: 'Done', key: 'done' },
+  ];
   /** The first task, opened, with two states to move between; `serve` answers the writes. */
   const openedTask = async (serve: Serve): Promise<Page> => {
-    const states = [
-      { id: 'DE:s1', name: 'In Progress', key: 'progress' },
-      { id: 'DE:s2', name: 'Done', key: 'done' },
-    ];
     const read = taskRead(null);
-    const page = await toTasks(await chat({ '/api/chat/task': () => ok({ ...read, task: { ...read.task, states } }), ...serve }));
+    const choices = { state: 'ok', states: STATES, labels: [], members: [], present: { stateId: 'DE:s1', priority: 0, due: '2026-12-22', assigneeId: null, labels: [] } };
+    const page = await toTasks(await chat({ '/api/chat/task': () => ok({ ...read, task: { ...read.task, states: STATES } }), '/api/chat/task_choices': () => ok(choices), ...serve }));
     await page.click(page.find('.tkfirst'));
     return page;
   };
-  const moveToDone = async (page: Page): Promise<void> => {
+  const moveTo = async (page: Page, state: string): Promise<void> => {
     await page.click(page.find('.tdstate'));
-    await page.click(page.find('[data-state="DE:s2"]'));
+    await page.click(page.find(`[data-value="${state}"]`));
   };
-  const sheets = (page: Page): number => page.doc.body.querySelectorAll('.sheet').filter((node) => !node.classList.contains('leaving')).length;
   const writes = (page: Page, path: string): unknown[] => page.requests.filter((request) => request.path === path).map(({ body }) => body);
 
   it('shows the new status at once and puts the old one back when the move fails', async () => {
     let answer = (_reply: Reply): void => {};
-    const page = await openedTask({ '/api/chat/task_state': () => new Promise<Reply>((resolve) => (answer = resolve)) });
+    const page = await openedTask({ '/api/chat/task_change': () => new Promise<Reply>((resolve) => (answer = resolve)) });
     const chip = () => page.find('.tdstate').textContent;
 
-    await moveToDone(page);
+    await moveTo(page, 'DE:s2');
     const meanwhile = chip();
     answer(ok({ state: 'down' }));
     await flush();
 
-    expect({ meanwhile, after: chip(), said: page.byId('toastw').textContent, sent: writes(page, '/api/chat/task_state') }).toEqual({
+    expect({ meanwhile, after: chip(), said: page.byId('toastw').textContent, sent: writes(page, '/api/chat/task_change') }).toEqual({
       meanwhile: 'Done',
       after: 'In Progress',
       said: 'Couldn’t move the task',
       sent: [expect.objectContaining({ id: 'DE:1', stateId: 'DE:s2' })],
     });
 
-    await moveToDone(page);
+    await moveTo(page, 'DE:s2');
     answer(ok({ state: 'ok' }));
     await flush();
 
     expect(page.byId('toastw').textContent).toBe('');
   });
 
-  it('takes no second move while one runs', async () => {
-    let answer = (_reply: Reply): void => {};
-    const page = await openedTask({ '/api/chat/task_state': () => new Promise<Reply>((resolve) => (answer = resolve)) });
+  it('sends one change of a task at a time, and of the choices made meanwhile only the last', async () => {
+    const answers: Array<(reply: Reply) => void> = [];
+    const page = await openedTask({ '/api/chat/task_change': () => new Promise<Reply>((resolve) => answers.push(resolve)) });
+    const priority = async (value: number) => {
+      await page.click(page.find('.ta-chip[data-kind="priority"]'));
+      await page.click(page.find(`[data-value="${value}"]`));
+    };
+    const sent = () => writes(page, '/api/chat/task_change').map((body) => (body as { priority: number }).priority);
 
-    await moveToDone(page);
-    await page.click(page.find('.tdstate'));
-    const meanwhile = sheets(page);
-    answer(ok({ state: 'ok' }));
+    await priority(1);
+    await priority(4);
+    await priority(2);
+    const meanwhile = { sent: sent(), chip: page.find('.ta-chip[data-kind="priority"]').textContent };
+    answers[0]!(ok({ state: 'ok' }));
     await flush();
-    await page.click(page.find('.tdstate'));
 
-    expect({ meanwhile, after: sheets(page), sent: writes(page, '/api/chat/task_state').length }).toEqual({ meanwhile: 0, after: 1, sent: 1 });
+    expect({ meanwhile, sent: sent(), chip: page.find('.ta-chip[data-kind="priority"]').textContent }).toEqual({ meanwhile: { sent: [1], chip: 'High' }, sent: [1, 2], chip: 'High' });
   });
 
   it('sends a comment again under the same key after a lost answer', async () => {
@@ -539,6 +545,175 @@ describe('the Settings page', () => {
     await askAbout(page, 5);
 
     expect({ full: full.length, after: named(page), said: page.byId('toastw').textContent, task: isOpen(page, '.tdpage') }).toEqual({ full: 5, after: full, said: 'Up to 5 in one message', task: true });
+  });
+
+  /** What may be chosen for a task of the list. */
+  const CHOICES = {
+    state: 'ok',
+    states: [
+      { id: 'DE:s1', name: 'In Progress', key: 'progress' },
+      { id: 'DE:s2', name: 'Done', key: 'done' },
+    ],
+    labels: [],
+    members: [
+      { id: 'DE:u1', name: 'Lena' },
+      { id: 'DE:u2', name: 'Mara Lind' },
+    ],
+    present: { stateId: 'DE:s1', priority: 0, due: null, assigneeId: 'DE:u1', labels: [] },
+  };
+  const rowNamed = (page: Page, name: string): FakeElement => page.find('.tkpage').querySelectorAll('.tkrow').find((node) => node.textContent.startsWith(name))!;
+  /** The menu of a row, by a right click, then one of its entries and a value in it. */
+  const fromRow = async (page: Page, name: string, kind: string, value: string): Promise<void> => {
+    fire(rowNamed(page, name), 'contextmenu', { clientX: 10, clientY: 10 });
+    await flush();
+    await page.click(page.find(`.ta-sheet [data-kind="${kind}"]`));
+    await page.click(page.find(`.ta-sheet [data-value="${value}"]`));
+  };
+
+  it('moves a row at once on a choice from its menu, and puts it back with a line when Linear does not take it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
+    let answer = (_reply: Reply): void => {};
+    const page = await toTasks(await chat({ '/api/chat/task_choices': () => ok(CHOICES), '/api/chat/task_change': () => new Promise<Reply>((resolve) => (answer = resolve)) }));
+    const before = listed(page);
+
+    await fromRow(page, 'Call the venue', 'state', 'DE:s2');
+    const meanwhile = listed(page);
+    answer(ok({ state: 'down' }));
+    await flush();
+
+    expect({ count: meanwhile[0], meanwhile: meanwhile.slice(-5), after: listed(page), said: page.byId('toastw').textContent }).toEqual({
+      count: '2 of 6 done',
+      meanwhile: ['# Backlog 1', 'Collect photos | Superheroes', '# Done 2', 'Call the venue | Executive Circle | 8 Jan 2027', 'Print the flyers | Superheroes | 20 Dec'],
+      after: before,
+      said: 'Couldn’t move the task',
+    });
+  });
+
+  it('takes a task given away off the list, and on Undo has it back where it stood before the server answers', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
+    let given = false;
+    let undone = (_reply: Reply): void => {};
+    const without = { ...TASKS, open: 4, total: 5, groups: TASKS.groups.map((group) => ({ ...group, tasks: group.tasks.filter((one) => one.id !== 'DE:2') })) };
+    const page = await toTasks(
+      await chat({
+        '/api/chat/tasks': () => ok(given ? without : TASKS),
+        '/api/chat/task_choices': () => ok(CHOICES),
+        '/api/chat/task_change': () => ((given = true), ok({ state: 'ok', undo: 'u-1' })),
+        '/api/chat/task_undo': () => new Promise<Reply>((resolve) => (undone = resolve)),
+      }),
+    );
+    const before = listed(page);
+
+    await fromRow(page, 'Send the budget', 'assignee', 'DE:u2');
+    const away = { listed: listed(page).filter((line) => line.startsWith('Send') || line.endsWith('done')), said: page.find('.toast').querySelectorAll('span')[0]!.textContent };
+    await page.click(page.find('.toast [data-nav="undo"]'));
+    const meanwhile = listed(page);
+    given = false;
+    undone(ok({ state: 'ok' }));
+    await flush();
+
+    expect({ away, meanwhile, after: listed(page), sent: writes(page, '/api/chat/task_change'), undo: writes(page, '/api/chat/task_undo') }).toEqual({
+      away: { listed: ['1 of 5 done'], said: 'Given to Mara Lind' },
+      meanwhile: before,
+      after: before,
+      sent: [expect.objectContaining({ id: 'DE:2', assignee: 'DE:u2' })],
+      undo: [expect.objectContaining({ undo: 'u-1' })],
+    });
+  });
+
+  it('opens a row’s menu after a long press without opening the task, and neither when the finger moves away', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const page = await toTasks(await chat({ '/api/chat/task_choices': () => ok(CHOICES), '/api/chat/task': () => ok(taskRead(null)) }));
+    const press = (name: string) => fire(rowNamed(page, name), 'pointerdown', { pointerType: 'touch', isPrimary: true, clientX: 10, clientY: 100 });
+    const menus = () => page.doc.body.querySelectorAll('.ta-sheet').filter((node) => !node.classList.contains('leaving')).length;
+
+    press('Call the venue');
+    fire(rowNamed(page, 'Call the venue'), 'pointermove', { clientX: 10, clientY: 60 });
+    await vi.advanceTimersByTimeAsync(600);
+    const scrolled = menus();
+
+    press('Call the venue');
+    await vi.advanceTimersByTimeAsync(449);
+    const early = menus();
+    await vi.advanceTimersByTimeAsync(1);
+    fire(rowNamed(page, 'Call the venue'), 'pointerup', { pointerType: 'touch' });
+    await page.click(rowNamed(page, 'Call the venue'));
+
+    expect({ scrolled, early, menu: menus(), task: isOpen(page, '.tdpage'), title: page.find('.ta-sheet h2').textContent }).toEqual({ scrolled: 0, early: 0, menu: 1, task: false, title: 'Call the venue' });
+  });
+
+  it('makes one task from two presses, keeps the words when it fails and sends the same id again', async () => {
+    const answers: Array<(reply: Reply) => void> = [];
+    let listing: unknown = TASKS;
+    const page = await toTasks(
+      await chat({
+        '/api/chat/tasks': () => ok(listing),
+        '/api/chat/task_teams': () => ok({ state: 'ok', teams: [{ id: 'DE:team', name: 'Events', workspace: 'Germany' }] }),
+        '/api/chat/task_choices': () => ok(CHOICES),
+        '/api/chat/task_create': () => new Promise<Reply>((resolve) => answers.push(resolve)),
+      }),
+    );
+    const press = async () => {
+      fire(page.find('.ta-form'), 'submit');
+      await flush();
+    };
+
+    await page.click(page.find('.tkaddbtn'));
+    await page.type(page.find('.ta-form input'), 'Order the stage lights');
+    await press();
+    await press();
+    const sent = writes(page, '/api/chat/task_create').length;
+    answers[0]!(ok({ state: 'down' }));
+    await flush();
+    const failed = { line: page.find('.ta-form .sk-line').textContent, words: page.find('.ta-form input').value };
+    await press();
+    // The server's list has the new task from now on.
+    listing = { ...TASKS, open: 6, total: 7, groups: [...TASKS.groups, { key: 'todo', tasks: [task('DE:new', 'Order the stage lights', 'Events', null, 0, 'todo')] }] };
+    answers[1]!(ok({ state: 'ok', id: 'DE:new' }));
+    await flush();
+
+    const [first, second] = writes(page, '/api/chat/task_create') as { id: string; team: string; title: string }[];
+    expect({ sent, failed, sameId: first!.id === second!.id, second: [second!.team, second!.title], shown: page.find('.tkpage').querySelectorAll('.tkrow').filter((node) => node.textContent.startsWith('Order the stage lights')).length, focused: page.doc.activeElement === rowNamed(page, 'Order the stage lights') }).toEqual({
+      sent: 1,
+      failed: { line: 'Linear did not answer', words: 'Order the stage lights' },
+      sameId: true,
+      second: ['DE:team', 'Order the stage lights'],
+      shown: 1,
+      focused: true,
+    });
+  });
+
+  it('keeps what was typed for a text changed in Linear meanwhile, and saves over that only when asked again', async () => {
+    let now = { text: 'As it was.', version: 'v1' };
+    const page = await toTasks(
+      await chat({
+        '/api/chat/task': () => ok({ ...taskRead(null), task: { ...taskRead(null).task, ...now } }),
+        '/api/chat/task_change': (body) => ok({ state: (body as { version: string }).version === now.version ? 'ok' : 'changed' }),
+      }),
+    );
+    const text = () => page.find('.ta-editform textarea');
+    const save = async () => {
+      await page.click(page.find('.ta-editform .sk-save'));
+      await flush();
+    };
+    fire(rowNamed(page, 'Call the venue'), 'contextmenu', { clientX: 10, clientY: 10 });
+    await flush();
+    await page.click(page.doc.body.querySelectorAll('.ta-sheet [data-run]').find((node) => node.textContent === 'Edit')!);
+    await page.type(text(), 'My words.');
+
+    now = { text: 'Their words.', version: 'v2' };
+    await save();
+    const asked = { sent: writes(page, '/api/chat/task_change').length, line: page.find('.ta-editform .sk-line').textContent, words: text().value };
+    await save();
+
+    expect({ asked, sent: writes(page, '/api/chat/task_change').map((body) => [(body as { version: string }).version, (body as { text: string }).text]), open: page.doc.body.querySelectorAll('.ta-editform').filter((node) => node.closest('.leaving') === null && !node.closest('.sk-layer')!.inert).length }).toEqual({
+      asked: { sent: 1, line: 'Changed in Linear meanwhile', words: 'My words.' },
+      sent: [
+        ['v1', 'My words.'],
+        ['v2', 'My words.'],
+      ],
+      open: 0,
+    });
   });
 
   it('tells a person with no open task from one who is nobody in Linear', async () => {

@@ -88,6 +88,8 @@ function listedTask(issue: LinearIssue, today: IsoDate, status: TaskStatus) {
     priority: issue.priority ?? 0,
     updatedAt: issue.updatedAt,
     identifier: issue.identifier,
+    // For Copy link, Open in Linear and Ask Rais from the list's menu.
+    url: issue.url,
   };
 }
 

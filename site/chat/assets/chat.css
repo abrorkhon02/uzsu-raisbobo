@@ -1405,14 +1405,8 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tkpoplayer.leaving .tkpop{animation:tkOut .12s ease-in both}
 @keyframes tkOut{to{opacity:0;transform:scale(.95)}}
 @media (prefers-reduced-motion:reduce){.tkpop{animation:fadeIn .12s linear both}.tkpoplayer.leaving .tkpop{animation:popFade .12s linear reverse both}}
-.ui .tdext{display:grid;place-items:center;flex:none;width:44px;height:44px;margin-left:auto;padding:0;border:0;border-radius:12px;background:none;color:var(--ink);cursor:pointer}
-.ui .tdext[hidden]{display:none}
 .ui .tdtitle{margin-top:6px;overflow-wrap:anywhere;font:700 27px/33px var(--sans);letter-spacing:-.018em}
 .ui .tdteam{margin-top:4px;overflow-wrap:anywhere;color:var(--muted);font:400 14px/20px var(--sans)}
-.tdchips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.tdchip{display:inline-flex;align-items:center;gap:8px;min-width:0;min-height:36px;padding:0 13px;border-radius:18px;background:var(--card);font:600 14px/20px var(--sans);font-variant-numeric:tabular-nums}
-.tdchip>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tdchip.warn{background:color-mix(in srgb,var(--danger) 12%,var(--ground));color:var(--danger)}
 .tdcard{margin-top:14px;padding:16px;border-radius:18px;background:var(--card);font:400 16px/24px var(--sans)}
 .tdmd{overflow-wrap:anywhere}
 .tdmd>*+*{margin-top:12px}
@@ -1438,8 +1432,6 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tdwho{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:8px;overflow-wrap:anywhere}
 .tdwho b{font-weight:650}
 .tdwho span{color:var(--muted);font-size:13px}
-.ui .tdstate{gap:8px;border:0;color:var(--text);cursor:pointer}
-.tdstate>svg:last-child{flex:none}
 .tdpage{padding-bottom:var(--kb,0px)}
 .tddock{display:flex;align-items:flex-end;gap:10px;padding:12px max(16px,calc((100% - 640px)/2)) calc(22px + var(--safe));background:var(--ground)}
 .tddock[hidden]{display:none}
@@ -1453,13 +1445,140 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tdfield>.tdsend{margin-bottom:4px}
 .tdfield>.tdsend:disabled{opacity:.4;cursor:default}
 #root.tkdock>.toastw{bottom:var(--dock)!important}
-.sheet.skill:is(.tdmove,.tkfilter){border-top-left-radius:26px;border-top-right-radius:26px}
-.sheet.skill:is(.tdmove,.tkfilter) .sh-tt h2{font:700 21px/27px var(--sans)}
-.tdmoves{display:grid;grid-auto-rows:56px;gap:8px;min-height:0;overflow-y:auto;padding:14px 16px calc(28px + var(--safe))}
-.ui .tdopt{display:flex;align-items:center;gap:14px;min-width:0;padding:0 16px;border:0;border-radius:16px;background:var(--card);color:var(--text);text-align:left;cursor:pointer}
-.tdopt b{flex:1;overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap;font:600 17px/22px var(--sans)}
-.tdopt.on{box-shadow:inset 0 0 0 2px var(--accent)}
-.tdopt.on>svg:last-child{flex:none;color:var(--accent)}
+.tkmark.is-canceled{color:var(--muted)}
+/* The plus stands beside the filter button. */
+.ui .tkaddbtn{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:14px;background:var(--card);color:var(--text);cursor:pointer}
+.ui .tkaddbtn[hidden]{display:none}
+.tknew{display:flex;justify-content:center;margin-top:16px}
+.tkprio{display:inline-flex;flex:none;align-self:center;color:var(--muted)}
+/* A long press opens a row's menu, so it selects no words. */
+.ui :is(.tkrow,.tkfirst){-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+/* The row whose menu is open. */
+.ui .tkrow.held{width:calc(100% + 16px);margin:0 -8px;padding-inline:8px;border-radius:12px;background:color-mix(in srgb,var(--text) 9%,var(--card));border-top-color:transparent}
+.ui .tkrow.held+.tkrow{border-top-color:transparent}
+.ui .tkfirst.held{background:var(--card)}
+
+/* The menu of a task and its choices (taskSurface.js). One entry: mark, name, present value, chevron. */
+.ui .ta-item{display:flex;align-items:center;gap:10px;flex:none;width:100%;min-width:0;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
+.ta-ico{display:grid;place-items:center;flex:none;width:20px;height:20px;color:var(--muted)}
+.ta-ico .tkmark{color:inherit}
+.ta-ico .tkmark.is-progress{color:var(--tk-progress)}
+.ta-ico .tkmark.is-review{color:var(--tk-review)}
+.ta-ico .tkmark.is-todo{color:var(--tk-todo)}
+.ta-ico .tkmark.is-backlog{color:var(--tk-backlog)}
+.ta-ico .tkmark.is-done{color:var(--tk-done)}
+.ta-pr{color:var(--text)}
+.tkprio .ta-pr{color:inherit}
+.taknock{stroke:var(--raise);stroke-width:2.6}
+.ta-name{flex:none;white-space:nowrap}
+.ta-grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ta-val{flex:1;min-width:0;overflow:hidden;text-align:right;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
+.ta-val.late{color:var(--danger);font-weight:600}
+.ta-go{flex:none;color:var(--muted)}
+.ta-tick{display:grid;place-items:center;flex:none;width:18px;height:18px}
+.ta-sep{flex:none;height:1px;margin:2px 8px;background:var(--line)}
+.ta-av{display:grid;place-items:center;flex:none;width:20px;height:20px;border-radius:50%;background:var(--tk-face);color:var(--text);font:700 9px/1 var(--sans);letter-spacing:.01em}
+.ta-opts{display:flex;flex-direction:column;gap:4px}
+.ta-grouplabel{flex:none;padding:8px 12px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font:600 13px/18px var(--sans)}
+.ta-box{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:7px;box-shadow:inset 0 0 0 2px var(--edge);color:var(--ground)}
+.ta-box.round{border-radius:50%}
+.ta-box.ticked{background:var(--text);box-shadow:none}
+.ui .ta-find{display:flex;align-items:center;gap:8px;flex:none;color:var(--muted);cursor:text}
+.ui .ta-find input{flex:1;min-width:0;height:100%;padding:0;border:0;background:none;color:var(--text);outline:0}
+.ta-find input::-webkit-search-cancel-button{display:none}
+.ta-find:focus-within{box-shadow:inset 0 0 0 2px var(--accent)}
+.ta-daterow{position:relative;flex:none;border-radius:12px}
+.ta-daterow:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
+.ui .ta-date{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer}
+.ui .ta-date::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+.ta-none{padding:8px 12px;color:var(--muted);font:400 14px/20px var(--sans)}
+.ta-fail{display:grid;justify-items:center;gap:12px;padding:12px;font:500 14px/20px var(--sans);text-align:center}
+.ui .ta-fail p{margin:0}
+.ta-wait{display:grid;gap:6px}
+.ta-wait .msk{height:32px;border-radius:8px}
+.ta-wait .msk::after{display:none}
+.ta-wait .msk::before{top:11px;width:56%}
+
+/* With a mouse: the menu at the pointer and the choice beside it. Radius 14 outside, 8 on the rows. */
+.ta-layer{position:absolute;inset:0;z-index:8}
+.ta-layer.leaving{pointer-events:none}
+.ta-menu,.ta-sub{position:absolute;display:flex;flex-direction:column;gap:4px;max-height:calc(100% - 16px);overflow-y:auto;padding:6px;border-radius:14px;background:var(--raise);box-shadow:0 0 0 1px var(--line),0 0 0 1px color-mix(in srgb,var(--text) 14%,transparent),0 16px 36px -12px rgba(0,0,0,.55);font-family:var(--sans);animation:fadeIn .12s ease-out both}
+.ta-layer.leaving :is(.ta-menu,.ta-sub){animation:popFade .12s linear reverse both}
+.ui :is(.ta-menu,.ta-sub):focus-visible{outline:0}
+.ta-menu{width:256px}
+.ta-sub{width:232px}
+.ta-sub[data-kind="assignee"],.ta-sub[data-kind="labels"],.ta-sub[data-kind="team"]{width:272px}
+.ui :is(.ta-menu,.ta-sub) .ta-item{height:32px;padding:0 8px;border-radius:8px;font:500 14px/20px var(--sans)}
+.ui :is(.ta-menu,.ta-sub) :is(.ta-item.on,.ta-item:hover),.ui .ta-sub .ta-daterow:hover .ta-item{background:color-mix(in srgb,var(--text) 10%,var(--raise))}
+.ui :is(.ta-menu,.ta-sub) .ta-item:focus-visible{outline-offset:-2px}
+.ta-sub .ta-box{width:18px;height:18px;border-radius:5px}
+.ta-sub .ta-box.round{border-radius:50%}
+.ui .ta-sub .ta-find{height:36px;margin-bottom:2px;padding:0 10px;border-radius:8px;background:var(--ground);box-shadow:inset 0 0 0 1px var(--edge)}
+.ui .ta-sub .ta-find:focus-within{box-shadow:inset 0 0 0 2px var(--accent)}
+.ui .ta-sub .ta-find input{font:400 14px/20px var(--sans)}
+.ta-sub .ta-daterow{border-radius:8px}
+
+/* On a phone: the same entries in a sheet from below. */
+.sheet.skill:is(.ta-sheet,.ta-dialog) .sh-h{margin-bottom:8px}
+.sheet.skill:is(.ta-sheet,.ta-dialog) .sh-tt{flex:1}
+.ui .sheet.skill.taskhead .sh-tt h2{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;font:650 17px/22px var(--sans)}
+.ui .ta-way{position:relative;display:grid;place-items:center;flex:none;width:36px;height:36px;margin-left:-8px;margin-right:-6px;padding:0;border:0;border-radius:50%;background:none;color:var(--text);cursor:pointer}
+.ui .ta-way::after{content:"";position:absolute;inset:-4px}
+.ui .ta-way[hidden]{display:none}
+.ta-list{display:flex;flex:0 1 auto;flex-direction:column;gap:4px;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 8px calc(16px + var(--safe))}
+.ui .ta-list .ta-item{gap:14px;height:44px;padding:0 12px;border-radius:12px;font:500 16px/22px var(--sans)}
+.ui .ta-list .ta-item:active,.ui .ta-list .ta-item.on{background:color-mix(in srgb,var(--text) 9%,var(--bg))}
+.ta-list .ta-ico{width:22px;height:22px}
+.ta-list .ta-sep{margin:3px 12px}
+.ta-list .ta-av{width:26px;height:26px;font-size:11px}
+.ui .ta-list .ta-find{height:44px;margin:0 8px 4px;padding:0 16px;border-radius:14px;background:var(--card)}
+.ui .ta-list .ta-find input{font:400 16px/22px var(--sans)}
+.ta-list .ta-wait{padding:0 8px}
+.ta-list .ta-wait .msk{height:44px;border-radius:12px}
+
+/* The quiet chips of a task and of a new one: 36 px to see, 44 px to press. */
+.ta-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.ui .ta-chip{position:relative;display:inline-flex;align-items:center;gap:8px;min-width:44px;max-width:100%;height:36px;padding:0 13px;border:0;border-radius:18px;background:var(--card);color:var(--text);font:500 14px/20px var(--sans);font-variant-numeric:tabular-nums;cursor:pointer}
+.ta-chip::after{content:"";position:absolute;inset:-4px 0}
+.ui .ta-chip.unset{color:var(--muted)}
+.ui .ta-chip.late{color:var(--danger);font-weight:600}
+.ta-chip .ta-ico{width:18px;height:18px}
+.ta-chip.unset .ta-pr,.ta-chip.late .ta-ico{color:inherit}
+.ta-chip>.ta-grow{flex:0 1 auto}
+.ui .sheet .ta-chip{background:color-mix(in srgb,var(--text) 8%,var(--bg))}
+.ui .tdmore{display:grid;place-items:center;flex:none;width:44px;height:44px;margin-left:auto;padding:0;border:0;border-radius:12px;background:none;color:var(--text);cursor:pointer}
+.ui .tdmore[hidden]{display:none}
+
+/* A new task, and the title and text of one. */
+.ta-form{display:flex;flex:0 1 auto;flex-direction:column;min-height:0;overflow-y:auto;padding:0 var(--s4) calc(var(--s4) + var(--safe))}
+.ta-form .sk-name{margin-bottom:0}
+.ta-form .sk-what{margin-top:12px}
+.ta-form .ta-chips{margin:12px 0 0}
+.ta-form .sk-line{margin:6px 4px 6px}
+.ta-editform .sk-what textarea{min-height:120px;max-height:40vh}
+.ta-editform .sk-what:has(textarea:disabled){opacity:.6}
+.ta-actions{display:flex;flex:none;gap:8px}
+.ta-actions .mb{flex:none}
+.ta-actions .mb[hidden]{display:none}
+.ta-form .sk-save{height:48px;border-radius:24px;font-size:16px}
+.ta-form .sk-save[aria-busy]{position:relative;color:transparent}
+.ta-form .sk-save[aria-busy]::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;border:2px solid var(--on-accent);border-right-color:transparent;animation:turn .8s linear infinite}
+/* Wide window: the form is a dialog in the middle of the chat's part. */
+@container vp (min-width:720px){
+  .sheet.skill.ta-dialog{left:calc((100cqw - 640px) / 2);right:calc((100cqw - 640px) / 2);top:min(236px,22%);bottom:auto;max-height:calc(100% - min(236px,22%) - 24px);padding-top:12px}
+  .ui[data-side="open"]>.sk-layer>.sheet.skill.ta-dialog{left:calc(312px + max(16px,(100cqw - 952px) / 2));right:max(16px,calc((100cqw - 952px) / 2))}
+  .ta-dialog .grab{display:none}
+  .ta-dialog .ta-form{padding-bottom:var(--s4)}
+  .ta-dialog .ta-actions{justify-content:flex-end}
+  .ui .ta-dialog .sk-save{flex:none;height:44px;border-radius:22px;font-size:15px}
+}
+/* The note with Undo stands near the lower edge of the list. */
+#root:not(.tkdock):has(>.tkpage:not([hidden]))>.toastw{bottom:calc(20px + var(--safe))!important}
+@media (prefers-reduced-motion:reduce){
+  .ta-form .sk-save[aria-busy]::after{animation:none}
+}
+.sheet.skill:is(.ta-sheet,.ta-dialog,.tkfilter){border-top-left-radius:26px;border-top-right-radius:26px}
+.sheet.skill:is(.choice,.tkfilter) .sh-tt h2{font:700 21px/27px var(--sans)}
 /* The person's row at the foot of the menu, which opens Settings */
 .merow{display:flex;align-items:center;gap:10px;flex:none;width:100%;height:56px;margin:var(--s1) 0 var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);text-align:left;cursor:pointer}
 .merow .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:var(--you);color:var(--you-ink);font:600 13px/18px var(--sans)}

@@ -1,0 +1,140 @@
+// What the list and the page of a task share about changing one: what it shows and may be changed to (the call
+// `task_choices`), what a pick does, the line for what did not go through and the note with Undo.
+
+import { openLink } from './links.js?v=73dfb4d5d46a';
+import { taskChanges } from './taskChanges.js?v=ed6926e9d80c';
+import { STATUS_NAMES, today } from './taskParts.js?v=61c152f6ffc7';
+
+/** How long the note after a task left the list stays; a pointer or the focus on it holds it longer. */
+const UNDO_NOTE_MS = 10_000;
+const MOVE_LINES = { failed: 'Couldn’t move the task', unsure: 'Couldn’t confirm the move' };
+const CHANGE_LINES = { failed: 'Couldn’t change the task', unsure: 'Couldn’t confirm the change' };
+const LINES = [...Object.values(MOVE_LINES), ...Object.values(CHANGE_LINES), 'Couldn’t undo', 'Couldn’t confirm the undo'];
+
+/**
+ * `changed()` follows every change of what lies over the data, `reread(id)` asks for the data of a task anew and
+ * `leaving(id)` runs as a task is given away or canceled. `ask(task)` is Ask Rais, `edit(id, title)` opens the form of
+ * the title and text, and `redraw()` follows the choices that arrive.
+ */
+export function taskActions({ api, webApp, toast, say, ask, me, changed, reread, leaving, edit, redraw }) {
+  const engine = taskChanges({ api, changed, told });
+  /** The choices last read of each task, and the number of the read under way. */
+  const read = new Map();
+
+  function told(id, kind, value, outcome, body) {
+    if (kind === 'text') {
+      if (outcome === 'unsure') reread(id);
+      return;
+    }
+    if (outcome !== 'ok') {
+      const lines = kind === 'state' ? MOVE_LINES : CHANGE_LINES;
+      toast.tell(lines[outcome] ?? lines.failed);
+      if (outcome === 'unsure') reread(id);
+      return;
+    }
+    toast.unsay(LINES);
+    say(kind === 'state' ? 'Moved' : 'Saved');
+    if (typeof body?.undo === 'string') offer(id, kind, value, body.undo);
+    reread();
+  }
+
+  const offer = (id, kind, value, token) =>
+    toast.offer({
+      words: kind === 'assignee' ? `Given to ${value.name}` : 'Task canceled',
+      ms: UNDO_NOTE_MS,
+      // A line about something that failed may take its place.
+      yields: true,
+      undo: async () => {
+        const outcome = await engine.undo(id, token, kind);
+        if (outcome === 'ok') say('Restored');
+        else toast.tell(outcome === 'unsure' ? 'Couldn’t confirm the undo' : 'Couldn’t undo');
+        reread();
+      },
+    });
+
+  /** Reads what may be chosen for a task; what was read before is shown meanwhile. */
+  const load = (id) => {
+    const entry = read.get(id) ?? { turn: 0, data: null };
+    read.set(id, entry);
+    if (entry.data?.failed) entry.data = null;
+    entry.turn += 1;
+    const { turn } = entry;
+    void api.routine('task_choices', { id }).then((reply) => {
+      if (turn !== entry.turn) return;
+      if (reply.status === 200 && reply.body?.state === 'ok') entry.data = reply.body;
+      else entry.data ??= { failed: true };
+      redraw();
+    });
+  };
+
+  const copy = async (url) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.tell('Link copied', { done: true });
+    } catch {
+      toast.tell('Couldn’t copy the link');
+    }
+  };
+
+  /**
+   * A task as the menu and the chips see it. `data()` is its row or its page as last read, with the `mark` of that
+   * read; what was changed since lies over it.
+   */
+  const subject = (id, data) => {
+    const choices = () => read.get(id)?.data ?? null;
+    const ready = () => (choices()?.failed ? null : choices());
+    const value = (kind) => {
+      const task = data();
+      const over = engine.overrides(id, task.mark);
+      const known = ready();
+      if (kind === 'due') return 'due' in over ? over.due : task.due;
+      if (over[kind] !== undefined) return over[kind];
+      if (kind === 'priority') return task.priority ?? 0;
+      if (kind === 'labels') return task.labels ?? known?.present.labels ?? null;
+      if (kind === 'assignee') {
+        const own = known?.members.find((one) => one.id === known.present.assigneeId);
+        return { id: known?.present.assigneeId ?? null, name: task.assignee ?? own?.name ?? me(), me: true };
+      }
+      const stateId = task.stateId ?? known?.present.stateId;
+      const state = (known?.states ?? task.states)?.find((one) => one.id === stateId);
+      // A list read after the choices may know a newer status.
+      return state !== undefined && (task.stateId !== undefined || state.key === task.status) ? state : { key: task.status, name: STATUS_NAMES[task.status] };
+    };
+    return {
+      id,
+      title: () => engine.overrides(id, data().mark).title ?? data().title,
+      value,
+      choices,
+      load: () => load(id),
+      /** A finished task is never late. */
+      late: (due) => due !== null && due < today() && value('state').key !== 'done',
+      pick: (kind, picked) => {
+        const known = ready();
+        const from = value(kind);
+        const next =
+          kind === 'state'
+            ? known.states.find((one) => one.id === picked)
+            : kind === 'assignee'
+              ? { ...known.members.find((one) => one.id === picked), me: picked === known.present.assigneeId }
+              : picked;
+        if ((kind === 'state' && next.key === 'canceled') || (kind === 'assignee' && !next.me)) leaving(id);
+        engine.pick(id, kind, next, from);
+      },
+      extras: () => {
+        const { url } = data();
+        return [
+          { icon: 'edit', name: 'Edit', returns: false, run: () => edit(id) },
+          ...(ask === undefined ? [] : [{ icon: 'chat', name: 'Ask Rais', returns: false, run: () => ask({ id, title: data().title, url }) }]),
+          ...(url === undefined
+            ? []
+            : [
+                { icon: 'link', name: 'Copy link', run: () => void copy(url) },
+                { icon: 'external', name: 'Open in Linear', run: () => void openLink(webApp, url) },
+              ]),
+        ];
+      },
+    };
+  };
+
+  return { engine, subject, load };
+}

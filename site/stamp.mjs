@@ -42,6 +42,11 @@ const SETTINGS_JS = 'chat/assets/settings.js';
 const TASK_JS = 'chat/assets/task.js';
 const TASKS_JS = 'chat/assets/tasks.js';
 const TASK_FILTER_JS = 'chat/assets/taskFilter.js';
+const TASK_PARTS_JS = 'chat/assets/taskParts.js';
+const TASK_CHANGES_JS = 'chat/assets/taskChanges.js';
+const TASK_SURFACE_JS = 'chat/assets/taskSurface.js';
+const TASK_FORMS_JS = 'chat/assets/taskForms.js';
+const TASK_ACTIONS_JS = 'chat/assets/taskActions.js';
 const PAGES_JS = 'chat/assets/pages.js';
 const NOTION_PAGE_JS = 'chat/assets/notionPage.js';
 const SKILLS_JS = 'chat/assets/skills.js';
@@ -161,9 +166,15 @@ const menuJs = stamped(read(MENU_JS), { ...leaves, 'conversations.js': hash(conv
 const threadJs = stamped(read(THREAD_JS), { ...answering, 'conversations.js': hash(conversationsJs) });
 const formSheetJs = stamped(read(FORM_SHEET_JS), { ...leaves, 'sheet.js': hash(sheetJs), 'voice.js': hash(voiceJs) });
 const formPages = { ...leaves, 'formSheet.js': hash(formSheetJs) };
-const taskJs = stamped(read(TASK_JS), { ...feedbackPages, 'formSheet.js': hash(formSheetJs) });
-const taskFilterJs = stamped(read(TASK_FILTER_JS), { 'formSheet.js': hash(formSheetJs), 'task.js': hash(taskJs), 'motion.js': motion });
-const tasksJs = stamped(read(TASKS_JS), { ...feedbackPages, 'task.js': hash(taskJs), 'taskFilter.js': hash(taskFilterJs) });
+const taskPartsJs = stamped(read(TASK_PARTS_JS), leaves);
+const taskChangesJs = read(TASK_CHANGES_JS);
+const taskBase = { ...feedbackPages, 'formSheet.js': hash(formSheetJs), 'taskParts.js': hash(taskPartsJs), 'taskChanges.js': hash(taskChangesJs) };
+const taskFilterJs = stamped(read(TASK_FILTER_JS), taskBase);
+const taskSurfaceJs = stamped(read(TASK_SURFACE_JS), { ...taskBase, 'taskFilter.js': hash(taskFilterJs) });
+const taskFormsJs = stamped(read(TASK_FORMS_JS), { ...taskBase, 'taskSurface.js': hash(taskSurfaceJs) });
+const taskActionsJs = stamped(read(TASK_ACTIONS_JS), taskBase);
+const taskJs = stamped(read(TASK_JS), { ...taskBase, 'taskSurface.js': hash(taskSurfaceJs) });
+const tasksJs = stamped(read(TASKS_JS), { ...taskBase, 'task.js': hash(taskJs), 'taskFilter.js': hash(taskFilterJs), 'taskSurface.js': hash(taskSurfaceJs), 'taskForms.js': hash(taskFormsJs), 'taskActions.js': hash(taskActionsJs) });
 const notionPageJs = stamped(read(NOTION_PAGE_JS), feedbackPages);
 const pagesJs = stamped(read(PAGES_JS), { ...feedbackPages, 'notionPage.js': hash(notionPageJs), 'pageAsk.js': hash(pageAskJs) });
 const skillSheetJs = stamped(read(SKILL_SHEET_JS), formPages);
@@ -183,7 +194,7 @@ const detailsShell = stamped(read(DETAILS_SHELL), {
   'rais-avatar.png': leaves['rais-avatar.png'],
 });
 
-const next = new Map([[MIC_ACCESS_JS, micAccessJs], [LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [SETTINGS_JS, settingsJs], [TASK_JS, taskJs], [TASKS_JS, tasksJs], [TASK_FILTER_JS, taskFilterJs], [NOTION_PAGE_JS, notionPageJs], [PAGES_JS, pagesJs], [SKILLS_JS, skillsJs], [BRIEF_JS, briefJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [PAGE_ASK_JS, pageAskJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VIEWER_JS, viewerJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [FORM_SHEET_JS, formSheetJs], [ROUTINE_SHEET_JS, routineSheetJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
+const next = new Map([[MIC_ACCESS_JS, micAccessJs], [LINK_QUESTION_JS, linkQuestionJs], [LINKS, linksJs], [MARKDOWN, markdownJs], [MEMORY_JS, memoryJs], [NOTES_JS, notesJs], [ROUTINES_JS, routinesJs], [SETTINGS_JS, settingsJs], [TASK_JS, taskJs], [TASKS_JS, tasksJs], [TASK_FILTER_JS, taskFilterJs], [TASK_PARTS_JS, taskPartsJs], [TASK_SURFACE_JS, taskSurfaceJs], [TASK_FORMS_JS, taskFormsJs], [TASK_ACTIONS_JS, taskActionsJs], [NOTION_PAGE_JS, notionPageJs], [PAGES_JS, pagesJs], [SKILLS_JS, skillsJs], [BRIEF_JS, briefJs], [FEEDBACK_SHARED_JS, feedbackSharedJs], [FEEDBACK_FORM_JS, feedbackFormJs], [FEEDBACK_CASES_JS, feedbackCasesJs], [SYNC_JS, syncJs], [QUOTE_JS, quoteJs], [PAGE_ASK_JS, pageAskJs], [SHEET_JS, sheetJs], [SOURCES_JS, sourcesJs], [FILES_JS, filesJs], [ATTACH_JS, attachJs], [VIEWER_JS, viewerJs], [VOICE_JS, voiceJs], [FOLD_JS, foldJs], [DRAW_JS, drawJs], [WORK_JS, workJs], [ITEMS_JS, itemsJs], [DECKS_JS, decksJs], [CARDS_JS, cardsJs], [CONVERSATIONS_JS, conversationsJs], [MENU_JS, menuJs], [THREAD_JS, threadJs], [WAITING_JS, waitingJs], [CHAT_JS, chatJs], [MENTION_JS, mentionJs], [SKILL_SHEET_JS, skillSheetJs], [FORM_SHEET_JS, formSheetJs], [ROUTINE_SHEET_JS, routineSheetJs], [DETAILS_JS, detailsJs], [PAGE_JS, pageJs], [SHELL, shell], [DETAILS_SHELL, detailsShell], [PAGE_SHELL, pageShell]]);
 const stale = [...next].filter(([name, text]) => read(name) !== text).map(([name]) => name);
 
 if (process.argv.includes('--check')) {

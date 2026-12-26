@@ -484,6 +484,20 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'On Android, voice messages recorded one after another ask for the microphone only once. It is asked again after you leave the app or after 10 minutes.',
     ],
   },
+  {
+    id: '2026-12-27-1',
+    version: '0.41',
+    date: '2026-12-27',
+    title: 'Quick actions on your tasks',
+    items: [
+      'Right click a task, or hold it on your phone, to change it straight from My tasks.',
+      'Change the status, priority, assignee, deadline and labels of your tasks, in the list or in the task.',
+      'Cancel a task you no longer need, or give it to somebody else, and undo it if that was a slip.',
+      'Edit the title and text of your tasks in the app.',
+      'Make a new task with the plus beside the filter, if you may create tasks.',
+      'Urgent and high priority tasks have a small mark in the list.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

@@ -714,7 +714,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
 
   /**
    * Every change of the toast: the offer it replaces is over, so what that one held back is deleted now, and the new one
-   * stands for UNDO_MS of time that no pointer and no focus is on it.
+   * stands for its `ms`, else UNDO_MS, of time that no pointer and no focus is on it.
    */
   const setToast = (next, keepalive = false) => {
     const over = toast;
@@ -722,7 +722,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     toast = next;
     // A pointer or the focus on the toast stays on it when the next offer takes it over.
     if (over === null || next === null) toastHeld.clear();
-    toastLeft = UNDO_MS;
+    toastLeft = next?.ms ?? UNDO_MS;
     if (next !== null && toastHeld.size === 0) runToast();
     if (over === next) return;
     over?.commit?.(keepalive);
@@ -1108,7 +1108,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   /** Says `words` in the toast, with nothing to undo, as something that went wrong unless `done`; false while an offer to undo a delete still stands there. */
   /** `act` is a way on from what is said: its `label`, and what it `run`s. */
   const tell = (words, { done = false, act } = {}) => {
-    if (toast !== null && toast.plain !== true && toast.stays !== true) return false;
+    if (toast !== null && toast.plain !== true && toast.stays !== true && toast.yields !== true) return false;
     setToast({ words, plain: true, ...(done ? { done } : {}), ...(act === undefined ? {} : { act }) });
     draw();
     return true;

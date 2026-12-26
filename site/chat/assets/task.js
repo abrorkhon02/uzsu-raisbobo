@@ -1,22 +1,17 @@
-// One task, on top of the My tasks list: its status and date, its text and its comments, read with the call `task`.
-// The text and the comments are somebody's writing: they reach the page only through the app's own Markdown, without
-// pictures, and their links follow the app's link rule. Its status is moved with `task_state` and a comment is written
-// with `task_comment`. Nothing of it is stored or logged; a comment not sent yet is kept while the app is open.
+// One task, on top of the My tasks list: its status, priority, assignee, deadline and labels as chips, its text and its
+// comments, read with the call `task`. The text and the comments are somebody's writing: they reach the page only through
+// the app's own Markdown, without pictures, and their links follow the app's link rule. A chip opens its choice and the
+// button at the top the whole menu (taskSurface.js); a comment is written with `task_comment`. Nothing of it is stored or
+// logged; a comment not sent yet is kept while the app is open.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=77d9a3f0c52a';
-import { glyph, make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
+import { glyph, make } from './formSheet.js?v=8fea11bd0aad';
 import { linkOf, openLink } from './links.js?v=73dfb4d5d46a';
 import { mount, parseInline, readBlocks } from './markdown.js?v=7c7d97bcf790';
-
-export const STATUS_NAMES = { progress: 'In progress', review: 'In review', todo: 'To do', backlog: 'Backlog', done: 'Done' };
-
-/** The mark of a status, as the list, the task and the choice of a status draw it. */
-export function statusMark(status, size) {
-  const mark = icon(`st-${status}`, size, '2.4');
-  mark.attrs.class = `tkmark is-${status}`;
-  return mark;
-}
+import { outcomeOf } from './taskChanges.js?v=ed6926e9d80c';
+import { initials } from './taskParts.js?v=61c152f6ffc7';
+import { chipNode } from './taskSurface.js?v=cdc178b20850';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;
@@ -45,14 +40,6 @@ const momentDay = (at) => {
   return Number.isNaN(date.getTime()) ? '' : dayOf(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`);
 };
 
-const initials = (name) =>
-  name
-    .split(/\s+/)
-    .filter((word) => word !== '')
-    .slice(0, 2)
-    .map((word) => [...word][0].toUpperCase())
-    .join('');
-
 const commentTree = ({ name, at, text }) =>
   el(
     'div',
@@ -61,27 +48,23 @@ const commentTree = ({ name, at, text }) =>
     el('div', { class: 'tdbubble' }, el('div', { class: 'tdwho' }, ...(name === null ? [] : [el('b', null, name)]), el('span', null, momentDay(at))), el('div', { class: 'tdmd' }, ...textTrees(text))),
   );
 
-const chips = (task) => {
-  const state = task.states.find((one) => one.id === task.stateId);
-  return el(
-    'div',
-    { class: 'tdchips' },
-    el('button', { class: 'tdchip tdstate', type: 'button', 'data-action': 'td-move', 'aria-haspopup': 'dialog' }, statusMark(task.status, 18), el('span', null, state?.name ?? STATUS_NAMES[task.status]), icon('chevron-down', 15, '2.2')),
-    // A finished task is never shown as late.
-    ...(task.due === null ? [] : [el('span', { class: task.late && task.status !== 'done' ? 'tdchip warn' : 'tdchip' }, dayOf(task.due))]),
-    ...(task.urgent ? [el('span', { class: 'tdchip warn' }, 'Urgent')] : []),
-  );
-};
-
-const loadedTrees = (task) => [
-  chips(task),
+const textAndComments = (task) => [
   ...((task.text ?? '').trim() === '' ? [] : [el('div', { class: 'tdcard tdmd' }, ...textTrees(task.text))]),
   ...(task.comments.length === 0 ? [] : [el('h2', { class: 'tkhead' }, 'Comments', el('span', null, String(task.comments.length))), el('div', { class: 'tdcomments' }, ...task.comments.map(commentTree))]),
 ];
 
+/** What the task is, each a chip that opens its choice; one chip for each label. */
+const chips = (subject) => {
+  const labels = subject.value('labels') ?? [];
+  const nodes = [
+    chipNode('state', subject, { cls: 'tdstate' }),
+    ...['priority', 'assignee', 'due'].map((kind) => chipNode(kind, subject)),
+    ...(labels.length === 0 ? [chipNode('labels', subject)] : labels.map((label) => chipNode('labels', subject, { label: label.name }))),
+  ];
+  return make('div', { class: 'ta-chips' }, ...nodes);
+};
+
 const FAILURES = { down: 'Linear did not answer', failed: 'Couldn’t load the task' };
-const NOT_MOVED = 'Couldn’t move the task';
-const MOVE_UNSURE = 'Couldn’t confirm the move';
 const NOT_SENT = 'Couldn’t send the comment';
 const SEND_UNSURE = 'Couldn’t confirm the comment';
 /** What a comment holds at most, in characters. */
@@ -89,27 +72,21 @@ const COMMENT_MAX = 4000;
 /** Five lines of the comment field. */
 const FIELD_MAX = 120;
 
-/** What became of a write: `ok`, `failed` when nothing was changed, or `unsure` when it may have been. */
-const outcomeOf = ({ status, body }) => {
-  if (status === 200) return body?.state === 'ok' ? 'ok' : body?.state === 'down' ? 'failed' : 'unsure';
-  return status >= 400 && status < 500 ? 'failed' : 'unsure';
-};
-
 const finePointer = () => globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches === true;
 
 const nameOf = (user) => [user?.first_name, user?.last_name].filter((part) => typeof part === 'string' && part.trim() !== '').join(' ') || null;
 
 /**
- * `api.routine` posts the calls, `back()` leaves the page and `behind` is what it slides over. `covered()` follows the
- * sheet opening or closing and `changed()` a write that reached Linear or may have. `ask(task)` puts Ask Rais beside
- * the comment field, with his picture at `avatar`; without it the field has the whole width.
+ * `api.routine` posts the calls, `back()` leaves the page and `behind` is what it slides over. `changed()` follows a
+ * write that reached Linear or may have. `ask(task)` puts Ask Rais beside the comment field, with his picture at
+ * `avatar`; without it the field has the whole width. `actions` changes the task and `surface` holds its choices.
  */
-export function taskPage({ root, behind, api, reduced, webApp, back, toast, say, uuid, covered, changed, ask, avatar }) {
+export function taskPage({ root, behind, api, reduced, webApp, back, toast, say, uuid, changed, ask, avatar, actions, surface }) {
   const html = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
   const page = html(el('section', { class: 'rtpage tdpage', 'aria-labelledby': 'tdtitle' }));
   page.hidden = true;
-  const external = html(el('button', { class: 'tdext', type: 'button', 'data-action': 'td-open', 'aria-label': 'Open in Linear' }, icon('external', 22, '2')));
+  const more = html(el('button', { class: 'tdmore', type: 'button', 'data-action': 'td-more', 'aria-label': 'More', 'aria-haspopup': 'menu' }, icon('dots', 22, '2')));
   const title = html(el('h1', { class: 'tdtitle', id: 'tdtitle' }));
   title.setAttribute('tabindex', '-1');
   const team = html(el('p', { class: 'tdteam' }));
@@ -125,7 +102,7 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
   dock.hidden = true;
 
   page.append(html(el('header', { class: 'mhead' }, el('button', { class: 'mback', type: 'button', 'data-action': 'td-back' }, icon('back'), el('span', null, 'My tasks')))), body, dock);
-  page.querySelector('.mhead').append(external);
+  page.querySelector('.mhead').append(more);
   root.append(page);
 
   let open = false;
@@ -138,10 +115,8 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
   let reads = 0;
   /** What the list already knows of it, shown until the task is read. */
   let row = null;
-  /** The sheet "Move to" while it is open. */
-  let sheet = null;
-  /** The state each task is being moved to, by its id. */
-  const moving = new Map();
+  /** The mark of the read the task came with. */
+  let mark = 0;
   /** A comment not sent yet, by task: its `text`, and the words last `sent` with their `key`, so a retry writes once. */
   const drafts = new Map();
   /** The tasks a comment is on its way to. */
@@ -149,11 +124,12 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
   /** How much of the page the keyboard covers. */
   let kb = 0;
 
-  /** The task with the state it is being moved to, as the page shows it. */
-  const shown = () => {
-    const stateId = moving.get(id) ?? task.stateId;
-    return { ...task, stateId, status: task.states.find((one) => one.id === stateId)?.key ?? task.status };
+  /** The task as last read; a menu asked about one that was left keeps what it was. */
+  const subjectOf = (at) => {
+    let known = { ...task, mark };
+    return actions.subject(at, () => (at === id && task !== null ? (known = { ...task, mark }) : known));
   };
+  const titled = () => actions.engine.overrides(id, mark).title ?? (task ?? row).title;
 
   /** A toast stands above the field while the task is on screen. */
   const seat = () => {
@@ -176,23 +152,22 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
   };
 
   const treesOf = () => {
-    if (task !== null) return loadedTrees(shown());
-    if (failed !== null) return [el('div', { class: 'mcenter', role: 'alert' }, el('p', null, FAILURES[failed]), el('button', { class: 'mb sec', type: 'button', 'data-action': 'td-retry' }, 'Try again'))];
-    return [el('div', { class: 'mloading rlist', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2, 3].map(() => el('span', { class: 'msk' })))];
+    if (task !== null) return textAndComments(task).map(html);
+    if (failed !== null) return [el('div', { class: 'mcenter', role: 'alert' }, el('p', null, FAILURES[failed]), el('button', { class: 'mb sec', type: 'button', 'data-action': 'td-retry' }, 'Try again'))].map(html);
+    return [el('div', { class: 'mloading rlist', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2, 3].map(() => el('span', { class: 'msk' })))].map(html);
   };
 
   const draw = () => {
-    title.textContent = (task ?? row).title;
+    title.textContent = titled();
     team.textContent = (task ?? row).team;
-    external.hidden = task === null;
+    more.hidden = task === null;
     const top = body.scrollTop;
-    const chip = body.querySelector('.tdstate');
-    const onChip = chip !== null && document.activeElement === chip;
+    const focused = [...body.querySelectorAll('.ta-chip')].indexOf(document.activeElement);
     // The title and the team stay where they are, so that the focus on the title stays too.
     while (body.children.length > 2) body.lastElementChild.remove();
-    body.append(...treesOf().map(html));
+    body.append(...(task === null ? [] : [chips(subjectOf(id))]), ...treesOf());
     body.scrollTop = top;
-    if (onChip) body.querySelector('.tdstate')?.focus({ preventScroll: true });
+    if (focused >= 0) body.querySelectorAll('.ta-chip')[focused]?.focus({ preventScroll: true });
     const appears = dock.hidden && task !== null;
     dock.hidden = task === null;
     if (appears) size();
@@ -214,11 +189,13 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     reads += 1;
     const turn = reads;
     const at = id;
+    const started = actions.engine.mark();
     const reply = await api.routine('task', { id: at });
     if (turn !== reads) return;
     const answer = reply.status === 200 ? reply.body : null;
     if (answer?.state === 'ok') {
       task = answer.task;
+      mark = started;
       // A comment whose answer was lost shows that it was written after all.
       const draft = drafts.get(at);
       if (draft?.key !== undefined && task.comments.some((one) => one.id.endsWith(draft.key))) landed(at, draft.sent);
@@ -226,59 +203,20 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     draw();
   };
 
-  const closeSheet = ({ exit } = {}) => {
-    if (sheet === null) return;
-    const frame = sheet;
-    sheet = null;
-    frame.leave(exit);
-    page.inert = !open;
-    covered();
-    if (open) body.querySelector('.tdstate')?.focus({ preventScroll: true });
-  };
-
-  const move = async (stateId) => {
-    const at = id;
-    if (task === null || moving.has(at) || stateId === task.stateId) return;
-    moving.set(at, stateId);
-    draw();
-    const outcome = outcomeOf(await api.routine('task_state', { id: at, stateId }));
-    const here = () => open && at === id && task !== null;
-    if (outcome === 'ok') {
-      moving.delete(at);
-      if (at === id && task !== null) Object.assign(task, { stateId, status: task.states.find((one) => one.id === stateId)?.key ?? task.status });
-      toast.unsay([NOT_MOVED, MOVE_UNSURE]);
-      say('Moved');
-      changed();
-    } else {
-      toast.tell(outcome === 'unsure' ? MOVE_UNSURE : NOT_MOVED);
-      if (outcome === 'unsure') {
-        changed();
-        if (here()) await read();
-      }
-      moving.delete(at);
-    }
-    if (here()) draw();
-  };
-
-  const openSheet = () => {
-    if (sheet !== null || task === null || moving.has(id)) return;
-    const current = task.stateId;
-    const options = task.states.map((state) => {
-      const on = state.id === current;
-      const option = make('button', { type: 'button', class: on ? 'tdopt on' : 'tdopt', 'data-state': state.id, ...(on ? { 'aria-current': 'true' } : {}) }, html(statusMark(state.key, 26)), make('b', {}, state.name), ...(on ? [glyph('check', 20)] : []));
-      return option;
+  /** The choice of a chip, or with no `kind` the whole menu. */
+  const pick = (button, kind, keyboard) => {
+    const subject = subjectOf(id);
+    const at = [...body.querySelectorAll('.ta-chip')].indexOf(button);
+    const box = button.getBoundingClientRect();
+    actions.load(id);
+    surface.open({
+      subject,
+      kind,
+      keyboard,
+      under: page,
+      ...(kind === null ? { point: { x: box.right - 256, y: box.bottom + 4 } } : { anchor: button }),
+      back: () => (kind === null ? more : body.querySelectorAll('.ta-chip')[at])?.focus({ preventScroll: true }),
     });
-    const list = make('div', { class: 'tdmoves' }, ...options);
-    list.addEventListener('click', (event) => {
-      const chosen = event.target.closest('[data-state]');
-      if (chosen === null || sheet === null) return;
-      closeSheet();
-      void move(chosen.getAttribute('data-state'));
-    });
-    sheet = sheetFrame({ root, title: 'Move to', content: list, reduced, webApp, cls: 'tdmove', close: (exit) => closeSheet({ exit }) });
-    page.inert = true;
-    covered();
-    sheet.sheet.focus({ preventScroll: true });
   };
 
   const send = async () => {
@@ -323,6 +261,7 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     id = known.id;
     task = null;
     failed = null;
+    mark = 0;
     open = true;
     field.value = drafts.get(id)?.text ?? '';
     paintSend();
@@ -339,7 +278,6 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     if (!open) return;
     open = false;
     reads += 1;
-    closeSheet();
     seat();
     if (still) Object.assign(page, { hidden: true, inert: true });
     else slide(page, false);
@@ -353,10 +291,11 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
       void openLink(webApp, linkOf(event));
       return;
     }
+    const chip = event.target.closest('.ta-chip');
+    if (chip !== null) return pick(chip, chip.dataset.kind, event.detail === 0);
     const action = event.target.closest('[data-action]')?.dataset.action;
     if (action === 'td-back') back();
-    else if (action === 'td-open') void openLink(webApp, task.url);
-    else if (action === 'td-move') openSheet();
+    else if (action === 'td-more') pick(more, null, event.detail === 0);
     else if (action === 'td-send') void send();
     else if (action === 'td-ask') ask(task);
     else if (action === 'td-retry') {
@@ -391,5 +330,21 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     fit();
   }
 
-  return { open: show, close, isOpen: () => open, sheetOpen: () => sheet !== null, closeSheet: () => closeSheet(), stops: () => sheet?.stops() ?? null };
+  return {
+    open: show,
+    close,
+    isOpen: () => open,
+    node: page,
+    /** The id of the task on the page, null when none is. */
+    current: () => (open ? id : null),
+    titled,
+    focus: () => title.focus({ preventScroll: true }),
+    /** Draws anew with what was changed. */
+    redraw: () => {
+      if (open && task !== null) draw();
+    },
+    reread: (at) => {
+      if (open && at === id) void read();
+    },
+  };
 }

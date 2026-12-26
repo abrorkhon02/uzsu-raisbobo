@@ -3,7 +3,7 @@
 
 import { make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
 import { takeOff } from './motion.js?v=35a6a3d6c143';
-import { STATUS_NAMES } from './task.js?v=0c71a08635ac';
+import { STATUS_NAMES } from './taskParts.js?v=61c152f6ffc7';
 
 const DUE_NAMES = { late: 'Late', today: 'Today', week: 'This week', later: 'Later', none: 'No date' };
 const PRIORITY_NAMES = { 1: 'Urgent', 2: 'High', 3: 'Medium', 4: 'Low' };
@@ -17,7 +17,7 @@ const nameOf = (group, value) => VALUE_NAMES[group]?.(value) ?? value;
 /** Apostrophes people write inside Uzbek words, taken out before comparing. */
 const APOSTROPHES = /['\u2018\u2019\u02B9\u02BB\u02BC\u00B4`]/gu;
 /** A text for comparing: small letters without accents and apostrophes. */
-const plain = (text) => text.replace(APOSTROPHES, '').normalize('NFKD').replace(/\p{M}/gu, '').replace(APOSTROPHES, '').toLowerCase().replace(/ß/gu, 'ss');
+export const plain = (text) => text.replace(APOSTROPHES, '').normalize('NFKD').replace(/\p{M}/gu, '').replace(APOSTROPHES, '').toLowerCase().replace(/ß/gu, 'ss');
 const wordsOf = (query) => plain(query).split(/\s+/).filter((word) => word !== '');
 
 /** Nothing searched for and nothing chosen; the order is by due date. */
