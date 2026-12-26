@@ -1436,3 +1436,15 @@ Answers of the owner the same evening: he uses Android; pasting pictures fails, 
 - 26 Dec 2026, owner on shared tasks with sub-tasks (his idea through Rais): "you could proceed". Order: after the Linear people build (D-192). Status: not started, /grill-plan first.
 
 - 26 Dec 2026, owner on the 3D work: "after they have hit their limits again continue yourself but stop at 99% if the limit is hit". When both Astra accounts are at their limit again, Claude (Opus) goes on with Mosh and the scenes on the main account and stops at 99 percent of the Claude limit. Overrules for the 3D work: no Claude agents before the reset on Sun 27 Dec 15:00. Status: in force.
+
+### D-197 2026-12-26 Tasks can be changed in the app, with a menu on right click
+Decision: a task in My tasks gets quick actions on right click (long press on a phone): status, priority, assignee, deadline, labels, title, plus asking Rais, copying the link and opening Linear. Everybody changes only their own tasks. Giving a task away can be undone for a minute.
+Decided by: owner (the menu and the changes); rights, undo and the line in Linear follow from the walk through (briefs/task-actions.md). Why: "add all basic missing functionalities like labels changing, assignee changing, deadline changing, priority changing etc". Extends D-155.
+Added by the owner the same evening: "also deleting tasks too", "and whatever's missing that should be logically there": deleting (for the eight leaders of D-135, with a question and Undo), canceling, editing title and text, a new task from the page.
+Rules out for now: several tasks at once, other people's tasks, moving to another team.
+Status: drawing approved by the owner the same evening ("yup!") with five changes: Delete in red, main buttons in the app's blue, a way back to the menu on the phone, a grey mark for urgent and high tasks in the list, the box of names as tall as its names. In work.
+
+### D-198 2026-12-26 A reply to a waiting card corrects that card
+Decision: a reply to the person's own waiting card takes that card away when the new card is its new version, and a single asterisk at the start or end of a message counts as a correction. Words that ask for one more thing leave both cards.
+Decided by: owner (reported as a bug, UZSP-127 and UZSP-128 out of one request). Why: "bug, old card worked after sending the corrected one". Overrules: D-103 where a plain reply went by its words alone.
+Status: in this PR.
