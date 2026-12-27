@@ -87,6 +87,8 @@ export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'propose_fee
   save_to_knowledge: { group: 'knowledge', ability: 'Save a decision or fact, on a card', example: 'Save that the spring event is on 20 March.' },
   notion_create_page: { group: 'knowledge', ability: 'Create a Notion page, on a card you confirm', example: 'Create a page under the onboarding page: Sponsor checklist.' },
   notion_append: { group: 'knowledge', ability: 'Add text to a Notion page, on a card you confirm', example: 'Add the venue decision to the spring event page.' },
+  notion_remove_text: { group: 'knowledge', ability: 'Remove lines from a Notion page, on a card you confirm', example: 'Remove the test line from the spring event page.' },
+  notion_change_text: { group: 'knowledge', ability: 'Change words on a Notion page, on a card you confirm', example: 'Change 20 March to 27 March on the spring event page.' },
   notion_update_property: { group: 'knowledge', ability: 'Change a Notion database property, on a card you confirm', example: 'Set the status of the poster row to Done.' },
   search_mail: { group: 'mail', ability: 'Search the mailboxes you may read', example: 'Find the latest mail from the university about the room booking.' },
   get_mail: { group: 'mail', ability: 'Read one mail in full', example: 'Open that mail and tell me what they ask for.' },

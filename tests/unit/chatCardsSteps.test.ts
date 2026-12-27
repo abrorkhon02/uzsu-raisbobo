@@ -218,7 +218,7 @@ describe('one action as a card', () => {
     expect([cut, textClass(page)]).toEqual([['desc clamp', 'Show more'], ['desc', 'Show less']]);
   });
 
-  it.each(['add_comment', 'chat_reminder', 'send_idea'])('never cuts the words of %s', async (kind) => {
+  it.each(['add_comment', 'chat_reminder', 'send_idea', 'notion_remove_text', 'notion_change_text'])('never cuts the words of %s', async (kind) => {
     const page = await open(world([single({ kind, items: [item('Events team', { text: 'The fair is on Friday.' })] })]));
 
     expect(textClass(page)).toEqual(['desc', null]);

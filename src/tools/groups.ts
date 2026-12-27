@@ -84,6 +84,8 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
 
   notion_create_page: inGroup('notion_edit', 'create a Notion page'),
   notion_append: inGroup('notion_edit', 'add text to a Notion page'),
+  notion_remove_text: inGroup('notion_edit', 'remove lines of text from a Notion page'),
+  notion_change_text: inGroup('notion_edit', 'change words of a line on a Notion page'),
   notion_update_property: inGroup('notion_edit', 'change a property of a Notion page'),
 
   forget_message: inGroup('memory', 'forget a chat message'),
@@ -131,7 +133,7 @@ const GROUP_WORDS: Partial<Record<ToolGroup, RegExp>> = {
     '(?:morning )?brief(?:ing)?(?!\\p{L})|only when it matters|every (?:day|morning|evening|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:daily|weekly|routines?)(?!\\p{L})|on schedule|(?:stop|pause|schedule) /|jede[nrs]? (?:tag|morgen|abend|woche|werktag|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)|täglich|wöchentlich|кажд\\p{L}* (?:день|утро|вечер|недел|понедельник|вторник|сред|четверг|пятниц|суббот|воскресень)|ежедневн|еженедельн|har (?:kuni|hafta|dushanba|seshanba|chorshanba|payshanba|juma|shanba|yakshanba)|ҳар (?:куни|ҳафта)',
   ),
   polls: words('polls?(?!\\p{L})|(?:un)?pin (?:this|it|that|the)|umfrage|abstimmung|(?:pinn|hefte)\\p{L}* .{0,30}(?:nachricht|an(?!\\p{L}))|опрос|голосовани|закреп|открепи|so[\'ʻ’‘`]?rovnoma|сўровнома|ovoz berish|qadab qo[\'ʻ’‘`]?y|ping (?!(?:me|is|was|pong|time)(?!\\p{L}))\\p{L}|(?:ping|tag) (?:everyone|them|him|her|those|the|@)'),
-  notion_edit: words('(?:create|add|write|append|update|change|edit|put) .{0,60}(?:notion)|(?:schreib|erstell|änder|ergänz)\\p{L}* .{0,60}notion|(?:созда|добав|запиш|измен)\\p{L}* .{0,60}(?:notion|ноушен)|notion\\p{L}* .{0,40}(?:qo[\'ʻ’‘`]?sh|yoz|yarat|o[\'ʻ’‘`]?zgartir)'),
+  notion_edit: words('(?:create|add|write|append|update|change|edit|put|remove|delete) .{0,60}(?:notion)|(?:schreib|erstell|änder|ergänz|lösch|entfern)\\p{L}* .{0,60}notion|(?:созда|добав|запиш|измен|удал|убер)\\p{L}* .{0,60}(?:notion|ноушен)|notion\\p{L}* .{0,40}(?:qo[\'ʻ’‘`]?sh|yoz|yarat|o[\'ʻ’‘`]?zgartir|o[\'ʻ’‘`]?chir)'),
   memory: words('forget (?:this|that|my) (?:message)|(?<!(?:n[\'’]t|not|never) )forget (?:this|that)(?= *(?:please *)?(?:[.,!?\n]|$))|save (?:this|that|it) (?:to|in|for|as)|vergiss (?:diese|meine) nachricht|забудь (?:это |моё |мое )?сообщени|сохрани (?:это|в)|(?:bu |shu )?xabarni unut|bilimlar bazasiga'),
   details: words('(?:change|update|correct|show|see) my (?:name|e-?mail|position|details)|my (?:(?:first |last |sur)?name|e-?mail(?: address)?|position|details) (?:is|are) .{0,30}(?:wrong|incorrect|outdated|out of date|misspel|not (?:right|correct))|i(?:[\'’]ve)? (?:got|have) a new (?:e-?mail address|(?:last |sur)?name|position)(?!\\p{L})|(?:ändere|zeig\\p{L}*) (?:mir )?(?:meine[nr]? )(?:namen?|e-?mail|position|daten)|(?:измени|покажи|обнови|поменяй)\\p{L}* (?:мо[йиюеё]\\p{L}* )(?:имя|почт|должност|данны)|(?:ismim|emailim|lavozimim|ma[\'ʻ’‘`]?lumotlarim)\\p{L}* .{0,30}(?:o[\'ʻ’‘`]?zgartir|ko[\'ʻ’‘`]?rsat)'),
   mail: words('(?:e-?mails?|inbox|mailbox|posteingang|postfach)(?!\\p{L})|mails?(?!\\p{L})|почт[уеаы](?!\\p{L})|(?:письм[оаe]|письма)(?!\\p{L})|pochta'),
@@ -163,6 +165,8 @@ export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup | null>> = {
   update_person: 'details',
   notion_create_page: 'notion_edit',
   notion_append: 'notion_edit',
+  notion_remove_text: 'notion_edit',
+  notion_change_text: 'notion_edit',
   notion_update_property: 'notion_edit',
   create_poll: 'polls',
   close_poll: 'polls',

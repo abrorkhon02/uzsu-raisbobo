@@ -5,7 +5,8 @@ import { sendHtmlPart } from '../format/deliver';
 import { pageLink, type KnowledgeIndex, type KnowledgeScope } from '../knowledge/index';
 import type { AttachedFile } from '../model/files';
 import { notionPageIdFromLink } from '../notion/link';
-import { containsEmail, displayValue } from '../notion/write';
+import { findChange, findRemovals, MAX_EDIT_BLOCKS } from '../notion/lines';
+import { containsEmail, displayValue, unshownChange } from '../notion/write';
 import { NotionError, WRITABLE_PROPERTY_TYPES, type WritablePropertyType } from '../notion/types';
 import type { KnowledgeSource } from '../notion/sync';
 import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type LinearIssue, type LinearLabel, type LinearProject, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
@@ -1854,7 +1855,8 @@ export class ToolRunner {
    * Builds the card of a Notion write: the target must be an indexed page,
    * which also picks the workspace, and no email may be in the text. A
    * property change reads the page's properties now and shows the current
-   * value. Nothing is written until the press.
+   * value; a removal or a text change reads the page's blocks now and shows
+   * the lines. Nothing is written until the press.
    */
   private async proposeNotion(name: ToolName, input: unknown, context: ExecToolContext): Promise<ToolOutcome> {
     const refuse = (reason: string, message: string): never => {
@@ -1868,8 +1870,10 @@ export class ToolRunner {
       const create = name === 'notion_create_page' ? (input as ToolInput<'notion_create_page'>) : null;
       const append = name === 'notion_append' ? (input as ToolInput<'notion_append'>) : null;
       const update = name === 'notion_update_property' ? (input as ToolInput<'notion_update_property'>) : null;
-      const asked = create?.parent ?? append?.page ?? update?.page ?? '';
-      const written = [create?.title, create?.text, append?.text, update?.property, typeof update?.value === 'string' ? update.value : undefined];
+      const remove = name === 'notion_remove_text' ? (input as ToolInput<'notion_remove_text'>) : null;
+      const change = name === 'notion_change_text' ? (input as ToolInput<'notion_change_text'>) : null;
+      const asked = create?.parent ?? append?.page ?? update?.page ?? remove?.page ?? change?.page ?? '';
+      const written = [create?.title, create?.text, append?.text, change?.new, update?.property, typeof update?.value === 'string' ? update.value : undefined];
       if (written.some((text) => text !== undefined && containsEmail(text))) refuse('email', NO_EMAIL);
       const index = this.knowledge();
       const linked = notionPageIdFromLink(asked);
@@ -1881,6 +1885,22 @@ export class ToolRunner {
       const askerName = context.asker.name;
       if (create) return await this.postNotion({ kind: 'notion_create_page', askerName, ...target, title: create.title, text: create.text ?? '' }, context, refuse);
       if (append) return await this.postNotion({ kind: 'notion_append', askerName, ...target, text: append.text }, context, refuse);
+      if (remove || change) {
+        const { nodes, cut, skipped } = await notion.pageBlocks(page.id, MAX_EDIT_BLOCKS);
+        if (cut) return refuse('page_too_large', 'That page is too long or too deeply nested to be read whole, so a line cannot be picked safely. The person edits it in Notion. Nothing was proposed.');
+        if (skipped) return refuse('page_part_unread', 'Notion does not let Rais read a part of that page, so a line cannot be picked safely. The person edits it in Notion. Nothing was proposed.');
+        if (remove) {
+          const found = findRemovals(nodes, remove.lines, remove.under);
+          if ('reason' in found) return refuse(found.reason, found.message);
+          return await this.postNotion({ kind: 'notion_remove_text', askerName, ...target, blocks: found.blocks }, context, refuse);
+        }
+        const found = findChange(nodes, change!.old, change!.new);
+        if ('reason' in found) return refuse(found.reason, found.message);
+        const unshown = unshownChange(found.block.text, found.after);
+        if (unshown === 'adds') refuse('email', NO_EMAIL);
+        if (unshown === 'hidden') refuse('hidden_change', 'That change touches an email address on the line, which a card shows masked, so the card could not show what happens. The person changes it in Notion. Nothing was proposed.');
+        return await this.postNotion({ kind: 'notion_change_text', askerName, ...target, ...found }, context, refuse);
+      }
       if (!update) throw new ToolInputError('not a Notion tool');
       const properties = await notion.getPageProperties(page.id);
       const property = properties.find((candidate) => candidate.name.toLowerCase() === update.property.toLowerCase());

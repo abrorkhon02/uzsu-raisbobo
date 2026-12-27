@@ -66,6 +66,8 @@ export function truncateMiddle(text: string, max: number, tail: number): string 
 const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/gu;
 /** The same, except the line feed. */
 const CONTROL_OR_FORMAT_BUT_NEWLINE = /(?!\n)[\p{Cc}\p{Cf}]/gu;
+/** The same, except the line feed and the two joiners (U+200C, U+200D) that hold an emoji or a word together. */
+const CONTROL_OR_FORMAT_BUT_NEWLINE_AND_JOINERS = /(?![\n\u200C\u200D])[\p{Cc}\p{Cf}]/gu;
 
 /**
  * Text for one line of a card: control and format characters removed and
@@ -75,17 +77,21 @@ export function singleLine(text: string): string {
   return text.replace(/\s+/g, ' ').replace(CONTROL_OR_FORMAT, '').replace(/ {2,}/g, ' ').trim();
 }
 
+const blockWithout = (dropped: RegExp) => (text: string): string =>
+  text
+    .replace(/\r\n?|[\u2028\u2029\u0085]/g, '\n')
+    .replace(/\t/g, ' ')
+    .replace(dropped, '')
+    .trim();
+
 /**
  * Multi-line text such as a comment: line breaks kept as "\n", tabs turned
  * into spaces, every other control and format character removed.
  */
-export function textBlock(text: string): string {
-  return text
-    .replace(/\r\n?|[\u2028\u2029\u0085]/g, '\n')
-    .replace(/\t/g, ' ')
-    .replace(CONTROL_OR_FORMAT_BUT_NEWLINE, '')
-    .trim();
-}
+export const textBlock = blockWithout(CONTROL_OR_FORMAT_BUT_NEWLINE);
+
+/** As textBlock, with the joiners kept: for words that are matched against a page or written back to it. */
+export const joinedTextBlock = blockWithout(CONTROL_OR_FORMAT_BUT_NEWLINE_AND_JOINERS);
 
 /** Apostrophe variants, removed from a name so O'tkir, Oʻtkir and Otkir are one word. */
 export const APOSTROPHES = /['\u2018\u2019\u02B9\u02BB\u02BC\u00B4`]/gu;

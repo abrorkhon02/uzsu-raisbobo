@@ -93,6 +93,49 @@ export function redactEmails(text: string): string {
   return replaceEmails(current.normalize('NFKC').replace(/\p{Cf}/gu, ''));
 }
 
+/** An address as a line of a page holds one: with an "@", or with a bracketed "(at)" or "[at]". "at example.org" is ordinary text. */
+const LINE_ADDRESS = new RegExp(String.raw`${EMAIL.source}|[\p{L}\p{N}._%+-]+\s*[(\[{]\s*at\s*[)\]}]\s*[a-z0-9-]+(?:${DOT_WORD}[a-z0-9-]+)*${DOT_WORD}[a-z]{2,}`, 'giu');
+
+/**
+ * A line of a page as the cards of a removal and a change show it, with the addresses it holds. A line without one is
+ * shown as it is; one with an address is read as containsEmail reads it, so that an encoded address is found too.
+ * Text that is still changing after the last decode pass is hidden whole.
+ */
+export function lineAddresses(text: string): { shown: string; addresses: string[] } {
+  const addresses: string[] = [];
+  let current = text;
+  for (let pass = 0; pass <= MAX_DECODE_PASSES; pass += 1) {
+    const masked = current.normalize('NFKC').replace(/\p{Cf}/gu, '').replace(LINE_ADDRESS, (address) => {
+      addresses.push(address);
+      return REDACTED_EMAIL;
+    });
+    const next = decodeEntities(decodePercent(masked));
+    if (next === masked) return { shown: addresses.length === 0 ? text : masked, addresses };
+    current = next;
+  }
+  return { shown: REDACTED_EMAIL, addresses: [current] };
+}
+
+/**
+ * Why a card cannot show a change of a line as what it is: `adds` when the line would hold an address it did not, as
+ * when new words join what stands around them into one, `hidden` when a masked part is what changes. Addresses are
+ * compared whole and by count.
+ */
+export function unshownChange(before: string, after: string): 'adds' | 'hidden' | null {
+  const was = lineAddresses(before);
+  const now = lineAddresses(after);
+  const left = [...was.addresses];
+  let added = false;
+  for (const address of now.addresses) {
+    const at = left.indexOf(address);
+    if (at < 0) added = true;
+    else left.splice(at, 1);
+  }
+  if (left.length > 0) return 'hidden';
+  if (added) return 'adds';
+  return was.shown === now.shown ? 'hidden' : null;
+}
+
 /** The text as Notion rich-text items of at most 2000 characters, never cutting a surrogate pair. */
 export function richText(text: string): Record<string, unknown>[] {
   const items: Record<string, unknown>[] = [];

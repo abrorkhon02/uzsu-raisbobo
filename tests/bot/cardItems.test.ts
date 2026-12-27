@@ -142,6 +142,16 @@ describe('the items of a waiting card', () => {
     ],
     ['a Notion text', { kind: 'notion_append', ...ASKER, ...TARGET, text: 'Bring kites.' }, { what: 'Add to a Notion page', title: 'Spring event', text: 'Bring kites.', facts: [{ label: 'Workspace', value: 'DE' }] }],
     [
+      'a Notion removal',
+      { kind: 'notion_remove_text', ...ASKER, ...TARGET, blocks: [{ id: 'b-1', type: 'paragraph', text: 'Bring kites.', parent: null, below: false }, { id: 'b-2', type: 'to_do', text: 'Ask bek@example.test', parent: null, below: false }] },
+      { what: 'Remove from a Notion page', title: 'Spring event', text: 'Bring kites.\nAsk [redacted email]', facts: [{ label: 'Workspace', value: 'DE' }] },
+    ],
+    [
+      'a Notion text change',
+      { kind: 'notion_change_text', ...ASKER, ...TARGET, block: { id: 'b-1', type: 'paragraph', text: 'Bring kites.', parent: null, below: false }, old: 'kites', new: 'boats', after: 'Bring boats.' },
+      { what: 'Change text on a Notion page', title: 'Spring event', text: 'Before: Bring kites.\nAfter: Bring boats.', facts: [{ label: 'Workspace', value: 'DE' }] },
+    ],
+    [
       'a Notion property',
       { kind: 'notion_update_property', ...ASKER, ...TARGET, property: 'Status', propertyType: 'status', value: 'Done', before: 'Open', after: 'Done' },
       { what: 'Change a Notion page property', title: 'Spring event', facts: [{ label: 'Workspace', value: 'DE' }, { label: 'Status', value: 'Done', before: 'Open' }] },
@@ -218,6 +228,8 @@ describe('an address in what an action is about', () => {
     ['the name of a register change', { kind: 'update_person', ...ASKER, personId: 'p1', personName: WITH, changes: [{ field: 'team', before: null, after: 'IT' }] }, WITHOUT, WITHOUT],
     ['the title of a new Notion page', { kind: 'notion_create_page', ...ASKER, ...TARGET, targetKind: 'page', title: WITH, text: '' }, WITHOUT, WITHOUT],
     ['the Notion page of a text', { kind: 'notion_append', ...ASKER, ...TARGET, targetTitle: WITH, text: 'Bring kites.' }, WITHOUT, WITHOUT],
+    ['the Notion page of a removal', { kind: 'notion_remove_text', ...ASKER, ...TARGET, targetTitle: WITH, blocks: [{ id: 'b-1', type: 'paragraph', text: 'Bring kites.', parent: null, below: false }] }, WITHOUT, WITHOUT],
+    ['the Notion page of a change', { kind: 'notion_change_text', ...ASKER, ...TARGET, targetTitle: WITH, block: { id: 'b-1', type: 'paragraph', text: 'Bring kites.', parent: null, below: false }, old: 'kites', new: 'boats', after: 'Bring boats.' }, WITHOUT, WITHOUT],
     ['the Notion page of a property', { kind: 'notion_update_property', ...ASKER, ...TARGET, targetTitle: WITH, property: 'Status', propertyType: 'status', value: 'Done', before: 'Open', after: 'Done' }, WITHOUT, WITHOUT],
     ['the question of a poll', { kind: 'create_poll', ...ASKER, question: WITH, options: ['Kites', 'Boats'], anonymous: false, multiple: false }, WITHOUT, WITHOUT],
     ['the question of a poll to close', { kind: 'close_poll', ...ASKER, pollId: 'poll-1', question: WITH }, WITHOUT, WITHOUT],

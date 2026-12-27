@@ -83,8 +83,13 @@ export interface NotionClient {
   getPage(id: string): Promise<NotionPageSummary>;
   /** Every page and database shared with the integration, with parents and properties, and the unlisted pages above them. Removed ones are left out. */
   listTree(): Promise<NotionTreeNode[]>;
-  /** The first `max` blocks of a page in reading order; `cut` when it has more, some nested deeper than is read, or it takes too many requests. */
-  pageBlocks(id: string, max: number): Promise<{ nodes: NotionBlockNode[]; cut: boolean }>;
+  /**
+   * The first `max` blocks of a page in reading order; `cut` when it has more, some nested deeper than is read, or it
+   * takes too many requests; `skipped` when Notion refused the blocks below one of them.
+   */
+  pageBlocks(id: string, max: number): Promise<{ nodes: NotionBlockNode[]; cut: boolean; skipped?: boolean }>;
+  /** One block alone, as it is now. */
+  getBlock(blockId: string): Promise<NotionBlock>;
   /** The page's blocks rendered to plain text, cut to 40,000 characters. */
   pageText(id: string): Promise<string>;
   /**
@@ -99,6 +104,10 @@ export interface NotionClient {
   createPage(parentId: string, title: string, blocks: readonly NotionBlockInput[]): Promise<{ id: string; url: string }>;
   /** Appends blocks at the end of a page, at most 100 per request. */
   appendBlocks(pageId: string, blocks: readonly NotionBlockInput[]): Promise<void>;
+  /** Moves a block to Notion's trash, never further: the page history keeps it. */
+  deleteBlock(blockId: string): Promise<void>;
+  /** Replaces the rich text of a block of this type; everything else about the block stays. */
+  updateBlockText(blockId: string, type: string, richText: readonly Record<string, unknown>[]): Promise<void>;
   /** The properties of a page, with the select and status options of its database. */
   getPageProperties(pageId: string): Promise<NotionPageProperty[]>;
   /** Sets properties of a page; `properties` is the request's `properties` object. */

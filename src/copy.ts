@@ -364,17 +364,36 @@ export const updateIssuesStatus = {
   next: 'Next ›',
 } as const;
 
+/** Why a confirmed Notion card was not run, in the words of what it would have done. */
+const notionRefusals = (done: 'written' | 'removed') => ({
+  changed: `⚠️ Not ${done}: the page changed meanwhile. Nothing changed. Ask again.`,
+  page: `⚠️ Not ${done}: the page is no longer in the knowledge index for that workspace. Nothing changed.`,
+  field: `⚠️ Not ${done}: the field changed since this card was posted. Ask again.`,
+  unread: `⚠️ Not ${done}: Notion could not be read. Nothing changed. Ask again.`,
+});
+
 /** The status line of a Notion card that has ended with a write, a failure or no outcome. */
 export const notionStatus = {
   done: 'Written to Notion.',
   failed: '⚠️ Notion did not confirm. Check the page before retrying.',
   interrupted: '⚠️ Interrupted, nothing confirmed. Check the Notion page before asking again.',
   partial: '⚠️ Partly written to Notion: a later part failed. Check the page before retrying.',
-  rejected: {
-    page: '⚠️ Not written: the page is no longer in the knowledge index for that workspace. Nothing changed.',
-    field: '⚠️ Not written: the field changed since this card was posted. Ask again.',
-  },
+  rejected: notionRefusals('written'),
+  notRemoved: notionRefusals('removed'),
 } as const;
+
+/** What a removal card says when only some of its lines went: which are gone, which one Notion did not confirm, which were not removed. */
+export const notionRemovedInPart = (gone: readonly string[], unconfirmed: string | null, stayed: readonly string[]): string =>
+  [
+    '⚠️ Only part was removed. Check the page before asking again.',
+    'Gone from the page:',
+    ...gone,
+    ...(unconfirmed === null ? [] : ['Notion did not confirm:', unconfirmed]),
+    ...(stayed.length === 0 ? [] : ['Not removed:', ...stayed]),
+  ].join('\n');
+
+/** What a removal card says once its lines are gone. */
+export const notionRemoved = (lines: number): string => `Removed. Notion keeps ${lines === 1 ? 'it' : 'them'} in the page history.`;
 
 /** The status line of a save card that has ended with a save, failed to save, or stopped without an outcome. */
 export const saveStatus = {
@@ -660,6 +679,8 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   forget_message: 'Prepare to forget a message',
   notion_create_page: 'Prepare a Notion page',
   notion_append: 'Prepare an addition to a Notion page',
+  notion_remove_text: 'Prepare a removal from a Notion page',
+  notion_change_text: 'Prepare a text change on a Notion page',
   notion_update_property: 'Prepare a change to a Notion page',
   create_poll: 'Prepare a poll',
   close_poll: 'Prepare to close a poll',

@@ -1,4 +1,4 @@
-import { NotionError, type NotionBlockInput, type NotionPartialWriteError, type NotionClient, type NotionBlockNode, type NotionPageProperty, type NotionPageSummary, type NotionTreeNode } from '../../src/notion/types';
+import { NotionError, type NotionBlock, type NotionBlockInput, type NotionPartialWriteError, type NotionClient, type NotionBlockNode, type NotionPageProperty, type NotionPageSummary, type NotionTreeNode } from '../../src/notion/types';
 import type { KnowledgePage } from '../../src/store/types';
 
 /** An in-memory Notion: the pages it lists and the text it returns by id. */
@@ -45,15 +45,44 @@ export class FakeNotion implements NotionClient {
     return this.tree ?? this.pages.map(({ id, url, title, lastEditedTime }) => ({ kind: 'page', id, url, title, lastEditedTime, icon: null, parent: { type: 'workspace' }, values: [] }));
   }
 
-  async pageBlocks(id: string, max: number): Promise<{ nodes: NotionBlockNode[]; cut: boolean }> {
+  /** Pages of which Notion refuses a part below one block. */
+  readonly skippedPages = new Set<string>();
+
+  async pageBlocks(id: string, max: number): Promise<{ nodes: NotionBlockNode[]; cut: boolean; skipped: boolean }> {
     this.viewReads.push(id);
     await this.viewGate;
     const failure = this.viewError ?? this.readErrors.get(id);
     if (failure) throw failure;
-    const lines = (this.texts.get(id) ?? '').split('\n');
-    const nodes = this.blocks.get(id) ?? lines.map((line, at) => ({ block: { id: `${id}-${at}`, type: 'paragraph', paragraph: { rich_text: [{ plain_text: line }] } }, children: [] }));
-    return { nodes: nodes.slice(0, max), cut: nodes.length > max };
+    const nodes = this.nodesOf(id);
+    return { nodes: nodes.slice(0, max), cut: nodes.length > max, skipped: this.skippedPages.has(id) };
   }
+
+  protected nodesOf(id: string): NotionBlockNode[] {
+    const lines = (this.texts.get(id) ?? '').split('\n');
+    return this.blocks.get(id) ?? lines.map((line, at) => ({ block: { id: `${id}-${at}`, type: 'paragraph', paragraph: { rich_text: [{ plain_text: line }] } }, children: [] }));
+  }
+
+  /** What a read of one block alone gives in place of the block on its page: another block, or a failure. */
+  readonly fresh = new Map<string, NotionBlock | Error>();
+  /** Every read of one block, delete and change, in order. */
+  readonly blockCalls: string[] = [];
+
+  getBlock(blockId: string): Promise<NotionBlock> {
+    this.blockCalls.push(`read ${blockId}`);
+    const find = (nodes: readonly NotionBlockNode[]): NotionBlock | undefined => {
+      for (const node of nodes) {
+        const found = node.block.id === blockId ? node.block : find(node.children);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    const given = this.fresh.get(blockId) ?? [...new Set([...this.blocks.keys(), ...this.texts.keys()])].map((id) => find(this.nodesOf(id))).find((block) => block !== undefined);
+    if (given instanceof Error) return Promise.reject(given);
+    return given ? Promise.resolve(given) : Promise.reject(new NotionError('Notion answered HTTP 404', 404, 'object_not_found'));
+  }
+
+  /** Runs after each delete, as what a colleague does while the press is under way. */
+  onDelete: ((blockId: string) => void) | null = null;
 
   /** Pages readable by id although the listing does not carry them, as a page created since the last sync. */
   readonly unlisted = new Map<string, NotionPageSummary>();
@@ -81,6 +110,8 @@ export class FakeNotion implements NotionClient {
     | { kind: 'create'; parentId: string; title: string; blocks: readonly NotionBlockInput[] }
     | { kind: 'append'; pageId: string; blocks: readonly NotionBlockInput[] }
     | { kind: 'update'; pageId: string; properties: Record<string, unknown> }
+    | { kind: 'remove'; blockId: string }
+    | { kind: 'change'; blockId: string; type: string; richText: readonly Record<string, unknown>[] }
   )[] = [];
   /** The properties getPageProperties returns, by page id. */
   readonly properties = new Map<string, NotionPageProperty[]>();
@@ -106,6 +137,26 @@ export class FakeNotion implements NotionClient {
     this.writes.push({ kind: 'append', pageId, blocks });
     const partial = this.partialErrors.get(pageId);
     if (partial) return Promise.reject(partial);
+    return Promise.resolve();
+  }
+
+  /** Block ids whose delete or change rejects with this exact error. */
+  readonly blockErrors = new Map<string, Error>();
+
+  deleteBlock(blockId: string): Promise<void> {
+    this.blockCalls.push(`delete ${blockId}`);
+    const refused = this.blockErrors.get(blockId);
+    if (refused) return Promise.reject(refused);
+    this.writes.push({ kind: 'remove', blockId });
+    this.onDelete?.(blockId);
+    return Promise.resolve();
+  }
+
+  updateBlockText(blockId: string, type: string, richText: readonly Record<string, unknown>[]): Promise<void> {
+    this.blockCalls.push(`change ${blockId}`);
+    const refused = this.blockErrors.get(blockId);
+    if (refused) return Promise.reject(refused);
+    this.writes.push({ kind: 'change', blockId, type, richText });
     return Promise.resolve();
   }
 

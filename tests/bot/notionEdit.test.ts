@@ -3,13 +3,15 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { KnowledgeIndex } from '../../src/knowledge/index';
 import { NOTION_EDIT_PROMPT } from '../../src/model/prompt';
-import { NotionError, NotionPartialWriteError } from '../../src/notion/types';
+import { NotionError, NotionPartialWriteError, type NotionBlockNode } from '../../src/notion/types';
 import { memberToolList } from '../../src/tools/definitions';
 import { MEMBER_TOOL_REFUSAL } from '../../src/tools/runner';
 import { FakeNotion, knowledgePage, notionPage } from '../helpers/fakeNotion';
 import { chatLine, contextOf, turnContent } from '../helpers/context';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { ask as askApp, post, signed, startChatServer } from '../helpers/chatWeb';
+import { register } from '../helpers/webConversations';
 import { privateText } from '../helpers/telegram';
 
 afterAll(async () => {
@@ -293,6 +295,8 @@ describe('refusals at proposal time', () => {
     const message = 'No indexed Notion page with that id. Call search_knowledge to find the page. Nothing was proposed.';
     await refused('notion_create_page', { parent: 'page-missing', title: 'T' }, message);
     await refused('notion_append', { page: 'page-missing', text: 'Body' }, message);
+    await refused('notion_remove_text', { page: 'page-missing', lines: ['Body'] }, message);
+    await refused('notion_change_text', { page: 'page-missing', old: 'Body', new: 'Text' }, message);
     await refused('notion_update_property', { page: 'page-missing', property: 'Status', value: 'Done' }, message);
   });
 
@@ -401,6 +405,10 @@ describe('member tier', () => {
       tools(
         { name: 'notion_create_page', input: { parent: 'page-de', title: 'T' } },
         { name: 'notion_append', input: { page: 'page-de', text: 'Body' } },
+        { name: 'notion_remove_text', input: { page: 'page-de', lines: ['Venue: Hall B'] } },
+      ),
+      tools(
+        { name: 'notion_change_text', input: { page: 'page-de', old: 'Hall B', new: 'Hall C' } },
         { name: 'notion_update_property', input: { page: 'row-de', property: 'Status', value: 'Done' } },
       ),
       text('No.'),
@@ -411,6 +419,7 @@ describe('member tier', () => {
     expect(JSON.stringify(h.model.requests[0]!)).not.toContain('Notion editing');
     const refusal = JSON.stringify({ error: MEMBER_TOOL_REFUSAL });
     expect(h.model.toolResults(1).map((r) => r.content)).toEqual([refusal, refusal, refusal]);
+    expect(h.model.toolResults(2).map((r) => r.content)).toEqual([refusal, refusal]);
     const offered = ((h.model.requests[0]!.tools ?? []) as Anthropic.Tool[]).map((entry) => entry.name);
     expect(offered.filter((name) => name.startsWith('notion_'))).toEqual([]);
     expect(memberToolList({ knowledge: true }).map((t) => t.name).filter((name) => name.startsWith('notion_'))).toEqual([]);
@@ -419,14 +428,14 @@ describe('member tier', () => {
     expect(uk.writes).toEqual([]);
   });
 
-  it('offers an exec the three tools and the editing prompt', async () => {
+  it('offers an exec the five tools and the editing prompt', async () => {
     const { h } = await world();
     h.model.repeat(text('ok'));
 
     await h.send(privateText(TG.amina, 'add this to the Notion page'));
 
     const offered = ((h.model.requests[0]!.tools ?? []) as Anthropic.Tool[]).map((entry) => entry.name);
-    expect(offered.filter((name) => name.startsWith('notion_'))).toEqual(['notion_create_page', 'notion_append', 'notion_update_property']);
+    expect(offered.filter((name) => name.startsWith('notion_'))).toEqual(['notion_create_page', 'notion_append', 'notion_remove_text', 'notion_change_text', 'notion_update_property']);
     expect(JSON.stringify(h.model.requests[0]!.messages)).toContain(JSON.stringify(NOTION_EDIT_PROMPT).slice(1, -1));
   });
 });
@@ -833,5 +842,691 @@ describe('a write that landed in part', () => {
     expect(h.tg.message(card.chatId, card.messageId).text).toContain('Spring event: ⚠️ Partly written to Notion');
     expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_append', pageId: 'page-de', outcome: 'partial' }]);
     expect(index.page('page-de', 'all')!.text).toBe('Half of the text');
+    h.model.script(text('ok'));
+    await h.send(privateText(TG.amina, 'what is on the page?'));
+    const recent = contextOf(h.model.requests.at(-1)!).recent.join('\n');
+    expect(recent).toContain('Partly written to Notion');
+    expect(recent).not.toContain('The text added');
+  });
+});
+
+/** One rich-text item as Notion returns it. */
+const run = (content: string, { bold = false, url = null as string | null } = {}) => ({
+  type: 'text',
+  text: { content, link: url === null ? null : { url } },
+  annotations: { bold },
+  plain_text: content,
+  href: url,
+});
+const node = (id: string, type: string, words: string | object[], children: NotionBlockNode[] = []): NotionBlockNode => ({
+  block: { id, type, has_children: children.length > 0, [type]: { rich_text: typeof words === 'string' ? [run(words)] : words } },
+  children,
+});
+
+const PLAN = 'https://www.notion.so/plan';
+const agenda = (): NotionBlockNode[] => [
+  node('h-topics', 'heading_2', 'Topics to discuss'),
+  node('b-budget', 'bulleted_list_item', 'Budget'),
+  node('b-test', 'bulleted_list_item', '[TEST] line'),
+  node('h-done', 'heading_2', 'Done'),
+  node('t-hall', 'to_do', 'Book the hall'),
+  node('p-date', 'paragraph', [run('Spring event', { bold: true }), run(' is on 20 March, see '), run('the plan', { url: PLAN })]),
+];
+
+/** The world with these blocks on the DE page Spring event. */
+async function pageWith(nodes: NotionBlockNode[] = agenda()): Promise<World> {
+  const made = await world();
+  made.de.blocks.set('page-de', nodes);
+  return made;
+}
+
+const CHANGED = 'Spring event: ⚠️ Not written: the page changed meanwhile. Nothing changed. Ask again.';
+const KEPT = 'Spring event: ⚠️ Not removed: the page changed meanwhile. Nothing changed. Ask again.';
+const DATE_CHANGE = { page: 'page-de', old: '20 March', new: '27 March' };
+const shownCard = (h: Harness, card: ReturnType<typeof lastCard>) => h.tg.message(card.chatId, card.messageId);
+
+/** Proposes, changes the page as `meanwhile` says, then presses. */
+async function pressedAfter(name: string, input: unknown, meanwhile: (nodes: NotionBlockNode[]) => NotionBlockNode[]) {
+  const made = await pageWith();
+  await ask(made.h, name, input);
+  const card = lastCard(made.h);
+  made.de.blocks.set('page-de', meanwhile(agenda()));
+  await made.h.press(TG.amina, card, DO_IT);
+  return { ...made, card };
+}
+
+const swap = (nodes: NotionBlockNode[], id: string, next: NotionBlockNode): NotionBlockNode[] => nodes.map((entry) => (entry.block.id === id ? next : entry));
+
+/** What the next question's model is given of the chat so far. */
+async function remembered(h: Harness): Promise<string> {
+  h.model.script(text('ok'));
+  await h.send(privateText(TG.amina, 'what happened?'));
+  return contextOf(h.model.requests.at(-1)!).recent.join('\n');
+}
+
+/** Asks in the app for this call, confirms the card, and returns the card's bubble as the app's history gives it. */
+async function bubbleOfPressed(name: string, input: unknown): Promise<string | undefined> {
+  const de = new FakeNotion();
+  de.blocks.set('page-de', agenda());
+  const index = new KnowledgeIndex(['DE']);
+  index.load(PAGES);
+  const { h, port, close } = await startChatServer({ register, knowledgeIndex: index, notionSources: [{ workspace: 'DE', notion: de }] });
+  try {
+    await h.rawStore.upsertKnowledgePage(PAGES[0]!);
+    h.model.script(tool(name, input), text('Nothing to add.'));
+    const initData = signed(h, TG.amina.id);
+    await askApp(port, initData, 'please change Notion');
+    const card = lastCard(h);
+    await h.press(TG.amina, card, DO_IT);
+    const history = JSON.parse((await post(port, 'history', { initData })).body) as { rows: { id: number; markdown: string }[] };
+    return history.rows.find((row) => row.id === card.messageId)?.markdown;
+  } finally {
+    await close();
+  }
+}
+
+/** Stores the next card with these fields in place of its own, as a card that holds them would be pressed. */
+function storedWith(h: Harness, changes: Record<string, unknown>): void {
+  const store = h.rawStore.createPending.bind(h.rawStore);
+  h.rawStore.createPending = (action) => store({ ...action, payload: { ...(action.payload as Record<string, unknown>), ...changes } });
+}
+
+/** A block with other words, more below it, another place or in the trash, as a read of it alone would give it. */
+const block = (id: string, type: string, words: string | object[], more: Record<string, unknown> = {}) => ({ ...node(id, type, words).block, ...more });
+
+/** Proposes and expects no card, with these words to the model and this reason in the log. */
+async function refusedOn(nodes: NotionBlockNode[], name: string, input: unknown, reason: string, message: string): Promise<void> {
+  const { h, de } = await pageWith(nodes);
+  const result = await ask(h, name, input);
+  expect(result.is_error).toBe(true);
+  expect(errorOf(result)).toBe(message);
+  expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  expect(de.writes).toEqual([]);
+  expect(logLines(h, 'notion_write_refused')).toMatchObject([{ kind: name, reason }]);
+}
+
+describe('notion_remove_text', () => {
+  it('posts a card with the page and the line, then removes that block alone and says Notion keeps it', async () => {
+    const { h, de, uk } = await pageWith();
+
+    const result = await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['[TEST] line'] });
+
+    expect(JSON.parse(result.content as string)).toEqual({ status: 'awaiting_confirmation' });
+    const card = lastCard(h);
+    expect(card.text).toBe('Remove from a Notion page\n\nSpring event\nDE\n[TEST] line');
+    expect(de.writes).toEqual([]);
+
+    await h.press(TG.amina, card, DO_IT);
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([{ kind: 'remove', blockId: 'b-test' }]);
+    expect(uk.writes).toEqual([]);
+    expect(shownCard(h, card).text).toBe('Removed. Notion keeps it in the page history.');
+    expect(shownCard(h, card).buttons).toEqual([{ text: 'Open page', url: 'https://www.notion.so/page-de' }]);
+  });
+
+  it.each([
+    ['with its bullet mark', '- [TEST] line', 'b-test'],
+    ['with other spaces and a line end', '[TEST]\u00a0 \nline', 'b-test'],
+    ['with the to-do box of the page text', '[ ] Book the hall', 't-hall'],
+  ])('finds a line asked for %s', async (_how, line, blockId) => {
+    const { h, de } = await pageWith();
+
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: [line] });
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    expect(de.writes).toEqual([{ kind: 'remove', blockId }]);
+  });
+
+  it('refuses two equal lines and names the heading above each', async () => {
+    await refusedOn(
+      [node('b-early', 'paragraph', '[TEST] line'), ...agenda(), node('b-again', 'paragraph', '[TEST] line'), node('b-more', 'paragraph', '[TEST] line')],
+      'notion_remove_text',
+      { page: 'page-de', lines: ['[TEST] line'] },
+      'several',
+      '"[TEST] line" stands 4 times on the page: above the first heading, under "Topics to discuss", under "Done". Ask which one is meant, then pass the heading above it as under. A line above the first heading, or under one of several headings that read the same, cannot be named so, and the person removes it in Notion. Nothing was proposed.',
+    );
+  });
+
+  it('takes the equal line under the heading named', async () => {
+    const { h, de } = await pageWith([...agenda(), node('b-again', 'paragraph', '[TEST] line')]);
+
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['[TEST] line'], under: '## Done' });
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    expect(de.writes).toEqual([{ kind: 'remove', blockId: 'b-again' }]);
+  });
+
+  it.each([
+    ['Archive', 'b-inside'],
+    ['Topics to discuss', 'b-after'],
+  ])('ends a heading inside a toggle with the toggle: the equal line under %s', async (under, blockId) => {
+    const inside = [node('h-archive', 'heading_3', 'Archive'), node('b-inside', 'paragraph', 'Send invoice')];
+    const { h, de } = await pageWith([node('h-topics', 'heading_2', 'Topics to discuss'), node('t', 'toggle', 'Older', inside), node('b-after', 'paragraph', 'Send invoice')]);
+
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['Send invoice'], under });
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    expect(de.writes).toEqual([{ kind: 'remove', blockId }]);
+  });
+
+  it('refuses equal lines under two headings that read the same', async () => {
+    const section = (id: string) => [node(`h-${id}`, 'heading_2', 'Agenda'), node(`b-${id}`, 'paragraph', 'Send invoice')];
+    const { h, de } = await pageWith([...section('may'), ...section('june')]);
+
+    const refusal = errorOf(await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['Send invoice'], under: 'Agenda' }));
+
+    expect(refusal).toContain('"Send invoice" stands 2 times on the page');
+    expect([h.tg.cardsIn(TG.amina.id), de.writes]).toEqual([[], []]);
+  });
+
+  it('takes the last of equal lines under one heading and says so on the card', async () => {
+    const { h, de } = await pageWith([...agenda(), node('b-one', 'paragraph', 'Buy kites'), node('b-two', 'paragraph', 'Buy kites')]);
+
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['Buy kites'], under: 'Done' });
+    const card = lastCard(h);
+    expect(card.text).toBe('Remove from a Notion page\n\nSpring event\nDE\nBuy kites (the last of 2 equal lines)');
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([{ kind: 'remove', blockId: 'b-two' }]);
+  });
+
+  it('refuses a line that does not stand under the heading named', async () => {
+    await refusedOn(agenda(), 'notion_remove_text', { page: 'page-de', lines: ['[TEST] line'], under: 'Done' }, 'not_under', '"[TEST] line" does not stand under "Done". It stands under "Topics to discuss". Nothing was proposed.');
+  });
+
+  it.each<[string, string, string]>([
+    ['the number of a date for a numbered item', '3. März', 'heading_2'],
+    ['a bullet for a paragraph', '- März', 'paragraph'],
+    ['the mark of another heading level', '## März', 'heading_1'],
+  ])('does not take off %s', async (_what, line, type) => {
+    await refusedOn([node('m', type, 'März')], 'notion_remove_text', { page: 'page-de', lines: [line] }, 'not_found', `No line on the page reads "${line}". Read the page with get_knowledge_page and pass the words as they stand, or ask which line is meant. Nothing was proposed.`);
+  });
+
+  it('takes the number off a line asked of a numbered item', async () => {
+    const { h, de } = await pageWith([node('n', 'numbered_list_item', 'März')]);
+
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['3. März'] });
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    expect(de.writes).toEqual([{ kind: 'remove', blockId: 'n' }]);
+  });
+
+  it('refuses a page of which Notion does not show a part', async () => {
+    const { h, de } = await pageWith();
+    de.skippedPages.add('page-de');
+
+    const result = await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['[TEST] line'] });
+
+    expect(errorOf(result)).toBe('Notion does not let Rais read a part of that page, so a line cannot be picked safely. The person edits it in Notion. Nothing was proposed.');
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  it('refuses a block with blocks below it', async () => {
+    await refusedOn(
+      [node('tg', 'toggle', 'Old plans', [node('tg-1', 'paragraph', 'Rent a boat')])],
+      'notion_remove_text',
+      { page: 'page-de', lines: ['Old plans'] },
+      'has_blocks_below',
+      '"Old plans" has blocks below it, which would be removed with it, so it stays. The person removes it in Notion. Nothing was proposed.',
+    );
+  });
+
+  it('refuses a line that is only part of a block and names the other tool', async () => {
+    await refusedOn(
+      agenda(),
+      'notion_remove_text',
+      { page: 'page-de', lines: ['the hall'] },
+      'part_of_block',
+      '"the hall" is only part of a block on the page, so it is not removed. Change that block with notion_change_text instead: old is those words with the words around them, new is the words around them alone. Nothing was proposed.',
+    );
+  });
+
+  const NOT_TEXT = (line: string) => `"${line}" stands on the page in a table, a code block, a synced block or a page entry, which Rais does not change. The person does that in Notion. Nothing was proposed.`;
+  it.each<[string, NotionBlockNode, string]>([
+    ['a row of a table', { block: { id: 'tb', type: 'table', has_children: true, table: {} }, children: [{ block: { id: 'tr', type: 'table_row', table_row: { cells: [[run('Hall')], [run('200')]] } }, children: [] }] }, 'Hall | 200'],
+    ['a sub page', { block: { id: 'cp', type: 'child_page', child_page: { title: 'Archive' } }, children: [] }, 'Page: Archive'],
+    ['a code block', node('cd', 'code', 'npm start'), 'npm start'],
+    ['a line of a synced block', node('sy', 'synced_block', [], [node('sy-1', 'paragraph', 'Shared footer')]), 'Shared footer'],
+  ])('never removes %s', async (_what, block, line) => {
+    await refusedOn([block], 'notion_remove_text', { page: 'page-de', lines: [line] }, 'not_text', NOT_TEXT(line));
+  });
+
+  it('refuses a line the page does not hold', async () => {
+    await refusedOn(agenda(), 'notion_remove_text', { page: 'page-de', lines: ['Buy kites'] }, 'not_found', 'No line on the page reads "Buy kites". Read the page with get_knowledge_page and pass the words as they stand, or ask which line is meant. Nothing was proposed.');
+  });
+
+  it('refuses a page too large to be read whole, where a second equal line could go unseen', async () => {
+    await refusedOn(
+      [...agenda(), ...Array.from({ length: 2000 }, (_, at) => node(`n-${at}`, 'paragraph', `Note ${at}`))],
+      'notion_remove_text',
+      { page: 'page-de', lines: ['[TEST] line'] },
+      'page_too_large',
+      'That page is too long or too deeply nested to be read whole, so a line cannot be picked safely. The person edits it in Notion. Nothing was proposed.',
+    );
+  });
+
+  it('removes a line with an address, which the card, the memory and the logs show masked', async () => {
+    const { h, de } = await pageWith([node('p-mail', 'paragraph', 'Write to malika@example.com')]);
+
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['Write to malika@example.com'] });
+    const card = lastCard(h);
+    expect(card.text).toBe('Remove from a Notion page\n\nSpring event\nDE\nWrite to [redacted email]');
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([{ kind: 'remove', blockId: 'p-mail' }]);
+    const recent = await remembered(h);
+    expect(recent).toContain('The text removed: Write to [redacted email]');
+    expect(recent).not.toContain('malika@example.com');
+    expect(h.logs.join('')).not.toContain('malika@example.com');
+  });
+
+  it.each<[string, (nodes: NotionBlockNode[]) => NotionBlockNode[]]>([
+    ['was reworded', (nodes) => swap(nodes, 'b-test', node('b-test', 'bulleted_list_item', '[TEST] line, keep'))],
+    ['is gone', (nodes) => nodes.filter((entry) => entry.block.id !== 'b-test')],
+    ['is in the trash', (nodes) => swap(nodes, 'b-test', { block: { ...node('b-test', 'bulleted_list_item', '[TEST] line').block, in_trash: true }, children: [] })],
+    ['is another kind of block', (nodes) => swap(nodes, 'b-test', node('b-test', 'paragraph', '[TEST] line'))],
+    ['got a block below it', (nodes) => swap(nodes, 'b-test', node('b-test', 'bulleted_list_item', '[TEST] line', [node('new', 'paragraph', 'Details')]))],
+    ['is on a page grown past what is read whole', (nodes) => [...nodes, ...Array.from({ length: 2000 }, (_, at) => node(`n-${at}`, 'paragraph', `Note ${at}`))]],
+  ])('writes nothing when the line %s since the card', async (_what, meanwhile) => {
+    const { h, de, card } = await pressedAfter('notion_remove_text', { page: 'page-de', lines: ['[TEST] line'] }, meanwhile);
+
+    expect(de.writes).toEqual([]);
+    expect(shownCard(h, card).text).toBe(KEPT);
+    expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_remove_text', pageId: 'page-de', outcome: 'failed', reason: 'changed' }]);
+  });
+
+  it.each<[string, ReturnType<typeof block> | Error]>([
+    ['was reworded', block('b-test', 'bulleted_list_item', '[TEST] line, keep')],
+    ['got a block below it', block('b-test', 'bulleted_list_item', '[TEST] line', { has_children: true })],
+    ['went to the trash', block('b-test', 'bulleted_list_item', '[TEST] line', { in_trash: true })],
+    ['was moved under another block', block('b-test', 'bulleted_list_item', '[TEST] line', { parent: { type: 'block_id', block_id: 'h-done' } })],
+    ['is no longer known', new NotionError('Notion answered HTTP 404', 404, 'object_not_found')],
+  ])('writes nothing when the read right before the write finds the line %s', async (_what, now) => {
+    const { h, de } = await pageWith();
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['[TEST] line'] });
+    const card = lastCard(h);
+    de.fresh.set('b-test', now);
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([]);
+    expect(shownCard(h, card).text).toBe(KEPT);
+  });
+
+  it('says nothing was removed when Notion cannot be read at the press', async () => {
+    const { h, de } = await pageWith();
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['[TEST] line'] });
+    const card = lastCard(h);
+    de.fresh.set('b-test', new NotionError('Notion could not be reached'));
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([]);
+    expect(shownCard(h, card).text).toBe('Spring event: ⚠️ Not removed: Notion could not be read. Nothing changed. Ask again.');
+  });
+
+  it('writes nothing when Notion no longer shows a part of the page at the press', async () => {
+    const { h, de } = await pageWith();
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['[TEST] line'] });
+    const card = lastCard(h);
+    de.skippedPages.add('page-de');
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([]);
+    expect(shownCard(h, card).text).toBe('Spring event: ⚠️ Not removed: Notion could not be read. Nothing changed. Ask again.');
+  });
+
+  it('writes nothing when the page left the index while its line was read', async () => {
+    const { h, de, index } = await pageWith();
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['[TEST] line'] });
+    const card = lastCard(h);
+    const read = de.getBlock.bind(de);
+    de.getBlock = (id) => {
+      index.load(PAGES.filter((page) => page.id !== 'page-de'));
+      return read(id);
+    };
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([]);
+    expect(shownCard(h, card).text).toBe('Spring event: ⚠️ Not removed: the page is no longer in the knowledge index for that workspace. Nothing changed.');
+  });
+
+  const THREE = { page: 'page-de', lines: ['Budget', '[TEST] line', 'Book the hall'] };
+
+  it('removes none of three lines when the last one changed meanwhile', async () => {
+    const { h, de, card } = await pressedAfter('notion_remove_text', THREE, (nodes) => swap(nodes, 't-hall', node('t-hall', 'to_do', 'Book the big hall')));
+
+    expect(de.writes).toEqual([]);
+    expect(shownCard(h, card).text).toBe(KEPT);
+  });
+
+  it('reads each line alone before the first delete, the first one last, and a later one again before its own', async () => {
+    const { h, de } = await pageWith();
+    await ask(h, 'notion_remove_text', THREE);
+
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    expect(de.blockCalls).toEqual(['read t-hall', 'read b-test', 'read b-budget', 'delete b-budget', 'read b-test', 'delete b-test', 'read t-hall', 'delete t-hall']);
+  });
+
+  const IN_PART = 'Spring event: ⚠️ Only part was removed. Check the page before asking again.\nGone from the page:';
+
+  it('stops before a line that changed after the one before it went, and names what is gone and what stayed', async () => {
+    const { h, de } = await pageWith();
+    await ask(h, 'notion_remove_text', THREE);
+    const card = lastCard(h);
+    de.onDelete = () => de.fresh.set('b-test', block('b-test', 'bulleted_list_item', '[TEST] line, keep'));
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([{ kind: 'remove', blockId: 'b-budget' }]);
+    expect(shownCard(h, card).text).toBe(`${IN_PART}\nBudget\nNot removed:\n[TEST] line\nBook the hall`);
+    expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_remove_text', pageId: 'page-de', outcome: 'partial' }]);
+  });
+
+  it.each<[string, number, string]>([
+    ['refuses', 400, 'Not removed:\nBook the hall'],
+    ['does not answer for', 500, 'Notion did not confirm:\nBook the hall'],
+  ])('ends as partly done when Notion %s a later line, and remembers only the removed ones', async (_how, status, rest) => {
+    const { h, de, index } = await pageWith();
+    de.pages = [];
+    de.blockErrors.set('t-hall', new NotionError(`Notion answered HTTP ${status}`, status));
+    await ask(h, 'notion_remove_text', THREE);
+    const card = lastCard(h);
+    expect(card.text).toBe('Remove from a Notion page\n\nSpring event\nDE\nBudget\n[TEST] line\nBook the hall');
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([{ kind: 'remove', blockId: 'b-budget' }, { kind: 'remove', blockId: 'b-test' }]);
+    expect(shownCard(h, card).text).toBe(`${IN_PART}\nBudget\n[TEST] line\n${rest}`);
+    expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_remove_text', pageId: 'page-de', outcome: 'partial' }]);
+    expect(index.page('page-de', 'all')!.text).toBe('Topics to discuss\n\nDone\n[ ] Book the hall\nSpring event is on 20 March, see the plan');
+    const recent = await remembered(h);
+    expect(recent.slice(recent.indexOf('The text removed:'))).toContain('[TEST] line');
+    expect(recent.slice(recent.indexOf('The text removed:'))).not.toContain('Book the hall');
+  });
+
+  it('reads the page again when the answer to a delete is lost, and says Notion did not confirm', async () => {
+    const { h, de, index } = await pageWith();
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['[TEST] line'] });
+    const card = lastCard(h);
+    de.blockErrors.set('b-test', new NotionError('Notion could not be reached'));
+    de.texts.set('page-de', 'Budget only');
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(index.page('page-de', 'all')!.text).toBe('Budget only');
+    expect(shownCard(h, card).text).toBe('Spring event: ⚠️ Notion did not confirm. Check the page before retrying.');
+  });
+
+  it.each<[string, unknown, string]>([
+    ['notion_remove_text', { page: 'page-de', lines: ['[TEST] line'] }, 'Removed. Notion keeps it in the page history.'],
+    ['notion_change_text', DATE_CHANGE, 'Changed the text on Notion page "Spring event".'],
+    ['notion_append', { page: 'page-de', text: 'Bring kites.' }, 'Added text to Notion page "Spring event".'],
+  ])('shows nothing kept for memory under a done %s card in the app', async (name, input, shown) => {
+    expect(await bubbleOfPressed(name, input)).toBe(shown);
+  });
+});
+
+describe('notion_change_text', () => {
+  it('shows the line before and after, then writes it with its bold words and its link as they were', async () => {
+    const { h, de } = await pageWith();
+
+    await ask(h, 'notion_change_text', DATE_CHANGE);
+
+    const card = lastCard(h);
+    expect(card.text).toBe('Change text on a Notion page\n\nSpring event\nDE\nBefore: Spring event is on 20 March, see the plan\nAfter: Spring event is on 27 March, see the plan');
+    expect(de.writes).toEqual([]);
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([
+      {
+        kind: 'change',
+        blockId: 'p-date',
+        type: 'paragraph',
+        richText: [
+          { type: 'text', text: { content: 'Spring event', link: null }, annotations: { bold: true } },
+          { type: 'text', text: { content: ' is on 27 March, see ', link: null }, annotations: { bold: false } },
+          { type: 'text', text: { content: 'the plan', link: { url: PLAN } }, annotations: { bold: false } },
+        ],
+      },
+    ]);
+    expect(shownCard(h, card).text).toBe('Changed the text on Notion page "Spring event".');
+  });
+
+  it('keeps the link of the words it changes and names a mentioned person by id alone', async () => {
+    const mention = { type: 'mention', mention: { type: 'user', user: { object: 'user', id: 'u-1', person: { email: 'bek@example.org' } } }, annotations: { bold: false }, plain_text: '@Bek', href: null };
+    const { h, de } = await pageWith([node('p', 'paragraph', [mention, run(' wrote '), run('the plan', { url: PLAN })])]);
+
+    await ask(h, 'notion_change_text', { page: 'page-de', old: 'the plan', new: 'the new plan' });
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    expect((de.writes[0] as { richText: unknown }).richText).toEqual([
+      { type: 'mention', mention: { type: 'user', user: { id: 'u-1' } }, annotations: { bold: false } },
+      { type: 'text', text: { content: ' wrote ', link: null }, annotations: { bold: false } },
+      { type: 'text', text: { content: 'the new plan', link: { url: PLAN } }, annotations: { bold: false } },
+    ]);
+  });
+
+  it('takes no date for the mark of a numbered item that names the month further on', async () => {
+    const { h, de } = await pageWith([node('n', 'numbered_list_item', 'Treffen im Oktober')]);
+
+    const refusal = errorOf(await ask(h, 'notion_change_text', { page: 'page-de', old: '3. Oktober', new: '5. November' }));
+
+    expect(refusal).toContain('No line on the page reads "3. Oktober"');
+    expect([h.tg.cardsIn(TG.amina.id), de.writes]).toEqual([[], []]);
+  });
+
+  it('takes the list mark off old and new alike', async () => {
+    const { h } = await pageWith();
+
+    await ask(h, 'notion_change_text', { page: 'page-de', old: '- Budget', new: '- Money' });
+
+    expect(lastCard(h).text).toBe('Change text on a Notion page\n\nSpring event\nDE\nBefore: Budget\nAfter: Money');
+  });
+
+  it.each<[string, NotionBlockNode[], string, string, string]>([
+    ['that stand in two blocks', agenda(), 'the', 'several', '"the" stands in 2 blocks of the page: under "Done". Ask which one is meant, then pass more of that line in old and new. Nothing was proposed.'],
+    ['that stand twice in one block', [node('p', 'paragraph', 'Hall A or Hall B')], 'Hall', 'twice_in_line', '"Hall" stands 2 times in that line. Pass more of the words around the one meant, in old and new. Nothing was proposed.'],
+    ['that cross bold and plain words', agenda(), 'event is', 'formatting', '"event is" crosses a change of formatting, a link or a mention, which a change would lose. Pass only words that are formatted alike, or the person changes it in Notion. Nothing was proposed.'],
+    ['beside something Notion does not take back', [node('p', 'paragraph', [run('See '), { type: 'mention', mention: { type: 'link_preview', link_preview: { url: PLAN } }, plain_text: PLAN }])], 'See', 'unwritable', 'That line holds something Notion does not let Rais write back, so a change would lose it. The person changes it in Notion. Nothing was proposed.'],
+    ['inside a mention', [node('p', 'paragraph', [{ type: 'mention', mention: { type: 'user', user: { id: 'u-1' } }, plain_text: '@Bek' }, run(' leads')])], 'Bek', 'formatting', '"Bek" crosses a change of formatting, a link or a mention, which a change would lose. Pass only words that are formatted alike, or the person changes it in Notion. Nothing was proposed.'],
+    ['inside an equation', [node('p', 'paragraph', [run('Area '), { type: 'equation', equation: { expression: 'a*b' }, plain_text: 'a*b' }])], 'a*b', 'formatting', '"a*b" crosses a change of formatting, a link or a mention, which a change would lose. Pass only words that are formatted alike, or the person changes it in Notion. Nothing was proposed.'],
+  ])('refuses words %s', async (_what, nodes, old, reason, message) => {
+    await refusedOn(nodes, 'notion_change_text', { page: 'page-de', old, new: 'them' }, reason, message);
+  });
+
+  it('refuses a change that changes nothing', async () => {
+    await refusedOn(agenda(), 'notion_change_text', { page: 'page-de', old: '20 March', new: '20 March' }, 'unchanged', 'Nothing would change: the line already reads that way.');
+  });
+
+  it('refuses new words with an address, even one the line already holds', async () => {
+    await refusedOn([node('p', 'paragraph', 'Write to amina@example.org')], 'notion_change_text', { page: 'page-de', old: 'Write to', new: 'Tell amina@example.org about' }, 'email', NO_EMAIL);
+  });
+
+  it('refuses new words that make an address with the words around them', async () => {
+    await refusedOn([node('p', 'paragraph', 'Ask malika [at] the desk')], 'notion_change_text', { page: 'page-de', old: 'the desk', new: 'example.org' }, 'email', NO_EMAIL);
+  });
+
+  it('refuses a second copy of an address on the line, though it is written encoded', async () => {
+    await refusedOn([node('p', 'paragraph', 'Mail bob@example.org or bob.desk')], 'notion_change_text', { page: 'page-de', old: '.desk', new: '%40example.org' }, 'email', NO_EMAIL);
+  });
+
+  it('holds new words alone to the stricter rule, where "at" before a domain is an address', async () => {
+    await refusedOn(agenda(), 'notion_change_text', { page: 'page-de', old: 'Budget', new: 'bob at example.org' }, 'email', NO_EMAIL);
+  });
+
+  const HIDDEN = 'That change touches an email address on the line, which a card shows masked, so the card could not show what happens. The person changes it in Notion. Nothing was proposed.';
+  it.each<[string, string, string, string]>([
+    ['an address is shortened into a part of itself', 'Contact anna.schmidt@uzsu.de today', 'anna.schmidt@uzsu.de today', 'today'],
+    ['only the name before the dot of an address goes', 'Contact anna.schmidt@uzsu.de today', 'anna.', 'x '],
+    ['the line would look the same on the card', 'Ｈall, ask amina@example.org', 'Ｈall', 'Hall'],
+  ])('proposes nothing when %s', async (_what, line, old, next) => {
+    await refusedOn([node('p', 'paragraph', line)], 'notion_change_text', { page: 'page-de', old, new: next }, 'hidden_change', HIDDEN);
+  });
+
+  it('takes "at eventbrite.com" for ordinary words, on the card and in memory', async () => {
+    const { h, de } = await pageWith([node('p', 'paragraph', 'Register at eventbrite.com by 20 March')]);
+
+    await ask(h, 'notion_change_text', DATE_CHANGE);
+    const card = lastCard(h);
+    // The "[.]" is the link rule of every card: no address is masked.
+    expect(card.text).toBe('Change text on a Notion page\n\nSpring event\nDE\nBefore: Register at eventbrite[.]com by 20 March\nAfter: Register at eventbrite[.]com by 27 March');
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toHaveLength(1);
+    expect(await remembered(h)).toContain('The line now reads: Register at eventbrite.com by 27 March');
+  });
+
+  it.each<[string, string, string, string]>([
+    ['a year', 'Budget 2026', '20', '21'],
+    ['a day before a month', 'Treffen am 13. März', '3. März', '10. März'],
+    ['the end of a room number', 'Room: Hall 12', 'Hall 1', 'Hall 2'],
+    ['the start of a longer word', 'Hallway only', 'Hall', 'Room'],
+    ['a decimal, after its point', 'Fee 3.5 EUR', '5', '6'],
+    ['a decimal, before its point', 'Fee 3.5 EUR', '3', '4'],
+    ['an amount with a decimal comma', 'Fee 12,50 EUR', '50', '60'],
+    ['a date written with dots', 'Due 13.10.2026', '10', '11'],
+    ['a date, which is no list mark in a paragraph', 'Start März', '3. März', '3. April'],
+  ])('never replaces words inside %s', async (_what, line, old, next) => {
+    await refusedOn([node('p', 'paragraph', line)], 'notion_change_text', { page: 'page-de', old, new: next }, 'not_found', `No line on the page reads "${old}". Read the page with get_knowledge_page and pass the words as they stand, or ask which line is meant. Nothing was proposed.`);
+  });
+
+  it('replaces a number that a full stop follows', async () => {
+    const { h } = await pageWith([node('p', 'paragraph', 'Meet in room 2. Bring kites')]);
+
+    await ask(h, 'notion_change_text', { page: 'page-de', old: '2', new: '3' });
+
+    expect(lastCard(h).text).toBe('Change text on a Notion page\n\nSpring event\nDE\nBefore: Meet in room 2. Bring kites\nAfter: Meet in room 3. Bring kites');
+  });
+
+  it('keeps the list mark when the words with it stand on the page', async () => {
+    const { h, de } = await pageWith([node('b', 'bulleted_list_item', 'Budget'), node('p', 'paragraph', '- Budget')]);
+
+    await ask(h, 'notion_change_text', { page: 'page-de', old: '- Budget', new: '- Money' });
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    expect(de.writes).toMatchObject([{ kind: 'change', blockId: 'p' }]);
+  });
+
+  it('keeps the joiners of an emoji and of a word in what is written, and an emoji joined on the card', async () => {
+    const { h, de } = await pageWith([node('p', 'paragraph', '\u{1F469}\u200D\u{1F4BB} Dev meetup 20 March')]);
+
+    await ask(h, 'notion_change_text', { page: 'page-de', old: '\u{1F469}\u200D\u{1F4BB} Dev meetup 20 March', new: '\u{1F469}\u200D\u{1F4BB} می\u200Cشود 27 March' });
+    const card = lastCard(h);
+    expect(card.text).toContain('After: \u{1F469}\u200D\u{1F4BB} ');
+    await h.press(TG.amina, card, DO_IT);
+
+    expect((de.writes[0] as unknown as { richText: { text: { content: string } }[] }).richText[0]!.text.content).toBe('\u{1F469}\u200D\u{1F4BB} می\u200Cشود 27 March');
+  });
+
+  it('writes nothing when the read right before the write finds other words', async () => {
+    const { h, de } = await pageWith();
+    await ask(h, 'notion_change_text', DATE_CHANGE);
+    const card = lastCard(h);
+    de.fresh.set('p-date', block('p-date', 'paragraph', 'Spring event is on 20 March in Hall C'));
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toEqual([]);
+    expect(shownCard(h, card).text).toBe(CHANGED);
+  });
+
+  it('builds what it writes from the block read right before the write', async () => {
+    const { h, de } = await pageWith([node('p', 'paragraph', 'Meet on 20 March')]);
+    await ask(h, 'notion_change_text', DATE_CHANGE);
+    const card = lastCard(h);
+    de.fresh.set('p', block('p', 'paragraph', [run('Meet on 20 March', { bold: true })]));
+
+    await h.press(TG.amina, card, DO_IT);
+
+    expect(de.writes).toMatchObject([{ richText: [{ text: { content: 'Meet on 27 March' }, annotations: { bold: true } }] }]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['new words that are an address', { new: 'bob@example.org' }],
+    ['a line that would hold a new address', { after: 'Meet bob@example.org' }],
+  ])('writes nothing at the press from a card with %s', async (_what, held) => {
+    const { h, de } = await pageWith([node('p', 'paragraph', 'Meet on 20 March')]);
+    storedWith(h, held);
+    await ask(h, 'notion_change_text', DATE_CHANGE);
+
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    expect(de.writes).toEqual([]);
+  });
+
+  it('changes a line that already holds an address, masked on the card', async () => {
+    const { h, de } = await pageWith([node('p', 'paragraph', 'Write to amina@example.org by 20 March')]);
+
+    await ask(h, 'notion_change_text', DATE_CHANGE);
+    const card = lastCard(h);
+    expect(card.text).toBe('Change text on a Notion page\n\nSpring event\nDE\nBefore: Write to [redacted email] by 20 March\nAfter: Write to [redacted email] by 27 March');
+    await h.press(TG.amina, card, DO_IT);
+    const recent = await remembered(h);
+    expect(recent).toContain('The line now reads: Write to [redacted email] by 27 March');
+    expect(recent).not.toContain('amina@example.org');
+
+    expect((de.writes[0] as unknown as { richText: { text: { content: string } }[] }).richText.map((item) => item.text.content)).toEqual(['Write to amina@example.org by 27 March']);
+  });
+
+  it.each<[string, NotionBlockNode]>([
+    ['the line was reworded elsewhere', node('p-date', 'paragraph', 'Spring event is on 20 March, see the old plan')],
+    ['the words became two formats', node('p-date', 'paragraph', [run('Spring event is on 20 '), run('March, see the plan', { bold: true })])],
+  ])('writes nothing when %s since the card', async (_what, next) => {
+    const { h, de, card } = await pressedAfter('notion_change_text', DATE_CHANGE, (nodes) => swap(nodes, 'p-date', next));
+
+    expect(de.writes).toEqual([]);
+    expect(shownCard(h, card).text).toBe(CHANGED);
+  });
+});
+
+describe('the stored copy after a removal or a change whose re-read fails', () => {
+  it.each<[string, unknown, string]>([
+    ['notion_remove_text', { page: 'page-de', lines: [`${SECRET} on 20 March`] }, 'Venue: Hall B'],
+    ['notion_change_text', { page: 'page-de', old: `${SECRET} on 20 March`, new: 'Party on 27 March' }, 'Venue: Hall B\nParty on 27 March'],
+  ])('%s: the words taken away are not found any more', async (name, input, left) => {
+    const { h, de, index } = await pageWith([node('v', 'paragraph', 'Venue: Hall B'), node('s', 'paragraph', `${SECRET} on 20 March`)]);
+    await h.rawStore.upsertKnowledgePage({ ...PAGES[0]!, text: `Venue: Hall B\n${SECRET} on 20 March` });
+    index.load(await h.rawStore.listKnowledgePages());
+    de.pages = [];
+    await ask(h, name, input);
+
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    expect(de.writes).toHaveLength(1);
+    expect(index.page('page-de', 'all')!.text).toBe(left);
+    expect(index.search(SECRET, 'all')).toEqual([]);
+    expect((await h.rawStore.listKnowledgePages()).find((page) => page.id === 'page-de')).toMatchObject({ text: left, editedAt: PAGES[0]!.editedAt });
+    expect(logLines(h, 'notion_write')).toMatchObject([{ kind: name, pageId: 'page-de', outcome: 'done' }]);
+    expect(h.logs.join('')).not.toContain(SECRET);
+  });
+});
+
+describe('a waiting removal or change that a new card corrects', () => {
+  const live = (h: Harness) => h.tg.cardsIn(TG.amina.id).filter((card) => shownCard(h, card).buttons.length > 0).map((card) => card.text.split('\n').slice(4).join('\n'));
+
+  it('replaces a waiting change of the same words', async () => {
+    const { h } = await pageWith();
+
+    await ask(h, 'notion_change_text', DATE_CHANGE);
+    await ask(h, 'notion_change_text', { ...DATE_CHANGE, new: '28 March' });
+
+    expect(live(h)).toEqual(['Before: Spring event is on 20 March, see the plan\nAfter: Spring event is on 28 March, see the plan']);
+  });
+
+  it('replaces a waiting removal only when it takes all of its lines', async () => {
+    const { h } = await pageWith();
+
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['Budget'] });
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['[TEST] line'] });
+    expect(live(h)).toEqual(['Budget', '[TEST] line']);
+
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['[TEST] line', 'Book the hall'] });
+    expect(live(h)).toEqual(['Budget', '[TEST] line\nBook the hall']);
   });
 });

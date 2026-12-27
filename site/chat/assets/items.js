@@ -39,7 +39,9 @@ export const metaOf = (part) => {
 export const yesOf = (kind) => TAKES[kind];
 /** What the button that runs a card says. */
 export const sayOf = (kind) => TAKES[kind] ?? (kind === 'send_idea' ? 'Send' : 'Do it');
-export const uncut = (kind, part) => SENT.has(kind) || part.what.startsWith('Comment');
+/** A press on these takes words off a page or changes them, so every one of them stands on the card. */
+const EDITS = new Set(['notion_remove_text', 'notion_change_text']);
+export const uncut = (kind, part) => SENT.has(kind) || EDITS.has(kind) || part.what.startsWith('Comment');
 export const iconOf = (kind, part) => {
   if (kind === 'chat_reminder') return 'msg';
   if (kind.startsWith('meeting') || kind === 'set_due_date' || (kind === 'linear_batch' && part.facts.some((fact) => fact.label === 'Due') && !part.what.startsWith('New'))) return 'date';
