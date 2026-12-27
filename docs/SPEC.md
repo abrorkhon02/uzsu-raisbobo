@@ -1015,7 +1015,9 @@ the answers it sent are stored, so the next turn's window holds them.
    about the real thing. The stored line of a done `notion_append` card also holds
    the added text (at most 300 characters), which the card in the chat does not
    show, so the models can tell that the line on the page is the one the card put
-   there.
+   there. A done `notion_remove_text` card holds the removed lines the same way, and
+   a done `notion_change_text` card the line as it now reads, both with addresses
+   masked.
    A sender in the people register is named by register name with the Telegram
    display name in brackets when it differs (`Rukhshona (Р)`); a recall whose
    query names a registered person (name or `@username`) also returns that
@@ -2760,7 +2762,7 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
 | `reminders` | `set_reminder`, `list_reminders`, `cancel_reminder` |
 | `routines` | `set_routine`, `list_routines`, `stop_routine` |
 | `polls` | `create_poll`, `close_poll`, `poll_results`, `poll_non_voters`, `pin_message`, `unpin_message`, `mention_people` |
-| `notion_edit` | `notion_create_page`, `notion_append`, `notion_update_property` |
+| `notion_edit` | `notion_create_page`, `notion_append`, `notion_remove_text`, `notion_change_text`, `notion_update_property` |
 | `memory` | `forget_message`, `save_to_knowledge` |
 | `details` | `open_my_details`, `update_person`, `list_missing_details` |
 | `mail` | `search_mail`, `get_mail` |
@@ -3978,8 +3980,8 @@ until the first sync after it.
 ### Notion writes
 
 Execs only, offered when at least one Notion workspace token is set (`notion_create_page`,
-`notion_append`, `notion_update_property`). Each posts a confirmation card and writes only
-when the asker presses Do it; the card follows the rules of every other card (asker's
+`notion_append`, `notion_remove_text`, `notion_change_text`, `notion_update_property`).
+Each posts a confirmation card and writes only when the asker presses Do it; the card follows the rules of every other card (asker's
 press only, 10 minute expiry, fresh exec check before the proposal and at the press, the
 payload cleared when the card resolves and swept after 24 hours). The card must fit in
 one Telegram message; a card too long for the limit is refused.
@@ -3991,6 +3993,31 @@ one Telegram message; a card too long for the limit is refused.
   page picks the workspace, and the write uses that workspace's token. A missing token for
   that workspace, an unknown page or unknown property, an unsupported property type or a
   change that would not alter the value is refused before any card.
+- Removing and changing text: `notion_remove_text` `{ page, lines }` takes 1 to 10 lines as
+  they stand on the page; `notion_change_text` `{ page, old, new }` replaces the words `old`
+  with `new` (not empty). The lines are found among the blocks of the page as Notion returns
+  them at that moment, never from the index, compared with spaces and line ends evened out
+  and without a list mark (`- `, `1. `, `[ ] `, `# `). Exactly one block must match. None or
+  several are refused before any card, several with the heading above each; blocks that read
+  the same cannot be told apart, so those are removed in Notion by hand. Only blocks of text
+  are touched: paragraph, headings, bulleted, numbered, to-do, quote, callout and toggle,
+  never a page, a database, a table, a file, a synced block or the text inside one. A page
+  that cannot be read whole (more than 2,000 blocks, deeper nesting than is read, or too many
+  requests) is refused.
+- A removal takes the whole block. A block with blocks below it is refused, since they would
+  go too, and words that are only part of a block are refused in favour of
+  `notion_change_text`. A change replaces only the words of `old`, which must stand once in
+  one block and inside one rich-text item of type `text`, so bold, links and mentions around
+  it stay; every other item is sent back as it was, a mentioned person or page by id alone,
+  and a block holding something the API cannot write back (a link preview or a template
+  mention) is refused.
+- A removal card shows the page, the workspace and the complete lines, a change card the whole
+  line before and after. A removal is never part of a "Do all" press.
+- Removing is Notion's delete (`DELETE /v1/blocks/{id}`), which moves the block to the trash;
+  the page history keeps it. A change is `PATCH /v1/blocks/{id}` with the block's rich text.
+  Neither is repeated after a timeout or an error, since it may have landed: only a 429,
+  which Notion did not run, is retried. Asking again reads the page first, so a line that is
+  already gone gets no card.
 - Text limits: title up to 200 characters, `notion_create_page` and `notion_append` text
   up to 3,000 characters, property name up to 100 characters, property value up to 2,000
   characters. Plain text becomes blocks: lines starting `# `, `## ` or `### ` are headings,
@@ -4003,18 +4030,25 @@ one Telegram message; a card too long for the limit is refused.
   `status`, `date` (a real `YYYY-MM-DD` date), `checkbox` and `number`; a select or status
   value must be an existing option of the property. A property change card shows the
   current and the new value.
-- At the press: the target must still be in the index with the card's workspace, and a
-  property change must find the same type, the option still present and the same current
-  value as the card showed; otherwise nothing is written and the card ends with the reason.
+- At the press: the target must still be in the index with the card's workspace, a property
+  change must find the same type, the option still present and the same current value as the
+  card showed, and a removal or a change must find every block of the card still on the page,
+  not in the trash, of the same type and with the same text, a block to remove with nothing
+  below it. All are checked before the first write; otherwise nothing is written and the card
+  ends with the reason. A removal of several lines that fails after the first ends as partly
+  written.
 - Emails: Notion pages are public by link, so no email address may appear in any outbound
   text (title, body, property name, property value), plain or disguised (spaces as `(at)`
   or `at`, encoded or entity forms, invisible characters). The check runs at the proposal
   and again at the press; a refused write logs `notion_write_refused` with the kind and
-  reason and writes nothing.
+  reason and writes nothing. For a change the rule holds for `new` and for any address the
+  new words would make with the words around them; an address already on the line stays. A
+  removal may take an address away. Cards, memory and refusals show such an address masked.
 - After a write the page is re-read into the stored `knowledge_pages` row and the search
   index, so later answers see the change; a failed refresh is logged
   (`notion_refresh_failed`) and never fails the write. A text that was added in full then joins the
-  stored row and the index as the card held it, with the old edit time, so the next sync reads the page again. Logs carry `notion_write` with the
+  stored row and the index as the card held it, and the stored copy loses the removed lines or
+  takes the changed one, so removed words are not found any more; the old edit time stays, so the next sync reads the page again. Logs carry `notion_write` with the
   kind, the page id and the outcome (`done`, `partial`, `failed`), never page text.
 
 ## Mail (read-only)

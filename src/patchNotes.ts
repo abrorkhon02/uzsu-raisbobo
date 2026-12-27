@@ -519,6 +519,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'When Rais can’t show you that task or page, it says so and offers the browser.',
     ],
   },
+  {
+    id: '2026-12-27-4',
+    version: '0.44',
+    date: '2026-12-27',
+    title: 'Rais removes and changes text in Notion',
+    items: [
+      'Rais can now remove lines from a Notion page, on a card that shows them first. Notion keeps them in the page history.',
+      'Rais can now change words on a Notion page, such as a date, on a card that shows the line before and after.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

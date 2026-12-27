@@ -93,6 +93,13 @@ export function redactEmails(text: string): string {
   return replaceEmails(current.normalize('NFKC').replace(/\p{Cf}/gu, ''));
 }
 
+/** Whether `after` holds an address that `before` does not, as when changed words join what stands around them into one. */
+export function addsEmail(before: string, after: string): boolean {
+  if (!containsEmail(after)) return false;
+  if (!containsEmail(before)) return true;
+  return [...(after.match(EMAIL_ALL) ?? []), ...(after.match(OBFUSCATED_ALL) ?? [])].some((address) => !before.includes(address));
+}
+
 /** The text as Notion rich-text items of at most 2000 characters, never cutting a surrogate pair. */
 export function richText(text: string): Record<string, unknown>[] {
   const items: Record<string, unknown>[] = [];

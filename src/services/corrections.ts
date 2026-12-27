@@ -66,6 +66,11 @@ function writesOf(payload: ActionPayload): { writes: Write[]; named: boolean } |
       return one(`new-page:${plain(payload.title)}`, [], true);
     case 'notion_update_property':
       return one(`property:${payload.targetId}:${payload.property}`);
+    // The blocks are parts of one write, so a removal replaces an earlier one only when it takes all of its lines.
+    case 'notion_remove_text':
+      return one(`remove-from:${payload.targetId}`, payload.blocks.map((block) => block.id));
+    case 'notion_change_text':
+      return one(`change:${payload.block.id}:${plain(payload.old)}`);
     case 'create_poll':
       return one(`new-poll:${plain(payload.question)}`, [], true);
     case 'close_poll':
@@ -174,6 +179,10 @@ function subjectsOf(payload: ActionPayload): string[] {
     case 'chat_reminder':
     case 'notion_append':
       return [payload.text];
+    case 'notion_remove_text':
+      return payload.blocks.map((block) => block.text);
+    case 'notion_change_text':
+      return [payload.after];
     default:
       return [];
   }
@@ -319,6 +328,8 @@ function thingOf(step: Step): string | null {
     case 'add_comment':
       return `issue:${step.issueId}`;
     case 'notion_append':
+    case 'notion_remove_text':
+    case 'notion_change_text':
     case 'notion_update_property':
       return `page:${step.targetId}`;
     case 'meeting_update':

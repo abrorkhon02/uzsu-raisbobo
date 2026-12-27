@@ -371,10 +371,14 @@ export const notionStatus = {
   interrupted: '⚠️ Interrupted, nothing confirmed. Check the Notion page before asking again.',
   partial: '⚠️ Partly written to Notion: a later part failed. Check the page before retrying.',
   rejected: {
+    changed: '⚠️ Not written: the page changed meanwhile. Nothing changed. Ask again.',
     page: '⚠️ Not written: the page is no longer in the knowledge index for that workspace. Nothing changed.',
     field: '⚠️ Not written: the field changed since this card was posted. Ask again.',
   },
 } as const;
+
+/** What a removal card says once its lines are gone. */
+export const notionRemoved = (lines: number): string => `Removed. Notion keeps ${lines === 1 ? 'it' : 'them'} in the page history.`;
 
 /** The status line of a save card that has ended with a save, failed to save, or stopped without an outcome. */
 export const saveStatus = {
@@ -660,6 +664,8 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   forget_message: 'Prepare to forget a message',
   notion_create_page: 'Prepare a Notion page',
   notion_append: 'Prepare an addition to a Notion page',
+  notion_remove_text: 'Prepare a removal from a Notion page',
+  notion_change_text: 'Prepare a text change on a Notion page',
   notion_update_property: 'Prepare a change to a Notion page',
   create_poll: 'Prepare a poll',
   close_poll: 'Prepare to close a poll',

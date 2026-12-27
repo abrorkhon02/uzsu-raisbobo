@@ -155,7 +155,7 @@ describe('officer Linear changes', () => {
     await ask(h, { name: 'set_due_date', input: { identifier: 'OPS-12', due_date: '2026-11-30' } });
 
     expect(toolNames(h, 0)).toEqual(expect.arrayContaining(['list_issues', 'get_issue', 'set_due_date', 'set_state', 'assign', 'update_issue', 'add_comment', 'create_issue']));
-    for (const forbidden of ['create_poll', 'pin_message', 'notion_append', 'update_person', 'mention_people', 'save_to_knowledge', 'find_people']) {
+    for (const forbidden of ['create_poll', 'pin_message', 'notion_append', 'notion_remove_text', 'notion_change_text', 'update_person', 'mention_people', 'save_to_knowledge', 'find_people']) {
       expect(toolNames(h, 0)).not.toContain(forbidden);
     }
     const card = h.tg.cardsIn(GROUP_ID)[0]!;

@@ -140,6 +140,14 @@ export class HttpNotionClient implements NotionClient {
     }
   }
 
+  async deleteBlock(blockId: string): Promise<void> {
+    await this.request(`/blocks/${encodeURIComponent(blockId)}`, { method: 'DELETE' });
+  }
+
+  async updateBlockText(blockId: string, type: string, richText: readonly Record<string, unknown>[]): Promise<void> {
+    await this.request(`/blocks/${encodeURIComponent(blockId)}`, { method: 'PATCH', body: JSON.stringify({ [type]: { rich_text: richText } }) });
+  }
+
   async getPageProperties(pageId: string): Promise<NotionPageProperty[]> {
     const page = await this.request(`/pages/${encodeURIComponent(pageId)}`, { method: 'GET' });
     const parent = asRecord(page.parent);

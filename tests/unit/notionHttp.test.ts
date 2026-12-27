@@ -393,6 +393,29 @@ describe('HttpNotionClient writes', () => {
     expect(sent).toEqual([]);
   });
 
+  it('removes a block with DELETE and changes one with PATCH carrying only its rich text', async () => {
+    const { notion, sent } = client([json({ object: 'block' }), json({ object: 'block' })]);
+
+    await notion.deleteBlock('block-1');
+    await notion.updateBlockText('block-2', 'to_do', text1('Book hall'));
+
+    expect(sent.map((s) => [s.method, s.url, s.body === null ? null : (JSON.parse(s.body) as unknown)])).toEqual([
+      ['DELETE', `${BASE}/blocks/block-1`, null],
+      ['PATCH', `${BASE}/blocks/block-2`, { to_do: { rich_text: text1('Book hall') } }],
+    ]);
+  });
+
+  it.each<[string, Response | Error]>([
+    ['a server error', json({ object: 'error' }, 500)],
+    ['no answer at all', new Error('socket hang up')],
+  ])('does not repeat a removal after %s, since it may have landed', async (_what, answer) => {
+    const { notion, sent } = client([answer, json({ object: 'block' })]);
+
+    await expect(notion.deleteBlock('block-1')).rejects.toBeInstanceOf(NotionError);
+
+    expect(sent).toHaveLength(1);
+  });
+
   it('changes properties with PATCH /pages/{id} carrying only the properties object', async () => {
     const { notion, sent } = client([json(page('page-1', 'Row'))]);
 

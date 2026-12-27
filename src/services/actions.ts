@@ -14,8 +14,10 @@ import { logError, type Logger } from '../logger';
 import { applyInvitees, MeetingError, mayManage, startProblem, titleProblem, type Meetings } from '../calendar/meetings';
 import { KeyedLock } from '../keyedLock';
 import type { KnowledgeSource } from '../notion/sync';
-import { NotionPartialWriteError, type NotionClient } from '../notion/types';
-import { containsEmail, propertyBody, textToBlocks } from '../notion/write';
+import { NotionError, NotionPartialWriteError, type NotionBlockNode, type NotionClient } from '../notion/types';
+import { blocksToText } from '../notion/blocks';
+import { changedRichText, MAX_EDIT_BLOCKS, stillThere, withBlockText, withoutBlocks } from '../notion/lines';
+import { addsEmail, containsEmail, propertyBody, textToBlocks } from '../notion/write';
 import { MEMORY_MS, messageOrigins, type ChatMemory } from '../memory/chatMemory';
 import { CLOSED_ANSWER_LINE, drawnFromChats, joinOrigins, newDecision, oneGroup, originsJudge, type BoundTo, type OriginsJudge } from '../pages/pageAccess';
 import { pollTotalsOf } from './pollSnapshot';
@@ -36,6 +38,7 @@ import {
   isLeftOut,
   isMeetingAction,
   isNotionAction,
+  shownNotionLine,
   IDEA_KINDS,
   MEETING_KINDS,
   namesSteps,
@@ -59,6 +62,7 @@ import {
   InviteTargetsFailed,
   type IssuesItemResult,
   type PersonNote,
+  type NotionActionPayload,
   type NotionNote,
   type PollNote,
   type ReminderNote,
@@ -81,7 +85,7 @@ import { batchTitles, dropCancelled, notIncludedNote, runIssues, withOfficerLock
 import { isRemoved } from '../reminders/issues';
 import type { People } from '../people';
 
-/** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
+/** A Notion card the press refuses before writing: the page, the field or a line is no longer what the card showed. */
 class NotionRejection extends Error {
   constructor(readonly note: Exclude<NotionNote, 'partial'>) {
     super(`notion card rejected: ${note}`);
@@ -179,15 +183,31 @@ const maskedCardKind = (payload: ActionPayload): boolean => isMeetingAction(payl
 /** What memory keeps of a card's text: addresses masked for the kinds the app shows them in full. */
 const memoryCardText = (payload: ActionPayload, text: string): string => (maskedCardKind(payload) ? redactAddresses(text) : text);
 
-/** The most of an added text the memory of a done Notion card repeats. */
+/** The most of a written text the memory of a done Notion card repeats. */
 const MAX_ADDED_IN_MEMORY = 300;
 
+/** What a done Notion text card wrote or took away, in words for memory. */
+function notionTextDone(payload: ActionPayload): string | null {
+  switch (payload.kind) {
+    case 'notion_append':
+      return `The text added: ${truncate(payload.text, MAX_ADDED_IN_MEMORY)}`;
+    case 'notion_remove_text':
+      return `The text removed: ${truncate(payload.blocks.map((block) => shownNotionLine(block.text)).join('\n'), MAX_ADDED_IN_MEMORY)}`;
+    case 'notion_change_text':
+      return `The line now reads: ${truncate(shownNotionLine(payload.after), MAX_ADDED_IN_MEMORY)}`;
+    default:
+      return null;
+  }
+}
+
 /**
- * What memory keeps of a finished card's line. A done Notion addition also says what was added, which the line the
- * person sees does not: without it the next question takes the line on the page for one still to be added.
+ * What memory keeps of a finished card's line. A done Notion text card also says what it wrote or took away, which the
+ * line the person sees does not: without it the next question takes a line on the page for one still to be written.
  */
-const resultMemoryText = (payload: ActionPayload, state: CardState, shown: string): string =>
-  memoryCardText(payload, state === 'done' && payload.kind === 'notion_append' ? `${shown}\nThe text added: ${truncate(payload.text, MAX_ADDED_IN_MEMORY)}` : shown);
+const resultMemoryText = (payload: ActionPayload, state: CardState, shown: string): string => {
+  const written = state === 'done' ? notionTextDone(payload) : null;
+  return memoryCardText(payload, written === null ? shown : `${shown}\n${written}`);
+};
 
 /** The card's text as people see it, when the memory's differs in its addresses or adds the titles of a list. The store keeps it for a private chat only. */
 const cardShownText = (payload: ActionPayload, memoryText: string, shown: string): string | null =>
@@ -1711,20 +1731,24 @@ export class ActionService {
    * Writes a confirmed Notion card with the token of its workspace. Before
    * anything is sent the target must still be in the knowledge index with
    * the card's workspace, no email may be in any outbound string (whatever
-   * the card held), and a property change must find the field as the card
-   * showed it: same type, the option still there, the same current value.
+   * the card held), a property change must find the field as the card
+   * showed it (same type, the option still there, the same current value),
+   * and a removal or a text change every block as the card showed it.
    * Otherwise nothing is written and the card says why. A write that lands
    * in part (a later request of a multi-request write failed) ends the card
    * as partly written with the page link. The page is re-read into the index
    * afterwards, also after a partial write; a failed refresh is logged and
-   * never fails the write, and an added text then joins the stored copy. The log carries the kind, the page id and the
+   * never fails the write, and what was written or removed then changes the
+   * stored copy too. The log carries the kind, the page id and the
    * outcome, never text.
    */
   private async writeNotion(
     row: PendingAction,
-    payload: Extract<ActionPayload, { kind: 'notion_create_page' | 'notion_append' | 'notion_update_property' }>,
+    payload: NotionActionPayload,
   ): Promise<ExecutionResult> {
     const { logger } = this.options;
+    // How the stored copy of the page changes when Notion does not give the page back after the write.
+    let copy: ((text: string) => string) | undefined;
     let pageId = payload.targetId;
     let pageUrl = payload.targetUrl;
     let partial: { id: string; url: string } | null = null;
@@ -1737,8 +1761,12 @@ export class ActionService {
           ? [payload.title, payload.text]
           : payload.kind === 'notion_append'
             ? [payload.text]
-            : [payload.property, String(payload.value)];
-      if (outbound.some((text) => containsEmail(text))) throw new Error('emails stay out of Notion');
+            : payload.kind === 'notion_remove_text'
+              ? []
+              : payload.kind === 'notion_change_text'
+                ? [payload.new]
+                : [payload.property, String(payload.value)];
+      if (outbound.some((text) => containsEmail(text)) || (payload.kind === 'notion_change_text' && addsEmail(payload.block.text, payload.after))) throw new Error('emails stay out of Notion');
       try {
         if (payload.kind === 'notion_create_page') {
           const created = await notion.createPage(payload.targetId, payload.title, textToBlocks(payload.text));
@@ -1746,6 +1774,26 @@ export class ActionService {
           pageUrl = created.url;
         } else if (payload.kind === 'notion_append') {
           await notion.appendBlocks(payload.targetId, textToBlocks(payload.text));
+          copy = (text) => `${text}\n${payload.text}`;
+        } else if (payload.kind === 'notion_remove_text') {
+          const nodes = await this.requireLinesUnchanged(notion, payload, payload.blocks);
+          const removed = new Set<string>();
+          for (const block of payload.blocks) {
+            try {
+              await notion.deleteBlock(block.id);
+            } catch (error) {
+              if (removed.size > 0 && error instanceof NotionError) throw new NotionPartialWriteError(error.message, null, error.status, error.code);
+              throw error;
+            }
+            removed.add(block.id);
+            copy = () => blocksToText(withoutBlocks(nodes, removed));
+          }
+        } else if (payload.kind === 'notion_change_text') {
+          const nodes = await this.requireLinesUnchanged(notion, payload, [payload.block]);
+          const items = changedRichText(nodes, payload);
+          if (items === null) throw new NotionRejection('changed');
+          await notion.updateBlockText(payload.block.id, payload.block.type, items);
+          copy = () => blocksToText(withBlockText(nodes, payload.block.id, payload.after));
         } else {
           await this.requireFieldUnchanged(notion, payload);
           this.requireKnownTarget(payload);
@@ -1767,7 +1815,8 @@ export class ActionService {
     logger.info({ event: 'notion_write', kind: payload.kind, pageId, outcome }, `notion write ${outcome}`);
     // Noted before the re-read, so the page is never indexed without what was added being findable in it.
     if (payload.kind === 'notion_append') this.options.knowledge?.noteAdded(pageId, payload.text, this.options.clock());
-    await this.refreshNotionPage(payload.workspace, pageId, partial === null && payload.kind === 'notion_append' ? payload.text : undefined);
+    // An addition that landed in part is not known line by line; a removal knows which lines are gone.
+    await this.refreshNotionPage(payload.workspace, pageId, partial !== null && payload.kind === 'notion_append' ? undefined : copy);
     return partial === null ? { identifier: null, url: pageUrl } : { identifier: null, partial };
   }
 
@@ -1775,6 +1824,21 @@ export class ActionService {
   private requireKnownTarget(payload: { targetId: string; workspace: 'DE' | 'UK' }): void {
     const known = this.options.knowledge?.page(payload.targetId, 'all');
     if (!known || known.workspace !== payload.workspace) throw new NotionRejection('page');
+  }
+
+  /**
+   * Reads the page again and rejects the card unless every block it names is still on it as the card showed it, a block
+   * to remove with nothing below it. All are checked before the first is written.
+   */
+  private async requireLinesUnchanged(
+    notion: NotionClient,
+    payload: Extract<ActionPayload, { kind: 'notion_remove_text' | 'notion_change_text' }>,
+    blocks: Extract<ActionPayload, { kind: 'notion_remove_text' }>['blocks'],
+  ): Promise<NotionBlockNode[]> {
+    const { nodes, cut } = await notion.pageBlocks(payload.targetId, MAX_EDIT_BLOCKS);
+    if (cut || !stillThere(nodes, blocks, payload.kind === 'notion_remove_text')) throw new NotionRejection('changed');
+    this.requireKnownTarget(payload);
+    return nodes;
   }
 
   /** Reads the property again and rejects the card when its type, its option or its current value is not what the card showed. */
@@ -1790,10 +1854,10 @@ export class ActionService {
 
   /**
    * Re-reads a written page into the stored knowledge pages and the index, so answers see the change. When Notion does
-   * not give the page back, the text the card `added` joins the stored copy instead; its old edit time stays, so the
-   * next sync reads the page again.
+   * not give the page back, the stored copy is changed as `copy` says instead; its old edit time stays, so the next sync
+   * reads the page again.
    */
-  private async refreshNotionPage(workspace: 'DE' | 'UK', pageId: string, added?: string): Promise<void> {
+  private async refreshNotionPage(workspace: 'DE' | 'UK', pageId: string, copy?: (text: string) => string): Promise<void> {
     const { store, clock, logger } = this.options;
     try {
       const notion = this.options.notionSources?.find((source) => source.workspace === workspace)?.notion;
@@ -1814,9 +1878,9 @@ export class ActionService {
     } catch (error) {
       logError(logger, error, 'notion_refresh_failed');
       const known = this.options.knowledge?.page(pageId, 'all');
-      if (added === undefined || !known) return;
+      if (copy === undefined || !known) return;
       await this.quietly('notion_copy_failed', async () => {
-        await store.upsertKnowledgePage({ ...known, text: `${known.text}\n${added}` });
+        await store.upsertKnowledgePage({ ...known, text: copy(known.text) });
         this.options.knowledge?.load(await store.listKnowledgePages());
       });
     }

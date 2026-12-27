@@ -71,6 +71,8 @@ export const MAX_FACT_CHARS = 1000;
  */
 export const MAX_NOTION_TEXT_CHARS = 3000;
 export const MAX_NOTION_VALUE_CHARS = 2000;
+/** Most lines one card removes from a Notion page. */
+export const MAX_NOTION_REMOVED_LINES = 10;
 
 export const MAX_POLL_QUESTION_CHARS = 300;
 export const MAX_POLL_OPTION_CHARS = 100;
@@ -442,6 +444,18 @@ export const inputSchemas = {
     page: z.string({ error: 'page must be a string' }).trim().min(1, 'page must not be empty').max(MAX_KNOWLEDGE_ID_CHARS, `page must be at most ${MAX_KNOWLEDGE_ID_CHARS} characters`),
     text: blockText('text', MAX_NOTION_TEXT_CHARS),
   }),
+  notion_remove_text: z.object({
+    page: z.string({ error: 'page must be a string' }).trim().min(1, 'page must not be empty').max(MAX_KNOWLEDGE_ID_CHARS, `page must be at most ${MAX_KNOWLEDGE_ID_CHARS} characters`),
+    lines: z
+      .array(blockText('line', MAX_NOTION_TEXT_CHARS), { error: 'lines must be a list of lines' })
+      .min(1, 'give at least one line')
+      .max(MAX_NOTION_REMOVED_LINES, `give at most ${MAX_NOTION_REMOVED_LINES} lines`),
+  }),
+  notion_change_text: z.object({
+    page: z.string({ error: 'page must be a string' }).trim().min(1, 'page must not be empty').max(MAX_KNOWLEDGE_ID_CHARS, `page must be at most ${MAX_KNOWLEDGE_ID_CHARS} characters`),
+    old: blockText('old', MAX_NOTION_TEXT_CHARS),
+    new: blockText('new', MAX_NOTION_TEXT_CHARS),
+  }),
   notion_update_property: z.object({
     page: z.string({ error: 'page must be a string' }).trim().min(1, 'page must not be empty').max(MAX_KNOWLEDGE_ID_CHARS, `page must be at most ${MAX_KNOWLEDGE_ID_CHARS} characters`),
     property: lineText('property', 100),
@@ -672,7 +686,7 @@ export const ROUTINE_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['set_r
 export const CALENDAR_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['create_meeting', 'list_meetings', 'update_meeting', 'cancel_meeting']);
 
 /** The Notion write tools, exec tier only: each posts a card and writes on the press. */
-export const NOTION_WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['notion_create_page', 'notion_append', 'notion_update_property']);
+export const NOTION_WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['notion_create_page', 'notion_append', 'notion_remove_text', 'notion_change_text', 'notion_update_property']);
 
 /** The tools that can put up a confirmation card. */
 const CARD_TOOLS: ReadonlySet<string> = new Set<ToolName>([
@@ -1323,6 +1337,31 @@ export const NOTION_EDIT_TOOLS: Anthropic.Tool[] = [
         text: { type: 'string', maxLength: MAX_NOTION_TEXT_CHARS },
       },
       required: ['page', 'text'],
+    },
+  },
+  {
+    name: 'notion_remove_text',
+    description: `Propose removing lines of text from an indexed Notion page: a paragraph, heading, list item, to-do, quote, callout or toggle. Rais reads the page as it is now, so pass each line as it stands there, whole; a screenshot that shows it is enough. Never a whole page, a database, a table or a file. A line that is only part of a block is changed with notion_change_text instead. ${CONFIRM_NOTE}`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        page: { type: 'string', maxLength: MAX_KNOWLEDGE_ID_CHARS, description: 'Id or link of the indexed page.' },
+        lines: { type: 'array', items: { type: 'string', maxLength: MAX_NOTION_TEXT_CHARS }, minItems: 1, maxItems: MAX_NOTION_REMOVED_LINES, description: 'The lines to remove, each as it stands on the page.' },
+      },
+      required: ['page', 'lines'],
+    },
+  },
+  {
+    name: 'notion_change_text',
+    description: `Propose changing words of one line of an indexed Notion page: old is replaced by new and the rest of the line stays. Rais reads the page as it is now; old must stand in one block only, once, so pass enough of the words around a short one, the same words in new. No email addresses in new. ${CONFIRM_NOTE}`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        page: { type: 'string', maxLength: MAX_KNOWLEDGE_ID_CHARS, description: 'Id or link of the indexed page.' },
+        old: { type: 'string', maxLength: MAX_NOTION_TEXT_CHARS, description: 'The words to replace, as they stand on the page.' },
+        new: { type: 'string', maxLength: MAX_NOTION_TEXT_CHARS, description: 'The words that take their place.' },
+      },
+      required: ['page', 'old', 'new'],
     },
   },
   {

@@ -99,6 +99,10 @@ export interface NotionClient {
   createPage(parentId: string, title: string, blocks: readonly NotionBlockInput[]): Promise<{ id: string; url: string }>;
   /** Appends blocks at the end of a page, at most 100 per request. */
   appendBlocks(pageId: string, blocks: readonly NotionBlockInput[]): Promise<void>;
+  /** Moves a block to Notion's trash, never further: the page history keeps it. */
+  deleteBlock(blockId: string): Promise<void>;
+  /** Replaces the rich text of a block of this type; everything else about the block stays. */
+  updateBlockText(blockId: string, type: string, richText: readonly Record<string, unknown>[]): Promise<void>;
   /** The properties of a page, with the select and status options of its database. */
   getPageProperties(pageId: string): Promise<NotionPageProperty[]>;
   /** Sets properties of a page; `properties` is the request's `properties` object. */

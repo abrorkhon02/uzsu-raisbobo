@@ -33,6 +33,8 @@ const EXEC_ABILITIES = [
   '- Save a decision or fact, on a card: _"Save that the spring event is on 20 March."_',
   '- Create a Notion page, on a card you confirm: _"Create a page under the onboarding page: Sponsor checklist."_',
   '- Add text to a Notion page, on a card you confirm: _"Add the venue decision to the spring event page."_',
+  '- Remove lines from a Notion page, on a card you confirm: _"Remove the test line from the spring event page."_',
+  '- Change words on a Notion page, on a card you confirm: _"Change 20 March to 27 March on the spring event page."_',
   '- Change a Notion database property, on a card you confirm: _"Set the status of the poster row to Done."_',
   '- Read a Google Doc, Sheet or Slides deck shared by link: _"Summarise this doc: <link>"_',
   '- Recall the chats I am in, up to 180 days back: _"What did we decide on the venue?"_',
@@ -74,7 +76,7 @@ describe('the RaisBobo guide', () => {
   it('lists every tool of the exec tier, in order, with its literal line', () => {
     expect(offeredToolNames('exec', FULL)).toEqual([
       'list_issues', 'get_issue', 'list_teams', 'list_people', 'list_team_members', 'list_projects', 'get_project', 'list_views', 'linear_invite', 'set_due_date', 'set_state', 'assign', 'update_issue', 'linear_batch', 'add_comment', 'create_issue', 'status_round', 'status_round_report',
-      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'save_to_knowledge', 'find_people', 'mention_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'set_routine', 'list_routines', 'stop_routine', 'whats_new', 'read_google_file', 'search_mail', 'get_mail',
+      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'save_to_knowledge', 'find_people', 'mention_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_remove_text', 'notion_change_text', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'set_routine', 'list_routines', 'stop_routine', 'whats_new', 'read_google_file', 'search_mail', 'get_mail',
     ]);
     expect(abilityLines(guideText('exec', FULL))).toEqual(EXEC_ABILITIES);
     expect(guideText('exec', FULL).split('\n').filter((line) => line.startsWith('**'))).toEqual(EXEC_SECTIONS);
@@ -102,13 +104,15 @@ describe('the RaisBobo guide', () => {
     expect(guideText('exec', FULL)).toContain('Search the mailboxes you may read');
   });
 
-  it('leaves the three Notion editing lines out when Notion is not configured', () => {
+  it('leaves the Notion editing lines out when Notion is not configured', () => {
     const withoutNotion = guideText('exec', { notion: false, mail: ['IT'] });
     expect(withoutNotion).not.toContain('Create a Notion page, on a card you confirm');
     expect(withoutNotion).not.toContain('Add text to a Notion page, on a card you confirm');
+    expect(withoutNotion).not.toContain('Remove lines from a Notion page, on a card you confirm');
+    expect(withoutNotion).not.toContain('Change words on a Notion page, on a card you confirm');
     expect(withoutNotion).not.toContain('Change a Notion database property, on a card you confirm');
     expect(offeredToolNames('exec', { notion: false, mail: ['IT'] }).filter((name) => name.startsWith('notion_'))).toEqual([]);
-    expect(offeredToolNames('exec', FULL).filter((name) => name.startsWith('notion_'))).toEqual(['notion_create_page', 'notion_append', 'notion_update_property']);
+    expect(offeredToolNames('exec', FULL).filter((name) => name.startsWith('notion_'))).toEqual(['notion_create_page', 'notion_append', 'notion_remove_text', 'notion_change_text', 'notion_update_property']);
   });
 
   it('tells the exec guide to keep mail out of groups, and the member guide nothing of mail abilities', () => {

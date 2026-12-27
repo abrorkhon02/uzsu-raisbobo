@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { actionLog, actionLogClauses, cardStatus, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionStatus, ONLY_WHEN_IT_MATTERS, personStatus, pollStatus, reminderStatus, routineStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
+import { actionLog, actionLogClauses, cardStatus, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionRemoved, notionStatus, ONLY_WHEN_IT_MATTERS, personStatus, pollStatus, reminderStatus, routineStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
 import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { cardDateTime, weekdayDateTime } from '../clock';
@@ -7,8 +7,8 @@ import { commentText, shownName } from '../linear/comments';
 import { withShownLabels } from '../linear/identifier';
 import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
-import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
-import { redactEmails } from '../notion/write';
+import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_NOTION_REMOVED_LINES, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
+import { containsEmail, redactEmails } from '../notion/write';
 import { clockTime, shortTimes } from '../skills/due';
 import { ROUTINE_TEXT_MAX, ROUTINE_TITLE_MAX } from '../skills/types';
 import { safeUrl } from '../reminders/html';
@@ -114,6 +114,9 @@ const notionTarget = {
   targetTitle: z.string(),
   targetUrl: z.string(),
 };
+
+/** One block of a Notion page as it read when the card was made. */
+const notionLineBlock = z.object({ id: z.string().min(1), type: z.string().min(1), text: z.string() });
 
 const meetingMinutes = z.number().int().min(MIN_MEETING_MINUTES).max(MAX_MEETING_MINUTES);
 
@@ -274,6 +277,17 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     text: z.string(),
   }),
   z.object({ kind: z.literal('notion_append'), askerName: z.string(), ...notionTarget, text: z.string().min(1) }),
+  z.object({ kind: z.literal('notion_remove_text'), askerName: z.string(), ...notionTarget, blocks: z.array(notionLineBlock).min(1).max(MAX_NOTION_REMOVED_LINES) }),
+  z.object({
+    kind: z.literal('notion_change_text'),
+    askerName: z.string(),
+    ...notionTarget,
+    block: notionLineBlock,
+    /** The words replaced, what takes their place, and the whole line afterwards. */
+    old: z.string().min(1),
+    new: z.string().min(1),
+    after: z.string(),
+  }),
   z.object({
     kind: z.literal('notion_update_property'),
     askerName: z.string(),
@@ -478,10 +492,10 @@ export function isChatAction(payload: ActionPayload): payload is ChatActionPaylo
 }
 
 /** A Notion write. */
-export type NotionActionPayload = Extract<ActionPayload, { kind: 'notion_create_page' | 'notion_append' | 'notion_update_property' }>;
+export type NotionActionPayload = Extract<ActionPayload, { kind: 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' }>;
 
 export function isNotionAction(payload: ActionPayload): payload is NotionActionPayload {
-  return payload.kind === 'notion_create_page' || payload.kind === 'notion_append' || payload.kind === 'notion_update_property';
+  return ['notion_create_page', 'notion_append', 'notion_remove_text', 'notion_change_text', 'notion_update_property'].includes(payload.kind);
 }
 
 /** A meeting card: schedule, change or cancel. */
@@ -524,6 +538,8 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
     case 'linear_batch':
     case 'notion_create_page':
     case 'notion_append':
+    case 'notion_remove_text':
+    case 'notion_change_text':
     case 'notion_update_property':
     case 'create_poll':
     case 'close_poll':
@@ -645,6 +661,13 @@ function inviteeTally(count: number): string {
 function quote(text: string): string {
   return `<blockquote>${escapeHtml(textBlock(text))}</blockquote>`;
 }
+
+/** A line of a Notion page as a card or memory shows it: whole, an address in it masked. */
+export const shownNotionLine = (text: string): string => (containsEmail(text) ? redactEmails(text) : text);
+
+const removedLines = (payload: Extract<ActionPayload, { kind: 'notion_remove_text' }>): string => payload.blocks.map((block) => shownNotionLine(block.text)).join('\n');
+
+const changedLines = (payload: Extract<ActionPayload, { kind: 'notion_change_text' }>): string => `Before: ${shownNotionLine(payload.block.text)}\nAfter: ${shownNotionLine(payload.after)}`;
 
 const FIELD_LABELS: Record<RegisterField, string> = { name: 'Name', telegramUsername: 'Telegram', email: 'Email', country: 'Country', team: 'Team', role: 'Role' };
 
@@ -940,6 +963,10 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
       };
     case 'notion_append':
       return { header: 'Add to a Notion page', issue: notionLine(payload), detail: escapeHtml(payload.workspace), block: quote(payload.text) };
+    case 'notion_remove_text':
+      return { header: 'Remove from a Notion page', issue: notionLine(payload), detail: escapeHtml(payload.workspace), block: quote(removedLines(payload)) };
+    case 'notion_change_text':
+      return { header: 'Change text on a Notion page', issue: notionLine(payload), detail: escapeHtml(payload.workspace), block: quote(changedLines(payload)) };
     case 'notion_update_property':
       return {
         header: 'Change a Notion page property',
@@ -1055,6 +1082,7 @@ export function runsWithOthers(payload: ActionPayload): boolean {
     case 'update_person':
     case 'notion_create_page':
     case 'notion_append':
+    case 'notion_change_text':
     case 'notion_update_property':
     case 'chat_reminder':
     case 'save_routine':
@@ -1067,6 +1095,7 @@ export function runsWithOthers(payload: ActionPayload): boolean {
     case 'linear_invite':
     case 'save_fact':
     case 'forget_message':
+    case 'notion_remove_text':
     case 'create_poll':
     case 'close_poll':
     case 'pin_message':
@@ -1194,6 +1223,8 @@ function withoutAddresses(payload: ActionPayload): ActionPayload {
     case 'update_person':
       return { ...payload, personName: ruled(payload.personName) };
     case 'notion_append':
+    case 'notion_remove_text':
+    case 'notion_change_text':
     case 'notion_update_property':
       return { ...payload, targetTitle: ruled(payload.targetTitle) };
     case 'create_poll':
@@ -1271,6 +1302,10 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
       return { what: 'Create a Notion page', title: singleLine(payload.title), ...textOf(payload.text), facts: [...fact('In', singleLine(payload.targetTitle)), ...fact('Workspace', payload.workspace)] };
     case 'notion_append':
       return { what: 'Add to a Notion page', title: singleLine(payload.targetTitle), ...textOf(payload.text), facts: fact('Workspace', payload.workspace) };
+    case 'notion_remove_text':
+      return { what: 'Remove from a Notion page', title: singleLine(payload.targetTitle), ...textOf(removedLines(payload)), facts: fact('Workspace', payload.workspace) };
+    case 'notion_change_text':
+      return { what: 'Change text on a Notion page', title: singleLine(payload.targetTitle), ...textOf(changedLines(payload)), facts: fact('Workspace', payload.workspace) };
     case 'notion_update_property':
       return {
         what: 'Change a Notion page property',
@@ -1411,6 +1446,8 @@ function resultTarget(payload: ActionPayload): string {
     case 'notion_create_page':
       return escapeHtml(shown(payload.title, MAX_TITLE_ON_CARD));
     case 'notion_append':
+    case 'notion_remove_text':
+    case 'notion_change_text':
     case 'notion_update_property':
       return escapeHtml(shown(payload.targetTitle, MAX_TITLE_ON_CARD));
     case 'create_poll':
@@ -1499,6 +1536,10 @@ export function cardResultText(
       return `Created Notion page "${escapeHtml(singleLine(payload.title))}".`;
     case 'notion_append':
       return `Added text to Notion page "${escapeHtml(singleLine(payload.targetTitle))}".`;
+    case 'notion_remove_text':
+      return notionRemoved(payload.blocks.length);
+    case 'notion_change_text':
+      return `Changed the text on Notion page "${escapeHtml(singleLine(payload.targetTitle))}".`;
     case 'notion_update_property':
       return `Changed ${escapeHtml(singleLine(payload.property))} on Notion page "${escapeHtml(singleLine(payload.targetTitle))}".`;
     case 'create_poll':
@@ -1577,6 +1618,8 @@ export function cardResultLink(payload: ActionPayload, state: CardState, created
     }
     case 'notion_create_page':
     case 'notion_append':
+    case 'notion_remove_text':
+    case 'notion_change_text':
     case 'notion_update_property': {
       const raw = payload.kind === 'notion_create_page' ? created?.url : payload.targetUrl;
       const url = raw === undefined ? null : safeUrl(raw);
@@ -1735,8 +1778,11 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
     case 'meeting_update':
     case 'meeting_cancel':
       return meetingCardStatus(state, isMeetingNote(note) ? note : undefined);
+    case 'notion_remove_text':
+      return state === 'done' && note !== 'partial' ? notionRemoved(payload.blocks.length) : notionCardStatus(state, isNotionNote(note) ? note : undefined);
     case 'notion_create_page':
     case 'notion_append':
+    case 'notion_change_text':
     case 'notion_update_property':
       return notionCardStatus(state, isNotionNote(note) ? note : undefined);
     case 'create_issue':
@@ -1894,7 +1940,7 @@ export interface ExecutionResult {
   nextAt?: Date;
   /** Link to a created issue. */
   url?: string;
-  /** A Notion write that landed in part: the page to check (the created page, or the target of an append). */
+  /** A Notion write that landed in part: the page to check (the created page, or the page that was written to). */
   partial?: { id: string; url: string };
   /** The new issue or comment was found in Linear under its id after its create failed, and how that failed. */
   found?: FoundAfter;
@@ -2084,6 +2130,8 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       throw new Error('a register change is written by the action service, never through Linear');
     case 'notion_create_page':
     case 'notion_append':
+    case 'notion_remove_text':
+    case 'notion_change_text':
     case 'notion_update_property':
       throw new Error('a Notion write is run by the action service, never through Linear');
     case 'linear_batch':

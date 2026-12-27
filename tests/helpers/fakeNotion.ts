@@ -81,6 +81,8 @@ export class FakeNotion implements NotionClient {
     | { kind: 'create'; parentId: string; title: string; blocks: readonly NotionBlockInput[] }
     | { kind: 'append'; pageId: string; blocks: readonly NotionBlockInput[] }
     | { kind: 'update'; pageId: string; properties: Record<string, unknown> }
+    | { kind: 'remove'; blockId: string }
+    | { kind: 'change'; blockId: string; type: string; richText: readonly Record<string, unknown>[] }
   )[] = [];
   /** The properties getPageProperties returns, by page id. */
   readonly properties = new Map<string, NotionPageProperty[]>();
@@ -106,6 +108,23 @@ export class FakeNotion implements NotionClient {
     this.writes.push({ kind: 'append', pageId, blocks });
     const partial = this.partialErrors.get(pageId);
     if (partial) return Promise.reject(partial);
+    return Promise.resolve();
+  }
+
+  /** Block ids whose delete or change rejects with this exact error. */
+  readonly blockErrors = new Map<string, Error>();
+
+  deleteBlock(blockId: string): Promise<void> {
+    const refused = this.blockErrors.get(blockId);
+    if (refused) return Promise.reject(refused);
+    this.writes.push({ kind: 'remove', blockId });
+    return Promise.resolve();
+  }
+
+  updateBlockText(blockId: string, type: string, richText: readonly Record<string, unknown>[]): Promise<void> {
+    const refused = this.blockErrors.get(blockId);
+    if (refused) return Promise.reject(refused);
+    this.writes.push({ kind: 'change', blockId, type, richText });
     return Promise.resolve();
   }
 
