@@ -111,6 +111,20 @@ describe('the Notion pages in the app', () => {
     expect(uk.viewReads).toEqual(['tree', UK_RENT]);
   });
 
+  it('are what a link to them leads to for a person who may open them, and nothing otherwise', async () => {
+    const { server, de } = await branches();
+    await registered(server, MEMBER, 'DE');
+    const at = async (address: string): Promise<unknown> => ask(server, 'link_target', { url: address });
+    const linkTo = (page: string): string => `https://www.notion.so/Some-words-${page.replaceAll('-', '')}`;
+
+    expect(await at(linkTo(WEEK1))).toEqual([200, { state: 'ok', kind: 'page', id: WEEK1, title: 'Week 1', line: 'Notion page' }]);
+    // A page of another branch, one kept for execs, an unknown one and addresses that name no one page are refused alike.
+    for (const url of [linkTo(UK_RENT), linkTo(INSTAGRAM), linkTo(id(77)), `${linkTo(WEEK1)}?p=${UK_RENT.replaceAll('-', '')}`, 'https://www.notion.so/no-id-here', 'https://notion.so.example/00000000000040008000000000000005']) {
+      expect([url, await at(url)]).toEqual([url, REFUSED]);
+    }
+    expect(de.viewReads).toEqual(['tree']);
+  });
+
   it('are those of both branches for Global, by the register or by a global role', async () => {
     const { server } = await branches({ register: { ...register, globalRoles: [{ telegramId: BEK, level: 'executive', team: 'it' }] } });
     await registered(server, MEMBER, 'Global');

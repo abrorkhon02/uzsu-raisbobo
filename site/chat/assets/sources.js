@@ -3,8 +3,8 @@
 // from the answer's own line on the page, so a list that was drawn again stays right.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { linkOf, linkQuestion, openLink } from './links.js?v=73dfb4d5d46a';
-import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=7c7d97bcf790';
+import { linkOf, linkQuestion, openLink } from './links.js?v=a5105e68c01c';
+import { isSource, link, mount, numberOf, siteOf, sourcesOf, under } from './markdown.js?v=5b6729f1ffaf';
 import { CALM_MS, wayOut } from './motion.js?v=35a6a3d6c143';
 import { keepsVertical, sheetPull } from './sheet.js?v=f7007949d77f';
 
@@ -89,8 +89,9 @@ function rowOf(source, number) {
  * The sheet and the popover of one page, added to `host` while open. `press(event)` takes a click or a key of the page and
  * says whether it was for the sources. `changed()` runs as something opens or closes, so the page can hold what is behind
  * a sheet and show Telegram's Back. `focusElse()` takes the focus of one that closed after its answer went.
+ * `go(row, address, leave)` follows a row's link; `leave` closes what is open.
  */
-export function sourceLayers({ host, webApp, changed = () => {}, focusElse = () => {} }) {
+export function sourceLayers({ host, webApp, changed = () => {}, focusElse = () => {}, go = (row, address, leave) => void openLink(webApp, address, leave) }) {
   /** What is open: its layer, its dialog, the control that opened it and where that stands. Null while nothing is. */
   let open = null;
   /** The press a click ends: where and when it began, and what was selected then. */
@@ -256,14 +257,14 @@ export function sourceLayers({ host, webApp, changed = () => {}, focusElse = () 
     }
 
     // The list stays under the question and closes when its row opens.
-    const follow = (address) => void openLink(webApp, address, close);
+    const follow = (event, address) => go(event.target.closest('a[href], a[data-url]'), address, close);
     // Events of the layer end here: the page's own handlers would follow a row's link a second time.
     layer.addEventListener('click', (event) => {
       event.stopImmediatePropagation();
       const address = linkOf(event);
       if (address !== null) {
         event.preventDefault();
-        follow(address);
+        follow(event, address);
       } else if (event.target.closest('.src-x, .src-scrim') !== null) close();
     });
     layer.addEventListener('keydown', (event) => {
@@ -271,7 +272,7 @@ export function sourceLayers({ host, webApp, changed = () => {}, focusElse = () 
       if (address !== null) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        follow(address);
+        follow(event, address);
       } else if (popover && event.key === 'Tab') {
         // A popover is not held: Tab past its end closes it and goes on from what opened it.
         const stops = [...dialog.querySelectorAll('a')];

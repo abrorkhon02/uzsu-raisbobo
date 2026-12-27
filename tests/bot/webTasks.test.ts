@@ -389,6 +389,35 @@ describe('one task of a person', () => {
     expect(de.mutations).toEqual([]);
   });
 
+  it('is what a link to it leads to for its own person, in the workspace the address names, and nothing for anyone else', async () => {
+    const named = (n: number, title: string, who: typeof amina, workspace: string, due: string | null) =>
+      task(n, title, who, due, OPERATIONS, 1, { identifier: `OPS-${n}`, url: `https://linear.app/${workspace}/issue/OPS-${n}/words` });
+    const { linearClient } = workspaces(
+      [named(1, 'Order the tea', amina, 'germany', '2026-11-08'), named(2, 'Pay the hall', bek, 'germany', null)],
+      [named(1, 'Renew the domain', amina, 'britain', '2026-11-13')],
+    );
+    const server = await start({ linearClient });
+    const at = async (url: unknown): Promise<unknown> => outcome(await call(server, 'link_target', { url }));
+
+    expect(await at('https://linear.app/germany/issue/OPS-1/order-the-tea')).toEqual([200, { state: 'ok', kind: 'task', id: 'DE:issue-1', title: 'Order the tea', line: 'OPS-1, due today', status: 'todo' }]);
+    expect(await at('https://linear.app/britain/issue/OPS-1')).toEqual([200, { state: 'ok', kind: 'task', id: 'UK:issue-1', title: 'Renew the domain', line: 'OPS-1, due Fri 13 Nov', status: 'todo' }]);
+    // Somebody else's, an unknown one, an unknown workspace and addresses that name no task are refused alike.
+    for (const url of [
+      'https://linear.app/germany/issue/OPS-2',
+      'https://linear.app/germany/issue/OPS-9',
+      'https://linear.app/elsewhere/issue/OPS-1',
+      'https://linear.app/germany/issue/OPS',
+      'https://linear.app/germany/view/OPS-1',
+      'http://linear.app/germany/issue/OPS-1',
+      'https://linear.app.example/germany/issue/OPS-1',
+      'not an address',
+      42,
+    ]) {
+      expect([url, await at(url)]).toEqual([url, REFUSED]);
+    }
+    expect(server.h.logs.join('')).not.toMatch(/OPS-1|Order the tea|germany|issue-1/);
+  });
+
   it('is not written when it is given to somebody else between the check and the write', async () => {
     const { linearClient, de } = workspaces([task(1, 'Amina task', amina, null), task(2, 'Amina other', amina, null), task(3, 'Amina third', amina, null)]);
     const server = await start({ linearClient });

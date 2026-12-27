@@ -498,6 +498,17 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Urgent and high priority tasks have a small mark in the list.',
     ],
   },
+  {
+    id: '2026-12-27-2',
+    version: '0.42',
+    date: '2026-12-27',
+    title: 'Tasks and pages from an answer, right in the app',
+    items: [
+      'Tap a link to one of your tasks or to a Notion page in an answer, and choose to open it in Rais or in the browser.',
+      'Back brings you to the same place in the chat.',
+      'A task number in an answer is a link when the answer has that task among its links.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

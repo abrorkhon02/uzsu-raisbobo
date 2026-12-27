@@ -3,7 +3,7 @@ import { KNOWN_SITES as SERVER_SITES, filterMarkdownLinks, knownSite as serverKn
 import { KNOWN_SITES as PAGE_SITES, knownSite as pageKnowsSite } from '../../site/chat/assets/links.js';
 import { FakeDocument, FakeElement, fire } from '../helpers/fakeDom';
 import { answerButton, lines, question } from '../helpers/linkQuestion';
-import { flush, openPage, stubPageWindow } from '../helpers/miniApp';
+import { flush, openPage, stubPageWindow, type OpenOptions, type Reply } from '../helpers/miniApp';
 
 // Web links on the Mini App pages: which open at once, which ask first, and which are no links.
 
@@ -23,9 +23,9 @@ function telegram(webApp: object) {
   return { opened, inTelegram };
 }
 
-async function openChat(markdown: string, extra: Record<string, unknown> = {}, navigator: Record<string, unknown> = {}) {
+async function openChat(markdown: string, extra: Record<string, unknown> = {}, navigator: Record<string, unknown> = {}, serve: NonNullable<OpenOptions['serve']> = {}) {
   const rows = [{ id: 2, role: 'rais', at: '2026-03-10T09:12:00.000Z', markdown, ...extra }];
-  const page = await openPage('index.html', { replies: { '/api/chat/history': [{ status: 200, body: { rows } }] }, navigator });
+  const page = await openPage('index.html', { replies: { '/api/chat/history': [{ status: 200, body: { rows } }] }, navigator, serve });
   const webApp = (globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp;
   const links = (): FakeElement[] => page.find('.ai').querySelectorAll('a');
   const asked = (): string[] | null => lines(question(page.doc.body));
@@ -419,5 +419,147 @@ describe('the known sites of the pages and of the server', () => {
     const judged = ['https://t.me/c/1000000100/5', 'https://t.me/uzsu_chat'].map((address) => [pageKnowsSite(new URL(address)), serverKnowsSite(new URL(address))]);
 
     expect(judged).toEqual([[true, false], [false, false]]);
+  });
+});
+
+describe('a link to a task or a page in a chat answer', () => {
+  const TASK_URL = 'https://linear.app/uzsu/issue/UZ-69/website-texts';
+  const PAGE_ID = '01234567-89ab-cdef-0123-456789abcdef';
+  const PAGE_URL = 'https://www.notion.so/Onboarding-0123456789abcdef0123456789abcdef';
+  const TASK = { state: 'ok', kind: 'task', id: 'DE:issue-69', title: 'Website texts in English', line: 'UZ-69, due today', status: 'progress' };
+  const PAGE = { state: 'ok', kind: 'page', id: PAGE_ID, title: 'Onboarding for new officers', line: 'Notion page' };
+  const read = (body: unknown): Reply => ({ status: 200, body });
+  const REFUSED: Reply = { status: 403, body: { state: 'not_available' } };
+
+  const linked = (address: string, serve: NonNullable<OpenOptions['serve']>, extra: Record<string, unknown> = {}) => openChat(`See [this](${address}).`, extra, {}, serve);
+  type Chat = Awaited<ReturnType<typeof linked>>;
+  /** What the window at a link says, then its buttons; null while there is none. */
+  const offered = (chat: Chat): string[] | null => {
+    const window_ = question(chat.doc.body);
+    return window_ === null ? null : ['.lq-name', '.lq-sub', 'button'].flatMap((part) => window_.querySelectorAll(part).map((node) => node.textContent));
+  };
+  const pick = async (chat: Chat, words: 'Open in Rais' | 'Open in browser'): Promise<void> => tap(question(chat.doc.body)!.querySelectorAll('button').find((node) => node.textContent === words)!);
+  const sent = (chat: Chat, action: string) => chat.requests.filter(({ path }) => path === `/api/chat/${action}`).map(({ body }) => body);
+  /** The layers over the chat that a person can see, each by its title and the name of its way back. */
+  const views = (chat: Chat, title: '.tdtitle' | '.pgh1') =>
+    chat.doc.body.querySelectorAll('.rtpage').flatMap((layer) => (layer.hidden ? [] : [[layer.querySelector(title)?.textContent, layer.querySelector('.mback')!.textContent]]));
+
+  it.each([
+    ['a task', TASK_URL, TASK, ['Website texts in English', 'UZ-69, due today']],
+    ['a page', PAGE_URL, PAGE, ['Onboarding for new officers', 'Notion page']],
+  ])('offers both ways for %s, and opens it in the browser on Open in browser', async (_name, address, target, said) => {
+    const chat = await linked(address, { '/api/chat/link_target': () => read(target) });
+
+    await tap(chat.anchor());
+
+    expect(offered(chat)).toEqual([...said, 'Open in Rais', 'Open in browser']);
+    expect(sent(chat, 'link_target')).toMatchObject([{ url: address }]);
+    expect(chat.telegram.opened).toEqual([]);
+
+    await pick(chat, 'Open in browser');
+
+    expect([chat.telegram.opened, offered(chat)]).toEqual([[address], null]);
+  });
+
+  it.each([
+    ['task', TASK_URL, TASK, '.tdtitle', 'task', { id: 'DE:issue-69' }, { state: 'ok', task: { id: 'DE:issue-69', title: 'Website texts in English', team: 'Operations', due: null, late: 0, status: 'progress', urgent: false, text: null, url: TASK_URL, priority: 0, labels: [], states: [], stateId: 'DE:s1', comments: [] } }],
+    ['page', PAGE_URL, PAGE, '.pgh1', 'notion_page', { id: PAGE_ID }, { state: 'ok', page: { id: PAGE_ID, title: 'Onboarding for new officers', icon: null, url: PAGE_URL, edited: '2026-03-01T10:00:00.000Z', minutes: 1, back: null, next: null, props: [], blocks: [] } }],
+  ] as const)('opens the %s over the chat on Open in Rais, and Back leads back to the link', async (_kind, address, target, title, action, asked, answer) => {
+    const chat = await linked(address, { '/api/chat/link_target': () => read(target), [`/api/chat/${action}`]: () => read(answer) });
+    chat.anchor().focus();
+    await tap(chat.anchor());
+
+    await pick(chat, 'Open in Rais');
+
+    expect(views(chat, title)).toEqual([[target.title, 'Chat']]);
+    expect(sent(chat, action)).toMatchObject([asked]);
+    expect(chat.telegram.opened).toEqual([]);
+
+    await chat.back();
+
+    expect(views(chat, title)).toEqual([]);
+    expect(chat.doc.activeElement).toBe(chat.anchor());
+  });
+
+  it('offers both ways for a row of the sources list, which closes as the page opens in the app', async () => {
+    const chat = await openChat('Two sources.', { sources: [{ title: 'Travel guide', url: KNOWN }, { title: 'Onboarding', url: PAGE_URL }] }, {}, { '/api/chat/link_target': () => read(PAGE) });
+    await tap(chat.find('.src-line'));
+
+    await tap(chat.doc.body.querySelectorAll('.src-row')[1]!);
+
+    expect(offered(chat)).toEqual(['Onboarding for new officers', 'Notion page', 'Open in Rais', 'Open in browser']);
+
+    await pick(chat, 'Open in Rais');
+
+    expect(views(chat, '.pgh1')).toEqual([['Onboarding for new officers', 'Chat']]);
+    await vi.waitFor(() => expect(chat.doc.body.querySelectorAll('.src-layer')).toEqual([]));
+
+    await chat.back();
+
+    expect(chat.doc.activeElement).toBe(chat.find('.src-line'));
+  });
+
+  it('opens in the browser at once what the app cannot show, and asks about it again only after ten minutes', async () => {
+    vi.useFakeTimers();
+    const chat = await linked(TASK_URL, { '/api/chat/link_target': () => REFUSED });
+
+    await tap(chat.anchor());
+
+    expect([chat.telegram.opened, offered(chat)]).toEqual([[TASK_URL], null]);
+
+    vi.setSystemTime(Date.now() + 10 * 60 * 1000 - 1);
+    await tap(chat.anchor());
+    expect([chat.telegram.opened.length, sent(chat, 'link_target').length]).toEqual([2, 1]);
+
+    vi.setSystemTime(Date.now() + 1);
+    await tap(chat.anchor());
+    expect([chat.telegram.opened.length, sent(chat, 'link_target').length]).toEqual([3, 2]);
+  });
+
+  it('opens in the browser after 2.5 seconds without an answer, and a second tap meanwhile does nothing', async () => {
+    vi.useFakeTimers();
+    const chat = await linked(TASK_URL, { '/api/chat/link_target': () => new Promise<Reply>(() => {}) });
+
+    await tap(chat.anchor());
+    await tap(chat.anchor());
+    await vi.advanceTimersByTimeAsync(2499);
+
+    expect(chat.telegram.opened).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect([chat.telegram.opened, offered(chat), sent(chat, 'link_target').length]).toEqual([[TASK_URL], null, 1]);
+  });
+
+  it('opens nothing when the answer comes after the person opened a page over the chat', async () => {
+    let answer: (reply: Reply) => void = () => {};
+    const chat = await linked(TASK_URL, { '/api/chat/link_target': () => new Promise<Reply>((resolve) => (answer = resolve)) });
+    await tap(chat.anchor());
+
+    chat.anchor().closest('.msgs')!.setAttribute('inert', '');
+    answer(REFUSED);
+    await flush();
+
+    expect([chat.telegram.opened, offered(chat)]).toEqual([[], null]);
+  });
+
+  it('leaves a task key text that two workspaces share', async () => {
+    const chat = await openChat('UZ-69 is due.', { sources: [{ title: 'One', url: TASK_URL }, { title: 'Two', url: 'https://linear.app/other/issue/UZ-69' }] });
+
+    expect(chat.links().filter((link) => link.closest('.src') === null).map((link) => link.textContent)).toEqual([]);
+  });
+
+  const WORDS = 'UZ-69 and UZ-70 are due, not UZ-690. Run `UZ-69` first.';
+  it.each([
+    ['is stored with the answer', WORDS, { sources: [{ title: 'UZ-69', url: TASK_URL }] }],
+    ['the answer’s own link moved under it', `${WORDS} ([UZ-69](${TASK_URL}))`, {}],
+  ])('makes a task key a link where a source that %s holds its address, and no other key and none in code', async (_name, markdown, extra) => {
+    const chat = await openChat(markdown, extra);
+
+    const inWords = chat.links().filter((link) => link.closest('.src') === null);
+
+    expect(inWords.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['UZ-69', TASK_URL]]);
+    expect(chat.find('code', chat.find('.ai')).textContent).toBe('UZ-69');
+    expect(chat.find('p', chat.find('.ai')).textContent).toBe('UZ-69 and UZ-70 are due, not UZ-690. Run UZ-69 first.');
   });
 });

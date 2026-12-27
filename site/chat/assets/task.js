@@ -5,13 +5,13 @@
 // logged; a comment not sent yet is kept while the app is open.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf, movement } from './feedbackShared.js?v=77d9a3f0c52a';
+import { dayOf, movement } from './feedbackShared.js?v=4babe0df6850';
 import { glyph, make } from './formSheet.js?v=8fea11bd0aad';
-import { linkOf, openLink } from './links.js?v=73dfb4d5d46a';
-import { mount, parseInline, readBlocks } from './markdown.js?v=7c7d97bcf790';
+import { linkOf, openLink } from './links.js?v=a5105e68c01c';
+import { mount, parseInline, readBlocks } from './markdown.js?v=5b6729f1ffaf';
 import { outcomeOf } from './taskChanges.js?v=6c3a2b163853';
 import { finePointer, initials } from './taskParts.js?v=56c49497bfc0';
-import { chipNode } from './taskSurface.js?v=5fae7542c23d';
+import { chipNode } from './taskSurface.js?v=4d67ef656785';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;
@@ -99,7 +99,12 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
   dock.append(make('label', { class: 'tdfield' }, field, sendButton));
   dock.hidden = true;
 
-  page.append(html(el('header', { class: 'mhead' }, el('button', { class: 'mback', type: 'button', 'data-action': 'td-back' }, icon('back'), el('span', null, 'My tasks')))), body, dock);
+  const backTo = html(el('span', null, ''));
+  const backButton = html(el('button', { class: 'mback', type: 'button', 'data-action': 'td-back' }, icon('back')));
+  backButton.append(backTo);
+  const head = html(el('header', { class: 'mhead' }));
+  head.append(backButton);
+  page.append(head, body, dock);
   page.querySelector('.mhead').append(more);
   root.append(page);
 
@@ -252,8 +257,9 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     body.scrollTop = body.scrollHeight;
   };
 
-  /** `known` is the task's row in the list. */
-  const show = (known) => {
+  /** `known` is the task's row in the list, and `under` what the way back is named after. */
+  const show = (known, under = 'My tasks') => {
+    backTo.textContent = under;
     row = known;
     id = known.id;
     task = null;

@@ -5,9 +5,9 @@
 import { centered, el, icon } from './common.js?v=98a0073fd3a5';
 import { cutTitle } from './conversations.js?v=4b41b600fc6d';
 import { byAge } from './sync.js?v=8e579a0b582b';
-import { cards, withCopy } from './markdown.js?v=7c7d97bcf790';
-import { sourceRow } from './sources.js?v=f765e1f38488';
-import { answerText } from './quote.js?v=4d406f7f72de';
+import { cards, keyLinks, withCopy } from './markdown.js?v=5b6729f1ffaf';
+import { sourceRow } from './sources.js?v=a6f3ddb64193';
+import { answerText } from './quote.js?v=fd43c3e7e5d3';
 import { appear, CALM_MS, CURVE, farewell } from './motion.js?v=35a6a3d6c143';
 
 const IN_MS = 320;
@@ -336,7 +336,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     if (entry.block?.print !== print) {
       const paged = entry.pageId !== undefined;
       const head = page.state === 'ready' ? [el('h1', null, page.question), el('p', { class: 'by' }, el('time', { datetime: page.createdAt }, day(page.createdAt, ctx())))] : [];
-      const [node] = build([el('div', { class: paged ? 'ans' : 'ans short' }, ...head, ...withCopy(cards(markdown, avatar, cited)), ...(sources === null ? [] : [sources]))]);
+      const [node] = build([el('div', { class: paged ? 'ans' : 'ans short' }, ...head, ...withCopy(keyLinks(cards(markdown, avatar, cited), listed.sources)), ...(sources === null ? [] : [sources]))]);
       entry.block = { print, node, text: answerText(markdown) };
     }
     return entry.block.node;

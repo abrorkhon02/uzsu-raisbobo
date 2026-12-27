@@ -2,9 +2,9 @@
 // any other. Everything is decided from the parsed address at the moment of the tap, never from a mark in the text.
 // Nothing here loads anything from a site, and no address is logged.
 
-import { askLink } from './linkQuestion.js?v=735c87b000ac';
+import { askLink } from './linkQuestion.js?v=a2704b7d34be';
 
-export { linkQuestion } from './linkQuestion.js?v=735c87b000ac';
+export { askChoice, linkQuestion } from './linkQuestion.js?v=a2704b7d34be';
 
 // The same sites as `KNOWN_SITES` in src/format/links.ts.
 const KNOWN_HOSTS = ['linear.app', 'meet.google.com'];
@@ -16,6 +16,12 @@ export const KNOWN_SITES = { hosts: KNOWN_HOSTS, domains: KNOWN_DOMAINS, googleH
 // Besides them a message of a group, which opens for the group's members only. The page cannot tell our own chats from
 // others, so every other t.me address asks: a bot, a channel, an invite, a Mini App.
 const GROUP_MESSAGE = /^\/c\/\d+\/\d+(?:\/\d+)?$/;
+
+/** The path of one Linear task, with its identifier. */
+const TASK_PATH = /^\/[^/]+\/issue\/([A-Za-z0-9]+-\d+)(?:\/[^/]*)?\/?$/;
+const NOTION_DOMAINS = ['notion.so', 'notion.com', 'notion.site'];
+/** A path that ends with the id of a Notion page. */
+const PAGE_ID_END = /(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i;
 
 /** The parsed address of a link, or null for anything but http and https written out, without a user name, whose host reads the same to the browser. */
 export function webAddress(raw) {
@@ -37,6 +43,21 @@ export function knownSite(url) {
   if (host === 't.me') return GROUP_MESSAGE.test(url.pathname) && url.search === '' && url.hash === '';
   if (GOOGLE_HOSTS.includes(host)) return !GOOGLE_REDIRECT.test(url.pathname);
   return KNOWN_HOSTS.includes(host) || KNOWN_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+/** The identifier of the Linear task an address leads to, else null. */
+export function taskKeyOf(raw) {
+  const url = webAddress(raw);
+  if (url === null || !knownSite(url) || url.hostname !== 'linear.app') return null;
+  return TASK_PATH.exec(url.pathname)?.[1].toUpperCase() ?? null;
+}
+
+/** Whether the app may be able to show what an address leads to; the server says whether it can for this person. */
+export function opensInApp(raw) {
+  const url = webAddress(raw);
+  if (url === null || !knownSite(url)) return false;
+  if (url.hostname === 'linear.app') return taskKeyOf(raw) !== null;
+  return NOTION_DOMAINS.some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`)) && PAGE_ID_END.test(url.pathname);
 }
 
 /**

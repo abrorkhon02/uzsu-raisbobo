@@ -3,7 +3,7 @@
 // created here, so what a person writes reaches a page only as a field value or a text node.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { mount } from './markdown.js?v=7c7d97bcf790';
+import { mount } from './markdown.js?v=5b6729f1ffaf';
 import { CALM_MS, CURVE } from './motion.js?v=35a6a3d6c143';
 
 const IN_MS = 280;

@@ -3,8 +3,8 @@
 // nothing of them is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { movement } from './feedbackShared.js?v=77d9a3f0c52a';
-import { mount } from './markdown.js?v=7c7d97bcf790';
+import { movement } from './feedbackShared.js?v=4babe0df6850';
+import { mount } from './markdown.js?v=5b6729f1ffaf';
 
 /** Each heading of What Rais can do with its glyph and the server's groups that stand under it. */
 const HEADINGS = [

@@ -5,14 +5,14 @@
 // `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf, movement } from './feedbackShared.js?v=77d9a3f0c52a';
-import { mount } from './markdown.js?v=7c7d97bcf790';
-import { taskPage } from './task.js?v=0cbaa3f204b4';
-import { taskActions } from './taskActions.js?v=2a684eda63b6';
+import { dayOf, movement } from './feedbackShared.js?v=4babe0df6850';
+import { mount } from './markdown.js?v=5b6729f1ffaf';
+import { taskPage } from './task.js?v=582b06d492e9';
+import { taskActions } from './taskActions.js?v=b7493c552634';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bf4f6633bbb6';
-import { taskForms } from './taskForms.js?v=0eb3ac231914';
+import { taskForms } from './taskForms.js?v=d72e11753f21';
 import { isClosed, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=56c49497bfc0';
-import { taskSurface } from './taskSurface.js?v=5fae7542c23d';
+import { taskSurface } from './taskSurface.js?v=4d67ef656785';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -119,7 +119,7 @@ const noMatch = () => el('div', { class: 'rempty' }, el('p', null, 'Nothing foun
  * `api.routine` posts the calls, and `changed()` follows every answer of `tasks` and every change of a task. `toast`
  * also offers Undo. The rest is as for the other pages.
  */
-export function tasksPage({ root, behind, api, reduced, webApp, changed, opened, moved, focusElse, toast, say, uuid, ask, avatar }) {
+export function tasksPage({ root, behind, home, api, reduced, webApp, changed, opened, moved, focusElse, toast, say, uuid, ask, avatar }) {
   const make = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
   const page = make(el('section', { class: 'rtpage tkpage', 'aria-labelledby': 'tktitle' }));
@@ -153,6 +153,10 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
   const limit = (key) => limits.get(key) ?? SHOWN_FIRST;
 
   let open = false;
+  /** What was pressed in the chat to open one task there, without the list; null when the list itself was opened. */
+  let alone = null;
+  /** What the task lies over: the list, or the chat when it was opened from there. */
+  const beneath = [page];
   /** The last answer of the server with the `mark` of its read, shown at once while it is read anew. */
   let kept = null;
   /** The last read got no answer about tasks. */
@@ -246,7 +250,7 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
   const passing = () => narrowed(adjusted().groups, choice, today());
 
   // Lies over the list, which keeps its place.
-  const detail = taskPage({ root, behind: [page], api, reduced, webApp, back: () => closeTask(), toast, say, uuid, ask, avatar, covered: () => moved(), unsure: () => reread(), actions, surface });
+  const detail = taskPage({ root, behind: beneath, api, reduced, webApp, back: () => closeTask(), toast, say, uuid, ask, avatar, covered: () => moved(), unsure: () => reread(), actions, surface });
   const forms = taskForms({
     root,
     reduced,
@@ -294,7 +298,7 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
   };
 
   const draw = () => {
-    if (!open) return;
+    if (!open || alone !== null) return;
     const what = view();
     const listing = what === 'list';
     const now = adjusted();
@@ -380,6 +384,7 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     if (open) return;
     opened();
     open = true;
+    beneath.splice(0, beneath.length, page);
     anew();
     shape = '';
     draw();
@@ -430,6 +435,7 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
   };
 
   const closeTask = () => {
+    if (alone !== null) return void close();
     surface.close({ back: false });
     forms.close({ refocus: false });
     detail.close();
@@ -492,19 +498,34 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     node?.scrollIntoView?.({ block: 'nearest' });
   };
 
+  /** One task over the chat, named as in the chat until it is read; the pages are closed when this is asked. */
+  const openOne = ({ id, title: name }, from) => {
+    open = true;
+    alone = from;
+    Object.assign(page, { hidden: true, inert: true });
+    beneath.splice(0, beneath.length, ...behind);
+    detail.open({ id, title: name, team: '' }, home());
+    moved();
+  };
+
   const close = ({ refocus = true } = {}) => {
     if (!open) return true;
     surface.close({ back: false });
     forms.close({ refocus: false });
     filters.close({ refocus: false });
     open = false;
+    const from = alone;
+    alone = null;
     // Left from the task, the task slides away and the list under it goes at once.
     if (detail.isOpen()) {
       detail.close();
       Object.assign(page, { hidden: true, inert: true });
     } else slide(page, false);
     moved();
-    if (refocus) focusElse();
+    if (refocus) {
+      if (from?.isConnected) from.focus({ preventScroll: true });
+      else focusElse();
+    }
     return true;
   };
 
@@ -607,6 +628,7 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
 
   return {
     open: show,
+    openOne,
     close,
     isOpen: () => open,
     read,

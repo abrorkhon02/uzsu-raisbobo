@@ -2,11 +2,11 @@
 // and the pages, each over the one it was opened from. Nothing of it is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf, movement } from './feedbackShared.js?v=77d9a3f0c52a';
-import { linkOf, openLink } from './links.js?v=73dfb4d5d46a';
-import { mount } from './markdown.js?v=7c7d97bcf790';
-import { pageAsk } from './pageAsk.js?v=6f14236cc15a';
-import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=52e5a06a6c45';
+import { dayOf, movement } from './feedbackShared.js?v=4babe0df6850';
+import { linkOf, openLink } from './links.js?v=a5105e68c01c';
+import { mount } from './markdown.js?v=5b6729f1ffaf';
+import { pageAsk } from './pageAsk.js?v=e10031427aad';
+import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=da858d4463c2';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;
@@ -431,7 +431,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     void read();
   };
 
-  /** The page a question quoted, at the words it quoted; the pages are closed when this is asked. */
+  /** One page over the chat: at the `words` a question quoted, where one did. The pages are closed when this is asked. */
   const openAt = (card, words, from) => {
     open = true;
     alone = from;
@@ -439,7 +439,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     beneath.splice(0, beneath.length, ...behind);
     openOver(card, toneOf(0), from);
     const view = stack[0];
-    view.seek(() => asks.show(view.layer, words));
+    if (words !== undefined) view.seek(() => asks.show(view.layer, words));
   };
 
   const close = ({ refocus = true } = {}) => {

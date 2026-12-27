@@ -1,5 +1,6 @@
-/* The question before a link to an unknown site (linkQuestion.js), on the chat page and on the answer page. Each page
-   brings its own tokens; the answer page has no --raise and no --edge. */
+/* What a tap on a link may ask (linkQuestion.js): the question before an unknown site, on the chat page and on the answer
+   page, and where a task or a page opens, on the chat page. Each page brings its own tokens; the answer page has no
+   --raise and no --edge. */
 .lq{--lq-raise:var(--raise,var(--bg));--lq-edge:var(--edge,var(--line));--lq-ease:cubic-bezier(.2,.8,.2,1);position:fixed;inset:0;z-index:20;box-sizing:border-box;display:flex;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;overflow:hidden;background:transparent;color:var(--text);font:400 15px/20px var(--sans);letter-spacing:normal;text-align:left;overflow-wrap:normal}
 html[data-scheme="dark"] .lq{--lq-raise:var(--raise,var(--card))}
 .lq::backdrop{background:transparent}
@@ -44,20 +45,36 @@ html[data-scheme="dark"] .lq-scrim{background:rgba(0,0,0,.6)}
 .lq-btn svg{flex:none;color:var(--muted)}
 .lq button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 
+.lq-head{display:flex;flex:none;align-items:center;gap:12px;padding:12px 20px 0}
+.lq-mark{display:grid;flex:none;place-items:center;width:40px;height:40px;border-radius:12px;background:color-mix(in srgb,var(--text) 8%,var(--lq-raise));color:var(--muted)}
+.lq-words{min-width:0}
+.lq .lq-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;color:var(--text);font:600 17px/22px var(--sans);overflow-wrap:anywhere}
+.lq .lq-sub{color:var(--muted);font:400 14px/19px var(--sans)}
+.lq-two{display:grid;flex:none;grid-template-columns:1fr 1fr;gap:8px;padding:18px 16px 4px}
+.lq .lq-two .lq-btn{min-width:0;padding:0 8px}
+.lq .lq-two .lq-own{background:var(--accent);color:var(--on-accent)}
+.lq .lq-two .lq-own:focus-visible{outline-offset:2px}
+/* The small window at its link dims nothing: the chat stays as it is behind it. */
+.lq-pop>.lq-scrim,html[data-scheme="dark"] .lq-pop>.lq-scrim{background:transparent}
+.lq-pop>.lq-ask{position:absolute;box-sizing:border-box;width:336px;max-width:calc(100% - 24px);padding:14px;border-radius:20px;box-shadow:0 0 0 1px var(--lq-edge),0 12px 28px -10px rgba(0,0,0,.5)}
+.lq-pop .lq-head{padding:0 2px}
+.lq-pop .lq-two{padding:14px 0 0}
+.lq.lq-pop .lq-two .lq-btn{min-height:40px;border-radius:20px;font-size:15px}
+
 .lq-scrim{animation:lq-fade .24s var(--lq-ease) both}
 .lq-sheet>.lq-ask{animation:lq-rise .24s var(--lq-ease) both}
-.lq-box>.lq-ask{animation:lq-pop .16s var(--lq-ease) both}
+.lq-box>.lq-ask,.lq-pop>.lq-ask{animation:lq-pop .16s var(--lq-ease) both}
 .lq.lq-taken>.lq-ask,.lq.lq-taken>.lq-scrim{animation:none}
 .lq.lq-leaving{pointer-events:none}
 .lq.lq-leaving>.lq-scrim{animation:lq-gone var(--lq-ms) var(--lq-out) forwards}
 .lq.lq-leaving.lq-sheet>.lq-ask{animation:lq-sink var(--lq-ms) var(--lq-out) forwards}
-.lq.lq-leaving.lq-box>.lq-ask{animation:lq-gone var(--lq-ms) linear forwards}
+.lq.lq-leaving.lq-box>.lq-ask,.lq.lq-leaving.lq-pop>.lq-ask{animation:lq-gone var(--lq-ms) linear forwards}
 @keyframes lq-rise{from{transform:translateY(100%)}to{transform:translateY(0)}}
 @keyframes lq-sink{from{transform:var(--lq-from,none)}to{transform:translateY(100%)}}
 @keyframes lq-fade{from{opacity:0}to{opacity:1}}
 @keyframes lq-gone{from{opacity:var(--lq-seen,1);transform:var(--lq-from,none)}to{opacity:0;transform:var(--lq-from,none)}}
 @keyframes lq-pop{from{opacity:0;transform:translateY(4px) scale(.95)}to{opacity:1;transform:translateY(0) scale(1)}}
 @media (prefers-reduced-motion:reduce){
-  .lq>.lq-scrim,.lq.lq-sheet>.lq-ask,.lq.lq-box>.lq-ask{animation:lq-fade .12s linear both}
-  .lq.lq-leaving>.lq-scrim,.lq.lq-leaving.lq-sheet>.lq-ask,.lq.lq-leaving.lq-box>.lq-ask{animation:lq-gone .12s linear forwards}
+  .lq>.lq-scrim,.lq.lq-sheet>.lq-ask,.lq.lq-box>.lq-ask,.lq.lq-pop>.lq-ask{animation:lq-fade .12s linear both}
+  .lq.lq-leaving>.lq-scrim,.lq.lq-leaving.lq-sheet>.lq-ask,.lq.lq-leaving.lq-box>.lq-ask,.lq.lq-leaving.lq-pop>.lq-ask{animation:lq-gone .12s linear forwards}
 }

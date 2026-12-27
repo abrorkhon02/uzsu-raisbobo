@@ -6,11 +6,12 @@ import './press.js?v=28a8f0ff262c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
 import { cut, TEXT_MAX } from './formSheet.js?v=8fea11bd0aad';
 import { skillSheet } from './skillSheet.js?v=d7b7b5f02720';
-import { linkOf, linkQuestion, openLink } from './links.js?v=73dfb4d5d46a';
-import { cardsOf, copyBlock, drawNumbered, isSource, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=7c7d97bcf790';
+import { linkOf, linkQuestion, openLink } from './links.js?v=a5105e68c01c';
+import { linkChoice } from './linkChoice.js?v=36ea32f0aa87';
+import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=5b6729f1ffaf';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f7007949d77f';
-import { sourceLayers, sourceRow } from './sources.js?v=f765e1f38488';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=4d406f7f72de';
+import { sourceLayers, sourceRow } from './sources.js?v=a6f3ddb64193';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=fd43c3e7e5d3';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uuid } from './files.js?v=91b9aa0c88b3';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
@@ -22,33 +23,33 @@ import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=b5fae60f509d';
 import { pictureViewer } from './viewer.js?v=43745591c17c';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
-import { memoryPage } from './notes.js?v=8b5fc3886c5b';
-import { settingsPage } from './settings.js?v=679556ddafdb';
-import { pagesPage } from './pages.js?v=2c7f6e18c8e7';
-import { tasksPage } from './tasks.js?v=22536a2e3c05';
-import { remindersPage, routinesPage } from './routines.js?v=cac26e38f6f0';
-import { examplesPage, skillsPage } from './skills.js?v=4372dfe20695';
+import { memoryPage } from './notes.js?v=4441830b1418';
+import { settingsPage } from './settings.js?v=5d786e32deaa';
+import { pagesPage } from './pages.js?v=c9d6d167f4cf';
+import { tasksPage } from './tasks.js?v=f68b2ea0c860';
+import { remindersPage, routinesPage } from './routines.js?v=95b618b686fa';
+import { examplesPage, skillsPage } from './skills.js?v=88aae49619b8';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=7d1b03382950';
-import { briefBlocks, isBrief } from './brief.js?v=57ec71f66754';
-import { feedbackForm } from './feedbackForm.js?v=2c604e822f2f';
-import { feedbackCases } from './feedbackCases.js?v=bb677c918cde';
+import { briefBlocks, isBrief } from './brief.js?v=6c29add35e0f';
+import { feedbackForm } from './feedbackForm.js?v=6bf2c6c95954';
+import { feedbackCases } from './feedbackCases.js?v=fac339ab676b';
 import { chatCalls, conversationStore } from './conversations.js?v=4b41b600fc6d';
-import { threadViews } from './thread.js?v=c785ba89fba6';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=90cd572d88cf';
+import { threadViews } from './thread.js?v=328edca7b978';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=4d250ebb2d3d';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=000b882fbe7f';
+import { DELETE_FAILED, navigation } from './menu.js?v=fa2f5e361cde';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=33d48dd3e9f0';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=86401d396849';
+import { cardsView } from './cards.js?v=3ace4dbd3272';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=d730c8c9a3fd';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a8356c71c5b5';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=0726c994011f';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=916c6fce1d98';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
-export { quoteOf } from './quote.js?v=4d406f7f72de';
+export { quoteOf } from './quote.js?v=fd43c3e7e5d3';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -2101,12 +2102,14 @@ function answerBubble(row, state, options) {
   // The tables of a card are laid out as in a thread; those of a bubble scroll sideways.
   const wide = !deck && blocks.some(isTable);
   const lit = state.highlight === row.id;
-  const children = withCopy(deck ? blocks.map((node) => (node.attrs.class === 'rais' ? { ...node, children: node.children.map(namedTable) } : node)) : blocks.map(namedTable));
+  const sources = lineSources(row, taken);
+  const keyed = keyLinks(blocks, sources);
+  const children = withCopy(deck ? keyed.map((node) => (node.attrs.class === 'rais' ? { ...node, children: node.children.map(namedTable) } : node)) : keyed.map(namedTable));
   if (lit && typeof state.highlightPart === 'number') {
     const part = children.filter((node) => /\b(rais|card)\b/.test(node.attrs?.class ?? ''))[state.highlightPart];
     if (part !== undefined) children[children.indexOf(part)] = { ...part, attrs: { ...part.attrs, class: `${part.attrs.class} hl` } };
   }
-  const line = sourceRow(lineSources(row, taken));
+  const line = sourceRow(sources);
   if (line !== null) children.push(line);
   const classes = ['ai'];
   if (deck) classes.push('deck');
@@ -2644,6 +2647,7 @@ function boot() {
   /** The way to the message the address named, until it is reached or the reader does something of their own. */
   let launchJump = null;
   let menu = null;
+  let linksInApp = null;
   // Without an auth_date the comparison is never true. Past it the chat stays readable, and the reader's next action locks it.
   const signedUntil = Number(webApp?.initDataUnsafe?.auth_date) * 1000 + SIGN_IN_MS;
   /** Set while the page is being left, from `pagehide`. */
@@ -4677,6 +4681,7 @@ function boot() {
   const myTasks = tasksPage({
     root,
     behind: underPages,
+    home,
     api: calls,
     reduced,
     webApp,
@@ -4689,7 +4694,10 @@ function boot() {
     uuid,
     avatar: AVATAR_SRC,
     ask: ({ id, title, url }) => askAbout({ kind: 'task', id, name: title, url }),
-    changed: () => menu?.draw(),
+    changed: () => {
+      menu?.draw();
+      linksInApp?.forget();
+    },
     opened: () => {
       closeSmall();
       clear(myTasks);
@@ -4885,6 +4893,12 @@ function boot() {
     if (!clear(null, () => openQuoted(from))) return;
     notionPages.openAt({ id: from.dataset.id, title: from.querySelector('.q-l').textContent }, from.querySelector('.q-t').textContent, from);
   };
+  /** A task or a page a link leads to, over the chat. */
+  const openTarget = (target, from) => {
+    if (!clear(null, () => openTarget(target, from))) return;
+    if (target.kind === 'task') myTasks.openOne(target, from);
+    else notionPages.openAt({ id: target.id, title: target.title }, undefined, from);
+  };
   const openMemory = (from) => {
     if (clear(notes, () => openMemory(from))) notes.open(from);
   };
@@ -4997,9 +5011,11 @@ function boot() {
       if (personOf(webApp) !== null) settings.ahead();
     }, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, library, taskList, keepingPlace: reading.across });
 
+  linksInApp = linkChoice({ api: calls, webApp, open: openTarget });
   const sourcesLayer = sourceLayers({
     host: root,
     webApp,
+    go: (link, address, leave) => void linksInApp.follow(link, address, leave),
     // A phone would bring its keyboard up.
     focusElse: () => {
       if (globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches === true) focusField();
@@ -5498,7 +5514,10 @@ function boot() {
     const anchor = origin.closest('a[href], a[data-url]');
     if (anchor instanceof globalThis.HTMLAnchorElement) {
       event.preventDefault();
-      void openLink(webApp, linkOf(event));
+      const address = linkOf(event);
+      // A link of an answer may lead to a task or a page the app shows itself.
+      if (address !== null && anchor.closest('.ai, .ans') !== null) void linksInApp.follow(anchor, address);
+      else void openLink(webApp, address);
       return;
     }
     if (origin.closest('.acts, .moremenu, .popmenu') !== null && origin.closest('button') === null) return;
