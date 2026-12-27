@@ -2,7 +2,7 @@ import type { AccessRegister } from '../accessRegister';
 import type { People } from '../people';
 import type { Country } from '../register/country';
 import { ownEntries } from '../register/ownCountry';
-import type { RegisterPerson, Store } from '../store/types';
+import { EMAIL_WRITER_UNKNOWN, type RegisterPerson, type Store } from '../store/types';
 import { peopleRight, TARGET_RANKS, type AccountAction, type PeopleAsker, type PeopleRight, type TargetRank } from './peopleRights';
 import { LinearError, type LinearAccount, type LinearClient } from './types';
 
@@ -69,6 +69,9 @@ export async function inviteRight(deps: Pick<PeopleFactsDeps, 'access' | 'people
   return peopleRight({ asker, workspace: workspace ?? '', action: { kind: 'invite' }, own });
 }
 
+/** Whether the asker has any say in this workspace now, whoever it is about: everybody but the owner only in the own country. */
+export const workspaceRight = (deps: Pick<PeopleFactsDeps, 'access' | 'people' | 'store'>, askerId: number, workspace: string): Promise<PeopleRight> => inviteRight(deps, askerId, workspace, null);
+
 /** Whether it is the asker's own account: by the address in people.json, or by the address or the Linear id of an own register entry. */
 async function isOwnAccount(deps: Pick<PeopleFactsDeps, 'people' | 'store'>, askerId: number, person: Invitee): Promise<boolean> {
   const { email, entries } = await ownEntries(deps, askerId);
@@ -101,8 +104,8 @@ async function askerOf({ access, store }: Pick<PeopleFactsDeps, 'access' | 'stor
  * Whose account it is: the Telegram ids of its address in people.json, and those of the register's entries for its
  * address and its Linear id. The highest rank wins. An exec can edit the address of a register entry, and its Linear id
  * follows an address written earlier, so a low rank is proven only by people.json or by the entry with this very
- * address, written by somebody else than the asker. Every other entry only ever raises the rank; without a proof it is
- * unknown.
+ * address, written by somebody else than the asker; a writer nobody knows may have been the asker. Every other entry only
+ * ever raises the rank; without a proof it is unknown.
  */
 async function holderOf({ access, people, store }: PeopleFactsDeps, askerId: number, account: LinearAccount): Promise<{ rank: TargetRank; telegramIds: number[] }> {
   const email = account.email.toLowerCase();
@@ -110,7 +113,7 @@ async function holderOf({ access, people, store }: PeopleFactsDeps, askerId: num
   const [byAddress, byLinearId] = await Promise.all([store.findRegisterPersonByContact({ email }), store.findRegisterPersonByContact({ linearId: account.id })]);
   const telegramIds = [...listed, ...[byAddress, byLinearId].map((entry) => entry && provenId(entry)).filter((id) => id !== null)];
   const ranks: TargetRank[] = telegramIds.map((id) => rankOf(access, id));
-  const proven = listed.length > 0 || (byAddress !== null && provenId(byAddress) !== null && byAddress.emailBy !== askerId);
+  const proven = listed.length > 0 || (byAddress !== null && provenId(byAddress) !== null && byAddress.emailBy !== askerId && byAddress.emailBy !== EMAIL_WRITER_UNKNOWN);
   if (!proven) ranks.push('unknown');
   return { rank: TARGET_RANKS.findLast((rank) => ranks.includes(rank))!, telegramIds };
 }

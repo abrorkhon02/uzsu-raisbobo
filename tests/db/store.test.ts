@@ -1014,7 +1014,13 @@ describe('PrismaStore steps of a card that are logged', () => {
     await store.logAction({ ...row, actionId: CARD, outcome: 'cancelled' });
     await store.logAction({ ...row, actionId: OTHER, step: 5, outcome: 'done' });
 
-    expect(await store.loggedSteps(CARD)).toEqual([1, 2, 3, 4, null]);
+    expect(await store.loggedSteps(CARD)).toEqual([
+      { step: 1, outcome: 'done' },
+      { step: 2, outcome: 'failed' },
+      { step: 3, outcome: 'unconfirmed' },
+      { step: 4, outcome: 'interrupted' },
+      { step: null, outcome: 'cancelled' },
+    ]);
   });
 });
 

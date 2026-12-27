@@ -88,6 +88,7 @@ describe('accountRight', () => {
     ['a Telegram id of no rank whose address the owner wrote', { emailBy: OWNER }, ALLOWED],
     ['a Telegram id of no rank whose address the owner wrote and the asker edited since', { emailBy: OWNER, updatedBy: EXEC }, ALLOWED],
     ['a Telegram id of no rank whose address the asker wrote', { emailBy: EXEC, updatedBy: OWNER }, refused('unknown_rank')],
+    ['a Telegram id of no rank whose address an unknown writer wrote', { emailBy: 0, updatedBy: OWNER }, refused('unknown_rank')],
     ['another address and a Telegram id of no rank, but the Linear id, which followed an address written earlier', { email: 'corrected@uzsu.example', emailBy: OWNER, linearId: 'DE_OPS:bek' }, refused('unknown_rank')],
     ['the Telegram id of a leader', { telegramId: LEADER }, refused('higher_rank')],
     ['no Telegram id', { telegramId: null }, refused('unknown_rank')],

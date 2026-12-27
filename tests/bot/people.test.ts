@@ -7,6 +7,7 @@ import { MEMBER_TOOL_REFUSAL } from '../../src/tools/runner';
 import { seedRegisterFromPeople, syncRegisterFromLinear } from '../../src/register/seed';
 import { text, tool, tools } from '../helpers/fakeModel';
 import { rostersOf } from '../helpers/context';
+import type { MemoryStore } from '../helpers/memoryStore';
 import { createHarness, GROUP_ID, PEOPLE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 
@@ -264,6 +265,21 @@ describe('update_person card', () => {
     await h.press(TG.amina, card, '✅ Do it');
 
     expect((await register_(h)).map((r) => [r.name, r.country, r.team])).toEqual([['Malika Yusupova', 'UK', 'InfoCom']]);
+  });
+
+  it('writes the same address again when nobody knows who wrote it, and not when somebody does', async () => {
+    const h = await createHarness();
+    await h.rawStore.insertRegisterPerson({ name: 'Malika', email: 'malika@example.com', source: 'card', now: NOW });
+    const [entry] = await register_(h);
+    if (usingPrisma()) await testPrisma().registerPerson.update({ where: { id: entry!.id }, data: { emailBy: 0n } });
+    else (h.rawStore as MemoryStore).register.set(entry!.id, { ...entry!, emailBy: 0 });
+    const again = () => ask(h, 'update_person', { person: 'Malika', email: 'malika@example.com' });
+
+    await again();
+    await h.press(TG.amina, h.tg.cardsIn(TG.amina.id).at(-1)!, '✅ Do it');
+
+    expect((await register_(h)).map((r) => [r.email, r.emailBy])).toEqual([['malika@example.com', TG.amina.id]]);
+    expect(JSON.parse((await again()).content as string)).toEqual({ error: 'Nothing would change: the entry already holds those values.' });
   });
 
   it('leaves the reminder state of a person of people.json under that file\'s email when a card changes theirs', async () => {

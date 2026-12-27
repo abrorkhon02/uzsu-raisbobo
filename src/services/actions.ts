@@ -14,7 +14,7 @@ import { logError, type Logger } from '../logger';
 import { applyInvitees, MeetingError, mayManage, startProblem, titleProblem, type Meetings } from '../calendar/meetings';
 import type { AccessRegister } from '../accessRegister';
 import { KeyedLock } from '../keyedLock';
-import { isPeopleAction, type CardPerson, type PeoplePayload } from '../tools/peopleSchemas';
+import { isPeopleAction, type CardPerson, type PeoplePayload, type PeoplePlaceStep } from '../tools/peopleSchemas';
 import { inviteRight } from '../linear/peopleFacts';
 import { setsOwnCountry } from '../register/ownCountry';
 import { PlaceRefused, runPeopleCard } from './linearPeople';
@@ -28,7 +28,7 @@ import { CLOSED_ANSWER_LINE, drawnFromChats, joinOrigins, newDecision, oneGroup,
 import { pollTotalsOf } from './pollSnapshot';
 import { storeFactSink, type FactSink } from '../memory/factSink';
 import { safeUrl } from '../reminders/html';
-import { REGISTER_COUNTRIES, type ActionLogEntry, type ActionOutcome, type AnswerRank, type ConversationId, type ListedCard, type PendingAction, type PendingKind, type PendingState, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
+import { REGISTER_COUNTRIES, type ActionLogEntry, type ActionOutcome, type AnswerRank, type ConversationId, type ListedCard, type LoggedStep, type PendingAction, type PendingKind, type PendingState, type RegisterFields, type SavedFactVisibility, type Store } from '../store/types';
 import {
   cardText,
   cardPlain,
@@ -250,6 +250,29 @@ function interruptedEntry(row: PendingAction, at: Date, { step, linearIdentifier
 
 /** action_log.linear_identifier is VarChar(32). */
 const MAX_LOGGED_IDENTIFIER_CHARS = 32;
+
+const placeIdentifier = (workspace: string, team?: string): string => `workspace:${workspace}${team === undefined ? '' : ` team:${team}`}`.slice(0, MAX_LOGGED_IDENTIFIER_CHARS);
+const teamOf = (place: PeoplePlaceStep): string | undefined => (place.do === 'remove' ? place.teamName : undefined);
+
+/** The places of a card about a person that has several, each a numbered step in the audit log; none for any other card. */
+function numberedPlaces(payload: ActionPayload): { name: string; team?: string | undefined }[] {
+  const places =
+    payload.kind === 'linear_invite'
+      ? invitePlaces(payload).map(({ workspace, teamName }) => ({ name: workspace ?? 'Linear', team: teamName ?? undefined }))
+      : isPeopleAction(payload)
+        ? payload.places.map((place) => ({ name: place.workspace, team: teamOf(place) }))
+        : [];
+  return places.length > 1 ? places : [];
+}
+
+/** What a stopped card says of each place: done where the log says so, else to be looked up in Linear; none when no place is known to be done. */
+function placesAfterStop(payload: ActionPayload, logged: readonly LoggedStep[]): InvitePlaceResult[] | undefined {
+  const results = numberedPlaces(payload).map(({ name }, index): InvitePlaceResult => {
+    const rows = logged.filter(({ step }) => step === index + 1);
+    return { target: 'place', name, outcome: rows.length > 0 && rows.every(({ outcome }) => outcome === 'done') ? 'done' : 'unconfirmed' };
+  });
+  return results.some(({ outcome }) => outcome === 'done') ? results : undefined;
+}
 
 /** Telegram's refusal of a pin or unpin by a bot without the right to. */
 function lacksPinRight(error: unknown): boolean {
@@ -1474,7 +1497,7 @@ export class ActionService {
     const results: InvitePlaceResult[] = [];
     let first: unknown = null;
     let lapsed = false;
-    for (const place of invitePlaces(payload)) {
+    for (const [index, place] of invitePlaces(payload).entries()) {
       const named = { target: 'place' as const, name: place.workspace ?? 'Linear' };
       let result: InvitePlaceResult;
       try {
@@ -1503,8 +1526,8 @@ export class ActionService {
         };
       }
       results.push(result);
-      if (result.targets === undefined) await this.logPlace(row, payload, result);
-      else await this.logTargets(row, payload, result.targets, result.name);
+      if (result.targets === undefined) await this.logPlace(row, payload, result, { step: index + 1 });
+      else await this.logTargets(row, payload, result.targets, { name: result.name, step: index + 1 });
     }
     if (results.every(({ outcome }) => outcome === 'failed' || outcome === 'unconfirmed') && !results.some(({ targets = [] }) => targets.some(({ outcome }) => outcome === 'added' || outcome === 'already'))) throw new InviteTargetsFailed(results, first);
     return { identifier: null, targets: results };
@@ -1522,7 +1545,7 @@ export class ActionService {
           facts: { linear, access: register, people, store },
           askerId: row.telegramUserId,
           gate: writeGate(this.gateDeps(row, lookups), row, payload, role),
-          record: (place, result) => this.logPlace(row, payload, result, place.do === 'remove' ? `team:${place.teamName}` : undefined),
+          record: (place, result) => this.logPlace(row, payload, result, { team: teamOf(place), ...(payload.places.length > 1 ? { step: payload.places.indexOf(place) + 1 } : {}) }),
         },
         payload,
       );
@@ -2273,9 +2296,11 @@ export class ActionService {
     const { store, logger } = this.options;
     // A cleared payload means the run got as far as editing the card with its real outcome.
     const payload = parsePayload(row.payload);
+    let logged: LoggedStep[];
     let missing: UnloggedChange[];
     try {
-      missing = await this.unlogged(row, payload);
+      logged = await store.loggedSteps(row.id);
+      missing = await this.unlogged(row, payload, logged);
     } catch (error) {
       logError(logger, error, 'interrupt_read_failed');
       return false;
@@ -2297,7 +2322,7 @@ export class ActionService {
     }
     this.unsent.delete(row.id);
     if (!ended) return false;
-    if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted');
+    if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted', undefined, undefined, undefined, placesAfterStop(payload, logged));
     return true;
   }
 
@@ -2305,10 +2330,12 @@ export class ActionService {
    * The changes of a stopped run that have no audit row yet, in order, with the ids they were sent with or would have
    * been. All ids are resolved before a row of the recovery is written, so no step takes the id of another one.
    */
-  private async unlogged(row: PendingAction, payload: ActionPayload | null): Promise<UnloggedChange[]> {
-    const logged = await this.options.store.loggedSteps(row.id);
+  private async unlogged(row: PendingAction, payload: ActionPayload | null, rows: readonly LoggedStep[]): Promise<UnloggedChange[]> {
+    const logged = rows.map(({ step }) => step);
     if (payload?.kind !== 'linear_batch') {
-      if (logged.length > 0) return [];
+      const places = payload === null ? [] : numberedPlaces(payload);
+      if (logged.length > 0 && (places.length === 0 || logged.includes(null))) return [];
+      if (places.length > 0) return places.flatMap(({ name, team }, index) => (logged.includes(index + 1) ? [] : [{ step: index + 1, linearIdentifier: placeIdentifier(name, team), ids: {} }]));
       return [{ linearIdentifier: payload ? payloadIdentifier(payload) : null, ids: payload ? await writeIdsFor(this.options, row, payload) : {} }];
     }
     // A row without a step is about the whole card: it was cancelled before its first step.
@@ -2414,18 +2441,17 @@ export class ActionService {
     }
   }
 
-  /** The audit row of one place of a card for several. */
-  private logPlace(row: PendingAction, payload: ActionPayload, { name, outcome }: InvitePlaceResult, what?: string): Promise<boolean> {
-    const identifier = `workspace:${name}${what === undefined ? '' : ` ${what}`}`.slice(0, MAX_LOGGED_IDENTIFIER_CHARS);
-    return this.log(row.telegramUserId, row, payload, outcome === 'already' ? 'done' : outcome, identifier);
+  /** The audit row of one place, with its number on a card for several. */
+  private logPlace(row: PendingAction, payload: ActionPayload, { name, outcome }: InvitePlaceResult, { team, step }: { team?: string | undefined; step?: number } = {}): Promise<boolean> {
+    return this.log(row.telegramUserId, row, payload, outcome === 'already' ? 'done' : outcome, placeIdentifier(name, team), {}, step);
   }
 
   /** One audit row per invite target (`team:<name>` or `project:<name>`, cut to the column), each with its own outcome; the workspace before it on a card for several. */
-  private async logTargets(row: PendingAction, payload: ActionPayload, targets: readonly TargetResult[], workspace?: string): Promise<boolean> {
+  private async logTargets(row: PendingAction, payload: ActionPayload, targets: readonly TargetResult[], place?: { name: string; step: number }): Promise<boolean> {
     let logged = true;
     for (const target of targets) {
-      const identifier = `${workspace === undefined ? '' : `workspace:${workspace} `}${target.target}:${target.name}`.slice(0, MAX_LOGGED_IDENTIFIER_CHARS);
-      if (!(await this.log(row.telegramUserId, row, payload, target.outcome === 'failed' || target.outcome === 'unconfirmed' ? target.outcome : 'done', identifier))) logged = false;
+      const identifier = `${place === undefined ? '' : `workspace:${place.name} `}${target.target}:${target.name}`.slice(0, MAX_LOGGED_IDENTIFIER_CHARS);
+      if (!(await this.log(row.telegramUserId, row, payload, target.outcome === 'failed' || target.outcome === 'unconfirmed' ? target.outcome : 'done', identifier, {}, place?.step))) logged = false;
     }
     return logged;
   }
@@ -2437,9 +2463,10 @@ export class ActionService {
     outcome: ActionOutcome,
     identifier: string | null = payload ? payloadIdentifier(payload) : null,
     ids: WriteIds = {},
+    step?: number,
   ): Promise<boolean> {
     try {
-      await this.options.store.logAction({ at: this.options.clock(), telegramUserId, kind: row.kind, linearIdentifier: identifier, outcome, actionId: row.id, ...ids });
+      await this.options.store.logAction({ at: this.options.clock(), telegramUserId, kind: row.kind, linearIdentifier: identifier, outcome, actionId: row.id, ...(step === undefined ? {} : { step }), ...ids });
       return true;
     } catch (error) {
       logError(this.options.logger, error, 'action_log_failed');

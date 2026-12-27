@@ -16,7 +16,7 @@ import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fi
 import { planRegisterSync, type RegisterSyncPerson } from '../register/sync';
 import { isUniqueViolation } from './uniqueViolation';
 import { titleOfStored, UNTITLED } from '../conversationTitle';
-import { AT_MOST_ONCE_PREFIXES, FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from './types';
+import { AT_MOST_ONCE_PREFIXES, EMAIL_WRITER_UNKNOWN, FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from './types';
 import type {
   ActionLogEntry,
   ActionOutcome,
@@ -112,6 +112,7 @@ import type {
   SavedFactQuery,
   Store,
   SpendPool,
+  LoggedStep,
   StructureRole,
   StructureRoleInput,
   UsageEntry,
@@ -434,13 +435,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return null;
   }
 
-  async loggedSteps(actionId: string): Promise<(number | null)[]> {
-    const rows = await this.prisma.actionLog.findMany({
+  async loggedSteps(actionId: string): Promise<LoggedStep[]> {
+    return this.prisma.actionLog.findMany({
       where: { actionId, outcome: { in: ['done', 'failed', 'unconfirmed', 'interrupted', 'cancelled'] } },
       orderBy: { id: 'asc' },
-      select: { step: true },
+      select: { step: true, outcome: true },
     });
-    return rows.map((row) => row.step);
   }
 
   async recordUsage(entry: UsageEntry): Promise<void> {
@@ -1521,10 +1521,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
           if (current[key] !== change.before[key]) throw new RegisterRollback('stale');
         }
         const email = change.after.email == null ? null : normalizeEmail(change.after.email);
-        const emailChanged = change.after.email !== undefined && email !== current.email;
+        const emailWritten = change.after.email !== undefined && (email !== current.email || current.emailBy === EMAIL_WRITER_UNKNOWN);
         await tx.registerPerson.update({
           where: { id: change.personId },
-          data: { ...registerData(change.after), updatedBy: BigInt(change.updatedBy), ...(emailChanged ? { emailBy: BigInt(change.updatedBy) } : {}), updatedAt: change.now },
+          data: { ...registerData(change.after), updatedBy: BigInt(change.updatedBy), ...(emailWritten ? { emailBy: BigInt(change.updatedBy) } : {}), updatedAt: change.now },
         });
         const keyStays = current.telegramId !== null && (change.stateKeptFor ?? []).includes(current.telegramId);
         if (current.email !== null && email !== null && email !== current.email && !keyStays) await this.moveReminderState(tx, current.email, email);

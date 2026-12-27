@@ -44,7 +44,7 @@ import type { MeantCard } from '../services/corrections';
 import type { ActionService, CardQuestion, CardUnderChange, Placement, ReplacedCard, SentCard } from '../services/actions';
 import type { CardEnd } from '../services/cardEnd';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
-import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type PendingKind, type Poll, type PollOptionSnapshot, type RegisterCountry, type RegisterPerson, type Store } from '../store/types';
+import { EMAIL_WRITER_UNKNOWN, rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type PendingKind, type Poll, type PollOptionSnapshot, type RegisterCountry, type RegisterPerson, type Store } from '../store/types';
 import { GENERAL_TOPIC_ID, GENERAL_TOPIC_NAME, MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS, normalizeThreadId } from '../statusRoundRules';
 import {
   displayIdentifier,
@@ -68,7 +68,7 @@ import { setsOwnCountry } from '../register/ownCountry';
 import type { PeopleRefusal, PeopleRight } from '../linear/peopleRights';
 import { reasonShown, workspaceShown } from './peopleCards';
 import type { CardPerson } from './peopleSchemas';
-import { draftPeopleCard, isCardPerson, meantPerson, onlyOwnWords, PEOPLE_NOT_OWN_WORDS, PEOPLE_PRIVATE_ONLY, type PeopleCall } from './peopleTools';
+import { draftPeopleCard, isCardPerson, meantPerson, namesAnother, onlyOwnWords, PEOPLE_NOT_OWN_WORDS, PEOPLE_PRIVATE_ONLY, type PeopleCall } from './peopleTools';
 import {
   inputSchemas,
   CALENDAR_TOOL_NAMES,
@@ -1299,7 +1299,7 @@ export class ToolRunner {
    * email gets a workspace invite. Someone of the people register needs no typing in this message ("try again" is
    * enough): the card names the person, address, team and role, and the exec presses it. An address the register does
    * not know must stand in the asker's own words of this chat, in a turn that holds nothing else (`onlyOwnWords`, or in
-   * Telegram `inviteEligible`). A change of a card stays for the person of that card, or names the other one itself.
+   * Telegram `inviteEligible`). A change of a card stays for the person of that card, unless its words name another (`namesAnother`), or names the other one itself.
    * A destination or role the asker's message contradicts, or leaves open between workspaces, is asked back.
    * Nothing is written until the exec presses the card, and exec is checked again right before the card is posted.
    */
@@ -1307,9 +1307,10 @@ export class ToolRunner {
     const ownWords = context.turn?.inviteEligible === true || onlyOwnWords(context.turn, fileTurn);
     const card = context.turn?.keepsPerson;
     const stays = card !== undefined && isCardPerson(call.person, card);
-    if (card !== undefined && !stays) {
-      const other = await meantPerson(this.options, call.person, context.turn?.askerText ?? '');
-      if ('refused' in other) this.refuseInvite(other.reason, other.refused);
+    if (card !== undefined) {
+      const typed = context.turn?.askerText ?? '';
+      const meant = stays ? await namesAnother(this.options, typed, card) : await meantPerson(this.options, call.person, typed);
+      if (meant !== null && 'refused' in meant) this.refuseInvite(meant.reason, meant.refused);
     }
     const input = stays ? { ...call, person: card.email } : call;
     const from: InviteeSource = { ownWords, ...(stays && ownWords ? { kept: card } : {}) };
@@ -1950,7 +1951,8 @@ export class ToolRunner {
       if (value === undefined) continue;
       const after = normalizeField(field, value);
       const before = current === null ? null : current[field];
-      if (current !== null && before === after) continue;
+      // An address nobody knows the writer of can be written again: from then on it counts as written by the asker.
+      if (current !== null && before === after && !(field === 'email' && current.emailBy === EMAIL_WRITER_UNKNOWN)) continue;
       changes.push({ field, before, after });
     }
     if (changes.length === 0) return fail('Nothing would change: the entry already holds those values.');

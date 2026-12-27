@@ -1,6 +1,7 @@
 import type { ListedCard, PendingKind } from '../store/types';
 import { invitePlaces, stepPayload, type ActionPayload } from '../tools/actions';
 import type { ReplyMeans } from '../tools/definitions';
+import { isPeopleCardKind } from '../tools/peopleSchemas';
 
 // Which waiting card a new card corrects. Decided here from the two payloads and the asker's own words: a card takes the
 // place of an earlier one when it writes everything the earlier one would on the same existing thing, when the asker's
@@ -402,9 +403,13 @@ function holdsTitles(next: readonly string[], old: readonly string[]): boolean {
   });
 }
 
+/** A card about one person's place in Linear: an invite, or a change of their access. */
+const isAboutPerson = ({ kind }: ActionPayload): boolean => kind === 'linear_invite' || isPeopleCardKind(kind);
+
 /**
- * Whether `next` is the new version of the card the asker changes. It is when it writes everything that card would,
- * whatever the words are, but for words that ask for one more and a task of the same title in another team. Else it is
+ * Whether `next` is the new version of the card the asker changes. Between two cards about a person it is, for another
+ * person too, unless the words ask for one more: the card for the wrong one must not stay to be pressed. Else it is when
+ * it writes everything that card would, whatever the words are, but for words that ask for one more and a task of the same title in another team. Else it is
  * when the words ask for nothing more or new, both hold a kind of action in common, `next` holds no fewer of them, a
  * card that only changes existing things shares one of them with `next`, and an invite is still for that person or that
  * place. A word that only joins asks for more when it opens the message, or when `next` lost a title of that card. The
@@ -422,6 +427,7 @@ function newVersion(next: ActionPayload, nextTitles: readonly string[], old: Act
   // A routine card holds one thing, and its change is the answer to what should change: "also on Friday" asks for no second one.
   if (old.kind === 'save_routine' && next.kind === 'save_routine') return !onOtherThings(steps, kept);
   const adds = ADDS.test(own);
+  if (isAboutPerson(old) && isAboutPerson(next) && !adds && !ASKS_TO_ADD.test(own)) return true;
   if (writesAll(steps, kept, adds)) return true;
   if (leavesOut(next, old, own)) return true;
   const joins = OPENS_JOINING.test(own) || (JOINS.test(own) && !holdsTitles(nextTitles, titles.filter(stays)));

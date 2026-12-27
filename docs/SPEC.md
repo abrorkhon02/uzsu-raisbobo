@@ -3564,9 +3564,10 @@ is kept apart, see "Feedback"):
   `before_details`, true only for the entries that existed when the details form
   went live, `details_note_at`, the time of the last note asking for missing
   details, and `email_by`, the Telegram id of who last wrote the email. It moves
-  only when a card changes the email; null when a sync or the start wrote it. An
-  entry whose email the asker wrote proves no low rank for a change of Linear
-  access. The rows from before the column took `updated_by`.
+  only when a card changes the email; null when a sync or the start wrote it, 0
+  when the writer is not known (see DEPLOY, after a rollback), until a card
+  writes the email again, the same one too. An entry whose email the asker or an
+  unknown writer wrote proves no low rank for a change of Linear access. The rows from before the column took `updated_by`.
 - `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY`, the last uid
   passed, `failedUids` (owed uids with their counts of witnessed failures) and
   `owedAfter` (where the owed round-robin resumes), so the next watch run

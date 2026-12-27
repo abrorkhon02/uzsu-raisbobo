@@ -1,9 +1,10 @@
 import type { AccessRegister } from '../accessRegister';
+import { INVITEE_REGISTER_SCAN } from '../calendar/invitees';
 import { peopleStatus, topLeadership } from '../copy';
 import { redactAddresses } from '../format/cardAddresses';
 import { workspaceCountry } from '../linear/country';
 import { matchWorkspaceLabel, storedLabel } from '../linear/identifier';
-import { accountRight, inviteCancelRight, type PeopleFactsDeps } from '../linear/peopleFacts';
+import { accountRight, inviteCancelRight, workspaceRight, type PeopleFactsDeps } from '../linear/peopleFacts';
 import type { AccountAction, PeopleRight } from '../linear/peopleRights';
 import type { LinearAccount, LinearClient, LinearTeam } from '../linear/types';
 import { redactEmails } from '../notion/write';
@@ -95,11 +96,34 @@ export function isCardPerson(person: string, { email, name }: CardPerson): boole
 }
 
 /**
+ * Why the card under change may not stay for its person `kept`, null when it may. The model says that it stays, so the
+ * words are read too: they must not name somebody else, by an address or by a name in the register or people.json, unless
+ * they name `kept` as well. Of two people the words fit, the one more of whose name is written is the one named.
+ */
+export async function namesAnother({ people, store }: Pick<PeopleToolDeps, 'people' | 'store'>, typed: string, kept: CardPerson): Promise<{ refused: string; reason: string } | null> {
+  const email = kept.email.toLowerCase();
+  if (addressWritten(typed, email)) return null;
+  // A name within an address names nobody by itself.
+  const parts = typed.split(/[\s<>()]+/);
+  const words = parts.filter((part) => !EMAIL.test(part)).join(' ');
+  const written = (name: string, username?: string | null): string[] => [...new Set([...nameParts(name), ...(username == null ? [] : [username.replace(/^@/, '')])].map((part) => part.toLowerCase()))].filter((part) => nameWritten(words, part));
+  const known = [
+    ...(await store.findRegisterPeople({ limit: INVITEE_REGISTER_SCAN })).map((entry) => ({ name: entry.name, email: entry.email, words: written(entry.name, entry.telegramUsername) })),
+    ...people.all.map((person) => ({ name: person.name, email: person.linearEmail, words: written(person.name, person.telegramUsername) })),
+  ];
+  const own = new Set([...(EMAIL.test(kept.name) ? [] : written(kept.name)), ...known.flatMap((other) => (other.email?.toLowerCase() === email ? other.words : []))]);
+  const others = [...new Set(known.filter((other) => other.email?.toLowerCase() !== email && other.words.length > own.size && [...own].every((word) => other.words.includes(word))).map(({ name }) => name))];
+  if (others.length > 0) return refused('other_person', `The message names somebody other than the person of the card: ${others.slice(0, 8).join(', ')}. Give the person it names, or ask which one they mean, by full name or email address.`);
+  if (parts.some((part) => EMAIL.test(part))) return refused('other_person', 'The message holds the address of somebody other than the person of the card. Give that address as the person, or ask whom they mean.');
+  return null;
+}
+
+/**
  * Whom the call and the words of this turn name, together; a name that fits several people is asked back. The person of
- * the card under change, `keeps`, needs no naming and is taken as the card holds them.
+ * the card under change, `keeps`, needs no naming and is taken as the card holds them, unless the words name another.
  */
 export async function meantPerson({ people, store }: Pick<PeopleToolDeps, 'people' | 'store'>, person: string, typed: string, keeps?: CardPerson): Promise<Meant | { refused: string; reason: string }> {
-  if (keeps !== undefined && isCardPerson(person, keeps)) return { name: keeps.name, emails: [keeps.email.toLowerCase()], fits: () => true };
+  if (keeps !== undefined && isCardPerson(person, keeps)) return (await namesAnother({ people, store }, typed, keeps)) ?? { name: keeps.name, emails: [keeps.email.toLowerCase()], fits: () => true };
   const listedFor = (entry: RegisterPerson): string[] => {
     const listed = entry.telegramId === null || entry.telegramIdByUsername ? undefined : people.byTelegramId(entry.telegramId);
     return listed === undefined ? [] : [listed.linearEmail];
@@ -213,19 +237,35 @@ export async function draftPeopleCard(deps: PeopleToolDeps, call: PeopleCall, as
 
 type FoundAt = (Found & { email: string }) | { refused: string; reason: string };
 
+/**
+ * The workspaces of `asked` where the asker has a say, and those outside their country with the reason. Nobody is looked
+ * up in the latter: what the person is called there, and under which address, is not for this asker.
+ */
+async function inReach(deps: PeopleToolDeps, askerId: number, asked: readonly string[]): Promise<{ within: string[]; outside: { workspace: string; right: PeopleRight }[] }> {
+  const rights = await Promise.all(asked.map(async (workspace) => ({ workspace, right: await workspaceRight(factsOf(deps), askerId, workspace) })));
+  return { within: rights.filter(({ right }) => right.allowed).map(({ workspace }) => workspace), outside: rights.filter(({ right }) => !right.allowed) };
+}
+
+/** Where the person has nothing; the workspaces are named when others were left out before. */
+const nowhere = (asked: readonly string[] | undefined, within: readonly string[], left: readonly Note[]): string => (left.length > 0 ? ` in ${within.map(workspaceShown).join(', ')}. ${left.map(inFull).join(' ')}` : asked === undefined ? '.' : ' there.');
+
 async function openInvitePlaces(deps: PeopleToolDeps, asked: readonly string[] | undefined, meant: Meant, askerId: number, labels: readonly string[]): Promise<FoundAt> {
   const workspaces = workspacesMeant(asked, labels);
   if ('refused' in workspaces) return workspaces;
-  const invites = (await Promise.all(workspaces.flatMap((workspace) => meant.emails.map(async (email) => (await deps.linear.openInvites(email, workspace)).map((invite) => ({ ...invite, workspace })))))).flat();
+  const { within, outside } = await inReach(deps, askerId, workspaces);
+  const left = outside.map(({ workspace, right }) => notIncluded(right, meant.name, workspace));
+  if (within.length === 0) return { places: [], left, already: [], email: '' };
+  const invites = (await Promise.all(within.flatMap((workspace) => meant.emails.map(async (email) => (await deps.linear.openInvites(email, workspace)).map((invite) => ({ ...invite, workspace })))))).flat();
   const email = oneAddress(invites.map((invite) => invite.email));
   if (email === null) return refused('several_addresses', severalAddresses(meant.name, invites.map((invite) => invite.email)));
-  if (invites.length === 0) return refused('no_invite', `${meant.name} has no open Linear invite${asked === undefined ? '' : ' there'}.`);
+  if (invites.length === 0) return refused('no_invite', `${meant.name} has no open Linear invite${nowhere(asked, within, left)}`);
   const found: Found = { places: [], left: [], already: [] };
   for (const { id, workspace } of invites) {
     const right = await inviteCancelRight(factsOf(deps), askerId, { id, email });
     if (right.allowed) found.places.push({ do: 'cancel_invite', workspace, inviteId: id });
     else found.left.push(notIncluded(right, meant.name, workspace));
   }
+  found.left.push(...left);
   return { ...found, email };
 }
 
@@ -233,8 +273,11 @@ async function accountPlaces(deps: PeopleToolDeps, call: Exclude<PeopleCall, { n
   const teams = call.name === 'linear_remove' ? await Promise.all(call.teams.map((team) => deps.team(team))) : [];
   const workspaces = call.name === 'linear_remove' ? [...new Set(teams.map(({ id }) => id.slice(0, id.indexOf(':'))))] : workspacesMeant(call.workspaces, labels);
   if ('refused' in workspaces) return workspaces;
-  const accounts = (await Promise.all(workspaces.flatMap((workspace) => meant.emails.map(async (email) => ({ workspace, account: await deps.linear.accountByEmail(email, workspace) }))))).filter((entry): entry is { workspace: string; account: LinearAccount } => entry.account !== null);
-  if (accounts.length === 0) return refused('no_account', `${meant.name} has no Linear account${call.name !== 'linear_remove' && call.workspaces === undefined ? '' : ' there'}.`);
+  const { within, outside } = await inReach(deps, askerId, workspaces);
+  const left = outside.flatMap(({ workspace, right }) => (call.name === 'linear_remove' ? teams.filter(({ id }) => id.startsWith(`${workspace}:`)).map(({ name }) => notIncluded(right, meant.name, workspace, name)) : [notIncluded(right, meant.name, workspace)]));
+  if (within.length === 0) return { places: [], left, already: [], email: '' };
+  const accounts = (await Promise.all(within.flatMap((workspace) => meant.emails.map(async (email) => ({ workspace, account: await deps.linear.accountByEmail(email, workspace) }))))).filter((entry): entry is { workspace: string; account: LinearAccount } => entry.account !== null);
+  if (accounts.length === 0) return refused('no_account', `${meant.name} has no Linear account${nowhere(call.name === 'linear_remove' ? call.teams : call.workspaces, within, left)}`);
   const email = oneAddress(accounts.map(({ account }) => account.email));
   if (email === null) return refused('several_addresses', severalAddresses(meant.name, accounts.map(({ account }) => account.email)));
   const others = [...new Set(accounts.map(({ account }) => linearName(account)).filter((name) => !meant.fits(name)))];
@@ -245,11 +288,12 @@ async function accountPlaces(deps: PeopleToolDeps, call: Exclude<PeopleCall, { n
     else if (call.name === 'linear_suspend') await suspensionAt(deps, found, askerId, workspace, account);
     else await returnAt(deps, found, askerId, workspace, account);
   }
-  for (const workspace of workspaces.filter((label) => !accounts.some((entry) => entry.workspace === label))) {
+  for (const workspace of within.filter((label) => !accounts.some((entry) => entry.workspace === label))) {
     if (call.name === 'linear_remove' || call.workspaces !== undefined) {
       found.left.push({ person: meant.name, say: (who) => `Not included: ${workspaceShown(workspace)}, ${who === null ? 'no' : `${who} has no`} account there.` });
     }
   }
+  found.left.push(...left);
   return { ...found, email };
 }
 

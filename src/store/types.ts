@@ -92,7 +92,7 @@ export interface ActionLogEntry {
   outcome: ActionOutcome;
   /** The pending action (card) the row is about. */
   actionId?: string;
-  /** The step of a linear_batch card, counted from 1 as the card shows it. */
+  /** The step of a linear_batch card, or the place of a card about a person that has several, counted from 1 as the card shows it. */
   step?: number;
   /** The id a new Linear issue or comment was sent with, and the hash of its content; for a deleted issue the id its row is settled by. */
   writeId?: string;
@@ -772,6 +772,15 @@ export interface RegisterFields {
   role: string | null;
 }
 
+/** What the audit log holds of one step of a card; the step is null for a row about the whole card. */
+export interface LoggedStep {
+  step: number | null;
+  outcome: ActionOutcome;
+}
+
+/** `emailBy` of an address that was written while an older build did not keep its writer: it may have been anybody. */
+export const EMAIL_WRITER_UNKNOWN = 0;
+
 export interface RegisterPerson extends RegisterFields {
   id: string;
   /** The Linear user id the Linear sync matched or inserted; survives an email edit. */
@@ -781,7 +790,7 @@ export interface RegisterPerson extends RegisterFields {
   telegramIdByUsername: boolean;
   source: RegisterSource;
   updatedBy: number | null;
-  /** Who last wrote the email; null without one ever written, and when a sync or the start wrote it. */
+  /** Who last wrote the email; null without one ever written, and when a sync or the start wrote it; EMAIL_WRITER_UNKNOWN when nobody knows. */
   emailBy: number | null;
   createdAt: Date;
   updatedAt: Date;
@@ -1081,10 +1090,10 @@ export interface Store extends ReminderStore {
    */
   openWriteId(query: { telegramUserId: number; writeKey: string; since: Date }): Promise<string | null>;
   /**
-   * The step (null for a row about the whole card) of every audit row that holds the outcome of a run of this card:
-   * done, failed, unconfirmed, interrupted or cancelled. A refused press is no outcome of a run.
+   * The step (null for a row about the whole card) and outcome of every audit row that holds the outcome of a run of
+   * this card: done, failed, unconfirmed, interrupted or cancelled. A refused press is no outcome of a run.
    */
-  loggedSteps(actionId: string): Promise<(number | null)[]>;
+  loggedSteps(actionId: string): Promise<LoggedStep[]>;
   recordUsage(entry: UsageEntry): Promise<void>;
   /** Sum of `costMicroUsd` of the usage of one pool recorded at or after `since`. */
   costSince(since: Date, pool: SpendPool): Promise<number>;
