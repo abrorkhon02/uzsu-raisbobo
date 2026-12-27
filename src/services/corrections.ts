@@ -427,7 +427,7 @@ function newVersion(next: ActionPayload, nextTitles: readonly string[], old: Act
   // A routine card holds one thing, and its change is the answer to what should change: "also on Friday" asks for no second one.
   if (old.kind === 'save_routine' && next.kind === 'save_routine') return !onOtherThings(steps, kept);
   const adds = ADDS.test(own);
-  if (isAboutPerson(old) && isAboutPerson(next) && !adds && !ASKS_TO_ADD.test(own)) return true;
+  if (isAboutPerson(old) && isAboutPerson(next) && !adds && !ASKS_TO_ADD.test(own) && !OPENS_JOINING.test(own)) return true;
   if (writesAll(steps, kept, adds)) return true;
   if (leavesOut(next, old, own)) return true;
   const joins = OPENS_JOINING.test(own) || (JOINS.test(own) && !holdsTitles(nextTitles, titles.filter(stays)));

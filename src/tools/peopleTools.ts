@@ -97,8 +97,8 @@ export function isCardPerson(person: string, { email, name }: CardPerson): boole
 
 /**
  * Why the card under change may not stay for its person `kept`, null when it may. The model says that it stays, so the
- * words are read too: they must not name somebody else, by an address or by a name in the register or people.json, unless
- * they name `kept` as well. Of two people the words fit, the one more of whose name is written is the one named.
+ * words are read too: they must not name somebody else, by an address or by a name in the register or people.json, not
+ * even beside `kept`, since "replace A with B" names both. A name the two share names nobody else.
  */
 export async function namesAnother({ people, store }: Pick<PeopleToolDeps, 'people' | 'store'>, typed: string, kept: CardPerson): Promise<{ refused: string; reason: string } | null> {
   const email = kept.email.toLowerCase();
@@ -112,7 +112,7 @@ export async function namesAnother({ people, store }: Pick<PeopleToolDeps, 'peop
     ...people.all.map((person) => ({ name: person.name, email: person.linearEmail, words: written(person.name, person.telegramUsername) })),
   ];
   const own = new Set([...(EMAIL.test(kept.name) ? [] : written(kept.name)), ...known.flatMap((other) => (other.email?.toLowerCase() === email ? other.words : []))]);
-  const others = [...new Set(known.filter((other) => other.email?.toLowerCase() !== email && other.words.length > own.size && [...own].every((word) => other.words.includes(word))).map(({ name }) => name))];
+  const others = [...new Set(known.filter((other) => other.email?.toLowerCase() !== email && other.words.some((word) => !own.has(word))).map(({ name }) => name))];
   if (others.length > 0) return refused('other_person', `The message names somebody other than the person of the card: ${others.slice(0, 8).join(', ')}. Give the person it names, or ask which one they mean, by full name or email address.`);
   if (parts.some((part) => EMAIL.test(part))) return refused('other_person', 'The message holds the address of somebody other than the person of the card. Give that address as the person, or ask whom they mean.');
   return null;

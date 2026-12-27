@@ -1881,20 +1881,11 @@ describe('words typed in the field of a waiting card about a person', () => {
     expect(w.sent()).toEqual([sent]);
   });
 
-  it('stay for the person when they name them beside somebody else', async () => {
-    const w = await workspaces({ app: true });
-    const old = await typedCard(w, TG.amina, 'suspend Rustam Testov', SUSPEND);
-
-    const now = await typedCard(w, TG.amina, 'Rustam, not Newcomer, and only in UK_OPS', { name: 'linear_suspend', input: { person: 'same', workspaces: ['UK_OPS'] } }, changeOf(old));
-
-    expect((await listed(w, TG.amina)).map(({ id, state }) => [id, state])).toEqual([[old.id, 'changed'], [now.id, 'waiting']]);
-    expect(w.h.tg.cardsIn(TG.amina.id).at(-1)!.text).toContain('Rustam Testov (rustam@example.test)');
-  });
-
   it.each<[string, string, string, ModelCall, string, ModelCall, 'changed' | 'waiting']>([
     ['end', 'a suspension', 'suspend Rustam Testov', SUSPEND, 'no, Malika, and only in UK_OPS', { name: 'linear_suspend', input: { person: 'Malika Yusupova', workspaces: ['UK_OPS'] } }, 'changed'],
     ['end', 'an invite', `invite ${STRANGER} to EV`, inviteTo(STRANGER, 'EV'), 'no, Newcomer to UKE', inviteTo('Newcomer Test', 'UKE'), 'changed'],
     ['leave', 'a suspension', 'suspend Rustam Testov', SUSPEND, 'also Malika, in UK_OPS', { name: 'linear_suspend', input: { person: 'Malika Yusupova', workspaces: ['UK_OPS'] } }, 'waiting'],
+    ['leave', 'a suspension joined by one more', 'suspend Rustam Testov', SUSPEND, 'and Malika in UK_OPS', { name: 'linear_suspend', input: { person: 'Malika Yusupova', workspaces: ['UK_OPS'] } }, 'waiting'],
     ['leave', 'an invite', `invite ${STRANGER} to EV`, inviteTo(STRANGER, 'EV'), 'also Newcomer to UKE', inviteTo('Newcomer Test', 'UKE'), 'waiting'],
   ])('%s the card of %s when another person is typed on it as the words ask', async (_end, _what, words, first, change, second, state) => {
     const w = await workspaces({ app: true });
@@ -1926,6 +1917,7 @@ describe('words typed in the field of a waiting card about a person', () => {
     ['that names nobody while the model names another person', (w, own) => typed(w, TG.amina, 'only the Events one', { name: 'linear_suspend', input: { person: 'Newcomer Test' } }, changeOf(own)), [200, PEOPLE_NOT_NAMED]],
     ['of an invite that names nobody while the model names another person', async (w) => typed(w, TG.amina, 'only the UK one', inviteTo('Rustam Testov', 'UKE'), changeOf(await typedCard(w, TG.amina, `invite ${STRANGER} to EV`, inviteTo(STRANGER, 'EV')))), [200, PEOPLE_NOT_NAMED]],
     ['that names somebody else while the model keeps the person', (w, own) => typed(w, TG.amina, 'no, Newcomer', { name: 'linear_suspend', input: { person: 'same' } }, changeOf(own)), [200, OTHER_NAMED]],
+    ['that puts somebody else in the place of the person while the model keeps the person', (w, own) => typed(w, TG.amina, 'replace Rustam with Newcomer', { name: 'linear_suspend', input: { person: 'same' } }, changeOf(own)), [200, OTHER_NAMED]],
     ['that holds the address of somebody else while the model keeps the person', (w, own) => typed(w, TG.amina, `no, ${STRANGER}`, { name: 'linear_suspend', input: { person: 'same' } }, changeOf(own)), [200, OTHER_ADDRESS]],
     ['that holds another address beside the name of the kept person while the model keeps the person', (w, own) => typed(w, TG.amina, `Rustam is ${STRANGER}`, { name: 'linear_suspend', input: { person: 'same' } }, changeOf(own)), [200, OTHER_ADDRESS]],
     ['of an invite that names somebody else while the model keeps the person', async (w) => typed(w, TG.amina, 'no, Rustam', inviteTo('same', 'EV'), changeOf(await typedCard(w, TG.amina, `invite ${STRANGER} to EV`, inviteTo(STRANGER, 'EV')))), [200, OTHER_NAMED.replace('Newcomer Test', 'Rustam Testov')]],
