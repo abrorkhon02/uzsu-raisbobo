@@ -297,6 +297,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     task_choices: perPerson(SETTINGS_LIMIT),
     task_change: taskWrites(),
     task_undo: taskWrites(),
+    task_delete: taskWrites(),
     task_teams: perPerson(SETTINGS_LIMIT),
     task_create: taskWrites(),
   };

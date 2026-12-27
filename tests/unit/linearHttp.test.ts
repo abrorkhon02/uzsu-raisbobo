@@ -304,6 +304,34 @@ describe('HttpLinearClient', () => {
     expect(sent[1]!.variables).toEqual({ input: { teamId: 't1', title: 'New', labelIds: ['l1', 'l3'] } });
   });
 
+  it('moves an issue to the trash and back without ever asking for a permanent delete, and reads one that is there', async () => {
+    const { linear, sent } = client([
+      json({ data: { issueDelete: { success: true } } }),
+      json({ data: { issue: { ...ISSUE, trashed: true, archivedAt: '2026-11-18T10:00:00.000Z' } } }),
+      json({ data: { issueUnarchive: { success: true } } }),
+    ]);
+
+    await linear.deleteIssue('uuid-1');
+    expect(await linear.getIssueOrRemoved('uuid-1')).toMatchObject({ id: 'uuid-1', trashed: true });
+    await linear.restoreIssue('uuid-1');
+
+    expect(sent.map(({ query, variables }) => [/issue(?:Delete|Unarchive)?\(id: \$id[^)]*\)/.exec(query)?.[0], variables])).toEqual([
+      ['issueDelete(id: $id)', { id: 'uuid-1' }],
+      ['issue(id: $id)', { id: 'uuid-1' }],
+      ['issueUnarchive(id: $id)', { id: 'uuid-1' }],
+    ]);
+  });
+
+  it('counts the sub-issues of every level and page, without the removed ones, and never gives a count it could not read whole', async () => {
+    const page = (ids: string[], next: string | null = null, extra: object[] = []) =>
+      json({ data: { issues: { nodes: [...ids.map((id) => ({ id, trashed: null, archivedAt: null })), ...extra], pageInfo: { hasNextPage: next !== null, endCursor: next } } } });
+    const { linear, sent } = client([page(['a'], 'more', [{ id: 'x', trashed: true, archivedAt: '2026-11-18T10:00:00.000Z' }]), page(['b']), page(['c']), page([]), json({ data: { issues: { nodes: [] } } })]);
+
+    expect(await linear.countSubIssues('uuid-1')).toBe(3);
+    expect(sent.map(({ variables }) => [variables.ids, variables.after])).toEqual([[['uuid-1'], null], [['uuid-1'], 'more'], [['a', 'b'], null], [['c'], null]]);
+    await expect(linear.countSubIssues('uuid-1')).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+  });
+
   it('rejects an unsuccessful mutation', async () => {
     const { linear } = client([json({ data: { issueUpdate: { success: false } } })]);
 

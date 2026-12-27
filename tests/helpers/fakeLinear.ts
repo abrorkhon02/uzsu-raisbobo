@@ -28,7 +28,7 @@ import {
 // test can prove that nothing was written.
 
 export interface Mutation {
-  method: 'updateIssue' | 'addComment' | 'createIssue' | 'addTeamMember' | 'addProjectMember' | 'inviteToWorkspace';
+  method: 'updateIssue' | 'deleteIssue' | 'restoreIssue' | 'addComment' | 'createIssue' | 'addTeamMember' | 'addProjectMember' | 'inviteToWorkspace';
   args: unknown[];
 }
 
@@ -164,6 +164,8 @@ export class FakeLinear implements LinearClient {
   /** While set, the answer to the next create or comment is lost; one that is new lands. */
   loseNextAnswer = false;
   private nextNumber = 100;
+  /** Child issue id to its parent's. */
+  readonly parents: Record<string, string> = {};
 
   /** How the send of an id Linear holds failed: with its answer lost while `loseNextAnswer` is set, else refused. */
   private foundAfter(): FoundAfter {
@@ -229,7 +231,27 @@ export class FakeLinear implements LinearClient {
     this.reads.push('getIssue');
     this.check();
     const found = this.issues.find((i) => i.id === idOrIdentifier || i.identifier === idOrIdentifier.toUpperCase());
+    // Like the HTTP client: Linear answers with a removed issue, and the client gives none.
+    return Promise.resolve(found && found.trashed !== true && !found.archivedAt ? { ...found } : null);
+  }
+
+  getIssueOrRemoved(issueId: string): Promise<LinearIssue | null> {
+    this.reads.push('getIssueOrRemoved');
+    this.check();
+    const found = this.issues.find((i) => i.id === issueId);
     return Promise.resolve(found ? { ...found } : null);
+  }
+
+  /** The issues below this one, removed ones left out as Linear leaves them out. */
+  private below(issueId: string): LinearIssue[] {
+    const children = this.issues.filter((i) => this.parents[i.id] === issueId && i.trashed !== true);
+    return children.flatMap((child) => [child, ...this.below(child.id)]);
+  }
+
+  countSubIssues(issueId: string): Promise<number> {
+    this.reads.push('countSubIssues');
+    this.check();
+    return Promise.resolve(this.below(issueId).length);
   }
 
   listComments(issueId: string, limit: number): Promise<LinearComment[]> {
@@ -455,5 +477,35 @@ export class FakeLinear implements LinearClient {
     if (id !== undefined) this.landed.set(id, created);
     this.lose();
     return created;
+  }
+
+  /** The issues that went to the trash with each deleted one. */
+  private readonly wentWith = new Map<string, LinearIssue[]>();
+
+  /** As the real Linear does it: every level goes, and a repeat succeeds and changes nothing. */
+  async deleteIssue(issueId: string, authorize?: Authorize): Promise<void> {
+    if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+    this.mutations.push({ method: 'deleteIssue', args: [issueId] });
+    this.check('deleteIssue');
+    await this.gate;
+    const issue = this.issues.find((candidate) => candidate.id === issueId);
+    if (issue === undefined) throw new LinearError('Entity not found: Issue', 'NOT_FOUND');
+    if (issue.trashed !== true) {
+      const gone = [issue, ...this.below(issueId)];
+      this.wentWith.set(issueId, gone);
+      for (const each of gone) Object.assign(each, { trashed: true, archivedAt: '2026-11-08T12:00:00.000Z' });
+    }
+    this.lose();
+  }
+
+  /** As the real Linear does it: every level comes back, and a repeat succeeds and changes nothing. */
+  async restoreIssue(issueId: string, authorize?: Authorize): Promise<void> {
+    if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+    this.mutations.push({ method: 'restoreIssue', args: [issueId] });
+    this.check('restoreIssue');
+    await this.gate;
+    for (const each of this.wentWith.get(issueId) ?? []) Object.assign(each, { trashed: false, archivedAt: null });
+    this.wentWith.delete(issueId);
+    this.lose();
   }
 }

@@ -263,4 +263,24 @@ export class FakeLinear implements LinearClient {
   createIssue(_input: NewIssue): Promise<CreatedIssue> {
     return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
   }
+
+  /** Not used by the reminder features. */
+  deleteIssue(): Promise<void> {
+    return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
+  }
+
+  /** Not used by the reminder features. */
+  restoreIssue(): Promise<void> {
+    return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
+  }
+
+  /** Not used by the reminder features. */
+  getIssueOrRemoved(): Promise<LinearIssue | null> {
+    return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
+  }
+
+  /** Not used by the reminder features. */
+  countSubIssues(): Promise<number> {
+    return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
+  }
 }

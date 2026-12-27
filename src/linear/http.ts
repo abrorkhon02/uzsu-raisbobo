@@ -35,6 +35,8 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const DEFAULT_RETRY_AFTER_SECONDS = 2;
 const MAX_RETRY_AFTER_SECONDS = 30;
 const PAGE_SIZE = 100;
+/** Sub-issues read in one page, and parents asked for at once; Linear allows no more. */
+const SUB_ISSUES_PAGE = 250;
 /** Pages read for a list that is filtered after Linear answered (views, projects by status). */
 const MAX_FILTER_PAGES = 5;
 
@@ -765,8 +767,71 @@ export class HttpLinearClient implements LinearClient {
     );
   }
 
+  async deleteIssue(issueId: string, authorize?: Authorize): Promise<void> {
+    const data = await this.mutate<{ issueDelete?: { success?: boolean } }>('mutation DeleteIssue($id: String!) { issueDelete(id: $id) { success } }', { id: issueId }, authorize);
+    settle('issueDelete', data.issueDelete?.success);
+  }
+
+  async restoreIssue(issueId: string, authorize?: Authorize): Promise<void> {
+    const data = await this.mutate<{ issueUnarchive?: { success?: boolean } }>('mutation RestoreIssue($id: String!) { issueUnarchive(id: $id) { success } }', { id: issueId }, authorize);
+    settle('issueUnarchive', data.issueUnarchive?.success);
+  }
+
+  async getIssueOrRemoved(issueId: string): Promise<LinearIssue | null> {
+    let data: { issue?: unknown };
+    try {
+      data = await this.request<{ issue?: unknown }>(`query IssueOrRemoved($id: String!) { issue(id: $id) { ${ISSUE_FIELDS} description } }`, { id: issueId });
+    } catch (error) {
+      if (error instanceof LinearError && error.code === 'NOT_FOUND') return null;
+      throw error;
+    }
+    if (data.issue === null) return null;
+    const issue = parseIssue(data.issue);
+    if (issue === null) throw new LinearError('unexpected issue answer', 'BAD_RESPONSE');
+    return issue;
+  }
+
+  async countSubIssues(issueId: string): Promise<number> {
+    const seen = new Set([issueId]);
+    let level = [issueId];
+    while (level.length > 0) {
+      const below: string[] = [];
+      for (let at = 0; at < level.length; at += SUB_ISSUES_PAGE) {
+        const ids = level.slice(at, at + SUB_ISSUES_PAGE);
+        let after: string | null = null;
+        do {
+          const data: { issues?: unknown } = await this.request(
+            `query SubIssues($ids: [ID!], $first: Int!, $after: String) {
+               issues(filter: { parent: { id: { in: $ids } } }, first: $first, after: $after) {
+                 nodes { id trashed archivedAt }
+                 pageInfo { hasNextPage endCursor }
+               }
+             }`,
+            { ids, first: SUB_ISSUES_PAGE, after },
+          );
+          const page = asObject(data.issues);
+          const info = asObject(page?.pageInfo);
+          const next = str(info?.endCursor);
+          // A count that may be too low would let more go than the person was told.
+          if (!Array.isArray(page?.nodes) || typeof info?.hasNextPage !== 'boolean' || (info.hasNextPage && next === null)) throw new LinearError('unexpected sub-issue answer', 'BAD_RESPONSE');
+          for (const value of page.nodes) {
+            const node = asObject(value);
+            const id = str(node?.id);
+            if (id === null) throw new LinearError('unexpected sub-issue answer', 'BAD_RESPONSE');
+            if (node?.trashed === true || str(node?.archivedAt) !== null || seen.has(id)) continue;
+            seen.add(id);
+            below.push(id);
+          }
+          after = info.hasNextPage ? next : null;
+        } while (after !== null);
+      }
+      level = below;
+    }
+    return seen.size - 1;
+  }
+
   /**
-   * One issue mutation (issueCreate, issueUpdate, commentCreate). `authorize` is the last await before every send
+   * One issue mutation (issueCreate, issueUpdate, issueDelete, issueUnarchive, commentCreate). `authorize` is the last await before every send
    * attempt, the retry after a rate limit included; a false answer throws ACCESS_LAPSED with nothing sent. A failure after the send whose outcome is unknown carries `mayHaveWritten`.
    */
   private async mutate<T>(query: string, variables: Record<string, unknown>, authorize: Authorize | undefined): Promise<T> {

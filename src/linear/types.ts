@@ -324,12 +324,23 @@ export interface LinearClient {
    */
   addComment(issueId: string, body: string, authorize?: Authorize, id?: string): Promise<'added' | FoundAfter>;
   createIssue(issue: NewIssue, authorize?: Authorize): Promise<CreatedIssue>;
+  /**
+   * Moves an issue and its sub-issues of every level to Linear's trash, where they stay for 30 days. Never deletes for
+   * good. Succeeds again for an issue that is in the trash already.
+   */
+  deleteIssue(issueId: string, authorize?: Authorize): Promise<void>;
+  /** Brings a deleted issue and the sub-issues that went with it back out of the trash; succeeds again when repeated. */
+  restoreIssue(issueId: string, authorize?: Authorize): Promise<void>;
+  /** One issue by UUID as `getIssue` gives it, one in the trash or the archive included (`trashed`, `archivedAt`); null when Linear holds none. */
+  getIssueOrRemoved(issueId: string): Promise<LinearIssue | null>;
+  /** How many issues stand below this one over all levels, those in the trash or the archive left out. */
+  countSubIssues(issueId: string): Promise<number>;
 }
 
 /**
  * A failed Linear call. The message never carries the API key. `mayHaveWritten` is set only where a mutation (a grant:
  * teamMembershipCreate, projectUpdate, organizationInviteCreate; or an issue mutation: issueCreate, issueUpdate,
- * commentCreate) was sent and its outcome is unknown or it was applied:
+ * issueDelete, issueUnarchive, commentCreate) was sent and its outcome is unknown or it was applied:
  * Linear unreachable, an HTTP 5xx, an unreadable answer, an answer without an explicit `success`, or a failure after a
  * confirmed write. An explicit `success: false`, a GraphQL error, a lapsed exec check and any read before the send
  * leave it false. `notLanded` is set where a create sent under an id of the caller's was refused and a completed lookup

@@ -295,6 +295,12 @@ export class Access {
     return inMembersGroup === 'unknown' ? null : { kind: inMembersGroup === 'allowed' ? 'member' : 'none' };
   }
 
+  /** Whether the register names this person as its owner or one of its leaders. It says nothing about their groups: `provenTier` does. */
+  isNamedLeader(userId: number): boolean {
+    const { owner, leaders = [] } = this.options.register;
+    return userId === owner || leaders.some((leader) => leader.telegramId === userId);
+  }
+
   /** The tier of a user right now: every lookup asked of Telegram past the cache, and a failed exec-group lookup gives no tier. */
   async freshTier(userId: number): Promise<Tier> {
     return this.tier(userId, { fresh: true, conclusive: true });

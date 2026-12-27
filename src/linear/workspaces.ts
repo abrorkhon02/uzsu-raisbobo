@@ -370,6 +370,29 @@ export class WorkspaceLinearClient implements LinearClient {
     return { ...created, id: prefixId(target.workspace.label, created.id) };
   }
 
+  async deleteIssue(issueId: string, authorize?: Authorize): Promise<void> {
+    const target = this.decode(issueId);
+    await target.workspace.client.deleteIssue(target.rawId, authorize);
+  }
+
+  async restoreIssue(issueId: string, authorize?: Authorize): Promise<void> {
+    const target = this.decode(issueId);
+    await target.workspace.client.restoreIssue(target.rawId, authorize);
+  }
+
+  async getIssueOrRemoved(issueId: string): Promise<LinearIssue | null> {
+    const at = issueId.indexOf(':');
+    if (at <= 0 || at === issueId.length - 1 || !this.byLabelLower.has(issueId.slice(0, at).toLowerCase())) return null;
+    const target = this.decode(issueId);
+    const issue = await target.workspace.client.getIssueOrRemoved(target.rawId);
+    return issue === null ? null : prefixIssue(target.workspace.label, issue);
+  }
+
+  async countSubIssues(issueId: string): Promise<number> {
+    const target = this.decode(issueId);
+    return target.workspace.client.countSubIssues(target.rawId);
+  }
+
   /** Splits a prefixed id and rejects a prefix that names no configured workspace. */
   private decode(id: string): Decoded {
     const at = id.indexOf(':');

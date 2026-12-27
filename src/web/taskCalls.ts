@@ -8,11 +8,12 @@ import { emailId } from '../linear/workspaces';
 import { logError, type Logger } from '../logger';
 import { PERSON_ISSUE_LIMIT, isAssignedTo, isDoneState, isOpen, isRemoved, orderTasks, snapshotOf } from '../reminders/issues';
 import { ownTask, stillOwnTask, taskOwner } from '../reminders/ownTask';
+import type { AnswerRank } from '../store/types';
 import { truncate } from '../text';
 import type { ChatOutcome } from './chat';
 import { admitted, isId } from './noteCalls';
 
-export const TASK_ACTIONS = ['tasks', 'task', 'task_state', 'task_comment', 'task_choices', 'task_change', 'task_undo', 'task_teams', 'task_create'] as const;
+export const TASK_ACTIONS = ['tasks', 'task', 'task_state', 'task_comment', 'task_choices', 'task_change', 'task_undo', 'task_delete', 'task_teams', 'task_create'] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 export const isTaskAction = (action: string): action is TaskAction => (TASK_ACTIONS as readonly string[]).includes(action);
 export type TaskCall = (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>;
@@ -52,6 +53,9 @@ export function statusOfState(state: LinearState, doneStateName: string): TaskSt
   }
 }
 
+/** Whether this person may delete their own tasks: a leader the register names, or its owner, while they are an exec. */
+export const deletesTasks = (access: Pick<AnswerTurnDeps['access'], 'isNamedLeader'>, userId: number, rank: AnswerRank): boolean => rank === 'exec' && access.isNamedLeader(userId);
+
 interface ShownTask {
   id: string;
   title: string;
@@ -81,7 +85,7 @@ function shownTask(issue: LinearIssue, today: IsoDate, status: TaskStatus): Show
 }
 
 /** A task as the list holds it, with what it is filtered and sorted by. */
-function listedTask(issue: LinearIssue, today: IsoDate, status: TaskStatus) {
+function listedTask(issue: LinearIssue, today: IsoDate, status: TaskStatus, mayDelete: boolean) {
   const at = issue.id.indexOf(':');
   return {
     ...shownTask(issue, today, status),
@@ -91,6 +95,7 @@ function listedTask(issue: LinearIssue, today: IsoDate, status: TaskStatus) {
     identifier: issue.identifier,
     // For Copy link, Open in Linear and Ask Rais from the list's menu.
     url: issue.url,
+    ...(mayDelete ? { mayDelete } : {}),
   };
 }
 
@@ -175,7 +180,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
   return {
     /** The person's tasks in every workspace: open ones in their groups and what they finished lately. A read that failed anywhere is `down`, never a shorter list. */
     tasks: (userId) =>
-      admitted(access, userId, async () => {
+      admitted(access, userId, async (rank) => {
         if (!mayCall('tasks', userId)) return { kind: 'limited' };
         let listed: { open: LinearIssue[]; completed: LinearIssue[] } | null;
         try {
@@ -185,6 +190,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
           return { kind: 'ok', body: { state: 'down' } };
         }
         if (listed === null) return { kind: 'ok', body: { state: 'none' } };
+        const mayDelete = deletesTasks(access, userId, rank);
         const now = clock();
         const today = berlinDate(now);
         const nowMs = now.getTime();
@@ -193,7 +199,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
         const shownOpen = ordered.slice(0, TASKS_SHOWN_MAX);
         const groups: { key: TaskStatus; tasks: ReturnType<typeof listedTask>[] }[] = [];
         for (const key of OPEN_TASK_GROUPS) {
-          const tasks = shownOpen.filter((issue) => statusOfState(issue.state, doneStateName) === key).map((issue) => listedTask(issue, today, key));
+          const tasks = shownOpen.filter((issue) => statusOfState(issue.state, doneStateName) === key).map((issue) => listedTask(issue, today, key, mayDelete));
           if (tasks.length > 0) groups.push({ key, tasks });
         }
         const doneTasks = listed.completed
@@ -203,7 +209,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
           })
           .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.identifier.localeCompare(b.identifier, 'en', { numeric: true }))
           .slice(0, DONE_SHOWN_MAX)
-          .map((issue) => listedTask(issue, today, 'done'));
+          .map((issue) => listedTask(issue, today, 'done', mayDelete));
         if (doneTasks.length > 0) groups.push({ key: 'done', tasks: doneTasks });
         const late = open.filter((issue) => issue.dueDate !== null && issue.dueDate < today).length;
         return {
@@ -222,7 +228,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
       }),
 
     task: (userId, { id }) =>
-      admitted(access, userId, async () => {
+      admitted(access, userId, async (rank) => {
         if (!mayCall('task', userId)) return { kind: 'limited' };
         if (!isTaskId(id)) return REFUSED;
         try {
@@ -249,6 +255,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
                 version: textVersion(issue),
                 states: statesForChoice(states, doneStateName),
                 stateId: issue.state.id,
+                ...(deletesTasks(access, userId, rank) ? { mayDelete: true } : {}),
                 comments: shownComments(comments).map((comment) => ({ ...comment, text: truncate(comment.text, TASK_TEXT_MAX) })),
               },
             },

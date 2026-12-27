@@ -25,10 +25,11 @@ import type {
   CalendarMeetingChange,
   NewCalendarMeeting,
   NewCalendarLinkRequest,
-  PendingKind,
   ActionFactOutcome,
   ActionFactSave,
   ActionLogEntry,
+  ActionOutcome,
+  LoggedKind,
   ApplicationCursor,
   ApplicationCursorPosition,
   ApplicationDelivery,
@@ -303,7 +304,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve();
   }
 
-  countChanges(query: { telegramUserId: number; since: Date; kinds: readonly PendingKind[]; excludeId?: string; countRunning?: boolean }): Promise<number> {
+  countChanges(query: { telegramUserId: number; since: Date; kinds: readonly LoggedKind[]; excludeId?: string; countRunning?: boolean }): Promise<number> {
     const done = this.actionLog.filter(
       (e) => e.telegramUserId === query.telegramUserId && query.kinds.includes(e.kind) && (e.outcome === 'done' || e.outcome === 'unconfirmed') && e.at >= query.since,
     ).length;
@@ -314,6 +315,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
             (p) => p.telegramUserId === query.telegramUserId && query.kinds.includes(p.kind) && p.state === 'running' && p.id !== query.excludeId,
           ).length;
     return Promise.resolve(done + running);
+  }
+
+  settleAction({ telegramUserId, writeId, outcome }: { telegramUserId: number; writeId: string; outcome: ActionOutcome }): Promise<void> {
+    for (const entry of this.actionLog) if (entry.telegramUserId === telegramUserId && entry.writeId === writeId) entry.outcome = outcome;
+    return Promise.resolve();
   }
 
   openWriteId(query: { telegramUserId: number; writeKey: string; since: Date }): Promise<string | null> {
