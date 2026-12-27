@@ -10,7 +10,7 @@ import { hasNoAt, STORED_USERNAME_PATTERN } from '../register/fields';
 import { ROUTINE_TEXT_MAX, ROUTINE_TITLE_MAX } from '../skills/types';
 import { MAX_STATUS_ROUND_ISSUES, STATUS_ROUND_REPORT_DAYS } from '../statusRoundRules';
 import { REGISTER_COUNTRIES } from '../store/types';
-import { singleLine, textBlock } from '../text';
+import { joinedTextBlock, singleLine, textBlock } from '../text';
 
 // The tools offered to the model: JSON Schemas for the API, and zod schemas
 // that validate every input before anything runs. The list and its order
@@ -232,10 +232,10 @@ const registerCountry = z.enum(REGISTER_COUNTRIES as unknown as [string, ...stri
 const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
 /** A multi-line text: line breaks kept, other control and format characters removed, then length-checked. */
-function blockText(field: string, max: number) {
+function blockText(field: string, max: number, clean: (text: string) => string = textBlock) {
   return z
     .string({ error: `${field} must be a string` })
-    .transform(textBlock)
+    .transform(clean)
     .pipe(z.string().min(1, `${field} must not be empty`).max(max, `${field} must be at most ${max} characters`));
 }
 
@@ -450,11 +450,12 @@ export const inputSchemas = {
       .array(blockText('line', MAX_NOTION_TEXT_CHARS), { error: 'lines must be a list of lines' })
       .min(1, 'give at least one line')
       .max(MAX_NOTION_REMOVED_LINES, `give at most ${MAX_NOTION_REMOVED_LINES} lines`),
+    under: lineText('under', MAX_NOTION_TEXT_CHARS).optional(),
   }),
   notion_change_text: z.object({
     page: z.string({ error: 'page must be a string' }).trim().min(1, 'page must not be empty').max(MAX_KNOWLEDGE_ID_CHARS, `page must be at most ${MAX_KNOWLEDGE_ID_CHARS} characters`),
-    old: blockText('old', MAX_NOTION_TEXT_CHARS),
-    new: blockText('new', MAX_NOTION_TEXT_CHARS),
+    old: blockText('old', MAX_NOTION_TEXT_CHARS, joinedTextBlock),
+    new: blockText('new', MAX_NOTION_TEXT_CHARS, joinedTextBlock),
   }),
   notion_update_property: z.object({
     page: z.string({ error: 'page must be a string' }).trim().min(1, 'page must not be empty').max(MAX_KNOWLEDGE_ID_CHARS, `page must be at most ${MAX_KNOWLEDGE_ID_CHARS} characters`),
@@ -1347,13 +1348,14 @@ export const NOTION_EDIT_TOOLS: Anthropic.Tool[] = [
       properties: {
         page: { type: 'string', maxLength: MAX_KNOWLEDGE_ID_CHARS, description: 'Id or link of the indexed page.' },
         lines: { type: 'array', items: { type: 'string', maxLength: MAX_NOTION_TEXT_CHARS }, minItems: 1, maxItems: MAX_NOTION_REMOVED_LINES, description: 'The lines to remove, each as it stands on the page.' },
+        under: { type: 'string', maxLength: MAX_NOTION_TEXT_CHARS, description: 'The heading above these lines, when a line stands in more than one place. Of equal lines under it the last one is taken.' },
       },
       required: ['page', 'lines'],
     },
   },
   {
     name: 'notion_change_text',
-    description: `Propose changing words of one line of an indexed Notion page: old is replaced by new and the rest of the line stays. Rais reads the page as it is now; old must stand in one block only, once, so pass enough of the words around a short one, the same words in new. No email addresses in new. ${CONFIRM_NOTE}`,
+    description: `Propose changing words of one line of an indexed Notion page: old is replaced by new and the rest of the line stays. Rais reads the page as it is now; old must stand in one block only, once, so pass enough of the words around a short one, the same words in new. It never starts or ends inside a word or a number. Make one call per line: several changes to one line go together in its old and new. No email addresses in new. ${CONFIRM_NOTE}`,
     input_schema: {
       type: 'object',
       properties: {

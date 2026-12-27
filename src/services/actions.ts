@@ -4,7 +4,7 @@ import { higherRank, rankReaches, TIER_RANK, type Access, type LookupLog, type T
 import { berlinDate, type Clock } from '../clock';
 import { CANCEL_BUTTON, EDIT_QUESTION, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
-import { redactAddresses, withHeldTitles } from '../format/cardAddresses';
+import { HELD_WRITTEN, redactAddresses, withHeldTitles } from '../format/cardAddresses';
 import { filterLinks, filterPlainLinks, linkAllowed, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import { LinearError, type LinearClient, type LinearIssue } from '../linear/types';
@@ -14,10 +14,10 @@ import { logError, type Logger } from '../logger';
 import { applyInvitees, MeetingError, mayManage, startProblem, titleProblem, type Meetings } from '../calendar/meetings';
 import { KeyedLock } from '../keyedLock';
 import type { KnowledgeSource } from '../notion/sync';
-import { NotionError, NotionPartialWriteError, type NotionBlockNode, type NotionClient } from '../notion/types';
+import { NotionError, NotionPartialWriteError, type NotionBlock, type NotionBlockNode, type NotionClient } from '../notion/types';
 import { blocksToText } from '../notion/blocks';
-import { changedRichText, MAX_EDIT_BLOCKS, stillThere, withBlockText, withoutBlocks } from '../notion/lines';
-import { addsEmail, containsEmail, propertyBody, textToBlocks } from '../notion/write';
+import { changedRichText, MAX_EDIT_BLOCKS, stillThere, unchanged, withBlockText, withoutBlocks, type TextLine } from '../notion/lines';
+import { containsEmail, propertyBody, textToBlocks, unshownChange } from '../notion/write';
 import { MEMORY_MS, messageOrigins, type ChatMemory } from '../memory/chatMemory';
 import { CLOSED_ANSWER_LINE, drawnFromChats, joinOrigins, newDecision, oneGroup, originsJudge, type BoundTo, type OriginsJudge } from '../pages/pageAccess';
 import { pollTotalsOf } from './pollSnapshot';
@@ -38,6 +38,7 @@ import {
   isLeftOut,
   isMeetingAction,
   isNotionAction,
+  removedLines,
   shownNotionLine,
   IDEA_KINDS,
   MEETING_KINDS,
@@ -84,6 +85,16 @@ import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeId
 import { batchTitles, dropCancelled, notIncludedNote, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
 import { isRemoved } from '../reminders/issues';
 import type { People } from '../people';
+
+/** A read right before a write: what Notion does not give ends the card with nothing written. A block it no longer knows counts as changed. */
+async function readForWrite<T>(read: Promise<T>): Promise<T> {
+  try {
+    return await read;
+  } catch (error) {
+    if (!(error instanceof NotionError)) throw error;
+    throw new NotionRejection(error.status === 404 ? 'changed' : 'unread');
+  }
+}
 
 /** A Notion card the press refuses before writing: the page, the field or a line is no longer what the card showed. */
 class NotionRejection extends Error {
@@ -186,15 +197,15 @@ const memoryCardText = (payload: ActionPayload, text: string): string => (masked
 /** The most of a written text the memory of a done Notion card repeats. */
 const MAX_ADDED_IN_MEMORY = 300;
 
-/** What a done Notion text card wrote or took away, in words for memory. */
-function notionTextDone(payload: ActionPayload): string | null {
+/** What a done Notion text card wrote or took away, in words for memory. Of an addition that landed in part, nothing is known line by line. */
+function notionTextDone(payload: ActionPayload, note?: CardNote): string | null {
   switch (payload.kind) {
     case 'notion_append':
-      return `The text added: ${truncate(payload.text, MAX_ADDED_IN_MEMORY)}`;
+      return note === 'partial' ? null : `${HELD_WRITTEN.added}${truncate(payload.text, MAX_ADDED_IN_MEMORY)}`;
     case 'notion_remove_text':
-      return `The text removed: ${truncate(payload.blocks.map((block) => shownNotionLine(block.text)).join('\n'), MAX_ADDED_IN_MEMORY)}`;
+      return `${HELD_WRITTEN.removed}${truncate(removedLines(payload.blocks.slice(0, payload.partly?.gone)), MAX_ADDED_IN_MEMORY)}`;
     case 'notion_change_text':
-      return `The line now reads: ${truncate(shownNotionLine(payload.after), MAX_ADDED_IN_MEMORY)}`;
+      return `${HELD_WRITTEN.changed}${truncate(shownNotionLine(payload.after), MAX_ADDED_IN_MEMORY)}`;
     default:
       return null;
   }
@@ -204,14 +215,14 @@ function notionTextDone(payload: ActionPayload): string | null {
  * What memory keeps of a finished card's line. A done Notion text card also says what it wrote or took away, which the
  * line the person sees does not: without it the next question takes a line on the page for one still to be written.
  */
-const resultMemoryText = (payload: ActionPayload, state: CardState, shown: string): string => {
-  const written = state === 'done' ? notionTextDone(payload) : null;
+const resultMemoryText = (payload: ActionPayload, state: CardState, shown: string, note?: CardNote): string => {
+  const written = state === 'done' ? notionTextDone(payload, note) : null;
   return memoryCardText(payload, written === null ? shown : `${shown}\n${written}`);
 };
 
-/** The card's text as people see it, when the memory's differs in its addresses or adds the titles of a list. The store keeps it for a private chat only. */
+/** The card's text as people see it, when the memory's differs in its addresses or adds the titles of a list or a Notion text. The store keeps it for a private chat only. */
 const cardShownText = (payload: ActionPayload, memoryText: string, shown: string): string | null =>
-  (maskedCardKind(payload) || payload.kind === 'linear_batch') && memoryText !== shown ? shown : null;
+  (maskedCardKind(payload) || payload.kind === 'linear_batch' || isNotionAction(payload)) && memoryText !== shown ? shown : null;
 
 /** A change of a stopped run without an audit row: its step on a batch card, and the ids of a new issue or comment. */
 interface UnloggedChange {
@@ -1307,6 +1318,7 @@ export class ActionService {
         if (payload.kind === 'save_routine' && result.nextAt !== undefined) payload = { ...payload, nextAt: result.nextAt.toISOString() };
         note = foundNote(payload, ids, result) ?? note;
         if (result.targets !== undefined) targets = result.targets;
+        if (result.partly !== undefined && payload.kind === 'notion_remove_text') payload = { ...payload, partly: result.partly };
         if (result.partial) {
           note = 'partial';
           created = { url: result.partial.url, identifier: result.partial.id };
@@ -1737,7 +1749,8 @@ export class ActionService {
    * Otherwise nothing is written and the card says why. A write that lands
    * in part (a later request of a multi-request write failed) ends the card
    * as partly written with the page link. The page is re-read into the index
-   * afterwards, also after a partial write; a failed refresh is logged and
+   * afterwards, also after a partial write and when the answer to a write is
+   * lost; a failed refresh is logged and
    * never fails the write, and what was written or removed then changes the
    * stored copy too. The log carries the kind, the page id and the
    * outcome, never text.
@@ -1752,6 +1765,9 @@ export class ActionService {
     let pageId = payload.targetId;
     let pageUrl = payload.targetUrl;
     let partial: { id: string; url: string } | null = null;
+    let partly: ExecutionResult['partly'];
+    // Whether a write request has gone out, so that the page may differ although the card fails.
+    let sent = false;
     try {
       const notion = this.options.notionSources?.find((source) => source.workspace === payload.workspace)?.notion;
       if (!notion) throw new Error('no Notion client for the workspace of this card');
@@ -1766,37 +1782,54 @@ export class ActionService {
               : payload.kind === 'notion_change_text'
                 ? [payload.new]
                 : [payload.property, String(payload.value)];
-      if (outbound.some((text) => containsEmail(text)) || (payload.kind === 'notion_change_text' && addsEmail(payload.block.text, payload.after))) throw new Error('emails stay out of Notion');
+      if (outbound.some((text) => containsEmail(text)) || (payload.kind === 'notion_change_text' && unshownChange(payload.block.text, payload.after) !== null)) throw new Error('emails stay out of Notion');
       try {
         if (payload.kind === 'notion_create_page') {
+          sent = true;
           const created = await notion.createPage(payload.targetId, payload.title, textToBlocks(payload.text));
           pageId = created.id;
           pageUrl = created.url;
         } else if (payload.kind === 'notion_append') {
+          sent = true;
           await notion.appendBlocks(payload.targetId, textToBlocks(payload.text));
           copy = (text) => `${text}\n${payload.text}`;
         } else if (payload.kind === 'notion_remove_text') {
-          const nodes = await this.requireLinesUnchanged(notion, payload, payload.blocks);
+          const nodes = await this.requireLinesUnchanged(notion, payload);
+          // Each line is then read alone, the first one to go last, so that nothing lies between its read and its delete.
+          for (const block of [...payload.blocks].reverse()) await this.requireBlockUnchanged(notion, block);
+          this.requireKnownTarget(payload);
           const removed = new Set<string>();
-          for (const block of payload.blocks) {
+          for (const [at, block] of payload.blocks.entries()) {
+            let deleting = false;
             try {
+              if (at > 0) {
+                await this.requireBlockUnchanged(notion, block);
+                this.requireKnownTarget(payload);
+              }
+              sent = deleting = true;
               await notion.deleteBlock(block.id);
             } catch (error) {
-              if (removed.size > 0 && error instanceof NotionError) throw new NotionPartialWriteError(error.message, null, error.status, error.code);
-              throw error;
+              if (at === 0) throw error;
+              partly = { gone: at, unclear: deleting && mayHaveLanded(error) };
+              partial = { id: payload.targetId, url: payload.targetUrl };
+              break;
             }
             removed.add(block.id);
             copy = () => blocksToText(withoutBlocks(nodes, removed));
           }
         } else if (payload.kind === 'notion_change_text') {
-          const nodes = await this.requireLinesUnchanged(notion, payload, [payload.block]);
-          const items = changedRichText(nodes, payload);
+          const nodes = await this.requireLinesUnchanged(notion, payload);
+          const block = await this.requireBlockUnchanged(notion, payload.block);
+          const items = changedRichText(block, payload);
           if (items === null) throw new NotionRejection('changed');
+          this.requireKnownTarget(payload);
+          sent = true;
           await notion.updateBlockText(payload.block.id, payload.block.type, items);
           copy = () => blocksToText(withBlockText(nodes, payload.block.id, payload.after));
         } else {
           await this.requireFieldUnchanged(notion, payload);
           this.requireKnownTarget(payload);
+          sent = true;
           await notion.updateProperties(payload.targetId, propertyBody(payload.property, payload.propertyType, payload.value));
         }
       } catch (error) {
@@ -1809,6 +1842,8 @@ export class ActionService {
         { event: 'notion_write', kind: payload.kind, pageId, outcome: 'failed', ...(error instanceof NotionRejection ? { reason: error.note } : {}) },
         'notion write failed',
       );
+      // The answer was lost: what the page holds now is read, whether or not the write landed.
+      if (sent && mayHaveLanded(error)) await this.refreshNotionPage(payload.workspace, pageId);
       throw error;
     }
     const outcome = partial === null ? 'done' : 'partial';
@@ -1817,7 +1852,7 @@ export class ActionService {
     if (payload.kind === 'notion_append') this.options.knowledge?.noteAdded(pageId, payload.text, this.options.clock());
     // An addition that landed in part is not known line by line; a removal knows which lines are gone.
     await this.refreshNotionPage(payload.workspace, pageId, partial !== null && payload.kind === 'notion_append' ? undefined : copy);
-    return partial === null ? { identifier: null, url: pageUrl } : { identifier: null, partial };
+    return partial === null ? { identifier: null, url: pageUrl } : { identifier: null, partial, partly };
   }
 
   /** The target must be in the knowledge index with the card's workspace; checked again after every await, right before a dispatch. */
@@ -1827,18 +1862,26 @@ export class ActionService {
   }
 
   /**
-   * Reads the page again and rejects the card unless every block it names is still on it as the card showed it, a block
-   * to remove with nothing below it. All are checked before the first is written.
+   * Reads the page again and rejects the card unless every block it names is still on it as the card showed it. All are
+   * checked before the first is written.
    */
   private async requireLinesUnchanged(
     notion: NotionClient,
     payload: Extract<ActionPayload, { kind: 'notion_remove_text' | 'notion_change_text' }>,
-    blocks: Extract<ActionPayload, { kind: 'notion_remove_text' }>['blocks'],
   ): Promise<NotionBlockNode[]> {
-    const { nodes, cut } = await notion.pageBlocks(payload.targetId, MAX_EDIT_BLOCKS);
-    if (cut || !stillThere(nodes, blocks, payload.kind === 'notion_remove_text')) throw new NotionRejection('changed');
+    const blocks = payload.kind === 'notion_remove_text' ? payload.blocks : [payload.block];
+    const { nodes, cut, skipped } = await readForWrite(notion.pageBlocks(payload.targetId, MAX_EDIT_BLOCKS));
+    if (skipped) throw new NotionRejection('unread');
+    if (cut || !stillThere(nodes, blocks)) throw new NotionRejection('changed');
     this.requireKnownTarget(payload);
     return nodes;
+  }
+
+  /** Reads one block alone, as the last thing before it is written, and rejects the card unless it is as the card showed it. */
+  private async requireBlockUnchanged(notion: NotionClient, line: TextLine): Promise<NotionBlock> {
+    const block = await readForWrite(notion.getBlock(line.id));
+    if (!unchanged(block, line)) throw new NotionRejection('changed');
+    return block;
   }
 
   /** Reads the property again and rejects the card when its type, its option or its current value is not what the card showed. */
@@ -2240,7 +2283,7 @@ export class ActionService {
     // One line stands for a list that ended without results: the model still reads what the list held, by the link rule of the card.
     const titles = payload.kind === 'linear_batch' ? batchTitles(payload, state, results, this.pages.pageAt(payload, 0)) : null;
     const remembered = (shown: string): string =>
-      titles === null ? resultMemoryText(payload, state, shown) : withHeldTitles(shown, filterPlainLinks(titles, unaskedPolicy(this.options.linkTargets)));
+      titles === null ? resultMemoryText(payload, state, shown, note) : withHeldTitles(shown, filterPlainLinks(titles, unaskedPolicy(this.options.linkTargets)));
     try {
       const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, replyMarkup);
       const memoryText = remembered(shown);

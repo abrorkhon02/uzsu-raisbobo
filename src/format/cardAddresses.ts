@@ -31,8 +31,12 @@ const HELD_TITLES = '\nIt held: ';
 /** The memory's text of a card whose line, `shown`, does not say what it held. The line may name new tasks, so it is kept without addresses. */
 export const withHeldTitles = (shown: string, titles: string): string => `${redactEmails(shown)}${HELD_TITLES}${titles.replace(/\s+/g, ' ')}`;
 
-/** Whether the memory's text of a card still says what `shown` does: each is compared as the memory wrote it, with the titles of `withHeldTitles` or without. */
+/** Lead what the memory's text of a done Notion card says after the card's line: what it wrote or took away. */
+export const HELD_WRITTEN = { added: 'The text added: ', removed: 'The text removed: ', changed: 'The line now reads: ' } as const;
+
+/** Whether the memory's text of a card still says what `shown` does: each is compared as the memory wrote it, with what is held after it or without. */
 export function keptFrom(text: string, shown: string): boolean {
+  if (Object.values(HELD_WRITTEN).some((lead) => text.startsWith(`${shown}\n${lead}`))) return true;
   const at = text.lastIndexOf('\n');
   return at >= 0 && text.startsWith(HELD_TITLES, at) ? text.slice(0, at) === redactEmails(shown) : text === redactAddresses(shown);
 }

@@ -1,8 +1,8 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=d730c8c9a3fd';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=88d5c693c830';
 import { kit, rehome } from './draw.js?v=da3fcef5619a';
-import { iconOf, itemNodes, measure, metaOf, sayOf, shortOf, yesOf } from './items.js?v=4eccf822f3fa';
+import { iconOf, itemNodes, measure, metaOf, sayOf, shortOf, yesOf } from './items.js?v=e8d784ff8e6c';
 import { linkAttributes, webAddress } from './links.js?v=315870f5fbf1';
 import { berlin, whenOf } from './routines.js?v=a6572d973b8a';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
@@ -86,7 +86,7 @@ export function doneLine(items) {
   const count = (noun, end) => (bad.length > 0 ? `${made.length} of ${tried.length} ${noun}s ${end}` : `${made.length} ${noun}${made.length === 1 ? '' : 's'} ${end}`);
   let text;
   if (unsure && made.length === 0) text = `Not confirmed${placeOf(bad)}`;
-  else if (tried.length === 1 && bad.length > 0) text = `Not done${placeOf(bad)}`;
+  else if (tried.length === 1 && bad.length > 0) text = `${items.some((item) => item.state === 'partly') ? 'Partly done' : 'Not done'}${placeOf(bad)}`;
   else if (tried.every((entry) => entry.what === 'New task in Linear')) text = count('task', 'created in Linear');
   else if (tried.length === 1) text = [DONE[tried[0].kind] ?? '1 action done', ...nextOf(results)].join(', ');
   else text = count('action', 'done');

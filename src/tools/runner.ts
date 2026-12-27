@@ -6,7 +6,7 @@ import { pageLink, type KnowledgeIndex, type KnowledgeScope } from '../knowledge
 import type { AttachedFile } from '../model/files';
 import { notionPageIdFromLink } from '../notion/link';
 import { findChange, findRemovals, MAX_EDIT_BLOCKS } from '../notion/lines';
-import { addsEmail, containsEmail, displayValue } from '../notion/write';
+import { containsEmail, displayValue, unshownChange } from '../notion/write';
 import { NotionError, WRITABLE_PROPERTY_TYPES, type WritablePropertyType } from '../notion/types';
 import type { KnowledgeSource } from '../notion/sync';
 import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type LinearIssue, type LinearLabel, type LinearProject, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
@@ -1886,16 +1886,19 @@ export class ToolRunner {
       if (create) return await this.postNotion({ kind: 'notion_create_page', askerName, ...target, title: create.title, text: create.text ?? '' }, context, refuse);
       if (append) return await this.postNotion({ kind: 'notion_append', askerName, ...target, text: append.text }, context, refuse);
       if (remove || change) {
-        const { nodes, cut } = await notion.pageBlocks(page.id, MAX_EDIT_BLOCKS);
+        const { nodes, cut, skipped } = await notion.pageBlocks(page.id, MAX_EDIT_BLOCKS);
         if (cut) return refuse('page_too_large', 'That page is too long or too deeply nested to be read whole, so a line cannot be picked safely. The person edits it in Notion. Nothing was proposed.');
+        if (skipped) return refuse('page_part_unread', 'Notion does not let Rais read a part of that page, so a line cannot be picked safely. The person edits it in Notion. Nothing was proposed.');
         if (remove) {
-          const found = findRemovals(nodes, remove.lines);
+          const found = findRemovals(nodes, remove.lines, remove.under);
           if ('reason' in found) return refuse(found.reason, found.message);
           return await this.postNotion({ kind: 'notion_remove_text', askerName, ...target, blocks: found.blocks }, context, refuse);
         }
         const found = findChange(nodes, change!.old, change!.new);
         if ('reason' in found) return refuse(found.reason, found.message);
-        if (addsEmail(found.block.text, found.after)) refuse('email', NO_EMAIL);
+        const unshown = unshownChange(found.block.text, found.after);
+        if (unshown === 'adds') refuse('email', NO_EMAIL);
+        if (unshown === 'hidden') refuse('hidden_change', 'That change touches an email address on the line, which a card shows masked, so the card could not show what happens. The person changes it in Notion. Nothing was proposed.');
         return await this.postNotion({ kind: 'notion_change_text', askerName, ...target, ...found }, context, refuse);
       }
       if (!update) throw new ToolInputError('not a Notion tool');

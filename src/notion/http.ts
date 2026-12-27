@@ -39,6 +39,7 @@ interface BlockBudget {
   left: number;
   requests: number;
   cut: boolean;
+  skipped: boolean;
 }
 
 type SendOutcome =
@@ -82,9 +83,16 @@ export class HttpNotionClient implements NotionClient {
     return [...nodes, ...(await this.unlistedAbove(nodes, owners))];
   }
 
-  async pageBlocks(id: string, max: number): Promise<{ nodes: NotionBlockNode[]; cut: boolean }> {
-    const budget: BlockBudget = { left: max, requests: MAX_PAGE_REQUESTS, cut: false };
-    return { nodes: await this.firstBlocks(id, 0, budget), cut: budget.cut };
+  async pageBlocks(id: string, max: number): Promise<{ nodes: NotionBlockNode[]; cut: boolean; skipped: boolean }> {
+    const budget: BlockBudget = { left: max, requests: MAX_PAGE_REQUESTS, cut: false, skipped: false };
+    const nodes = await this.firstBlocks(id, 0, budget);
+    return { nodes, cut: budget.cut, skipped: budget.skipped };
+  }
+
+  async getBlock(blockId: string): Promise<NotionBlock> {
+    const block = parseBlock(await this.request(`/blocks/${encodeURIComponent(blockId)}`, { method: 'GET' }));
+    if (!block) throw new NotionError('Notion sent no block', 200);
+    return block;
   }
 
   async getPage(id: string): Promise<NotionPageSummary> {
@@ -258,6 +266,7 @@ export class HttpNotionClient implements NotionClient {
         node.children = await this.firstBlocks(block.id, HOLDERS.has(block.type) ? depth : depth + 1, budget);
       } catch (error) {
         if (!isOfOne(error)) throw error;
+        budget.skipped = true;
       }
     }
     return nodes;

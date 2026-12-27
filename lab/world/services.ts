@@ -1,7 +1,7 @@
 import { CodeBudgetSpent, type CodeRepo, type CodeSource } from '../../src/github/code';
 import type { GitHubClient } from '../../src/github/types';
 import type { MailText } from '../../src/mail/types';
-import type { NotionBlockInput, NotionPageProperty } from '../../src/notion/types';
+import type { NotionBlockInput, NotionBlockNode, NotionPageProperty } from '../../src/notion/types';
 import type { KnowledgeWorkspace } from '../../src/store/types';
 import { FakeMailClient } from '../../tests/helpers/fakeMail';
 import { FakeNotion, notionPage } from '../../tests/helpers/fakeNotion';
@@ -47,7 +47,36 @@ export class LabNotion extends FakeNotion {
   override async appendBlocks(pageId: string, blocks: readonly NotionBlockInput[]): Promise<void> {
     await super.appendBlocks(pageId, blocks);
     this.texts.set(pageId, `${this.texts.get(pageId) ?? ''}\n${linesOf(blocks)}`);
+    this.blocks.delete(pageId);
     this.touched(pageId);
+  }
+
+  /** The blocks of a page stay as first read, so that a block keeps its id when a line before it goes. */
+  protected override nodesOf(pageId: string): NotionBlockNode[] {
+    const nodes = super.nodesOf(pageId);
+    this.blocks.set(pageId, nodes);
+    return nodes;
+  }
+
+  override async deleteBlock(blockId: string): Promise<void> {
+    await super.deleteBlock(blockId);
+    this.rewrite(blockId, () => []);
+  }
+
+  override async updateBlockText(blockId: string, type: string, richText: readonly Record<string, unknown>[]): Promise<void> {
+    await super.updateBlockText(blockId, type, richText);
+    const rich_text = richText.map((item) => ({ ...item, plain_text: words([item]) }));
+    this.rewrite(blockId, ({ block, children }) => [{ block: { ...block, [type]: { rich_text } }, children }]);
+  }
+
+  private rewrite(blockId: string, change: (node: NotionBlockNode) => NotionBlockNode[]): void {
+    for (const [pageId, nodes] of this.blocks) {
+      if (!nodes.some((node) => node.block.id === blockId)) continue;
+      const next = nodes.flatMap((node) => (node.block.id === blockId ? change(node) : [node]));
+      this.blocks.set(pageId, next);
+      this.texts.set(pageId, linesOf(next.map((node) => node.block as unknown as NotionBlockInput)));
+      this.touched(pageId);
+    }
   }
 
   override async updateProperties(pageId: string, properties: Record<string, unknown>): Promise<void> {

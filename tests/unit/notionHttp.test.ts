@@ -393,16 +393,25 @@ describe('HttpNotionClient writes', () => {
     expect(sent).toEqual([]);
   });
 
-  it('removes a block with DELETE and changes one with PATCH carrying only its rich text', async () => {
-    const { notion, sent } = client([json({ object: 'block' }), json({ object: 'block' })]);
+  it('removes a block with DELETE and changes one with PATCH carrying only its rich text, so a tick and an icon stay', async () => {
+    const { notion, sent } = client([json({ object: 'block' }), json({ object: 'block' }), json({ object: 'block' })]);
 
     await notion.deleteBlock('block-1');
     await notion.updateBlockText('block-2', 'to_do', text1('Book hall'));
+    await notion.updateBlockText('block-3', 'callout', text1('Bring kites'));
 
     expect(sent.map((s) => [s.method, s.url, s.body === null ? null : (JSON.parse(s.body) as unknown)])).toEqual([
       ['DELETE', `${BASE}/blocks/block-1`, null],
       ['PATCH', `${BASE}/blocks/block-2`, { to_do: { rich_text: text1('Book hall') } }],
+      ['PATCH', `${BASE}/blocks/block-3`, { callout: { rich_text: text1('Bring kites') } }],
     ]);
+  });
+
+  it('reads one block alone with GET /blocks/{id}', async () => {
+    const { notion, sent } = client([json(textBlock('block-1', 'paragraph', { rich_text: [{ plain_text: 'Now' }] }))]);
+
+    expect(await notion.getBlock('block-1')).toMatchObject({ id: 'block-1', type: 'paragraph', paragraph: { rich_text: [{ plain_text: 'Now' }] } });
+    expect(sent.map((s) => [s.method, s.url])).toEqual([['GET', `${BASE}/blocks/block-1`]]);
   });
 
   it.each<[string, Response | Error]>([
@@ -609,13 +618,13 @@ describe('HttpNotionClient reads for the app', () => {
       json({ results: [textBlock('b', 'paragraph', {}), textBlock('c', 'paragraph', {})], has_more: false, next_cursor: null }),
     ];
     const read = async (max: number): Promise<unknown> => {
-      const { nodes, cut } = await client(answers()).notion.pageBlocks('page', max);
-      return { ids: nodes.map(({ block, children }) => [block.id, ...children.map((child) => child.block.id)]), cut };
+      const { nodes, cut, skipped } = await client(answers()).notion.pageBlocks('page', max);
+      return { ids: nodes.map(({ block, children }) => [block.id, ...children.map((child) => child.block.id)]), cut, skipped };
     };
 
-    expect(await read(4)).toEqual({ ids: [['a', 'b', 'c'], ['d']], cut: false });
-    expect(await read(3)).toEqual({ ids: [['a', 'b', 'c']], cut: true });
-    expect(await read(2)).toEqual({ ids: [['a', 'b']], cut: true });
+    expect(await read(4)).toEqual({ ids: [['a', 'b', 'c'], ['d']], cut: false, skipped: false });
+    expect(await read(3)).toEqual({ ids: [['a', 'b', 'c']], cut: true, skipped: false });
+    expect(await read(2)).toEqual({ ids: [['a', 'b']], cut: true, skipped: false });
 
     // A page may take 60 requests: its own level and 59 toggles. What Notion will not give of one toggle leaves the others.
     const toggles = (count: number) => Array.from({ length: count }, (_, n) => textBlock(`t${n}`, 'toggle', {}, true));
@@ -623,7 +632,7 @@ describe('HttpNotionClient reads for the app', () => {
     for (const [count, requests, filled, cut] of [[59, 60, 58, false], [60, 60, 58, true]] as const) {
       const { notion, sent } = client([json({ results: toggles(count), has_more: false, next_cursor: null }), ...Array.from({ length: count }, (_, n) => said(n))]);
       const found = await notion.pageBlocks('page', 600);
-      expect([sent.length, found.nodes.length, found.nodes.filter(({ children }) => children.length > 0).length, found.cut]).toEqual([requests, count, filled, cut]);
+      expect([sent.length, found.nodes.length, found.nodes.filter(({ children }) => children.length > 0).length, found.cut, found.skipped]).toEqual([requests, count, filled, cut, true]);
     }
   });
 

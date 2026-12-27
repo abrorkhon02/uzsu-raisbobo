@@ -50,6 +50,14 @@ describe('the closing line of ended cards', () => {
     expect(line(page)).toEqual(['done', 'Due date moved in Linear']);
   });
 
+  it('says partly done for one action that was made in part', async () => {
+    const removal = card('r', 3, { kind: 'notion_remove_text', items: [item('Spring event', { what: 'Remove from a Notion page' })] });
+
+    const page = await ended([removal], [{ id: 'r', state: 'partly', results: [{ what: 'Remove from a Notion page', title: 'Spring event', state: 'failed', sentence: 'Only part was removed.' }] }]);
+
+    expect(line(page)).toEqual(['failed', 'Partly done in Notion']);
+  });
+
   it('counts actions when the kinds are mixed', async () => {
     const poll = card('poll', 4, { kind: 'create_poll', items: [item('Post the poll', { what: 'Post a poll' })] });
 

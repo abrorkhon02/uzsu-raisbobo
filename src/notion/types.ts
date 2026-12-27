@@ -83,8 +83,13 @@ export interface NotionClient {
   getPage(id: string): Promise<NotionPageSummary>;
   /** Every page and database shared with the integration, with parents and properties, and the unlisted pages above them. Removed ones are left out. */
   listTree(): Promise<NotionTreeNode[]>;
-  /** The first `max` blocks of a page in reading order; `cut` when it has more, some nested deeper than is read, or it takes too many requests. */
-  pageBlocks(id: string, max: number): Promise<{ nodes: NotionBlockNode[]; cut: boolean }>;
+  /**
+   * The first `max` blocks of a page in reading order; `cut` when it has more, some nested deeper than is read, or it
+   * takes too many requests; `skipped` when Notion refused the blocks below one of them.
+   */
+  pageBlocks(id: string, max: number): Promise<{ nodes: NotionBlockNode[]; cut: boolean; skipped?: boolean }>;
+  /** One block alone, as it is now. */
+  getBlock(blockId: string): Promise<NotionBlock>;
   /** The page's blocks rendered to plain text, cut to 40,000 characters. */
   pageText(id: string): Promise<string>;
   /**

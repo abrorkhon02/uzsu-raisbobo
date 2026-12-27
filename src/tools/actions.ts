@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { actionLog, actionLogClauses, cardStatus, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionRemoved, notionStatus, ONLY_WHEN_IT_MATTERS, personStatus, pollStatus, reminderStatus, routineStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
+import { actionLog, actionLogClauses, cardStatus, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionRemoved, notionRemovedInPart, notionStatus, ONLY_WHEN_IT_MATTERS, personStatus, pollStatus, reminderStatus, routineStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
 import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { cardDateTime, weekdayDateTime } from '../clock';
@@ -7,15 +7,16 @@ import { commentText, shownName } from '../linear/comments';
 import { withShownLabels } from '../linear/identifier';
 import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
-import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_NOTION_REMOVED_LINES, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, REMINDER_REPEATS } from './definitions';
-import { containsEmail, redactEmails } from '../notion/write';
+import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_NOTION_REMOVED_LINES, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, NOTION_WRITE_TOOLS, REMINDER_REPEATS, type ToolName } from './definitions';
+import { replacesWholeLine } from '../notion/lines';
+import { lineAddresses, redactEmails } from '../notion/write';
 import { clockTime, shortTimes } from '../skills/due';
 import { ROUTINE_TEXT_MAX, ROUTINE_TITLE_MAX } from '../skills/types';
 import { safeUrl } from '../reminders/html';
 import { addressName } from '../reminders/issues';
 import type { People } from '../people';
 import { expandableQuote, htmlToPlain } from '../format/html';
-import { escapeHtml, singleLine, textBlock } from '../text';
+import { escapeHtml, singleLine, joinedTextBlock, textBlock } from '../text';
 import {
   dayLabel,
   issueDoneLines,
@@ -116,7 +117,7 @@ const notionTarget = {
 };
 
 /** One block of a Notion page as it read when the card was made. */
-const notionLineBlock = z.object({ id: z.string().min(1), type: z.string().min(1), text: z.string() });
+const notionLineBlock = z.object({ id: z.string().min(1), type: z.string().min(1), text: z.string(), parent: z.string().nullable(), below: z.boolean(), equal: z.number().int().optional() });
 
 const meetingMinutes = z.number().int().min(MIN_MEETING_MINUTES).max(MAX_MEETING_MINUTES);
 
@@ -277,7 +278,14 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     text: z.string(),
   }),
   z.object({ kind: z.literal('notion_append'), askerName: z.string(), ...notionTarget, text: z.string().min(1) }),
-  z.object({ kind: z.literal('notion_remove_text'), askerName: z.string(), ...notionTarget, blocks: z.array(notionLineBlock).min(1).max(MAX_NOTION_REMOVED_LINES) }),
+  z.object({
+    kind: z.literal('notion_remove_text'),
+    askerName: z.string(),
+    ...notionTarget,
+    blocks: z.array(notionLineBlock).min(1).max(MAX_NOTION_REMOVED_LINES),
+    /** Set once a press removed only some of them: how many are gone, from the first, and whether Notion left the next one unconfirmed. */
+    partly: z.object({ gone: z.number().int(), unclear: z.boolean() }).optional(),
+  }),
   z.object({
     kind: z.literal('notion_change_text'),
     askerName: z.string(),
@@ -495,7 +503,7 @@ export function isChatAction(payload: ActionPayload): payload is ChatActionPaylo
 export type NotionActionPayload = Extract<ActionPayload, { kind: 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' }>;
 
 export function isNotionAction(payload: ActionPayload): payload is NotionActionPayload {
-  return ['notion_create_page', 'notion_append', 'notion_remove_text', 'notion_change_text', 'notion_update_property'].includes(payload.kind);
+  return NOTION_WRITE_TOOLS.has(payload.kind as ToolName);
 }
 
 /** A meeting card: schedule, change or cancel. */
@@ -662,10 +670,31 @@ function quote(text: string): string {
   return `<blockquote>${escapeHtml(textBlock(text))}</blockquote>`;
 }
 
-/** A line of a Notion page as a card or memory shows it: whole, an address in it masked. */
-export const shownNotionLine = (text: string): string => (containsEmail(text) ? redactEmails(text) : text);
+/** A quote of lines of a page, whose emoji and words stay joined as they are there. */
+const joinedQuote = (text: string): string => `<blockquote>${escapeHtml(joinedTextBlock(text))}</blockquote>`;
 
-const removedLines = (payload: Extract<ActionPayload, { kind: 'notion_remove_text' }>): string => payload.blocks.map((block) => shownNotionLine(block.text)).join('\n');
+/** A line of a Notion page as a card or memory shows it: whole, an address in it masked. */
+export const shownNotionLine = (text: string): string => lineAddresses(text).shown;
+
+type RemovalPayload = Extract<ActionPayload, { kind: 'notion_remove_text' }>;
+
+/** A line of a removal as the card names it; `short` cuts the words, never what is said about them. */
+const removalLine = ({ text, equal }: RemovalPayload['blocks'][number], short = false): string =>
+  `${short ? shown(shownNotionLine(text), 80) : shownNotionLine(text)}${equal === undefined ? '' : ` (the last of ${equal} equal lines)`}`;
+
+export const removedLines = (blocks: RemovalPayload['blocks']): string => blocks.map((block) => removalLine(block)).join('\n');
+
+/** Which lines of a removal that stopped half way are gone and which are not, as HTML. */
+function partlyRemoved({ blocks, partly }: RemovalPayload): string {
+  if (partly === undefined) return notionStatus.partial;
+  const lines = blocks.map((block) => removalLine(block, true));
+  const rest = lines.slice(partly.gone);
+  const unconfirmed = partly.unclear ? (rest.shift() ?? null) : null;
+  return escapeHtml(notionRemovedInPart(lines.slice(0, partly.gone), unconfirmed, rest));
+}
+
+/** What a Notion card that landed in part says of it. */
+const partialLine = (payload: ActionPayload): string => (payload.kind === 'notion_remove_text' ? partlyRemoved(payload) : notionStatus.partial);
 
 const changedLines = (payload: Extract<ActionPayload, { kind: 'notion_change_text' }>): string => `Before: ${shownNotionLine(payload.block.text)}\nAfter: ${shownNotionLine(payload.after)}`;
 
@@ -964,9 +993,9 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
     case 'notion_append':
       return { header: 'Add to a Notion page', issue: notionLine(payload), detail: escapeHtml(payload.workspace), block: quote(payload.text) };
     case 'notion_remove_text':
-      return { header: 'Remove from a Notion page', issue: notionLine(payload), detail: escapeHtml(payload.workspace), block: quote(removedLines(payload)) };
+      return { header: 'Remove from a Notion page', issue: notionLine(payload), detail: escapeHtml(payload.workspace), block: joinedQuote(removedLines(payload.blocks)) };
     case 'notion_change_text':
-      return { header: 'Change text on a Notion page', issue: notionLine(payload), detail: escapeHtml(payload.workspace), block: quote(changedLines(payload)) };
+      return { header: 'Change text on a Notion page', issue: notionLine(payload), detail: escapeHtml(payload.workspace), block: joinedQuote(changedLines(payload)) };
     case 'notion_update_property':
       return {
         header: 'Change a Notion page property',
@@ -1082,11 +1111,13 @@ export function runsWithOthers(payload: ActionPayload): boolean {
     case 'update_person':
     case 'notion_create_page':
     case 'notion_append':
-    case 'notion_change_text':
     case 'notion_update_property':
     case 'chat_reminder':
     case 'save_routine':
       return true;
+    // A change that replaces a whole line takes it away, like a removal.
+    case 'notion_change_text':
+      return !replacesWholeLine(payload.block.text, payload.old);
     case 'linear_batch':
       return payload.steps.every((step) => step.action !== 'comment');
     case 'meeting_create':
@@ -1204,6 +1235,7 @@ function issueChangeItem(ref: { identifier: string; title: string }, change: Iss
 }
 
 const textOf = (text: string | null | undefined): { text?: string } => (text == null || text.trim() === '' ? {} : { text: textBlock(text) });
+const joinedTextOf = (text: string): { text?: string } => (text.trim() === '' ? {} : { text: joinedTextBlock(text) });
 
 /** The payload as the Mini App may show it: no e-mail address in what an action is about, whichever field of its kind names that; an invited address is shown to its asker in full. */
 function withoutAddresses(payload: BatchPayload): BatchPayload;
@@ -1303,9 +1335,9 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
     case 'notion_append':
       return { what: 'Add to a Notion page', title: singleLine(payload.targetTitle), ...textOf(payload.text), facts: fact('Workspace', payload.workspace) };
     case 'notion_remove_text':
-      return { what: 'Remove from a Notion page', title: singleLine(payload.targetTitle), ...textOf(removedLines(payload)), facts: fact('Workspace', payload.workspace) };
+      return { what: 'Remove from a Notion page', title: singleLine(payload.targetTitle), ...joinedTextOf(removedLines(payload.blocks)), facts: fact('Workspace', payload.workspace) };
     case 'notion_change_text':
-      return { what: 'Change text on a Notion page', title: singleLine(payload.targetTitle), ...textOf(changedLines(payload)), facts: fact('Workspace', payload.workspace) };
+      return { what: 'Change text on a Notion page', title: singleLine(payload.targetTitle), ...joinedTextOf(changedLines(payload)), facts: fact('Workspace', payload.workspace) };
     case 'notion_update_property':
       return {
         what: 'Change a Notion page property',
@@ -1494,7 +1526,7 @@ export function cardResultText(
     const status = statusLine(payload, state, note) ?? cardStatus[state] ?? '';
     return status === '' ? '' : `${resultTarget(payload)}: ${status}`;
   }
-  if (note === 'partial') return `${resultTarget(payload)}: ${notionStatus.partial}`;
+  if (note === 'partial') return `${resultTarget(payload)}: ${partialLine(payload)}`;
   switch (payload.kind) {
     case 'set_due_date':
     case 'set_state':
@@ -1737,7 +1769,7 @@ function toldResult({ what, title }: CardItem, state: CardResult['state'], ident
 
 /** Why a single action is not done, in the words of its result in the chat and without what it is about. */
 function actionSentence(payload: ActionPayload, state: 'failed' | 'unconfirmed', outcome: 'done' | 'failed' | 'unconfirmed', note: CardNote | undefined, targets: readonly InviteTargetResult[] | undefined): string {
-  if (note === 'partial') return notionStatus.partial;
+  if (note === 'partial') return partialLine(payload);
   if (payload.kind === 'linear_invite') {
     const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
     if (note === 'pending' || note === 'existing') return inviteStatus[note](person);
@@ -1779,7 +1811,9 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
     case 'meeting_cancel':
       return meetingCardStatus(state, isMeetingNote(note) ? note : undefined);
     case 'notion_remove_text':
-      return state === 'done' && note !== 'partial' ? notionRemoved(payload.blocks.length) : notionCardStatus(state, isNotionNote(note) ? note : undefined);
+      if (state === 'done') return note === 'partial' ? partlyRemoved(payload) : notionRemoved(payload.blocks.length);
+      if (state === 'failed' && isNotionNote(note) && note !== 'partial') return notionStatus.notRemoved[note];
+      return notionCardStatus(state, undefined);
     case 'notion_create_page':
     case 'notion_append':
     case 'notion_change_text':
@@ -1942,6 +1976,8 @@ export interface ExecutionResult {
   url?: string;
   /** A Notion write that landed in part: the page to check (the created page, or the page that was written to). */
   partial?: { id: string; url: string };
+  /** How far a removal that landed in part got. */
+  partly?: Extract<ActionPayload, { kind: 'notion_remove_text' }>['partly'];
   /** The new issue or comment was found in Linear under its id after its create failed, and how that failed. */
   found?: FoundAfter;
   /** What the done card adds to its outcome, when the action finished with a caveat. */
