@@ -297,17 +297,18 @@ describe('a card made on a change of a waiting card', () => {
     expect((await cardsOf(s)).map(({ id, state }) => [id, state])).toEqual([[old.id, 'changed'], [now.id, 'waiting']]);
   });
 
-  // Which pairs of invites correct each other: the rule is asked itself.
+  // Which invite a typed change replaces: the rule is asked itself.
   const invite = (email: string, teamId: string): ActionPayload =>
     ({ kind: 'linear_invite', askerName: 'Amina', workspace: 'ops', email, teamId, teamName: teamId, projectId: null }) as unknown as ActionPayload;
   it.each([
-    ['another place for the same address', invite('new@example.org', 'team-it'), ['old']],
-    ['another address for the same place', invite('newer@example.org', 'team-ops'), ['old']],
-    ['another address and another place', invite('newer@example.org', 'team-it'), []],
-  ])('is told from another request by who is invited and where: %s', (_what, next, taken) => {
+    ['another place for the same address', 'wrong one, fix it', invite('new@example.org', 'team-it'), ['old']],
+    ['another address for the same place', 'wrong one, fix it', invite('newer@example.org', 'team-ops'), ['old']],
+    ['another address and another place', 'wrong one, fix it', invite('newer@example.org', 'team-it'), ['old']],
+    ['one more asked for', 'also this one', invite('newer@example.org', 'team-it'), []],
+  ])('takes the place of an invite by a typed change unless it asks for one more: %s', (_what, words, next, taken) => {
     const old = { id: 'old', messageId: 5, payload: invite('new@example.org', 'team-ops'), questionId: 4, postedAt: new Date(0), origins: { rank: 'exec' as const } };
 
-    expect(correctedCards([old], { payload: next, titles: ['new@example.org'] }, 6, 'wrong one, fix it', new Date(0), { cardId: 'old', titles: ['new@example.org'], by: 'change' }).map(({ id }) => id)).toEqual(taken);
+    expect(correctedCards([old], { payload: next, titles: ['new@example.org'] }, 6, words, new Date(0), { cardId: 'old', titles: ['new@example.org'], by: 'change' }).map(({ id }) => id)).toEqual(taken);
   });
 
   it('is the only one of its turn to take the place, and a second one just comes', async () => {

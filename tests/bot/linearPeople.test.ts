@@ -1312,6 +1312,13 @@ describe('one card takes a person out of every workspace', () => {
       // What the run stopped at is logged last.
       [[1, 'first', 'done'], [3, 'workspace:UK_OPS team:UK Events', 'interrupted'], [2, 'workspace:DE_OPS team:Events', 'interrupted']],
     ],
+    [
+      'a removal',
+      'take Rustam out of IT, EV and UKE',
+      remove('IT', 'EV', 'UKE'),
+      'Rustam Testov (rustam@example.test)\nDE_EXEC_IT: Suspended.\nDE_OPS_INFOCOM: Linear did not answer, so this may be done. Check there before asking again.\nUK_OPS: Linear did not answer, so this may be done. Check there before asking again.\nLetting them back in undoes the suspension.',
+      [[1, 'first', 'done'], [3, 'workspace:UK_OPS', 'interrupted'], [2, 'workspace:DE_OPS team:Events', 'interrupted']],
+    ],
   ])('logs every place of %s that a restart left without a row and says which are done', async (_what, words, call, shown, rows) => {
     const { h } = await workspaces();
     const [card] = await wish(h, TG.amina, words, call);
@@ -1324,6 +1331,25 @@ describe('one card takes a person out of every workspace', () => {
     const steps = await h.auditIds();
     expect((await h.actionLog()).map(({ linearIdentifier, outcome }, index) => [steps[index]!.step, linearIdentifier, outcome])).toEqual(rows);
     expect(h.tg.message(TG.amina.id, card!.messageId).text).toBe(shown);
+  });
+
+  it.each<[string, (h: Harness, card: ShownMessage) => Promise<unknown>, string]>([
+    ['a press', (h, card) => pressed(h, TG.amina, card), 'done'],
+    [
+      'a restart',
+      async (h, card) => {
+        await h.store.claimPending(parseCallbackData(card.buttons[0]!.data!)!.id, h.now.value);
+        await h.app.recover();
+      },
+      'interrupted',
+    ],
+  ])('keeps the one row of a card with one place without a number after %s', async (_what, end, outcome) => {
+    const { h } = await workspaces();
+    const [card] = await wish(h, TG.amina, 'take Rustam out of DE Ops', suspendAt('DE_OPS'));
+
+    await end(h, card!);
+
+    expect((await h.auditIds()).map((row) => [row.step, row.outcome])).toEqual([[null, outcome]]);
   });
 
   it('lists the titles of open tasks once where places share them, two at most, and counts the rest', async () => {
@@ -1865,10 +1891,12 @@ describe('words typed in the field of a waiting card about a person', () => {
     expect(w.h.tg.cardsIn(TG.amina.id).at(-1)!.text).toContain('Rustam Testov (rustam@example.test)');
   });
 
-  it.each<[string, string, ModelCall, string, ModelCall]>([
-    ['a suspension', 'suspend Rustam Testov', SUSPEND, 'no, Malika, and only in UK_OPS', { name: 'linear_suspend', input: { person: 'Malika Yusupova', workspaces: ['UK_OPS'] } }],
-    ['an invite', `invite ${STRANGER} to EV`, inviteTo(STRANGER, 'EV'), 'no, Newcomer to UKE', inviteTo('Newcomer Test', 'UKE')],
-  ])('end the card of %s when they put another person on it', async (_what, words, first, change, second) => {
+  it.each<[string, string, string, ModelCall, string, ModelCall, 'changed' | 'waiting']>([
+    ['end', 'a suspension', 'suspend Rustam Testov', SUSPEND, 'no, Malika, and only in UK_OPS', { name: 'linear_suspend', input: { person: 'Malika Yusupova', workspaces: ['UK_OPS'] } }, 'changed'],
+    ['end', 'an invite', `invite ${STRANGER} to EV`, inviteTo(STRANGER, 'EV'), 'no, Newcomer to UKE', inviteTo('Newcomer Test', 'UKE'), 'changed'],
+    ['leave', 'a suspension', 'suspend Rustam Testov', SUSPEND, 'also Malika, in UK_OPS', { name: 'linear_suspend', input: { person: 'Malika Yusupova', workspaces: ['UK_OPS'] } }, 'waiting'],
+    ['leave', 'an invite', `invite ${STRANGER} to EV`, inviteTo(STRANGER, 'EV'), 'also Newcomer to UKE', inviteTo('Newcomer Test', 'UKE'), 'waiting'],
+  ])('%s the card of %s when another person is typed on it as the words ask', async (_end, _what, words, first, change, second, state) => {
     const w = await workspaces({ app: true });
     await w.h.rawStore.insertRegisterPerson({ name: 'Malika Yusupova', email: MALIKA.email, source: 'card', now: w.h.now.value });
     w.ukOps.users.push({ ...MALIKA, name: 'Malika Yusupova' });
@@ -1877,7 +1905,7 @@ describe('words typed in the field of a waiting card about a person', () => {
 
     const now = await typedCard(w, TG.amina, change, second, changeOf(old));
 
-    expect((await listed(w, TG.amina)).map(({ id, state, replacedBy }) => [id, state, replacedBy])).toEqual([[old.id, 'changed', now.id], [now.id, 'waiting', undefined]]);
+    expect((await listed(w, TG.amina)).map(({ id, state, replacedBy }) => [id, state, replacedBy])).toEqual([[old.id, state, state === 'changed' ? now.id : undefined], [now.id, 'waiting', undefined]]);
   });
 
   const SAID = 'suspend Rustam Testov';
@@ -1899,6 +1927,7 @@ describe('words typed in the field of a waiting card about a person', () => {
     ['of an invite that names nobody while the model names another person', async (w) => typed(w, TG.amina, 'only the UK one', inviteTo('Rustam Testov', 'UKE'), changeOf(await typedCard(w, TG.amina, `invite ${STRANGER} to EV`, inviteTo(STRANGER, 'EV')))), [200, PEOPLE_NOT_NAMED]],
     ['that names somebody else while the model keeps the person', (w, own) => typed(w, TG.amina, 'no, Newcomer', { name: 'linear_suspend', input: { person: 'same' } }, changeOf(own)), [200, OTHER_NAMED]],
     ['that holds the address of somebody else while the model keeps the person', (w, own) => typed(w, TG.amina, `no, ${STRANGER}`, { name: 'linear_suspend', input: { person: 'same' } }, changeOf(own)), [200, OTHER_ADDRESS]],
+    ['that holds another address beside the name of the kept person while the model keeps the person', (w, own) => typed(w, TG.amina, `Rustam is ${STRANGER}`, { name: 'linear_suspend', input: { person: 'same' } }, changeOf(own)), [200, OTHER_ADDRESS]],
     ['of an invite that names somebody else while the model keeps the person', async (w) => typed(w, TG.amina, 'no, Rustam', inviteTo('same', 'EV'), changeOf(await typedCard(w, TG.amina, `invite ${STRANGER} to EV`, inviteTo(STRANGER, 'EV')))), [200, OTHER_NAMED.replace('Newcomer Test', 'Rustam Testov')]],
     ['that changes no card and gives the person as "same"', (w) => typed(w, TG.amina, 'and in the UK too', { name: 'linear_suspend', input: { person: 'same' } }), [200, 'No one in the register matches "same". Ask for their email address. Nothing was proposed.']],
   ])('change nobody\'s access in a message %s', async (_what, send, expected) => {
