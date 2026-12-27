@@ -564,6 +564,15 @@ describe('the buttons of a source the app can show', () => {
     ]);
   });
 
+  it('are not there for a web result, also one on Notion', async () => {
+    const { h } = await start();
+    const theirs = 'https://acme.notion.site/Roadmap-0123456789abcdef0123456789abcdef';
+    h.model.script(searched(theirs), text(`It is public.\n---sources: ${theirs}---`));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} is their roadmap public?`));
+
+    expect(rowsIn(h, GROUP_ID)).toEqual([[{ text: 'acme.notion.site: Result 1', url: theirs }]]);
+  });
+
   it('are the one link to the page in a group while the app has no short name, and no row for a task', async () => {
     const { h } = await start(undefined, { origin: PAGES.origin });
     h.model.script(readRules, text(`See [UZ-69](${TASK}).\n---sources: ${DASHED_RULES_ID}---`));

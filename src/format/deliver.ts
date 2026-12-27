@@ -246,7 +246,9 @@ function taskButtons(html: string): SourceButton[] {
  */
 function sourceKeyboard(tasks: readonly SourceButton[], sources: readonly AnswerSource[], page?: PageButton, appButton?: AnswerRender['appButton']): InlineKeyboard | undefined {
   const withApp = (button: SourceButton) => ({ ...button, app: appButton?.(button.url) ?? null });
-  const buttons = [...tasks.map(withApp).filter(({ app }) => app !== null), ...sourceButtons(sources).map(withApp)].slice(0, MAX_SOURCES);
+  // A web result is somebody else's page, also where its address looks like one of ours.
+  const listed = sources.flatMap((source) => sourceButtons([source]).map((button) => (source.web === true ? { ...button, app: null } : withApp(button))));
+  const buttons = [...tasks.map(withApp).filter(({ app }) => app !== null), ...listed].slice(0, MAX_SOURCES);
   if (buttons.length === 0 && page === undefined) return undefined;
   const keyboard = new InlineKeyboard();
   const open = ({ kind, url }: PageButton, words: string): InlineKeyboard => (kind === 'web_app' ? keyboard.webApp(words, url) : keyboard.url(words, url));
