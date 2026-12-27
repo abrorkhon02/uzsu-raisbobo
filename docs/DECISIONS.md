@@ -1457,3 +1457,9 @@ How: one read action, `link_target`, by the rules that already open a task and a
 Rules out for now: links inside a task's text, a Notion page and an answer page; other people's tasks.
 Status: done, live since 2026-12-27 with #197.
 Addition 2026-12-27, owner ("sounds good"): the same two ways stand as buttons under Rais's answers in Telegram, in groups and in the private chat, since a tap on a link in a Telegram message cannot be asked about. One task or page: both buttons side by side. Several: a row each, the name opens the app and "Browser" stands beside it, three rows at most, tasks first; more than three tasks get no rows. Everybody in a group sees the same buttons, so the app tells a person who may not see the task or page so and offers the browser. Not under routines, reminders, cards and recaps. Status: built, live with the PR that carries this line.
+
+### D-200 2026-12-27 Rais removes and changes text on a Notion page
+Decision: an exec can have Rais remove lines from a Notion page or change words in one. A card shows the page and the complete lines, for a change the line before and after, and nothing happens before the press. Only blocks of text, never a whole page, a database, a table or a synced block; a line with blocks below it stays.
+Decided by: owner ("add this asap"), after Rais had added a test line and could not take it away again. Overrules: Notion writes that only add. Why it is safe enough: what is removed goes to Notion's trash and page history, never further.
+How: the line is looked up on the page as it is now, not in the index, and has to be clear which one is meant: of equal lines the heading above decides, and in one place the last is taken. Every line is read alone once more right before the write, and a page that changed meanwhile is left as it is. Addresses are masked on the card, and a change that a mask would hide is not proposed.
+Status: done with this change.
