@@ -382,14 +382,14 @@ export const notionStatus = {
   notRemoved: notionRefusals('removed'),
 } as const;
 
-/** What a removal card says when only some of its lines went: which are gone, which one Notion did not confirm, which stayed. */
+/** What a removal card says when only some of its lines went: which are gone, which one Notion did not confirm, which were not removed. */
 export const notionRemovedInPart = (gone: readonly string[], unconfirmed: string | null, stayed: readonly string[]): string =>
   [
     '⚠️ Only part was removed. Check the page before asking again.',
     'Gone from the page:',
     ...gone,
     ...(unconfirmed === null ? [] : ['Notion did not confirm:', unconfirmed]),
-    ...(stayed.length === 0 ? [] : ['Still on the page:', ...stayed]),
+    ...(stayed.length === 0 ? [] : ['Not removed:', ...stayed]),
   ].join('\n');
 
 /** What a removal card says once its lines are gone. */

@@ -984,7 +984,7 @@ describe('notion_remove_text', () => {
       'notion_remove_text',
       { page: 'page-de', lines: ['[TEST] line'] },
       'several',
-      '"[TEST] line" stands 4 times on the page: above the first heading, under "Topics to discuss", under "Done". Ask which one is meant, then pass the heading above it as under. Lines above the first heading cannot be named so, and the person removes such a one in Notion. Nothing was proposed.',
+      '"[TEST] line" stands 4 times on the page: above the first heading, under "Topics to discuss", under "Done". Ask which one is meant, then pass the heading above it as under. A line above the first heading, or under one of several headings that read the same, cannot be named so, and the person removes it in Notion. Nothing was proposed.',
     );
   });
 
@@ -995,6 +995,29 @@ describe('notion_remove_text', () => {
     await h.press(TG.amina, lastCard(h), DO_IT);
 
     expect(de.writes).toEqual([{ kind: 'remove', blockId: 'b-again' }]);
+  });
+
+  it.each([
+    ['Archive', 'b-inside'],
+    ['Topics to discuss', 'b-after'],
+  ])('ends a heading inside a toggle with the toggle: the equal line under %s', async (under, blockId) => {
+    const inside = [node('h-archive', 'heading_3', 'Archive'), node('b-inside', 'paragraph', 'Send invoice')];
+    const { h, de } = await pageWith([node('h-topics', 'heading_2', 'Topics to discuss'), node('t', 'toggle', 'Older', inside), node('b-after', 'paragraph', 'Send invoice')]);
+
+    await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['Send invoice'], under });
+    await h.press(TG.amina, lastCard(h), DO_IT);
+
+    expect(de.writes).toEqual([{ kind: 'remove', blockId }]);
+  });
+
+  it('refuses equal lines under two headings that read the same', async () => {
+    const section = (id: string) => [node(`h-${id}`, 'heading_2', 'Agenda'), node(`b-${id}`, 'paragraph', 'Send invoice')];
+    const { h, de } = await pageWith([...section('may'), ...section('june')]);
+
+    const refusal = errorOf(await ask(h, 'notion_remove_text', { page: 'page-de', lines: ['Send invoice'], under: 'Agenda' }));
+
+    expect(refusal).toContain('"Send invoice" stands 2 times on the page');
+    expect([h.tg.cardsIn(TG.amina.id), de.writes]).toEqual([[], []]);
   });
 
   it('takes the last of equal lines under one heading and says so on the card', async () => {
@@ -1200,12 +1223,12 @@ describe('notion_remove_text', () => {
     await h.press(TG.amina, card, DO_IT);
 
     expect(de.writes).toEqual([{ kind: 'remove', blockId: 'b-budget' }]);
-    expect(shownCard(h, card).text).toBe(`${IN_PART}\nBudget\nStill on the page:\n[TEST] line\nBook the hall`);
+    expect(shownCard(h, card).text).toBe(`${IN_PART}\nBudget\nNot removed:\n[TEST] line\nBook the hall`);
     expect(logLines(h, 'notion_write')).toMatchObject([{ kind: 'notion_remove_text', pageId: 'page-de', outcome: 'partial' }]);
   });
 
   it.each<[string, number, string]>([
-    ['refuses', 400, 'Still on the page:\nBook the hall'],
+    ['refuses', 400, 'Not removed:\nBook the hall'],
     ['does not answer for', 500, 'Notion did not confirm:\nBook the hall'],
   ])('ends as partly done when Notion %s a later line, and remembers only the removed ones', async (_how, status, rest) => {
     const { h, de, index } = await pageWith();
@@ -1287,6 +1310,15 @@ describe('notion_change_text', () => {
       { type: 'text', text: { content: ' wrote ', link: null }, annotations: { bold: false } },
       { type: 'text', text: { content: 'the new plan', link: { url: PLAN } }, annotations: { bold: false } },
     ]);
+  });
+
+  it('takes no date for the mark of a numbered item that names the month further on', async () => {
+    const { h, de } = await pageWith([node('n', 'numbered_list_item', 'Treffen im Oktober')]);
+
+    const refusal = errorOf(await ask(h, 'notion_change_text', { page: 'page-de', old: '3. Oktober', new: '5. November' }));
+
+    expect(refusal).toContain('No line on the page reads "3. Oktober"');
+    expect([h.tg.cardsIn(TG.amina.id), de.writes]).toEqual([[], []]);
   });
 
   it('takes the list mark off old and new alike', async () => {

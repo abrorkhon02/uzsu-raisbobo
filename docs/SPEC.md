@@ -4050,7 +4050,7 @@ one Telegram message; a card too long for the limit is refused.
   has no conditional write.
 - A removal that stops after its first line, because a later delete fails or a later line has
   changed by then, ends as partly done. The card and its line in the app say which lines are
-  gone, which one Notion did not confirm, and which are still on the page; memory names the
+  gone, which one Notion did not confirm, and which were not removed; memory names the
   gone lines alone.
 - When the answer to a write is lost, so that it may have landed, the page is read again into
   the index before the card ends as not confirmed.

@@ -38,7 +38,7 @@ interface Placed {
   block: NotionBlock;
   line: TextLine;
   /** The nearest heading before it; null above the first one. */
-  heading: { type: string; text: string } | null;
+  heading: { id: string; type: string; text: string } | null;
 }
 
 /** A line of something Rais does not change. */
@@ -100,8 +100,11 @@ function scan(nodes: readonly NotionBlockNode[]): { lines: Placed[]; others: Oth
         const text = blockLine(block);
         if (text !== null) others.push({ type: block.type, text });
       }
-      if (isHeading(block)) heading = { type: block.type, text: richTextText(richOf(block)) };
+      if (isHeading(block)) heading = { id: block.id, type: block.type, text: richTextText(richOf(block)) };
+      // A heading inside a toggle or a column says nothing about the lines after it.
+      const around = heading;
       visit(children, synced || block.type === 'synced_block');
+      heading = around;
     }
   };
   visit(nodes, false);
@@ -172,10 +175,10 @@ export function findRemovals(nodes: readonly NotionBlockNode[], asked: readonly 
     const there = under === undefined ? matches : matches.filter(({ heading }) => heading !== null && readings(under, heading.type).some((reading) => even(heading.text) === even(reading)));
     const match = there.at(-1);
     if (match === undefined) return { reason: 'not_under', message: `${quoted(line)} does not stand under ${quoted(under!)}. It stands ${places(matches)}. Nothing was proposed.` };
-    if (new Set(there.map(placeOf)).size > 1) {
+    if (new Set(there.map(({ heading }) => heading?.id)).size > 1) {
       return {
         reason: 'several',
-        message: `${quoted(line)} stands ${there.length} times on the page: ${places(there)}. Ask which one is meant, then pass the heading above it as under. Lines above the first heading cannot be named so, and the person removes such a one in Notion. Nothing was proposed.`,
+        message: `${quoted(line)} stands ${there.length} times on the page: ${places(there)}. Ask which one is meant, then pass the heading above it as under. A line above the first heading, or under one of several headings that read the same, cannot be named so, and the person removes it in Notion. Nothing was proposed.`,
       };
     }
     if (match.line.below) return { reason: 'has_blocks_below', message: `${quoted(line)} has blocks below it, which would be removed with it, so it stays. The person removes it in Notion. Nothing was proposed.` };
@@ -230,7 +233,14 @@ export function findChange(nodes: readonly NotionBlockNode[], old: string, next:
   // A mark is taken off only when the words with it stand nowhere, and only for a block of the type that carries it.
   for (const bare of [false, true]) {
     const wordsFor = (words: string, type: string): string => (bare ? unmarked(words, type) : words);
-    const matches = lines.map((entry) => ({ entry, at: occurrences(entry.line.text, wordsFor(old, entry.line.type)) })).filter(({ at }) => at.length > 0);
+    const matches = lines
+      .map((entry) => {
+        const words = wordsFor(old, entry.line.type);
+        const at = occurrences(entry.line.text, words);
+        // The words after a mark are the start of its line.
+        return { entry, at: words === old ? at : at.filter((place) => entry.line.text.slice(0, place.at).trim() === '') };
+      })
+      .filter(({ at }) => at.length > 0);
     const [match] = matches;
     if (match === undefined) continue;
     if (matches.length > 1) {
