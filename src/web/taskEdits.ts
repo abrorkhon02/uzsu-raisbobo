@@ -4,6 +4,7 @@ import { KeyedLock } from '../keyedLock';
 import { shownName } from '../linear/comments';
 import { workspaceName } from '../linear/country';
 import { LinearError, type Authorize, type IssueUpdate, type LinearIssue, type LinearLabel, type LinearState, type LinearUser } from '../linear/types';
+import { logError } from '../logger';
 import { addressName, isAssignedTo, isRemoved } from '../reminders/issues';
 import { ownTask, stillOwnTask, taskOwner } from '../reminders/ownTask';
 import { singleLine, truncate } from '../text';
@@ -12,8 +13,8 @@ import { MAX_LABELS, MAX_TITLE_CHARS } from '../tools/definitions';
 import { NewTaskColumns, resolveState } from '../tools/newTask';
 import type { ChatOutcome } from './chat';
 import { admitted, isId } from './noteCalls';
-import { deletesTasks, failure, isTaskId, REFUSED, statesForChoice, taskLabels, TASK_TEXT_MAX, textVersion, type TaskAction, type TaskCall, type TaskCallDeps } from './taskCalls';
-import { taskDeletion } from './taskDelete';
+import { deletesTask, failure, isTaskId, REFUSED, statesForChoice, taskLabels, TASK_TEXT_MAX, textVersion, type TaskAction, type TaskCall, type TaskCallDeps } from './taskCalls';
+import { taskDeletion, type HeldDeletion } from './taskDelete';
 
 // The changes of one task and a new task. Everything a change names is checked against what Linear says at that moment,
 // never against what the page was shown before.
@@ -40,8 +41,7 @@ const CHANGE_KEYS: Readonly<Record<ChangeKind, readonly string[]>> = {
 
 /** What a change that may be taken back gave the task, and what it had before. */
 type Given = { kind: 'state'; given: string; former: string } | { kind: 'assignee'; givenEmail: string; former: string };
-/** `writeId` names the audit row of a deletion. */
-type Undo = (Given | { kind: 'deleted'; writeId: string }) & { userId: number; issueId: string; teamId: string; at: number };
+type Undo = (Given & { userId: number; issueId: string; teamId: string; at: number }) | HeldDeletion;
 
 type Own = NonNullable<Awaited<ReturnType<typeof ownTask>>>;
 
@@ -103,7 +103,6 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
   const { linear, doneStateName, people } = answer.tasks;
   const columns = new NewTaskColumns(linear, clock, logger);
   const undos = new Map<string, Undo>();
-  const deletion = taskDeletion(answer);
   /** One deletion, or one taking back of a deletion, of a person at a time. */
   const deleting = new KeyedLock();
 
@@ -143,11 +142,17 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     return id;
   };
 
-  /** The undo a deletion by this person still has, for a second press on the same task. */
-  const deletedUndo = (userId: number, issueId: string): string | undefined => {
-    const now = clock().getTime();
-    return [...undos].find(([, held]) => held.kind === 'deleted' && held.userId === userId && held.issueId === issueId && now - held.at <= UNDO_MS)?.[0];
-  };
+  const deletion = taskDeletion(answer, {
+    find: (userId, issueId) => {
+      for (const [undo, held] of undos) if (held.kind === 'deleted' && held.userId === userId && held.issueId === issueId) return { undo, held, over: clock().getTime() - held.at > UNDO_MS };
+      return null;
+    },
+    keep: (deleted) => {
+      for (const [id, held] of undos) if (held.kind === 'deleted' && held.issueId === deleted.issueId) undos.delete(id);
+      return keep(deleted);
+    },
+    drop: (undo) => void undos.delete(undo),
+  });
 
   const planState = async ({ issue }: Own, stateId: unknown): Promise<Plan> => {
     if (!isTaskId(stateId)) return { outcome: BAD };
@@ -286,6 +291,15 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     const [states, labels, members] = await Promise.all([linear.listTeamStates(teamId), linear.listTeamLabels(teamId), membersOf(teamId)]);
     return { states: choosableStates(states, doneStateName), labels: liveLabels(labels), members };
   };
+  /** How many sub-tasks a delete would take along; undefined when that cannot be read, which holds up no other choice. */
+  const countedSubTasks = async (issueId: string): Promise<number | undefined> => {
+    try {
+      return (await linear.subIssues(issueId)).count;
+    } catch (error) {
+      logError(logger, error, 'sub_tasks_failed');
+      return undefined;
+    }
+  };
   const shownMembers = (members: readonly Member[]): { id: string; name: string }[] => members.map(({ id, name }) => ({ id, name }));
 
   /** The teams a create card of this person could name today, with the name the task carries; null for no such right. */
@@ -360,7 +374,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
           const found = await ownTask(answer, userId, id);
           if (found === null) return REFUSED;
           const { issue } = found;
-          const [{ states, labels, members }, subTasks] = await Promise.all([choicesOf(issue.team.id), deletesTasks(access, userId, rank) ? linear.countSubIssues(issue.id) : undefined]);
+          const [{ states, labels, members }, subTasks] = await Promise.all([choicesOf(issue.team.id), deletesTask(access, userId, rank, issue.id) ? countedSubTasks(issue.id) : undefined]);
           return ok({
             ...(subTasks === undefined ? {} : { subTasks }),
             states,
@@ -423,14 +437,11 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     task_delete: (userId, { id, subTasks }) =>
       admitted(access, userId, async (rank) => {
         if (!mayCall('task_delete', userId)) return { kind: 'limited' };
-        if (!deletesTasks(access, userId, rank) || !isTaskId(id)) return REFUSED;
+        if (!isTaskId(id) || !deletesTask(access, userId, rank, id)) return REFUSED;
         if (typeof subTasks !== 'number' || !Number.isInteger(subTasks) || subTasks < 0) return BAD;
         return deleting.run(String(userId), async () => {
           try {
-            const removal = await deletion.remove(userId, id, subTasks, (issueId) => deletedUndo(userId, issueId));
-            if ('outcome' in removal) return removal.outcome;
-            const { issue, writeId } = removal;
-            return ok({ undo: keep({ kind: 'deleted', writeId, userId, issueId: issue.id, teamId: issue.team.id, at: clock().getTime() }) });
+            return await deletion.remove(userId, id, subTasks);
           } catch (error) {
             return failure(logger, error);
           }

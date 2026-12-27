@@ -9,7 +9,7 @@ import { dayOf, movement } from './feedbackShared.js?v=486d2c3d312a';
 import { glyph, make } from './formSheet.js?v=8fea11bd0aad';
 import { linkOf, openLink } from './links.js?v=315870f5fbf1';
 import { mount, parseInline, readBlocks } from './markdown.js?v=f1ed1ba8442e';
-import { outcomeOf } from './taskChanges.js?v=afab20a3d6d2';
+import { outcomeOf } from './taskChanges.js?v=d688b17d87a3';
 import { finePointer, initials } from './taskParts.js?v=56c49497bfc0';
 import { chipNode } from './taskSurface.js?v=01314f138102';
 

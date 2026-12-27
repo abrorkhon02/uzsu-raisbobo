@@ -2,7 +2,7 @@
 // kept while the app is open, so that a sheet closed by mistake loses nothing. Nothing of it is stored or logged.
 
 import { make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
-import { outcomeOf } from './taskChanges.js?v=afab20a3d6d2';
+import { outcomeOf } from './taskChanges.js?v=d688b17d87a3';
 import { LIMIT_LINE } from './taskParts.js?v=56c49497bfc0';
 import { chipNode } from './taskSurface.js?v=01314f138102';
 

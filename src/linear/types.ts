@@ -245,6 +245,14 @@ export interface CreatedIssue {
   found?: FoundAfter;
 }
 
+/** What stands below an issue over all levels. */
+export interface SubIssues {
+  /** How many, those in the trash or the archive left out. */
+  count: number;
+  /** The ids of those in the trash; what stands below one of them is not named apart. */
+  trashed: string[];
+}
+
 /**
  * Everything the bot needs from Linear. The HTTP implementation lives in
  * ./http.ts; tests use a fake. Every method rejects with a LinearError when
@@ -329,12 +337,14 @@ export interface LinearClient {
    * good. Succeeds again for an issue that is in the trash already.
    */
   deleteIssue(issueId: string, authorize?: Authorize): Promise<void>;
-  /** Brings a deleted issue and the sub-issues that went with it back out of the trash; succeeds again when repeated. */
+  /**
+   * Brings a deleted issue back out of the trash with every sub-issue below it, one that was in the trash before it
+   * included; succeeds again when repeated.
+   */
   restoreIssue(issueId: string, authorize?: Authorize): Promise<void>;
   /** One issue by UUID as `getIssue` gives it, one in the trash or the archive included (`trashed`, `archivedAt`); null when Linear holds none. */
   getIssueOrRemoved(issueId: string): Promise<LinearIssue | null>;
-  /** How many issues stand below this one over all levels, those in the trash or the archive left out. */
-  countSubIssues(issueId: string): Promise<number>;
+  subIssues(issueId: string): Promise<SubIssues>;
 }
 
 /**

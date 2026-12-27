@@ -68,7 +68,8 @@ export function taskChanges({ api, changed, told }) {
       const reply = await api.routine(kind === 'deleted' ? 'task_delete' : 'task_change', { id, ...bodyOf(kind, value, record.base[kind]) });
       record.flight = null;
       const outcome = outcomeOf(reply);
-      if (outcome === 'ok') {
+      // A task somebody else deleted is as gone as one deleted here.
+      if (outcome === 'ok' || outcome === 'gone') {
         const former = record.base[kind];
         record.base[kind] = value;
         clock += 1;
@@ -146,8 +147,9 @@ export function taskChanges({ api, changed, told }) {
       changed();
       const reply = await api.routine('task_undo', { undo: token });
       const outcome = outcomeOf(reply);
-      // Refused at the limit before it was looked at, or nothing was written.
-      const held = reply.status === 429 || (reply.status === 200 && reply.body?.state === 'down');
+      // Refused at the limit before it was looked at, or nothing was written. A deletion may be taken back twice, so
+      // one that could not be confirmed is still held too.
+      const held = reply.status === 429 || (reply.status === 200 && reply.body?.state === 'down') || (kind === 'deleted' && outcome === 'unsure');
       clock += 1;
       if (outcome === 'ok') {
         record.back = { at: clock };

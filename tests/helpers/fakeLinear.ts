@@ -20,6 +20,7 @@ import {
   type NewIssue,
   type ProjectAddResult,
   type ProjectQuery,
+  type SubIssues,
   type UserTeams,
   type WorkspaceInvite,
 } from '../../src/linear/types';
@@ -242,16 +243,26 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve(found ? { ...found } : null);
   }
 
-  /** The issues below this one, removed ones left out as Linear leaves them out. */
+  /** The issues below this one over all levels, removed ones included. */
   private below(issueId: string): LinearIssue[] {
-    const children = this.issues.filter((i) => this.parents[i.id] === issueId && i.trashed !== true);
-    return children.flatMap((child) => [child, ...this.below(child.id)]);
+    return this.issues.filter((i) => this.parents[i.id] === issueId).flatMap((child) => [child, ...this.below(child.id)]);
   }
 
-  countSubIssues(issueId: string): Promise<number> {
-    this.reads.push('countSubIssues');
+  subIssues(issueId: string): Promise<SubIssues> {
+    this.reads.push('subIssues');
     this.check();
-    return Promise.resolve(this.below(issueId).length);
+    const found: SubIssues = { count: 0, trashed: [] };
+    const walk = (parent: string): void => {
+      for (const child of this.issues.filter((i) => this.parents[i.id] === parent)) {
+        if (child.trashed === true) found.trashed.push(child.id);
+        else {
+          if (!child.archivedAt) found.count += 1;
+          walk(child.id);
+        }
+      }
+    };
+    walk(issueId);
+    return Promise.resolve(found);
   }
 
   listComments(issueId: string, limit: number): Promise<LinearComment[]> {
@@ -479,9 +490,6 @@ export class FakeLinear implements LinearClient {
     return created;
   }
 
-  /** The issues that went to the trash with each deleted one. */
-  private readonly wentWith = new Map<string, LinearIssue[]>();
-
   /** As the real Linear does it: every level goes, and a repeat succeeds and changes nothing. */
   async deleteIssue(issueId: string, authorize?: Authorize): Promise<void> {
     if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
@@ -491,21 +499,22 @@ export class FakeLinear implements LinearClient {
     const issue = this.issues.find((candidate) => candidate.id === issueId);
     if (issue === undefined) throw new LinearError('Entity not found: Issue', 'NOT_FOUND');
     if (issue.trashed !== true) {
-      const gone = [issue, ...this.below(issueId)];
-      this.wentWith.set(issueId, gone);
-      for (const each of gone) Object.assign(each, { trashed: true, archivedAt: '2026-11-08T12:00:00.000Z' });
+      for (const each of [issue, ...this.below(issueId)]) Object.assign(each, { trashed: true, archivedAt: '2026-11-08T12:00:00.000Z' });
     }
     this.lose();
   }
 
-  /** As the real Linear does it: every level comes back, and a repeat succeeds and changes nothing. */
+  /** As the real Linear does it: every level comes back, whenever it went to the trash, and a repeat succeeds and changes nothing. */
   async restoreIssue(issueId: string, authorize?: Authorize): Promise<void> {
     if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     this.mutations.push({ method: 'restoreIssue', args: [issueId] });
     this.check('restoreIssue');
     await this.gate;
-    for (const each of this.wentWith.get(issueId) ?? []) Object.assign(each, { trashed: false, archivedAt: null });
-    this.wentWith.delete(issueId);
+    const issue = this.issues.find((candidate) => candidate.id === issueId);
+    if (issue === undefined) throw new LinearError('Entity not found: Issue', 'NOT_FOUND');
+    if (issue.trashed === true) {
+      for (const each of [issue, ...this.below(issueId)]) if (each.trashed === true) Object.assign(each, { trashed: false, archivedAt: null });
+    }
     this.lose();
   }
 }

@@ -2235,9 +2235,12 @@ address. `task` answers `assignee` as the person's name and `version` as a hash 
   through, a move by `task_state` included, drops the person's earlier hold of that kind for the task. The holds are in
   memory, at most 500, and end with the process. After `down` the same id can be asked again, unless such a newer change
   holds its own undo by then.
-- **Deleting (D-135).** For the register's `owner` and its `leaders`, while they are an exec, on their own tasks only. Each of
-  their tasks in `tasks` and `task` carries `mayDelete: true`, and `task_choices` carries `subTasks`, the number of
-  sub-tasks over all levels without removed ones; nobody else is given either, and `task_delete` refuses them.
+- **Deleting (D-135).** For the register's `owner` and its `leaders`, while they are an exec, on their own tasks only: a
+  leader's in the workspaces of their own country (`leaders[].country` against the prefix of the workspace label, `DE_` or
+  `UK_`), the owner's in every workspace. Each such task in `tasks` and `task` carries `mayDelete: true`, and its
+  `task_choices` carries `subTasks`, the number of sub-tasks over all levels without trashed and archived ones; no other task
+  carries either, and `task_delete` refuses it. When the number cannot be read, `subTasks` is left out and the other choices
+  stand; the page then says that Linear did not answer, with "Try again", and offers no Delete.
   `src/web/taskDelete.ts` runs the deletions and restores of one person one after another. It checks the task, the number of sub-tasks
   (another one answers `subtasks` with the present `count`) and the day (the 11th of a Berlin day answers `limit`), stores an
   `action_log` row `delete_issue` with outcome `unconfirmed`, adds the comment "Deleted by (name) through Rais, (date)" and
@@ -2246,11 +2249,15 @@ address. `task` answers `assignee` as the person's name and `version` as a hash 
   When the comment fails nothing is deleted. A delete that does not happen after the comment leaves a second line "Not
   deleted", as far as Linear takes it. The row then ends as `done` or `failed`; the limit counts `done` and `unconfirmed`
   rows, so a restart forgets none. A task somebody else deleted answers `gone`. A second press within the minute answers with
-  the same `undo` and sends nothing. When the answer to the delete is lost the task is read again: in the trash is `ok`, still
-  there is `down`, unreadable is `unsure`, and a press in the minute after that settles it.
+  the same `undo` and sends nothing. A new deletion of a task ends every older undo of it. When the answer to the delete is lost
+  the task is read again: in the trash is `ok`, still there is `down`, unreadable is `unsure`, and a press in the minute after
+  that settles it, with an `undo` that ends 60 seconds after the first press.
   `task_undo` brings the task back with its sub-tasks (`issueUnarchive`) under the same 60 seconds, once, for the same person,
   with the right checked fresh; the row becomes `cancelled`, which gives the count back, and Linear gets the line "Restored by
-  (name) through Rais".
+  (name) through Rais". Linear brings back every sub-task in the trash, so those that were there before the delete, read with
+  the last count, are deleted again; a failure of that is logged (`task_trash_again_failed`) and the answer stays `ok`. After
+  `down` or `unsure` the page offers Undo again while the server holds it. On `gone` the row stays away, and a late `subtasks`
+  asks again only where the person was asked, over the same list or task.
 - **A new task** has the rights of a create card of the person's private chat (`ActionService.createRights` and
   `createByPerson`, on the role rule and `writeGate` of the cards): an exec any team, a linked officer their own teams with
   members of the team as assignee and within the 20 Linear changes of the day, anyone else no team (`task_teams` answers an

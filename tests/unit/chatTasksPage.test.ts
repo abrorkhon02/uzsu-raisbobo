@@ -581,12 +581,13 @@ describe('the My tasks page', () => {
     const buttons = sheet.querySelectorAll('.ta-actions button').filter((node) => !node.hidden);
     return { title: page.find('h2', sheet).textContent, line: page.find('.ta-too', sheet).textContent, buttons: buttons.map((node) => `${node.textContent}${node.disabled ? ' (not yet)' : ''}`) };
   };
-  const answerIt = (page: Page, words: 'Delete' | 'Cancel'): FakeElement => questions(page)[0]!.querySelectorAll('.ta-actions button').find((node) => node.textContent === words)!;
+  const answerIt = (page: Page, words: 'Delete' | 'Cancel' | 'Try again'): FakeElement => questions(page)[0]!.querySelectorAll('.ta-actions button').find((node) => node.textContent === words)!;
   /** The menu of a row, by a right click, and its Delete. */
   const askDelete = async (page: Page, name: string): Promise<void> => {
     fire(rowNamed(page, name), 'contextmenu', { clientX: 10, clientY: 10 });
     await flush();
-    await page.click(page.doc.body.querySelectorAll('.ta-sheet [data-run]').find((node) => node.textContent === 'Delete')!);
+    // The last one: a menu opened before may still be on its way out.
+    await page.click(page.doc.body.querySelectorAll('.ta-sheet [data-run]').findLast((node) => node.textContent === 'Delete')!);
   };
   const noteShown = (page: Page) =>
     page.doc.body
@@ -701,7 +702,6 @@ describe('the My tasks page', () => {
   it.each([
     ['is refused', { status: 403, body: { state: 'not_available' } }, 'Couldn’t delete the task'],
     ['would be the eleventh of the day', ok({ state: 'limit' }), 'That was the 10th today. More tomorrow.'],
-    ['finds it deleted by somebody else', ok({ state: 'gone' }), 'Somebody already deleted it.'],
     ['could not be confirmed', ok({ state: 'unsure' }), 'Couldn’t confirm the delete'],
   ])('brings the row back and says why when a delete %s', async (_name, reply, words) => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
@@ -720,6 +720,65 @@ describe('the My tasks page', () => {
     await page.click(answerIt(page, 'Delete'));
 
     expect({ rows: listed(page), note: noteShown(page) }).toEqual({ rows: before, note: [[words, false]] });
+  });
+
+  it('keeps the row of a task that somebody else deleted away, and says so', async () => {
+    let reads = 0;
+    const page = await toTasks(
+      await chat({
+        // The read after the answer never comes, so that the page alone keeps the row away.
+        '/api/chat/tasks': () => ((reads += 1), reads === 1 ? ok(OWN) : new Promise<Reply>(() => {})),
+        '/api/chat/task_choices': () => ok({ ...CHOICES, subTasks: 0 }),
+        '/api/chat/task_delete': () => ok({ state: 'gone' }),
+      }),
+    );
+
+    await askDelete(page, 'Call the venue');
+    await page.click(answerIt(page, 'Delete'));
+
+    expect({ row: rowNamed(page, 'Call the venue'), note: noteShown(page), reads }).toEqual({ row: undefined, note: [['Somebody already deleted it.', false]], reads: 2 });
+  });
+
+  it.each<[string, Reply]>([
+    ['was not read', ok({ state: 'down' })],
+    ['is missing from the choices', ok(CHOICES)],
+  ])('offers no Delete while the number of sub-tasks %s, and reads it again on Try again', async (_name, first) => {
+    const replies = [first, ok({ ...CHOICES, subTasks: 2 })];
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(OWN), '/api/chat/task_choices': () => replies.shift()! }));
+
+    await askDelete(page, 'Call the venue');
+    const unread = asked(page);
+    await page.click(answerIt(page, 'Try again'));
+
+    expect({ unread, read: asked(page) }).toEqual({
+      unread: { title: 'Delete “Call the venue”?', line: 'Linear did not answer', buttons: ['Cancel', 'Try again'] },
+      read: { title: 'Delete “Call the venue”?', line: 'Its 2 sub-tasks go too.', buttons: ['Cancel', 'Delete'] },
+    });
+  });
+
+  it('offers Undo again while the server holds it when the undo of a delete could not be confirmed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
+    const replies = [ok({ state: 'unsure' }), ok({ state: 'ok' })];
+    const page = await toTasks(
+      await chat({
+        '/api/chat/tasks': () => ok(OWN),
+        '/api/chat/task_choices': () => ok({ ...CHOICES, subTasks: 0 }),
+        '/api/chat/task_delete': () => ok({ state: 'ok', undo: 'u-9' }),
+        '/api/chat/task_undo': () => replies.shift()!,
+      }),
+    );
+
+    await askDelete(page, 'Call the venue');
+    await page.click(answerIt(page, 'Delete'));
+    await page.click(page.find('.toast [data-nav="undo"]'));
+    const unsure = noteShown(page);
+    await page.click(page.doc.body.querySelectorAll('.toast').find((node) => !node.classList.contains('leaving'))!.querySelector('[data-nav="undo"]')!);
+
+    expect({ unsure, undo: writes(page, '/api/chat/task_undo').map((body) => (body as { undo: string }).undo), after: noteShown(page) }).toEqual({
+      unsure: [['Couldn’t confirm the undo', true]],
+      undo: ['u-9', 'u-9'],
+      after: [],
+    });
   });
 
   it('asks again with the new number when the sub-tasks are others by now, and deletes with that number', async () => {
@@ -776,6 +835,39 @@ describe('the My tasks page', () => {
     await flush();
 
     expect({ waiting, again, task: isOpen(page, '.tdpage'), note: noteShown(page) }).toEqual({ waiting: true, again: { line: 'Its 2 sub-tasks go too.', task: false }, task: false, note: [['Deleted', true]] });
+  });
+
+  it('does not ask again over another task, nor over the list for a task opened from the chat', async () => {
+    const replies: Array<(reply: Reply) => void> = [];
+    const read = taskRead(null);
+    const page = await chat(
+      {
+        '/api/chat/link_target': () => ok({ state: 'ok', kind: 'task', id: 'DE:1', title: 'Book the room', line: 'UZ-1', status: 'progress' }),
+        '/api/chat/tasks': () => ok(OWN),
+        '/api/chat/task': () => ok({ ...read, task: { ...read.task, mayDelete: true } }),
+        '/api/chat/task_choices': () => ok({ ...CHOICES, subTasks: 0 }),
+        '/api/chat/task_delete': () => new Promise<Reply>((resolve) => replies.push(resolve)),
+      },
+      true,
+      { startParam: 't_uzsu_UZ-1', authDate: '1781000000' },
+    );
+    await page.click(page.find('.tdmore'));
+    await page.click(page.doc.body.querySelectorAll('.ta-sheet [data-run]').find((node) => node.textContent === 'Delete')!);
+    await page.click(answerIt(page, 'Delete'));
+    await page.back();
+    await toTasks(page);
+    replies[0]!(ok({ state: 'subtasks', count: 2 }));
+    await flush();
+    const list = { asked: asked(page), note: noteShown(page) };
+
+    await askDelete(page, 'Call the venue');
+    await page.click(answerIt(page, 'Delete'));
+    await page.click(rowNamed(page, 'Collect photos'));
+    replies[1]!(ok({ state: 'subtasks', count: 2 }));
+    await flush();
+
+    const failed = { asked: null, note: [['Couldn’t delete the task', false]] };
+    expect({ list, task: isOpen(page, '.tdpage'), other: { asked: asked(page), note: noteShown(page) } }).toEqual({ list: failed, task: true, other: failed });
   });
 
   it('opens a task’s menu after a long press or by its dots without opening the task, and not when the finger moves away', async () => {

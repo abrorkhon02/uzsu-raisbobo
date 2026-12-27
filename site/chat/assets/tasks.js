@@ -7,10 +7,10 @@
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=486d2c3d312a';
 import { mount } from './markdown.js?v=f1ed1ba8442e';
-import { taskPage } from './task.js?v=78d0ee20b89b';
-import { taskActions } from './taskActions.js?v=172d76905247';
+import { taskPage } from './task.js?v=1f6a6cdb1726';
+import { taskActions } from './taskActions.js?v=e39f6ceb0382';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bf4f6633bbb6';
-import { taskForms } from './taskForms.js?v=2308cd706ed3';
+import { taskForms } from './taskForms.js?v=e022efb77bdd';
 import { isClosed, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=56c49497bfc0';
 import { taskSurface } from './taskSurface.js?v=01314f138102';
 
@@ -210,9 +210,11 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       // A task opened from the chat has no list to fall back to.
       if (alone !== null && detail.current() === id) close();
     },
-    askAgain: (id, name) => {
-      const free = open && !surface.isOpen() && !forms.isOpen() && !filters.isOpen() && (alone === null || detail.current() === id);
-      if (free) openDelete(id, name);
+    askAgain: (id, asked) => {
+      // Only where it was asked before: over the list, or over the task opened from the chat.
+      const there = open && alone === asked.from && detail.current() === (alone === null ? null : id);
+      const free = there && !surface.isOpen() && !forms.isOpen() && !filters.isOpen();
+      if (free) openDelete(id, asked.title);
       return free;
     },
     redraw: () => {
@@ -491,7 +493,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       run: (subTasks) => {
         // From the list the row goes at once. Over the chat the task stays until the answer, so that it can ask again.
         if (alone === null) leave(id);
-        engine.pick(id, 'deleted', { subTasks, title: name });
+        engine.pick(id, 'deleted', { subTasks, title: name, from: alone });
       },
     });
   };

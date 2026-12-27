@@ -1,6 +1,6 @@
 import type { Api } from 'grammy';
 import type { ChatMember } from 'grammy/types';
-import type { AccessGroup, AccessRegister } from './accessRegister';
+import type { AccessGroup, AccessRegister, GroupCountry } from './accessRegister';
 import type { Clock } from './clock';
 import { withoutRetry } from './bot/rateLimitRetry';
 import { errorSummary, logError, type Logger } from './logger';
@@ -295,10 +295,13 @@ export class Access {
     return inMembersGroup === 'unknown' ? null : { kind: inMembersGroup === 'allowed' ? 'member' : 'none' };
   }
 
-  /** Whether the register names this person as its owner or one of its leaders. It says nothing about their groups: `provenTier` does. */
-  isNamedLeader(userId: number): boolean {
+  /**
+   * Whether the register names this person as a leader of this country, or as its owner, who leads everywhere. It says
+   * nothing about their groups: `provenTier` does.
+   */
+  leadsIn(userId: number, country: GroupCountry | null): boolean {
     const { owner, leaders = [] } = this.options.register;
-    return userId === owner || leaders.some((leader) => leader.telegramId === userId);
+    return userId === owner || leaders.some((leader) => leader.telegramId === userId && leader.country === country);
   }
 
   /** The tier of a user right now: every lookup asked of Telegram past the cache, and a failed exec-group lookup gives no tier. */

@@ -2,7 +2,7 @@
 // `task_choices`), what a pick does, the line for what did not go through and the note with Undo.
 
 import { openLink } from './links.js?v=315870f5fbf1';
-import { taskChanges } from './taskChanges.js?v=afab20a3d6d2';
+import { taskChanges } from './taskChanges.js?v=d688b17d87a3';
 import { isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=56c49497bfc0';
 
 /** How long the note after a task left the list stays; a pointer or the focus on it holds it longer. */
@@ -19,12 +19,12 @@ const LINES = [MOVE_LINES, CHANGE_LINES, UNDO_LINES, DELETE_LINES].flatMap(Objec
  * `changed()` follows every change of what lies over the data, `reread(id)` asks for the list and the data of a task
  * anew, where the page cannot tell what Linear holds, and `leaving(id)` runs as a task is given away or canceled. `ask(task)` is Ask Rais, `edit(id, title)` opens the form of
  * the title and text, `remove(id, title)` asks before a delete, and `redraw()` follows the choices that arrive.
- * `deleted(id)` follows a task that Linear no longer has, and `askAgain(id, title)` asks once more, false where the page
- * cannot.
+ * `deleted(id)` follows a task that Linear no longer has, and `askAgain(id, asked)` asks once more with what was picked,
+ * false where the person has moved on.
  */
 export function taskActions({ api, webApp, toast, say, ask, me, changed, reread, leaving, edit, remove, deleted, askAgain, redraw }) {
   const engine = taskChanges({ api, changed, told });
-  /** The choices last read of each task, and the number of the read under way. */
+  /** The choices last read of each task, the number of the last read, and whether it is under way or was `limited`. */
   const read = new Map();
 
   /** What became of a delete. The row is back already where it did not happen. */
@@ -41,7 +41,7 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
     if (outcome === 'subtasks') {
       const known = read.get(id)?.data;
       if (known && !known.failed) known.subTasks = body.count;
-      if (!askAgain(id, value.title)) toast.tell(DELETE_LINES.failed);
+      if (!askAgain(id, value)) toast.tell(DELETE_LINES.failed);
       return;
     }
     toast.tell(DELETE_LINES[outcome] ?? DELETE_LINES.failed);
@@ -100,21 +100,24 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
     read.set(id, entry);
     if (entry.data?.failed) entry.data = null;
     entry.turn += 1;
+    entry.reading = true;
     const { turn } = entry;
     const mark = engine.mark();
     void api.routine('task_choices', { id }).then((reply) => {
       if (turn !== entry.turn) return;
+      Object.assign(entry, { reading: false, limited: reply.status === 429 });
       if (reply.status === 200 && reply.body?.state === 'ok') Object.assign(entry, { data: reply.body, mark });
-      else entry.data ??= { failed: true, limited: reply.status === 429 };
+      else entry.data ??= { failed: true, limited: entry.limited };
       redraw();
     });
   }
 
   /** How many sub-tasks go with a delete: null while that is read, `{ limited }` when it could not be. */
   const subTasks = (id) => {
-    const known = read.get(id)?.data;
-    if (!known) return null;
-    return known.failed ? { limited: known.limited } : (known.subTasks ?? 0);
+    const entry = read.get(id);
+    // The other choices may have come without it.
+    if (typeof entry?.data?.subTasks === 'number') return entry.data.subTasks;
+    return entry === undefined || entry.reading ? null : { limited: entry.limited };
   };
 
   const copy = async (url) => {

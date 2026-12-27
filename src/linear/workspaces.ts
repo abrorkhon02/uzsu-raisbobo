@@ -17,6 +17,7 @@ import {
   type LinearView,
   type NewIssue,
   type ProjectQuery,
+  type SubIssues,
   type UserTeams,
   type WorkspaceInvite,
   type InviteOutcome,
@@ -388,9 +389,10 @@ export class WorkspaceLinearClient implements LinearClient {
     return issue === null ? null : prefixIssue(target.workspace.label, issue);
   }
 
-  async countSubIssues(issueId: string): Promise<number> {
-    const target = this.decode(issueId);
-    return target.workspace.client.countSubIssues(target.rawId);
+  async subIssues(issueId: string): Promise<SubIssues> {
+    const { workspace, rawId } = this.decode(issueId);
+    const { count, trashed } = await workspace.client.subIssues(rawId);
+    return { count, trashed: trashed.map((id) => prefixId(workspace.label, id)) };
   }
 
   /** Splits a prefixed id and rejects a prefix that names no configured workspace. */

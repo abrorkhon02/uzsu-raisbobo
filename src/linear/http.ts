@@ -25,6 +25,7 @@ import {
   type NewIssue,
   type ProjectAddResult,
   type ProjectQuery,
+  type SubIssues,
   type UserTeams,
   type WorkspaceInvite,
 } from './types';
@@ -791,8 +792,10 @@ export class HttpLinearClient implements LinearClient {
     return issue;
   }
 
-  async countSubIssues(issueId: string): Promise<number> {
+  async subIssues(issueId: string): Promise<SubIssues> {
     const seen = new Set([issueId]);
+    const trashed: string[] = [];
+    let count = 0;
     let level = [issueId];
     while (level.length > 0) {
       const below: string[] = [];
@@ -802,7 +805,7 @@ export class HttpLinearClient implements LinearClient {
         do {
           const data: { issues?: unknown } = await this.request(
             `query SubIssues($ids: [ID!], $first: Int!, $after: String) {
-               issues(filter: { parent: { id: { in: $ids } } }, first: $first, after: $after) {
+               issues(filter: { parent: { id: { in: $ids } } }, first: $first, after: $after, includeArchived: true) {
                  nodes { id trashed archivedAt }
                  pageInfo { hasNextPage endCursor }
                }
@@ -818,8 +821,13 @@ export class HttpLinearClient implements LinearClient {
             const node = asObject(value);
             const id = str(node?.id);
             if (id === null) throw new LinearError('unexpected sub-issue answer', 'BAD_RESPONSE');
-            if (node?.trashed === true || str(node?.archivedAt) !== null || seen.has(id)) continue;
+            if (seen.has(id)) continue;
             seen.add(id);
+            if (node?.trashed === true) {
+              trashed.push(id);
+              continue;
+            }
+            if (str(node?.archivedAt) === null) count += 1;
             below.push(id);
           }
           after = info.hasNextPage ? next : null;
@@ -827,7 +835,7 @@ export class HttpLinearClient implements LinearClient {
       }
       level = below;
     }
-    return seen.size - 1;
+    return { count, trashed };
   }
 
   /**

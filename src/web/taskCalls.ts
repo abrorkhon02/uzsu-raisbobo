@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { berlinDate, type IsoDate } from '../clock';
 import { commentBody, shownComments } from '../linear/comments';
-import { workspaceName } from '../linear/country';
+import { workspaceCountry, workspaceName } from '../linear/country';
 import { LinearError, type LinearIssue, type LinearState } from '../linear/types';
 import { emailId } from '../linear/workspaces';
 import { logError, type Logger } from '../logger';
+import { workspaceOf } from '../reminders/departments';
 import { PERSON_ISSUE_LIMIT, isAssignedTo, isDoneState, isOpen, isRemoved, orderTasks, snapshotOf } from '../reminders/issues';
 import { ownTask, stillOwnTask, taskOwner } from '../reminders/ownTask';
 import type { AnswerRank } from '../store/types';
@@ -53,8 +54,9 @@ export function statusOfState(state: LinearState, doneStateName: string): TaskSt
   }
 }
 
-/** Whether this person may delete their own tasks: a leader the register names, or its owner, while they are an exec. */
-export const deletesTasks = (access: Pick<AnswerTurnDeps['access'], 'isNamedLeader'>, userId: number, rank: AnswerRank): boolean => rank === 'exec' && access.isNamedLeader(userId);
+/** Whether this person may delete this task when it is theirs: an exec who leads the country of its workspace, or the register's owner. */
+export const deletesTask = (access: Pick<AnswerTurnDeps['access'], 'leadsIn'>, userId: number, rank: AnswerRank, issueId: string): boolean =>
+  rank === 'exec' && access.leadsIn(userId, workspaceCountry(workspaceOf(issueId)));
 
 interface ShownTask {
   id: string;
@@ -86,10 +88,9 @@ function shownTask(issue: LinearIssue, today: IsoDate, status: TaskStatus): Show
 
 /** A task as the list holds it, with what it is filtered and sorted by. */
 function listedTask(issue: LinearIssue, today: IsoDate, status: TaskStatus, mayDelete: boolean) {
-  const at = issue.id.indexOf(':');
   return {
     ...shownTask(issue, today, status),
-    workspace: workspaceName(at > 0 ? issue.id.slice(0, at) : ''),
+    workspace: workspaceName(workspaceOf(issue.id)),
     priority: issue.priority ?? 0,
     updatedAt: issue.updatedAt,
     identifier: issue.identifier,
@@ -190,16 +191,16 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
           return { kind: 'ok', body: { state: 'down' } };
         }
         if (listed === null) return { kind: 'ok', body: { state: 'none' } };
-        const mayDelete = deletesTasks(access, userId, rank);
         const now = clock();
         const today = berlinDate(now);
         const nowMs = now.getTime();
+        const rowOf = (issue: LinearIssue, status: TaskStatus) => listedTask(issue, today, status, deletesTask(access, userId, rank, issue.id));
         const { open } = listed;
         const ordered = orderTasks(open);
         const shownOpen = ordered.slice(0, TASKS_SHOWN_MAX);
         const groups: { key: TaskStatus; tasks: ReturnType<typeof listedTask>[] }[] = [];
         for (const key of OPEN_TASK_GROUPS) {
-          const tasks = shownOpen.filter((issue) => statusOfState(issue.state, doneStateName) === key).map((issue) => listedTask(issue, today, key, mayDelete));
+          const tasks = shownOpen.filter((issue) => statusOfState(issue.state, doneStateName) === key).map((issue) => rowOf(issue, key));
           if (tasks.length > 0) groups.push({ key, tasks });
         }
         const doneTasks = listed.completed
@@ -209,7 +210,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
           })
           .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.identifier.localeCompare(b.identifier, 'en', { numeric: true }))
           .slice(0, DONE_SHOWN_MAX)
-          .map((issue) => listedTask(issue, today, 'done', mayDelete));
+          .map((issue) => rowOf(issue, 'done'));
         if (doneTasks.length > 0) groups.push({ key: 'done', tasks: doneTasks });
         const late = open.filter((issue) => issue.dueDate !== null && issue.dueDate < today).length;
         return {
@@ -255,7 +256,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
                 version: textVersion(issue),
                 states: statesForChoice(states, doneStateName),
                 stateId: issue.state.id,
-                ...(deletesTasks(access, userId, rank) ? { mayDelete: true } : {}),
+                ...(deletesTask(access, userId, rank, issue.id) ? { mayDelete: true } : {}),
                 comments: shownComments(comments).map((comment) => ({ ...comment, text: truncate(comment.text, TASK_TEXT_MAX) })),
               },
             },

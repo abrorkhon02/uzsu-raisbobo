@@ -14,6 +14,7 @@ import {
   type LinearUser,
   type NewIssue,
   type ProjectAddResult,
+  type SubIssues,
   type UserTeams,
 } from '../../src/linear/types';
 
@@ -280,7 +281,7 @@ export class FakeLinear implements LinearClient {
   }
 
   /** Not used by the reminder features. */
-  countSubIssues(): Promise<number> {
+  subIssues(): Promise<SubIssues> {
     return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
   }
 }
