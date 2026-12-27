@@ -34,6 +34,32 @@ const ROW_MS = 240;
 /** A list that was read comes in as its placeholders go. */
 const READ_MS = 160;
 
+/** About as long as a sheet takes to close: a tap that starts within it is the second half of the one that closed it. */
+const SAME_GESTURE_MS = 350;
+const guards = new WeakMap();
+
+/**
+ * Called as something closes after a choice: for SAME_GESTURE_MS a tap inside `root` lands on nothing, so that a double
+ * tap never reaches what lay under it. A click of the keyboard is no tap and always goes through.
+ */
+export function spendTap(root) {
+  let guard = guards.get(root);
+  if (guard === undefined) {
+    guards.set(root, (guard = { timer: 0, taken: false }));
+    const eat = (event) => {
+      // Judged where it starts, so that a finger that rests longer is swallowed whole.
+      if (event.type === 'pointerdown') guard.taken = guard.timer !== 0;
+      if (!guard.taken || (event.type === 'click' && event.detail === 0)) return;
+      if (event.type === 'click') guard.taken = false;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    for (const type of ['pointerdown', 'click']) root.addEventListener(type, eat, true);
+  }
+  window.clearTimeout(guard.timer);
+  guard.timer = window.setTimeout(() => (guard.timer = 0), SAME_GESTURE_MS);
+}
+
 /** Takes from a node that is only seen going what a tap, a reader or a lookup could find it by. */
 const retire = (node) => {
   for (const inner of [node, ...node.querySelectorAll('[data-id], [data-action]')]) {

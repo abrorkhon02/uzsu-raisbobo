@@ -2,7 +2,7 @@
 // the plain text of a full answer, in which a quote is a place (start and end) wherever its words may not be stored.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { cards } from './markdown.js?v=f1ed1ba8442e';
+import { cards } from './markdown.js?v=178380f820f3';
 import { MAX_QUOTE_CHARS } from './handoff.js?v=a2e088128397';
 
 const EDGE = 8;

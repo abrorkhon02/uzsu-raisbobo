@@ -2163,7 +2163,12 @@ choice of labels made while a change of them went unconfirmed is dropped, and th
 task finished or canceled is never late and never the first one. A task given
 away or canceled leaves the list with a note that offers Undo for about 10 seconds. A newer such note, or a line about
 something that failed, takes its place only for a while, and a note of something that succeeded not at all. An undo the
-server still holds (`down`, or the limit) is offered again with the line that says it failed. The plus beside the filter makes a new
+server still holds (`down`, or the limit) is offered again with the line that says it failed. No such note outlasts the minute
+the server holds it, also under a pointer or the focus; for a delete the minute runs from the first press. After a choice made
+with the keyboard the focus goes to Undo, then to the row that came back, or, when the note leaves instead, to the row in its
+place. An Undo refused for a task that can still be read says nothing wrong. A task whose choices are refused is gone: the
+delete question and the choices say so with Close, and the list is read again. For 350 ms after a sheet or a choice window
+closes, a tap lands on nothing, so a double tap never reaches what lay under it. The plus beside the filter makes a new
 task for somebody `task_teams` names a team for. Edit reads the task again as it opens; a title or text changed in Linear
 meanwhile is not overwritten without asking. A text too long for the app (`long`) is read only
 and only the title can be changed; words typed before the text grew that long stay in the field. The new task form is

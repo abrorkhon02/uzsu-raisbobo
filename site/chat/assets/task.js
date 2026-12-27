@@ -5,13 +5,13 @@
 // logged; a comment not sent yet is kept while the app is open.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf, movement } from './feedbackShared.js?v=486d2c3d312a';
-import { glyph, make } from './formSheet.js?v=8fea11bd0aad';
-import { linkOf, openLink } from './links.js?v=315870f5fbf1';
-import { mount, parseInline, readBlocks } from './markdown.js?v=f1ed1ba8442e';
+import { dayOf, movement } from './feedbackShared.js?v=90e878d11005';
+import { glyph, make } from './formSheet.js?v=1016fe2b5df2';
+import { linkOf, openLink } from './links.js?v=1d2b670e0d79';
+import { mount, parseInline, readBlocks } from './markdown.js?v=178380f820f3';
 import { outcomeOf } from './taskChanges.js?v=d688b17d87a3';
-import { finePointer, initials } from './taskParts.js?v=56c49497bfc0';
-import { chipNode } from './taskSurface.js?v=01314f138102';
+import { finePointer, initials } from './taskParts.js?v=6c36a33b1c28';
+import { chipNode } from './taskSurface.js?v=c4eb0c566bc6';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;

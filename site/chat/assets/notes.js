@@ -3,8 +3,8 @@
 // the page only as a text node or a field value. Nothing of a note is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { mount } from './markdown.js?v=f1ed1ba8442e';
-import { CALM_MS, CURVE } from './motion.js?v=35a6a3d6c143';
+import { mount } from './markdown.js?v=178380f820f3';
+import { CALM_MS, CURVE } from './motion.js?v=ffc0f527e727';
 import { NOTE_CHANGED, NOTE_FULL } from './memory.js?v=1b0e19f225c3';
 
 const IN_MS = 320;

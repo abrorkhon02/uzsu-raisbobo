@@ -2,9 +2,9 @@
 // and stands in the middle of a wide window, the way it leaves, and the microphone that writes into a field.
 
 import { icon, keepsVertical } from './common.js?v=98a0073fd3a5';
-import { CALM_MS, wayOut } from './motion.js?v=35a6a3d6c143';
-import { sheetPull } from './sheet.js?v=f7007949d77f';
-import { micLine, openRecording, voiceRefusalLine, voiceType } from './voice.js?v=33d48dd3e9f0';
+import { CALM_MS, spendTap, wayOut } from './motion.js?v=ffc0f527e727';
+import { sheetPull } from './sheet.js?v=7b35ae68c35e';
+import { micLine, openRecording, voiceRefusalLine, voiceType } from './voice.js?v=46fc2a981469';
 
 /** What a sentence of a skill or a routine holds at most, in characters. */
 export const TEXT_MAX = 1000;
@@ -157,6 +157,7 @@ export function sheetFrame({ root, title, content, reduced, webApp, close, cls =
 
   const leave = (exit) => {
     gone = true;
+    spendTap(root);
     grip.drop();
     for (const type of ['resize', 'scroll']) port?.removeEventListener?.(type, fit);
     keepsVertical(webApp, false, 'skill');

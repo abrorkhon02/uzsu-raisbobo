@@ -1,10 +1,10 @@
 // The forms of the tasks: the title and text of one, a new one, and the question before one is deleted. What was typed is
 // kept while the app is open, so that a sheet closed by mistake loses nothing. Nothing of it is stored or logged.
 
-import { make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
+import { make, sheetFrame } from './formSheet.js?v=1016fe2b5df2';
 import { outcomeOf } from './taskChanges.js?v=d688b17d87a3';
-import { LIMIT_LINE } from './taskParts.js?v=56c49497bfc0';
-import { chipNode } from './taskSurface.js?v=01314f138102';
+import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=6c36a33b1c28';
+import { chipNode } from './taskSurface.js?v=c4eb0c566bc6';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;
@@ -359,8 +359,9 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
   };
 
   /**
-   * The one question before a task is deleted. `count()` is how many sub-tasks go with it, null while that is read and
-   * `{ limited }` when it could not be; `load()` reads it anew, and `run(count)` deletes.
+   * The one question before a task is deleted. `count()` is how many sub-tasks go with it, null while that is read,
+   * `{ limited }` when it could not be and `{ gone }` when the task is not there; `load()` reads it anew, and
+   * `run(count, keyboard)` deletes.
    */
   const remove = ({ title, under, back, count, load, run }) => {
     const line = make('p', { class: 'ta-too', role: 'status' });
@@ -373,10 +374,12 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
     const paint = () => {
       const known = count();
       const failed = typeof known === 'object' && known !== null;
+      const gone = known?.gone === true;
       line.classList.toggle('warn', failed);
-      line.textContent = failed ? (known.limited ? LIMIT_LINE : CREATE_LINES.down) : known === null ? '' : subTaskLine(known);
+      line.textContent = gone ? GONE_LINE : failed ? (known.limited ? LIMIT_LINE : CREATE_LINES.down) : known === null ? '' : subTaskLine(known);
+      cancel.textContent = gone ? 'Close' : 'Cancel';
       // Hidden and disabled, so that Tab does not stop on it.
-      again.hidden = again.disabled = !failed;
+      again.hidden = again.disabled = !failed || gone;
       yes.hidden = failed;
       busy(yes, known === null);
     };
@@ -387,12 +390,12 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
       paint();
       cancel.focus({ preventScroll: true });
     });
-    yes.addEventListener('click', () => {
+    yes.addEventListener('click', (event) => {
       const known = count();
       // A second press reaches a sheet that is on its way out.
       if (open !== mine || typeof known !== 'number') return;
       close();
-      run(known);
+      run(known, event.detail === 0);
     });
     paint();
     cancel.focus({ preventScroll: true });
