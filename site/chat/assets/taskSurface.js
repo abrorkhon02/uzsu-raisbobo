@@ -6,8 +6,8 @@ import { dayOf } from './feedbackShared.js?v=77d9a3f0c52a';
 import { glyph, make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
 import { mount } from './markdown.js?v=7c7d97bcf790';
 import { takeOff } from './motion.js?v=35a6a3d6c143';
-import { plain } from './taskFilter.js?v=ca1ec1142070';
-import { addDays, initials, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=61c152f6ffc7';
+import { plain } from './taskFilter.js?v=df9110f546eb';
+import { addDays, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=20a86a68d860';
 
 export const KINDS = ['state', 'priority', 'assignee', 'due', 'labels'];
 export const KIND_NAMES = { state: 'Status', priority: 'Priority', assignee: 'Assignee', due: 'Deadline', labels: 'Labels', team: 'Team' };
@@ -52,7 +52,7 @@ export function chipNode(kind, subject, { label, cls = '' } = {}) {
 }
 
 const wait = () => [make('div', { class: 'mloading rlist ta-wait', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2].map(() => span('msk')))];
-const failure = () => [make('div', { class: 'ta-fail', role: 'alert' }, make('p', {}, 'Linear did not answer'), make('button', { type: 'button', class: 'mb sec', 'data-retry': '' }, 'Try again'))];
+const failure = (limited) => [make('div', { class: 'ta-fail', role: 'alert' }, make('p', {}, limited ? LIMIT_LINE : 'Linear did not answer'), make('button', { type: 'button', class: 'mb sec', 'data-retry': '' }, 'Try again'))];
 const separator = () => make('div', { class: 'ta-sep', role: 'separator' });
 
 /**
@@ -187,7 +187,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
       into.setAttribute('data-kind', kind);
       into.replaceChildren(...(find === null ? [] : [find]), list);
     }
-    if (missing) return list.replaceChildren(...(choices?.failed === true ? failure() : wait()));
+    if (missing) return list.replaceChildren(...(choices?.failed === true ? failure(choices.limited) : wait()));
     const options = optionsOf(kind, subject, find === null ? '' : open.query);
     // The first that fits is what Enter takes.
     if (find !== null && open.query.trim() !== '') options.find((node) => node.dataset.value !== undefined)?.classList.add('on');

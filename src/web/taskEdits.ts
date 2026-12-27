@@ -3,7 +3,7 @@ import { isIsoDate } from '../clock';
 import { shownName } from '../linear/comments';
 import { workspaceName } from '../linear/country';
 import { LinearError, type Authorize, type IssueUpdate, type LinearIssue, type LinearLabel, type LinearState, type LinearUser } from '../linear/types';
-import { isAssignedTo, isRemoved } from '../reminders/issues';
+import { addressName, isAssignedTo, isRemoved } from '../reminders/issues';
 import { ownTask, stillOwnTask, taskOwner } from '../reminders/ownTask';
 import { singleLine, truncate } from '../text';
 import { logChange, type ChangePayload } from '../tools/actions';
@@ -11,7 +11,7 @@ import { MAX_LABELS, MAX_TITLE_CHARS } from '../tools/definitions';
 import { NewTaskColumns, resolveState } from '../tools/newTask';
 import type { ChatOutcome } from './chat';
 import { admitted, isId } from './noteCalls';
-import { failure, isTaskId, REFUSED, statesForChoice, taskLabels, TASK_TEXT_MAX, type TaskAction, type TaskCall, type TaskCallDeps } from './taskCalls';
+import { failure, isTaskId, REFUSED, statesForChoice, taskLabels, TASK_TEXT_MAX, textVersion, type TaskAction, type TaskCall, type TaskCallDeps } from './taskCalls';
 
 // The changes of one task and a new task. Everything a change names is checked against what Linear says at that moment,
 // never against what the page was shown before.
@@ -91,8 +91,11 @@ function idList(value: unknown, max: number): string[] | null {
 const isPriority = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 4;
 const isDue = (value: unknown): value is string | null => value === null || (typeof value === 'string' && isIsoDate(value));
 
-/** The calls that change a person's own task or make a new one. */
-export function taskEdits({ answer, mayCall }: TaskCallDeps): Record<EditAction, TaskCall> {
+/**
+ * The calls that change a person's own task or make a new one. `stateMoved` drops the held undos of a status moved
+ * elsewhere (`task_state`).
+ */
+export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<EditAction, TaskCall>; stateMoved: (userId: number, issueId: string) => void } {
   const { access, logger, clock } = answer;
   const { linear, doneStateName, people } = answer.tasks;
   const columns = new NewTaskColumns(linear, clock, logger);
@@ -108,7 +111,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): Record<EditAction,
   const shownMember = ({ id, name, email }: LinearUser): Member => ({
     id,
     email: email.toLowerCase(),
-    name: people.byEmail(email)?.name ?? shownName(name) ?? email.slice(0, email.indexOf('@')),
+    name: people.byEmail(email)?.name ?? shownName(name) ?? addressName(email),
   });
 
   /** Asked before the log comment: the change is made, so only the person's access is left to hold. */
@@ -118,6 +121,13 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): Record<EditAction,
       const tier = await access.provenTier(userId, { fresh: true });
       return tier !== null && tier.kind !== 'none';
     };
+
+  /** A newer change of the same kind: what an older one could give back is no longer what stood before. */
+  const forget = (userId: number, issueId: string, kind: ChangeKind): void => {
+    for (const [id, held] of undos) if (held.userId === userId && held.issueId === issueId && held.kind === kind) undos.delete(id);
+  };
+
+  const newerThan = ({ userId, issueId, kind }: Undo): boolean => [...undos.values()].some((held) => held.userId === userId && held.issueId === issueId && held.kind === kind);
 
   const keep = (undo: Undo): string => {
     for (const [id, held] of undos) if (undo.at - held.at > UNDO_MS) undos.delete(id);
@@ -176,7 +186,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): Record<EditAction,
     };
   };
 
-  /** Title and text together, written on the version the page read; a text changed since is not overwritten. */
+  /** Title and text together, written on the version the page read; a title or text changed since is not overwritten. */
   const planText = ({ issue }: Own, title: unknown, text: unknown, version: unknown): Plan => {
     if (typeof title !== 'string' || typeof text !== 'string' || typeof version !== 'string') return { outcome: BAD };
     const before = issue.description ?? '';
@@ -188,9 +198,9 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): Record<EditAction,
     if (newTitle && (named.length === 0 || named.length > MAX_TITLE_CHARS)) return { outcome: BAD };
     if (newText && written.length > TASK_TEXT_MAX) return { outcome: BAD };
     if (!newTitle && !newText) return 'same';
-    if (issue.updatedAt !== version) return { outcome: { kind: 'ok', body: { state: 'changed' } } };
+    if (textVersion(issue) !== version) return { outcome: { kind: 'ok', body: { state: 'changed' } } };
     if (newText && before.length > TASK_TEXT_MAX) return { outcome: { kind: 'ok', body: { state: 'long' } } };
-    return { update: { ...(newTitle ? { title: named } : {}), ...(newText ? { description: written } : {}) }, holds: (fresh) => fresh.updatedAt === version };
+    return { update: { ...(newTitle ? { title: named } : {}), ...(newText ? { description: written } : {}) }, holds: (fresh) => textVersion(fresh) === version };
   };
 
   const plan = (found: Own, kind: ChangeKind, body: Record<string, unknown>): Plan | Promise<Plan> => {
@@ -237,7 +247,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): Record<EditAction,
     if (!unchanged(issue)) return REFUSED;
     const admittedNow = stillAdmitted(userId);
     await linear.updateIssue(issueId, { assigneeId: former }, async () => (await admittedNow()) && unchanged(await linear.getIssue(issueId)));
-    await logChange(linear, { kind: 'assign', askerName: owner.entry.name, issueId, identifier: issue.identifier, title: issue.title, assigneeId: former, assigneeName: owner.entry.name }, issue, admittedNow);
+    await logChange(linear, { kind: 'assign', askerName: owner.entry.name, issueId, identifier: issue.identifier, title: issue.title, assigneeId: former, assigneeName: owner.entry.name }, issue, admittedNow, people);
     return ok();
   };
 
@@ -272,7 +282,10 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): Record<EditAction,
     return { members: listed === undefined ? [me, ...members] : [...members], me };
   };
 
-  return {
+  /** The id a task sent under `id` has in the workspace of this team. */
+  const issueIn = (teamId: string, id: string): string => (teamId.includes(':') ? `${teamId.slice(0, teamId.indexOf(':'))}:${id}` : id);
+
+  const calls: Record<EditAction, TaskCall> = {
     /** What may be chosen for one own task, or with `team` for a new task there, and the values it has now. */
     task_choices: (userId, { id, team }) =>
       admitted(access, userId, async () => {
@@ -337,8 +350,9 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): Record<EditAction,
           };
           await linear.updateIssue(issue.id, planned.update, stillOwnTask(answer, userId, issue.id, holds));
           logger.info({ event: 'task_changed', change: kind, ...planned.counts }, 'task changed');
+          if (kind === 'state' || kind === 'assignee') forget(userId, issue.id, kind);
           const undo = planned.given === undefined ? undefined : keep({ ...planned.given, userId, issueId: issue.id, teamId: issue.team.id, at: clock().getTime() });
-          if (planned.log !== undefined) await logChange(linear, planned.log, issue, stillAdmitted(userId));
+          if (planned.log !== undefined) await logChange(linear, planned.log, issue, stillAdmitted(userId), people);
           return ok(undo === undefined ? {} : { undo });
         } catch (error) {
           if (stale && error instanceof LinearError && error.code === 'ACCESS_LAPSED') return { kind: 'ok', body: { state: 'changed' } };
@@ -359,8 +373,8 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): Record<EditAction,
           if (outcome.kind === 'ok') logger.info({ event: 'task_change_undone', change: held.kind }, 'task change undone');
           return outcome;
         } catch (error) {
-          // Nothing was written, so it can be asked again while its minute lasts.
-          if (error instanceof LinearError && !error.mayHaveWritten && error.code !== 'ACCESS_LAPSED') undos.set(undo, held);
+          // Nothing was written, so it can be asked again while its minute lasts, unless a newer change went through meanwhile.
+          if (error instanceof LinearError && !error.mayHaveWritten && error.code !== 'ACCESS_LAPSED' && !newerThan(held)) undos.set(undo, held);
           return failure(logger, error);
         }
       }),
@@ -398,6 +412,8 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): Record<EditAction,
           const assignees = await newAssignees(userId, team, members, allowed.askerName);
           const owner = assignee === undefined ? assignees.me : assignee === null ? null : assignees.members.find((member) => member.id === assignee);
           if (owner === undefined) return REFUSED;
+          // An earlier send may have named another team of these, in another workspace.
+          const ids = [...new Set(allowed.teams.map((each) => issueIn(each.id, id)))];
           const made = await answer.createByPerson(userId, {
             kind: 'create_issue',
             writeId: id,
@@ -412,16 +428,20 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): Record<EditAction,
             priority,
             ...(chosen.length === 0 ? {} : { labelIds, labelNames: chosen.map((label) => label.name) }),
             ...(state === null ? {} : { stateId: state.id, stateName: state.name }),
-          });
+          }, ids);
           if (made === 'refused') return REFUSED;
           if (made === 'day_limit') return { kind: 'ok', body: { state: 'day_limit' } };
           if (made === 'unchecked') return { kind: 'ok', body: { state: 'down' } };
+          // Never `ok`: what was sent this time is not what the task holds.
+          if (made !== 'done') return { kind: 'ok', body: { state: 'exists', id: made.otherwise } };
           logger.info({ event: 'task_created', labels: chosen.length }, 'task created');
           // The page's id is the task's: only its workspace is named before it, as every task id is.
-          return ok({ id: team.includes(':') ? `${team.slice(0, team.indexOf(':'))}:${id}` : id });
+          return ok({ id: issueIn(team, id) });
         } catch (error) {
           return failure(logger, error);
         }
       }),
   };
+
+  return { calls, stateMoved: (userId, issueId) => forget(userId, issueId, 'state') };
 }

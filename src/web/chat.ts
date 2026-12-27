@@ -351,7 +351,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const notes = noteCalls({ answer, now, holdsKey, mayChange: (userId) => mayNote(userId, now().getTime()) });
   const settings = settingsCalls({ answer, mayCall: (userId) => maySettings(userId, now().getTime()) });
   const taskDeps = { answer, mayCall: (action: TaskAction, userId: number) => mayTask[action](userId, now().getTime()) };
-  const taskActions = { ...taskCalls(taskDeps), ...taskEdits(taskDeps) };
+  const edits = taskEdits(taskDeps);
+  const taskActions = { ...taskCalls({ ...taskDeps, stateMoved: edits.stateMoved }), ...edits.calls };
   const pageActions = pageCalls({ answer, mayCall: (action, userId) => mayPage[action](userId, now().getTime()) });
   const feedback = deps.feedback === undefined ? null : feedbackCalls({ answer, desk: deps.feedback, now, mayCall: (userId) => mayFeedback(userId, now().getTime()) });
   const calls = conversationCalls({

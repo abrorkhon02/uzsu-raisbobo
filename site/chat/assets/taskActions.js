@@ -2,18 +2,19 @@
 // `task_choices`), what a pick does, the line for what did not go through and the note with Undo.
 
 import { openLink } from './links.js?v=73dfb4d5d46a';
-import { taskChanges } from './taskChanges.js?v=ed6926e9d80c';
-import { STATUS_NAMES, today } from './taskParts.js?v=61c152f6ffc7';
+import { taskChanges } from './taskChanges.js?v=2b31ef85e3ea';
+import { LIMIT_LINE, STATUS_NAMES, today } from './taskParts.js?v=20a86a68d860';
 
 /** How long the note after a task left the list stays; a pointer or the focus on it holds it longer. */
 const UNDO_NOTE_MS = 10_000;
-const MOVE_LINES = { failed: 'Couldn’t move the task', unsure: 'Couldn’t confirm the move' };
-const CHANGE_LINES = { failed: 'Couldn’t change the task', unsure: 'Couldn’t confirm the change' };
-const LINES = [...Object.values(MOVE_LINES), ...Object.values(CHANGE_LINES), 'Couldn’t undo', 'Couldn’t confirm the undo'];
+const MOVE_LINES = { failed: 'Couldn’t move the task', unsure: 'Couldn’t confirm the move', limited: LIMIT_LINE };
+const CHANGE_LINES = { failed: 'Couldn’t change the task', unsure: 'Couldn’t confirm the change', limited: LIMIT_LINE };
+const UNDO_LINES = { failed: 'Couldn’t undo', unsure: 'Couldn’t confirm the undo', limited: LIMIT_LINE };
+const LINES = [MOVE_LINES, CHANGE_LINES, UNDO_LINES].flatMap(Object.values);
 
 /**
- * `changed()` follows every change of what lies over the data, `reread(id)` asks for the data of a task anew and
- * `leaving(id)` runs as a task is given away or canceled. `ask(task)` is Ask Rais, `edit(id, title)` opens the form of
+ * `changed()` follows every change of what lies over the data, `reread(id)` asks for the list and the data of a task
+ * anew, where the page cannot tell what Linear holds, and `leaving(id)` runs as a task is given away or canceled. `ask(task)` is Ask Rais, `edit(id, title)` opens the form of
  * the title and text, and `redraw()` follows the choices that arrive.
  */
 export function taskActions({ api, webApp, toast, say, ask, me, changed, reread, leaving, edit, redraw }) {
@@ -35,7 +36,6 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
     toast.unsay(LINES);
     say(kind === 'state' ? 'Moved' : 'Saved');
     if (typeof body?.undo === 'string') offer(id, kind, value, body.undo);
-    reread();
   }
 
   const offer = (id, kind, value, token) =>
@@ -45,10 +45,11 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
       // A line about something that failed may take its place.
       yields: true,
       undo: async () => {
-        const outcome = await engine.undo(id, token, kind);
+        const { outcome, shown } = await engine.undo(id, token, kind);
         if (outcome === 'ok') say('Restored');
-        else toast.tell(outcome === 'unsure' ? 'Couldn’t confirm the undo' : 'Couldn’t undo');
-        reread();
+        else toast.tell(UNDO_LINES[outcome] ?? UNDO_LINES.failed);
+        // At the limit a read would be refused too.
+        if (!shown && outcome !== 'limited') reread();
       },
     });
 
@@ -62,7 +63,7 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
     void api.routine('task_choices', { id }).then((reply) => {
       if (turn !== entry.turn) return;
       if (reply.status === 200 && reply.body?.state === 'ok') entry.data = reply.body;
-      else entry.data ??= { failed: true };
+      else entry.data ??= { failed: true, limited: reply.status === 429 };
       redraw();
     });
   };

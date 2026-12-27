@@ -80,7 +80,12 @@ export function assigneeLabel(
   const linearName = issue.assigneeName?.trim() ?? '';
   if (linearName && !linearName.includes('@')) return firstWord(linearName);
   const source = linearName.includes('@') ? linearName : (issue.assigneeEmail ?? '');
-  const local = (source.split('@')[0] ?? '').split(/[\d.]/)[0] ?? '';
+  return addressName(source);
+}
+
+/** The name made of an address for somebody who has no other: the part before any digit or dot, capitalised. Never an email. */
+export function addressName(address: string): string {
+  const local = ((address.split('@')[0] ?? '').split(/[\d.]/)[0] ?? '').trim();
   return local ? local.charAt(0).toUpperCase() + local.slice(1).toLowerCase() : 'Someone';
 }
 

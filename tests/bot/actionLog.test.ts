@@ -74,6 +74,19 @@ describe('Linear action log comments', () => {
     ]);
   });
 
+  it('names a person Linear knows by their address only as Rais shows them, never by the address', async () => {
+    h = await createHarness({ people: [{ name: 'Gulya', telegramId: 7050, linearEmail: 'g.sobirova@uzsu.example' }] });
+    h.linear.issues[0]!.assigneeName = 'g.sobirova@uzsu.example';
+    h.linear.users[1] = { ...h.linear.users[1]!, name: 'bek@uzsu.example' };
+    h.linear.issues[1]!.assigneeName = 'zara.k90@uzsu.example';
+    await confirm('assign', { identifier: 'OPS-12', person: 'bek' });
+    await confirm('update_issue', { identifier: 'OPS-13', state: 'done', person: 'amina' });
+    expect(h.linear.mutations.filter(({ method }) => method === 'addComment').map(({ args }) => args[1])).toEqual([
+      'Log: Amina asked to reassign from Gulya to Bek. Done.',
+      'Log: Amina asked to move the status from In Progress to Done and reassign from Zara to Amina. Done.',
+    ]);
+  });
+
   it('logs an unassign with the old assignee', async () => {
     await confirm('assign', { identifier: 'OPS-13', person: 'nobody' });
     expect(h.linear.mutations).toEqual([

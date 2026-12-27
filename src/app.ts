@@ -327,6 +327,7 @@ export function createApp(options: AppOptions): App {
     holdsKey: async (texts) => (await feedback?.chat.holdsKey(texts)) ?? false,
     ...(briefFacts === null ? {} : { brief: briefFacts }),
     stateKeptFor: options.people.all.map((person) => person.telegramId),
+    people: options.people,
     ...(meetings ? { meetings } : {}),
     ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}),
     ...(options.notionSources ? { notionSources: options.notionSources } : {}),
@@ -707,6 +708,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, actions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
-    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload) => actions.createByPerson(userId, payload), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids) => actions.createByPerson(userId, payload, ids), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

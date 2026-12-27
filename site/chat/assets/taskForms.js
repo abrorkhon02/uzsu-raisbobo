@@ -2,13 +2,15 @@
 // that a sheet closed by mistake loses nothing. Nothing of it is stored or logged.
 
 import { make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
-import { outcomeOf } from './taskChanges.js?v=ed6926e9d80c';
-import { chipNode } from './taskSurface.js?v=cdc178b20850';
+import { outcomeOf } from './taskChanges.js?v=2b31ef85e3ea';
+import { LIMIT_LINE } from './taskParts.js?v=20a86a68d860';
+import { chipNode } from './taskSurface.js?v=4d41027d16b9';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;
-const CREATE_LINES = { down: 'Linear did not answer', unsure: 'Couldn’t confirm the task', day_limit: 'Daily limit reached', refused: 'Not allowed', limited: 'Too many at once, try later' };
-const SAVE_LINES = { failed: 'Couldn’t save the task', unsure: 'Couldn’t confirm the change', changed: 'Changed in Linear meanwhile', long: 'This text is too long to change here' };
+const CREATE_LINES = { down: 'Linear did not answer', unsure: 'Couldn’t confirm the task', day_limit: 'Daily limit reached', refused: 'Not allowed', limited: LIMIT_LINE };
+const SAVE_LINES = { failed: 'Couldn’t save the task', unsure: 'Couldn’t confirm the change', changed: 'Changed in Linear meanwhile', long: 'This text is too long to change here', limited: LIMIT_LINE };
+const MADE_BEFORE = 'Already created';
 
 const nameBox = (field) => make('label', { class: 'sk-box sk-name' }, field);
 const titleField = () => make('input', { type: 'text', 'aria-label': 'Title', placeholder: 'Title', maxlength: String(TITLE_MAX), autocomplete: 'off', enterkeyhint: 'done' });
@@ -19,10 +21,11 @@ const busy = (button, on) => {
 };
 
 /**
- * `api.routine` posts the calls and `engine` changes tasks. `saved(id)` follows a saved title or text and
- * `created(id, row)` a new task. `surface` holds the choices a chip opens, and `me()` is the person's own name.
+ * `api.routine` posts the calls and `engine` changes tasks. `saved(id)` follows a saved title or text,
+ * `created(id, row)` a new task and `missed()` one that turns out to exist already. `surface` holds the choices a chip
+ * opens, and `me()` is the person's own name.
  */
-export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, toast, say, moved, saved, created, me }) {
+export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, toast, say, moved, saved, created, missed, me }) {
   /** What is open: its `frame`, what takes it out of reach (`under`) and what `back()` focuses. */
   let open = null;
   /** Titles and texts typed and not saved, by task, each with the `base` they were typed over. */
@@ -53,7 +56,8 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
     return open;
   };
 
-  const edit = ({ id, title, under, back }) => {
+  /** `note` is a line the form opens with. */
+  const edit = ({ id, title, under, back, note = '' }) => {
     const name = titleField();
     const text = make('textarea', { 'aria-label': 'Text', placeholder: 'Text', maxlength: String(TEXT_MAX), rows: '5' });
     const line = make('p', { class: 'sk-line', role: 'status' });
@@ -104,7 +108,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
       const task = reply.status === 200 && reply.body?.state === 'ok' ? reply.body.task : null;
       again.hidden = task !== null;
       if (task === null) {
-        tell('Linear did not answer');
+        tell(reply.status === 429 ? LIMIT_LINE : 'Linear did not answer');
         return null;
       }
       const fresh = { title: task.title, text: task.text ?? '' };
@@ -123,6 +127,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
       const changed = await read();
       if (changed === null) return paint();
       offerTheirs(changed && differs(typed(), base));
+      if (theirs.hidden) tell(note);
       paint();
     };
 
@@ -135,13 +140,9 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
       saving = true;
       offerTheirs(false);
       paint();
-      const send = () => engine.text(id, { ...typed(), version });
-      let outcome = await send();
-      // Something else of the task changed, not these words: it is saved on what is there now.
-      if (outcome === 'changed' && here() && (await read()) === false) {
-        outcome = await send();
-        if (outcome === 'changed' && here()) await read();
-      }
+      const outcome = await engine.text(id, { ...typed(), version });
+      // What stands there now is read, so that theirs can be loaded.
+      if (outcome === 'changed' && here()) await read();
       saving = false;
       if (outcome === 'ok') {
         drafts.delete(id);
@@ -218,7 +219,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
         read.set(at, { data: null });
         void api.routine('task_choices', { team: at }).then((reply) => {
           const ok = reply.status === 200 && reply.body?.state === 'ok';
-          read.set(at, { data: ok ? reply.body : { failed: true } });
+          read.set(at, { data: ok ? reply.body : { failed: true, limited: reply.status === 429 } });
           if (!here()) return;
           paint();
           surface.redraw();
@@ -258,24 +259,49 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
       if (!saving) save.disabled = name.value.trim() === '';
     };
 
+    /** An earlier send, whose answer was lost, made this task with another title or team: what was typed goes into its edit form. */
+    const openEarlier = async (id, title) => {
+      missed();
+      const reply = await api.routine('task', { id });
+      saving = false;
+      const task = reply.status === 200 && reply.body?.state === 'ok' ? reply.body.task : null;
+      // Refused: somebody else's by now, so there is nothing here to edit.
+      if (task === null && reply.status !== 403) {
+        if (!here()) return void toast.tell(MADE_BEFORE);
+        line.textContent = reply.status === 429 ? LIMIT_LINE : CREATE_LINES.down;
+        return paint();
+      }
+      if (draft === mineDraft) draft = null;
+      toast.unsay(Object.values(CREATE_LINES));
+      if (task !== null) {
+        const theirs = { title: task.title, text: task.text ?? '' };
+        drafts.set(id, { title, text: theirs.text, base: theirs });
+        if (here()) return edit({ id, title, under, back, note: MADE_BEFORE });
+      }
+      if (here()) close();
+      toast.tell(MADE_BEFORE);
+    };
+
     const submit = async () => {
       if (saving || name.value.trim() === '') return;
       saving = true;
       line.textContent = '';
       paint();
       const { id, state, priority, assignee, due, labels } = mineDraft;
+      const sent = name.value.trim();
       const reply = await api.routine('task_create', {
         id,
         team: mineDraft.team,
-        title: name.value.trim(),
+        title: sent,
         priority,
         due,
         ...(state === null ? {} : { stateId: state.id }),
         ...(assignee === null ? {} : { assignee: assignee.id }),
         ...(labels.length === 0 ? {} : { labels: labels.map((label) => label.id) }),
       });
-      saving = false;
       const answer = reply.status === 200 ? reply.body?.state : null;
+      if (answer === 'exists') return openEarlier(reply.body.id, sent);
+      saving = false;
       if (answer === 'ok') {
         const made = { title: name.value.trim(), team: team().name, workspace: team().workspace, state: subject.value('state'), priority, due, assignee: subject.value('assignee') };
         lastTeam = mineDraft.team;

@@ -7,12 +7,12 @@
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=77d9a3f0c52a';
 import { mount } from './markdown.js?v=7c7d97bcf790';
-import { taskPage } from './task.js?v=fca3ad53afb2';
-import { taskActions } from './taskActions.js?v=b30abd01daa9';
-import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=ca1ec1142070';
-import { taskForms } from './taskForms.js?v=59af6731a61a';
-import { lateDays, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=61c152f6ffc7';
-import { taskSurface } from './taskSurface.js?v=cdc178b20850';
+import { taskPage } from './task.js?v=d3e8c6913955';
+import { taskActions } from './taskActions.js?v=0e55136636ce';
+import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=df9110f546eb';
+import { taskForms } from './taskForms.js?v=7550626e8420';
+import { lateDays, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=20a86a68d860';
+import { taskSurface } from './taskSurface.js?v=4d41027d16b9';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -254,7 +254,7 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
   const passing = () => narrowed(adjusted().groups, choice, today());
 
   // Lies over the list, which keeps its place.
-  const detail = taskPage({ root, behind: [page], api, reduced, webApp, back: () => closeTask(), toast, say, uuid, ask, avatar, covered: () => moved(), changed: () => reread(), actions, surface });
+  const detail = taskPage({ root, behind: [page], api, reduced, webApp, back: () => closeTask(), toast, say, uuid, ask, avatar, covered: () => moved(), unsure: () => reread(), actions, surface });
   const forms = taskForms({
     root,
     reduced,
@@ -267,11 +267,9 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     say,
     me: myName,
     moved: () => moved(),
-    saved: (id) => {
-      reread();
-      detail.reread(id);
-    },
+    saved: (id) => detail.reread(id),
     created: (id, made) => added(id, made),
+    missed: () => reread(),
   });
 
   const rowOf = (id) => [...body.querySelectorAll('[data-action="tk-open"]')].find((node) => node.dataset.id === id);
@@ -400,6 +398,13 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     void read();
     void readTeams();
   };
+
+  // The app is back with My tasks on screen: what happened in Linear meanwhile is read.
+  const shownAgain = () => {
+    if (open && document.visibilityState !== 'hidden' && webApp?.isActive !== false) void read();
+  };
+  document.addEventListener('visibilitychange', shownAgain);
+  webApp?.onEvent?.('activated', shownAgain);
 
   const filters = filterSheet({
     root,

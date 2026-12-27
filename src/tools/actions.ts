@@ -3,7 +3,7 @@ import { actionLog, actionLogClauses, cardStatus, createIssueLog, forgetStatus, 
 import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { cardDateTime, weekdayDateTime } from '../clock';
-import { commentText } from '../linear/comments';
+import { commentText, shownName } from '../linear/comments';
 import { withShownLabels } from '../linear/identifier';
 import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
@@ -12,6 +12,8 @@ import { redactEmails } from '../notion/write';
 import { clockTime, shortTimes } from '../skills/due';
 import { ROUTINE_TEXT_MAX, ROUTINE_TITLE_MAX } from '../skills/types';
 import { safeUrl } from '../reminders/html';
+import { addressName } from '../reminders/issues';
+import type { People } from '../people';
 import { expandableQuote, htmlToPlain } from '../format/html';
 import { escapeHtml, singleLine, textBlock } from '../text';
 import {
@@ -1904,9 +1906,16 @@ export interface ExecutionResult {
 
 export type ChangePayload = Extract<ActionPayload, { kind: 'set_due_date' | 'set_state' | 'assign' | 'update_issue' }>;
 
+/** A Linear person as a log comment names them: somebody without a display name is given by Linear as their address, which is never written. */
+function loggedName<T extends string | null | undefined>(name: T, people: Pick<People, 'byEmail'> | undefined): T | string {
+  if (name == null) return name;
+  return shownName(name) ?? people?.byEmail(name)?.name ?? addressName(name);
+}
+
 /** The change clauses for the log comment, with each old value when the issue could be read. */
-function changeClauses(payload: ChangePayload, before: LinearIssue | null): string[] {
+function changeClauses(payload: ChangePayload, before: LinearIssue | null, people: Pick<People, 'byEmail'> | undefined): string[] {
   const clauses: string[] = [];
+  const former = loggedName(before?.assigneeName, people);
   switch (payload.kind) {
     case 'set_due_date':
       clauses.push(actionLogClauses.deadline(before?.dueDate, payload.dueDate));
@@ -1915,7 +1924,7 @@ function changeClauses(payload: ChangePayload, before: LinearIssue | null): stri
       clauses.push(actionLogClauses.status(before?.state.name, payload.stateName));
       break;
     case 'assign':
-      clauses.push(actionLogClauses.assignee(before?.assigneeName, payload.assigneeId, payload.assigneeName));
+      clauses.push(actionLogClauses.assignee(former, payload.assigneeId, loggedName(payload.assigneeName, people)));
       break;
     case 'update_issue':
       if (payload.newTitle !== undefined) clauses.push(actionLogClauses.title(before?.title, payload.newTitle));
@@ -1923,7 +1932,7 @@ function changeClauses(payload: ChangePayload, before: LinearIssue | null): stri
       if (payload.removedLabelNames && payload.removedLabelNames.length > 0) clauses.push(actionLogClauses.labelsRemoved(payload.removedLabelNames));
       if (payload.stateId !== undefined) clauses.push(actionLogClauses.status(before?.state.name, payload.stateName));
       if (payload.dueDate !== undefined) clauses.push(actionLogClauses.deadline(before?.dueDate, payload.dueDate));
-      if (payload.assigneeId !== undefined) clauses.push(actionLogClauses.assignee(before?.assigneeName, payload.assigneeId, payload.assigneeName));
+      if (payload.assigneeId !== undefined) clauses.push(actionLogClauses.assignee(former, payload.assigneeId, loggedName(payload.assigneeName, people)));
       if (payload.priority !== undefined) clauses.push(actionLogClauses.priority(before?.priority, payload.priority));
       break;
   }
@@ -1940,8 +1949,8 @@ async function readIssueBefore(linear: LinearClient, issueId: string): Promise<L
 }
 
 /** The bot is the Linear author of every change, so every change leaves a log comment of what was asked and done. */
-export async function logChange(linear: LinearClient, payload: ChangePayload, before: LinearIssue | null, authorize?: () => Promise<boolean>): Promise<void> {
-  const clauses = changeClauses(payload, before);
+export async function logChange(linear: LinearClient, payload: ChangePayload, before: LinearIssue | null, authorize?: () => Promise<boolean>, people?: Pick<People, 'byEmail'>): Promise<void> {
+  const clauses = changeClauses(payload, before, people);
   if (clauses.length === 0) return;
   try {
     await linear.addComment(payload.issueId, actionLog(payload.askerName, clauses), authorize);
@@ -1950,10 +1959,10 @@ export async function logChange(linear: LinearClient, payload: ChangePayload, be
   }
 }
 
-async function applyChange(linear: LinearClient, payload: ChangePayload, update: IssueUpdate, authorize?: () => Promise<boolean>): Promise<ExecutionResult> {
+async function applyChange(linear: LinearClient, payload: ChangePayload, update: IssueUpdate, authorize?: () => Promise<boolean>, people?: Pick<People, 'byEmail'>): Promise<ExecutionResult> {
   const before = await readIssueBefore(linear, payload.issueId);
   await linear.updateIssue(payload.issueId, update, authorize);
-  await logChange(linear, payload, before, authorize);
+  await logChange(linear, payload, before, authorize, people);
   return { identifier: payload.identifier };
 }
 
@@ -2015,15 +2024,16 @@ async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, {
 /**
  * Runs the change in Linear with the ids resolved at validation time. `authorize`, when given, is asked as the last
  * step before every write to Linear (issue changes, comments and creates, invites), so a lapse sends nothing.
+ * `people` names, in the log comment, somebody Linear knows by their address only.
  */
-export async function executeAction(linear: LinearClient, payload: ActionPayload, authorize?: () => Promise<boolean>): Promise<ExecutionResult> {
+export async function executeAction(linear: LinearClient, payload: ActionPayload, authorize?: () => Promise<boolean>, people?: Pick<People, 'byEmail'>): Promise<ExecutionResult> {
   switch (payload.kind) {
     case 'set_due_date':
-      return applyChange(linear, payload, { dueDate: payload.dueDate }, authorize);
+      return applyChange(linear, payload, { dueDate: payload.dueDate }, authorize, people);
     case 'set_state':
-      return applyChange(linear, payload, { stateId: payload.stateId }, authorize);
+      return applyChange(linear, payload, { stateId: payload.stateId }, authorize, people);
     case 'assign':
-      return applyChange(linear, payload, { assigneeId: payload.assigneeId }, authorize);
+      return applyChange(linear, payload, { assigneeId: payload.assigneeId }, authorize, people);
     case 'update_issue':
       return applyChange(linear, payload, {
         ...(payload.newTitle === undefined ? {} : { title: payload.newTitle }),
@@ -2033,7 +2043,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         ...(payload.dueDate === undefined ? {} : { dueDate: payload.dueDate }),
         ...(payload.assigneeId === undefined ? {} : { assigneeId: payload.assigneeId }),
         ...(payload.priority === undefined ? {} : { priority: payload.priority }),
-      }, authorize);
+      }, authorize, people);
     case 'add_comment': {
       const added = await linear.addComment(payload.issueId, payload.body, authorize, payload.writeId);
       return { identifier: payload.identifier, ...(added === 'added' ? {} : { found: added }) };

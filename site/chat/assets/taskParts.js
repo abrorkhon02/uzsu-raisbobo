@@ -3,6 +3,9 @@
 
 import { icon } from './common.js?v=98a0073fd3a5';
 
+/** What the pages say when the server's limit refused a call. */
+export const LIMIT_LINE = 'Too many at once, try later';
+
 export const STATUS_NAMES = { progress: 'In progress', review: 'In review', todo: 'To do', backlog: 'Backlog', done: 'Done', canceled: 'Canceled' };
 export const PRIORITY_NAMES = { 0: 'No priority', 1: 'Urgent', 2: 'High', 3: 'Medium', 4: 'Low' };
 const PRIORITY_MARKS = { 0: 'none', 1: 'urgent', 2: 'high', 3: 'medium', 4: 'low' };

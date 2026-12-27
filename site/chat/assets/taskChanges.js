@@ -2,9 +2,13 @@
 // way for a task at a time, the last choice wins, a refused one is taken back, and what was given away or canceled can be
 // taken back for a while. It draws nothing: the pages ask what lies over the data they read, and are told what happened.
 
-/** What became of a write: `ok`, `failed` when nothing was changed, `unsure` when it may have been, or `changed` and `long` as the server says of a text. */
+/**
+ * What became of a write: `ok`, `failed` when nothing was changed, `limited` when the server's limit refused it,
+ * `unsure` when it may have been written, or `changed` and `long` as the server says of a text.
+ */
 export const outcomeOf = ({ status, body }) => {
   if (status === 200) return ({ ok: 'ok', down: 'failed', changed: 'changed', long: 'long' })[body?.state] ?? 'unsure';
+  if (status === 429) return 'limited';
   return status >= 400 && status < 500 ? 'failed' : 'unsure';
 };
 
@@ -62,9 +66,10 @@ export function taskChanges({ api, changed, told }) {
       record.flight = null;
       const outcome = outcomeOf(reply);
       if (outcome === 'ok') {
+        const former = record.base[kind];
         record.base[kind] = value;
         clock += 1;
-        record.done.set(kind === 'text' ? 'title' : kind, { value: kind === 'text' ? value.title : value, at: clock });
+        record.done.set(kind === 'text' ? 'title' : kind, { value: kind === 'text' ? value.title : value, at: clock, former });
         if (record.want.get(kind) === value) record.want.delete(kind);
       } else {
         // It may have happened, so nothing is taken for what the task has.
@@ -124,7 +129,10 @@ export function taskChanges({ api, changed, told }) {
       recordOf(id).back = { at: clock };
       changed();
     },
-    /** Takes back a task given away or canceled; the row is back at once. */
+    /**
+     * Takes back a task given away or canceled; the row is back at once. `shown` is false when the value it had before
+     * is not known here, so only a new read can show it.
+     */
     async undo(id, token, kind) {
       const record = recordOf(id);
       const done = record.done.get(kind);
@@ -132,17 +140,18 @@ export function taskChanges({ api, changed, told }) {
       record.back = { at: Number.POSITIVE_INFINITY };
       changed();
       const outcome = outcomeOf(await api.routine('task_undo', { undo: token }));
+      clock += 1;
       if (outcome === 'ok') {
-        clock += 1;
         record.back = { at: clock };
         record.base[kind] = undefined;
+        // What it had before stands again, over a read that may be older than the change before this one.
+        if (done?.former !== undefined) record.done.set(kind, { value: done.former, at: clock });
       } else {
-        clock += 1;
         record.back = null;
-        if (done !== undefined && outcome === 'failed') record.done.set(kind, { value: done.value, at: clock });
+        if (done !== undefined && outcome !== 'unsure') record.done.set(kind, { ...done, at: clock });
       }
       changed();
-      return outcome;
+      return { outcome, shown: outcome === 'ok' && done?.former !== undefined };
     },
   };
 }

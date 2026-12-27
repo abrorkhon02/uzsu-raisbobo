@@ -9,9 +9,9 @@ import { dayOf, movement } from './feedbackShared.js?v=77d9a3f0c52a';
 import { glyph, make } from './formSheet.js?v=8fea11bd0aad';
 import { linkOf, openLink } from './links.js?v=73dfb4d5d46a';
 import { mount, parseInline, readBlocks } from './markdown.js?v=7c7d97bcf790';
-import { outcomeOf } from './taskChanges.js?v=ed6926e9d80c';
-import { initials } from './taskParts.js?v=61c152f6ffc7';
-import { chipNode } from './taskSurface.js?v=cdc178b20850';
+import { outcomeOf } from './taskChanges.js?v=2b31ef85e3ea';
+import { initials } from './taskParts.js?v=20a86a68d860';
+import { chipNode } from './taskSurface.js?v=4d41027d16b9';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;
@@ -77,11 +77,11 @@ const finePointer = () => globalThis.matchMedia?.('(hover:hover) and (pointer:fi
 const nameOf = (user) => [user?.first_name, user?.last_name].filter((part) => typeof part === 'string' && part.trim() !== '').join(' ') || null;
 
 /**
- * `api.routine` posts the calls, `back()` leaves the page and `behind` is what it slides over. `changed()` follows a
- * write that reached Linear or may have. `ask(task)` puts Ask Rais beside the comment field, with his picture at
+ * `api.routine` posts the calls, `back()` leaves the page and `behind` is what it slides over. `unsure()` follows a
+ * comment that may or may not have reached Linear. `ask(task)` puts Ask Rais beside the comment field, with his picture at
  * `avatar`; without it the field has the whole width. `actions` changes the task and `surface` holds its choices.
  */
-export function taskPage({ root, behind, api, reduced, webApp, back, toast, say, uuid, changed, ask, avatar, actions, surface }) {
+export function taskPage({ root, behind, api, reduced, webApp, back, toast, say, uuid, unsure, ask, avatar, actions, surface }) {
   const html = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
   const page = html(el('section', { class: 'rtpage tdpage', 'aria-labelledby': 'tdtitle' }));
@@ -238,14 +238,13 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     if (outcome !== 'ok') {
       toast.tell(outcome === 'unsure' ? SEND_UNSURE : NOT_SENT);
       if (outcome === 'unsure') {
-        changed();
+        unsure();
         if (open && at === id) await read();
       }
       return;
     }
     landed(at, words);
     say('Comment sent');
-    changed();
     if (!open || at !== id) return;
     // A read still under way may have left before the comment was written.
     if (task === null) return void read();

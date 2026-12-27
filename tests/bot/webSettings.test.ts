@@ -413,7 +413,7 @@ describe('one task of a person', () => {
           priority: 2,
           labels: [{ id: 'DE:label-event', name: 'Event' }],
           assignee: 'Amina',
-          version: '2026-11-01T10:00:00.000Z',
+          version: expect.stringMatching(/^[\w-]{43}$/) as string,
           states: [
             { id: 'DE:ops-todo', name: 'Todo', key: 'todo' },
             { id: 'DE:ops-progress', name: 'In Progress', key: 'progress' },
@@ -587,7 +587,7 @@ describe('one task of a person', () => {
 
 const bot: LinearUser = { id: 'bot', name: 'Deploy Bot', email: 'bot@apps.example', app: true };
 const gone: LinearUser = { id: 'gone', name: 'Gone G.', email: 'gone@uzsu.example' };
-const zara: LinearUser = { id: 'zara', name: 'zara@uzsu.example', email: 'zara@uzsu.example' };
+const zara: LinearUser = { id: 'zara', name: 'zara.k90@uzsu.example', email: 'zara.k90@uzsu.example' };
 const SIZE = { id: 'g-size', name: 'Size', single: true as const };
 const EDIT_LABELS = {
   '*': [{ id: 'l-design', name: 'Design' }],
@@ -599,7 +599,6 @@ const EDIT_LABELS = {
   ],
   'team-it': [{ id: 'l-bug', name: 'Bug' }],
 };
-const VERSION = '2026-11-01T10:00:00.000Z';
 const NEW_ID = '55555555-5555-4555-8555-555555555555';
 
 /** One workspace with a bot, a suspended account, a retired label and a group that takes one label. */
@@ -609,6 +608,10 @@ function edited(issues: LinearIssue[], extra: FakeLinearOptions = {}): { de: Fak
 }
 
 const undoOf = (reply: unknown): string => (reply as [number, { undo: string }])[1].undo;
+/** The version of the title and text, as the page reads it with the task. */
+const versionOf = async (server: Started, id: string): Promise<string> => ((await taskOf(server, id)) as [number, { task: { version: string } }])[1].task.version;
+/** Linear holds the task under the id the page sent, as the real one does; the fake numbers its own. */
+const holds = (de: FakeLinear, id: string, title: string, assignee: LinearUser, team = OPERATIONS): void => void de.issues.push({ ...task(90, title, assignee, null, team), id });
 const writes = (de: FakeLinear): unknown[] => de.mutations.map(({ method, args }) => (method === 'updateIssue' ? args[1] : args.at(-1)));
 /** Changes the task in Linear right after the server read it for the `reads`-th time, as somebody else would. */
 function changedAfter(de: FakeLinear, reads: number, apply: (issue: LinearIssue) => void): void {
@@ -649,7 +652,7 @@ describe('the changes of one task', () => {
           { id: 'DE:amina', name: 'Amina' },
           { id: 'DE:bek', name: 'Bek' },
           { id: 'DE:lola', name: 'Lola T.' },
-          { id: 'DE:zara', name: 'zara' },
+          { id: 'DE:zara', name: 'Zara' },
         ],
         present: { stateId: 'DE:ops-todo', priority: 2, due: '2026-11-20', assigneeId: 'DE:amina', labels: [{ id: 'DE:l-small', name: 'Small' }] },
       },
@@ -659,13 +662,14 @@ describe('the changes of one task', () => {
   it('write one value a call and leave the log comment only for a new deadline or assignee', async () => {
     const { linearClient, de } = edited([task(1, 'Paint the door', amina, null)]);
     const server = await start({ linearClient });
+    const version = await versionOf(server, 'DE:issue-1');
 
     for (const what of [
       { priority: 1 },
       { stateId: 'DE:ops-progress' },
       { labels: { added: ['DE:l-small'] } },
       { labels: { added: ['DE:l-large'], removed: ['DE:l-small'] } },
-      { title: 'Paint both doors', text: 'Green', version: VERSION },
+      { title: 'Paint both doors', text: 'Green', version },
       { due: '2026-11-20' },
       { due: null },
       { assignee: 'DE:bek' },
@@ -695,7 +699,7 @@ describe('the changes of one task', () => {
     for (const what of [{ stateId: 'DE:ops-todo' }, { priority: 2 }, { due: '2026-11-20' }, { assignee: 'DE:amina' }, { labels: { added: ['DE:l-event'], removed: ['DE:l-design'] } }, { title: 'Paint the door', text: 'Green', version: 'an older one' }]) {
       expect(await change(server, 'DE:issue-1', what)).toEqual(DONE);
     }
-    for (const what of [{ priority: 1, due: null }, {}, { priority: 5 }, { priority: 1.5 }, { due: '2026-02-30' }, { title: 'No version', text: '' }, { title: ' ', text: 'Green', version: VERSION }]) {
+    for (const what of [{ priority: 1, due: null }, {}, { priority: 5 }, { priority: 1.5 }, { due: '2026-02-30' }, { title: 'No version', text: '' }, { title: ' ', text: 'Green', version: 'any' }]) {
       expect(await change(server, 'DE:issue-1', what)).toEqual([400, { state: 'bad_request' }]);
     }
     expect(de.mutations).toEqual([]);
@@ -741,30 +745,42 @@ describe('the changes of one task', () => {
     expect(de.mutations).toEqual([]);
   });
 
-  it('do not overwrite a text changed since the page read it, not even right before the write', async () => {
+  it('do not overwrite a text changed since the page read it, not even right before the write, and mind no other change of the task', async () => {
     const { linearClient, de } = edited([task(1, 'Paint the door', amina, null, OPERATIONS, 1, { description: 'Green' })]);
     const server = await start({ linearClient });
-    const rewrite = { title: 'Paint the door', text: 'Blue', version: VERSION };
+    const rewrite = { title: 'Paint the door', text: 'Blue', version: await versionOf(server, 'DE:issue-1') };
 
-    de.issues[0]!.updatedAt = '2026-11-02T10:00:00.000Z';
+    de.issues[0]!.description = 'Red';
     expect(await change(server, 'DE:issue-1', rewrite)).toEqual(CHANGED);
-    de.issues[0]!.updatedAt = VERSION;
-    changedAfter(de, 1, (issue) => Object.assign(issue, { description: 'Red', updatedAt: '2026-11-02T10:00:00.000Z' }));
+    de.issues[0]!.description = 'Green';
+    changedAfter(de, 1, (issue) => Object.assign(issue, { description: 'Red' }));
     expect(await change(server, 'DE:issue-1', rewrite)).toEqual(CHANGED);
     expect(de.mutations).toEqual([]);
+    // A priority changed meanwhile moves when the task changed, and nothing of the words.
+    Object.assign(de.issues[0]!, { description: 'Green', priority: 1, updatedAt: '2026-11-02T10:00:00.000Z' });
+    expect(await change(server, 'DE:issue-1', rewrite)).toEqual(DONE);
+    expect(writes(de)).toEqual([{ description: 'Blue' }]);
   });
 
   it('rename a task whose text is longer than the page is given without cutting it, and take 10,000 characters of any script', async () => {
     const long = 'd'.repeat(10_005);
     const { linearClient, de } = edited([task(1, 'Long', amina, null, OPERATIONS, 1, { description: long }), task(2, 'Short', amina, null)]);
     const server = await start({ linearClient });
-    const [, { task: shown }] = (await taskOf(server, 'DE:issue-1')) as [number, { task: { text: string } }];
+    const [, { task: shown }] = (await taskOf(server, 'DE:issue-1')) as [number, { task: { text: string; version: string } }];
     const cyrillic = 'Ж'.repeat(10_000);
 
-    expect(await change(server, 'DE:issue-1', { title: 'Renamed', text: shown.text, version: VERSION })).toEqual(DONE);
-    expect(await change(server, 'DE:issue-1', { title: 'Renamed', text: 'Short now', version: VERSION })).toEqual([200, { state: 'long' }]);
-    expect(await change(server, 'DE:issue-2', { title: 'Short', text: cyrillic, version: VERSION })).toEqual(DONE);
+    expect(await change(server, 'DE:issue-1', { title: 'Renamed', text: shown.text, version: shown.version })).toEqual(DONE);
+    expect(await change(server, 'DE:issue-1', { title: 'Renamed', text: 'Short now', version: await versionOf(server, 'DE:issue-1') })).toEqual([200, { state: 'long' }]);
+    expect(await change(server, 'DE:issue-2', { title: 'Short', text: cyrillic, version: await versionOf(server, 'DE:issue-2') })).toEqual(DONE);
     expect(writes(de)).toEqual([{ title: 'Renamed' }, { description: cyrillic }]);
+  });
+
+  it('name a person Linear knows by their address only as Rais shows them in the log comment', async () => {
+    const { linearClient, de } = edited([task(1, 'Paint the door', { ...amina, name: amina.email }, null)]);
+    const server = await start({ linearClient });
+
+    expect(await change(server, 'DE:issue-1', { assignee: 'DE:zara' })).toMatchObject(DONE);
+    expect(writes(de)).toEqual([{ assigneeId: 'zara' }, 'Log: Amina asked to reassign from Amina to Zara. Done.']);
   });
 
   it('are logged by their kind, with no word, name or id', async () => {
@@ -814,6 +830,53 @@ describe('taking a change back', () => {
     const undo = undoOf(await change(server, 'DE:issue-1', { stateId: 'DE:ops-canceled' }));
     expect(undo).toMatch(/^[0-9a-f-]{36}$/);
     expect(await takeBack(server, undo)).toEqual(DONE);
+    expect(de.issues[0]!.state.name).toBe('In Progress');
+  });
+
+  it('drops the older undo once a newer change of that kind went through, so that it brings nothing old back', async () => {
+    const { linearClient, de } = edited([task(1, 'Paint the door', amina, null), task(2, 'Print', amina, null), task(3, 'Buy', amina, null)]);
+    const server = await start({ linearClient });
+    const cancel = { stateId: 'DE:ops-canceled' };
+
+    // Canceled, moved on from the app and canceled again.
+    const older = undoOf(await change(server, 'DE:issue-1', cancel));
+    await change(server, 'DE:issue-1', { stateId: 'DE:ops-progress' });
+    const newer = undoOf(await change(server, 'DE:issue-1', cancel));
+    expect(await takeBack(server, older)).toEqual(REFUSED);
+    expect(await takeBack(server, newer)).toEqual(DONE);
+    expect(de.issues[0]!.state.name).toBe('In Progress');
+
+    // Moved on by a page opened before, then canceled in Linear.
+    const before = undoOf(await change(server, 'DE:issue-2', cancel));
+    expect(await setState(server, 'DE:issue-2', 'DE:ops-progress')).toEqual(DONE);
+    de.issues[1]!.state = STATES['team-ops']![5]!;
+    expect(await takeBack(server, before)).toEqual(REFUSED);
+    expect(de.issues[1]!.state.name).toBe('Canceled');
+
+    // Given away, given back in Linear and given away again.
+    const first = undoOf(await change(server, 'DE:issue-3', { assignee: 'DE:bek' }));
+    Object.assign(de.issues[2]!, { assigneeId: 'amina', assigneeEmail: amina.email });
+    const second = undoOf(await change(server, 'DE:issue-3', { assignee: 'DE:bek' }));
+    expect(await takeBack(server, first)).toEqual(REFUSED);
+    expect(await takeBack(server, second)).toEqual(DONE);
+  });
+
+  it('keeps no undo to ask again once a newer change went through while it was under way', async () => {
+    const { linearClient, de } = edited([task(1, 'Paint the door', amina, null)]);
+    const server = await start({ linearClient });
+    const older = undoOf(await change(server, 'DE:issue-1', { stateId: 'DE:ops-canceled' }));
+    const original = de.getIssue.bind(de);
+    let newer = '';
+    de.getIssue = async () => {
+      de.getIssue = original;
+      await change(server, 'DE:issue-1', { stateId: 'DE:ops-progress' });
+      newer = undoOf(await change(server, 'DE:issue-1', { stateId: 'DE:ops-canceled' }));
+      throw new LinearError('Linear answered HTTP 502', 'HTTP_502');
+    };
+
+    expect(await takeBack(server, older)).toEqual([200, { state: 'down' }]);
+    expect(await takeBack(server, older)).toEqual(REFUSED);
+    expect(await takeBack(server, newer)).toEqual(DONE);
     expect(de.issues[0]!.state.name).toBe('In Progress');
   });
 
@@ -915,6 +978,18 @@ describe('a new task from the page', () => {
     expect(de.mutations.filter(({ method }) => method === 'createIssue')).toHaveLength(1);
   });
 
+  it('does not say the new words were saved when its id holds a task with another title or in another team', async () => {
+    const { linearClient, de } = edited([]);
+    const server = await start({ linearClient });
+    holds(de, NEW_ID, 'Buy tea', amina);
+    const exists = [200, { state: 'exists', id: `DE:${NEW_ID}` }];
+
+    expect(await create(server, { ...wanted, title: 'Buy coffee' })).toEqual(exists);
+    expect(await create(server, { ...wanted, team: 'DE:team-it', assignee: null, labels: [] })).toEqual(exists);
+    expect(await create(server, wanted)).toEqual([200, { state: 'ok', id: `DE:${NEW_ID}` }]);
+    expect(de.mutations).toEqual([]);
+  });
+
   it('is refused for a column, label, person or team it would not be offered, and for a title or id it cannot take', async () => {
     const { linearClient, de } = edited([], { members: { 'team-ops': ['amina', 'bek', 'bot', 'gone'], 'team-it': ['amina', 'lola'] } });
     const server = await start({ linearClient });
@@ -967,6 +1042,8 @@ describe('a new task from the page', () => {
     const { server, de } = await officer();
 
     expect(await createTeams(server, MEMBER)).toEqual([200, { state: 'ok', teams: [TEAM_CHOICES[1]] }]);
+    expect(await choices(server, { team: 'DE:team-ops' }, MEMBER)).toEqual(REFUSED);
+    expect(await choices(server, { team: 'DE:team-it' }, MEMBER)).toMatchObject([200, { state: 'ok', members: [{ id: 'DE:bek' }, { id: 'DE:lola' }] }]);
     expect(await create(server, { ...itTask(1), team: 'DE:team-ops' }, MEMBER)).toEqual(REFUSED);
     expect(await create(server, { ...itTask(1), assignee: 'DE:amina' }, MEMBER)).toEqual(REFUSED);
     expect(de.mutations).toEqual([]);
@@ -1004,6 +1081,11 @@ describe('a new task from the page', () => {
 
     expect(last.map((reply) => (reply as [number, { state: string }])[1].state).sort()).toEqual(['day_limit', 'ok']);
     expect(de.mutations.filter(({ method }) => method === 'createIssue')).toHaveLength(20);
+    // The answer to one that was made is lost and it is sent again, with the day already full.
+    const made = 20 + last.findIndex((reply) => (reply as [number, { state: string }])[1].state === 'ok');
+    holds(de, itTask(made).id, itTask(made).title, lola, IT);
+    expect(await create(server, itTask(made), MEMBER)).toEqual([200, { state: 'ok', id: `DE:${itTask(made).id}` }]);
+    expect(await create(server, itTask(23), MEMBER)).toEqual([200, { state: 'day_limit' }]);
     now.value = new Date(began + 24 * 60 * 60_000);
     expect(await create(server, itTask(22), MEMBER)).toMatchObject([200, { state: 'ok' }]);
   });

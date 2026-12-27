@@ -716,6 +716,87 @@ describe('the Settings page', () => {
     });
   });
 
+  it('shows what Linear holds after a change it could not confirm, and says so in one line', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
+    let listing: unknown = TASKS;
+    // Done was chosen; Linear holds the task in progress.
+    const held = {
+      ...TASKS,
+      groups: TASKS.groups.flatMap((group) => (group.key === 'todo' ? [] : [group.key === 'progress' ? { ...group, tasks: [...group.tasks, task('DE:4', 'Call the venue', 'Executive Circle', '2027-01-08', 0, 'progress')] } : group])),
+    };
+    const page = await toTasks(
+      await chat({
+        '/api/chat/tasks': () => ok(listing),
+        '/api/chat/task_choices': () => ok(CHOICES),
+        '/api/chat/task_change': () => ((listing = held), ok({ state: 'unsure' })),
+      }),
+    );
+
+    await fromRow(page, 'Call the venue', 'state', 'DE:s2');
+
+    expect({ rows: listed(page).slice(2, 6), said: page.byId('toastw').textContent }).toEqual({
+      rows: ['# In progress 2', 'Send the budget | Superheroes | 23 Dec 2025 !', 'Call the venue | Executive Circle | 8 Jan 2027', '# In review 1'],
+      said: 'Couldn’t confirm the move',
+    });
+  });
+
+  it('changes ten times in a row without reading the list again, and reads it when the app is shown again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const page = await toTasks(await chat({ '/api/chat/task_choices': () => ok(CHOICES), '/api/chat/task_change': () => ok({ state: 'ok' }) }));
+    const reads = (): number => writes(page, '/api/chat/tasks').length;
+    const before = reads();
+
+    for (let n = 0; n < 10; n += 1) {
+      await fromRow(page, 'Call the venue', 'priority', n % 2 === 0 ? '1' : '4');
+      // The menu that was chosen from leaves before the next one is opened.
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    const after = reads();
+    await page.telegram('activated');
+
+    expect({ sent: writes(page, '/api/chat/task_change').length, again: after - before, shown: reads() - after }).toEqual({ sent: 10, again: 0, shown: 1 });
+  });
+
+  it('says that the limit refused a choice or a change, and not that Linear did not answer', async () => {
+    const limited: Reply = { status: 429, body: { state: 'rate_limited', notice: 'limit' } };
+    const choices: Reply[] = [limited, ok(CHOICES)];
+    const page = await toTasks(await chat({ '/api/chat/task_choices': () => choices.shift() ?? ok(CHOICES), '/api/chat/task_change': () => limited }));
+
+    fire(rowNamed(page, 'Call the venue'), 'contextmenu', { clientX: 10, clientY: 10 });
+    await flush();
+    await page.click(page.find('.ta-sheet [data-kind="assignee"]'));
+    const choice = page.find('.ta-sheet .ta-fail p').textContent;
+    await page.click(page.find('.ta-sheet [data-retry]'));
+    await page.click(page.find('.ta-sheet [data-value="DE:u2"]'));
+
+    expect({ choice, change: page.byId('toastw').textContent }).toEqual({ choice: 'Too many at once, try later', change: 'Too many at once, try later' });
+  });
+
+  it('puts what was typed into the edit form of a task that an earlier send made under another title', async () => {
+    const page = await toTasks(
+      await chat({
+        '/api/chat/task_teams': () => ok({ state: 'ok', teams: [{ id: 'DE:team', name: 'Events', workspace: 'Germany' }] }),
+        '/api/chat/task_choices': () => ok(CHOICES),
+        '/api/chat/task_create': () => ok({ state: 'exists', id: 'DE:new' }),
+        '/api/chat/task': () => ok({ ...taskRead(null), task: { ...taskRead(null).task, id: 'DE:new', title: 'Order the lights', text: 'For the stage.', version: 'v1' } }),
+        '/api/chat/task_change': () => ok({ state: 'ok' }),
+      }),
+    );
+    await page.click(page.find('.tkaddbtn'));
+    await page.type(page.find('.ta-form input'), 'Order the stage lights');
+    fire(page.find('.ta-form'), 'submit');
+    await flush();
+
+    const form = () => page.find('.ta-editform');
+    const opened = { title: page.find('input', form()).value, text: page.find('textarea', form()).value, line: page.find('.sk-line', form()).textContent };
+    await page.click(page.find('.sk-save', form()));
+
+    expect({ opened, sent: writes(page, '/api/chat/task_change') }).toEqual({
+      opened: { title: 'Order the stage lights', text: 'For the stage.', line: 'Already created' },
+      sent: [expect.objectContaining({ id: 'DE:new', title: 'Order the stage lights', text: 'For the stage.', version: 'v1' })],
+    });
+  });
+
   it('tells a person with no open task from one who is nobody in Linear', async () => {
     let answer: unknown = NO_TASKS;
     const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(answer) }));

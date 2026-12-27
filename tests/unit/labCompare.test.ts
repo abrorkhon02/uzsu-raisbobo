@@ -5,6 +5,7 @@ import { scriptedModel } from '../../lab/scripted';
 import { LAB_ALLOWLIST } from '../../lab/world/people';
 import { seedPeople } from '../../lab/world/seed';
 import { labLinear } from '../../lab/world/tasks';
+import { emailId } from '../../src/linear/workspaces';
 import { createLogger } from '../../src/logger';
 import { AssigneeFinder } from '../../src/tools/assignee';
 import { MemoryStore } from '../helpers/memoryStore';
@@ -186,6 +187,17 @@ describe('the people of the lab', () => {
 
   it('are on people.json by their first name only, not all who have an account in Linear', () => {
     expect(LAB_ALLOWLIST.all.map(({ name }) => name)).toEqual(['Anora', 'Jahon', 'Malika', 'Bahrom', 'Kamola', 'Sardor', 'Gulnora']);
+  });
+
+  it('get their own tasks by the id the app asks with, and a new task keeps the id it is sent with', async () => {
+    const linear = labLinear(new Date('2026-11-08T12:00:00.000Z'));
+    const id = '55555555-5555-4555-8555-555555555555';
+
+    const own = await linear.listIssues({ assigneeId: emailId('bahrom@lab.example'), openOnly: true, limit: 50 });
+    const made = await linear.createIssue({ id, teamId: 'lab-ops', title: 'Buy tea' });
+
+    expect(own.map((issue) => issue.identifier)).toEqual(['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4']);
+    expect([made.id, (await linear.getIssue(id))?.title]).toEqual([id, 'Buy tea']);
   });
 
   it('are called by a first name or by the address by some Linear accounts, and one exec has none', async () => {

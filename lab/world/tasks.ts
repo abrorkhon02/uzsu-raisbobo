@@ -1,6 +1,7 @@
 import type { LinearIssue, LinearLabel, LinearProject, LinearState, LinearTeam, LinearUser } from '../../src/linear/types';
+import { emailId } from '../../src/linear/workspaces';
 import { FakeLinear } from '../../tests/helpers/fakeLinear';
-import type { Authorize, CreatedIssue, IssueUpdate, NewIssue } from '../../src/linear/types';
+import type { Authorize, CreatedIssue, IssueQuery, IssueUpdate, NewIssue } from '../../src/linear/types';
 import { ago, dated, dayAt } from './dates';
 import { LAB_PEOPLE } from './people';
 
@@ -60,6 +61,12 @@ const LABELS: Record<string, LinearLabel[]> = {
 
 /** The lab's Linear: FakeLinear with the lab's tasks, where a confirmed change also shows in the next read. */
 export class LabLinear extends FakeLinear {
+  /** My tasks asks for a person by the id made of their address. */
+  override listIssues(query: IssueQuery): Promise<LinearIssue[]> {
+    const person = this.users.find((user) => emailId(user.email) === query.assigneeId);
+    return super.listIssues(person === undefined ? query : { ...query, assigneeId: person.id });
+  }
+
   override async updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void> {
     await super.updateIssue(issueId, update, authorize);
     const issue = this.issues.find((each) => each.id === issueId);
@@ -73,7 +80,9 @@ export class LabLinear extends FakeLinear {
   }
 
   override async createIssue(input: NewIssue, authorize?: Authorize): Promise<CreatedIssue> {
-    const created = await super.createIssue(input, authorize);
+    const made = await super.createIssue(input, authorize);
+    // As in Linear, the issue has the id it was sent with.
+    const created = { ...made, id: input.id ?? made.id };
     if (created.found !== undefined) return created;
     const team = this.teams.find((each) => each.id === input.teamId)!;
     const issue: LinearIssue = {

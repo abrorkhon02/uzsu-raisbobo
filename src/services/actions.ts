@@ -78,6 +78,8 @@ import type { ReplyMeans } from '../tools/definitions';
 import { correctedCards, takesReplied, type MeantCard, type NextCard, type PostedCard } from './corrections';
 import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
 import { batchTitles, dropCancelled, notIncludedNote, runIssues, withOfficerLock, type CancelDeps } from './updateIssues';
+import { isRemoved } from '../reminders/issues';
+import type { People } from '../people';
 
 /** A Notion card the press refuses before writing: the page or the field is no longer what the card showed. */
 class NotionRejection extends Error {
@@ -445,6 +447,8 @@ export interface ActionServiceOptions {
   holdsKey?: (texts: readonly string[]) => Promise<boolean>;
   /** Whether the morning brief comes to this person by itself, and the hour it comes at unless they set their own. */
   brief?: BriefFacts;
+  /** The names of config/people.json, for a log comment about somebody Linear knows by their address only. */
+  people?: Pick<People, 'byEmail'>;
 }
 
 /** A new task as a create card holds it. */
@@ -458,8 +462,11 @@ export interface CreateRights {
   teamIds: ReadonlySet<string> | null;
 }
 
-/** How a task made without a card ended; `unchecked` when an officer's teams could not be read, with nothing written. */
-export type CreatedByPerson = 'done' | 'refused' | 'day_limit' | 'unchecked';
+/**
+ * How a task made without a card ended; `unchecked` when an officer's teams could not be read, with nothing written.
+ * `otherwise` is the id of the task an earlier send made under this id with another title or in another team.
+ */
+export type CreatedByPerson = 'done' | 'refused' | 'day_limit' | 'unchecked' | { otherwise: string };
 
 /**
  * Confirmation cards. A write tool proposes an action; the asker's "Do it"
@@ -532,18 +539,23 @@ export class ActionService {
   /**
    * A task the person makes in the app themselves. It is written as the press on a create card of their private chat
    * writes it: the same role, the same gate right before every send, one officer change at a time, and an audit row that
-   * the officer's daily cap counts. A repeat under the same `writeId` makes no second task. Rejects with the LinearError
-   * of a write that failed.
+   * the officer's daily cap counts. A repeat under the same `writeId` makes no second task: `ids` are what the task may
+   * be found under when an earlier send made it, and a task found there is judged by its title and team before the cap
+   * is. Rejects with the LinearError of a write that failed.
    */
-  async createByPerson(telegramUserId: number, payload: NewTaskPayload & { writeId: string }): Promise<CreatedByPerson> {
+  async createByPerson(telegramUserId: number, payload: NewTaskPayload & { writeId: string }, ids: readonly string[]): Promise<CreatedByPerson> {
     const lookups: LookupLog = { failed: false };
     const role = await this.role(telegramUserId, telegramUserId, 'create_issue', true, lookups);
     if (role === null) return 'refused';
     const row = { id: payload.writeId, telegramUserId, chatId: telegramUserId, kind: 'create_issue' as const };
     const authorize = writeGate(this.gateDeps(row, lookups), row, payload, role);
     const create = async (): Promise<CreatedByPerson> => {
+      for (const id of ids) {
+        const earlier = await this.options.linear.getIssue(id);
+        if (earlier !== null && !isRemoved(earlier)) return earlier.title === payload.title && earlier.team.id === payload.teamId ? 'done' : { otherwise: id };
+      }
       try {
-        const result = await executeAction(this.options.linear, payload, authorize);
+        const result = await executeAction(this.options.linear, payload, authorize, this.options.people);
         // Refused under an id Linear holds: an earlier send made the task, and that send has its row.
         if (result.found !== 'refused') await this.logCreate(telegramUserId, role, 'done', result.identifier);
         return 'done';
@@ -1236,7 +1248,7 @@ export class ActionService {
           ...this.cancelDeps(),
           dispatched: this.dispatched,
           currentRun: (id) => this.currentRun(id),
-          execute: executeAction,
+          execute: (linear, toldPayload, authorize) => executeAction(linear, toldPayload, authorize, this.options.people),
           told: (toldPayload, results) => cardResults(toldPayload, { steps: results }, berlinDate(clock())),
           resultPages: (pagesRow, pagesPayload, state, results) => this.pages.resultPages(pagesRow, pagesPayload, state, results),
           editCard: (actionRow, actionPayload, state, results, shown) =>
@@ -1333,7 +1345,7 @@ export class ActionService {
     const authorize = writeGate(this.gateDeps(row, lookups), row, payload, role);
     try {
       if (!(await authorize())) throw new AccessLapsed();
-      return await executeAction(this.options.linear, payload, authorize);
+      return await executeAction(this.options.linear, payload, authorize, this.options.people);
     } catch (error) {
       if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') throw new AccessLapsed();
       throw error;
@@ -1361,7 +1373,7 @@ export class ActionService {
     // Invites are proposed only in a private chat, whose id is positive; a card of any other chat never runs.
     if (row.chatId <= 0) throw new Error('a Linear invite is run only from a private chat');
     try {
-      const result = await executeAction(this.options.linear, payload, writeGate(this.gateDeps(row, lookups), row, payload, role));
+      const result = await executeAction(this.options.linear, payload, writeGate(this.gateDeps(row, lookups), row, payload, role), this.options.people);
       if (payload.userId === null && (result.note === undefined || result.note === 'invited_as_member')) {
         this.options.logger.info({ event: 'linear_invite_sent', card: row.id, workspace: payload.workspace, role: result.note === undefined ? payload.role : 'member' }, 'linear invite sent');
       }
