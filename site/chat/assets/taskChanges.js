@@ -74,8 +74,9 @@ export function taskChanges({ api, changed, told }) {
       } else {
         // It may have happened, so nothing is taken for what the task has.
         if (outcome === 'unsure') record.base[kind] = undefined;
-        // A newer choice still goes out.
-        if (record.want.get(kind) === value) record.want.delete(kind);
+        // A newer choice still goes out. Not one of labels after `unsure`: they go as what was added and removed, which
+        // nothing can be counted from now.
+        if (record.want.get(kind) === value || (outcome === 'unsure' && kind === 'labels')) record.want.delete(kind);
       }
       changed();
       told(id, kind, value, outcome, reply.body);
@@ -131,7 +132,8 @@ export function taskChanges({ api, changed, told }) {
     },
     /**
      * Takes back a task given away or canceled; the row is back at once. `shown` is false when the value it had before
-     * is not known here, so only a new read can show it.
+     * is not known here, so only a new read can show it. `held` says that the server still holds the undo, so that it
+     * can be asked again.
      */
     async undo(id, token, kind) {
       const record = recordOf(id);
@@ -139,7 +141,10 @@ export function taskChanges({ api, changed, told }) {
       record.done.delete(kind);
       record.back = { at: Number.POSITIVE_INFINITY };
       changed();
-      const outcome = outcomeOf(await api.routine('task_undo', { undo: token }));
+      const reply = await api.routine('task_undo', { undo: token });
+      const outcome = outcomeOf(reply);
+      // Refused at the limit before it was looked at, or nothing was written.
+      const held = reply.status === 429 || (reply.status === 200 && reply.body?.state === 'down');
       clock += 1;
       if (outcome === 'ok') {
         record.back = { at: clock };
@@ -151,7 +156,7 @@ export function taskChanges({ api, changed, told }) {
         if (done !== undefined && outcome !== 'unsure') record.done.set(kind, { ...done, at: clock });
       }
       changed();
-      return { outcome, shown: outcome === 'ok' && done?.former !== undefined };
+      return { outcome, held, shown: outcome === 'ok' && done?.former !== undefined };
     },
   };
 }

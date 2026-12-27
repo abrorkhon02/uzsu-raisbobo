@@ -2021,6 +2021,11 @@ async function runInvite(linear: LinearClient, payload: Extract<ActionPayload, {
   return { identifier: null, targets };
 }
 
+/** What the description of a new issue holds: the text, where it was made from and who asked for it. */
+export function newIssueDescription({ description, sourceUrl, askerName }: { description: string | null; sourceUrl?: string | null; askerName: string }): string {
+  return [description, sourceUrl ? `Source: ${sourceUrl}` : null, `Requested by ${askerName} through RaisBobo.`].filter(Boolean).join('\n\n');
+}
+
 /**
  * Runs the change in Linear with the ids resolved at validation time. `authorize`, when given, is asked as the last
  * step before every write to Linear (issue changes, comments and creates, invites), so a lapse sends nothing.
@@ -2054,7 +2059,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         teamId: payload.teamId,
         title: payload.title,
         ...(payload.labelIds && payload.labelIds.length > 0 ? { labelIds: payload.labelIds } : {}),
-        description: [payload.description, payload.sourceUrl ? `Source: ${payload.sourceUrl}` : null, `Requested by ${payload.askerName} through RaisBobo.`].filter(Boolean).join('\n\n'),
+        description: newIssueDescription(payload),
         ...(payload.assigneeId ? { assigneeId: payload.assigneeId } : {}),
         ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),
         ...(payload.priority ? { priority: payload.priority } : {}),

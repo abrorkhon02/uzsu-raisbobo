@@ -240,6 +240,8 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
               task: {
                 ...shownTask(issue, today, status),
                 text: issue.description === null ? null : truncate(issue.description, TASK_TEXT_MAX),
+                // Cut here, so it cannot be changed in the app.
+                ...((issue.description?.length ?? 0) > TASK_TEXT_MAX ? { long: true } : {}),
                 url: issue.url,
                 priority: issue.priority ?? 0,
                 labels: taskLabels(issue),

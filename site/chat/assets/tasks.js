@@ -7,12 +7,12 @@
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=77d9a3f0c52a';
 import { mount } from './markdown.js?v=7c7d97bcf790';
-import { taskPage } from './task.js?v=d3e8c6913955';
-import { taskActions } from './taskActions.js?v=0e55136636ce';
-import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=df9110f546eb';
-import { taskForms } from './taskForms.js?v=7550626e8420';
-import { lateDays, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=20a86a68d860';
-import { taskSurface } from './taskSurface.js?v=4d41027d16b9';
+import { taskPage } from './task.js?v=9c99b265db28';
+import { taskActions } from './taskActions.js?v=2a684eda63b6';
+import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bf4f6633bbb6';
+import { taskForms } from './taskForms.js?v=7a244542b2aa';
+import { isClosed, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=56c49497bfc0';
+import { taskSurface } from './taskSurface.js?v=f4eb8ece8911';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -27,9 +27,7 @@ const SHOWN_MORE = 20;
 
 /** What presses on the first task: how long it is late, else that it is due today or urgent. */
 const pillTrees = ({ late, due, urgent }) => {
-  const day = today();
-  const days = late ? lateDays(due, day) : 0;
-  const words = late ? (days > 0 ? `${days} ${days === 1 ? 'day' : 'days'} late` : 'Late') : due === day ? 'Due today' : urgent ? 'Urgent' : null;
+  const words = late > 0 ? `${late} ${late === 1 ? 'day' : 'days'} late` : due === today() ? 'Due today' : urgent ? 'Urgent' : null;
   return words === null ? [] : [el('span', { class: late || urgent ? 'tkpill warn' : 'tkpill' }, words)];
 };
 
@@ -53,8 +51,7 @@ const firstTree = (task) => {
   );
 };
 
-/** `key` is the group's: a finished task is never shown as late. */
-const rowTree = (task, key) =>
+const rowTree = (task) =>
   opens(
     'tkrow',
     task,
@@ -64,7 +61,7 @@ const rowTree = (task, key) =>
       { class: 'tktext' },
       el('span', { class: 'tkname' }, task.title),
       // A long team name gives way, so that the day stays.
-      el('span', { class: 'tkline' }, ...priorityTrees(task), el('span', { class: 'tkteam' }, task.team), ...(task.due === null ? [] : [el('span', { class: task.late && key !== 'done' ? 'tkdue warn' : 'tkdue' }, dayOf(task.due))])),
+      el('span', { class: 'tkline' }, ...priorityTrees(task), el('span', { class: 'tkteam' }, task.team), ...(task.due === null ? [] : [el('span', { class: task.late > 0 ? 'tkdue warn' : 'tkdue' }, dayOf(task.due))])),
     ),
   );
 
@@ -100,7 +97,7 @@ const listTrees = (groups, top, limit) => [
       ? []
       : [
           el('h2', { class: 'tkhead' }, STATUS_NAMES[key], el('span', null, String(own.length))),
-          el('div', { class: 'tkgroup', 'data-id': key }, ...own.slice(0, limit(key)).map((task) => rowTree(task, key))),
+          el('div', { class: 'tkgroup', 'data-id': key }, ...own.slice(0, limit(key)).map(rowTree)),
           ...(left > 0 ? [el('button', { class: 'tkmore', type: 'button', 'data-action': 'tk-more', 'data-id': key }, `Show ${left} more`)] : []),
         ];
   }),
@@ -208,21 +205,7 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
   const { engine } = actions;
 
   /** A row as it stands with what was changed since the read it came with. */
-  const patched = (task, mark, day) => {
-    const over = engine.overrides(task.id, mark);
-    const due = 'due' in over ? over.due : task.due;
-    const priority = over.priority ?? task.priority;
-    return {
-      ...task,
-      due,
-      late: 'due' in over ? lateDays(due, day) : task.late,
-      priority,
-      urgent: over.priority === undefined ? task.urgent : priority === 1,
-      status: over.state?.key ?? task.status,
-      title: over.title ?? task.title,
-      mark,
-    };
-  };
+  const patched = (task, mark, day) => ({ ...mergedTask(task, engine.overrides(task.id, mark), day), mark });
   const countOf = (groups, done) => groups.reduce((sum, group) => sum + ((group.key === 'done') === done ? group.tasks.length : 0), 0);
 
   /** The last answer with what was changed since lying over it: rows moved, gone or held, and the counts to match. */
@@ -248,7 +231,9 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     const groups = GROUPS.map((key) => ({ key, tasks: buckets.get(key) })).filter(({ tasks }) => tasks.length > 0);
     const open = kept.open + countOf(groups, false) - countOf(kept.groups, false);
     const done = kept.done + countOf(groups, true) - countOf(kept.groups, true);
-    return { ...kept, groups, open, done, total: open + done };
+    // The server's most pressing one, unless it was finished or has left since.
+    const first = groups.some((group) => group.tasks.some((task) => task.id === kept.first && !isClosed(task.status))) ? kept.first : null;
+    return { ...kept, groups, first, open, done, total: open + done };
   };
   const rows = () => adjusted()?.groups?.flatMap((group) => group.tasks) ?? [];
   const passing = () => narrowed(adjusted().groups, choice, today());

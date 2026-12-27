@@ -2,9 +2,9 @@
 // that a sheet closed by mistake loses nothing. Nothing of it is stored or logged.
 
 import { make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
-import { outcomeOf } from './taskChanges.js?v=2b31ef85e3ea';
-import { LIMIT_LINE } from './taskParts.js?v=20a86a68d860';
-import { chipNode } from './taskSurface.js?v=4d41027d16b9';
+import { outcomeOf } from './taskChanges.js?v=6c3a2b163853';
+import { LIMIT_LINE } from './taskParts.js?v=56c49497bfc0';
+import { chipNode } from './taskSurface.js?v=f4eb8ece8911';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;
@@ -76,7 +76,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
 
     let base = drafts.get(id)?.base ?? null;
     let version = null;
-    /** The text is too long to be changed here: only the title goes. */
+    /** The text is too long to be changed here: the field is read only and only the title goes. */
     let long = false;
     let saving = false;
     const here = () => open === mine;
@@ -86,7 +86,8 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
     const paint = () => {
       const loaded = version !== null;
       name.disabled = !loaded && base === null;
-      text.disabled = long || (!loaded && base === null);
+      text.disabled = !loaded && base === null;
+      text.readOnly = long;
       busy(save, saving);
       if (!saving) save.disabled = !loaded || name.value.trim() === '';
     };
@@ -117,6 +118,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
       for (const [key, field] of [['title', name], ['text', text]]) if (base === null || field.value === base[key]) field.value = fresh[key];
       base = fresh;
       version = task.version;
+      long = task.long === true;
       keep();
       return moved;
     };
@@ -127,25 +129,34 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
       const changed = await read();
       if (changed === null) return paint();
       offerTheirs(changed && differs(typed(), base));
-      if (theirs.hidden) tell(note);
+      // Words typed before the text grew too long stay in the field, and can be given up only by the person.
+      if (theirs.hidden) {
+        theirs.hidden = !(long && text.value !== base.text);
+        tell(note || (long ? SAVE_LINES.long : ''));
+      }
       paint();
     };
 
     const submit = async () => {
       if (saving || version === null || name.value.trim() === '') return;
-      if (!differs(typed(), base)) {
-        drafts.delete(id);
+      // Of a text too long for here nothing goes but what was read; what was typed stays kept.
+      const sent = { title: name.value, text: long ? base.text : text.value };
+      if (!differs(sent, base)) {
+        keep();
         return close();
       }
       saving = true;
       offerTheirs(false);
       paint();
-      const outcome = await engine.text(id, { ...typed(), version });
+      const outcome = await engine.text(id, { ...sent, version });
       // What stands there now is read, so that theirs can be loaded.
       if (outcome === 'changed' && here()) await read();
       saving = false;
       if (outcome === 'ok') {
-        drafts.delete(id);
+        // What was typed and did not go stays kept.
+        const held = drafts.get(id);
+        if (held !== undefined && differs(held, sent)) drafts.set(id, { ...held, base: sent });
+        else drafts.delete(id);
         toast.unsay(Object.values(SAVE_LINES));
         say('Saved');
         if (here()) close();
@@ -156,8 +167,6 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
       if (outcome === 'changed') offerTheirs(true);
       else if (outcome === 'long') {
         long = true;
-        text.value = base.text;
-        keep();
         tell(SAVE_LINES.long);
       } else tell(SAVE_LINES[outcome]);
       paint();
@@ -206,7 +215,8 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
     const form = make('form', { class: 'ta-form', novalidate: '' }, nameBox(name), chips, line, make('div', { class: 'ta-actions' }, save));
     const mine = sheet('New task', form, under, back);
     const here = () => open === mine;
-    let saving = false;
+    // A send goes on although its form may be left and opened again: its answer is for the form that stands then.
+    mineDraft.form = { sheet: mine, under, back, tell: (words) => (line.textContent = words), paint: () => paint() };
 
     const choicesOf = () => read.get(mineDraft.team)?.data ?? null;
     const subject = {
@@ -253,45 +263,53 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
 
     const paint = () => {
       const held = chips.contains(document.activeElement) ? document.activeElement.dataset.kind : null;
+      const saving = mineDraft.sending === true;
       chips.replaceChildren(...['team', 'state', 'priority', 'assignee', 'due', 'labels'].map((kind) => chipNode(kind, subject)));
+      for (const chip of chips.children) chip.disabled = saving;
       if (held !== null) chips.querySelector(`[data-kind="${held}"]`)?.focus({ preventScroll: true });
+      // Read only and not disabled, so that the field keeps the focus and a phone its keyboard.
+      name.readOnly = saving;
       busy(save, saving);
       if (!saving) save.disabled = name.value.trim() === '';
     };
 
-    /** An earlier send, whose answer was lost, made this task with another title or team: what was typed goes into its edit form. */
+    /** An earlier send, whose answer was lost, made this task otherwise: what was typed goes into its edit form. */
     const openEarlier = async (id, title) => {
       missed();
       const reply = await api.routine('task', { id });
-      saving = false;
+      mineDraft.sending = false;
+      const now = mineDraft.form;
+      const standing = () => open === now.sheet;
       const task = reply.status === 200 && reply.body?.state === 'ok' ? reply.body.task : null;
       // Refused: somebody else's by now, so there is nothing here to edit.
       if (task === null && reply.status !== 403) {
-        if (!here()) return void toast.tell(MADE_BEFORE);
-        line.textContent = reply.status === 429 ? LIMIT_LINE : CREATE_LINES.down;
-        return paint();
+        if (!standing()) return void toast.tell(MADE_BEFORE);
+        now.tell(reply.status === 429 ? LIMIT_LINE : CREATE_LINES.down);
+        return now.paint();
       }
       if (draft === mineDraft) draft = null;
       toast.unsay(Object.values(CREATE_LINES));
       if (task !== null) {
         const theirs = { title: task.title, text: task.text ?? '' };
         drafts.set(id, { title, text: theirs.text, base: theirs });
-        if (here()) return edit({ id, title, under, back, note: MADE_BEFORE });
+        if (standing()) return edit({ id, title, under: now.under, back: now.back, note: MADE_BEFORE });
       }
-      if (here()) close();
+      if (standing()) close();
       toast.tell(MADE_BEFORE);
     };
 
     const submit = async () => {
-      if (saving || name.value.trim() === '') return;
-      saving = true;
+      if (mineDraft.sending === true || name.value.trim() === '') return;
+      mineDraft.sending = true;
       line.textContent = '';
-      paint();
-      const { id, state, priority, assignee, due, labels } = mineDraft;
+      const { id, team: teamId, state, priority, assignee, due, labels } = mineDraft;
       const sent = name.value.trim();
+      // The row and the note are made of what goes out.
+      const made = { title: sent, team: team().name, workspace: team().workspace, state: subject.value('state'), priority, due, assignee: subject.value('assignee') };
+      paint();
       const reply = await api.routine('task_create', {
         id,
-        team: mineDraft.team,
+        team: teamId,
         title: sent,
         priority,
         due,
@@ -301,21 +319,22 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
       });
       const answer = reply.status === 200 ? reply.body?.state : null;
       if (answer === 'exists') return openEarlier(reply.body.id, sent);
-      saving = false;
+      mineDraft.sending = false;
+      const now = mineDraft.form;
+      const standing = () => open === now.sheet;
       if (answer === 'ok') {
-        const made = { title: name.value.trim(), team: team().name, workspace: team().workspace, state: subject.value('state'), priority, due, assignee: subject.value('assignee') };
-        lastTeam = mineDraft.team;
+        lastTeam = teamId;
         if (draft === mineDraft) draft = null;
         toast.unsay(Object.values(CREATE_LINES));
         say('Task created');
-        if (here()) close({ refocus: false });
+        if (standing()) close({ refocus: false });
         created(reply.body.id, made);
         return;
       }
       const outcome = answer === 'day_limit' ? 'day_limit' : reply.status === 403 ? 'refused' : reply.status === 429 ? 'limited' : outcomeOf(reply) === 'failed' ? 'down' : 'unsure';
-      if (!here()) return void toast.tell(CREATE_LINES[outcome]);
-      line.textContent = CREATE_LINES[outcome];
-      paint();
+      if (!standing()) return void toast.tell(CREATE_LINES[outcome]);
+      now.tell(CREATE_LINES[outcome]);
+      now.paint();
     };
 
     name.addEventListener('input', () => {

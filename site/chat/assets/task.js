@@ -9,9 +9,9 @@ import { dayOf, movement } from './feedbackShared.js?v=77d9a3f0c52a';
 import { glyph, make } from './formSheet.js?v=8fea11bd0aad';
 import { linkOf, openLink } from './links.js?v=73dfb4d5d46a';
 import { mount, parseInline, readBlocks } from './markdown.js?v=7c7d97bcf790';
-import { outcomeOf } from './taskChanges.js?v=2b31ef85e3ea';
-import { initials } from './taskParts.js?v=20a86a68d860';
-import { chipNode } from './taskSurface.js?v=4d41027d16b9';
+import { outcomeOf } from './taskChanges.js?v=6c3a2b163853';
+import { finePointer, initials } from './taskParts.js?v=56c49497bfc0';
+import { chipNode } from './taskSurface.js?v=f4eb8ece8911';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;
@@ -71,8 +71,6 @@ const SEND_UNSURE = 'Couldn’t confirm the comment';
 const COMMENT_MAX = 4000;
 /** Five lines of the comment field. */
 const FIELD_MAX = 120;
-
-const finePointer = () => globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches === true;
 
 const nameOf = (user) => [user?.first_name, user?.last_name].filter((part) => typeof part === 'string' && part.trim() !== '').join(' ') || null;
 

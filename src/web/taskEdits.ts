@@ -6,7 +6,7 @@ import { LinearError, type Authorize, type IssueUpdate, type LinearIssue, type L
 import { addressName, isAssignedTo, isRemoved } from '../reminders/issues';
 import { ownTask, stillOwnTask, taskOwner } from '../reminders/ownTask';
 import { singleLine, truncate } from '../text';
-import { logChange, type ChangePayload } from '../tools/actions';
+import { logChange, newIssueDescription, type ChangePayload } from '../tools/actions';
 import { MAX_LABELS, MAX_TITLE_CHARS } from '../tools/definitions';
 import { NewTaskColumns, resolveState } from '../tools/newTask';
 import type { ChatOutcome } from './chat';
@@ -282,6 +282,27 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     return { members: listed === undefined ? [me, ...members] : [...members], me };
   };
 
+  /** Whether the task an earlier send made holds everything this send asks for. */
+  const holdsAll = (
+    earlier: LinearIssue,
+    sent: { teamId: string; title: string; description: string | null; askerName: string; priority: number; dueDate: string | null; labelIds?: string[] },
+    assigneeEmail: string | null,
+    stateId: string | undefined,
+  ): boolean => {
+    const lines = (text: string): string => text.replace(/\r\n/g, '\n').trim();
+    const labels = (ids: readonly string[] = []): string => [...ids].sort().join();
+    return (
+      earlier.team.id === sent.teamId &&
+      earlier.title === sent.title &&
+      lines(earlier.description ?? '') === lines(newIssueDescription(sent)) &&
+      (earlier.priority ?? 0) === sent.priority &&
+      earlier.dueDate === sent.dueDate &&
+      (assigneeEmail === null ? earlier.assigneeId === null : isAssignedTo(earlier, assigneeEmail)) &&
+      labels(earlier.labelIds) === labels(sent.labelIds) &&
+      (stateId === undefined || earlier.state.id === stateId)
+    );
+  };
+
   /** The id a task sent under `id` has in the workspace of this team. */
   const issueIn = (teamId: string, id: string): string => (teamId.includes(':') ? `${teamId.slice(0, teamId.indexOf(':'))}:${id}` : id);
 
@@ -414,8 +435,8 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
           if (owner === undefined) return REFUSED;
           // An earlier send may have named another team of these, in another workspace.
           const ids = [...new Set(allowed.teams.map((each) => issueIn(each.id, id)))];
-          const made = await answer.createByPerson(userId, {
-            kind: 'create_issue',
+          const sent = {
+            kind: 'create_issue' as const,
             writeId: id,
             askerName: allowed.askerName,
             teamId: team,
@@ -428,7 +449,9 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
             priority,
             ...(chosen.length === 0 ? {} : { labelIds, labelNames: chosen.map((label) => label.name) }),
             ...(state === null ? {} : { stateId: state.id, stateName: state.name }),
-          }, ids);
+          };
+          // The column a task gets by itself may have changed since, so only a state that was asked for is compared.
+          const made = await answer.createByPerson(userId, sent, ids, (earlier) => holdsAll(earlier, sent, owner?.email ?? null, stateId));
           if (made === 'refused') return REFUSED;
           if (made === 'day_limit') return { kind: 'ok', body: { state: 'day_limit' } };
           if (made === 'unchecked') return { kind: 'ok', body: { state: 'down' } };

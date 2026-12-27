@@ -2,11 +2,13 @@
 // `task_choices`), what a pick does, the line for what did not go through and the note with Undo.
 
 import { openLink } from './links.js?v=73dfb4d5d46a';
-import { taskChanges } from './taskChanges.js?v=2b31ef85e3ea';
-import { LIMIT_LINE, STATUS_NAMES, today } from './taskParts.js?v=20a86a68d860';
+import { taskChanges } from './taskChanges.js?v=6c3a2b163853';
+import { isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=56c49497bfc0';
 
 /** How long the note after a task left the list stays; a pointer or the focus on it holds it longer. */
 const UNDO_NOTE_MS = 10_000;
+/** How long the server holds the undo, a little short of its minute for the time the answer took. */
+const UNDO_HELD_MS = 55_000;
 const MOVE_LINES = { failed: 'Couldn’t move the task', unsure: 'Couldn’t confirm the move', limited: LIMIT_LINE };
 const CHANGE_LINES = { failed: 'Couldn’t change the task', unsure: 'Couldn’t confirm the change', limited: LIMIT_LINE };
 const UNDO_LINES = { failed: 'Couldn’t undo', unsure: 'Couldn’t confirm the undo', limited: LIMIT_LINE };
@@ -30,43 +32,57 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
     if (outcome !== 'ok') {
       const lines = kind === 'state' ? MOVE_LINES : CHANGE_LINES;
       toast.tell(lines[outcome] ?? lines.failed);
-      if (outcome === 'unsure') reread(id);
+      if (outcome === 'unsure') {
+        reread(id);
+        // The labels of a row are known from its choices only.
+        if (read.has(id)) load(id);
+      }
       return;
     }
     toast.unsay(LINES);
     say(kind === 'state' ? 'Moved' : 'Saved');
-    if (typeof body?.undo === 'string') offer(id, kind, value, body.undo);
+    if (typeof body?.undo !== 'string') return;
+    offer({ id, kind, token: body.undo, until: Date.now() + UNDO_HELD_MS }, kind === 'assignee' ? `Given to ${value.name}` : 'Task canceled');
   }
 
-  const offer = (id, kind, value, token) =>
+  /** The note with Undo. `failed` offers it again after an undo that did not go through, with the line that says so. */
+  const offer = (held, words, failed = false) => {
+    const { id, kind, token, until } = held;
     toast.offer({
-      words: kind === 'assignee' ? `Given to ${value.name}` : 'Task canceled',
-      ms: UNDO_NOTE_MS,
-      // A line about something that failed may take its place.
+      words,
+      ms: Math.min(UNDO_NOTE_MS, until - Date.now()),
+      until,
+      // A line about something that failed, or a newer note with Undo, takes its place only for a while.
       yields: true,
+      key: `${id}:${kind}`,
+      ...(failed ? { alert: true } : {}),
       undo: async () => {
-        const { outcome, shown } = await engine.undo(id, token, kind);
-        if (outcome === 'ok') say('Restored');
-        else toast.tell(UNDO_LINES[outcome] ?? UNDO_LINES.failed);
+        const result = await engine.undo(id, token, kind);
+        const line = UNDO_LINES[result.outcome] ?? UNDO_LINES.failed;
+        if (result.outcome === 'ok') say('Restored');
+        else if (result.held && Date.now() < until) offer(held, line, true);
+        else toast.tell(line);
         // At the limit a read would be refused too.
-        if (!shown && outcome !== 'limited') reread();
+        if (!result.shown && result.outcome !== 'limited') reread();
       },
     });
+  };
 
   /** Reads what may be chosen for a task; what was read before is shown meanwhile. */
-  const load = (id) => {
+  function load(id) {
     const entry = read.get(id) ?? { turn: 0, data: null };
     read.set(id, entry);
     if (entry.data?.failed) entry.data = null;
     entry.turn += 1;
     const { turn } = entry;
+    const mark = engine.mark();
     void api.routine('task_choices', { id }).then((reply) => {
       if (turn !== entry.turn) return;
-      if (reply.status === 200 && reply.body?.state === 'ok') entry.data = reply.body;
+      if (reply.status === 200 && reply.body?.state === 'ok') Object.assign(entry, { data: reply.body, mark });
       else entry.data ??= { failed: true, limited: reply.status === 429 };
       redraw();
     });
-  };
+  }
 
   const copy = async (url) => {
     try {
@@ -84,14 +100,16 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
   const subject = (id, data) => {
     const choices = () => read.get(id)?.data ?? null;
     const ready = () => (choices()?.failed ? null : choices());
+    const merged = () => mergedTask(data(), engine.overrides(id, data().mark), today());
     const value = (kind) => {
       const task = data();
       const over = engine.overrides(id, task.mark);
       const known = ready();
-      if (kind === 'due') return 'due' in over ? over.due : task.due;
+      if (kind === 'due') return merged().due;
+      if (kind === 'priority') return merged().priority ?? 0;
+      // A row of the list has no labels: they are the ones of the choices, with what was changed since those were read.
+      if (kind === 'labels') return task.labels === undefined ? (engine.overrides(id, read.get(id)?.mark).labels ?? known?.present.labels ?? null) : merged().labels;
       if (over[kind] !== undefined) return over[kind];
-      if (kind === 'priority') return task.priority ?? 0;
-      if (kind === 'labels') return task.labels ?? known?.present.labels ?? null;
       if (kind === 'assignee') {
         const own = known?.members.find((one) => one.id === known.present.assigneeId);
         return { id: known?.present.assigneeId ?? null, name: task.assignee ?? own?.name ?? me(), me: true };
@@ -103,12 +121,11 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
     };
     return {
       id,
-      title: () => engine.overrides(id, data().mark).title ?? data().title,
+      title: () => merged().title,
       value,
       choices,
       load: () => load(id),
-      /** A finished task is never late. */
-      late: (due) => due !== null && due < today() && value('state').key !== 'done',
+      late: (due) => due !== null && due < today() && !isClosed(value('state').key),
       pick: (kind, picked) => {
         const known = ready();
         const from = value(kind);

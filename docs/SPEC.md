@@ -2155,10 +2155,17 @@ line has the number of open tasks only.
 open one menu: status, priority, assignee, deadline, labels, edit, Ask Rais, copy the link, open in Linear (the list
 answers `url` for the last three). With a mouse it stands at the pointer with the choice beside it, else it is a sheet
 whose choices take its place. The chips of the open task open a choice directly. A change shows at once and is taken back
-with one line when refused; one request runs per task and of the choices made meanwhile the last goes out. A task given
-away or canceled leaves the list with a note that offers Undo for about 10 seconds. The plus beside the filter makes a new
+with one line when refused; one request runs per task and of the choices made meanwhile the last goes out, except that a
+choice of labels made while a change of them went unconfirmed is dropped, and the task and its choices are read again. A
+task finished or canceled is never late and never the first one. A task given
+away or canceled leaves the list with a note that offers Undo for about 10 seconds. A newer such note, or a line about
+something that failed, takes its place only for a while, and a note of something that succeeded not at all. An undo the
+server still holds (`down`, or the limit) is offered again with the line that says it failed. The plus beside the filter makes a new
 task for somebody `task_teams` names a team for. Edit reads the task again as it opens; a title or text changed in Linear
-meanwhile is not overwritten without asking. A change that went through is not followed by a read of the list, since the
+meanwhile is not overwritten without asking. A text too long for the app (`long`) is read only
+and only the title can be changed; words typed before the text grew that long stay in the field. The new task form is
+locked while it sends. With the sheet as with the menu at the pointer, Enter in a search field takes the marked match and
+the arrow keys move from it. A change that went through is not followed by a read of the list, since the
 page shows it already; the list is read after a change that could not be confirmed (one line says so), after a new task and
 when the page is opened or the app is shown again with it. A call refused by its limit says "Too many at once, try later".
 The page moves a status with `task_change`; `task_state` stays for pages opened before. Deleting is not in the app.
@@ -2175,11 +2182,11 @@ may be made 60 times in ten minutes; `task_state` and `task_comment` 20 times a 
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `task` | `id` | `{ state: "ok", task: { id, title, team, due, late, status, urgent, text, url, priority, labels: [{ id, name }], assignee, version, states: [{ id, name, key }], stateId, comments: [{ id, name, at, text }] } }`, or `{ state: "down" }`. |
+| `task` | `id` | `{ state: "ok", task: { id, title, team, due, late, status, urgent, text, url, long?, priority, labels: [{ id, name }], assignee, version, states: [{ id, name, key }], stateId, comments: [{ id, name, at, text }] } }`, or `{ state: "down" }`. |
 | `task_state` | `id`, `stateId` | `{ state: "ok" }` (also when the task is in that state already, with nothing written), `{ state: "down" }` or `{ state: "unsure" }`. |
 | `task_comment` | `id`, `key` (a UUID), `text` | `{ state: "ok" }`, `{ state: "down" }` or `{ state: "unsure" }`; text is trimmed, 1 to 4,000 characters; a malformed key or text is a 400. |
 
-`task` answers the task's description as `text`, cut at 10,000 characters, its priority number and its url. `states` are the
+`task` answers the task's description as `text`, cut at 10,000 characters with `long: true` when it was cut, its priority number and its url. `states` are the
 team's states in board order without canceled and triage, each with its group key. `comments` are the newest 50 comments,
 oldest first, each text cut at 10,000 characters; `at` is its `createdAt`, a name shaped like an e-mail address is null. A
 comment written with Rais's own key that starts with the line `commentBody` writes is shown under the name in that line
@@ -2229,8 +2236,9 @@ address. `task` answers `assignee` as the person's name and `version` as a hash 
   empty list) and the one refusal. It is written as a card writes it: the line "Requested by (name) through RaisBobo." under
   the text, the log comment, and an audit row of kind `create_issue`. Without `stateId` it goes to the column of D-194, without
   `assignee` to the person, when they have an account there, with `null` to nobody. A repeated `id` makes no second task:
-  the task it names is looked up before the daily limit, and answers `ok` with the same title and team, else `exists` with
-  nothing written, on which the page reads that task and opens its edit form with the title that was typed.
+  the task it names is looked up before the daily limit, and answers `ok` when it holds what this send asks for (team, title,
+  description, priority, assignee, deadline, labels, and the state when one was sent), else `exists` with nothing written,
+  on which the page reads that task and opens its edit form with the title that was typed.
   Its assignee hears of it through the new-task notices.
 - **Limits.** `task_choices` and `task_teams` 60 times in ten minutes; `task_change`, `task_undo` and `task_create` 20 times
   a minute and 100 times an hour, each counted apart. A body of `task_change` and `task_create` may be 64 KiB.

@@ -1557,6 +1557,9 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .ta-form .sk-line{margin:6px 4px 6px}
 .ta-editform .sk-what textarea{min-height:120px;max-height:40vh}
 .ta-editform .sk-what:has(textarea:disabled){opacity:.6}
+.ui .ta-editform textarea:read-only:not(:disabled){color:var(--muted)}
+.ta-form:not(.ta-editform) .sk-name:has(input:read-only){opacity:.6}
+.ui .ta-form .ta-chip:disabled{opacity:.6;cursor:default}
 .ta-actions{display:flex;flex:none;gap:8px}
 .ta-actions .mb{flex:none}
 .ta-actions .mb[hidden]{display:none}

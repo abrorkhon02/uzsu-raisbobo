@@ -7,7 +7,7 @@ import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { redactAddresses, withHeldTitles } from '../format/cardAddresses';
 import { filterLinks, filterPlainLinks, linkAllowed, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
-import { LinearError, type LinearClient } from '../linear/types';
+import { LinearError, type LinearClient, type LinearIssue } from '../linear/types';
 import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerChange, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
@@ -540,10 +540,10 @@ export class ActionService {
    * A task the person makes in the app themselves. It is written as the press on a create card of their private chat
    * writes it: the same role, the same gate right before every send, one officer change at a time, and an audit row that
    * the officer's daily cap counts. A repeat under the same `writeId` makes no second task: `ids` are what the task may
-   * be found under when an earlier send made it, and a task found there is judged by its title and team before the cap
-   * is. Rejects with the LinearError of a write that failed.
+   * be found under when an earlier send made it, and a task found there is judged by `same`, whether it holds what this
+   * send asks for, before the cap is. Rejects with the LinearError of a write that failed.
    */
-  async createByPerson(telegramUserId: number, payload: NewTaskPayload & { writeId: string }, ids: readonly string[]): Promise<CreatedByPerson> {
+  async createByPerson(telegramUserId: number, payload: NewTaskPayload & { writeId: string }, ids: readonly string[], same: (earlier: LinearIssue) => boolean): Promise<CreatedByPerson> {
     const lookups: LookupLog = { failed: false };
     const role = await this.role(telegramUserId, telegramUserId, 'create_issue', true, lookups);
     if (role === null) return 'refused';
@@ -552,7 +552,7 @@ export class ActionService {
     const create = async (): Promise<CreatedByPerson> => {
       for (const id of ids) {
         const earlier = await this.options.linear.getIssue(id);
-        if (earlier !== null && !isRemoved(earlier)) return earlier.title === payload.title && earlier.team.id === payload.teamId ? 'done' : { otherwise: id };
+        if (earlier !== null && !isRemoved(earlier)) return same(earlier) ? 'done' : { otherwise: id };
       }
       try {
         const result = await executeAction(this.options.linear, payload, authorize, this.options.people);

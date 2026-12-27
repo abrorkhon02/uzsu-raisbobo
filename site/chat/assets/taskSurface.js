@@ -6,8 +6,8 @@ import { dayOf } from './feedbackShared.js?v=77d9a3f0c52a';
 import { glyph, make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
 import { mount } from './markdown.js?v=7c7d97bcf790';
 import { takeOff } from './motion.js?v=35a6a3d6c143';
-import { plain } from './taskFilter.js?v=df9110f546eb';
-import { addDays, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=20a86a68d860';
+import { plain } from './taskFilter.js?v=bf4f6633bbb6';
+import { addDays, finePointer, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=56c49497bfc0';
 
 export const KINDS = ['state', 'priority', 'assignee', 'due', 'labels'];
 export const KIND_NAMES = { state: 'Status', priority: 'Priority', assignee: 'Assignee', due: 'Deadline', labels: 'Labels', team: 'Team' };
@@ -25,7 +25,6 @@ const GAP = 6;
 const tree = (node) => mount(document, node);
 const span = (cls, ...children) => make('span', { class: cls }, ...children);
 const face = (name) => make('span', { class: 'ta-av', 'aria-hidden': 'true' }, initials(name));
-const finePointer = () => globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches === true;
 
 /** The words and the mark of what a task has now, as the menu and the chips show it. */
 export function presentOf(kind, subject) {
@@ -93,7 +92,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     const pick = option('pick', { mark: glyph('cal', 19), name: 'Pick a date', second: own ? dayOf(due) : '', on: own, late: own && subject.late?.(due) === true });
     // The field of the date lies over its row, so that a tap lands in the field and brings the phone's own calendar.
     const field = make('input', { type: 'date', class: 'ta-date', 'aria-label': 'Pick a date', ...(due === null ? {} : { value: due }) });
-    const row = make('div', { class: 'ta-daterow' }, pick, field);
+    const row = make('div', { class: 'ta-daterow', 'data-due': due ?? '' }, pick, field);
     pick.setAttribute('tabindex', '-1');
     field.addEventListener('click', () => {
       try {
@@ -191,7 +190,26 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     const options = optionsOf(kind, subject, find === null ? '' : open.query);
     // The first that fits is what Enter takes.
     if (find !== null && open.query.trim() !== '') options.find((node) => node.dataset.value !== undefined)?.classList.add('on');
-    list.replaceChildren(...(options.length === 0 ? [make('p', { class: 'ta-none' }, 'Nothing found')] : options));
+    const date = list.querySelector('.ta-daterow');
+    if (date === null) list.replaceChildren(...(options.length === 0 ? [make('p', { class: 'ta-none' }, 'Nothing found')] : options));
+    else redrawAround(list, date, options);
+  };
+
+  /**
+   * Draws the deadlines anew around the row of the date field, which stays in place as the search field does: a half
+   * typed date lives in the field.
+   */
+  const redrawAround = (list, date, options) => {
+    const at = options.findIndex((node) => node.classList.contains('ta-daterow'));
+    for (const node of [...list.children]) if (node !== date) node.remove();
+    for (const node of options.slice(0, at)) list.insertBefore(node, date);
+    list.append(...options.slice(at + 1));
+    date.firstElementChild.remove();
+    date.insertBefore(options[at].firstElementChild, date.firstElementChild);
+    // The field is written only for a deadline that changed meanwhile, as writing clears what is half typed.
+    if (date.dataset.due === options[at].dataset.due) return;
+    date.dataset.due = options[at].dataset.due;
+    date.lastElementChild.value = date.dataset.due;
   };
 
   const entry = (kind) => {
@@ -222,7 +240,8 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     if (mark === null) return;
     const within = mark.inSub && open.panel !== undefined ? open.panel : open.holder;
     const found = mark.date ? within.querySelector('.ta-date') : [...within.querySelectorAll('button')].find((node) => node.dataset.kind === mark.kind && node.dataset.value === mark.value && node.dataset.run === mark.run);
-    found?.focus({ preventScroll: true });
+    // Focusing what has the focus already would end what is being typed into a date field.
+    if (found !== document.activeElement) found?.focus({ preventScroll: true });
   };
 
   /** Puts the menu at the pointer and the choice beside its entry; both turn back from an edge they would cross. */
@@ -408,18 +427,27 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     open.menu.querySelector(`[data-kind="${from}"]`)?.focus({ preventScroll: true });
   }
 
-  /** Arrows, Home, End and Enter inside the menu and the choice beside it. */
+  /** While the search field has the keys, the first match is marked as what Enter takes; else the focus says where one is. */
+  const markMatch = (panel, typing) => {
+    for (const node of panel.querySelectorAll('.ta-item')) if (node.dataset.value !== undefined) node.classList.remove('on');
+    if (typing && open.query.trim() !== '') panel.querySelector('[data-value]')?.classList.add('on');
+  };
+
+  /** Arrows, Home, End and Enter inside the menu and the choice beside it, or in the sheet. */
   const keys = (event) => {
     // Escape, taken on its way down, has closed the menu already.
     if (open === null) return;
+    const sheet = open.mode === 'sheet';
     const at = document.activeElement;
+    // The page holds Tab inside a sheet.
     if (event.key === 'Tab') {
+      if (sheet) return;
       event.preventDefault();
       close();
       return;
     }
     const inSub = open.panel !== undefined && open.panel.contains(at);
-    const panel = inSub ? open.panel : (open.menu ?? open.panel);
+    const panel = sheet ? open.body : inSub ? open.panel : (open.menu ?? open.panel);
     const items = [...panel.querySelectorAll('button, input')].filter((node) => node.getAttribute('tabindex') !== '-1');
     const typing = at?.getAttribute?.('type') === 'search';
     if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
@@ -431,7 +459,8 @@ export function taskSurface({ root, reduced, webApp, moved }) {
       const step = event.key === 'ArrowDown' ? 1 : -1;
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : from < 0 ? (step > 0 ? 0 : items.length - 1) : (from + step + items.length) % items.length;
       items[next]?.focus({ preventScroll: true });
-    } else if (event.key === 'ArrowRight' && !inSub && at?.dataset?.kind !== undefined) {
+      if (items[next] !== undefined) markMatch(panel, items[next].getAttribute('type') === 'search');
+    } else if (event.key === 'ArrowRight' && !sheet && !inSub && at?.dataset?.kind !== undefined) {
       event.preventDefault();
       beside(at.dataset.kind);
       enter(open.panel);
@@ -462,6 +491,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
       const head = frame.sheet.querySelector('.sh-h');
       head.insertBefore(way, head.firstElementChild);
       frame.sheet.addEventListener('click', press);
+      frame.sheet.addEventListener('keydown', keys);
       Object.assign(open, { frame, body, way, holder: frame.sheet });
       redraw();
       moved();

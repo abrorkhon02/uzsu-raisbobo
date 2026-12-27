@@ -17,6 +17,12 @@ export function statusMark(status, size) {
   return mark;
 }
 
+/** Whether the window is used with a mouse. */
+export const finePointer = () => globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches === true;
+
+/** A task in this status is over: it is never late and never the first one. */
+export const isClosed = (status) => status === 'done' || status === 'canceled';
+
 /** Priority marks carry no colour. */
 export function priorityMark(priority, size = 16) {
   const mark = icon(`pr-${PRIORITY_MARKS[priority] ?? 'none'}`, size);
@@ -49,3 +55,22 @@ export const weekday = (day) => new Intl.DateTimeFormat('en-GB', { timeZone: 'UT
 
 /** How many days late a due day is on `now`; 0 when it is not. */
 export const lateDays = (due, now) => (due === null || due >= now ? 0 : Math.round((Date.parse(now) - Date.parse(due)) / 86_400_000));
+
+/**
+ * A task as it was read with what was changed since lying over it (`over`), and how late that leaves it on `day`. The
+ * list, its first card and the menu of a task all take it from here.
+ */
+export function mergedTask(task, over, day) {
+  const due = 'due' in over ? over.due : task.due;
+  const status = over.state?.key ?? task.status;
+  return {
+    ...task,
+    due,
+    status,
+    late: isClosed(status) ? 0 : lateDays(due, day),
+    priority: over.priority ?? task.priority,
+    urgent: over.priority === undefined ? task.urgent : over.priority === 1,
+    title: over.title ?? task.title,
+    ...(over.labels === undefined ? {} : { labels: over.labels }),
+  };
+}
