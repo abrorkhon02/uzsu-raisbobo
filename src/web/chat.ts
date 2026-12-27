@@ -43,6 +43,7 @@ import { noteCalls, type NoteAction } from './noteCalls';
 import { isSettingsAction, settingsCalls, type SettingsAction } from './settingsCalls';
 import { isPageAction, pageCalls, type PageAction } from './pageCalls';
 import { isTaskAction, taskCalls, type TaskAction } from './taskCalls';
+import { taskEdits } from './taskEdits';
 import { shownAnswers, type ShownAnswer } from './shownAnswers';
 import { HeldVoices, voiceCall, type VoiceInput, type VoiceOutcome } from './voice';
 
@@ -292,6 +293,11 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     task: perPerson(SETTINGS_LIMIT),
     task_state: taskWrites(),
     task_comment: taskWrites(),
+    task_choices: perPerson(SETTINGS_LIMIT),
+    task_change: taskWrites(),
+    task_undo: taskWrites(),
+    task_teams: perPerson(SETTINGS_LIMIT),
+    task_create: taskWrites(),
   };
   const mayPage = {
     pages: perPerson(PAGE_LIMIT, PAGE_WINDOW_MS),
@@ -344,7 +350,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const routines = routineCalls({ answer, holdsKey, mayChange: (userId) => maySkill(userId, now().getTime()) });
   const notes = noteCalls({ answer, now, holdsKey, mayChange: (userId) => mayNote(userId, now().getTime()) });
   const settings = settingsCalls({ answer, mayCall: (userId) => maySettings(userId, now().getTime()) });
-  const taskActions = taskCalls({ answer, mayCall: (action, userId) => mayTask[action](userId, now().getTime()) });
+  const taskDeps = { answer, mayCall: (action: TaskAction, userId: number) => mayTask[action](userId, now().getTime()) };
+  const edits = taskEdits(taskDeps);
+  const taskActions = { ...taskCalls({ ...taskDeps, stateMoved: edits.stateMoved }), ...edits.calls };
   const pageActions = pageCalls({ answer, mayCall: (action, userId) => mayPage[action](userId, now().getTime()) });
   const feedback = deps.feedback === undefined ? null : feedbackCalls({ answer, desk: deps.feedback, now, mayCall: (userId) => mayFeedback(userId, now().getTime()) });
   const calls = conversationCalls({

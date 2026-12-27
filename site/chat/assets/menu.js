@@ -96,6 +96,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   let renaming = null;
   /** What was just deleted and how to bring it back. One with `commit` is not deleted on the server yet. */
   let toast = null;
+  /** Offers with a `key` whose place another note took while their time ran, the newest last; each comes back after it. */
+  const waiting = [];
   let toastTimer = 0;
   /** What is left of the toast's time, when it last started to run, and what stands on the toast and stops it. */
   let toastLeft = UNDO_MS;
@@ -677,7 +679,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     root.classList.toggle('toasted', toast !== null);
     if (toast === null) return void retire(shown);
     seatToast();
-    const stays = shown !== null && !shown.classList.contains('leaving') && shown.toast.plain === toast.plain && shown.toast.done === toast.done && shown.toast.stays === toast.stays && shown.toast.act?.label === toast.act?.label;
+    const stays = shown !== null && !shown.classList.contains('leaving') && shown.toast.plain === toast.plain && shown.toast.done === toast.done && shown.toast.alert === toast.alert && shown.toast.stays === toast.stays && shown.toast.act?.label === toast.act?.label;
     if (stays && shown.toast === toast) return;
     if (toast.quiet !== true) say(toast.words);
     // The next offer takes over the toast that stands: only the words change.
@@ -693,7 +695,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     const node = make(
       'div',
       { class: 'toast' },
-      ...(toast.stays === true ? [] : [glyph(toast.plain === true && toast.done !== true ? 'alert' : 'check', 18)]),
+      ...(toast.stays === true ? [] : [glyph(toast.alert === true || (toast.plain === true && toast.done !== true) ? 'alert' : 'check', 18)]),
       make('span', {}, toast.words),
       ...(toast.plain === true ? [] : [make('button', { type: 'button', class: 'undo', 'data-nav': 'undo', 'aria-label': 'Undo' }, glyph('undo', 20))]),
       ...(toast.act === undefined ? [] : [make('button', { type: 'button', class: 'onward', 'data-nav': 'go' }, toast.act.label)]),
@@ -712,17 +714,31 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     void animate(node, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], 200);
   };
 
+  /** The newest offer that waits for the place and can still be taken up `until` its end, or null. */
+  const comeBack = () => {
+    let next = waiting.pop();
+    while (next !== undefined && Date.now() >= next.until) next = waiting.pop();
+    return next === undefined ? null : { ...next, ms: Math.min(next.ms, next.until - Date.now()) };
+  };
+
   /**
    * Every change of the toast: the offer it replaces is over, so what that one held back is deleted now, and the new one
-   * stands for UNDO_MS of time that no pointer and no focus is on it.
+   * stands for its `ms`, else UNDO_MS, of time that no pointer and no focus is on it. One with a `key` is not over: it
+   * waits with the time it has left, unless the new one has the same key.
    */
-  const setToast = (next, keepalive = false) => {
+  const setToast = (given, keepalive = false) => {
     const over = toast;
     window.clearTimeout(toastTimer);
+    if (given?.key !== undefined) waiting.splice(0, waiting.length, ...waiting.filter((one) => one.key !== given.key));
+    if (given !== null && over?.key !== undefined && over.key !== given.key) {
+      const left = toastLeft - (toastHeld.size === 0 ? Date.now() - toastSince : 0);
+      if (left > 0) waiting.push({ ...over, ms: left });
+    }
+    const next = given ?? comeBack();
     toast = next;
     // A pointer or the focus on the toast stays on it when the next offer takes it over.
     if (over === null || next === null) toastHeld.clear();
-    toastLeft = UNDO_MS;
+    toastLeft = next?.ms ?? UNDO_MS;
     if (next !== null && toastHeld.size === 0) runToast();
     if (over === next) return;
     over?.commit?.(keepalive);
@@ -828,6 +844,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     window.clearTimeout(toastTimer);
     toast = null;
     mine.closed?.();
+    const next = comeBack();
+    if (next !== null) setToast(next);
     draw();
     // Only for the keyboard: by finger or mouse the focus stays where it is.
     if (keyboard) focus(onScreen() ? find(drawer, 'main') : menubtn);
@@ -1105,10 +1123,13 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (wide && !fits(ROOM_BESIDE)) window.setTimeout(draw, KEYBOARD_MS);
   });
 
-  /** Says `words` in the toast, with nothing to undo, as something that went wrong unless `done`; false while an offer to undo a delete still stands there. */
-  /** `act` is a way on from what is said: its `label`, and what it `run`s. */
+  /**
+   * Says `words` in the toast, with nothing to undo, as something that went wrong unless `done`; false while an offer to
+   * undo still stands there, unless that one `yields` to what went wrong. `act` is a way on from what is said: its
+   * `label`, and what it `run`s.
+   */
   const tell = (words, { done = false, act } = {}) => {
-    if (toast !== null && toast.plain !== true && toast.stays !== true) return false;
+    if (toast !== null && toast.plain !== true && toast.stays !== true && (done || toast.yields !== true)) return false;
     setToast({ words, plain: true, ...(done ? { done } : {}), ...(act === undefined ? {} : { act }) });
     draw();
     return true;

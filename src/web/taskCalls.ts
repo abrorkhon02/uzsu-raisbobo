@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { berlinDate, type IsoDate } from '../clock';
 import { commentBody, shownComments } from '../linear/comments';
@@ -11,18 +12,21 @@ import { truncate } from '../text';
 import type { ChatOutcome } from './chat';
 import { admitted, isId } from './noteCalls';
 
-export const TASK_ACTIONS = ['tasks', 'task', 'task_state', 'task_comment'] as const;
+export const TASK_ACTIONS = ['tasks', 'task', 'task_state', 'task_comment', 'task_choices', 'task_change', 'task_undo', 'task_teams', 'task_create'] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 export const isTaskAction = (action: string): action is TaskAction => (TASK_ACTIONS as readonly string[]).includes(action);
+export type TaskCall = (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>;
+/** The calls of the list, of one task's page, its state and a comment on it; the others are in `taskEdits.ts`. */
+type ReadAction = 'tasks' | 'task' | 'task_state' | 'task_comment';
 
 /** Most comments one task shows. */
 const COMMENTS_SHOWN_MAX = 50;
 /** Longest description or comment text one answer carries. */
-const TASK_TEXT_MAX = 10_000;
+export const TASK_TEXT_MAX = 10_000;
 const COMMENT_MAX = 4000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ID_MAX = 200;
-const REFUSED: ChatOutcome = { kind: 'refused' };
+export const REFUSED: ChatOutcome = { kind: 'refused' };
 
 type TaskStatus = 'progress' | 'review' | 'todo' | 'backlog' | 'done';
 /** The groups of the My tasks page, in the order they stand. */
@@ -85,6 +89,8 @@ function listedTask(issue: LinearIssue, today: IsoDate, status: TaskStatus) {
     priority: issue.priority ?? 0,
     updatedAt: issue.updatedAt,
     identifier: issue.identifier,
+    // For Copy link, Open in Linear and Ask Rais from the list's menu.
+    url: issue.url,
   };
 }
 
@@ -123,7 +129,7 @@ function firstOpen(open: readonly LinearIssue[], today: IsoDate): string | null 
 }
 
 /** The states a task of this team may be moved to, in board order: every state but canceled and triage. */
-function statesForChoice(states: readonly LinearState[], doneStateName: string): { id: string; name: string; key: TaskStatus }[] {
+export function statesForChoice(states: readonly LinearState[], doneStateName: string): { id: string; name: string; key: TaskStatus }[] {
   return [...states]
     .filter((state) => state.type !== 'canceled' && state.type !== 'triage')
     .sort((a, b) => a.position - b.position)
@@ -133,24 +139,36 @@ function statesForChoice(states: readonly LinearState[], doneStateName: string):
     });
 }
 
-function isTaskId(value: unknown): value is string {
+/** The labels on a task, by name; none when Linear did not give every name. */
+export function taskLabels({ labelIds = [], labels = [] }: LinearIssue): { id: string; name: string }[] {
+  return labelIds.flatMap((id, at) => (labels[at] === undefined ? [] : [{ id, name: labels[at] }]));
+}
+
+export function isTaskId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= ID_MAX;
 }
 
-function failure(logger: Logger, error: unknown): ChatOutcome {
+/** What the title and text of a task are now: a text written on an older one is not saved over them. Nothing else of the task counts. */
+export function textVersion({ title, description }: Pick<LinearIssue, 'title' | 'description'>): string {
+  return createHash('sha256').update(JSON.stringify([title, description ?? ''])).digest('base64url');
+}
+
+export function failure(logger: Logger, error: unknown): ChatOutcome {
   if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') return REFUSED;
   logError(logger, error, 'task_failed');
   return { kind: 'ok', body: { state: error instanceof LinearError && error.mayHaveWritten ? 'unsure' : 'down' } };
 }
 
 export interface TaskCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'createRights' | 'createByPerson'>;
   /** Counts one call of this kind by this person; false over the limit. */
   mayCall: (action: TaskAction, userId: number) => boolean;
+  /** Told of a status that was moved here, so that no held undo brings an older one back. */
+  stateMoved?: (userId: number, issueId: string) => void;
 }
 
 /** The calls of My tasks and of one task: its page, its state and a comment on it. Every one is about the signed-in person's own tasks only. */
-export function taskCalls({ answer, mayCall }: TaskCallDeps): Record<TaskAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
+export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record<ReadAction, TaskCall> {
   const { access, logger, clock } = answer;
   const { linear, doneStateName } = answer.tasks;
 
@@ -222,8 +240,13 @@ export function taskCalls({ answer, mayCall }: TaskCallDeps): Record<TaskAction,
               task: {
                 ...shownTask(issue, today, status),
                 text: issue.description === null ? null : truncate(issue.description, TASK_TEXT_MAX),
+                // Cut here, so it cannot be changed in the app.
+                ...((issue.description?.length ?? 0) > TASK_TEXT_MAX ? { long: true } : {}),
                 url: issue.url,
                 priority: issue.priority ?? 0,
+                labels: taskLabels(issue),
+                assignee: found.owner.entry.name,
+                version: textVersion(issue),
                 states: statesForChoice(states, doneStateName),
                 stateId: issue.state.id,
                 comments: shownComments(comments).map((comment) => ({ ...comment, text: truncate(comment.text, TASK_TEXT_MAX) })),
@@ -247,6 +270,7 @@ export function taskCalls({ answer, mayCall }: TaskCallDeps): Record<TaskAction,
           if (!allowed.some((state) => state.id === stateId)) return REFUSED;
           if (found.issue.state.id === stateId) return { kind: 'ok', body: { state: 'ok' } };
           await linear.updateIssue(found.issue.id, { stateId }, stillOwnTask(answer, userId, found.issue.id));
+          stateMoved?.(userId, found.issue.id);
           logger.info({ event: 'task_state_set' }, 'task state set');
           return { kind: 'ok', body: { state: 'ok' } };
         } catch (error) {

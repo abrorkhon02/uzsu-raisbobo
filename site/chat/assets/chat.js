@@ -25,7 +25,7 @@ import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NO
 import { memoryPage } from './notes.js?v=8b5fc3886c5b';
 import { settingsPage } from './settings.js?v=679556ddafdb';
 import { pagesPage } from './pages.js?v=2c7f6e18c8e7';
-import { tasksPage } from './tasks.js?v=51ec9eef2f01';
+import { tasksPage } from './tasks.js?v=6db6690854ab';
 import { remindersPage, routinesPage } from './routines.js?v=cac26e38f6f0';
 import { examplesPage, skillsPage } from './skills.js?v=4372dfe20695';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=7d1b03382950';
@@ -36,7 +36,7 @@ import { chatCalls, conversationStore } from './conversations.js?v=4b41b600fc6d'
 import { threadViews } from './thread.js?v=c785ba89fba6';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=90cd572d88cf';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=a38b97dcdcf6';
+import { DELETE_FAILED, navigation } from './menu.js?v=000b882fbe7f';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=33d48dd3e9f0';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
@@ -4680,7 +4680,11 @@ function boot() {
     api: calls,
     reduced,
     webApp,
-    toast: { tell: (words) => menu?.tell(words), unsay: (lines) => menu?.unsay(lines) },
+    toast: {
+      tell: (words, options) => menu?.tell(words, options),
+      unsay: (lines) => menu?.unsay(lines),
+      offer: (offer) => menu?.offer(offer, false),
+    },
     say,
     uuid,
     avatar: AVATAR_SRC,

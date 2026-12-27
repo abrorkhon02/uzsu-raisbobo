@@ -45,11 +45,15 @@ export async function ownTask(
   return isAssignedTo(issue, owner.assigneeEmail) ? { issue, owner } : null;
 }
 
-/** Asked right before a write: the person still has access and the task is still theirs. */
-export function stillOwnTask(deps: OwnTaskDeps, userId: number, issueId: string): Authorize {
+/**
+ * Asked right before a write: the person still has access and the task is still theirs. `holds` judges the task as this
+ * last read found it, so a write that rests on a value of it is not sent when that value changed.
+ */
+export function stillOwnTask(deps: OwnTaskDeps, userId: number, issueId: string, holds: (issue: LinearIssue) => boolean = () => true): Authorize {
   return async () => {
     const tier = await deps.access.provenTier(userId, { fresh: true });
     if (tier === null || tier.kind === 'none') return false;
-    return (await ownTask(deps, userId, issueId)) !== null;
+    const found = await ownTask(deps, userId, issueId);
+    return found !== null && holds(found.issue);
   };
 }

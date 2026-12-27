@@ -1,28 +1,33 @@
 // The My tasks page, opened from the side menu: how far the person's tasks in Linear are, the one to do first and the
-// others by status, with a search and filters (taskFilter.js). A tap opens one on top of the list (task.js). It also
-// holds the answer of the call `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
+// others by status, with a search and filters (taskFilter.js). A tap opens one on top of the list (task.js). A right
+// click, a long press or the context menu key opens its menu (taskSurface.js), and the plus makes a new one
+// (taskForms.js). What is changed shows at once over the answer (taskActions.js). It also holds the answer of the call
+// `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=77d9a3f0c52a';
 import { mount } from './markdown.js?v=7c7d97bcf790';
-import { STATUS_NAMES, statusMark, taskPage } from './task.js?v=0c71a08635ac';
-import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=01b42cc18cf4';
+import { taskPage } from './task.js?v=9c99b265db28';
+import { taskActions } from './taskActions.js?v=2a684eda63b6';
+import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bf4f6633bbb6';
+import { taskForms } from './taskForms.js?v=7a244542b2aa';
+import { isClosed, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=56c49497bfc0';
+import { taskSurface } from './taskSurface.js?v=f4eb8ece8911';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
-const DAY_MS = 86_400_000;
+/** The groups of the list, in the order they stand. */
+const GROUPS = ['progress', 'review', 'todo', 'backlog', 'done'];
+/** A finger held this long on a row opens its menu; one that moves further than the slack scrolls instead. */
+const HOLD_MS = 450;
+const HOLD_SLACK_PX = 8;
 /** A long group shows this many, and as many more as this on each press. */
 const SHOWN_FIRST = 5;
 const SHOWN_MORE = 20;
 
-/** Today as the server counts what is late. */
-const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date());
-
 /** What presses on the first task: how long it is late, else that it is due today or urgent. */
 const pillTrees = ({ late, due, urgent }) => {
-  const day = today();
-  const days = late ? Math.round((Date.parse(day) - Date.parse(due)) / DAY_MS) : 0;
-  const words = late ? (days > 0 ? `${days} ${days === 1 ? 'day' : 'days'} late` : 'Late') : due === day ? 'Due today' : urgent ? 'Urgent' : null;
+  const words = late > 0 ? `${late} ${late === 1 ? 'day' : 'days'} late` : due === today() ? 'Due today' : urgent ? 'Urgent' : null;
   return words === null ? [] : [el('span', { class: late || urgent ? 'tkpill warn' : 'tkpill' }, words)];
 };
 
@@ -30,17 +35,23 @@ const pillTrees = ({ late, due, urgent }) => {
 const tokenOf = ({ id }) => id.replace(/[^\w-]/g, '_');
 const opens = (cls, task, ...children) => el('button', { class: cls, type: 'button', 'data-action': 'tk-open', 'data-id': tokenOf(task) }, ...children);
 
-const firstTree = (task) =>
-  opens(
+/** A small grey mark, for Urgent and High only. */
+const priorityTrees = ({ priority }) => (priority === 1 || priority === 2 ? [el('span', { class: 'tkprio', role: 'img', 'aria-label': PRIORITY_NAMES[priority] }, priorityMark(priority, 14))] : []);
+
+const firstTree = (task) => {
+  const pill = pillTrees(task);
+  // A card that says Urgent needs no mark for it too.
+  const marks = pill.some((tree) => tree.children[0] === 'Urgent') ? [] : priorityTrees(task);
+  return opens(
     'tkfirst',
     task,
-    el('span', { class: 'tktop' }, el('span', { class: 'tklabel' }, 'First today'), ...pillTrees(task)),
+    el('span', { class: 'tktop' }, el('span', { class: 'tklabel' }, 'First today'), ...pill),
     el('span', { class: 'tkbig' }, task.title),
-    el('span', { class: 'tkmeta' }, statusMark(task.status, 18), el('span', { class: 'tkstatus' }, STATUS_NAMES[task.status]), el('span', { class: 'tkteam' }, task.team)),
+    el('span', { class: 'tkmeta' }, statusMark(task.status, 18), el('span', { class: 'tkstatus' }, STATUS_NAMES[task.status]), ...marks, el('span', { class: 'tkteam' }, task.team)),
   );
+};
 
-/** `key` is the group's: a finished task is never shown as late. */
-const rowTree = (task, key) =>
+const rowTree = (task) =>
   opens(
     'tkrow',
     task,
@@ -50,7 +61,7 @@ const rowTree = (task, key) =>
       { class: 'tktext' },
       el('span', { class: 'tkname' }, task.title),
       // A long team name gives way, so that the day stays.
-      el('span', { class: 'tkline' }, el('span', { class: 'tkteam' }, task.team), ...(task.due === null ? [] : [el('span', { class: task.late && key !== 'done' ? 'tkdue warn' : 'tkdue' }, dayOf(task.due))])),
+      el('span', { class: 'tkline' }, ...priorityTrees(task), el('span', { class: 'tkteam' }, task.team), ...(task.due === null ? [] : [el('span', { class: task.late > 0 ? 'tkdue warn' : 'tkdue' }, dayOf(task.due))])),
     ),
   );
 
@@ -86,7 +97,7 @@ const listTrees = (groups, top, limit) => [
       ? []
       : [
           el('h2', { class: 'tkhead' }, STATUS_NAMES[key], el('span', null, String(own.length))),
-          el('div', { class: 'tkgroup', 'data-id': key }, ...own.slice(0, limit(key)).map((task) => rowTree(task, key))),
+          el('div', { class: 'tkgroup', 'data-id': key }, ...own.slice(0, limit(key)).map(rowTree)),
           ...(left > 0 ? [el('button', { class: 'tkmore', type: 'button', 'data-action': 'tk-more', 'data-id': key }, `Show ${left} more`)] : []),
         ];
   }),
@@ -94,10 +105,12 @@ const listTrees = (groups, top, limit) => [
 
 const failure = (words) => el('div', { class: 'mcenter', role: 'alert' }, el('p', null, words), el('button', { class: 'mb sec', type: 'button', 'data-action': 'tk-retry' }, 'Try again'));
 const nothing = (words) => el('div', { class: 'rempty' }, el('p', null, words));
+const newTask = () => el('button', { class: 'mb sec', type: 'button', 'data-action': 'tk-new' }, 'New task');
 const noMatch = () => el('div', { class: 'rempty' }, el('p', null, 'Nothing found'), el('button', { class: 'mb sec', type: 'button', 'data-action': 'tk-clear' }, 'Clear'));
 
 /**
- * `api.routine` posts the calls, and `changed()` follows every answer of `tasks`. The rest is as for the other pages.
+ * `api.routine` posts the calls, and `changed()` follows every answer of `tasks` and every change of a task. `toast`
+ * also offers Undo. The rest is as for the other pages.
  */
 export function tasksPage({ root, behind, api, reduced, webApp, changed, opened, moved, focusElse, toast, say, uuid, ask, avatar }) {
   const make = (tree) => mount(document, tree);
@@ -119,9 +132,11 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
   search.setAttribute('class', 'pgsearch tksearch');
   search.append(make(icon('search', 18)), field);
   const filterButton = make(el('button', { class: 'tkfilterbtn', type: 'button', 'data-action': 'tk-filter', 'aria-label': 'Filter', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' }, icon('filter', 20)));
+  const addButton = make(el('button', { class: 'tkaddbtn', type: 'button', 'data-action': 'tk-new', 'aria-label': 'New task', 'aria-haspopup': 'dialog' }, icon('plus', 20)));
+  addButton.hidden = true;
   const progress = make(el('div', { class: 'tkprog' }));
   const tools = make(el('div', { class: 'tktools' }));
-  tools.append(search, filterButton);
+  tools.append(search, filterButton, addButton);
   const chips = make(el('div', { class: 'tkchips' }));
   const slot = make(el('div', { class: 'tkslot' }));
   body.append(title, progress, tools, chips, slot);
@@ -129,12 +144,9 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
   const choice = newChoice();
   const limits = new Map();
   const limit = (key) => limits.get(key) ?? SHOWN_FIRST;
-  const passing = () => narrowed(kept.groups, choice, today());
-  // Lies over the list, which keeps its place.
-  const detail = taskPage({ root, behind: [page], api, reduced, webApp, back: () => closeTask(), toast, say, uuid, ask, avatar, covered: () => moved(), changed: () => reread() });
 
   let open = false;
-  /** The last answer of the server, shown at once while it is read anew. */
+  /** The last answer of the server with the `mark` of its read, shown at once while it is read anew. */
   let kept = null;
   /** The last read got no answer about tasks. */
   let failed = false;
@@ -146,13 +158,123 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
   let shape = '';
   /** The id of the task last opened, whose row gets the focus back. */
   let last = null;
+  /** The row whose menu is open. */
+  let held = null;
+  /** Where a row stood that may come back although a read lacks it: after Undo, and a new task. */
+  const places = new Map();
+  /** The teams a new task may be made in; none for somebody who may not. */
+  let teams = [];
+
+  const myName = () => {
+    const user = webApp?.initDataUnsafe?.user;
+    return [user?.first_name, user?.last_name].filter((part) => typeof part === 'string' && part.trim() !== '').join(' ') || 'Me';
+  };
+
+  const surface = taskSurface({
+    root,
+    reduced,
+    webApp,
+    moved: () => {
+      if (!surface.isOpen()) held = null;
+      paintHeld();
+      moved();
+    },
+  });
+  const actions = taskActions({
+    api,
+    webApp,
+    toast,
+    say,
+    ask,
+    me: myName,
+    changed: () => redrawAll(),
+    reread: (id) => {
+      reread();
+      if (id !== undefined) detail.reread(id);
+    },
+    leaving: (id) => {
+      remember(id);
+      if (detail.isOpen() && detail.current() === id) closeTask();
+    },
+    edit: (id) => openEdit(id),
+    redraw: () => {
+      surface.redraw();
+      detail.redraw();
+    },
+  });
+  const { engine } = actions;
+
+  /** A row as it stands with what was changed since the read it came with. */
+  const patched = (task, mark, day) => ({ ...mergedTask(task, engine.overrides(task.id, mark), day), mark });
+  const countOf = (groups, done) => groups.reduce((sum, group) => sum + ((group.key === 'done') === done ? group.tasks.length : 0), 0);
+
+  /** The last answer with what was changed since lying over it: rows moved, gone or held, and the counts to match. */
+  const adjusted = () => {
+    if (kept?.state !== 'ok') return kept;
+    const day = today();
+    const buckets = new Map(GROUPS.map((key) => [key, []]));
+    const seen = new Set();
+    for (const { key, tasks } of kept.groups) {
+      for (const task of tasks) {
+        seen.add(task.id);
+        if (engine.hidden(task.id, kept.mark)) continue;
+        const row = patched(task, kept.mark, day);
+        const to = engine.overrides(task.id, kept.mark).state?.key ?? key;
+        // The newest finished one stands first.
+        if (to === 'done' && key !== 'done') buckets.get(to).unshift(row);
+        else buckets.get(to).push(row);
+      }
+    }
+    for (const [id, place] of places) {
+      if (!seen.has(id) && engine.kept(id, kept.mark) && !engine.hidden(id, kept.mark)) buckets.get(place.group).splice(place.at, 0, patched(place.row, kept.mark, day));
+    }
+    const groups = GROUPS.map((key) => ({ key, tasks: buckets.get(key) })).filter(({ tasks }) => tasks.length > 0);
+    const open = kept.open + countOf(groups, false) - countOf(kept.groups, false);
+    const done = kept.done + countOf(groups, true) - countOf(kept.groups, true);
+    // The server's most pressing one, unless it was finished or has left since.
+    const first = groups.some((group) => group.tasks.some((task) => task.id === kept.first && !isClosed(task.status))) ? kept.first : null;
+    return { ...kept, groups, first, open, done, total: open + done };
+  };
+  const rows = () => adjusted()?.groups?.flatMap((group) => group.tasks) ?? [];
+  const passing = () => narrowed(adjusted().groups, choice, today());
+
+  // Lies over the list, which keeps its place.
+  const detail = taskPage({ root, behind: [page], api, reduced, webApp, back: () => closeTask(), toast, say, uuid, ask, avatar, covered: () => moved(), unsure: () => reread(), actions, surface });
+  const forms = taskForms({
+    root,
+    reduced,
+    webApp,
+    api,
+    uuid,
+    engine,
+    surface,
+    toast,
+    say,
+    me: myName,
+    moved: () => moved(),
+    saved: (id) => detail.reread(id),
+    created: (id, made) => added(id, made),
+    missed: () => reread(),
+  });
 
   const rowOf = (id) => [...body.querySelectorAll('[data-action="tk-open"]')].find((node) => node.dataset.id === id);
+  const paintHeld = () => {
+    for (const node of body.querySelectorAll('.held')) node.classList.remove('held');
+    if (held !== null) rowOf(held)?.classList.add('held');
+  };
+
+  /** Keeps the place of a row that is about to leave the list, for Undo. */
+  const remember = (id) => {
+    for (const { key, tasks } of adjusted()?.groups ?? []) {
+      const at = tasks.findIndex((task) => task.id === id);
+      if (at >= 0) places.set(id, { row: tasks[at], group: key, at });
+    }
+  };
 
   const view = () => {
     if (kept === null) return failed ? 'failed' : 'loading';
     if (kept.state !== 'ok') return kept.state;
-    return kept.groups.length > 0 ? 'list' : 'empty';
+    return adjusted().groups.length > 0 ? 'list' : 'empty';
   };
 
   const waiting = (what) => {
@@ -160,37 +282,41 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     if (what === 'failed') return [failure('Couldn’t load your tasks')];
     if (what === 'down') return [failure('Linear did not answer')];
     if (what === 'none') return [nothing('Not in Linear')];
-    return [nothing('No open tasks')];
+    return [nothing('No open tasks'), ...(teams.length === 0 ? [] : [el('div', { class: 'tknew' }, newTask())])];
   };
 
   const draw = () => {
     if (!open) return;
     const what = view();
     const listing = what === 'list';
+    const now = adjusted();
     const groups = listing ? passing() : [];
     const searching = isNarrowed(choice);
     const chosen = listing ? chosenOf(choice) : [];
-    const next = JSON.stringify([what, listing ? [kept.first, groups, partsOf(kept), kept.done, kept.total, today(), searching, chosen, [...limits]] : null]);
+    // The mark of a read changes with every read, and says nothing that is drawn.
+    const next = JSON.stringify([what, listing ? [now.first, groups, partsOf(now), now.done, now.total, today(), searching, chosen, [...limits]] : null, teams.length > 0], (key, value) => (key === 'mark' ? undefined : value));
     if (next === shape) return;
     shape = next;
     const active = slot.contains(document.activeElement) ? document.activeElement : null;
     const top = body.scrollTop;
     // With a search or a filter on, the first task stands in its group.
-    const first = listing && !searching ? groups.flatMap((group) => group.tasks).find((task) => task.id === kept.first) : undefined;
+    const first = listing && !searching ? groups.flatMap((group) => group.tasks).find((task) => task.id === now.first) : undefined;
     const empty = groups.every((group) => group.tasks.length === 0);
-    progress.replaceChildren(...(listing ? progressTrees(kept).map(make) : []));
+    progress.replaceChildren(...(listing ? progressTrees(now).map(make) : []));
     tools.hidden = !listing;
+    addButton.hidden = teams.length === 0;
     chips.hidden = chosen.length === 0;
     chips.replaceChildren(...chosen.map((one, at) => make(chipTree(one, at))));
     filterButton.classList.toggle('on', listing && hasFilter(choice));
     slot.replaceChildren(...(listing ? (searching && empty ? [noMatch()] : listTrees(groups, first, limit)) : waiting(what)).map(make));
     if (listing) {
       const bar = progress.querySelector('.tkbar');
-      partsOf(kept).forEach(([, size], at) => {
+      partsOf(now).forEach(([, size], at) => {
         bar.children[at].style.flexGrow = String(size);
       });
     }
     body.scrollTop = top;
+    paintHeld();
     // Back to the same task, wherever it stands now.
     if (active !== null) {
       const more = active.dataset.action === 'tk-more' ? [...slot.querySelectorAll('.tkmore')].find((node) => node.dataset.id === active.dataset.id) : rowOf(active.dataset.id);
@@ -198,11 +324,21 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     }
   };
 
+  /** After a change: the list, the task over it, an open menu and the count in the side menu. */
+  const redrawAll = () => {
+    draw();
+    detail.redraw();
+    surface.redraw();
+    changed();
+  };
+
   const read = () => {
-    pending ??= api.routine('tasks', {}).then((reply) => {
+    if (pending !== null) return pending;
+    const mark = engine.mark();
+    pending = api.routine('tasks', {}).then((reply) => {
       pending = null;
       failed = !(reply.status === 200 && STATES.has(reply.body?.state));
-      if (!failed) kept = reply.body;
+      if (!failed) kept = { ...reply.body, mark };
       draw();
       changed();
       if (stale) {
@@ -213,10 +349,17 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     return pending;
   };
 
-  /** Brings the list in line with a task that was moved or commented on. */
+  /** Brings the list in line with a task that was changed. */
   const reread = () => {
     if (pending === null) void read();
     else stale = true;
+  };
+
+  const readTeams = async () => {
+    const reply = await api.routine('task_teams', {});
+    if (reply.status !== 200 || reply.body?.state !== 'ok') return;
+    teams = reply.body.teams;
+    draw();
   };
 
   /** Forgets an answer that listed nothing to keep on screen, so that the wait for the next one shows. */
@@ -238,14 +381,22 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     moved();
     title.focus({ preventScroll: true });
     void read();
+    void readTeams();
   };
+
+  // The app is back with My tasks on screen: what happened in Linear meanwhile is read.
+  const shownAgain = () => {
+    if (open && document.visibilityState !== 'hidden' && webApp?.isActive !== false) void read();
+  };
+  document.addEventListener('visibilitychange', shownAgain);
+  webApp?.onEvent?.('activated', shownAgain);
 
   const filters = filterSheet({
     root,
     anchor: filterButton,
     page,
     choice,
-    groups: () => kept?.groups ?? [],
+    groups: () => adjusted()?.groups ?? [],
     shown: () => (kept?.state === 'ok' ? passing().reduce((sum, group) => sum + group.tasks.length, 0) : 0),
     changed: () => draw(),
     moved: () => moved(),
@@ -262,7 +413,7 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
   };
 
   const openTask = (id) => {
-    const known = kept.groups.flatMap((group) => group.tasks).find((task) => tokenOf(task) === id);
+    const known = rows().find((task) => tokenOf(task) === id);
     if (known === undefined) return;
     last = id;
     detail.open(known);
@@ -271,14 +422,72 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
   };
 
   const closeTask = () => {
+    surface.close({ back: false });
+    forms.close({ refocus: false });
     detail.close();
     page.inert = false;
     moved();
     (rowOf(last) ?? title).focus({ preventScroll: true });
   };
 
+  /** The menu of a row, at `point` where there is room for it there. */
+  const openMenu = (token, { point, keyboard = false }) => {
+    let known = rows().find((task) => tokenOf(task) === token);
+    if (known === undefined) return;
+    const { id } = known;
+    // A task given away meanwhile keeps what the menu last knew of it.
+    const subject = actions.subject(id, () => (known = rows().find((task) => task.id === id) ?? known));
+    actions.load(id);
+    surface.open({ subject, point, under: page, keyboard, back: () => (rowOf(token) ?? title).focus({ preventScroll: true }) });
+    held = token;
+    paintHeld();
+    // The held row stays in sight above the sheet.
+    const hidden = rowOf(token).getBoundingClientRect().bottom + 8 - (root.getBoundingClientRect().bottom - surface.covers());
+    if (surface.covers() > 0 && hidden > 0) body.scrollTop += hidden;
+  };
+
+  const openEdit = (id) => {
+    const over = detail.isOpen() && detail.current() === id;
+    const name = over ? detail.titled() : rows().find((task) => task.id === id)?.title;
+    forms.edit({ id, title: name ?? '', under: over ? detail.node : page, back: () => (over ? detail.focus() : (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true })) });
+  };
+
+  const openNew = () => {
+    if (teams.length === 0) return;
+    forms.create({ teams, under: page, back: () => (addButton.hidden || tools.hidden ? title : addButton).focus({ preventScroll: true }) });
+  };
+
+  /** Shows a task just made: its row, or for one given to somebody else a line that says so. */
+  const added = (id, { title: name, team, workspace, state, priority, due, assignee }) => {
+    if (assignee?.me !== true) {
+      reread();
+      toast.tell(assignee === null ? 'Task created' : `Task created for ${assignee.name}`, { done: true });
+      (addButton.hidden ? title : addButton).focus({ preventScroll: true });
+      return;
+    }
+    const row = { id, title: name, team, workspace, due, late: lateDays(due, today()), status: state.key, urgent: priority === 1, priority, updatedAt: new Date().toISOString(), identifier: '' };
+    places.set(id, { row, group: state.key, at: 0 });
+    engine.show(id);
+    // Read after the row is shown, so that the read takes its place.
+    reread();
+    const findIn = () => passing().find((group) => group.key === state.key)?.tasks.findIndex((task) => task.id === id) ?? -1;
+    // A search or a filter would hide what was just made.
+    if (findIn() < 0) {
+      clearFilters(choice);
+      choice.query = field.value = '';
+    }
+    const at = findIn();
+    if (at >= limit(state.key)) limits.set(state.key, at + 1);
+    draw();
+    const node = rowOf(tokenOf({ id }));
+    node?.focus({ preventScroll: true });
+    node?.scrollIntoView?.({ block: 'nearest' });
+  };
+
   const close = ({ refocus = true } = {}) => {
     if (!open) return true;
+    surface.close({ back: false });
+    forms.close({ refocus: false });
     filters.close({ refocus: false });
     open = false;
     // Left from the task, the task slides away and the list under it goes at once.
@@ -297,11 +506,12 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     if (target?.dataset.action === 'tk-back') close();
     else if (target?.dataset.action === 'tk-open') openTask(target.dataset.id);
     else if (target?.dataset.action === 'tk-filter') filters.open();
+    else if (target?.dataset.action === 'tk-new') openNew();
     else if (target?.dataset.action === 'tk-more') showMore(target.dataset.id);
     else if (target?.dataset.action === 'tk-drop') {
       const at = Number(target.dataset.id);
       const { group, value } = chosenOf(choice)[at];
-      press(choice, kept.groups, group, value);
+      press(choice, adjusted().groups, group, value);
       draw();
       (chips.children[at] ?? chips.children[at - 1] ?? filterButton).focus({ preventScroll: true });
     } else if (target?.dataset.action === 'tk-clear') {
@@ -317,6 +527,65 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     }
   });
   body.addEventListener('scroll', () => page.classList.toggle('scrolled', body.scrollTop > 0));
+
+  // A long press with a finger opens the menu of a row. Scrolling, lifting early or moving away is no long press.
+  let hold = null;
+  /** The click that may end a long press does nothing. */
+  let swallow = false;
+  const release = () => {
+    window.clearTimeout(hold?.timer);
+    hold = null;
+  };
+  const rowAt = (event) => event.target.closest?.('[data-action="tk-open"]') ?? null;
+  page.addEventListener('pointerdown', (event) => {
+    const row = rowAt(event);
+    release();
+    if (row === null || event.pointerType === 'mouse' || event.isPrimary === false) return;
+    const point = { x: event.clientX, y: event.clientY };
+    hold = {
+      ...point,
+      timer: window.setTimeout(() => {
+        hold = null;
+        swallow = true;
+        openMenu(row.dataset.id, { point });
+      }, HOLD_MS),
+    };
+  });
+  page.addEventListener('pointermove', (event) => {
+    if (hold !== null && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > HOLD_SLACK_PX) release();
+  });
+  for (const type of ['pointerup', 'pointercancel']) page.addEventListener(type, release);
+  body.addEventListener('scroll', release);
+  root.addEventListener('pointerdown', () => (swallow = false), true);
+  root.addEventListener(
+    'click',
+    (event) => {
+      if (!swallow || event.detail === 0) return;
+      swallow = false;
+      event.stopPropagation();
+      event.preventDefault();
+    },
+    true,
+  );
+  page.addEventListener('contextmenu', (event) => {
+    const row = rowAt(event);
+    if (row === null) return;
+    event.preventDefault();
+    // A phone says so by its own long press.
+    if (hold !== null) {
+      release();
+      swallow = true;
+    }
+    if (!surface.isOpen()) openMenu(row.dataset.id, { point: { x: event.clientX, y: event.clientY } });
+  });
+  page.addEventListener('keydown', (event) => {
+    if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
+    const row = rowAt(event);
+    if (row === null) return;
+    event.preventDefault();
+    const box = row.getBoundingClientRect();
+    openMenu(row.dataset.id, { point: { x: box.left + 48, y: box.bottom - 12 }, keyboard: true });
+  });
   // The side menu takes every search field's words for its own list.
   field.addEventListener('input', (event) => {
     event.stopPropagation();
@@ -329,14 +598,15 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     close,
     isOpen: () => open,
     read,
-    /** The last answer about this person's tasks; null before the first one. */
-    answer: () => kept,
-    /** The controls of the filters, or of the sheet over a task, while one is open, for the page to hold Tab inside. */
-    stops: () => filters.stops() ?? detail.stops(),
-    /** For Telegram's Back and Escape: the filters or the sheet, then the task, then the list. */
+    /** The last answer about this person's tasks, with what was changed since; null before the first one. */
+    answer: () => adjusted(),
+    /** The controls of the sheet that is open over the list or a task, for the page to hold Tab inside. */
+    stops: () => surface.stops() ?? forms.stops() ?? filters.stops(),
+    /** For Telegram's Back and Escape: a choice, the menu or a form, the filters, then the task, then the list. */
     layers: [
+      { open: surface.isOpen, close: () => surface.back() },
+      { open: forms.isOpen, close: () => forms.close() },
       { open: filters.isOpen, close: () => filters.close() },
-      { open: detail.sheetOpen, close: detail.closeSheet },
       { open: detail.isOpen, close: closeTask },
       { open: () => open, close: () => close() },
     ],

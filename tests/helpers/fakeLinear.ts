@@ -303,7 +303,8 @@ export class FakeLinear implements LinearClient {
     this.reads.push('teamMembers');
     this.check();
     const ids = this.members[teamId] ?? [];
-    return Promise.resolve(this.users.filter((u) => ids.includes(u.id)).map((u) => ({ ...u })));
+    // Like the HTTP client, a deactivated account is in no member list but the one that tells its state.
+    return Promise.resolve(this.users.filter((u) => ids.includes(u.id) && !this.inactive.includes(u.id)).map((u) => ({ ...u })));
   }
 
   teamMembersWithState(teamId: string): Promise<LinearMember[]> {
@@ -393,6 +394,18 @@ export class FakeLinear implements LinearClient {
     this.check('updateIssue');
     await this.gate;
     const issue = this.issues.find((candidate) => candidate.id === issueId);
+    if (issue) {
+      if (update.title !== undefined) issue.title = update.title;
+      if (update.description !== undefined) issue.description = update.description;
+      if (update.dueDate !== undefined) issue.dueDate = update.dueDate;
+      if (update.priority !== undefined) issue.priority = update.priority;
+      if (update.assigneeId !== undefined) {
+        const user = this.users.find((candidate) => candidate.id === update.assigneeId) ?? null;
+        issue.assigneeId = user?.id ?? null;
+        issue.assigneeName = user?.name ?? null;
+        issue.assigneeEmail = user?.email ?? null;
+      }
+    }
     if (issue && update.stateId !== undefined) {
       const state = Object.values(this.states).flat().find((candidate) => candidate.id === update.stateId);
       if (state) issue.state = state;

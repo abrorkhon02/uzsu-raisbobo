@@ -67,6 +67,9 @@ export const PAGE_CSP =
 const CHAT_CSP = PAGE_CSP.replace("img-src 'self' data:", "img-src 'self' data: blob:; media-src blob:");
 
 const PAGE_API_MAX_BODY_BYTES = 16 * 1024;
+/** A task's title and 10,000 characters of description, of up to four bytes each and escaped. */
+const TASK_TEXT_MAX_BODY_BYTES = 64 * 1024;
+const TASK_TEXT_ACTIONS: ReadonlySet<string> = new Set<ChatAction>(['task_change', 'task_create']);
 const RATE_LIMIT_PER_MINUTE = 60;
 /** The open chat's check runs about 15 times a minute in each window. It is counted per person, apart from the other calls: people behind one address never lock each other out, and it never uses up the limit for sending. */
 const CHANGES_LIMIT_PER_MINUTE = 120;
@@ -169,17 +172,17 @@ class BodyError extends Error {
   }
 }
 
-async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+async function readJsonBody(request: IncomingMessage, maxBytes = PAGE_API_MAX_BODY_BYTES): Promise<unknown> {
   const type = request.headers['content-type'] ?? '';
   if (type.split(';')[0]?.trim().toLowerCase() !== 'application/json') throw new BodyError(415);
   const declared = Number(request.headers['content-length'] ?? 0);
-  if (declared > PAGE_API_MAX_BODY_BYTES) throw new BodyError(413);
+  if (declared > maxBytes) throw new BodyError(413);
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
     const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer);
     size += buffer.length;
-    if (size > PAGE_API_MAX_BODY_BYTES) throw new BodyError(413);
+    if (size > maxBytes) throw new BodyError(413);
     chunks.push(buffer);
   }
   try {
@@ -305,9 +308,9 @@ const timeOf = (chat: ChatDeps): number => (chat.now?.() ?? new Date()).getTime(
  * Admits one Mini App call: the per-client limit, the JSON body, then the user from verified initData only. Every
  * refusal, a bad initData included, answers the one 403 body.
  */
-async function signedCall(request: IncomingMessage, chat: ChatDeps, limiter: RateLimiter): Promise<SignedCall> {
+async function signedCall(request: IncomingMessage, chat: ChatDeps, limiter: RateLimiter, maxBytes?: number): Promise<SignedCall> {
   if (!limiter.allow(clientKey(request), timeOf(chat))) return { reply: jsonReply(429, { state: 'rate_limited' }) };
-  return signIn(request, chat);
+  return signIn(request, chat, maxBytes);
 }
 
 /** Admits one call counted by person: a failed sign-in never uses up the limit of the verified people behind its address. */
@@ -318,10 +321,10 @@ async function signedByPerson(request: IncomingMessage, chat: ChatDeps, people: 
 }
 
 /** The JSON body of a Mini App call and the user its verified initData names, or the reply that refuses it. */
-async function signIn(request: IncomingMessage, chat: ChatDeps): Promise<SignedCall> {
+async function signIn(request: IncomingMessage, chat: ChatDeps, maxBytes?: number): Promise<SignedCall> {
   let body: unknown;
   try {
-    body = await readJsonBody(request);
+    body = await readJsonBody(request, maxBytes);
   } catch (error) {
     if (error instanceof BodyError) return { reply: jsonReply(error.status, { state: 'bad_request' }) };
     throw error;
@@ -336,7 +339,7 @@ async function signIn(request: IncomingMessage, chat: ChatDeps): Promise<SignedC
 
 /** One web chat call. */
 async function chatApiReply(action: ChatAction, request: IncomingMessage, chat: ChatDeps, api: ChatApi, limits: ChatLimits): Promise<CallReply> {
-  const call = await (action === 'changes' || action === 'mentions' ? signedByPerson(request, chat, limits[action], limits.strangers) : signedCall(request, chat, limits.calls));
+  const call = await (action === 'changes' || action === 'mentions' ? signedByPerson(request, chat, limits[action], limits.strangers) : signedCall(request, chat, limits.calls, TASK_TEXT_ACTIONS.has(action) ? TASK_TEXT_MAX_BODY_BYTES : undefined));
   if ('reply' in call) return call;
   const { userId } = call;
   return outcomeReply(await api.handle(action, userId, call.fields), userId);

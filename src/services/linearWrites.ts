@@ -21,6 +21,9 @@ export class LinearRejection extends Error {
   }
 }
 
+/** Whose change is written, and where it was asked for: the fields of a card's row the checks read. A write without a card gives them itself. */
+export type WriteRow = Pick<PendingAction, 'id' | 'telegramUserId' | 'chatId'>;
+
 /** What the checks before a write read. */
 export interface WriteGateDeps {
   officers?: OfficerScopes | undefined;
@@ -44,7 +47,7 @@ export interface WriteGateDeps {
  * - the asker still holds the role the run started with. This is read last and wins over an officer's refusal: false,
  *   which the client turns into ACCESS_LAPSED.
  */
-export function writeGate(deps: WriteGateDeps, row: PendingAction, change: ActionPayload, runRole: AskerRole): Authorize {
+export function writeGate(deps: WriteGateDeps, row: WriteRow, change: ActionPayload, runRole: AskerRole): Authorize {
   return async () => {
     if (change.kind === 'linear_invite' && (runRole !== 'exec' || row.chatId <= 0)) return false;
     const refusal = runRole === 'officer' ? await officerRefusal(deps, row, change) : null;
@@ -58,7 +61,7 @@ export function writeGate(deps: WriteGateDeps, row: PendingAction, change: Actio
 }
 
 /** Why an officer's change may not be written now, read past every cache; null when it may. A check that fails refuses. */
-async function officerRefusal(deps: WriteGateDeps, row: PendingAction, change: ActionPayload): Promise<LinearNote | null> {
+async function officerRefusal(deps: WriteGateDeps, row: WriteRow, change: ActionPayload): Promise<LinearNote | null> {
   const { officers, linear, store, clock, logger } = deps;
   try {
     if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(change.kind)) return 'team';

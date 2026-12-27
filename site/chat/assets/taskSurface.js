@@ -1,0 +1,548 @@
+// The menu of a task and the choices in it. With a mouse on a window with room the menu stands at the pointer and a
+// choice beside it; else a sheet holds the menu, and a choice takes its place with a way back. The same choices open
+// alone from a chip. It asks its `subject` what may be chosen and what stands now, and tells it what was picked.
+
+import { dayOf } from './feedbackShared.js?v=77d9a3f0c52a';
+import { glyph, make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
+import { mount } from './markdown.js?v=7c7d97bcf790';
+import { takeOff } from './motion.js?v=35a6a3d6c143';
+import { plain } from './taskFilter.js?v=bf4f6633bbb6';
+import { addDays, finePointer, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=56c49497bfc0';
+
+export const KINDS = ['state', 'priority', 'assignee', 'due', 'labels'];
+export const KIND_NAMES = { state: 'Status', priority: 'Priority', assignee: 'Assignee', due: 'Deadline', labels: 'Labels', team: 'Team' };
+/** A list of people or labels has a search field from this many on. */
+const FIND_FROM = 8;
+/** What of the choices each kind lists. */
+const LISTED = { state: 'states', assignee: 'members', labels: 'labels', team: 'teams' };
+/** With less room than this for the menu and a choice beside it, a sheet takes them. */
+const POP_ROOM = 560;
+/** A pointer passing over an entry on its way to the choice does not exchange it. */
+const HOVER_MS = 120;
+const EDGE = 8;
+const GAP = 6;
+
+const tree = (node) => mount(document, node);
+const span = (cls, ...children) => make('span', { class: cls }, ...children);
+const face = (name) => make('span', { class: 'ta-av', 'aria-hidden': 'true' }, initials(name));
+
+/** The words and the mark of what a task has now, as the menu and the chips show it. */
+export function presentOf(kind, subject) {
+  const value = subject.value(kind);
+  if (kind === 'state') return { words: value?.name ?? '', mark: () => tree(statusMark(value?.key ?? 'todo', 17)) };
+  if (kind === 'priority') return { words: PRIORITY_NAMES[value], unset: value === 0, mark: () => tree(priorityMark(value)) };
+  if (kind === 'due') return { words: value === null ? 'None' : dayOf(value), unset: value === null, late: subject.late?.(value) === true, mark: () => glyph('cal', 17) };
+  if (kind === 'assignee') return { words: value === null ? 'Nobody' : value.me ? 'Me' : value.name, unset: value === null, mark: () => (value === null ? glyph('person', 17) : face(value.name)) };
+  if (kind === 'team') return { words: value?.name ?? 'Team', unset: !value, mark: () => glyph('team', 17) };
+  const names = (value ?? []).map((label) => label.name);
+  return { words: value === null ? '' : names.length === 0 ? 'None' : names.length === 1 ? names[0] : `${names[0]} +${names.length - 1}`, unset: names.length === 0, mark: () => glyph('tag', 17) };
+}
+
+/** A chip of a task or of a new one; `label` names one label of its own. */
+export function chipNode(kind, subject, { label, cls = '' } = {}) {
+  const { words, unset, late, mark } = presentOf(kind, subject);
+  const shown = label ?? (unset && kind !== 'assignee' && kind !== 'team' ? KIND_NAMES[kind] : words);
+  return make(
+    'button',
+    { type: 'button', class: ['ta-chip', cls, unset && label === undefined ? 'unset' : '', late ? 'late' : ''].filter(Boolean).join(' '), 'data-kind': kind, 'aria-haspopup': 'menu', 'aria-label': `${KIND_NAMES[kind]}: ${label ?? words}` },
+    span('ta-ico', mark()),
+    span('ta-grow', shown),
+  );
+}
+
+const wait = () => [make('div', { class: 'mloading rlist ta-wait', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2].map(() => span('msk')))];
+const failure = (limited) => [make('div', { class: 'ta-fail', role: 'alert' }, make('p', {}, limited ? LIMIT_LINE : 'Linear did not answer'), make('button', { type: 'button', class: 'mb sec', 'data-retry': '' }, 'Try again'))];
+const separator = () => make('div', { class: 'ta-sep', role: 'separator' });
+
+/**
+ * `moved()` follows every opening and closing. The sheet of a phone is one of the page's sheets, so Telegram's swipe
+ * and the keyboard are seen to as for any of them.
+ */
+export function taskSurface({ root, reduced, webApp, moved }) {
+  /** What is open, or null. */
+  let open = null;
+  let hover = 0;
+
+  const room = () => finePointer() && (root.hasAttribute('data-side') || root.getBoundingClientRect().width >= POP_ROOM);
+
+  /** One row of a choice: what it gives, its mark and whether it stands now. */
+  const option = (value, { mark, name, second, on, late, box }) => {
+    const sheet = open.mode === 'sheet';
+    const role = box === 'check' ? 'menuitemcheckbox' : 'menuitemradio';
+    const node = make(
+      'button',
+      { type: 'button', class: 'ta-item', role: sheet ? (role === 'menuitemradio' ? 'radio' : 'checkbox') : role, 'aria-checked': on ? 'true' : 'false', 'data-value': String(value), title: name },
+      ...(box === undefined ? [span('ta-ico', mark)] : [span(`ta-box${box === 'radio' ? ' round' : ''}${on ? ' ticked' : ''}`, ...(on ? [glyph('tick', 14)] : []))]),
+      span(second === undefined ? 'ta-grow' : 'ta-name', name),
+      ...(second === undefined ? [] : [span(late ? 'ta-val late' : 'ta-val', second)]),
+      ...(box === undefined ? [span('ta-tick', ...(on ? [glyph('tick', 15)] : []))] : []),
+    );
+    return node;
+  };
+
+  const dueOptions = (subject) => {
+    const now = today();
+    const due = subject.value('due');
+    const days = [
+      ['sun', 'Today', now, `${weekday(now)} ${dayOf(now)}`],
+      ['clock', 'Tomorrow', addDays(now, 1), `${weekday(addDays(now, 1))} ${dayOf(addDays(now, 1))}`],
+      ['next-week', 'Next Monday', nextMonday(now), dayOf(nextMonday(now))],
+    ];
+    const own = due !== null && !days.some(([, , day]) => day === due);
+    const pick = option('pick', { mark: glyph('cal', 19), name: 'Pick a date', second: own ? dayOf(due) : '', on: own, late: own && subject.late?.(due) === true });
+    // The field of the date lies over its row, so that a tap lands in the field and brings the phone's own calendar.
+    const field = make('input', { type: 'date', class: 'ta-date', 'aria-label': 'Pick a date', ...(due === null ? {} : { value: due }) });
+    const row = make('div', { class: 'ta-daterow', 'data-due': due ?? '' }, pick, field);
+    pick.setAttribute('tabindex', '-1');
+    field.addEventListener('click', () => {
+      try {
+        field.showPicker?.();
+      } catch {
+        // Older browsers open it by the tap itself.
+      }
+    });
+    // A year half typed is no day.
+    const take = () => field.value >= '2000-01-01' && choose('due', field.value);
+    field.addEventListener('change', () => {
+      if (!typed) take();
+    });
+    // A date typed by keys waits for Enter, so that a half typed day is never taken.
+    let typed = false;
+    field.addEventListener('keydown', (event) => {
+      if (/^\d$/.test(event.key)) typed = true;
+      else if (event.key === 'Enter') {
+        event.preventDefault();
+        take();
+      }
+    });
+    field.addEventListener('pointerdown', () => (typed = false));
+    return [
+      ...days.map(([icon, name, day, words]) => option(day, { mark: glyph(icon, 19), name, second: words, on: due === day })),
+      row,
+      separator(),
+      option('none', { mark: glyph('declined', 19), name: 'No deadline', on: due === null }),
+    ];
+  };
+
+  /** The options of a kind for what is searched. */
+  const optionsOf = (kind, subject, query) => {
+    if (kind === 'priority') {
+      const now = subject.value('priority');
+      return [0, 1, 2, 3, 4].map((level) => option(level, { mark: tree(priorityMark(level, 17)), name: PRIORITY_NAMES[level], on: now === level }));
+    }
+    if (kind === 'due') return dueOptions(subject);
+    const choices = subject.choices();
+    const words = plain(query.trim()).split(/\s+/);
+    const found = (name) => words.every((word) => plain(name).includes(word));
+    if (kind === 'team') {
+      const now = subject.value('team')?.id;
+      return choices.teams.map((team) => option(team.id, { mark: glyph('team', 17), name: team.label, on: team.id === now }));
+    }
+    if (kind === 'state') {
+      const now = subject.value('state');
+      return choices.states.map((state) => option(state.id, { mark: tree(statusMark(state.key, 17)), name: state.name, on: state.id === now?.id }));
+    }
+    if (kind === 'assignee') {
+      const now = subject.value('assignee');
+      return choices.members.filter(({ name }) => found(name)).map((member) => option(member.id, { mark: face(member.name), name: member.name, on: member.id === now?.id }));
+    }
+    const chosen = new Set((subject.value('labels') ?? []).map((label) => label.id));
+    const shown = choices.labels.filter(({ name }) => found(name));
+    const box = (label, how) => option(label.id, { name: label.name, on: chosen.has(label.id), box: how });
+    const groups = new Map();
+    for (const label of shown) if (label.group !== undefined) groups.set(label.group.id, [...(groups.get(label.group.id) ?? []), label]);
+    return [
+      ...shown.filter((label) => label.group === undefined).map((label) => box(label, 'check')),
+      ...[...groups.values()].flatMap((labels) => [make('div', { class: 'ta-grouplabel' }, labels[0].group.name), ...labels.map((label) => box(label, labels[0].group.single === true ? 'radio' : 'check'))]),
+    ];
+  };
+
+  /** How many a search would go through; only people and labels are searched. */
+  const size = (kind, subject) => (kind === 'assignee' ? (subject.choices()?.members?.length ?? 0) : kind === 'labels' ? (subject.choices()?.labels?.length ?? 0) : 0);
+
+  /** Draws one choice into `into`. The search field stays through a new drawing, so that typing goes on. */
+  const fill = (into, kind) => {
+    const { subject } = open;
+    const choices = subject.choices();
+    // Priority and deadline need nothing read; a new task knows its teams before the rest.
+    const missing = kind in LISTED && choices?.[LISTED[kind]] === undefined;
+    const searched = size(kind, subject) >= FIND_FROM;
+    let find = into.querySelector('.ta-find');
+    let list = into.querySelector('.ta-opts');
+    if (list === null || into.dataset.kind !== kind || (find !== null) !== searched) {
+      find = null;
+      if (searched) {
+        const field = make('input', { type: 'search', 'aria-label': kind === 'assignee' ? 'Search people' : 'Search labels', placeholder: 'Search', maxlength: '100', autocomplete: 'off' });
+        field.value = open.query;
+        field.addEventListener('input', (event) => {
+          event.stopPropagation();
+          open.query = field.value;
+          redraw();
+        });
+        find = make('label', { class: 'ta-find' }, glyph('search', 16), field);
+      }
+      list = make('div', { class: 'ta-opts' });
+      into.dataset.kind = kind;
+      into.setAttribute('data-kind', kind);
+      into.replaceChildren(...(find === null ? [] : [find]), list);
+    }
+    if (missing) return list.replaceChildren(...(choices?.failed === true ? failure(choices.limited) : wait()));
+    const options = optionsOf(kind, subject, find === null ? '' : open.query);
+    // The first that fits is what Enter takes.
+    if (find !== null && open.query.trim() !== '') options.find((node) => node.dataset.value !== undefined)?.classList.add('on');
+    const date = list.querySelector('.ta-daterow');
+    if (date === null) list.replaceChildren(...(options.length === 0 ? [make('p', { class: 'ta-none' }, 'Nothing found')] : options));
+    else redrawAround(list, date, options);
+  };
+
+  /**
+   * Draws the deadlines anew around the row of the date field, which stays in place as the search field does: a half
+   * typed date lives in the field.
+   */
+  const redrawAround = (list, date, options) => {
+    const at = options.findIndex((node) => node.classList.contains('ta-daterow'));
+    for (const node of [...list.children]) if (node !== date) node.remove();
+    for (const node of options.slice(0, at)) list.insertBefore(node, date);
+    list.append(...options.slice(at + 1));
+    date.firstElementChild.remove();
+    date.insertBefore(options[at].firstElementChild, date.firstElementChild);
+    // The field is written only for a deadline that changed meanwhile, as writing clears what is half typed.
+    if (date.dataset.due === options[at].dataset.due) return;
+    date.dataset.due = options[at].dataset.due;
+    date.lastElementChild.value = date.dataset.due;
+  };
+
+  const entry = (kind) => {
+    const { words, late, mark } = presentOf(kind, open.subject);
+    return make(
+      'button',
+      { type: 'button', class: open.sub === kind ? 'ta-item on' : 'ta-item', role: 'menuitem', 'data-kind': kind, ...(open.mode === 'pop' ? { 'aria-haspopup': 'menu', 'aria-expanded': open.sub === kind ? 'true' : 'false' } : {}) },
+      span('ta-ico', mark()),
+      span('ta-name', KIND_NAMES[kind]),
+      span(late ? 'ta-val late' : 'ta-val', words),
+      tree({ tag: 'svg', attrs: { class: 'ta-go', width: '14', height: '14', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, children: [{ tag: 'use', attrs: { href: '#i-chevron' } }] }),
+    );
+  };
+
+  const extra = ({ icon, name }, at) => make('button', { type: 'button', class: 'ta-item', role: 'menuitem', 'data-run': String(at) }, span('ta-ico', glyph(icon, 17)), span('ta-grow', name));
+
+  const menuNodes = () => [...KINDS.map(entry), separator(), ...open.subject.extras().map(extra)];
+
+  /** The control of the focus, to find its new node after a drawing. */
+  const held = () => {
+    const at = document.activeElement;
+    if (open === null || at === null || !open.holder.contains(at)) return null;
+    const { kind, value, run } = at.dataset;
+    if (at.getAttribute('type') === 'search') return null;
+    return { inSub: at.closest('.ta-sub') !== null, kind, value, run, date: at.classList.contains('ta-date') };
+  };
+  const refocus = (mark) => {
+    if (mark === null) return;
+    const within = mark.inSub && open.panel !== undefined ? open.panel : open.holder;
+    const found = mark.date ? within.querySelector('.ta-date') : [...within.querySelectorAll('button')].find((node) => node.dataset.kind === mark.kind && node.dataset.value === mark.value && node.dataset.run === mark.run);
+    // Focusing what has the focus already would end what is being typed into a date field.
+    if (found !== document.activeElement) found?.focus({ preventScroll: true });
+  };
+
+  /** Puts the menu at the pointer and the choice beside its entry; both turn back from an edge they would cross. */
+  const place = () => {
+    if (open?.mode !== 'pop') return;
+    const frame = root.getBoundingClientRect();
+    const [width, height] = [frame.width, frame.height];
+    const at = (node, left, top) => {
+      node.style.left = `${Math.round(left)}px`;
+      node.style.top = `${Math.round(top)}px`;
+    };
+    const within = (value, size, most) => Math.max(EDGE, Math.min(value, most - size - EDGE));
+    const { menu, panel } = open;
+    if (menu !== undefined) {
+      const x = open.point.x - frame.left;
+      const y = open.point.y - frame.top;
+      const [w, h] = [menu.offsetWidth, menu.offsetHeight];
+      at(menu, within(x + w + EDGE > width ? x - w : x, w, width), within(y + h + EDGE > height ? y - h : y, h, height));
+    }
+    if (panel === undefined) return;
+    const [w, h] = [panel.offsetWidth, panel.offsetHeight];
+    if (menu === undefined) {
+      const chip = open.anchor.getBoundingClientRect();
+      const under = chip.bottom - frame.top + GAP;
+      at(panel, within(chip.left - frame.left, w, width), within(under + h + EDGE > height ? chip.top - frame.top - GAP - h : under, h, height));
+      return;
+    }
+    const box = menu.getBoundingClientRect();
+    const left = box.left - frame.left;
+    const right = left + menu.offsetWidth + GAP;
+    const row = [...menu.querySelectorAll('.ta-item')].find((node) => node.dataset.kind === open.sub);
+    at(panel, right + w + EDGE > width ? within(left - w - GAP, w, width) : right, within(row.getBoundingClientRect().top - frame.top - GAP, h, height));
+  };
+
+  const redraw = () => {
+    if (open === null) return;
+    const mark = held();
+    if (open.mode === 'sheet') {
+      const choice = open.view !== 'menu';
+      const title = choice ? KIND_NAMES[open.view] : open.subject.title();
+      open.frame.sheet.querySelector('h2').textContent = title;
+      open.frame.sheet.setAttribute('aria-label', title);
+      open.frame.sheet.classList.toggle('taskhead', !choice);
+      open.frame.sheet.classList.toggle('choice', choice);
+      open.way.hidden = !choice || open.direct;
+      if (choice) fill(open.body, open.view);
+      else {
+        open.body.dataset.kind = '';
+        open.body.setAttribute('role', 'menu');
+        open.body.replaceChildren(...menuNodes());
+      }
+      if (choice) open.body.removeAttribute('role');
+    } else {
+      if (open.menu !== undefined) {
+        open.menu.replaceChildren(...menuNodes());
+        bindHover();
+      }
+      if (open.panel !== undefined) {
+        open.panel.setAttribute('aria-label', KIND_NAMES[open.sub]);
+        fill(open.panel, open.sub);
+      }
+      place();
+    }
+    refocus(mark);
+  };
+
+  /** Shows the choice of `kind` beside the menu, or none. */
+  const beside = (kind) => {
+    window.clearTimeout(hover);
+    if (open === null || open.sub === kind) return;
+    open.sub = kind;
+    open.query = '';
+    open.panel?.remove();
+    open.panel = undefined;
+    if (kind !== null) {
+      open.panel = make('div', { class: 'ta-sub', role: 'menu', tabindex: '-1' });
+      open.holder.append(open.panel);
+    }
+    redraw();
+  };
+
+  const bindHover = () => {
+    for (const node of open.menu.querySelectorAll('.ta-item')) {
+      node.addEventListener('pointerenter', (event) => {
+        if (event.pointerType === 'touch') return;
+        window.clearTimeout(hover);
+        hover = window.setTimeout(() => beside(node.dataset.kind ?? null), HOVER_MS);
+      });
+    }
+  };
+
+  /** Where the focus goes in a choice that opens by the keyboard: the search, else what stands now, else the first. */
+  const enter = (within) => {
+    const options = [...within.querySelectorAll('button, input')].filter((node) => node.getAttribute('tabindex') !== '-1');
+    (within.querySelector('.ta-find input') ?? options.find((node) => node.getAttribute('aria-checked') === 'true') ?? options[0] ?? within).focus({ preventScroll: true });
+  };
+
+  const close = ({ exit, back = true } = {}) => {
+    if (open === null) return;
+    const was = open;
+    open = null;
+    window.clearTimeout(hover);
+    if (was.mode === 'sheet') was.frame.leave(exit);
+    else takeOff(was.holder);
+    was.under.inert = false;
+    moved();
+    if (back) was.back();
+  };
+
+  /** Takes what was picked; labels stay open for the next tick, everything else is done with it. */
+  function choose(kind, value) {
+    if (open === null) return;
+    const { subject } = open;
+    if (kind === 'labels') {
+      const available = subject.choices().labels;
+      const label = available.find((one) => one.id === value);
+      const now = subject.value('labels') ?? [];
+      const others = now.filter((one) => one.id !== value);
+      const next =
+        others.length < now.length
+          ? others
+          : [...others.filter((one) => label.group?.single !== true || available.find((found) => found.id === one.id)?.group?.id !== label.group.id), { id: label.id, name: label.name }];
+      subject.pick('labels', next);
+      redraw();
+      return;
+    }
+    close();
+    subject.pick(kind, value);
+  }
+
+  const press = (event) => {
+    const button = event.target.closest('button, input');
+    if (button === null) return;
+    if (button.hasAttribute('data-retry')) {
+      open.subject.load();
+      redraw();
+      return;
+    }
+    if (button === open.way) {
+      back();
+      return;
+    }
+    const { kind, value, run } = button.dataset;
+    if (run !== undefined) {
+      const chosen = open.subject.extras()[Number(run)];
+      close({ back: chosen.returns !== false });
+      chosen.run();
+      return;
+    }
+    if (kind !== undefined) {
+      if (open.mode === 'sheet') {
+        open.view = kind;
+        open.query = '';
+        redraw();
+        open.frame.sheet.focus({ preventScroll: true });
+        return;
+      }
+      beside(kind);
+      if (event.detail === 0) enter(open.panel);
+      return;
+    }
+    if (value === undefined) return;
+    const at = button.closest('.ta-sub')?.dataset.kind ?? (open.mode === 'sheet' ? open.view : open.sub);
+    // The date is picked in its own field.
+    if (at === 'due' && value === 'pick') return;
+    choose(at, at === 'priority' ? Number(value) : value === 'none' ? null : value);
+  };
+
+  /** One step back: from a choice to the menu, else away. */
+  function back() {
+    if (open === null) return;
+    if (open.mode === 'sheet') {
+      if (open.view === 'menu' || open.direct) return close();
+      const from = open.view;
+      open.view = 'menu';
+      redraw();
+      open.body.querySelector(`[data-kind="${from}"]`)?.focus({ preventScroll: true });
+      return;
+    }
+    if (open.sub === null || open.direct) return close();
+    const from = open.sub;
+    beside(null);
+    open.menu.querySelector(`[data-kind="${from}"]`)?.focus({ preventScroll: true });
+  }
+
+  /** While the search field has the keys, the first match is marked as what Enter takes; else the focus says where one is. */
+  const markMatch = (panel, typing) => {
+    for (const node of panel.querySelectorAll('.ta-item')) if (node.dataset.value !== undefined) node.classList.remove('on');
+    if (typing && open.query.trim() !== '') panel.querySelector('[data-value]')?.classList.add('on');
+  };
+
+  /** Arrows, Home, End and Enter inside the menu and the choice beside it, or in the sheet. */
+  const keys = (event) => {
+    // Escape, taken on its way down, has closed the menu already.
+    if (open === null) return;
+    const sheet = open.mode === 'sheet';
+    const at = document.activeElement;
+    // The page holds Tab inside a sheet.
+    if (event.key === 'Tab') {
+      if (sheet) return;
+      event.preventDefault();
+      close();
+      return;
+    }
+    const inSub = open.panel !== undefined && open.panel.contains(at);
+    const panel = sheet ? open.body : inSub ? open.panel : (open.menu ?? open.panel);
+    const items = [...panel.querySelectorAll('button, input')].filter((node) => node.getAttribute('tabindex') !== '-1');
+    const typing = at?.getAttribute?.('type') === 'search';
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+      // In a date field the arrows count the date up and down.
+      if (at?.getAttribute?.('type') === 'date' && (event.key === 'ArrowDown' || event.key === 'ArrowUp') && event.altKey) return;
+      if (typing && (event.key === 'Home' || event.key === 'End')) return;
+      event.preventDefault();
+      const from = items.indexOf(at);
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : from < 0 ? (step > 0 ? 0 : items.length - 1) : (from + step + items.length) % items.length;
+      items[next]?.focus({ preventScroll: true });
+      if (items[next] !== undefined) markMatch(panel, items[next].getAttribute('type') === 'search');
+    } else if (event.key === 'ArrowRight' && !sheet && !inSub && at?.dataset?.kind !== undefined) {
+      event.preventDefault();
+      beside(at.dataset.kind);
+      enter(open.panel);
+    } else if (event.key === 'ArrowLeft' && inSub && !open.direct && (!typing || at.selectionStart === 0)) {
+      event.preventDefault();
+      back();
+    } else if (event.key === 'Enter' && typing) {
+      event.preventDefault();
+      const first = panel.querySelector('[data-value]');
+      if (first !== null) choose(panel.dataset.kind, first.dataset.value);
+    }
+  };
+
+  /**
+   * `subject` is the task or the draft of a new one. `kind` opens that choice alone, from the chip `anchor`; else the
+   * whole menu, at `point` where there is room. `under` is taken out of reach meanwhile and `back()` gives the focus
+   * back. `keyboard` puts the focus on the first entry.
+   */
+  const show = ({ subject, kind = null, point = null, anchor = null, under, back: returns, keyboard = false }) => {
+    close({ back: false });
+    const mode = room() ? 'pop' : 'sheet';
+    open = { subject, mode, under, back: returns, direct: kind !== null, view: kind ?? 'menu', sub: null, query: '', point, anchor };
+    under.inert = true;
+    if (mode === 'sheet') {
+      const body = make('div', { class: 'ta-list' });
+      const way = make('button', { type: 'button', class: 'ta-way', 'aria-label': 'Back' }, glyph('back', 20));
+      const frame = sheetFrame({ root, title: '', content: body, reduced, webApp, cls: 'ta-sheet', close: (exit) => close({ exit }) });
+      const head = frame.sheet.querySelector('.sh-h');
+      head.insertBefore(way, head.firstElementChild);
+      frame.sheet.addEventListener('click', press);
+      frame.sheet.addEventListener('keydown', keys);
+      Object.assign(open, { frame, body, way, holder: frame.sheet });
+      redraw();
+      moved();
+      frame.sheet.focus({ preventScroll: true });
+      return;
+    }
+    const layer = make('div', { class: 'ta-layer' });
+    layer.addEventListener('pointerdown', (event) => event.stopPropagation());
+    layer.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (event.target === layer) close();
+      else press(event);
+    });
+    layer.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      if (event.target === layer) close();
+    });
+    layer.addEventListener('keydown', keys);
+    open.holder = layer;
+    if (kind === null) {
+      open.menu = make('div', { class: 'ta-menu', role: 'menu', 'aria-label': 'Task', tabindex: '-1' });
+      layer.append(open.menu);
+    } else {
+      open.sub = kind;
+      open.panel = make('div', { class: 'ta-sub', role: 'menu', tabindex: '-1' });
+      layer.append(open.panel);
+    }
+    root.append(layer);
+    redraw();
+    moved();
+    if (kind !== null) enter(open.panel);
+    else if (keyboard) open.menu.querySelector('.ta-item')?.focus({ preventScroll: true });
+    else open.menu.focus({ preventScroll: true });
+  };
+
+  // What stood at the pointer has no place in a window of another size.
+  globalThis.addEventListener?.('resize', () => {
+    if (open?.mode === 'pop') close();
+  });
+
+  return {
+    open: show,
+    close,
+    back,
+    redraw,
+    isOpen: () => open !== null,
+    /** What the open menu or choice is about. */
+    subject: () => open?.subject ?? null,
+    /** How high the sheet covers the page from below; 0 for the menu at the pointer and while nothing is open. */
+    covers: () => (open?.mode === 'sheet' ? open.frame.sheet.offsetHeight : 0),
+    /** The controls of the sheet, for the page to hold Tab inside; the menu at the pointer sees to Tab itself. */
+    stops: () => (open?.mode === 'sheet' ? open.frame.stops() : null),
+  };
+}

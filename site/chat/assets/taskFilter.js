@@ -3,10 +3,9 @@
 
 import { make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
 import { takeOff } from './motion.js?v=35a6a3d6c143';
-import { STATUS_NAMES } from './task.js?v=0c71a08635ac';
+import { PRIORITY_NAMES, STATUS_NAMES } from './taskParts.js?v=56c49497bfc0';
 
 const DUE_NAMES = { late: 'Late', today: 'Today', week: 'This week', later: 'Later', none: 'No date' };
-const PRIORITY_NAMES = { 1: 'Urgent', 2: 'High', 3: 'Medium', 4: 'Low' };
 const SORT_NAMES = { due: 'Due date', priority: 'Priority', changed: 'Last changed' };
 /** The groups of choices that narrow the list, in the order they stand. */
 const FILTERS = ['due', 'workspace', 'team', 'status', 'priority'];
@@ -17,7 +16,7 @@ const nameOf = (group, value) => VALUE_NAMES[group]?.(value) ?? value;
 /** Apostrophes people write inside Uzbek words, taken out before comparing. */
 const APOSTROPHES = /['\u2018\u2019\u02B9\u02BB\u02BC\u00B4`]/gu;
 /** A text for comparing: small letters without accents and apostrophes. */
-const plain = (text) => text.replace(APOSTROPHES, '').normalize('NFKD').replace(/\p{M}/gu, '').replace(APOSTROPHES, '').toLowerCase().replace(/ß/gu, 'ss');
+export const plain = (text) => text.replace(APOSTROPHES, '').normalize('NFKD').replace(/\p{M}/gu, '').replace(APOSTROPHES, '').toLowerCase().replace(/ß/gu, 'ss');
 const wordsOf = (query) => plain(query).split(/\s+/).filter((word) => word !== '');
 
 /** Nothing searched for and nothing chosen; the order is by due date. */
@@ -35,9 +34,9 @@ const sundayOf = (day) => {
   date.setUTCDate(date.getUTCDate() + ((7 - date.getUTCDay()) % 7));
   return date.toISOString().slice(0, 10);
 };
-/** Whether a task falls under a choice of Due; a finished one is never late. */
+/** Whether a task falls under a choice of Due. */
 const DUE_TESTS = {
-  late: ({ due, status }, today) => due !== null && due < today && status !== 'done',
+  late: ({ late }) => late > 0,
   today: ({ due }, today) => due === today,
   week: ({ due }, today) => due !== null && due >= today && due <= sundayOf(today),
   later: ({ due }, today) => due !== null && due > sundayOf(today),
@@ -83,7 +82,8 @@ function offered(groups, choice) {
     ['workspace', distinct(tasks.map((task) => task.workspace)).length > 1 ? byName(tasks.map((task) => task.workspace)) : []],
     ['team', distinct(tasks.map((task) => task.team)).length > 1 ? teamsIn(tasks, choice.workspace) : []],
     ['status', groups.filter((group) => group.tasks.length > 0).map((group) => group.key)],
-    ['priority', Object.keys(PRIORITY_NAMES).filter((value) => priorities.has(Number(value)))],
+    // A task without a priority is not filtered for.
+    ['priority', Object.keys(PRIORITY_NAMES).filter((value) => value !== '0' && priorities.has(Number(value)))],
     ['sort', Object.keys(SORT_NAMES)],
   ].filter(([, values]) => values.length > 0);
 }

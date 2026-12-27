@@ -12,16 +12,13 @@ const SECOND_PAGE = whatsNewPageFromCallback('wn:2')!;
 const FIRST_HTML = FIRST_PAGE.html;
 const SECOND_HTML = SECOND_PAGE.html;
 const NEWEST_NOTE_HTML = [
-  '<b>Rais 0.40</b> · 26 Dec 2026 · A calmer chat',
-  '<blockquote expandable>• The actions of every message now stand right under it, on answers of Rais and on your own messages, with no tap first.',
-  '• A tap on a message no longer lifts or moves it.',
-  '• The popup about your Telegram chat no longer shows when the card is already in front of you.',
-  '• Rais takes every request for the developer, with no daily limit.',
-  '• Text made for copying has its own copy button, and its words wrap instead of running off the side.',
-  '• A copied picture can be pasted into the message field, on Android too.',
-  '• With pictures or files attached, the microphone stands beside the send button, and they go with your voice message.',
-  '• Tap a picture to see it full screen, then pinch or double tap to zoom. This works until you close the app.',
-  '• On Android, voice messages recorded one after another ask for the microphone only once. It is asked again after you leave the app or after 10 minutes.</blockquote>',
+  '<b>Rais 0.41</b> · 27 Dec 2026 · Quick actions on your tasks',
+  '<blockquote expandable>• Right click a task, or hold it on your phone, to change it straight from My tasks.',
+  '• Change the status, priority, assignee, deadline and labels of your tasks, in the list or in the task.',
+  '• Cancel a task you no longer need, or give it to somebody else, and undo it if that was a slip.',
+  '• Edit the title and text of your tasks in the app.',
+  '• Make a new task with the plus beside the filter, if you may create tasks.',
+  '• Urgent and high priority tasks have a small mark in the list.</blockquote>',
 ].join('\n');
 
 const VERSION_0_1_HTML = [
@@ -61,7 +58,7 @@ describe('/whatsnew', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.payload.parse_mode).toBe('HTML');
     expect(String(sent[0]!.payload.text)).toBe(FIRST_HTML);
-    expect(FIRST_HTML.startsWith(`${HEADER} · 1/8\n\n`)).toBe(true);
+    expect(FIRST_HTML.startsWith(`${HEADER} · 1/9\n\n`)).toBe(true);
     expect(FIRST_HTML).toContain(NEWEST_NOTE_HTML);
     expect(FIRST_HTML.split('<blockquote expandable>')).toHaveLength(6);
     expect(buttonsOf(h, TG.amina.id, sent[0]!.messageId!)).toEqual([{ text: 'Older ›', data: 'wn:2' }]);
@@ -138,11 +135,11 @@ describe('/whatsnew', () => {
     await h.send(callback(TG.member, DE_MEMBERS, 'wn:2', messageId));
     expect(h.tg.messagesTo(DE_MEMBERS)).toHaveLength(1);
     expect(h.tg.message(DE_MEMBERS, messageId).html).toBe(SECOND_HTML);
-    expect(h.tg.message(DE_MEMBERS, messageId).html.startsWith(`${HEADER} · 2/8\n\n`)).toBe(true);
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.35');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.31');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.36');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.30');
+    expect(h.tg.message(DE_MEMBERS, messageId).html.startsWith(`${HEADER} · 2/9\n\n`)).toBe(true);
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.36');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.32');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.37');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.31');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.9<');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.1<');
     expect(buttonsOf(h, DE_MEMBERS, messageId)).toEqual([
@@ -225,9 +222,9 @@ describe('the whats_new tool', () => {
 
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.38","date":"25 Dec 2026"');
+    expect(result.content).toContain('"version":"0.39","date":"26 Dec 2026"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.40', '0.39', '0.38']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.41', '0.40', '0.39']);
     expect(result.json.notes![0]!.version).toBe(PATCH_NOTES.at(-1)!.version);
     expect(result.json.notes![0]!.date).toBe(formatNoteDate(PATCH_NOTES.at(-1)!.date));
     expect(result.json.notes![0]).toMatchObject({ title: PATCH_NOTES.at(-1)!.title, items: PATCH_NOTES.at(-1)!.items });
@@ -242,7 +239,7 @@ describe('the whats_new tool', () => {
     expect(result.isError).toBe(false);
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(2).map((note) => note.id));
     expect(Object.keys(result.json.notes![0]!).sort()).toEqual(['date', 'id', 'items', 'title', 'version']);
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.40', '0.39']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.41', '0.40']);
   });
 
   it('returns one exact version when asked, with its date, and refuses an unknown version', async () => {
@@ -282,7 +279,7 @@ describe('the whats_new tool', () => {
     expect(offered).toContain('whats_new');
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.38","date":"25 Dec 2026"');
+    expect(result.content).toContain('"version":"0.39","date":"26 Dec 2026"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
   });
 });
