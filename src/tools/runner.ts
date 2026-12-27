@@ -67,7 +67,8 @@ import { inviteRight, type Invitee } from '../linear/peopleFacts';
 import { setsOwnCountry } from '../register/ownCountry';
 import type { PeopleRefusal, PeopleRight } from '../linear/peopleRights';
 import { reasonShown, workspaceShown } from './peopleCards';
-import { draftPeopleCard, onlyOwnWords, PEOPLE_NOT_OWN_WORDS, PEOPLE_PRIVATE_ONLY, type PeopleCall } from './peopleTools';
+import type { CardPerson } from './peopleSchemas';
+import { draftPeopleCard, isCardPerson, meantPerson, onlyOwnWords, PEOPLE_NOT_OWN_WORDS, PEOPLE_PRIVATE_ONLY, type PeopleCall } from './peopleTools';
 import {
   inputSchemas,
   CALENDAR_TOOL_NAMES,
@@ -311,10 +312,18 @@ export interface TurnFacts {
    */
   inviteEligible?: boolean;
   /**
-   * The app's counterpart of `inviteEligible`, for the tools that take Linear access away or give it back: the message was
-   * typed in the app, with no file and no quote. Cleared with it.
+   * The app's counterpart of `inviteEligible`: the message was typed in the app, with no file and no quote, and replies to
+   * nothing but the asker's own waiting card about a person, which it changes. Cleared with it.
    */
   typedInApp?: boolean;
+  /** Whom that card is for: its new version may stay for them without the message naming them again. */
+  keepsPerson?: CardPerson;
+}
+
+/** What an invite is drafted from: whether the words of the turn are the asker's own, and the person whose card it changes. */
+interface InviteeSource {
+  ownWords: boolean;
+  kept?: CardPerson;
 }
 
 /** Text of somebody else is in the turn from here on: what it says is no longer the asker's word alone. */
@@ -991,7 +1000,7 @@ export class ToolRunner {
       if (name === 'poll_results') return await this.pollResults(parsed.data as ToolInput<'poll_results'>, context);
       if (name === 'mention_people') return await this.mentionPeople(parsed.data as ToolInput<'mention_people'>, context);
       if (name === 'poll_non_voters') return await this.pollNonVoters(parsed.data as ToolInput<'poll_non_voters'>, context);
-      if (LINEAR_INVITE_TOOLS.has(name)) return await this.proposeInvite(parsed.data as ToolInput<'linear_invite'>, context);
+      if (LINEAR_INVITE_TOOLS.has(name)) return await this.proposeInvite(parsed.data as ToolInput<'linear_invite'>, context, fileTurn);
       if (LINEAR_PEOPLE_TOOLS.has(name)) return await this.proposePeople(peopleCall(name, parsed.data), context, fileTurn);
       if (name === 'update_person') return await this.proposePerson(parsed.data as ToolInput<'update_person'>, context);
       if (NOTION_WRITE_TOOLS.has(name)) return await this.proposeNotion(name, parsed.data, context);
@@ -1275,7 +1284,7 @@ export class ToolRunner {
     const stillExec = (): Promise<boolean> => this.options.actions.execNow(telegramId, context.placement.chatId);
     const notExec = 'You can no longer change who is in Linear from this chat. Nothing was proposed.';
     if (!(await stillExec())) return refuse('not_exec', notExec);
-    const drafted = await draftPeopleCard({ linear, access: register, people, store, team: async (team) => (await this.findTeam(team, null)).team }, call, { telegramId, name }, context.turn.askerText ?? '');
+    const drafted = await draftPeopleCard({ linear, access: register, people, store, team: async (team) => (await this.findTeam(team, null)).team }, call, { telegramId, name }, context.turn.askerText ?? '', context.turn.keepsPerson);
     if ('refused' in drafted) return refuse(drafted.reason, drafted.refused);
     if ('nothing' in drafted) return ok({ status: 'already_so', message: drafted.nothing });
     if (!(await stillExec())) return refuse('not_exec', notExec);
@@ -1289,14 +1298,24 @@ export class ToolRunner {
    * The person is an email or a register entry; an existing Linear user is added to the team and/or project, a new
    * email gets a workspace invite. Someone of the people register needs no typing in this message ("try again" is
    * enough): the card names the person, address, team and role, and the exec presses it. An address the register does
-   * not know must stand in the asker's own words of this chat, in a turn that holds nothing else (`inviteEligible`).
+   * not know must stand in the asker's own words of this chat, in a turn that holds nothing else (`onlyOwnWords`, or in
+   * Telegram `inviteEligible`). A change of a card stays for the person of that card, or names the other one itself.
    * A destination or role the asker's message contradicts, or leaves open between workspaces, is asked back.
    * Nothing is written until the exec presses the card, and exec is checked again right before the card is posted.
    */
-  private async proposeInvite(input: ToolInput<'linear_invite'>, context: ExecToolContext): Promise<ToolOutcome> {
+  private async proposeInvite(call: ToolInput<'linear_invite'>, context: ExecToolContext, fileTurn: boolean): Promise<ToolOutcome> {
+    const ownWords = context.turn?.inviteEligible === true || onlyOwnWords(context.turn, fileTurn);
+    const card = context.turn?.keepsPerson;
+    const stays = card !== undefined && isCardPerson(call.person, card);
+    if (card !== undefined && !stays) {
+      const other = await meantPerson(this.options, call.person, context.turn?.askerText ?? '');
+      if ('refused' in other) this.refuseInvite(other.reason, other.refused);
+    }
+    const input = stays ? { ...call, person: card.email } : call;
+    const from: InviteeSource = { ownWords, ...(stays && ownWords ? { kept: card } : {}) };
     const named = input.team === undefined ? [] : [input.team].flat();
     if (named.length < 2 || context.chat.type !== 'private') {
-      const drafted = await this.draftInvite({ ...input, team: named[0] }, context);
+      const drafted = await this.draftInvite({ ...input, team: named[0] }, context, from);
       if ('already' in drafted) return alreadyMember(drafted.already);
       return 'card' in drafted ? this.post(drafted.card, context) : drafted;
     }
@@ -1314,7 +1333,7 @@ export class ToolRunner {
         notes.push(`Not included: ${workspace === null ? '' : `${workspaceShown(workspace)} `}${team.name}, ${refusal.why}.`);
         continue;
       }
-      const drafted = await this.draftInvite({ ...input, team: workspace === null ? team.key : `${workspace}:${team.key}` }, context, teams);
+      const drafted = await this.draftInvite({ ...input, team: workspace === null ? team.key : `${workspace}:${team.key}` }, context, from, teams);
       if ('already' in drafted) {
         settled = true;
         const lead = workspace === null ? '' : `${workspaceShown(workspace)}: `;
@@ -1348,7 +1367,7 @@ export class ToolRunner {
   }
 
   /** The card of an invite for one place, where the person is already, or why there is none; `asked` are all the teams of the call. */
-  private async draftInvite(input: Omit<ToolInput<'linear_invite'>, 'team'> & { team?: string | undefined }, context: ExecToolContext, asked: readonly LinearTeam[] = []): Promise<{ card: InvitePayload } | { already: string; name: string; where: string } | ToolOutcome> {
+  private async draftInvite(input: Omit<ToolInput<'linear_invite'>, 'team'> & { team?: string | undefined }, context: ExecToolContext, { ownWords, kept }: InviteeSource, asked: readonly LinearTeam[] = []): Promise<{ card: InvitePayload } | { already: string; name: string; where: string } | ToolOutcome> {
     const { store, linear, logger } = this.options;
     const refuse = (reason: string, message: string): never => this.refuseInvite(reason, message);
     if (await this.registerMeant(input, context)) refuse('people_register', INVITE_IS_REGISTER);
@@ -1367,9 +1386,9 @@ export class ToolRunner {
     let registerName: string | null = null;
     if (INVITE_EMAIL.test(input.person)) {
       email = input.person.toLowerCase();
-      registerName = (await store.findRegisterPersonByContact({ email }))?.name ?? null;
-      if (registerName === null) {
-        if (context.turn?.inviteEligible !== true) refuse('untrusted_turn', INVITE_UNTRUSTED_TURN);
+      registerName = (await store.findRegisterPersonByContact({ email }))?.name ?? (kept === undefined || kept.name === kept.email ? null : kept.name);
+      if (registerName === null && kept === undefined) {
+        if (!ownWords) refuse('untrusted_turn', INVITE_UNTRUSTED_TURN);
         if (![typed, ...(context.turn?.typedBefore ?? [])].some((words) => writtenIn(words, email, true))) refuse('address_not_typed', INVITE_NOT_TYPED);
       }
     } else {
@@ -3607,7 +3626,7 @@ const AUDIENCE_READS: ReadonlySet<ToolName> = new Set<ToolName>(['list_team_memb
 
 /** The fixed answer of the invite tool in any chat but a private one; nothing is looked up first. */
 export const INVITE_PRIVATE_ONLY = 'Invites work in a private chat with me.';
-export const INVITE_UNTRUSTED_TURN = 'The people register does not know this address, so it is taken only from a plain message or voice message of the person: no file, photo, forward, quote, edit or search in the turn, and no reply to anyone else\'s message. Ask them to send the address as a message of its own. Nothing was proposed.';
+export const INVITE_UNTRUSTED_TURN = 'The people register does not know this address, so it is taken only from a plain message or voice message of the person in Telegram, or a message they typed in the app: no file, photo, forward, quote, edit or search in the turn, and no reply to anyone else\'s message. Ask them to send the address as a message of its own. Nothing was proposed.';
 export const INVITE_NOT_TYPED = 'The people register does not know this address and the person has not written it in this chat. Ask them for the address. Nothing was proposed.';
 /** What the model hears for an invite that names a person with a team or role, but neither Linear nor an address. */
 export const INVITE_IS_REGISTER =

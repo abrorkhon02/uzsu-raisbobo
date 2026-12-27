@@ -737,7 +737,7 @@ export class Assistant {
       ...(turn.context.turn?.scheduled === true ? [{ type: 'text' as const, text: SCHEDULED_RUN_RULE }] : []),
       ...(turn.context.turn?.quiet === true ? [{ type: 'text' as const, text: QUIET_RUN_RULE }] : []),
       ...(corrected === null ? [] : [{ type: 'text' as const, text: sentCardBlock(corrected, sent!.by === 'reply') }]),
-      ...(changes === undefined ? [] : [{ type: 'text' as const, text: changedCardBlock(changes.card) }]),
+      ...(changes === undefined ? [] : [{ type: 'text' as const, text: changedCardBlock(changes.card, facts?.keepsPerson !== undefined) }]),
       { type: 'text', text: turn.messageLabel },
       ...turn.files.map(fileBlock),
       { type: 'text', text: turn.followUpInstruction === undefined ? turn.text : `${turn.text}\n\n${turn.followUpInstruction}` },

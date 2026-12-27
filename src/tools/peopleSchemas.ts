@@ -60,3 +60,12 @@ export type PeoplePayload = z.infer<(typeof peopleCardSchemas)[number]>;
 
 export const isPeopleCardKind = (kind: string): kind is PeopleCardKind => (PEOPLE_CARD_KINDS as readonly string[]).includes(kind);
 export const isPeopleAction = (payload: { kind: string }): payload is PeoplePayload => isPeopleCardKind(payload.kind);
+
+/** Whom a card is for, as it is stored: the address it acts on, and the name beside it, which is the address when there is no other. */
+export interface CardPerson {
+  email: string;
+  name: string;
+}
+
+/** What the model gives as the person of a changed card that stays for whom it is: it reads the card without its address. */
+export const SAME_PERSON = 'same';

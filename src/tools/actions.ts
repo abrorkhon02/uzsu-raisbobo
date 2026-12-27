@@ -9,7 +9,7 @@ import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type Lin
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_NOTION_REMOVED_LINES, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, NOTION_WRITE_TOOLS, REMINDER_REPEATS, type ToolName } from './definitions';
 import { PEOPLE_HEADERS, peopleCardLines, peoplePlaceFacts, peopleResultLines, reasonShown, workspaceShown, type PeoplePlaceResult } from './peopleCards';
-import { isPeopleAction, peopleCardSchemas, type PeoplePlaceStep } from './peopleSchemas';
+import { isPeopleAction, peopleCardSchemas, type CardPerson, type PeoplePayload, type PeoplePlaceStep } from './peopleSchemas';
 import { replacesWholeLine } from '../notion/lines';
 import { lineAddresses, redactEmails } from '../notion/write';
 import { clockTime, shortTimes } from '../skills/due';
@@ -1977,6 +1977,14 @@ export const inviteTargets = (targets: readonly TargetResult[]): InviteTargetRes
 export const placeResults = (targets: readonly TargetResult[] | undefined): InvitePlaceResult[] => (targets ?? []).filter((target) => target.target === 'place');
 
 export type InvitePayload = Extract<ActionPayload, { kind: 'linear_invite' }>;
+
+/** Whom a card about somebody's Linear access or an invite is for. */
+export function cardPerson(payload: PeoplePayload | InvitePayload): CardPerson {
+  const { email } = payload;
+  if (payload.kind !== 'linear_invite') return { email, name: payload.personName };
+  const end = ` (${email})`;
+  return { email, name: payload.personLabel.endsWith(end) ? payload.personLabel.slice(0, -end.length) : email };
+}
 
 /** An invite card as one invite per place, each as a card for that place alone would hold it. */
 export function invitePlaces({ further = [], ...first }: InvitePayload): InvitePayload[] {

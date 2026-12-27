@@ -1,5 +1,6 @@
 import type { AccessRegister } from '../accessRegister';
 import { peopleStatus, topLeadership } from '../copy';
+import { redactAddresses } from '../format/cardAddresses';
 import { workspaceCountry } from '../linear/country';
 import { matchWorkspaceLabel, storedLabel } from '../linear/identifier';
 import { accountRight, inviteCancelRight, type PeopleFactsDeps } from '../linear/peopleFacts';
@@ -11,7 +12,7 @@ import { sentence } from '../services/updateIssues';
 import type { RegisterPerson, Store } from '../store/types';
 import { singleLine, truncate } from '../text';
 import { reasonShown, workspaceShown } from './peopleCards';
-import { MAX_COUNTED_TASKS, MAX_PEOPLE_PLACES, MAX_TASK_TITLES, type OpenTasks, type PeopleCardKind, type PeoplePayload, type PeoplePlaceStep } from './peopleSchemas';
+import { MAX_COUNTED_TASKS, MAX_PEOPLE_PLACES, MAX_TASK_TITLES, SAME_PERSON, type CardPerson, type OpenTasks, type PeopleCardKind, type PeoplePayload, type PeoplePlaceStep } from './peopleSchemas';
 import type { TurnFacts } from './runner';
 
 // Builds the card for a change of somebody's Linear access: who is meant, where they have an account, and what the asker
@@ -43,7 +44,8 @@ const refused = (reason: string, message: string): { refused: string; reason: st
 
 /**
  * Whether the words of the turn are the asker's own and nothing else is in it. In Telegram that is `inviteEligible`; in the
- * app, which is signed in and private, a typed message without a file or a quote (`typedInApp`).
+ * app, which is signed in and private, a typed message without a file or a quote, or one that changes the asker's own card
+ * about a person (`typedInApp`).
  */
 export function onlyOwnWords(turn: TurnFacts | undefined, fileTurn: boolean): turn is TurnFacts {
   if (turn === undefined || fileTurn) return false;
@@ -86,8 +88,18 @@ interface Meant {
   emails: string[];
 }
 
-/** Whom the call and the words of this turn name, together; a name that fits several people is asked back. */
-async function meantPerson({ people, store }: PeopleToolDeps, person: string, typed: string): Promise<Meant | { refused: string; reason: string }> {
+/** Whether the call means the person of the card under change: by the word for it, or as the card shows them to the asker or to the model. */
+export function isCardPerson(person: string, { email, name }: CardPerson): boolean {
+  const given = person.trim().toLowerCase();
+  return [SAME_PERSON, email, name, `${name} (${email})`, redactAddresses(email), `${name} (${redactAddresses(email)})`].some((known) => known.toLowerCase() === given);
+}
+
+/**
+ * Whom the call and the words of this turn name, together; a name that fits several people is asked back. The person of
+ * the card under change, `keeps`, needs no naming and is taken as the card holds them.
+ */
+export async function meantPerson({ people, store }: Pick<PeopleToolDeps, 'people' | 'store'>, person: string, typed: string, keeps?: CardPerson): Promise<Meant | { refused: string; reason: string }> {
+  if (keeps !== undefined && isCardPerson(person, keeps)) return { name: keeps.name, emails: [keeps.email.toLowerCase()], fits: () => true };
   const listedFor = (entry: RegisterPerson): string[] => {
     const listed = entry.telegramId === null || entry.telegramIdByUsername ? undefined : people.byTelegramId(entry.telegramId);
     return listed === undefined ? [] : [listed.linearEmail];
@@ -167,10 +179,10 @@ interface Found {
   already: Note[];
 }
 
-export async function draftPeopleCard(deps: PeopleToolDeps, call: PeopleCall, asker: { telegramId: number; name: string }, typed: string): Promise<PeopleCardDraft> {
+export async function draftPeopleCard(deps: PeopleToolDeps, call: PeopleCall, asker: { telegramId: number; name: string }, typed: string, keeps?: CardPerson): Promise<PeopleCardDraft> {
   const labels = deps.linear.workspaceLabels?.() ?? [];
   if (labels.length === 0) return refused('no_workspaces', 'Linear has no named workspaces here.');
-  const meant = await meantPerson(deps, call.person, typed);
+  const meant = await meantPerson(deps, call.person, typed, keeps);
   if ('refused' in meant) return meant;
   const found = call.name === 'linear_cancel_invite' ? await openInvitePlaces(deps, call.workspaces, meant, asker.telegramId, labels) : await accountPlaces(deps, call, meant, asker.telegramId, labels);
   if ('refused' in found) return found;

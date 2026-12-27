@@ -112,8 +112,9 @@ function writesOf(payload: ActionPayload): { writes: Write[]; named: boolean } |
   }
 }
 
-/** The changes of one issue share a family, whichever tool wrote the card. */
+/** The changes of one issue share a family, whichever tool wrote the card, and so do a removal from teams and a suspension: leaving the last team is one. */
 function familyOf(kind: PendingKind): string {
+  if (kind === 'linear_remove') return 'linear_suspend';
   return kind === 'set_due_date' || kind === 'set_state' || kind === 'assign' ? 'update_issue' : kind;
 }
 

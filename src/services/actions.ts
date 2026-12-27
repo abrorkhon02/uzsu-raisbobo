@@ -14,7 +14,7 @@ import { logError, type Logger } from '../logger';
 import { applyInvitees, MeetingError, mayManage, startProblem, titleProblem, type Meetings } from '../calendar/meetings';
 import type { AccessRegister } from '../accessRegister';
 import { KeyedLock } from '../keyedLock';
-import { isPeopleAction, type PeoplePayload } from '../tools/peopleSchemas';
+import { isPeopleAction, type CardPerson, type PeoplePayload } from '../tools/peopleSchemas';
 import { inviteRight } from '../linear/peopleFacts';
 import { setsOwnCountry } from '../register/ownCountry';
 import { PlaceRefused, runPeopleCard } from './linearPeople';
@@ -56,6 +56,7 @@ import {
   stepsToRun,
   type ActionPayload,
   type BatchPayload,
+  cardPerson,
   type CardItem,
   type CardState,
   type ChatActionPayload,
@@ -401,6 +402,10 @@ export interface CardUnderChange {
   origins: BoundTo;
   /** A routine card as data: what the change does not name stays as it is. */
   routine?: RoutinePayload;
+  /** The message of the card. */
+  messageId: number;
+  /** Whom a card about somebody's Linear access or an invite is for, as it is stored. */
+  person?: CardPerson;
 }
 
 /** The toast for a press, and the work that follows once the press is answered: for "Do it", with how the card ended. */
@@ -864,6 +869,8 @@ export class ActionService {
       card: this.shownWords(payload),
       origins: joinOrigins(origins),
       ...(payload.kind === 'save_routine' ? { routine: payload } : {}),
+      messageId: row.cardMessageId,
+      ...(isPeopleAction(payload) || payload.kind === 'linear_invite' ? { person: cardPerson(payload) } : {}),
     };
   }
 
