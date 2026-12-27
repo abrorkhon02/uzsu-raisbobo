@@ -2,9 +2,9 @@
 // opens lies on top of this one, which stays underneath. It holds counts and states only, stored and logged nowhere.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { movement } from './feedbackShared.js?v=4babe0df6850';
-import { mount } from './markdown.js?v=5b6729f1ffaf';
-import { whenOf } from './routines.js?v=95b618b686fa';
+import { movement } from './feedbackShared.js?v=486d2c3d312a';
+import { mount } from './markdown.js?v=f1ed1ba8442e';
+import { whenOf } from './routines.js?v=a6572d973b8a';
 
 /** Each group with its rows as [name, glyph, label]. */
 const GROUPS = [

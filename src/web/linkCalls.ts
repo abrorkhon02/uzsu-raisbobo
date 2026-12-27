@@ -1,8 +1,8 @@
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { berlinDate, type IsoDate } from '../clock';
+import { appAddress, type AppAddress } from '../format/appLinks';
 import type { LinearIssue } from '../linear/types';
 import { logError } from '../logger';
-import { notionPageOnWeb } from '../notion/link';
 import type { PageReader } from '../notion/view';
 import { formatDueDate } from '../reminders/dates';
 import { snapshotOf } from '../reminders/issues';
@@ -14,25 +14,6 @@ import { REFUSED, statusOfState } from './taskCalls';
 export const LINK_ACTIONS = ['link_target'] as const;
 export type LinkAction = (typeof LINK_ACTIONS)[number];
 export const isLinkAction = (action: string): action is LinkAction => (LINK_ACTIONS as readonly string[]).includes(action);
-
-const ADDRESS_MAX = 2048;
-/** The path of one Linear task: the workspace, `issue`, the identifier and maybe the title written out. */
-const TASK_PATH = /^\/([^/]+)\/issue\/([A-Za-z0-9]+-\d+)(?:\/[^/]*)?\/?$/;
-
-type Address = { kind: 'task'; workspace: string; identifier: string } | { kind: 'page'; id: string };
-
-/** What the address of a link may stand for in the app; null for anything else. */
-function addressOf(value: unknown): Address | null {
-  if (typeof value !== 'string' || value.length > ADDRESS_MAX || !URL.canParse(value)) return null;
-  const url = new URL(value);
-  if (url.protocol !== 'https:' || url.port !== '' || url.username !== '' || url.password !== '') return null;
-  if (url.hostname === 'linear.app') {
-    const task = TASK_PATH.exec(url.pathname);
-    return task === null ? null : { kind: 'task', workspace: task[1]!.toLowerCase(), identifier: task[2]!.toUpperCase() };
-  }
-  const id = notionPageOnWeb(value);
-  return id === undefined || id === 'unknown' ? null : { kind: 'page', id };
-}
 
 /** The workspace a task stands in, as its own address names it. */
 const workspaceOf = ({ url }: LinearIssue): string => new URL(url).pathname.split('/')[1]?.toLowerCase() ?? '';
@@ -55,7 +36,7 @@ export interface LinkCallDeps {
 export function linkCalls({ answer, mayCall }: LinkCallDeps): Record<LinkAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
   const { access, logger, clock, notionView } = answer;
 
-  const task = async (userId: number, { workspace, identifier }: Address & { kind: 'task' }): Promise<ChatOutcome> => {
+  const task = async (userId: number, { workspace, identifier }: AppAddress & { kind: 'task' }): Promise<ChatOutcome> => {
     const owner = await taskOwner(answer, userId);
     // Two workspaces may share a team key, so each is asked by its name and the task's own address picks the one meant.
     const labels = answer.tasks.linear.workspaceLabels?.() ?? [];
@@ -81,7 +62,7 @@ export function linkCalls({ answer, mayCall }: LinkCallDeps): Record<LinkAction,
     link_target: (userId, { url }) =>
       admitted(access, userId, async (rank) => {
         if (!mayCall(userId)) return { kind: 'limited' };
-        const address = addressOf(url);
+        const address = appAddress(url);
         if (address === null) return REFUSED;
         try {
           return address.kind === 'task' ? await task(userId, address) : await page({ userId, rank }, address.id);

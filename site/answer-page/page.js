@@ -4,13 +4,13 @@
 
 import { feedbackWords } from './common.js?v=98a0073fd3a5';
 import './press.js?v=28a8f0ff262c';
-import { linkOf, linkQuestion, openLink } from './links.js?v=a5105e68c01c';
+import { linkOf, linkQuestion, openLink } from './links.js?v=315870f5fbf1';
 import { farewell } from './motion.js?v=35a6a3d6c143';
-import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=5b6729f1ffaf';
+import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=f1ed1ba8442e';
 import { FOLLOWUP_KEY, followUpEntry, keyShaped, takeFromChat } from './handoff.js?v=a2e088128397';
 import { pageHold } from './layers.js?v=25f450368393';
-import { sourceLayers, sourceRow } from './sources.js?v=a6f3ddb64193';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=fd43c3e7e5d3';
+import { sourceLayers, sourceRow } from './sources.js?v=1b99e0e8d4d1';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=2ba91787e522';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=a2e088128397';
 

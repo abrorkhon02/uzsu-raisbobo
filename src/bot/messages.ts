@@ -1080,6 +1080,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
         text: reply.text,
         sources,
         tier,
+        taskRows: true,
         ...(options.memberPage ? { memberPage: options.memberPage } : {}),
         // A code answer is judged on the text that goes out and is recorded; the one owner of the rule is `withholdAnswer`.
         ...(reply.code === true ? { screen: { refuses: withholdAnswer, withheld: CODE_WITHHELD_NOTICE } } : {}),

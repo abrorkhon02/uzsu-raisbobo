@@ -1,7 +1,7 @@
 // What the list and the page of a task share about changing one: what it shows and may be changed to (the call
 // `task_choices`), what a pick does, the line for what did not go through and the note with Undo.
 
-import { openLink } from './links.js?v=a5105e68c01c';
+import { openLink } from './links.js?v=315870f5fbf1';
 import { taskChanges } from './taskChanges.js?v=6c3a2b163853';
 import { isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=56c49497bfc0';
 

@@ -29,6 +29,10 @@ export const SAVE_QUESTION = 'Confidential for leadership, or shareable with mem
 export const DETAILS_TITLE = 'Details:';
 /** The button under a summary whose full answer is on a page. */
 export const OPEN_FULL_ANSWER_BUTTON = 'Open full answer';
+/** The buttons under an answer for a task or a page the app may show: both ways in a row that stands alone, else beside its name. */
+export const OPEN_IN_RAIS_BUTTON = 'Open in Rais';
+export const OPEN_IN_BROWSER_BUTTON = 'Open in browser';
+export const BROWSER_BUTTON = 'Browser';
 export const OPEN_IN_ADMIN = 'Open in admin';
 
 /** The private line to the owner when a registered group got a new Telegram id. */

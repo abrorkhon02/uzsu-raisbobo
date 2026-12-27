@@ -5,13 +5,13 @@
 // logged; a comment not sent yet is kept while the app is open.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf, movement } from './feedbackShared.js?v=4babe0df6850';
+import { dayOf, movement } from './feedbackShared.js?v=486d2c3d312a';
 import { glyph, make } from './formSheet.js?v=8fea11bd0aad';
-import { linkOf, openLink } from './links.js?v=a5105e68c01c';
-import { mount, parseInline, readBlocks } from './markdown.js?v=5b6729f1ffaf';
+import { linkOf, openLink } from './links.js?v=315870f5fbf1';
+import { mount, parseInline, readBlocks } from './markdown.js?v=f1ed1ba8442e';
 import { outcomeOf } from './taskChanges.js?v=6c3a2b163853';
 import { finePointer, initials } from './taskParts.js?v=56c49497bfc0';
-import { chipNode } from './taskSurface.js?v=4d67ef656785';
+import { chipNode } from './taskSurface.js?v=39dcc8fc439c';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;

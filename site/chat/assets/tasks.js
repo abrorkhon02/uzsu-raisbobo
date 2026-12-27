@@ -5,14 +5,14 @@
 // `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf, movement } from './feedbackShared.js?v=4babe0df6850';
-import { mount } from './markdown.js?v=5b6729f1ffaf';
-import { taskPage } from './task.js?v=582b06d492e9';
-import { taskActions } from './taskActions.js?v=b7493c552634';
+import { dayOf, movement } from './feedbackShared.js?v=486d2c3d312a';
+import { mount } from './markdown.js?v=f1ed1ba8442e';
+import { taskPage } from './task.js?v=20b923d98485';
+import { taskActions } from './taskActions.js?v=34eed8817232';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bf4f6633bbb6';
-import { taskForms } from './taskForms.js?v=d72e11753f21';
+import { taskForms } from './taskForms.js?v=e5a97cdedb1e';
 import { isClosed, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=56c49497bfc0';
-import { taskSurface } from './taskSurface.js?v=4d67ef656785';
+import { taskSurface } from './taskSurface.js?v=39dcc8fc439c';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);

@@ -2,9 +2,9 @@
 // choice beside it; else a sheet holds the menu, and a choice takes its place with a way back. The same choices open
 // alone from a chip. It asks its `subject` what may be chosen and what stands now, and tells it what was picked.
 
-import { dayOf } from './feedbackShared.js?v=4babe0df6850';
+import { dayOf } from './feedbackShared.js?v=486d2c3d312a';
 import { glyph, make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
-import { mount } from './markdown.js?v=5b6729f1ffaf';
+import { mount } from './markdown.js?v=f1ed1ba8442e';
 import { appear, takeOff } from './motion.js?v=35a6a3d6c143';
 import { plain } from './taskFilter.js?v=bf4f6633bbb6';
 import { glide, menuAim } from './taskMotion.js?v=f3947cf0610c';

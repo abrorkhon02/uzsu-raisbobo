@@ -509,6 +509,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'A task number in an answer is a link when the answer has that task among its links.',
     ],
   },
+  {
+    id: '2026-12-27-3',
+    version: '0.43',
+    date: '2026-12-27',
+    title: 'Open in Rais from under a message',
+    items: [
+      'Under an answer in Telegram, buttons now open one of your tasks or a Notion page in Rais or in the browser, as you choose.',
+      'When Rais can’t show you that task or page, it says so and offers the browser.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

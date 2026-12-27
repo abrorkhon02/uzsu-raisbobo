@@ -37,7 +37,8 @@ import { telegramFetcher, type FileFetcher } from './bot/attachments';
 import { messageComposer } from './bot/messages';
 import type { AnswerTurnDeps } from './bot/answerTurn';
 import type { MemberPage } from './format/sources';
-import { raisUrl } from './pages/answerPages';
+import { raisUrl, targetLink } from './pages/answerPages';
+import { startValue } from './format/appLinks';
 import { filterPlainLinks, telegramTargets, unaskedPolicy, withBotUsername, type TelegramTargets } from './format/links';
 import { pollComposer } from './bot/polls';
 import { recorder } from './bot/recorder';
@@ -275,7 +276,13 @@ export function createApp(options: AppOptions): App {
     people: options.people,
     ...(options.door === undefined ? {} : { doorChatId: options.door.memberChatId }),
   });
-  const delivery = new AnswerDelivery({ api: bot.api, access, reads: memory, store: options.store, clock, logger, sleep: options.sleep ?? realSleep });
+  /** The bot's own username; undefined until the bot has started. */
+  const botUsername = (): string | undefined => (bot.isInited() ? bot.botInfo.username : undefined);
+  const appButton = (address: string, isPrivate: boolean) => {
+    const value = startValue(address);
+    return value === null ? null : targetLink({ origin: options.pages?.origin, shortName: options.pages?.shortName, botUsername: botUsername(), value, isPrivate });
+  };
+  const delivery = new AnswerDelivery({ api: bot.api, access, reads: memory, store: options.store, clock, logger, sleep: options.sleep ?? realSleep, appButton });
   // Our own chats for the link rule: every configured chat id and the configured t.me links.
   const linkTargets = telegramTargets(
     [options.groupChatId, ...register.groups.map((group) => group.chatId), ...(options.door ? [options.door.memberChatId] : [])],
@@ -400,8 +407,6 @@ export function createApp(options: AppOptions): App {
   const toolFeatures = { knowledge: notion, calendar: meetings !== null, code: codeAgent !== null, ideas: ideasOn, feedback: feedback !== null };
   const webSearchDailyPerUser = options.webSearchDailyPerUser ?? DEFAULT_WEB_SEARCH_DAILY_PER_USER;
   const webSearchOn = webSearchDailyPerUser > 0;
-  /** The bot's own username; undefined until the bot has started. */
-  const botUsername = (): string | undefined => (bot.isInited() ? bot.botInfo.username : undefined);
   const filterSummaryText = (text: string): string => {
     const links = unaskedPolicy(withBotUsername(linkTargets, botUsername()));
     return truncate(filterPlainLinks(text, links), TELEGRAM_MAX_TEXT);

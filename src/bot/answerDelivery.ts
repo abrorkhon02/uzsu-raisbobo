@@ -2,7 +2,7 @@ import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import { TIER_RANK, type Access, type DecisionLookups } from '../access';
 import type { Clock } from '../clock';
 import type { AnswerSource } from '../format/answer';
-import { plainPieces, rejectedHtml, renderAnswer, type AnswerRender } from '../format/deliver';
+import { plainPieces, rejectedHtml, renderAnswer, type AnswerRender, type PageButton } from '../format/deliver';
 import { htmlToPlain } from '../format/html';
 import { logError, type Logger } from '../logger';
 import type { AnswerRank, Store } from '../store/types';
@@ -80,6 +80,8 @@ export interface AnswerDeliveryDeps {
   clock: Clock;
   logger: Logger;
   sleep: Sleep;
+  /** The button that opens the app at what an address leads to (`AnswerRender.appButton`), by whether the chat is private. */
+  appButton?: (address: string, isPrivate: boolean) => PageButton | null;
 }
 
 /** One message to send: its HTML when it has any, the plain pieces sent instead, and the keyboard of its last piece. */
@@ -130,7 +132,8 @@ export class AnswerDelivery {
       if (payload.kind === 'edit') {
         result = await this.edit(audience, chatId, payload, acknowledged);
       } else {
-        const messages = outgoingOf(payload);
+        const { appButton } = this.deps;
+        const messages = outgoingOf(payload.kind === 'answer' && appButton !== undefined ? { ...payload, appButton: (address) => appButton(address, chatId > 0) } : payload);
         if (messages.withheld) this.deps.logger.info({ event: 'answer_output_withheld' }, 'answer withheld by its output screen');
         const notes = payload.kind === 'answer' && audience.kind === 'private' ? payload.notes : undefined;
         result = await this.send(audience, chatId, placement, messages.messages, notes, acknowledged, (outcome) => {

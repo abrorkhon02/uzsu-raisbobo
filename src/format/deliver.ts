@@ -1,8 +1,9 @@
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import type { Logger } from '../logger';
 import type { pageLink } from '../pages/answerPages';
-import { parseAnswer, sourceButtons, type AnswerSource, type AnswerTier } from './answer';
-import { DETAILS_TITLE, OPEN_FULL_ANSWER_BUTTON } from '../copy';
+import { MAX_SOURCE_BUTTON_CHARS, MAX_SOURCES, parseAnswer, sourceButtons, type AnswerSource, type AnswerTier, type SourceButton } from './answer';
+import { appAddress } from './appLinks';
+import { BROWSER_BUTTON, DETAILS_TITLE, OPEN_FULL_ANSWER_BUTTON, OPEN_IN_BROWSER_BUTTON, OPEN_IN_RAIS_BUTTON } from '../copy';
 import { escapeText, expandableQuote, htmlToPlain, toPlainText, toTelegramHtml } from './html';
 import { splitMessage, truncate, visibleLength, TELEGRAM_MAX_TEXT } from '../text';
 import { filterLinks, filterPlainLinks, withinEntityLimit, type LinkPolicy } from './links';
@@ -105,8 +106,12 @@ export interface AnswerRender {
   memberPage?: MemberPage;
   /** A post, which a whole group reads: its sources are judged as a member's; see `SourceReader`. */
   posted?: boolean;
+  /** The answer to a person's question, whose Linear tasks get their own rows (`taskButtons`); never set for what nobody asked. */
+  taskRows?: true;
   /** The link rule of this answer: every part sent, HTML and plain, passes it. */
   links: LinkPolicy;
+  /** The button that opens the app at what a source's or a task's address leads to, or null; set by the delivery, which knows the chat. */
+  appButton?: (address: string) => PageButton | null;
   /** The output screen of this answer, when it has one; see `renderAnswer`. */
   screen?: OutputScreen;
   /** A long answer already stored as a page (`keepAnswer`): only its summary is sent, with the page button; see `renderAnswer`. Never set with a screen. */
@@ -190,7 +195,9 @@ export function renderAnswer(render: AnswerRender, text: string, sources: readon
     if (outgoing.some(refuses)) return { messages: [message(escapeText(withheld), withheld)], withheld: true };
   }
   const sent = [...lead, ...rest].map(linked).join('\n');
-  const keyboard = (): InlineKeyboard | undefined => sourceKeyboard(listedSources(sources, { tier, memberPage: render.memberPage, posted: render.posted }, sent), paged?.button);
+  const tasks = render.taskRows === true ? taskButtons(sent) : [];
+  const keyboard = (): InlineKeyboard | undefined =>
+    sourceKeyboard(tasks, listedSources(sources, { tier, memberPage: render.memberPage, posted: render.posted }, sent), paged?.button, render.appButton);
   const messages = [
     ...lead.map((html) => message(linked(html), plainText(html))),
     ...rest.map((html, index) =>
@@ -200,18 +207,61 @@ export function renderAnswer(render: AnswerRender, text: string, sources: readon
   return { messages, withheld: false };
 }
 
-/** The inline keyboard of the page button, when there is one, and the source links, one button per row; undefined when there are none. */
-function sourceKeyboard(sources: readonly AnswerSource[], page?: PageButton): InlineKeyboard | undefined {
-  const buttons = sourceButtons(sources);
+/** A link as the sent HTML writes it: its target, and its text with the tags inside. */
+const ANCHOR = /<a href="([^"]*)">([\s\S]*?)<\/a>/g;
+/** A link text that is an address of Linear says nothing a name could use. */
+const BARE_ADDRESS = /^(?:https?:\/\/)?linear\.app\/\S*$/i;
+
+/** How a task's row is named: its key, and what the link's text says beside the key. */
+function taskName(key: string, text: string): string {
+  const said = text.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const more = BARE_ADDRESS.test(said)
+    ? ''
+    : said
+        .replace(new RegExp(`^[\\[(]?${key}(?![\\p{L}\\p{N}])[\\])]?[\\s:,·|\\p{Pd}]*`, 'iu'), '')
+        .replace(new RegExp(`[\\s:,·|\\p{Pd}]*[\\[(]?(?<![\\p{L}\\p{N}])${key}[\\])]?$`, 'iu'), '');
+  return /[\p{L}\p{N}]/u.test(more) ? `${key}: ${more}` : key;
+}
+
+/**
+ * One button for each Linear task the sent HTML links, in the order of the text. None when it links more tasks than a
+ * message lists sources: their links in the text stay.
+ */
+function taskButtons(html: string): SourceButton[] {
+  const tasks = new Map<string, SourceButton>();
+  for (const [, href, text] of html.matchAll(ANCHOR)) {
+    const url = htmlToPlain(href!);
+    const address = appAddress(url);
+    if (address?.kind !== 'task') continue;
+    const task = `${address.workspace}/${address.identifier}`;
+    if (!tasks.has(task)) tasks.set(task, { text: truncate(taskName(address.identifier, htmlToPlain(text!)), MAX_SOURCE_BUTTON_CHARS), url });
+  }
+  return tasks.size > MAX_SOURCES ? [] : [...tasks.values()];
+}
+
+/**
+ * The inline keyboard of the page button, when there is one, and the rows of the tasks and then the sources, together at
+ * most MAX_SOURCES rows; undefined when there is nothing to show. What the app may show has two buttons in its row:
+ * the app first, then the browser. A task has a row only with the app's button, since its link stands in the text.
+ */
+function sourceKeyboard(tasks: readonly SourceButton[], sources: readonly AnswerSource[], page?: PageButton, appButton?: AnswerRender['appButton']): InlineKeyboard | undefined {
+  const withApp = (button: SourceButton) => ({ ...button, app: appButton?.(button.url) ?? null });
+  const buttons = [...tasks.map(withApp).filter(({ app }) => app !== null), ...sourceButtons(sources).map(withApp)].slice(0, MAX_SOURCES);
   if (buttons.length === 0 && page === undefined) return undefined;
   const keyboard = new InlineKeyboard();
+  const open = ({ kind, url }: PageButton, words: string): InlineKeyboard => (kind === 'web_app' ? keyboard.webApp(words, url) : keyboard.url(words, url));
   if (page !== undefined) {
-    if (page.kind === 'web_app') keyboard.webApp(OPEN_FULL_ANSWER_BUTTON, page.url);
-    else keyboard.url(OPEN_FULL_ANSWER_BUTTON, page.url);
+    open(page, OPEN_FULL_ANSWER_BUTTON);
     if (buttons.length > 0) keyboard.row();
   }
-  for (const [index, button] of buttons.entries()) {
-    keyboard.url(button.text, button.url);
+  // Alone, "Open in Rais" can only mean the one; beside any other row, each is named.
+  const alone = buttons.length === 1;
+  for (const [index, { text, url, app }] of buttons.entries()) {
+    if (app === null) keyboard.url(text, url);
+    else {
+      open(app, alone ? OPEN_IN_RAIS_BUTTON : text);
+      keyboard.url(alone ? OPEN_IN_BROWSER_BUTTON : BROWSER_BUTTON, url);
+    }
     if (index < buttons.length - 1) keyboard.row();
   }
   return keyboard;
