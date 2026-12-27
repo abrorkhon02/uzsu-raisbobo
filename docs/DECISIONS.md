@@ -1442,9 +1442,9 @@ Decision: a task in My tasks gets quick actions on right click (long press on a 
 Decided by: owner (the menu and the changes); rights, undo and the line in Linear follow from the walk through (briefs/task-actions.md). Why: "add all basic missing functionalities like labels changing, assignee changing, deadline changing, priority changing etc". Extends D-155.
 Added by the owner the same evening: "also deleting tasks too", "and whatever's missing that should be logically there": deleting (for the eight leaders of D-135, with a question and Undo), canceling, editing title and text, a new task from the page.
 Rules out for now: several tasks at once, other people's tasks, moving to another team.
-Status: changing, giving away, canceling, editing and making tasks are in this PR. Deleting is not built yet: it comes as a step of its own, for the eight leaders of D-135.
+Status: drawing approved by the owner the same evening ("yup!") with five changes: Delete in red, main buttons in the app's blue, a way back to the menu on the phone, a grey mark for urgent and high tasks in the list, the box of names as tall as its names. Changing, giving away, canceling, editing and making tasks are in this PR. Deleting is not built yet: it comes as a step of its own, for the eight leaders of D-135.
 
 ### D-198 2026-12-26 A reply to a waiting card corrects that card
 Decision: a reply to the person's own waiting card takes that card away when the new card is that card corrected, and a single asterisk at the start or end of a message counts as a correction. A request of its own leaves both cards. The model that writes the new card states which of the two it is, in a field that counts in such a reply only, and the code guards it: the person's own card, still waiting, the same kind of action, no fewer actions unless the words take one out. Without that word only a certain correction takes the old card away. In doubt both stay.
 Decided by: owner (reported as a bug, UZSP-127 and UZSP-128 out of one request). Why: "bug, old card worked after sending the corrected one". Overrules: D-103 where a plain reply went by its words alone. Rejected: word lists for replies, since two rounds of them still read ordinary sentences wrong both ways.
-Status: in this PR.
+Status: done, live since 2026-12-27 with #194.
