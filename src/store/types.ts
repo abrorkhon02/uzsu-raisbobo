@@ -1007,6 +1007,8 @@ export interface Store extends ReminderStore {
   /** Removes an action whose card could not be posted. */
   deletePending(id: string): Promise<void>;
   getPending(id: string): Promise<PendingAction | null>;
+  /** The action whose card is this message of this chat, or null. */
+  getPendingByCardMessage(chatId: number, messageId: number): Promise<PendingAction | null>;
   /**
    * The cards in the person's private chat that run or wait, or that ended or ran out of time after `endedSince`, and
    * were asked for in this conversation, oldest first. The question a card answers tells the conversation: one asked in Telegram is of the main chat, and a card

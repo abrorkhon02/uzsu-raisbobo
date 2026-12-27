@@ -674,6 +674,48 @@ export const CALENDAR_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['crea
 /** The Notion write tools, exec tier only: each posts a card and writes on the press. */
 export const NOTION_WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['notion_create_page', 'notion_append', 'notion_update_property']);
 
+/** The tools that can put up a confirmation card. */
+const CARD_TOOLS: ReadonlySet<string> = new Set<ToolName>([
+  ...WRITE_TOOLS,
+  ...POLL_WRITE_TOOLS,
+  ...NOTION_WRITE_TOOLS,
+  'linear_invite',
+  'save_to_knowledge',
+  'forget_message',
+  'set_reminder',
+  'set_routine',
+  'create_meeting',
+  'update_meeting',
+  'cancel_meeting',
+  'propose_idea',
+]);
+
+/**
+ * In a reply to a card of the asker, the model says with each card what it is: that card put right, or a request of its
+ * own. The word can end that one waiting card and nothing else.
+ */
+const REPLY_MEANS_FIELD = 'new_card';
+const REPLY_MEANS = ['corrected_version', 'own_request'] as const;
+export type ReplyMeans = (typeof REPLY_MEANS)[number];
+const REPLY_MEANS_WHEN = 'Set it when their message replies to a card of yours, and leave it out otherwise.';
+
+/** The tools with the field on each that can put up a card. */
+export const withReplyMeans = (tools: readonly Anthropic.Tool[]): Anthropic.Tool[] =>
+  tools.map((tool) => {
+    if (!CARD_TOOLS.has(tool.name)) return tool;
+    const { properties } = tool.input_schema as { properties?: object };
+    const schema = { ...tool.input_schema, properties: { ...properties, [REPLY_MEANS_FIELD]: { type: 'string', enum: [...REPLY_MEANS], description: REPLY_MEANS_WHEN } } };
+    return { ...tool, input_schema: schema };
+  });
+
+/** A call's input without the field, which no tool reads, and the model's word when it is one of the two. */
+export function takeReplyMeans(input: unknown): { input: unknown; means?: ReplyMeans } {
+  if (typeof input !== 'object' || input === null || !(REPLY_MEANS_FIELD in input)) return { input };
+  const { [REPLY_MEANS_FIELD]: said, ...rest } = input as Record<string, unknown>;
+  const means = REPLY_MEANS.find((word) => word === said);
+  return { input: rest, ...(means === undefined ? {} : { means }) };
+}
+
 export function isToolName(name: string): name is ToolName {
   return Object.prototype.hasOwnProperty.call(inputSchemas, name);
 }

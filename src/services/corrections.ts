@@ -1,10 +1,12 @@
 import type { ListedCard, PendingKind } from '../store/types';
 import { stepPayload, type ActionPayload } from '../tools/actions';
+import type { ReplyMeans } from '../tools/definitions';
 
-// Which waiting card a new card corrects. Decided here from the two payloads and the asker's own words, never by the
-// model: a card takes the place of an earlier one when it writes everything the earlier one would on the same existing
-// thing, when the asker's words correct it for certain, or when the asker changes that card or replies to it and the new
-// one is its new version. When in doubt both cards stay: an extra card costs a press, a lost one costs the request.
+// Which waiting card a new card corrects. Decided here from the two payloads and the asker's own words: a card takes the
+// place of an earlier one when it writes everything the earlier one would on the same existing thing, when the asker's
+// words correct it for certain, when the asker changes that card and the new one is its new version, or when the asker
+// replies to it and the model that writes the new one says it is that card corrected, which the code guards. When in
+// doubt both cards stay: an extra card costs a press, a lost one costs the request.
 
 /** One thing a card writes: what it is about, and which parts of it the card sets. */
 interface Write {
@@ -122,15 +124,11 @@ const starred = (words: string): boolean => {
   return text.split('*').length === 2 && (/^\*[\p{L}\p{N}]/u.test(text) || /[\p{L}\p{N}.!?)"'’”]\*$/u.test(text));
 };
 const opensCorrection = (words: string): boolean => OPENS_CORRECTION.test(words) || starred(words);
-/** "make it ...", "move that ...": a command about something already said. */
-const COMMANDS_BACK = '(?:make|change|move|set|put|push|switch|rename|call|assign) (?:it|that|this|them)';
-const POINTING = `instead|${COMMANDS_BACK}|actually|stattdessen|lieber|вместо|лучше`;
 /** Wording that may point back at a card, or belong to a request of its own ("new task: order badges, put it in UK OPS"). */
-const POINTS_BACK = new RegExp(word(`${POINTING}|not|wait|no|nicht|не|emas`), 'iu');
-/** As `POINTS_BACK` without the bare negations, which a request of its own has as often ("don't forget to buy tea"). */
-const POINTS_AT = new RegExp(word(POINTING), 'iu');
-/** A reply that opens with such a command means the card replied to, whatever it goes on to name. */
-const OPENS_COMMAND = new RegExp(`^[^\\p{L}\\p{N}]*${word(COMMANDS_BACK)}`, 'iu');
+const POINTS_BACK = new RegExp(
+  word("instead|(?:make|change|move|set|put|push|switch|rename|call|assign) (?:it|that|this|them)|not|wait|no|actually|stattdessen|lieber|nicht|вместо|лучше|не|emas"),
+  'iu',
+);
 const ADDS = new RegExp(word("also|another|too|as well|one more|second one|auch|noch|zusätzlich|yana|ham|тоже|ещё|еще|также"), 'iu');
 /** Wording of a request of its own, whatever the message opens with: "sorry, forgot: create a task ...", "no, that one is fine. now create ...". */
 const ASKS_ANEW = new RegExp(
@@ -143,8 +141,6 @@ const ASKS_TO_ADD = new RegExp(word("add|adding|hinzu\\p{L}*|füg\\p{L}*|ergänz
 const JOINING = word('and|plus|und|и|va|ва|hamda|ҳамда');
 const JOINS = new RegExp(JOINING, 'iu');
 const OPENS_JOINING = new RegExp(`^[^\\p{L}\\p{N}]*${JOINING}`, 'iu');
-/** Wording that asks for the same again beside what is there: "same for Lena". */
-const ASKS_SAME = new RegExp(word('same|ditto|(?:das|die|der)selbe\\p{L}*|gleiche[nrs]?|то же|то самое|так(?:ой|ую|ое|ие) же|так же|xuddi|худди'), 'iu');
 /** Wording that takes something out of a list: "remove Oyatullo", "without the badges". The Uzbek ending "siz" is "without" after a name, and "you" after a verb ("qilasiz"). */
 const TAKES_OUT = new RegExp(
   word("remove|delete|drop|without|except|exclude|leave out|take out|(?:leave|take) \\p{L}+ out|entfern\\p{L}*|streich\\p{L}*|lösch\\p{L}*|ohne|außer|убер\\p{L}*|удал\\p{L}*|без|кроме|olib tashla\\p{L}*|o[ʻʼ'‘’`]?chir\\p{L}*|[\\p{L}ʻʼ'‘’`]+(?<![ay]|yap|[iu]b|[gkq]an)siz|олиб ташла\\p{L}*|ўчир\\p{L}*|\\p{L}+(?<![аяй]|яп|[иу]б|[гкқ]ан)сиз"),
@@ -248,22 +244,25 @@ function sharesPart(next: ActionPayload, old: ActionPayload): boolean {
 }
 
 /**
- * The card of the asker that their message means: the one it changes, as the Mini App names it (`change`), the one it
- * replies to (`reply`), or the newest one, which the turn told the model the words mean (`words`).
+ * The card of the asker that their message means: the one it changes, as the Mini App names it, the one it replies to,
+ * or the newest one, which the turn told the model the words mean.
  */
-export interface MeantCard {
-  /** Null for a reply to a card that is not there to be replaced: an ended one, or one that is not the asker's here. */
-  cardId: string | null;
-  /** What each of its actions is about, in order, as the asker was shown it. */
-  titles: readonly string[];
-  by: 'change' | 'reply' | 'words';
-}
+export type MeantCard =
+  /** `titles`: what each of its actions is about, in order, as the asker was shown it. */
+  | { by: 'change'; cardId: string; titles: readonly string[] }
+  /** `payload`: the card as it stood when the turn began, since a press clears its row. */
+  | { by: 'reply'; cardId: string; payload: ActionPayload }
+  /** A reply to a card that is not there to be replaced: an ended one, or one that is not the asker's here. */
+  | { by: 'reply'; cardId: null }
+  | { by: 'words'; cardId: string };
 
 /** A card not posted yet. */
 export interface NextCard {
   payload: ActionPayload;
-  /** What each of its actions is about, as `MeantCard.titles`. */
+  /** What each of its actions is about, as the asker is shown it. */
   titles: readonly string[];
+  /** Unset outside a reply to a card of the asker, and when the model did not say it readably. */
+  means?: ReplyMeans | undefined;
 }
 
 type Step = Exclude<ActionPayload, { kind: 'linear_batch' }>;
@@ -355,15 +354,10 @@ function sameInvite(next: readonly Step[], steps: readonly Step[]): boolean {
   return invites(steps).every((old) => invites(next).some((step) => step.email.toLowerCase() === old.email.toLowerCase() || (step.teamId === old.teamId && step.projectId === old.projectId)));
 }
 
-/** Whether a step of `next` acts on an existing thing that one of `steps` acts on. */
-function actsOnOneOf(next: readonly Step[], steps: readonly Step[]): boolean {
-  const things = steps.map(thingOf).filter((thing) => thing !== null);
-  return next.some((step) => things.includes(thingOf(step)!));
-}
-
 /** Whether `steps` act on existing things only and `next` on none of them: then `next` is a request of its own. */
 function onOtherThings(next: readonly Step[], steps: readonly Step[]): boolean {
-  return !steps.map(thingOf).includes(null) && !actsOnOneOf(next, steps);
+  const things = steps.map(thingOf);
+  return !things.includes(null) && !next.some((step) => things.includes(thingOf(step)));
 }
 
 /**
@@ -375,12 +369,11 @@ function sharesThing(next: ActionPayload, old: ActionPayload): boolean {
   return stepsOf(next).some((step) => things.includes(thingOf(step))) && sameInvite(stepsOf(next), stepsOf(old));
 }
 
-/** Whether every title of `old` stands in one of `next`, each in its own: as it is, or with more said after it. */
+/** Whether every title of `old` is among those of `next`, each as often. */
 function holdsTitles(next: readonly string[], old: readonly string[]): boolean {
   const free = next.map(plain);
   return old.map(plain).every((title) => {
-    const same = free.indexOf(title);
-    const at = same >= 0 ? same : free.findIndex((other) => other.startsWith(`${title} `));
+    const at = free.indexOf(title);
     if (at >= 0) free.splice(at, 1);
     return at >= 0;
   });
@@ -414,38 +407,41 @@ function newVersion(next: ActionPayload, nextTitles: readonly string[], old: Act
   return steps.some((step) => families.has(familyOf(step.kind))) && steps.length >= stepsOf(old).length - leftOut;
 }
 
-/** Whether both are a card of one kind of action that sets a part in common. */
-const alike = (next: ActionPayload, old: ActionPayload): boolean => familyOf(old.kind) === familyOf(next.kind) && sharesPart(next, old);
-
-/** Whether the words of a reply ask for one more thing beside the card replied to. */
-const asksForOneMore = (words: string): boolean => [ADDS, ASKS_ANEW, ASKS_TO_ADD, ASKS_SAME, OPENS_JOINING].some((asks) => asks.test(words));
-
 /**
- * Whether `next` takes the place of the card `old` the asker replied to, which showed `titles`. A reply may as well be a
- * request of its own, so it needs a sign that its words are about that card: they open as a correction or carry the
- * asterisk, point back by more than a negation, take something out of its list, or `next` keeps its titles or acts on a
- * thing it acts on. Then
- * `next` has to be its new version, as for a change, or the words a certain correction with a card of its kind that holds
- * no fewer actions.
+ * Whether `next` is the card `old` the asker replied to, put right. The model that wrote `next` says so; without its word
+ * only a certain correction does. Either way `next` holds each kind of action of `old` as often, unless the words take one
+ * out, and then none of another kind.
  */
-function correctsReplied(next: ActionPayload, nextTitles: readonly string[], old: ActionPayload, titles: readonly string[], words: string): boolean {
-  if (asksForOneMore(words)) return false;
-  const wording = correction(words, next);
-  const about = wording === 'certain' || (wording === 'pointing' && POINTS_AT.test(words)) || OPENS_COMMAND.test(words) || holdsTitles(nextTitles, titles) || actsOnOneOf(stepsOf(next), stepsOf(old)) || leavesOut(next, old, words);
-  if (!about) return false;
-  return newVersion(next, nextTitles, old, titles, words) || (wording === 'certain' && alike(next, old) && stepsOf(next).length >= stepsOf(old).length);
+function correctsReplied({ payload: next, means }: NextCard, old: ActionPayload, words: string): boolean {
+  const certain = correction(words, next) === 'certain' && !ASKS_ANEW.test(words);
+  if (means === 'own_request' || (means === undefined && !certain)) return false;
+  const kinds = (payload: ActionPayload): string[] => stepsOf(payload).map((step) => familyOf(step.kind));
+  const before = kinds(old);
+  const after = kinds(next);
+  if (TAKES_OUT.test(words) || stepsOf(old).some((step) => step.kind === 'create_issue' && saysWithout(words, step.assigneeName))) return after.every((kind) => before.includes(kind));
+  return before.every((kind) => {
+    const at = after.indexOf(kind);
+    if (at >= 0) after.splice(at, 1);
+    return at >= 0;
+  });
+}
+
+/** Whether `next` takes the place of the card `old` the asker replied to: it is that card put right, or writes all of it on the same existing thing. */
+export function takesReplied(next: NextCard, old: ActionPayload, words: string): boolean {
+  return covers(next.payload, old)?.named === false || correctsReplied(next, old, words);
 }
 
 /**
  * The waiting cards, oldest first, that a new card of the turn `questionId` takes the place of. When the message changes
  * a card or replies to one, `meant`, the words are about that one, so they correct no other: beside it only a card the new
  * one writes all of goes. The card under change goes when the new one is its new version (`newVersion`), the card replied
- * to when the reply is about it too (`correctsReplied`).
+ * to by `takesReplied`.
  * Words alone correct only a card posted after `wordsSince` and the card the turn told the model they mean; one the new
  * card writes all of goes however long it waits. The named one, once older, goes by words that open as a correction only
  * when the new card is for the same thing: by then "no, ..." may start another request.
  */
-export function correctedCards(waiting: readonly PostedCard[], { payload: next, titles }: NextCard, questionId: number, words: string, wordsSince: Date, meant?: MeantCard): PostedCard[] {
+export function correctedCards(waiting: readonly PostedCard[], posting: NextCard, questionId: number, words: string, wordsSince: Date, meant?: MeantCard): PostedCard[] {
+  const { payload: next, titles } = posting;
   const earlier = waiting.filter((card) => card.questionId !== questionId);
   const same = earlier.flatMap((card) => {
     const covered = covers(next, card.payload);
@@ -455,8 +451,7 @@ export function correctedCards(waiting: readonly PostedCard[], { payload: next, 
   if (meant !== undefined && meant.by !== 'words') {
     return earlier.filter((card) => {
       if (card.id !== meant.cardId) return covered.includes(card);
-      if (meant.by === 'change') return newVersion(next, titles, card.payload, meant.titles, words);
-      return covered.includes(card) || correctsReplied(next, titles, card.payload, meant.titles, words);
+      return meant.by === 'change' ? newVersion(next, titles, card.payload, meant.titles, words) : takesReplied(posting, card.payload, words);
     });
   }
   if (covered.length > 0) return covered;
@@ -478,5 +473,6 @@ export function correctedCards(waiting: readonly PostedCard[], { payload: next, 
   const titled = same.map(({ card }) => card).filter((card) => recent.includes(card));
   if (titled.length > 0) return lastOnly(titled, titled.at(-1)!.questionId);
   if (wording !== 'certain' || ASKS_ANEW.test(words)) return [];
-  return lastOnly(recent.filter((card) => alike(next, card.payload)), recent.at(-1)?.questionId).filter((card) => card.postedAt > wordsSince || sharesThing(next, card.payload));
+  const alike = (card: PostedCard): boolean => familyOf(card.payload.kind) === familyOf(next.kind) && sharesPart(next, card.payload);
+  return lastOnly(recent.filter(alike), recent.at(-1)?.questionId).filter((card) => card.postedAt > wordsSince || sharesThing(next, card.payload));
 }

@@ -39,7 +39,7 @@ import { canSummariseGroup, collectSummaryMaterial, fitSummary, loadSummaryRoles
 import { summaryDays, summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
 import type { Pick } from './text';
-import { CALENDAR_TOOL_NAMES, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, LOOKUP_TOOLS, mailTools, NOTE_TOOLS, TOOLS } from './tools/definitions';
+import { CALENDAR_TOOL_NAMES, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, LOOKUP_TOOLS, mailTools, NOTE_TOOLS, TOOLS, withReplyMeans } from './tools/definitions';
 import { CARD_GROUPS, groupedTools, groupsNamedIn, LOAD_TOOLS, roundMessages, TurnGroups, type GroupRules } from './tools/groups';
 import { closePings, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext, type FileTurn, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
@@ -704,13 +704,15 @@ export class Assistant {
     if (facts !== undefined) {
       if (changes !== undefined) facts.meant = { cardId: changes.cardId, titles: changes.titles, by: 'change' };
       // A card replied to that had ended cannot be replaced, but the words are about it all the same.
-      else if (sent?.by === 'reply') facts.meant = { cardId: sent.card?.state === 'pending' || sent.card?.state === 'running' ? sent.card.id : null, titles: sent.card?.titles ?? [], by: 'reply' };
-      else if (corrected !== null) facts.meant = { cardId: corrected.id, titles: corrected.titles, by: 'words' };
+      else if (sent?.by === 'reply') facts.meant = sent.card?.state === 'pending' || sent.card?.state === 'running' ? { by: 'reply', cardId: sent.card.id, payload: sent.card.payload } : { by: 'reply', cardId: null };
+      else if (corrected !== null) facts.meant = { cardId: corrected.id, by: 'words' };
       if (corrected !== null) facts.quoted = joinOrigins(facts.quoted, corrected.origins);
     }
     // Undefined outside a private conversation, and once the API refused the request it was in.
     let history = built;
     const lookups: Lookups = { historyCalls: 0, gaveResult: false, summaryHeld: false, searchFailed: false, badCalls: [], repaired: 0 };
+    // Offered in every turn, so that the tools stay the same and their prompt cache holds; the word counts in a reply only.
+    turn.tools = withReplyMeans(turn.tools);
     const pages = await this.pagesFor(turn);
     const citations = new Citations();
     const groups = new TurnGroups(turn.tools, turn.groupRules, (name) => this.options.tools.whyNotOffered(name, turn.context));

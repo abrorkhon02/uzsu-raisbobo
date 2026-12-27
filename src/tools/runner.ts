@@ -102,6 +102,8 @@ import {
   STATE_TYPES,
   STATUS_TOOL_NAMES,
   WRITE_TOOLS,
+  takeReplyMeans,
+  type ReplyMeans,
   MAX_LABEL_NAME_CHARS,
   MAX_BATCH_CARD_STEPS,
   MAX_MEMBER_BATCH_CARD_STEPS,
@@ -164,6 +166,8 @@ export interface ExecToolContext {
   offers?: (name: string) => boolean;
   /** The files the turn holds. */
   files?: readonly AttachedFile[];
+  /** What the model said the card of this call is, in a reply to a card of the asker. */
+  replyMeans?: ReplyMeans;
 }
 
 /** A member asking: only the knowledge tools and the member memory tools run for them; an officer also uses Linear. */
@@ -184,6 +188,8 @@ export interface MemberToolContext {
   offers?: (name: string) => boolean;
   /** The files the turn holds. */
   files?: readonly AttachedFile[];
+  /** What the model said the card of this call is, in a reply to a card of the asker. */
+  replyMeans?: ReplyMeans;
 }
 
 /** What open_chat_file came to: the file for the model, a file the turn already holds, a ref nobody returned, or the line that ends the turn. */
@@ -789,8 +795,9 @@ export class ToolRunner {
     this.columns = new NewTaskColumns(options.linear, options.clock, options.logger);
   }
 
-  async run(name: string, input: unknown, context: ToolContext): Promise<ToolOutcome> {
-    const answered = await this.dispatch(name, withStoredLabels(input), context);
+  async run(name: string, called: unknown, context: ToolContext): Promise<ToolOutcome> {
+    const { input, means } = takeReplyMeans(called);
+    const answered = await this.dispatch(name, withStoredLabels(input), means === undefined ? context : { ...context, replyMeans: means });
     const outcome = { ...answered, content: withShownLabels(answered.content) };
     return context.turn === undefined ? outcome : countEmptyLookup(name, input, outcome, (context.turn.emptyLookups ??= new Map<string, number>()));
   }
@@ -3045,6 +3052,8 @@ export class ToolRunner {
       ...(context.turn.stored ? { stored: context.turn.stored } : {}),
       ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
       ...(context.turn.meant === undefined ? {} : { meant: context.turn.meant }),
+      // The model's word counts in a reply only.
+      ...(context.turn.meant?.by === 'reply' && context.replyMeans !== undefined ? { replyMeans: context.replyMeans } : {}),
       replaced,
     };
     const posted = await this.options.actions.propose(

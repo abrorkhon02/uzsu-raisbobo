@@ -3032,19 +3032,28 @@ can still land after that read. When the old card then cannot be ended because i
 skipped or expired meanwhile leaves the new one an ordinary card.
 A reply to a card, in the Mini App or in Telegram, comes next. A reply to any card of Rais means that card: the words
 correct no other one by themselves, and beside it only a card that (a) below holds for goes. So too when the card
-replied to is another person's, or ended long ago; the kept row of its message says that it is a card. The asker's own
-card of this chat and topic is told to the model however long ago it ended. While it waits it is replaced when the reply
-is about it and the new card is its new version. About it are words that open as a correction or carry the asterisk, that
-point back ("instead", "actually"; a negation alone does not) without naming what the new card is for, that open with a command about something already said ("make it
-..."), or that take something out of its list; and a new card that keeps its title (the same one, or that one with more
-said after it) or acts on an existing thing it acts on. Its new version is judged as for a change; a certain correction
-may also say it in other words, with a card of the same kind that holds no fewer actions. A reply that may be a request
-of its own shows none of these and leaves both, as do words that ask for one more thing ("also", "another", "new task",
-"create ...", "add ...", "same for Lena") or open with "and". A card that took another's place is not followed: a reply to
-a replaced card corrects no card. A replied card pressed while the reply is being answered is
-handled as a changed card is (above), but only when the new card would have replaced it: a separate request still gets its
-card.
-In a turn without a change or a reply to the asker's card one of these must hold.
+replied to is another person's, or ended long ago; the stored row of the card, or the kept row of its message, says that
+it is a card. The asker's own card is told to the model however long ago it ended, and is found by its stored row when
+the process no longer holds it (after a restart).
+What a reply means is stated by the model that writes the new card, and the code guards it. Every tool that can put up a
+card takes the optional field `new_card` (`withReplyMeans`, `src/tools/definitions.ts`), in every turn, so that the
+tools and with them the prompt cache stay the same. It counts in such a reply only, where the block on the card explains
+it: `corrected_version` (that card put right or
+completed) or `own_request` (asked for beside it). The field is taken off the call before the tool reads it. It can end
+the asker's own waiting card that was replied to and nothing else: it gives no right, changes no payload and is not
+shown, logged or stored.
+- `corrected_version` replaces the replied card when it is the asker's own, still waits, and the new card holds each kind
+  of action of it at least as often (all changes of one task are one kind, a list has the kinds of its steps). When the
+  words take something out ("without ..."), it may hold fewer, but no other kind. Otherwise both stay.
+- `own_request` leaves the replied card, unless (a) below holds.
+- Without a readable word the replied card goes only when (a) holds, or when the words correct for certain (they open as
+  a correction or carry the asterisk, as in (c), and ask for nothing new or one more) and the guards of
+  `corrected_version` hold. In doubt both stay.
+A card that took another's place is not followed: a reply to a replaced card corrects no card. The replied card is read
+again before a new one is posted, as a changed card is. If it was pressed meanwhile, no card is posted for a corrected
+version and the tool fails, saying so; a press that lands later takes the new card back. A request of its own still gets
+its card either way.
+In a turn without a change or a reply to a card one of these must hold.
 (a) The new one writes everything the old one would on the same existing issue, meeting, person or page.
 (b) Both are for a new thing of the same title (task, meeting, reminder, poll, page, idea) or are texts for the same
 issue or page, and the words are a correction. Then only the last turn that left such a card is meant.
@@ -3071,9 +3080,9 @@ person to only one of its team and project, so it is looked up first like a fail
 went through is looked up first, each step of a list on its own, and only the rest is made again; when no tool can show
 it, the answer asks before making it again. `failed` is also stored when Linear's answer was lost and when a list made
 only part of its steps. The list of waiting cards is kept in memory. Known limit: a restart
-forgets which card a message corrects or replies to, for up to the hour a card waits. A correction or a reply then replaces no
-card posted before the restart and names none to the model, so the old card stays pressable beside the new one until it
-expires, except one a change names. Every Linear write of a single card (the change,
+forgets which card words alone correct, for up to the hour a card waits. Such a correction then replaces no card posted
+before the restart and names none to the model, so the old card stays pressable beside the new one until it expires. A
+change and a reply name their card and find its stored row. Every Linear write of a single card (the change,
 the comment, the create and each log comment) asks for the asker's role fresh right
 before each send attempt, the retry after a rate limit included, and the role must
 still be the one the press ran with. A lapse before the card's first write ends it

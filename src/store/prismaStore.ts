@@ -274,6 +274,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     await this.prisma.pendingAction.deleteMany({ where: { id } });
   }
 
+  async getPendingByCardMessage(chatId: number, messageId: number): Promise<PendingAction | null> {
+    const row = await this.prisma.pendingAction.findFirst({ where: { chatId: BigInt(chatId), cardMessageId: messageId } });
+    return row ? toPending(row) : null;
+  }
+
   async getPending(id: string): Promise<PendingAction | null> {
     const row = await this.prisma.pendingAction.findUnique({ where: { id } });
     return row ? toPending(row) : null;

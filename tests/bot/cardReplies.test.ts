@@ -26,7 +26,10 @@ interface Task {
 }
 
 const task = (title: string, extra: Partial<Task> = {}): Task => ({ title, ...extra });
-const one = (title: string): Call => ({ name: 'create_issue', input: { team: 'OPS', title } });
+const one = (title: string, said: object = {}): Call => ({ name: 'create_issue', input: { team: 'OPS', title, ...said } });
+/** What the model says its card is, in a reply to a card of the asker. */
+const CORRECTED = { new_card: 'corrected_version' };
+const OWN = { new_card: 'own_request' };
 const list = (...tasks: Task[]): Call => ({ name: 'linear_batch', input: { steps: tasks.map((each) => ({ action: 'create', team: 'OPS', ...each })) } });
 const PARTY = list(task('Print banners'), task('Book the DJ'), task('Print menus'));
 
@@ -382,15 +385,27 @@ describe('a card made on a change of a waiting card', () => {
   });
 
   it.each([
-    ['takes its place when the same words are a plain reply', 'make it 40 cards', [['Order 40 cards']]],
-    ['stands beside it when a plain reply asks for one more', 'also 40 cards', [['Print menus'], ['Order 40 cards']]],
-  ])('%s', async (_what, words, cards) => {
+    ['takes its place on a plain reply that the model calls that card corrected', CORRECTED, [['Order 40 cards']]],
+    ['stands beside it on a plain reply that the model calls a request of its own', OWN, [['Print menus'], ['Order 40 cards']]],
+  ])('%s', async (_what, said, cards) => {
     const s = await start();
     const old = await asked(s, 'menus please', [one('Print menus')]);
 
-    await asked(s, words, [one('Order 40 cards')], replyTo(old));
+    await asked(s, 'make it 40 cards', [one('Order 40 cards', said)], replyTo(old));
 
     expect(await waiting(s)).toEqual(cards);
+  });
+
+  it('takes the place of the card replied to after a restart, from its stored row', async () => {
+    const before = await start();
+    const old = await asked(before, 'menus please', [one('Print menus')]);
+    const s = await restarted(before);
+
+    await asked(s, 'make it 40 cards', [one('Order 40 cards', CORRECTED)], replyTo(old));
+
+    expect(await waiting(s)).toEqual([['Order 40 cards']]);
+    await call(s, 'confirm', { cards: [old.id] });
+    expect(created(s)).toEqual([]);
   });
 
   it('takes its place in a separate conversation too', async () => {
@@ -408,7 +423,7 @@ describe('a card made on a change of a waiting card', () => {
     h.model.script(tool('create_issue', { team: 'OPS', title: 'Print menus' }), text(''));
     await h.send(privateText(TG.amina, 'menus please'));
     const old = h.tg.cardsIn(AMINA).at(-1)!;
-    h.model.script(tool('create_issue', { team: 'OPS', title: 'Order 40 cards' }), text(''));
+    h.model.script(tool('create_issue', { team: 'OPS', title: 'Order 40 cards', ...CORRECTED }), text(''));
 
     await h.send(privateText(TG.amina, 'make it 40 cards', { reply_to_message: { message_id: old.messageId, date: 0, chat: privateChat(TG.amina), from: BOT_INFO, text: 'Print menus' } }));
 
@@ -433,14 +448,38 @@ describe('a card pressed while a reply to it is answered', () => {
   }
   const TOLD = 'The person pressed the card this message replies to while you worked, and it is done. No new card was made. Tell the person that the card was pressed and how it ended. Make no new card unless the person asks for one in a later message.';
 
-  it('gets no corrected card, and one task is made', async () => {
-    const s = await start();
-    const old = await asked(s, 'menus please', [one('Print menus')]);
+  it.each([
+    ['', (s: Started) => Promise.resolve(s)],
+    [', also after a restart', restarted],
+  ])('gets no corrected card, and one task is made%s', async (_case, then) => {
+    const before = await start();
+    const old = await asked(before, 'menus please', [one('Print menus')]);
+    const s = await then(before);
 
-    const told = await replied(s, old, 'make it 40 cards', one('Order 40 cards'), () => press(s, old.id));
+    const told = await replied(s, old, 'make it 40 cards', one('Order 40 cards', CORRECTED), () => press(s, old.id));
 
     expect(told).toBe(TOLD);
     expect((await cardsOf(s)).map(({ id, state }) => [id, state])).toEqual([[old.id, 'done']]);
+    expect(created(s)).toEqual(['Print menus']);
+  });
+
+  it('has the corrected card taken back when the press lands right after the replied card was found waiting', async () => {
+    const s = await start();
+    const old = await asked(s, 'menus please', [one('Print menus')]);
+
+    // The read of what the card was drawn from follows the one that finds it waiting.
+    const told = await replied(s, old, 'make it 40 cards', one('Order 40 cards', CORRECTED), () => {
+      s.h.onStore('getChatMessage', async () => {
+        s.h.onStore('getChatMessage', null);
+        await press(s, old.id);
+      });
+      return Promise.resolve();
+    });
+
+    expect(told).toBe(TOLD);
+    const cards = await cardsOf(s);
+    expect(cards.map(({ state }) => state)).toEqual(['done', 'changed']);
+    await press(s, cards[1]!.id);
     expect(created(s)).toEqual(['Print menus']);
   });
 
@@ -448,7 +487,7 @@ describe('a card pressed while a reply to it is answered', () => {
     const s = await start();
     const old = await asked(s, 'menus please', [one('Print menus')]);
 
-    const told = await replied(s, old, 'make it 40 cards', one('Order 40 cards'), () => {
+    const told = await replied(s, old, 'make it 40 cards', one('Order 40 cards', CORRECTED), () => {
       s.h.onStore('cancelPending', async () => {
         s.h.onStore('cancelPending', null);
         await press(s, old.id);
@@ -467,10 +506,31 @@ describe('a card pressed while a reply to it is answered', () => {
     const s = await start();
     const old = await asked(s, 'menus please', [one('Print menus')]);
 
-    const told = await replied(s, old, 'book the hall for Friday', one('Book the hall'), () => press(s, old.id));
+    const told = await replied(s, old, 'book the hall for Friday', one('Book the hall', OWN), () => press(s, old.id));
 
     expect(told).toBe('');
     expect(await waiting(s)).toEqual([['Book the hall']]);
+  });
+
+  const move = (day: string, said: object = {}): Call => ({ name: 'set_due_date', input: { identifier: 'OPS-12', due_date: `2026-11-${day}`, ...said } });
+
+  it.each<[string, (s: Started, press: () => Promise<void>) => Promise<void>]>([
+    ['before its card is made', (_s, pressed) => pressed()],
+    ['while its card is made', (s, pressed) => {
+      s.h.onStore('cancelPending', async () => {
+        s.h.onStore('cancelPending', null);
+        await pressed();
+      });
+      return Promise.resolve();
+    }],
+  ])('keeps the card of a request of its own that writes all of the replied one, pressed %s', async (_when, when) => {
+    const s = await start();
+    const old = await asked(s, 'move OPS-12 to the 27th', [move('27')]);
+
+    const told = await replied(s, old, 'and on the 28th', move('28', OWN), () => when(s, () => press(s, old.id)));
+
+    expect(told).toBe('');
+    expect((await cardsOf(s)).map(({ state }) => state)).toEqual(['done', 'waiting']);
   });
 });
 

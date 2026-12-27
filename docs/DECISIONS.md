@@ -1445,6 +1445,6 @@ Rules out for now: several tasks at once, other people's tasks, moving to anothe
 Status: drawing approved by the owner the same evening ("yup!") with five changes: Delete in red, main buttons in the app's blue, a way back to the menu on the phone, a grey mark for urgent and high tasks in the list, the box of names as tall as its names. In work.
 
 ### D-198 2026-12-26 A reply to a waiting card corrects that card
-Decision: a reply to the person's own waiting card takes that card away when the new card is its new version, and a single asterisk at the start or end of a message counts as a correction. Words that ask for one more thing leave both cards.
-Decided by: owner (reported as a bug, UZSP-127 and UZSP-128 out of one request). Why: "bug, old card worked after sending the corrected one". Overrules: D-103 where a plain reply went by its words alone.
+Decision: a reply to the person's own waiting card takes that card away when the new card is that card corrected, and a single asterisk at the start or end of a message counts as a correction. A request of its own leaves both cards. The model that writes the new card states which of the two it is, in a field that counts in such a reply only, and the code guards it: the person's own card, still waiting, the same kind of action, no fewer actions unless the words take one out. Without that word only a certain correction takes the old card away. In doubt both stay.
+Decided by: owner (reported as a bug, UZSP-127 and UZSP-128 out of one request). Why: "bug, old card worked after sending the corrected one". Overrules: D-103 where a plain reply went by its words alone. Rejected: word lists for replies, since two rounds of them still read ordinary sentences wrong both ways.
 Status: in this PR.

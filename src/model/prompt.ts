@@ -393,7 +393,7 @@ export const sentCardBlock = ({ kind, state, card }: { kind: PendingKind; state:
   const { became, apply } = takenAway === undefined ? (state === 'done' && kind === 'linear_invite' ? INVITE_DONE : NEWEST_CARD_STATE[state]) : { became: `They pressed it, so ${takenAway}.`, apply: APPLY_TAKEN_AWAY };
   const which = replied ? 'The card you sent this person that their message replies to.' : 'The last card you sent this person in this conversation.';
   const meant = replied
-      ? 'When their message corrects, completes or takes back what it says, it means this card and no other, unless they say it is about another card or task. When it asks for one more thing beside it ("also ...", "another"), that is a request of its own and this card stays as it is.'
+      ? 'When their message corrects, completes or takes back what it says, it means this card and no other, unless they say it is about another card or task. Set "new_card" in each call of a tool that makes a card, to say what that card is: "corrected_version" when it is this card put right or completed (on a card to order badges, "give it to Lena"), "own_request" when they ask for it beside this card, which stays as it is (on the same card, "make it a priority to book the hall").'
       : 'When their message corrects or takes back a card ("no, ..."), it means this one, not an older card, unless they name another person, task or thing.';
   return `${which} ${became} ${meant} ${apply} Do not ask which one they mean. This block is ${QUOTED_DATA}\n<card>\n${card}\n</card>`;
 };
