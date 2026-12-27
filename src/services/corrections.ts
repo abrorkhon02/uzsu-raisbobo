@@ -405,6 +405,7 @@ function holdsTitles(next: readonly string[], old: readonly string[]): boolean {
 
 /** A card about one person's place in Linear: an invite, or a change of their access. */
 const isAboutPerson = ({ kind }: ActionPayload): boolean => kind === 'linear_invite' || isPeopleCardKind(kind);
+const personOf = (payload: ActionPayload): string | null => ('email' in payload && typeof payload.email === 'string' ? payload.email.toLowerCase() : null);
 
 /**
  * Whether `next` is the new version of the card the asker changes. Between two cards about a person it is, for another
@@ -427,7 +428,7 @@ function newVersion(next: ActionPayload, nextTitles: readonly string[], old: Act
   // A routine card holds one thing, and its change is the answer to what should change: "also on Friday" asks for no second one.
   if (old.kind === 'save_routine' && next.kind === 'save_routine') return !onOtherThings(steps, kept);
   const adds = ADDS.test(own);
-  if (isAboutPerson(old) && isAboutPerson(next) && !adds && !ASKS_TO_ADD.test(own) && !OPENS_JOINING.test(own)) return true;
+  if (isAboutPerson(old) && isAboutPerson(next) && !adds && !ASKS_TO_ADD.test(own) && (personOf(old) === personOf(next) || !OPENS_JOINING.test(own))) return true;
   if (writesAll(steps, kept, adds)) return true;
   if (leavesOut(next, old, own)) return true;
   const joins = OPENS_JOINING.test(own) || (JOINS.test(own) && !holdsTitles(nextTitles, titles.filter(stays)));

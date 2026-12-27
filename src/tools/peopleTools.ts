@@ -102,7 +102,6 @@ export function isCardPerson(person: string, { email, name }: CardPerson): boole
  */
 export async function namesAnother({ people, store }: Pick<PeopleToolDeps, 'people' | 'store'>, typed: string, kept: CardPerson): Promise<{ refused: string; reason: string } | null> {
   const email = kept.email.toLowerCase();
-  if (addressWritten(typed, email)) return null;
   // A name within an address names nobody by itself.
   const parts = typed.split(/[\s<>()]+/);
   const words = parts.filter((part) => !EMAIL.test(part)).join(' ');
@@ -114,7 +113,7 @@ export async function namesAnother({ people, store }: Pick<PeopleToolDeps, 'peop
   const own = new Set([...(EMAIL.test(kept.name) ? [] : written(kept.name)), ...known.flatMap((other) => (other.email?.toLowerCase() === email ? other.words : []))]);
   const others = [...new Set(known.filter((other) => other.email?.toLowerCase() !== email && other.words.some((word) => !own.has(word))).map(({ name }) => name))];
   if (others.length > 0) return refused('other_person', `The message names somebody other than the person of the card: ${others.slice(0, 8).join(', ')}. Give the person it names, or ask which one they mean, by full name or email address.`);
-  if (parts.some((part) => EMAIL.test(part))) return refused('other_person', 'The message holds the address of somebody other than the person of the card. Give that address as the person, or ask whom they mean.');
+  if (parts.some((part) => EMAIL.test(part) && !addressWritten(part, email))) return refused('other_person', 'The message holds the address of somebody other than the person of the card. Give that address as the person, or ask whom they mean.');
   return null;
 }
 
