@@ -4,7 +4,7 @@
 // or a text node.
 
 import { el, icon, keepsOpen, keepsVertical } from './common.js?v=98a0073fd3a5';
-import { FADE, HOLDS_KEY, LIMIT, NOT_SENT, TOO_LONG, button, caller, countryName, dayOf, field, kindOf, line, make, movement, pageHead, question } from './feedbackShared.js?v=486d2c3d312a';
+import { FADE, HOLDS_KEY, LIMIT, NOT_SENT, TOO_LONG, button, caller, countryName, dayOf, field, kindOf, line, make, movement, pageHead, question } from './feedbackShared.js?v=90e878d11005';
 
 /** Where a case stands, in the words and icons its sender reads. */
 const STATES = {

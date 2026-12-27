@@ -1353,6 +1353,14 @@ describe('deleting a task', () => {
     server.h.now.value = new Date(pressed + 60_000);
     expect(await takeBack(server, undo)).toEqual(DONE);
     expect(trashedIn(de)).toEqual(['issue-1']);
+
+    // Once found, it is sure: brought back in Linear and deleted anew, both deletions count.
+    expect(await remove(server, 'DE_OPS:issue-2')).toEqual([200, { state: 'unsure' }]);
+    expect(await remove(server, 'DE_OPS:issue-2')).toEqual(removed(ANY_UNDO));
+    Object.assign(de.issues[1]!, { trashed: false, archivedAt: null });
+    de.deleteIssue = original;
+    expect(await remove(server, 'DE_OPS:issue-2')).toEqual(removed(ANY_UNDO));
+    expect(await counted(server)).toBe(3);
   });
 
   it('is taken back with its sub-tasks by the same person, once, up to 60 seconds later', async () => {
@@ -1393,6 +1401,16 @@ describe('deleting a task', () => {
     expect(await takeBack(server, undo)).toEqual(DONE);
     expect(trashedIn(de)).toEqual([]);
     expect(server.h.logs.join('')).toContain('task_trash_again_failed');
+
+    // Somebody brought all of it back in Linear before Undo: it stays as they left it.
+    for (const old of [de.issues[2]!, de.issues[3]!]) Object.assign(old, { trashed: true, archivedAt: '2026-11-01T09:00:00.000Z' });
+    delete de.failOn.deleteIssue;
+    const left = undoOf(await remove(server, 'DE_OPS:issue-1', 1));
+    for (const issue of de.issues) Object.assign(issue, { trashed: false, archivedAt: null });
+    de.mutations.length = 0;
+    expect(await takeBack(server, left)).toEqual(DONE);
+    expect(trashedIn(de)).toEqual([]);
+    expect(writes(de)).toEqual([]);
   });
 
   it('is not taken back by a leader who left the exec group meanwhile', async () => {

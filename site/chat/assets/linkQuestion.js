@@ -3,8 +3,8 @@
 // small window at the link. Nothing is loaded from the site, and an address only ever goes into the page as text.
 
 import { icon, keepsVertical } from './common.js?v=98a0073fd3a5';
-import { CALM_MS, wayOut } from './motion.js?v=35a6a3d6c143';
-import { sheetPull } from './sheet.js?v=f7007949d77f';
+import { CALM_MS, spendTap, wayOut } from './motion.js?v=ffc0f527e727';
+import { sheetPull } from './sheet.js?v=7b35ae68c35e';
 
 const SHEET_OUT_MS = 180;
 const BOX_OUT_MS = 120;
@@ -200,6 +200,7 @@ function stand({ webApp, kind, labels, ask, first, from, pressed, fit = () => {}
       done = true;
       standing = null;
       gone();
+      if (dialog.parentElement) spendTap(dialog.parentElement);
       globalThis.removeEventListener?.('resize', fit);
       const way = exit ?? wayOut(0, 0, sheet ? SHEET_OUT_MS : BOX_OUT_MS);
       const ms = reduced() ? CALM_MS : way.duration;

@@ -5,14 +5,14 @@
 // `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf, movement } from './feedbackShared.js?v=486d2c3d312a';
-import { mount } from './markdown.js?v=f1ed1ba8442e';
-import { taskPage } from './task.js?v=1f6a6cdb1726';
-import { taskActions } from './taskActions.js?v=e39f6ceb0382';
-import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bf4f6633bbb6';
-import { taskForms } from './taskForms.js?v=e022efb77bdd';
-import { isClosed, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=56c49497bfc0';
-import { taskSurface } from './taskSurface.js?v=01314f138102';
+import { dayOf, movement } from './feedbackShared.js?v=90e878d11005';
+import { mount } from './markdown.js?v=178380f820f3';
+import { taskPage } from './task.js?v=71855521561a';
+import { taskActions } from './taskActions.js?v=00adf664dba2';
+import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=d50e7ff11cd4';
+import { taskForms } from './taskForms.js?v=088bbea3de6b';
+import { isClosed, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=6c36a33b1c28';
+import { taskSurface } from './taskSurface.js?v=c4eb0c566bc6';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -173,6 +173,8 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
   let held = null;
   /** Where a row stood that may come back although a read lacks it: after Undo, and a new task. */
   const places = new Map();
+  /** Where its row stood among all that are shown, for the focus once the note with Undo leaves. */
+  const spots = new Map();
   /** The teams a new task may be made in; none for somebody who may not. */
   let teams = [];
 
@@ -200,8 +202,16 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     me: myName,
     changed: () => redrawAll(),
     reread: (id) => {
-      reread();
+      const list = reread();
       if (id !== undefined) detail.reread(id);
+      return list;
+    },
+    returned: (id) => {
+      if (open && alone === null && !detail.isOpen()) (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true });
+    },
+    instead: (id) => {
+      const here = open && alone === null ? rowButtons() : [];
+      return here[Math.min(spots.get(id) ?? 0, here.length - 1)];
     },
     leaving: (id) => leave(id),
     edit: (id) => openEdit(id),
@@ -280,6 +290,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
 
   const nodeOf = (action, id) => [...body.querySelectorAll(`[data-action="${action}"]`)].find((node) => node.dataset.id === id);
   const rowOf = (id) => nodeOf('tk-open', id);
+  const rowButtons = () => [...slot.querySelectorAll('[data-action="tk-open"]')];
   const paintHeld = () => {
     for (const node of body.querySelectorAll('.held')) node.classList.remove('held');
     if (held !== null) rowOf(held)?.classList.add('held');
@@ -287,6 +298,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
 
   /** Keeps the place of a row that is about to leave the list, for Undo. */
   const remember = (id) => {
+    spots.set(id, Math.max(0, rowButtons().findIndex((node) => node.dataset.id === tokenOf({ id }))));
     for (const { key, tasks } of adjusted()?.groups ?? []) {
       const at = tasks.findIndex((task) => task.id === id);
       if (at >= 0) places.set(id, { row: tasks[at], group: key, at });
@@ -377,10 +389,11 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     return pending;
   };
 
-  /** Brings the list in line with a task that was changed. */
+  /** Brings the list in line with a task that was changed; resolves once the read under way is in. */
   const reread = () => {
-    if (pending === null) void read();
-    else stale = true;
+    if (pending === null) return read();
+    stale = true;
+    return pending;
   };
 
   const readTeams = async () => {
@@ -490,10 +503,11 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       back: () => (over ? detail.focus() : (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true })),
       count: () => actions.subTasks(id),
       load: () => actions.load(id),
-      run: (subTasks) => {
+      run: (subTasks, keyboard) => {
         // From the list the row goes at once. Over the chat the task stays until the answer, so that it can ask again.
         if (alone === null) leave(id);
-        engine.pick(id, 'deleted', { subTasks, title: name, from: alone });
+        // `at` is the press, from which the time of Undo runs.
+        engine.pick(id, 'deleted', { subTasks, title: name, from: alone, at: Date.now(), keyboard });
       },
     });
   };

@@ -2,13 +2,13 @@
 // choice beside it; else a sheet holds the menu, and a choice takes its place with a way back. The same choices open
 // alone from a chip. It asks its `subject` what may be chosen and what stands now, and tells it what was picked.
 
-import { dayOf } from './feedbackShared.js?v=486d2c3d312a';
-import { glyph, make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
-import { mount } from './markdown.js?v=f1ed1ba8442e';
-import { appear, takeOff } from './motion.js?v=35a6a3d6c143';
-import { plain } from './taskFilter.js?v=bf4f6633bbb6';
+import { dayOf } from './feedbackShared.js?v=90e878d11005';
+import { glyph, make, sheetFrame } from './formSheet.js?v=1016fe2b5df2';
+import { mount } from './markdown.js?v=178380f820f3';
+import { appear, spendTap, takeOff } from './motion.js?v=ffc0f527e727';
+import { plain } from './taskFilter.js?v=d50e7ff11cd4';
 import { glide, menuAim } from './taskMotion.js?v=f3947cf0610c';
-import { addDays, finePointer, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=56c49497bfc0';
+import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=6c36a33b1c28';
 
 export const KINDS = ['state', 'priority', 'assignee', 'due', 'labels'];
 export const KIND_NAMES = { state: 'Status', priority: 'Priority', assignee: 'Assignee', due: 'Deadline', labels: 'Labels', team: 'Team' };
@@ -56,7 +56,15 @@ export function chipNode(kind, subject, { label, cls = '' } = {}) {
 }
 
 const wait = (rows) => [make('div', { class: 'mloading rlist ta-wait', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...Array.from({ length: rows }, () => span('msk')))];
-const failure = (limited) => [make('div', { class: 'ta-fail', role: 'alert' }, make('p', {}, limited ? LIMIT_LINE : 'Linear did not answer'), make('button', { type: 'button', class: 'mb sec', 'data-retry': '' }, 'Try again'))];
+/** What stands in place of a choice: a read that failed can be asked again, a task that is gone only closed. */
+const failure = ({ gone, limited }) => [
+  make(
+    'div',
+    { class: 'ta-fail', role: 'alert' },
+    make('p', {}, gone ? GONE_LINE : limited ? LIMIT_LINE : 'Linear did not answer'),
+    make('button', { type: 'button', class: 'mb sec', [gone ? 'data-close' : 'data-retry']: '' }, gone ? 'Close' : 'Try again'),
+  ),
+];
 const separator = () => make('div', { class: 'ta-sep', role: 'separator' });
 
 /**
@@ -197,8 +205,9 @@ export function taskSurface({ root, reduced, webApp, moved }) {
       into.replaceChildren(...(find === null ? [] : [find]), list);
       into.scrollTop = 0;
     }
-    if (missing) {
-      list.replaceChildren(...(choices?.failed === true ? failure(choices.limited) : wait(rows.get(kind) || ROWS)));
+    // Every choice of a task that is gone says so, the ones that need nothing read too.
+    if (missing || choices?.gone === true) {
+      list.replaceChildren(...(choices?.failed === true ? failure(choices) : wait(rows.get(kind) || ROWS)));
       return show();
     }
     const options = optionsOf(kind, subject, find === null ? '' : open.query);
@@ -384,14 +393,17 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     open = null;
     aim.drop();
     if (was.mode === 'sheet') was.frame.leave(exit);
-    else takeOff(was.holder);
+    else {
+      takeOff(was.holder);
+      spendTap(root);
+    }
     was.under.inert = false;
     moved();
     if (back) was.back();
   };
 
   /** Takes what was picked; labels stay open for the next tick, everything else is done with it. */
-  function choose(kind, value) {
+  function choose(kind, value, keyboard) {
     if (open === null) return;
     const { subject } = open;
     if (kind === 'labels') {
@@ -408,7 +420,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
       return;
     }
     close();
-    subject.pick(kind, value);
+    subject.pick(kind, value, keyboard);
   }
 
   const press = (event) => {
@@ -421,6 +433,10 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     }
     if (button === open.way) {
       back();
+      return;
+    }
+    if (button.hasAttribute('data-close')) {
+      close();
       return;
     }
     const { kind, value, run } = button.dataset;
@@ -446,7 +462,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     const at = button.closest('.ta-sub')?.dataset.kind ?? (open.mode === 'sheet' ? open.view : open.sub);
     // The date is picked in its own field.
     if (at === 'due' && value === 'pick') return;
-    choose(at, at === 'priority' ? Number(value) : value === 'none' ? null : value);
+    choose(at, at === 'priority' ? Number(value) : value === 'none' ? null : value, event.detail === 0);
   };
 
   /** One step back: from a choice to the menu, else away. */
@@ -509,7 +525,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     } else if (event.key === 'Enter' && typing) {
       event.preventDefault();
       const first = panel.querySelector('[data-value]');
-      if (first !== null) choose(panel.dataset.kind, first.dataset.value);
+      if (first !== null) choose(panel.dataset.kind, first.dataset.value, true);
     }
   };
 

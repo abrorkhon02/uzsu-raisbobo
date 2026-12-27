@@ -2,9 +2,9 @@
 // a thread, and the one Undo after a delete. It draws what the store holds; showing a conversation is chat.js's work.
 
 import { icon } from './common.js?v=98a0073fd3a5';
-import { isUsed, titleFor, whenLabel } from './conversations.js?v=4b41b600fc6d';
-import { mount } from './markdown.js?v=f1ed1ba8442e';
-import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=35a6a3d6c143';
+import { isUsed, titleFor, whenLabel } from './conversations.js?v=de2af5542cc9';
+import { mount } from './markdown.js?v=178380f820f3';
+import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=ffc0f527e727';
 
 const SEARCH_ABOVE = 8;
 const NAME_MS = 140;
@@ -99,6 +99,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
   /** Offers with a `key` whose place another note took while their time ran, the newest last; each comes back after it. */
   const waiting = [];
   let toastTimer = 0;
+  /** Ends an offer at its `until`, also one that a pointer or the focus holds. */
+  let untilTimer = 0;
   /** What is left of the toast's time, when it last started to run, and what stands on the toast and stops it. */
   let toastLeft = UNDO_MS;
   let toastSince = 0;
@@ -723,12 +725,13 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
 
   /**
    * Every change of the toast: the offer it replaces is over, so what that one held back is deleted now, and the new one
-   * stands for its `ms`, else UNDO_MS, of time that no pointer and no focus is on it. One with a `key` is not over: it
-   * waits with the time it has left, unless the new one has the same key.
+   * stands for its `ms`, else UNDO_MS, of time that no pointer and no focus is on it, and never past its `until`. One with
+   * a `key` is not over: it waits with the time it has left, unless the new one has the same key.
    */
   const setToast = (given, keepalive = false) => {
     const over = toast;
     window.clearTimeout(toastTimer);
+    window.clearTimeout(untilTimer);
     if (given?.key !== undefined) waiting.splice(0, waiting.length, ...waiting.filter((one) => one.key !== given.key));
     if (given !== null && over?.key !== undefined && over.key !== given.key) {
       const left = toastLeft - (toastHeld.size === 0 ? Date.now() - toastSince : 0);
@@ -740,6 +743,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (over === null || next === null) toastHeld.clear();
     toastLeft = next?.ms ?? UNDO_MS;
     if (next !== null && toastHeld.size === 0) runToast();
+    if (next?.until !== undefined) untilTimer = window.setTimeout(() => dismiss(true), next.until - Date.now());
     if (over === next) return;
     over?.commit?.(keepalive);
     over?.closed?.();
@@ -842,6 +846,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     if (mine === null) return;
     // Taken back, so nothing is committed.
     window.clearTimeout(toastTimer);
+    window.clearTimeout(untilTimer);
     toast = null;
     mine.closed?.();
     const next = comeBack();
@@ -854,10 +859,11 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
 
   const dismiss = (keyboard) => {
     const held = toastslot.contains(document.activeElement);
+    const mine = toast;
     setToast(null);
     draw();
-    // Only for the keyboard: a tap must not call up the phone keyboard.
-    if (keyboard && held) focus([cameFrom, onScreen() ? find(drawer, 'main') : text, menubtn].find(usable));
+    // Only for the keyboard: a tap must not call up the phone keyboard. An offer may name where the focus goes `after` it.
+    if (keyboard && held) focus([mine?.after?.(), cameFrom, onScreen() ? find(drawer, 'main') : text, menubtn].find(usable));
   };
 
   /** Brings the title, the menu and the toast in line with the store; safe to call after every draw of the chat. */

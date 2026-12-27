@@ -687,16 +687,36 @@ describe('the My tasks page', () => {
     });
   });
 
-  it('sends one delete for two presses', async () => {
-    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(OWN), '/api/chat/task_choices': () => ok({ ...CHOICES, subTasks: 0 }), '/api/chat/task_delete': () => ok({ state: 'ok', undo: 'u-9' }) }));
+  /** A finger or the mouse on a control: the press, then its click. */
+  const tap = async (control: FakeElement): Promise<void> => {
+    fire(control, 'pointerdown');
+    fire(control, 'click', { detail: 1 });
+    await flush();
+  };
+
+  it('sends one delete for two presses, and lets the second tap of a double tap land on nothing under the sheet', async () => {
+    vi.useFakeTimers();
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(OWN), '/api/chat/task_choices': () => ok({ ...CHOICES, subTasks: 0 }), '/api/chat/task_delete': () => ok({ state: 'ok', undo: 'u-9' }), '/api/chat/task': () => ok(taskRead(null)) }));
+    const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    const taskShown = () => isOpen(page, '.tdpage');
 
     await askDelete(page, 'Call the venue');
+    await wait(400);
     const button = answerIt(page, 'Delete');
+    await tap(button);
     fire(button, 'click');
-    fire(button, 'click');
-    await flush();
+    await wait(349);
+    await tap(page.find('.toast [data-nav="dismiss"]'));
+    await tap(rowNamed(page, 'Collect photos'));
+    const second = { note: noteShown(page), task: taskShown() };
+    await wait(1);
+    await tap(rowNamed(page, 'Collect photos'));
 
-    expect(writes(page, '/api/chat/task_delete')).toEqual([{ initData: 'query_id=TEST', id: 'DE:4', subTasks: 0 }]);
+    expect({ second, after: taskShown(), sent: writes(page, '/api/chat/task_delete') }).toEqual({
+      second: { note: [['Deleted', true]], task: false },
+      after: true,
+      sent: [{ initData: 'query_id=TEST', id: 'DE:4', subTasks: 0 }],
+    });
   });
 
   it.each([
@@ -739,6 +759,36 @@ describe('the My tasks page', () => {
     expect({ row: rowNamed(page, 'Call the venue'), note: noteShown(page), reads }).toEqual({ row: undefined, note: [['Somebody already deleted it.', false]], reads: 2 });
   });
 
+  it('says that a task deleted elsewhere is not there when its choices are refused, and reads the list so that the row goes', async () => {
+    let gone: string[] = [];
+    const listing = () => ({ ...OWN, groups: OWN.groups.map((group) => ({ ...group, tasks: group.tasks.filter((one) => !gone.includes(one.id)) })) });
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(listing()), '/api/chat/task_choices': () => ({ status: 403, body: { state: 'not_available' } }) }));
+
+    gone = ['DE:4'];
+    await askDelete(page, 'Call the venue');
+    const question = { asked: asked(page), row: rowNamed(page, 'Call the venue') };
+    await page.click(questions(page)[0]!.querySelector('.ta-actions .sec')!);
+    gone = ['DE:4', 'DE:5'];
+    fire(rowNamed(page, 'Collect photos'), 'contextmenu', { clientX: 10, clientY: 10 });
+    await flush();
+    const sheet = () => page.doc.body.querySelectorAll('.ta-sheet').find((node) => !node.classList.contains('leaving'));
+    const choice: Record<string, unknown> = {};
+    for (const kind of ['state', 'due']) {
+      await page.click(page.find(`[data-kind="${kind}"]`, sheet()));
+      choice[kind] = [page.find('.ta-opts', sheet()).querySelectorAll('p, button').map((node) => node.textContent)];
+      await page.click(page.find('.ta-way', sheet()));
+    }
+    await page.click(page.find('[data-kind="state"]', sheet()));
+    await page.click(page.find('[data-close]', sheet()));
+
+    expect({ question, choice, closed: sheet() === undefined, row: rowNamed(page, 'Collect photos') }).toEqual({
+      question: { asked: { title: 'Delete “Call the venue”?', line: 'This task is not there any more.', buttons: ['Close'] }, row: undefined },
+      choice: { state: [['This task is not there any more.', 'Close']], due: [['This task is not there any more.', 'Close']] },
+      closed: true,
+      row: undefined,
+    });
+  });
+
   it.each<[string, Reply]>([
     ['was not read', ok({ state: 'down' })],
     ['is missing from the choices', ok(CHOICES)],
@@ -756,12 +806,17 @@ describe('the My tasks page', () => {
     });
   });
 
-  it('offers Undo again while the server holds it when the undo of a delete could not be confirmed', async () => {
+  it.each<[string, Reply, Reply, unknown[]]>([
+    ['went through', ok({ state: 'ok' }), ok(taskRead(null)), []],
+    ['is refused as the task is back already', { status: 403, body: { state: 'not_available' } }, ok(taskRead(null)), []],
+    ['is refused and the task is not there', { status: 403, body: { state: 'not_available' } }, { status: 403, body: { state: 'not_available' } }, [['Couldn’t undo', false]]],
+  ])('offers Undo again while the server holds it after an unconfirmed one, and says nothing wrong unless the task stays away: the second %s', async (_name, second, read, note) => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
-    const replies = [ok({ state: 'unsure' }), ok({ state: 'ok' })];
+    const replies = [ok({ state: 'unsure' }), second];
     const page = await toTasks(
       await chat({
         '/api/chat/tasks': () => ok(OWN),
+        '/api/chat/task': () => read,
         '/api/chat/task_choices': () => ok({ ...CHOICES, subTasks: 0 }),
         '/api/chat/task_delete': () => ok({ state: 'ok', undo: 'u-9' }),
         '/api/chat/task_undo': () => replies.shift()!,
@@ -777,8 +832,82 @@ describe('the My tasks page', () => {
     expect({ unsure, undo: writes(page, '/api/chat/task_undo').map((body) => (body as { undo: string }).undo), after: noteShown(page) }).toEqual({
       unsure: [['Couldn’t confirm the undo', true]],
       undo: ['u-9', 'u-9'],
-      after: [],
+      after: note,
     });
+  });
+
+  it('takes the note of a delete away 55 seconds after the first press, also after an unconfirmed answer and under a pointer', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-25T10:00:00Z') });
+    const replies = [ok({ state: 'unsure' }), ok({ state: 'ok', undo: 'u-9' })];
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(OWN), '/api/chat/task_choices': () => ok({ ...CHOICES, subTasks: 0 }), '/api/chat/task_delete': () => replies.shift()! }));
+    const press = async () => {
+      await askDelete(page, 'Call the venue');
+      await page.click(answerIt(page, 'Delete'));
+    };
+    const waitTo = async (at: string) => {
+      await vi.advanceTimersByTimeAsync(Date.parse(`2026-12-25T10:00:${at}Z`) - Date.now());
+      await flush();
+    };
+
+    await press();
+    await waitTo('40.000');
+    await press();
+    fire(page.find('.toast'), 'pointerenter');
+    await waitTo('54.999');
+    const before = noteShown(page);
+    await waitTo('55.000');
+
+    expect({ before, after: noteShown(page) }).toEqual({ before: [['Deleted', true]], after: [] });
+  });
+
+  it('leads the keyboard to Undo after a choice made with it, back to the row, and on to the row in its place', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-25T10:00:00Z') });
+    const page = await toTasks(
+      await chat({
+        '/api/chat/tasks': () => ok(OWN),
+        '/api/chat/task_choices': () => ok({ ...CHOICES, states: [...CHOICES.states, { id: 'DE:s9', name: 'Canceled', key: 'canceled' }], subTasks: 0 }),
+        '/api/chat/task_delete': () => ok({ state: 'ok', undo: 'u-9' }),
+        '/api/chat/task_change': () => ok({ state: 'ok', undo: 'u-10' }),
+        '/api/chat/task_undo': () => ok({ state: 'ok' }),
+      }),
+    );
+    const key = async (control: FakeElement) => {
+      fire(control, 'click', { detail: 0 });
+      await flush();
+    };
+    /** The row, or the name of the control, that the focus is on. */
+    const at = () => {
+      const focused = page.doc.activeElement;
+      return focused.classList.contains('tkrow') ? page.find('.tkname', focused).textContent : focused.getAttribute('aria-label');
+    };
+    const deletes = async () => {
+      await askDelete(page, 'Call the venue');
+      await key(answerIt(page, 'Delete'));
+    };
+    const cancels = async () => {
+      fire(rowNamed(page, 'Call the venue'), 'contextmenu', { clientX: 10, clientY: 10 });
+      await flush();
+      // The last ones: a menu chosen from before may still be on its way out.
+      await page.click(page.doc.body.querySelectorAll('.ta-sheet [data-kind="state"]').at(-1)!);
+      await key(page.doc.body.querySelectorAll('.ta-sheet [data-value="DE:s9"]').at(-1)!);
+    };
+    const path = async (choose: () => Promise<void>) => {
+      await choose();
+      const chosen = at();
+      await key(page.find('.toast [data-nav="undo"]'));
+      const undone = at();
+      await choose();
+      await vi.advanceTimersByTimeAsync(55_000);
+      await flush();
+      return [chosen, undone, at()];
+    };
+
+    const deleted = await path(deletes);
+    // Back again for the second way, as a new read would have it.
+    await page.telegram('activated');
+
+    expect(deleted).toEqual(['Undo', 'Call the venue', 'Collect photos']);
+    expect(await path(cancels)).toEqual(['Undo', 'Call the venue', 'Collect photos']);
   });
 
   it('asks again with the new number when the sub-tasks are others by now, and deletes with that number', async () => {

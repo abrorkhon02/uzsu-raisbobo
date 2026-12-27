@@ -1,6 +1,6 @@
 // The daily brief as a drawn answer: the date, then a row per meeting, task and review.
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { readBlocks } from './markdown.js?v=f1ed1ba8442e';
+import { readBlocks } from './markdown.js?v=178380f820f3';
 
 /** What stands left of a row that has no time, by its section. */
 const LEADS = {
