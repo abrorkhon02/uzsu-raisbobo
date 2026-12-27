@@ -320,6 +320,87 @@ describe('the My tasks page', () => {
     await page.click(page.find(`.ta-sheet [data-value="${value}"]`));
   };
 
+  /** The menu of a row in a wide window, at the pointer; `onto` brings the mouse to one of its entries and rests it there. */
+  const menuAtPointer = async () => {
+    const page = await toTasks(await chat({ '/api/chat/task_choices': () => ok(CHOICES) }));
+    page.byId('root').setAttribute('data-side', 'open');
+    fire(rowNamed(page, 'Call the venue'), 'contextmenu', { clientX: 10, clientY: 10 });
+    await flush();
+    const entry = (kind: string) => page.find(`.ta-menu [data-kind="${kind}"]`);
+    const onto = async (kind: string, x: number, y: number, ms: number) => {
+      fire(entry(kind), 'pointermove', { pointerType: 'mouse', clientX: x, clientY: y });
+      await vi.advanceTimersByTimeAsync(ms);
+    };
+    const windows = () => page.doc.body.querySelectorAll('.ta-sub');
+    const shown = () => windows()[0]!.querySelectorAll('.ta-item').map((node) => node.textContent);
+    return { page, entry, onto, windows, shown };
+  };
+
+  it('shows the choice of the next entry in the same window, beside the same entries', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { entry, onto, windows, shown } = await menuAtPointer();
+
+    await onto('state', 100, 20, 120);
+    const first = { window: windows()[0]!, entries: [entry('state'), entry('priority')], shown: shown() };
+    await onto('priority', 100, 56, 120);
+
+    expect({
+      first: first.shown,
+      then: shown(),
+      sameWindow: windows().length === 1 && windows()[0] === first.window,
+      sameEntries: [entry('state') === first.entries[0], entry('priority') === first.entries[1]],
+      expanded: [entry('state').getAttribute('aria-expanded'), entry('priority').getAttribute('aria-expanded')],
+    }).toEqual({
+      first: ['In Progress', 'Done'],
+      then: ['No priority', 'Urgent', 'High', 'Medium', 'Low'],
+      sameWindow: true,
+      sameEntries: [true, true],
+      expanded: ['false', 'true'],
+    });
+  });
+
+  it('keeps the choice for a pointer on its way to the window, until it rests on an entry', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { entry, onto, windows } = await menuAtPointer();
+    await onto('state', 100, 20, 120);
+    // The window stands to the right of the menu.
+    Object.assign(windows()[0]!, { getBoundingClientRect: () => ({ left: 270, right: 542, top: 0, bottom: 200 }) });
+    const open = () => ['state', 'priority', 'assignee'].find((kind) => entry(kind).getAttribute('aria-expanded') === 'true');
+
+    await onto('priority', 140, 40, 150);
+    await onto('assignee', 180, 60, 199);
+    const onTheWay = open();
+    await vi.advanceTimersByTimeAsync(1);
+    const rested = open();
+    // Straight down the menu leads nowhere near the window.
+    for (const [x, y] of [[180, 300], [180, 340], [180, 380], [180, 420]] as const) await onto('priority', x, y, 0);
+    await vi.advanceTimersByTimeAsync(120);
+
+    expect({ onTheWay, rested, down: open() }).toEqual({ onTheWay: 'state', rested: 'assignee', down: 'priority' });
+  });
+
+  it('keeps the choice under its chip when the chips are drawn anew', async () => {
+    let answer = (_reply: Reply): void => {};
+    const teams = () => ok({ state: 'ok', teams: [{ id: 'DE:team', name: 'Events', workspace: 'Germany' }] });
+    const page = await toTasks(await chat({ '/api/chat/task_teams': teams, '/api/chat/task_choices': () => new Promise<Reply>((resolve) => (answer = resolve)) }));
+    page.byId('root').setAttribute('data-side', 'open');
+    const at = (left: number, top: number, width: number, height: number) => () => ({ left, top, width, height, right: left + width, bottom: top + height });
+    Object.assign(page.byId('root'), { getBoundingClientRect: at(0, 0, 1440, 900) });
+    await page.click(page.find('.tkaddbtn'));
+    const chip = page.find('.ta-form .ta-chip[data-kind="assignee"]');
+    // As in a browser, a node that has left the page has no box.
+    Object.assign(chip, { getBoundingClientRect: () => (chip.isConnected ? at(500, 300, 120, 36) : at(0, 0, 0, 0))() });
+    await page.click(chip);
+    const window = page.find('.ta-sub');
+    const place = () => [window.style.left, window.style.top];
+    const before = place();
+
+    answer(ok(CHOICES));
+    await flush();
+
+    expect({ drawnAnew: !chip.isConnected, before, after: place() }).toEqual({ drawnAnew: true, before: ['500px', '342px'], after: ['500px', '342px'] });
+  });
+
   it('moves a row at once on a choice from its menu, and puts it back with a line when Linear does not take it', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
     let answer = (_reply: Reply): void => {};
@@ -489,11 +570,12 @@ describe('the My tasks page', () => {
     });
   });
 
-  it('opens a row’s menu after a long press without opening the task, and neither when the finger moves away', async () => {
+  it('opens a task’s menu after a long press or by its dots without opening the task, and not when the finger moves away', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const page = await toTasks(await chat({ '/api/chat/task_choices': () => ok(CHOICES), '/api/chat/task': () => ok(taskRead(null)) }));
     const press = (name: string) => fire(rowNamed(page, name), 'pointerdown', { pointerType: 'touch', isPrimary: true, clientX: 10, clientY: 100 });
-    const menus = () => page.doc.body.querySelectorAll('.ta-sheet').filter((node) => !node.classList.contains('leaving')).length;
+    const sheets = () => page.doc.body.querySelectorAll('.ta-sheet').filter((node) => !node.classList.contains('leaving'));
+    const menus = () => sheets().length;
 
     press('Call the venue');
     fire(rowNamed(page, 'Call the venue'), 'pointermove', { clientX: 10, clientY: 60 });
@@ -507,7 +589,24 @@ describe('the My tasks page', () => {
     fire(rowNamed(page, 'Call the venue'), 'pointerup', { pointerType: 'touch' });
     await page.click(rowNamed(page, 'Call the venue'));
 
-    expect({ scrolled, early, menu: menus(), task: isOpen(page, '.tdpage'), title: page.find('.ta-sheet h2').textContent }).toEqual({ scrolled: 0, early: 0, menu: 1, task: false, title: 'Call the venue' });
+    const pressed = { scrolled, early, menu: menus(), task: isOpen(page, '.tdpage'), title: page.find('.ta-sheet h2').textContent };
+    const tapped: unknown[] = [];
+    for (const name of ['Call the venue', 'Book the room']) {
+      await page.back();
+      const dots = page.find(`[aria-label="More for ${name}"]`);
+      await page.click(dots);
+      const open = { menu: menus(), task: isOpen(page, '.tdpage'), title: page.find('h2', sheets()[0]).textContent };
+      await page.back();
+      tapped.push({ ...open, after: menus(), focus: page.doc.activeElement === dots });
+    }
+
+    expect({ pressed, tapped }).toEqual({
+      pressed: { scrolled: 0, early: 0, menu: 1, task: false, title: 'Call the venue' },
+      tapped: [
+        { menu: 1, task: false, title: 'Call the venue', after: 0, focus: true },
+        { menu: 1, task: false, title: 'Book the room', after: 0, focus: true },
+      ],
+    });
   });
 
   it('makes one task from two presses, keeps the words when it fails and sends the same id again', async () => {

@@ -11,7 +11,7 @@ import { linkOf, openLink } from './links.js?v=73dfb4d5d46a';
 import { mount, parseInline, readBlocks } from './markdown.js?v=7c7d97bcf790';
 import { outcomeOf } from './taskChanges.js?v=6c3a2b163853';
 import { finePointer, initials } from './taskParts.js?v=56c49497bfc0';
-import { chipNode } from './taskSurface.js?v=f4eb8ece8911';
+import { chipNode } from './taskSurface.js?v=5fae7542c23d';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;

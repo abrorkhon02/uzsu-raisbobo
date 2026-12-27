@@ -5,8 +5,9 @@
 import { dayOf } from './feedbackShared.js?v=77d9a3f0c52a';
 import { glyph, make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
 import { mount } from './markdown.js?v=7c7d97bcf790';
-import { takeOff } from './motion.js?v=35a6a3d6c143';
+import { appear, takeOff } from './motion.js?v=35a6a3d6c143';
 import { plain } from './taskFilter.js?v=bf4f6633bbb6';
+import { glide, menuAim } from './taskMotion.js?v=f3947cf0610c';
 import { addDays, finePointer, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=56c49497bfc0';
 
 export const KINDS = ['state', 'priority', 'assignee', 'due', 'labels'];
@@ -17,8 +18,12 @@ const FIND_FROM = 8;
 const LISTED = { state: 'states', assignee: 'members', labels: 'labels', team: 'teams' };
 /** With less room than this for the menu and a choice beside it, a sheet takes them. */
 const POP_ROOM = 560;
-/** A pointer passing over an entry on its way to the choice does not exchange it. */
-const HOVER_MS = 120;
+/** How long the window beside the menu and the sheet take to their new place or size, and a new list to show. */
+const GLIDE_MS = 160;
+const SHEET_MS = 200;
+const LIST_MS = 100;
+/** The rows a list is taken to have before one was seen. */
+const ROWS = 5;
 const EDGE = 8;
 const GAP = 6;
 
@@ -50,7 +55,7 @@ export function chipNode(kind, subject, { label, cls = '' } = {}) {
   );
 }
 
-const wait = () => [make('div', { class: 'mloading rlist ta-wait', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2].map(() => span('msk')))];
+const wait = (rows) => [make('div', { class: 'mloading rlist ta-wait', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...Array.from({ length: rows }, () => span('msk')))];
 const failure = (limited) => [make('div', { class: 'ta-fail', role: 'alert' }, make('p', {}, limited ? LIMIT_LINE : 'Linear did not answer'), make('button', { type: 'button', class: 'mb sec', 'data-retry': '' }, 'Try again'))];
 const separator = () => make('div', { class: 'ta-sep', role: 'separator' });
 
@@ -61,7 +66,9 @@ const separator = () => make('div', { class: 'ta-sep', role: 'separator' });
 export function taskSurface({ root, reduced, webApp, moved }) {
   /** What is open, or null. */
   let open = null;
-  let hover = 0;
+  const aim = menuAim({ panel: () => open?.panel, shown: () => open?.sub, exchange: (kind) => beside(kind) });
+  /** How many rows the list of each kind had when last drawn, for the height of what stands in while one loads. */
+  const rows = new Map();
 
   const room = () => finePointer() && (root.hasAttribute('data-side') || root.getBoundingClientRect().width >= POP_ROOM);
 
@@ -169,6 +176,9 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     const searched = size(kind, subject) >= FIND_FROM;
     let find = into.querySelector('.ta-find');
     let list = into.querySelector('.ta-opts');
+    // A list that takes the place of another, or of the grey lines, shows by a fade; what stands does not.
+    const exchanged = into.firstElementChild !== null && (into.dataset.kind !== kind || (!missing && into.querySelector('.ta-wait') !== null));
+    const show = () => exchanged && !reduced() && appear([...into.children], LIST_MS);
     if (list === null || into.dataset.kind !== kind || (find !== null) !== searched) {
       find = null;
       if (searched) {
@@ -185,14 +195,20 @@ export function taskSurface({ root, reduced, webApp, moved }) {
       into.dataset.kind = kind;
       into.setAttribute('data-kind', kind);
       into.replaceChildren(...(find === null ? [] : [find]), list);
+      into.scrollTop = 0;
     }
-    if (missing) return list.replaceChildren(...(choices?.failed === true ? failure(choices.limited) : wait()));
+    if (missing) {
+      list.replaceChildren(...(choices?.failed === true ? failure(choices.limited) : wait(rows.get(kind) || ROWS)));
+      return show();
+    }
     const options = optionsOf(kind, subject, find === null ? '' : open.query);
     // The first that fits is what Enter takes.
     if (find !== null && open.query.trim() !== '') options.find((node) => node.dataset.value !== undefined)?.classList.add('on');
     const date = list.querySelector('.ta-daterow');
     if (date === null) list.replaceChildren(...(options.length === 0 ? [make('p', { class: 'ta-none' }, 'Nothing found')] : options));
     else redrawAround(list, date, options);
+    if (open.query === '') rows.set(kind, options.length + (find === null ? 0 : 1));
+    show();
   };
 
   /**
@@ -216,7 +232,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     const { words, late, mark } = presentOf(kind, open.subject);
     return make(
       'button',
-      { type: 'button', class: open.sub === kind ? 'ta-item on' : 'ta-item', role: 'menuitem', 'data-kind': kind, ...(open.mode === 'pop' ? { 'aria-haspopup': 'menu', 'aria-expanded': open.sub === kind ? 'true' : 'false' } : {}) },
+      { type: 'button', class: open.sub === kind ? 'ta-item on' : 'ta-item', role: 'menuitem', 'data-kind': kind, 'data-shows': JSON.stringify([open.subject.value(kind), late === true]), ...(open.mode === 'pop' ? { 'aria-haspopup': 'menu', 'aria-expanded': open.sub === kind ? 'true' : 'false' } : {}) },
       span('ta-ico', mark()),
       span('ta-name', KIND_NAMES[kind]),
       span(late ? 'ta-val late' : 'ta-val', words),
@@ -224,9 +240,26 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     );
   };
 
-  const extra = ({ icon, name }, at) => make('button', { type: 'button', class: 'ta-item', role: 'menuitem', 'data-run': String(at) }, span('ta-ico', glyph(icon, 17)), span('ta-grow', name));
+  const extra = ({ icon, name }, at) => make('button', { type: 'button', class: 'ta-item', role: 'menuitem', 'data-run': String(at), 'data-shows': `${icon} ${name}` }, span('ta-ico', glyph(icon, 17)), span('ta-grow', name));
 
   const menuNodes = () => [...KINDS.map(entry), separator(), ...open.subject.extras().map(extra)];
+
+  /** The menu beside a window keeps its entries: only one that shows something new takes the place of its old self. */
+  const drawMenu = () => {
+    const now = menuNodes();
+    const was = [...open.menu.children];
+    if (was.length !== now.length) return open.menu.replaceChildren(...now);
+    now.forEach((node, at) => {
+      if (node.getAttribute('data-shows') === was[at].getAttribute('data-shows')) return;
+      open.menu.insertBefore(node, was[at]);
+      was[at].remove();
+    });
+    for (const node of open.menu.children) {
+      if (node.dataset.kind === undefined) continue;
+      node.classList.toggle('on', node.dataset.kind === open.sub);
+      node.setAttribute('aria-expanded', String(node.dataset.kind === open.sub));
+    }
+  };
 
   /** The control of the focus, to find its new node after a drawing. */
   const held = () => {
@@ -264,25 +297,35 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     if (panel === undefined) return;
     const [w, h] = [panel.offsetWidth, panel.offsetHeight];
     if (menu === undefined) {
-      const chip = open.anchor.getBoundingClientRect();
+      const { chip } = open;
       const under = chip.bottom - frame.top + GAP;
-      at(panel, within(chip.left - frame.left, w, width), within(under + h + EDGE > height ? chip.top - frame.top - GAP - h : under, h, height));
+      // The side of the chip it opened on stays while it is open.
+      open.above ??= under + h + EDGE > height;
+      at(panel, within(chip.left - frame.left, w, width), within(open.above ? chip.top - frame.top - GAP - h : under, h, height));
       return;
     }
     const box = menu.getBoundingClientRect();
     const left = box.left - frame.left;
     const right = left + menu.offsetWidth + GAP;
     const row = [...menu.querySelectorAll('.ta-item')].find((node) => node.dataset.kind === open.sub);
-    at(panel, right + w + EDGE > width ? within(left - w - GAP, w, width) : right, within(row.getBoundingClientRect().top - frame.top - GAP, h, height));
+    const leftward = right + w + EDGE > width;
+    // It first comes in from the side of the menu.
+    panel.style.setProperty('--from', leftward ? '4px' : '-4px');
+    at(panel, leftward ? within(left - w - GAP, w, width) : right, within(row.getBoundingClientRect().top - frame.top - GAP, h, height));
   };
 
   const redraw = () => {
     if (open === null) return;
     const mark = held();
     if (open.mode === 'sheet') {
+      // What is drawn for the first time comes in with the sheet.
+      const turned = open.drawn !== undefined && open.drawn !== open.view;
+      const land = glide(open.frame.sheet, ['height'], SHEET_MS, reduced() || open.drawn === undefined);
+      open.drawn = open.view;
       const choice = open.view !== 'menu';
       const title = choice ? KIND_NAMES[open.view] : open.subject.title();
-      open.frame.sheet.querySelector('h2').textContent = title;
+      const heading = open.frame.sheet.querySelector('h2');
+      heading.textContent = title;
       open.frame.sheet.setAttribute('aria-label', title);
       open.frame.sheet.classList.toggle('taskhead', !choice);
       open.frame.sheet.classList.toggle('choice', choice);
@@ -294,43 +337,38 @@ export function taskSurface({ root, reduced, webApp, moved }) {
         open.body.replaceChildren(...menuNodes());
       }
       if (choice) open.body.removeAttribute('role');
+      // A choice fades its own list in.
+      if (turned && !reduced()) appear([heading, ...(choice ? [] : open.body.children)], LIST_MS);
+      land();
     } else {
-      if (open.menu !== undefined) {
-        open.menu.replaceChildren(...menuNodes());
-        bindHover();
-      }
+      if (open.menu !== undefined) drawMenu();
+      const land = glide(open.panel, ['left', 'top', 'height'], GLIDE_MS, reduced());
       if (open.panel !== undefined) {
         open.panel.setAttribute('aria-label', KIND_NAMES[open.sub]);
         fill(open.panel, open.sub);
       }
       place();
+      land();
     }
     refocus(mark);
   };
 
-  /** Shows the choice of `kind` beside the menu, or none. */
+  /** Shows the choice of `kind` beside the menu, or none. The window that stands takes the next one in its place. */
   const beside = (kind) => {
-    window.clearTimeout(hover);
+    aim.drop();
     if (open === null || open.sub === kind) return;
+    // The keys stay in the menu as what held them goes.
+    if (open.panel?.contains(document.activeElement)) open.menu.focus({ preventScroll: true });
     open.sub = kind;
     open.query = '';
-    open.panel?.remove();
-    open.panel = undefined;
-    if (kind !== null) {
+    if (kind === null) {
+      takeOff(open.panel);
+      open.panel = undefined;
+    } else if (open.panel === undefined) {
       open.panel = make('div', { class: 'ta-sub', role: 'menu', tabindex: '-1' });
       open.holder.append(open.panel);
     }
     redraw();
-  };
-
-  const bindHover = () => {
-    for (const node of open.menu.querySelectorAll('.ta-item')) {
-      node.addEventListener('pointerenter', (event) => {
-        if (event.pointerType === 'touch') return;
-        window.clearTimeout(hover);
-        hover = window.setTimeout(() => beside(node.dataset.kind ?? null), HOVER_MS);
-      });
-    }
   };
 
   /** Where the focus goes in a choice that opens by the keyboard: the search, else what stands now, else the first. */
@@ -343,7 +381,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     if (open === null) return;
     const was = open;
     open = null;
-    window.clearTimeout(hover);
+    aim.drop();
     if (was.mode === 'sheet') was.frame.leave(exit);
     else takeOff(was.holder);
     was.under.inert = false;
@@ -482,7 +520,8 @@ export function taskSurface({ root, reduced, webApp, moved }) {
   const show = ({ subject, kind = null, point = null, anchor = null, under, back: returns, keyboard = false }) => {
     close({ back: false });
     const mode = room() ? 'pop' : 'sheet';
-    open = { subject, mode, under, back: returns, direct: kind !== null, view: kind ?? 'menu', sub: null, query: '', point, anchor };
+    // The chips are drawn anew while the window stands under one, so where that one was is kept.
+    open = { subject, mode, under, back: returns, direct: kind !== null, view: kind ?? 'menu', sub: null, query: '', point, chip: anchor?.getBoundingClientRect() };
     under.inert = true;
     if (mode === 'sheet') {
       const body = make('div', { class: 'ta-list' });
@@ -510,6 +549,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
       if (event.target === layer) close();
     });
     layer.addEventListener('keydown', keys);
+    layer.addEventListener('pointermove', aim.move);
     open.holder = layer;
     if (kind === null) {
       open.menu = make('div', { class: 'ta-menu', role: 'menu', 'aria-label': 'Task', tabindex: '-1' });

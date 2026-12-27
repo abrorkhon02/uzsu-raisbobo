@@ -4,7 +4,7 @@
 import { make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
 import { outcomeOf } from './taskChanges.js?v=6c3a2b163853';
 import { LIMIT_LINE } from './taskParts.js?v=56c49497bfc0';
-import { chipNode } from './taskSurface.js?v=f4eb8ece8911';
+import { chipNode } from './taskSurface.js?v=5fae7542c23d';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;

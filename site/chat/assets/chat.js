@@ -25,7 +25,7 @@ import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NO
 import { memoryPage } from './notes.js?v=8b5fc3886c5b';
 import { settingsPage } from './settings.js?v=679556ddafdb';
 import { pagesPage } from './pages.js?v=2c7f6e18c8e7';
-import { tasksPage } from './tasks.js?v=6db6690854ab';
+import { tasksPage } from './tasks.js?v=22536a2e3c05';
 import { remindersPage, routinesPage } from './routines.js?v=cac26e38f6f0';
 import { examplesPage, skillsPage } from './skills.js?v=4372dfe20695';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=7d1b03382950';

@@ -1,18 +1,18 @@
 // The My tasks page, opened from the side menu: how far the person's tasks in Linear are, the one to do first and the
-// others by status, with a search and filters (taskFilter.js). A tap opens one on top of the list (task.js). A right
-// click, a long press or the context menu key opens its menu (taskSurface.js), and the plus makes a new one
+// others by status, with a search and filters (taskFilter.js). A tap opens one on top of the list (task.js). Its dots,
+// a right click, a long press or the context menu key open its menu (taskSurface.js), and the plus makes a new one
 // (taskForms.js). What is changed shows at once over the answer (taskActions.js). It also holds the answer of the call
 // `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=77d9a3f0c52a';
 import { mount } from './markdown.js?v=7c7d97bcf790';
-import { taskPage } from './task.js?v=9c99b265db28';
+import { taskPage } from './task.js?v=0cbaa3f204b4';
 import { taskActions } from './taskActions.js?v=2a684eda63b6';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bf4f6633bbb6';
-import { taskForms } from './taskForms.js?v=7a244542b2aa';
+import { taskForms } from './taskForms.js?v=0eb3ac231914';
 import { isClosed, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=56c49497bfc0';
-import { taskSurface } from './taskSurface.js?v=f4eb8ece8911';
+import { taskSurface } from './taskSurface.js?v=5fae7542c23d';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -33,7 +33,14 @@ const pillTrees = ({ late, due, urgent }) => {
 
 /** The id as an attribute may hold it: Linear's comes with its workspace before a colon. */
 const tokenOf = ({ id }) => id.replace(/[^\w-]/g, '_');
-const opens = (cls, task, ...children) => el('button', { class: cls, type: 'button', 'data-action': 'tk-open', 'data-id': tokenOf(task) }, ...children);
+/** The button that opens a task, and beside it the dots that open its menu: a button cannot hold a button. */
+const opens = (cls, task, ...children) =>
+  el(
+    'div',
+    { class: 'tkit' },
+    el('button', { class: cls, type: 'button', 'data-action': 'tk-open', 'data-id': tokenOf(task) }, ...children),
+    el('button', { class: 'tkdots', type: 'button', 'data-action': 'tk-menu', 'data-id': tokenOf(task), 'aria-label': `More for ${task.title}`, 'aria-haspopup': 'menu' }, icon('dots', 20, '2')),
+  );
 
 /** A small grey mark, for Urgent and High only. */
 const priorityTrees = ({ priority }) => (priority === 1 || priority === 2 ? [el('span', { class: 'tkprio', role: 'img', 'aria-label': PRIORITY_NAMES[priority] }, priorityMark(priority, 14))] : []);
@@ -257,7 +264,8 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     missed: () => reread(),
   });
 
-  const rowOf = (id) => [...body.querySelectorAll('[data-action="tk-open"]')].find((node) => node.dataset.id === id);
+  const nodeOf = (action, id) => [...body.querySelectorAll(`[data-action="${action}"]`)].find((node) => node.dataset.id === id);
+  const rowOf = (id) => nodeOf('tk-open', id);
   const paintHeld = () => {
     for (const node of body.querySelectorAll('.held')) node.classList.remove('held');
     if (held !== null) rowOf(held)?.classList.add('held');
@@ -319,8 +327,8 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     paintHeld();
     // Back to the same task, wherever it stands now.
     if (active !== null) {
-      const more = active.dataset.action === 'tk-more' ? [...slot.querySelectorAll('.tkmore')].find((node) => node.dataset.id === active.dataset.id) : rowOf(active.dataset.id);
-      (more ?? title).focus({ preventScroll: true });
+      const same = active.dataset.id === undefined ? undefined : nodeOf(active.dataset.action, active.dataset.id);
+      (same ?? title).focus({ preventScroll: true });
     }
   };
 
@@ -430,15 +438,15 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     (rowOf(last) ?? title).focus({ preventScroll: true });
   };
 
-  /** The menu of a row, at `point` where there is room for it there. */
-  const openMenu = (token, { point, keyboard = false }) => {
+  /** The menu of a row, at `point` where there is room for it there. `from` is the action of what gets the focus back. */
+  const openMenu = (token, { point, keyboard = false, from = 'tk-open' }) => {
     let known = rows().find((task) => tokenOf(task) === token);
     if (known === undefined) return;
     const { id } = known;
     // A task given away meanwhile keeps what the menu last knew of it.
     const subject = actions.subject(id, () => (known = rows().find((task) => task.id === id) ?? known));
     actions.load(id);
-    surface.open({ subject, point, under: page, keyboard, back: () => (rowOf(token) ?? title).focus({ preventScroll: true }) });
+    surface.open({ subject, point, under: page, keyboard, back: () => (nodeOf(from, token) ?? title).focus({ preventScroll: true }) });
     held = token;
     paintHeld();
     // The held row stays in sight above the sheet.
@@ -505,7 +513,10 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     const target = event.target.closest('[data-action]');
     if (target?.dataset.action === 'tk-back') close();
     else if (target?.dataset.action === 'tk-open') openTask(target.dataset.id);
-    else if (target?.dataset.action === 'tk-filter') filters.open();
+    else if (target?.dataset.action === 'tk-menu') {
+      const box = target.getBoundingClientRect();
+      openMenu(target.dataset.id, { point: { x: box.right - 256, y: box.bottom + 4 }, keyboard: event.detail === 0, from: 'tk-menu' });
+    } else if (target?.dataset.action === 'tk-filter') filters.open();
     else if (target?.dataset.action === 'tk-new') openNew();
     else if (target?.dataset.action === 'tk-more') showMore(target.dataset.id);
     else if (target?.dataset.action === 'tk-drop') {
@@ -536,7 +547,8 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
     window.clearTimeout(hold?.timer);
     hold = null;
   };
-  const rowAt = (event) => event.target.closest?.('[data-action="tk-open"]') ?? null;
+  // The dots are held, right clicked and asked by the keyboard as their row is.
+  const rowAt = (event) => event.target.closest?.('[data-action="tk-open"], [data-action="tk-menu"]') ?? null;
   page.addEventListener('pointerdown', (event) => {
     const row = rowAt(event);
     release();
@@ -547,7 +559,7 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
       timer: window.setTimeout(() => {
         hold = null;
         swallow = true;
-        openMenu(row.dataset.id, { point });
+        openMenu(row.dataset.id, { point, from: row.dataset.action });
       }, HOLD_MS),
     };
   });
@@ -576,15 +588,15 @@ export function tasksPage({ root, behind, api, reduced, webApp, changed, opened,
       release();
       swallow = true;
     }
-    if (!surface.isOpen()) openMenu(row.dataset.id, { point: { x: event.clientX, y: event.clientY } });
+    if (!surface.isOpen()) openMenu(row.dataset.id, { point: { x: event.clientX, y: event.clientY }, from: row.dataset.action });
   });
   page.addEventListener('keydown', (event) => {
     if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
     const row = rowAt(event);
     if (row === null) return;
     event.preventDefault();
-    const box = row.getBoundingClientRect();
-    openMenu(row.dataset.id, { point: { x: box.left + 48, y: box.bottom - 12 }, keyboard: true });
+    const box = rowOf(row.dataset.id).getBoundingClientRect();
+    openMenu(row.dataset.id, { point: { x: box.left + 48, y: box.bottom - 12 }, keyboard: true, from: row.dataset.action });
   });
   // The side menu takes every search field's words for its own list.
   field.addEventListener('input', (event) => {
