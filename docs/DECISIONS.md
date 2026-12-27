@@ -1388,7 +1388,7 @@ Why: the group "Strategy & Development" moved on 26 Dec; the news of being in th
 Decision: Rais may remove a person from a team, suspend an account and reactivate it, always on a card of its own in a private chat. Global (the owner) for everybody, the top leadership of UK and Germany for all departments of its country, execs only within their own teams. One card holds one person and all named workspaces, invites included.
 Decided by: owner ("yup we need that, doing it myself sucks ass"; "UK top leadership => all deps within UK, execs => within their teams; same for uk; global (me) => everyone"; the second "uk" read as Germany).
 Derived, told to the owner: an exec suspends only when all teams of the person in the workspace are the exec's own; nobody acts on a person of the same or a higher rank except the owner. Ruled out: changing admin roles; only the eight named leaders for everything (the first proposal).
-Overrules: a press for every invite (D-087) for one person in several workspaces. Status: not started, plan in briefs/linear-people.md, trial on a throwaway account first.
+Overrules: a press for every invite (D-087) for one person in several workspaces. Status: built, 2026-12-27, limited to the own country by D-201 and detailed by D-205; suspending a real account that has joined is still to be tried on a throwaway account.
 
 ### D-193 2026-12-26 Astra builds the remaining 3D film scenes
 Decision: Astra (Codex) builds the remaining 3D scenes of the film on the owner's two Codex accounts, first "Rais listens" as the test, then reminder, typing, the small shots and, if those are good, the ending. Claude writes the briefs and checks each scene against the storyboard. Approved figures stay locked.
@@ -1468,7 +1468,7 @@ Status: done with this change.
 Decision: except for the owner of the register, a leader deletes tasks, and leaders and executives invite, remove, suspend and reactivate people, only in the Linear workspaces of their own country. The owner acts everywhere.
 Decided by: owner ("make sure that each one of them can only, edit and delete and add their own branches workspace in the first place").
 Overrules: D-192 where any executive invites to any team. Open, asked: whether creating and editing tasks is limited in the same way; until then it stays as it is.
-Status: done for deleting tasks with this change; for people it comes with the build of D-192.
+Status: done for deleting tasks with this change; for people done with the build of D-192.
 
 ### D-202 2026-12-27 InfoCom tasks of the UK Executive Circle have their own topic
 Decision: tasks of the UK creative lead, who is no executive and the only InfoCom member in the UK for now, show in the InfoCom topic of the UK Executive Circle. There is no UK executive for InfoCom and for Finance and Cooperation at the moment, both are being looked for.
@@ -1484,3 +1484,8 @@ Status: not started. After D-192 and the routines, with a plan review and a draw
 Decision: the limbs of people, Rais and Mosh keep their length, bend as joints do, and the body follows a reach. A check runs over every scene, and no full render is made before it passes by eye. Mosh gets a new body of one skin.
 Decided by: owner ("real problems w how limbs should work in cats and humans when they are in awkward positions"); the new body of Mosh: "This is really great", with forearms and the tail in the high kick to change.
 Overrules: arms that stretch to their target. Status: in work.
+
+### D-205 2026-12-27 How Rais proves who somebody is before their Linear access changes
+Decision: a low rank is proven only by people.json or by a register entry with the very address of the account that somebody other than the asker wrote; without a proof only the owner acts on that person. The country of an exec comes from the own register entry alone, never from Structure roles, which follow a name the exec can change, and only the owner changes the country of one's own entry. An exec cannot add an own account to a team; the leaders of the country can. Canceling an open invite is for the owner and the leaders of the country. A typed message in the app without file or quote counts as the asker's own words, as in Telegram. A card names the person as Linear does and shows the name of the register beside it when that differs. An address whose writer is not known, as after a rollback, proves nothing until it is written again.
+Decided by: the orchestrator, after two security reviews that each found a way around the rules of D-192.
+Status: built, 2026-12-27. Status of the decision: active.

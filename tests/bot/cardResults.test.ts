@@ -448,7 +448,7 @@ describe('the address in the app', () => {
     const { address } = await finishedInvite(s);
 
     expect(await textsIn(s, null)).toContain(`Invited Newcomer Test (${address}) to team Operations.`);
-    expect((await cardsOf(s))[0]?.results).toEqual([{ what: 'Invite to Linear', title: `Newcomer Test (${address})`, state: 'done' }]);
+    expect((await cardsOf(s))[0]?.results).toEqual([{ what: 'Invite to Linear', title: `Newcomer Test (${address})`, state: 'done', did: 'invited' }]);
   });
 
   it('shows a waiting meeting card with its invitees\' addresses', async () => {

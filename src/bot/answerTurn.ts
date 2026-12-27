@@ -538,6 +538,10 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
   const stored: Promise<void>[] = [];
   // Looked up here, once the turn before it is done: that one may have put a new card in its place. A follow-up posts no card.
   const changes = input.change === undefined || input.followUp !== undefined ? undefined : ((await deps.cardUnderChange(userId, input.change)) ?? undefined);
+  const typedAlone = input.voice === undefined && files.length === 0 && input.pageQuote === undefined && input.quoted === undefined && input.scheduled === undefined;
+  // Words typed in the field of a card go as a reply to it, and without anything else they are the asker's own.
+  const onOwnCard = typedAlone && changes !== undefined && skill === undefined && (input.picks ?? []).length === 0 && input.reply?.quote === undefined && input.reply?.messageId === changes.messageId;
+  const keepsPerson = onOwnCard ? changes.person : undefined;
   const facts: TurnFacts = {
     messageId: questionId,
     date: askedAt,
@@ -546,6 +550,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     cards: { posted: 0 },
     pings: newTurnPings(),
     askerText: text,
+    ...(keepsPerson !== undefined || (typedAlone && input.reply === undefined) ? { typedInApp: true } : {}),
+    ...(keepsPerson === undefined ? {} : { keepsPerson }),
     ...(input.reply?.messageId === undefined ? {} : { appReplyTo: input.reply.messageId }),
     ...(input.thread === true ? { thread: true as const } : {}),
     ...(input.scheduled === undefined ? {} : { scheduled: true as const, ...(input.scheduled.quiet ? { quiet: true as const } : {}) }),

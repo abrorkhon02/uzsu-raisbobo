@@ -16,7 +16,7 @@ import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fi
 import { planRegisterSync, type RegisterSyncPerson } from '../register/sync';
 import { isUniqueViolation } from './uniqueViolation';
 import { titleOfStored, UNTITLED } from '../conversationTitle';
-import { AT_MOST_ONCE_PREFIXES, FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from './types';
+import { AT_MOST_ONCE_PREFIXES, EMAIL_WRITER_UNKNOWN, FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from './types';
 import type {
   ActionLogEntry,
   ActionOutcome,
@@ -112,6 +112,7 @@ import type {
   SavedFactQuery,
   Store,
   SpendPool,
+  LoggedStep,
   StructureRole,
   StructureRoleInput,
   UsageEntry,
@@ -154,6 +155,7 @@ function toRegisterPerson(row: RegisterRow): RegisterPerson {
     role: row.role,
     source: row.source as RegisterSource,
     updatedBy: row.updatedBy === null ? null : Number(row.updatedBy),
+    emailBy: row.emailBy === null ? null : Number(row.emailBy),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -433,13 +435,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return null;
   }
 
-  async loggedSteps(actionId: string): Promise<(number | null)[]> {
-    const rows = await this.prisma.actionLog.findMany({
+  async loggedSteps(actionId: string): Promise<LoggedStep[]> {
+    return this.prisma.actionLog.findMany({
       where: { actionId, outcome: { in: ['done', 'failed', 'unconfirmed', 'interrupted', 'cancelled'] } },
       orderBy: { id: 'asc' },
-      select: { step: true },
+      select: { step: true, outcome: true },
     });
-    return rows.map((row) => row.step);
   }
 
   async recordUsage(entry: UsageEntry): Promise<void> {
@@ -1471,7 +1472,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       }
       if (fill.email != null && row.email === null) {
         const email = normalizeEmail(fill.email);
-        if (await free({ email })) data.email = email;
+        if (await free({ email })) Object.assign(data, { email, emailBy: null });
       }
       if (fill.country != null && row.country === null) data.country = fill.country;
       if (fill.team != null && row.team === null) data.team = fill.team;
@@ -1506,6 +1507,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
               name,
               source: 'card',
               updatedBy: BigInt(change.updatedBy),
+              ...(change.after.email == null ? {} : { emailBy: BigInt(change.updatedBy) }),
               createdAt: change.now,
               updatedAt: change.now,
             },
@@ -1518,8 +1520,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         for (const key of Object.keys(change.before) as (keyof RegisterFields)[]) {
           if (current[key] !== change.before[key]) throw new RegisterRollback('stale');
         }
-        await tx.registerPerson.update({ where: { id: change.personId }, data: { ...registerData(change.after), updatedBy: BigInt(change.updatedBy), updatedAt: change.now } });
         const email = change.after.email == null ? null : normalizeEmail(change.after.email);
+        const emailWritten = change.after.email !== undefined && (email !== current.email || current.emailBy === EMAIL_WRITER_UNKNOWN);
+        await tx.registerPerson.update({
+          where: { id: change.personId },
+          data: { ...registerData(change.after), updatedBy: BigInt(change.updatedBy), ...(emailWritten ? { emailBy: BigInt(change.updatedBy) } : {}), updatedAt: change.now },
+        });
         const keyStays = current.telegramId !== null && (change.stateKeptFor ?? []).includes(current.telegramId);
         if (current.email !== null && email !== null && email !== current.email && !keyStays) await this.moveReminderState(tx, current.email, email);
         return 'done';

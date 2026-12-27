@@ -41,7 +41,7 @@ import { summaryPlacement } from './summaries/scope';
 import type { Pick } from './text';
 import { CALENDAR_TOOL_NAMES, inputSchemas, isToolName, LINEAR_WRITE_TOOLS, LOOKUP_TOOLS, mailTools, NOTE_TOOLS, TOOLS, withReplyMeans } from './tools/definitions';
 import { CARD_GROUPS, groupedTools, groupsNamedIn, LOAD_TOOLS, roundMessages, TurnGroups, type GroupRules } from './tools/groups';
-import { closePings, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext, type FileTurn, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
+import { closePings, endOwnWords, noteMeetLinks, noteRecalledMeetLinks, type ExecToolContext, type FileTurn, type MemberToolContext, type ToolContext, type ToolOutcome, type ToolRunner, type TurnFacts } from './tools/runner';
 
 export const MAX_TOOL_ROUNDS = 6;
 /** Searches one model call may make; lowered to what the asker has left today. */
@@ -737,7 +737,7 @@ export class Assistant {
       ...(turn.context.turn?.scheduled === true ? [{ type: 'text' as const, text: SCHEDULED_RUN_RULE }] : []),
       ...(turn.context.turn?.quiet === true ? [{ type: 'text' as const, text: QUIET_RUN_RULE }] : []),
       ...(corrected === null ? [] : [{ type: 'text' as const, text: sentCardBlock(corrected, sent!.by === 'reply') }]),
-      ...(changes === undefined ? [] : [{ type: 'text' as const, text: changedCardBlock(changes.card) }]),
+      ...(changes === undefined ? [] : [{ type: 'text' as const, text: changedCardBlock(changes.card, facts?.keepsPerson !== undefined) }]),
       { type: 'text', text: turn.messageLabel },
       ...turn.files.map(fileBlock),
       { type: 'text', text: turn.followUpInstruction === undefined ? turn.text : `${turn.text}\n\n${turn.followUpInstruction}` },
@@ -888,7 +888,7 @@ export class Assistant {
         if (response.content.some((block) => block.type === 'web_search_tool_result' && !Array.isArray(block.content))) lookups.searchFailed = true;
         // Search results are untrusted: earlier grants are dropped and no more are given in this turn, and no invite either.
         closePings(turn.context.turn?.pings);
-        if (turn.context.turn) turn.context.turn.inviteEligible = false;
+        endOwnWords(turn.context.turn);
       }
 
       switch (response.stop_reason) {

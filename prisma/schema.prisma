@@ -610,6 +610,9 @@ model RegisterPerson {
   // When this person last got the note asking for their missing details.
   detailsNoteAt    DateTime? @map("details_note_at") @db.Timestamptz(3)
   updatedBy        BigInt?  @map("updated_by")
+  // Who last wrote the email: it moves only when the email changes, null when a sync or the start wrote it. 0 when the
+  // writer is not known, after a rollback: it proves no low rank until somebody writes the email again.
+  emailBy          BigInt?  @map("email_by")
   createdAt        DateTime @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime @map("updated_at") @db.Timestamptz(3)
   structureRoles   StructureRole[]

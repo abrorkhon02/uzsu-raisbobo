@@ -45,7 +45,7 @@ export interface ApplicationScanResult {
   firstDelivered: string[];
 }
 
-export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'linear_invite' | 'update_issue' | 'update_issues' | 'linear_batch' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder' | 'save_routine' | 'send_idea' | 'meeting_create' | 'meeting_update' | 'meeting_cancel';
+export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'linear_invite' | 'linear_remove' | 'linear_suspend' | 'linear_reactivate' | 'linear_cancel_invite' | 'update_issue' | 'update_issues' | 'linear_batch' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder' | 'save_routine' | 'send_idea' | 'meeting_create' | 'meeting_update' | 'meeting_cancel';
 
 /** What the action log counts and records: the kinds of cards, and a task the app deletes without a card. */
 export type LoggedKind = PendingKind | 'delete_issue';
@@ -92,7 +92,7 @@ export interface ActionLogEntry {
   outcome: ActionOutcome;
   /** The pending action (card) the row is about. */
   actionId?: string;
-  /** The step of a linear_batch card, counted from 1 as the card shows it. */
+  /** The step of a linear_batch card, or the place of a card about a person that has several, counted from 1 as the card shows it. */
   step?: number;
   /** The id a new Linear issue or comment was sent with, and the hash of its content; for a deleted issue the id its row is settled by. */
   writeId?: string;
@@ -772,6 +772,15 @@ export interface RegisterFields {
   role: string | null;
 }
 
+/** What the audit log holds of one step of a card; the step is null for a row about the whole card. */
+export interface LoggedStep {
+  step: number | null;
+  outcome: ActionOutcome;
+}
+
+/** `emailBy` of an address that was written while an older build did not keep its writer: it may have been anybody. */
+export const EMAIL_WRITER_UNKNOWN = 0;
+
 export interface RegisterPerson extends RegisterFields {
   id: string;
   /** The Linear user id the Linear sync matched or inserted; survives an email edit. */
@@ -781,6 +790,8 @@ export interface RegisterPerson extends RegisterFields {
   telegramIdByUsername: boolean;
   source: RegisterSource;
   updatedBy: number | null;
+  /** Who last wrote the email; null without one ever written, and when a sync or the start wrote it; EMAIL_WRITER_UNKNOWN when nobody knows. */
+  emailBy: number | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -1079,10 +1090,10 @@ export interface Store extends ReminderStore {
    */
   openWriteId(query: { telegramUserId: number; writeKey: string; since: Date }): Promise<string | null>;
   /**
-   * The step (null for a row about the whole card) of every audit row that holds the outcome of a run of this card:
-   * done, failed, unconfirmed, interrupted or cancelled. A refused press is no outcome of a run.
+   * The step (null for a row about the whole card) and outcome of every audit row that holds the outcome of a run of
+   * this card: done, failed, unconfirmed, interrupted or cancelled. A refused press is no outcome of a run.
    */
-  loggedSteps(actionId: string): Promise<(number | null)[]>;
+  loggedSteps(actionId: string): Promise<LoggedStep[]>;
   recordUsage(entry: UsageEntry): Promise<void>;
   /** Sum of `costMicroUsd` of the usage of one pool recorded at or after `since`. */
   costSince(since: Date, pool: SpendPool): Promise<number>;

@@ -197,16 +197,22 @@ describe('one action as a card', () => {
     ['meeting_cancel', 'Cancel meeting'],
     ['forget_message', 'Delete'],
     ['unpin_message', 'Remove'],
+    ['linear_remove', 'Remove'],
+    ['linear_suspend', 'Suspend'],
+    ['linear_cancel_invite', 'Cancel invite'],
   ])('names the act on the red button for %s', async (kind, name) => {
     const page = await open(world([single({ kind })]));
 
     expect(page.shown().querySelectorAll('.btns button').map((node) => [node.textContent, node.classList.contains('danger')])).toEqual([[name, true], ['Skip', false]]);
   });
 
-  it('says Send on the idea card, which is not red', async () => {
-    const page = await open(world([single({ kind: 'send_idea' })]));
+  it.each([
+    ['send_idea', 'Send'],
+    ['linear_reactivate', 'Let back in'],
+  ])('names the act on the button for %s, which is not red', async (kind, name) => {
+    const page = await open(world([single({ kind })]));
 
-    expect(page.shown().querySelectorAll('.btns button').map((node) => [node.textContent, node.classList.contains('danger')])).toEqual([['Send', false], ['Skip', false]]);
+    expect(page.shown().querySelectorAll('.btns button').map((node) => [node.textContent, node.classList.contains('danger')])).toEqual([[name, false], ['Skip', false]]);
   });
 
   it('cuts a description to four lines with Show more, and opens it', async () => {

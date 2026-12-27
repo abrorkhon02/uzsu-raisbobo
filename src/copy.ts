@@ -3,6 +3,7 @@ import { splitHtml } from './format/split';
 import { formatNoteDate, noteByVersion, PATCH_NOTES, type PatchNote } from './patchNotes';
 import { ROUTINES_KEPT_MAX, ROUTINES_MAX } from './skills/types';
 import type { ToolName } from './tools/definitions';
+import type { PlaceReason } from './tools/peopleCards';
 import { priorityLabel } from './linear/types';
 import { escapeHtml, TELEGRAM_MAX_TEXT, truncate, visibleLength, type Pick } from './text';
 import { MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_TEXT_FILE_BYTES } from './model/files';
@@ -325,10 +326,78 @@ export const inviteStatus = {
   /** Linear itself said no, for the key, the plan or the role; it does not say which in words that can be shown. */
   refused: (workspace: string | null): string => `⚠️ Linear refused this${workspace === null ? '' : ` in ${workspace}`}. Nothing changed.`,
   /** A new address that already has an open invite: no second one was sent. */
-  pending: (person: string): string => `${person} already has a pending Linear invite. Nothing changed.`,
+  pending: (person: string | null): string => `${person === null ? 'Already' : `${person} already`} has a pending Linear invite. Nothing changed.`,
   /** A new address that already belongs to a Linear user: no invite was sent. */
-  existing: (person: string): string => `${person} already has a Linear account. Nothing changed.`,
+  existing: (person: string | null): string => `${person === null ? 'Already' : `${person} already`} has a Linear account. Nothing changed.`,
 } as const;
+
+/** The cards that take somebody's Linear access away or give it back. */
+export const peopleStatus = {
+  failed: '⚠️ Linear did not confirm. Check the workspaces before asking again.',
+  unconfirmed: 'Linear did not answer, so this may be done. Check there before asking again.',
+  /** A place of a card that Linear itself refused. */
+  refused: '⚠️ Linear refused this. Nothing changed.',
+  undoSuspend: 'Letting them back in undoes the suspension.',
+  undoReactivate: 'Suspending undoes this.',
+} as const;
+
+/** The people who may do what an exec may not, for a workspace of this country. */
+export const topLeadership = (country: 'DE' | 'UK' | null): string => (country === null ? 'the owner of Rais' : `the top leadership of ${country === 'DE' ? 'Germany' : 'the UK'}`);
+
+/** Why a change of somebody's Linear access is not made, as the rest of a sentence; a null person is the one already named above it. */
+export function peopleReason(reason: PlaceReason, person: string | null, country: 'DE' | 'UK' | null): string {
+  const them = person ?? 'them';
+  const they = person === null ? 'they are' : `${person} is`;
+  const haveNot = person === null ? 'they have not' : `${person} has not`;
+  switch (reason) {
+    case 'not_allowed':
+    case 'other_country':
+      return `only ${topLeadership(country)} can do this`;
+    case 'own_account':
+      return `you cannot add your own account, only ${topLeadership(country)} can do this`;
+    case 'foreign_team':
+      return `that team is not yours, only ${topLeadership(country)} can do this`;
+    case 'not_all_own_teams':
+      return `${person === null ? 'not all their teams there are' : `not every team of ${person} there is`} yours, only ${topLeadership(country)} can do this`;
+    case 'hidden_teams':
+      return `${person ?? 'they'} may be in teams I cannot see, only ${topLeadership(country)} can do this`;
+    case 'unknown_rank':
+      return `I cannot tell what role ${person === null ? 'they have' : `${person} has`}, so only the owner of Rais can do this`;
+    case 'same_rank':
+    case 'higher_rank':
+      return `only the owner of Rais can do this for ${them}`;
+    case 'owner':
+      return 'nobody can do this to the owner of Rais';
+    case 'self':
+      return 'nobody can do this to their own account';
+    case 'rais':
+      return 'this is my own account';
+    case 'application':
+      return 'this is an application and not a person';
+    case 'last_team':
+      return `it is now ${person === null ? 'their last team' : `the last team of ${person}`} there, ask me to suspend instead`;
+    case 'other_team':
+      return `${they} in another team there by now, ask me again`;
+    case 'not_joined':
+      return `${haveNot} accepted the invite yet`;
+    case 'cancel_invite_instead':
+      return `${haveNot} accepted the invite yet, ask me to cancel the invite instead`;
+    case 'last_active':
+      return `${they} the last active person there`;
+    case 'already_suspended':
+      return `${they} already suspended`;
+    case 'already_active':
+      return `${person === null ? 'they already have' : `${person} already has`} access`;
+    case 'gone':
+    case 'changed':
+      return 'this is no longer as the card showed it, ask me again';
+    case 'lapsed':
+      return 'you may no longer do this';
+    case 'by_linear':
+    case 'unchecked':
+      return 'Linear could not be asked, try again later';
+  }
+}
 
 /** The result line of an interrupted linear_batch card, followed by the issues it named. */
 export const updateIssuesStatus = {
@@ -412,6 +481,7 @@ export const personStatus = {
     conflict: '⚠️ Not saved: that name, email or Telegram username already belongs to someone else.',
     stale: '⚠️ Not saved: the entry changed after this card was posted. Ask again.',
     missing: '⚠️ Not saved: the person is no longer in the register.',
+    own_country: '⚠️ Not saved: you cannot change the country of your own entry. Somebody else from leadership can do it.',
   },
 } as const;
 
@@ -665,6 +735,10 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   get_project: 'Read a Linear project',
   list_views: 'Look up Linear views',
   linear_invite: 'Prepare a Linear invite',
+  linear_remove: 'Prepare a Linear removal',
+  linear_suspend: 'Prepare a Linear suspension',
+  linear_reactivate: 'Prepare letting somebody back into Linear',
+  linear_cancel_invite: 'Prepare canceling a Linear invite',
   search_knowledge: 'Search the knowledge base',
   get_knowledge_page: 'Read a knowledge base page',
   search_mail: 'Search the mail',

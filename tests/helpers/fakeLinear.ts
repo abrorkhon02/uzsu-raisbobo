@@ -6,6 +6,7 @@ import {
   type InviteOutcome,
   type IssueQuery,
   type IssueUpdate,
+  type LinearAccount,
   type LinearClient,
   type LinearComment,
   type LinearIssue,
@@ -18,18 +19,20 @@ import {
   LinearError,
   type LinearView,
   type NewIssue,
+  type OpenInvite,
   type ProjectAddResult,
   type ProjectQuery,
   type SubIssues,
   type UserTeams,
   type WorkspaceInvite,
+  type WorkspacePeople,
 } from '../../src/linear/types';
 
 // In-memory Linear workspace. Mutations are recorded in `mutations`, so a
 // test can prove that nothing was written.
 
 export interface Mutation {
-  method: 'updateIssue' | 'deleteIssue' | 'restoreIssue' | 'addComment' | 'createIssue' | 'addTeamMember' | 'addProjectMember' | 'inviteToWorkspace';
+  method: 'updateIssue' | 'deleteIssue' | 'restoreIssue' | 'addComment' | 'createIssue' | 'addTeamMember' | 'addProjectMember' | 'inviteToWorkspace' | 'removeTeamMembership' | 'suspendAccount' | 'reactivateAccount' | 'cancelInvite';
   args: unknown[];
 }
 
@@ -129,6 +132,13 @@ export interface FakeLinearOptions {
   comments?: Record<string, LinearComment[]>;
 }
 
+/** Takes the value out of the list; false when it was not there. */
+function take(list: string[], value: string): boolean {
+  const at = list.indexOf(value);
+  if (at >= 0) list.splice(at, 1);
+  return at >= 0;
+}
+
 export class FakeLinear implements LinearClient {
   readonly mutations: Mutation[] = [];
   /** Names of every read call, in order. */
@@ -154,6 +164,8 @@ export class FakeLinear implements LinearClient {
   readonly defaultStates: Record<string, string>;
   readonly inactive: string[];
   readonly pendingInvites: string[];
+  /** Ids of the users who never joined; `invite` adds one. */
+  private readonly neverJoined: string[] = [];
   readonly comments: Record<string, LinearComment[]>;
   private nextComment = 0;
   /** The id every create and comment was sent with, in order; `mutations` leaves them out. */
@@ -410,8 +422,8 @@ export class FakeLinear implements LinearClient {
 
   async inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome> {
     const wanted = invite.email.toLowerCase();
-    if (this.users.some((user) => user.email?.toLowerCase() === wanted)) return 'existing';
     if (this.pendingInvites.some((email) => email.toLowerCase() === wanted)) return 'pending';
+    if (this.users.some(({ id, email }) => email.toLowerCase() === wanted && !this.neverJoined.includes(id))) return 'existing';
     if (invite.authorize !== undefined && !(await invite.authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     const { authorize: _authorize, ...recorded } = invite;
     this.mutations.push({ method: 'inviteToWorkspace', args: [recorded] });
@@ -419,6 +431,86 @@ export class FakeLinear implements LinearClient {
     await this.gate;
     this.pendingInvites.push(invite.email);
     return 'invited';
+  }
+
+  private isActive(userId: string): boolean {
+    return !this.inactive.includes(userId) && !this.neverJoined.includes(userId);
+  }
+
+  /** Turns a user into one who was invited and has not accepted: listed with the teams, not active, with an open invite. */
+  invite(userId: string): void {
+    this.neverJoined.push(userId);
+    this.pendingInvites.push(this.users.find(({ id }) => id === userId)!.email);
+  }
+
+  /** A membership's id is `<team id>/<user id>`. */
+  account(userId: string): Promise<LinearAccount | null> {
+    this.reads.push('account');
+    this.check();
+    const user = this.users.find(({ id }) => id === userId);
+    if (user === undefined) return Promise.resolve(null);
+    const memberships = this.teams.filter(({ id }) => this.members[id]?.includes(userId)).map((team) => ({ id: `${team.id}/${userId}`, team }));
+    const active = this.isActive(userId);
+    const invited = this.neverJoined.includes(userId);
+    const inviteOpen = invited && this.pendingInvites.some((email) => email.toLowerCase() === user.email.toLowerCase());
+    return Promise.resolve({ id: user.id, name: user.name, email: user.email, active, invited, inviteOpen, app: user.app === true, memberships });
+  }
+
+  accountByEmail(email: string): Promise<LinearAccount | null> {
+    const user = this.users.find((entry) => entry.email.toLowerCase() === email.toLowerCase());
+    return user === undefined ? Promise.resolve(null) : this.account(user.id);
+  }
+
+  /** The account of the key; a test changes it to protect another one. */
+  viewerId = USERS[2]!.id;
+
+  workspacePeople(): Promise<WorkspacePeople> {
+    this.reads.push('workspacePeople');
+    this.check();
+    return Promise.resolve({ viewerId: this.viewerId, active: this.users.filter(({ id }) => this.isActive(id)).map((user) => ({ ...user })) });
+  }
+
+  /** An invite's id is `invite/<address>`. */
+  openInvites(email: string): Promise<OpenInvite[]> {
+    this.reads.push('openInvites');
+    this.check();
+    return Promise.resolve(this.pendingInvites.filter((entry) => entry.toLowerCase() === email.toLowerCase()).map((entry) => ({ id: `invite/${entry}`, email: entry })));
+  }
+
+  /** One access mutation: the check, the record, then `apply`, which answers whether Linear knew the id. */
+  private async changeAccess(method: Mutation['method'], id: string, authorize: Authorize, apply: () => boolean): Promise<void> {
+    if (!(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+    this.mutations.push({ method, args: [id] });
+    this.check(method);
+    await this.gate;
+    if (!apply()) throw new LinearError('Linear returned GraphQL errors', 'NOT_FOUND');
+  }
+
+  removeTeamMembership(membershipId: string, authorize: Authorize): Promise<void> {
+    return this.changeAccess('removeTeamMembership', membershipId, authorize, () => {
+      const [teamId = '', userId = ''] = membershipId.split('/');
+      return take(this.members[teamId] ?? [], userId);
+    });
+  }
+
+  suspendAccount(userId: string, authorize: Authorize): Promise<void> {
+    return this.changeAccess('suspendAccount', userId, authorize, () => {
+      if (!this.users.some(({ id }) => id === userId)) return false;
+      if (this.neverJoined.includes(userId)) throw new LinearError('cannot suspend invited user', 'GRAPHQL');
+      if (!this.inactive.includes(userId)) this.inactive.push(userId);
+      return true;
+    });
+  }
+
+  reactivateAccount(userId: string, authorize: Authorize): Promise<void> {
+    return this.changeAccess('reactivateAccount', userId, authorize, () => {
+      if (!take(this.inactive, userId)) throw new LinearError('user not suspended error', 'GRAPHQL');
+      return this.users.some(({ id }) => id === userId);
+    });
+  }
+
+  cancelInvite(inviteId: string, authorize: Authorize): Promise<void> {
+    return this.changeAccess('cancelInvite', inviteId, authorize, () => take(this.pendingInvites, inviteId.replace('invite/', '')));
   }
 
   async updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void> {

@@ -1,6 +1,6 @@
 // What the page keeps of the cards that wait for the person's own yes: how a check or a read of them is taken in, which
 // cards stand together in a deck and what a press or a change makes of them. Pure: decks come in and decks go out.
-import { readParts } from './items.js?v=e8d784ff8e6c';
+import { readParts } from './items.js?v=89d82a2c5eaa';
 import { keepOut } from './steps.js?v=e169a2903f80';
 
 export const OPEN = new Set(['waiting', 'running', 'left']);
@@ -14,13 +14,14 @@ const ENDS = new Set([...ANSWERS].filter((state) => state !== 'running'));
 function readResults(card) {
   const results = (Array.isArray(card.results) ? card.results : [])
     .filter((result) => typeof result?.title === 'string' && typeof result.state === 'string')
-    .map(({ what, title, url, state, sentence, next }) => ({
+    .map(({ what, title, url, state, sentence, next, did }) => ({
       what: typeof what === 'string' ? what : '',
       title,
       state: state === 'done' || state === 'unconfirmed' ? state : 'failed',
       ...(typeof url === 'string' ? { url } : {}),
       ...(typeof sentence === 'string' ? { sentence } : {}),
       ...(typeof next === 'string' ? { next } : {}),
+      ...(typeof did === 'string' ? { did } : {}),
     }));
   return results.length > 0 ? { results } : {};
 }

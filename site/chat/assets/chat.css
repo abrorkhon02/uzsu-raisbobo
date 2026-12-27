@@ -494,6 +494,20 @@ html[data-scheme="dark"] .qpop{--accent:#2f2f2f;--on-accent:#ededed;box-shadow:0
 .turn .facts s{color:var(--muted)}
 .turn .facts b{display:inline-block;font-weight:600}
 .turn .facts .arrow{margin:0 6px;vertical-align:-2px;color:var(--muted)}
+/* Somebody's Linear access: a line for each workspace, whose name stays on one line, and under a person's name the address */
+.turn .places dt{max-width:136px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.turn .places dd{text-wrap:pretty}
+.turn .places dd::first-letter{text-transform:uppercase}
+.ui .turn .facts dd.aside{grid-column:1/-1;color:var(--muted);font:400 14px/20px var(--sans)}
+.turn .addr{display:block;color:var(--muted);font:400 13px/18px var(--sans);letter-spacing:0;text-wrap:wrap;overflow-wrap:anywhere}
+.turn .dres .facts,.turn .whyt .facts{margin-top:var(--s2)}
+.turn .whyt .facts{padding:0 0 var(--s3) 36px}
+/* On a narrow view the name of a workspace stands over its words, which take the whole width. */
+@container vp (max-width:560px){
+  .turn .facts.places{grid-template-columns:minmax(0,1fr);row-gap:2px}
+  .turn .places dt{max-width:none}
+  .turn .places dt:not(:first-child),.turn .places dd.aside{margin-top:10px}
+}
 .ui .turn .yes.danger{background:var(--danger);color:var(--on-danger)}
 .turn .kard .yes.danger[aria-busy="true"]::after{border-color:var(--on-danger);border-right-color:transparent}
 /* what was chosen for a step that waits for the others */

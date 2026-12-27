@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { actionLog, actionLogClauses, cardStatus, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionRemoved, notionRemovedInPart, notionStatus, ONLY_WHEN_IT_MATTERS, personStatus, pollStatus, reminderStatus, routineStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
+import { actionLog, actionLogClauses, cardStatus, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionRemoved, notionRemovedInPart, notionStatus, ONLY_WHEN_IT_MATTERS, peopleStatus, personStatus, pollStatus, reminderStatus, routineStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus } from '../copy';
 import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { cardDateTime, weekdayDateTime } from '../clock';
@@ -8,6 +8,8 @@ import { withShownLabels } from '../linear/identifier';
 import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
 import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_NOTION_REMOVED_LINES, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, NOTION_WRITE_TOOLS, REMINDER_REPEATS, type ToolName } from './definitions';
+import { PEOPLE_HEADERS, peopleCardLines, peoplePlaceFacts, peopleResultLines, reasonShown, workspaceShown, type PeoplePlaceResult } from './peopleCards';
+import { isPeopleAction, peopleCardSchemas, type CardPerson, type PeoplePayload, type PeoplePlaceStep } from './peopleSchemas';
 import { replacesWholeLine } from '../notion/lines';
 import { lineAddresses, redactEmails } from '../notion/write';
 import { clockTime, shortTimes } from '../skills/due';
@@ -182,6 +184,22 @@ const batchStepSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('comment'), ...issueRef, body: z.string().min(1), writeId }),
 ]);
 
+/** Most places one invite card names. */
+export const MAX_INVITE_PLACES = 8;
+
+/** Where an invite card adds or invites its person, and as what. */
+const invitePlaceFields = {
+  /** The person's Linear user id (as the client names it) when they already have an account; null for a new invite. */
+  userId: z.string().min(1).nullable(),
+  /** The workspace label, shown when one is known. */
+  workspace: z.string().nullable(),
+  teamId: z.string().min(1).nullable(),
+  teamName: z.string().nullable(),
+  projectId: z.string().min(1).nullable(),
+  projectName: z.string().nullable(),
+  role: z.enum(['member', 'guest', 'admin']),
+};
+
 export const payloadSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('set_due_date'), askerName: z.string(), ...issueRef, dueDate: z.string().nullable(), dueDateBefore: z.string().optional() }),
   z.object({ kind: z.literal('set_state'), askerName: z.string(), ...issueRef, stateId: z.string().min(1), stateName: z.string(), stateNameBefore: z.string().optional() }),
@@ -217,18 +235,15 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     askerName: z.string(),
     /** The address a press invites; it never appears on a card. */
     email: z.string().min(3),
-    /** The person's Linear user id (as the client names it) when they already have an account; null for a new invite. */
-    userId: z.string().min(1).nullable(),
     /** The person as the card shows them: a name, or an address masked outside a private chat. */
     personLabel: z.string().min(1),
-    /** The workspace label, shown when one is known. */
-    workspace: z.string().nullable(),
-    teamId: z.string().min(1).nullable(),
-    teamName: z.string().nullable(),
-    projectId: z.string().min(1).nullable(),
-    projectName: z.string().nullable(),
-    role: z.enum(['member', 'guest', 'admin']),
+    ...invitePlaceFields,
+    /** The other places of a card for several; absent for one place. */
+    further: z.array(z.object(invitePlaceFields)).min(1).max(MAX_INVITE_PLACES - 1).optional(),
+    /** The places asked for that are not on the card, each a whole line with the reason. */
+    notes: z.array(z.string()).max(MAX_INVITE_PLACES).optional(),
   }),
+  ...peopleCardSchemas,
   z.object({
     kind: z.literal('save_fact'),
     askerName: z.string(),
@@ -540,6 +555,10 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
   switch (payload.kind) {
     case 'create_issue':
     case 'linear_invite':
+    case 'linear_remove':
+    case 'linear_suspend':
+    case 'linear_reactivate':
+    case 'linear_cancel_invite':
     case 'save_fact':
     case 'forget_message':
     case 'update_person':
@@ -801,9 +820,6 @@ function extraFacts(step: CreateStep): string[] {
   ].filter((fact): fact is string => fact !== null);
 }
 
-/** A workspace as a card names it. */
-const workspaceShown = (label: string): string => shown(withShownLabels(label), 32);
-
 /** The team of a new task, with its workspace only when another workspace has a team of the same name. */
 const teamOf = ({ teamName, teamWorkspace, teamNameShared }: CreateStep): string =>
   teamNameShared && teamWorkspace ? `${workspaceShown(teamWorkspace)}: ${shown(teamName)}` : shown(teamName);
@@ -944,12 +960,27 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
     }
     case 'add_comment':
       return { header: 'Comment', issue: issueLine(payload), detail: null, block: quote(commentText(payload.askerName, payload.body)) };
+    case 'linear_remove':
+    case 'linear_suspend':
+    case 'linear_reactivate':
+    case 'linear_cancel_invite':
+      return { header: PEOPLE_HEADERS[payload.kind], issue: escapeHtml(shown(payload.personLabel, 120)), detail: escapeHtml(peopleCardLines(payload).join('\n')), block: null };
     case 'linear_invite': {
+      if (payload.further !== undefined) {
+        const places = invitePlaces(payload);
+        return {
+          header: places.every(({ userId }) => userId !== null) ? 'Add in Linear' : 'Invite to Linear',
+          issue: escapeHtml(shown(payload.personLabel, 120)),
+          detail: escapeHtml([...places.map((place) => `${inviteWorkspace(place)}: ${invitePlaceText(place)}`), ...(payload.notes ?? [])].join('\n')),
+          block: null,
+        };
+      }
       const rows = [
         payload.workspace === null ? null : `Workspace: ${workspaceShown(payload.workspace)}`,
         payload.teamName === null ? null : `Team: ${shown(payload.teamName)}`,
         payload.projectName === null ? null : `Project: ${shown(payload.projectName)}`,
         payload.userId === null ? `Role: ${payload.role}` : null,
+        ...(payload.notes ?? []),
       ].filter((row): row is string => row !== null);
       return {
         header: payload.userId === null ? 'Invite to Linear' : 'Add in Linear',
@@ -1124,6 +1155,10 @@ export function runsWithOthers(payload: ActionPayload): boolean {
       return payload.invitees.length === 0;
     case 'add_comment':
     case 'linear_invite':
+    case 'linear_remove':
+    case 'linear_suspend':
+    case 'linear_reactivate':
+    case 'linear_cancel_invite':
     case 'save_fact':
     case 'forget_message':
     case 'notion_remove_text':
@@ -1190,6 +1225,8 @@ export interface CardFact {
   label: string;
   value: string;
   before?: string;
+  /** On the line of one place: what the card does there, so that the app reads it from no word of the line. */
+  act?: PeoplePlaceStep['do'] | 'invite' | 'add';
 }
 
 /** One action of a card as data: what will happen, to what, and the facts that exist. Plain text. */
@@ -1199,6 +1236,8 @@ export interface CardItem {
   /** A description, comment or message, whole. */
   text?: string;
   facts: CardFact[];
+  /** On an invite for one place: what it does there, which closes the card until its result is told. */
+  act?: 'invite' | 'add';
   /** The asker left this step out at the press. */
   leftOut?: true;
 }
@@ -1246,6 +1285,10 @@ function withoutAddresses(payload: ActionPayload): ActionPayload {
   switch (payload.kind) {
     case 'linear_batch':
       return { ...payload, steps: payload.steps.map((step) => ({ ...step, title: ruled(step.title) })) };
+    case 'linear_remove':
+    case 'linear_suspend':
+    case 'linear_reactivate':
+    case 'linear_cancel_invite':
     case 'linear_invite':
       return payload;
     case 'save_fact':
@@ -1309,15 +1352,34 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
           ...fact('From', payload.sourceUrl === undefined ? null : 'the replied message'),
         ],
       };
+    case 'linear_remove':
+    case 'linear_suspend':
+    case 'linear_reactivate':
+    case 'linear_cancel_invite':
+      return {
+        what: PEOPLE_HEADERS[payload.kind],
+        title: singleLine(payload.personLabel),
+        facts: [...peoplePlaceFacts(payload), ...noteFacts(payload.notes)],
+      };
     case 'linear_invite':
+      if (payload.further !== undefined) {
+        const places = invitePlaces(payload);
+        return {
+          what: places.every(({ userId }) => userId !== null) ? 'Add in Linear' : 'Invite to Linear',
+          title: singleLine(payload.personLabel),
+          facts: [...places.map((place) => ({ label: inviteWorkspace(place), value: invitePlaceText(place), act: place.userId === null ? ('invite' as const) : ('add' as const) })), ...noteFacts(payload.notes)],
+        };
+      }
       return {
         what: payload.userId === null ? 'Invite to Linear' : 'Add in Linear',
         title: singleLine(payload.personLabel),
+        act: payload.userId === null ? 'invite' : 'add',
         facts: [
           ...fact('Workspace', payload.workspace === null ? null : workspaceShown(payload.workspace)),
           ...fact('Team', payload.teamName === null ? null : shown(payload.teamName)),
           ...fact('Project', payload.projectName === null ? null : shown(payload.projectName)),
           ...fact('Role', payload.userId === null ? payload.role : null),
+          ...noteFacts(payload.notes),
         ],
       };
     case 'save_fact':
@@ -1467,6 +1529,10 @@ function resultTarget(payload: ActionPayload): string {
       return escapeHtml(shown(`${payload.steps.length} Linear ${payload.steps.length === 1 ? 'change' : 'changes'}`, 32));
     case 'create_issue':
       return escapeHtml(shown(payload.title, MAX_TITLE_ON_CARD));
+    case 'linear_remove':
+    case 'linear_suspend':
+    case 'linear_reactivate':
+    case 'linear_cancel_invite':
     case 'linear_invite':
       return escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
     case 'save_fact':
@@ -1509,15 +1575,19 @@ export function cardResultText(
   today?: string,
   note?: CardNote,
   results?: readonly IssuesItemResult[],
-  targets?: readonly InviteTargetResult[],
+  targets?: readonly TargetResult[],
   page?: BatchPage,
 ): string {
   if (state === 'replaced') return cardStatus.replaced;
   if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, results, page);
   if (state === 'cancelled') return cardStatus.cancelled;
+  const placed = placeResults(targets);
+  // The lines name nobody, so the message of the result is headed as the card was.
+  if (placed.length > 0 && isPeopleAction(payload)) return [resultTarget(payload), ...peopleResultLines(payload, placed)].join('\n');
+  if (placed.length > 0 && payload.kind === 'linear_invite') return [resultTarget(payload), ...inviteResultLines(payload, placed)].join('\n');
   if (state === 'failed' && payload.kind === 'linear_invite' && targets !== undefined && targets.length > 0) {
     const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
-    const lines = targets.flatMap((target) => inviteTargetLines(person, target));
+    const lines = inviteTargets(targets).flatMap((target) => inviteTargetLines(person, target));
     // An add whose answer was lost may be in Linear: then this says no more than its own line does.
     if (note === 'refused' && targets.every((target) => target.outcome === 'failed')) lines.push(inviteStatus.refused(payload.workspace === null ? null : withShownLabels(payload.workspace)));
     return lines.join('\n');
@@ -1540,16 +1610,21 @@ export function cardResultText(
     case 'create_issue':
       if (isFoundNote(note) && created !== undefined) return issueFoundLine(created.identifier, note);
       return created === undefined ? 'Issue created.' : `Created ${escapeHtml(shown(created.identifier, 32))}.`;
+    case 'linear_remove':
+    case 'linear_suspend':
+    case 'linear_reactivate':
+    case 'linear_cancel_invite':
+      return `${resultTarget(payload)}: done.`;
     case 'linear_invite': {
       const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
       const where = [payload.teamName === null ? null : `team ${shown(payload.teamName)}`, payload.projectName === null ? null : `project ${shown(payload.projectName)}`].filter((part): part is string => part !== null);
       const place = escapeHtml(where.length === 0 ? (payload.workspace === null ? 'Linear' : `${workspaceShown(payload.workspace)} in Linear`) : where.join(' and '));
-      if (note === 'already') return `${person} is already in ${place}. Nothing changed.`;
+      if (note === 'already') return `${sentence(`${person} is already in ${place}`)} Nothing changed.`;
       if (note === 'pending') return inviteStatus.pending(person);
       if (note === 'existing') return inviteStatus.existing(person);
       if (note === 'invited_as_member') return `Invited ${person} to ${place} as a member. The workspace is no longer on the free plan.`;
-      if (targets !== undefined && targets.length > 0) return targets.flatMap((target) => inviteTargetLines(person, target)).join('\n');
-      return payload.userId === null ? `Invited ${person} to ${place}.` : `Added ${person} to ${place}.`;
+      if (targets !== undefined && targets.length > 0) return inviteTargets(targets).flatMap((target) => inviteTargetLines(person, target)).join('\n');
+      return sentence(`${payload.userId === null ? 'Invited' : 'Added'} ${person} to ${place}`);
     }
     case 'save_fact':
       return saveCardStatus(payload.visibility, state) ?? saveStatus.exec;
@@ -1605,7 +1680,7 @@ export function cardResultPlain(
   today?: string,
   note?: CardNote,
   results?: readonly IssuesItemResult[],
-  targets?: readonly InviteTargetResult[],
+  targets?: readonly TargetResult[],
   page?: BatchPage,
 ): string {
   return htmlToPlain(cardResultText(payload, state, created, today, note, results, targets, page));
@@ -1619,11 +1694,19 @@ function shownMemberName(name: string): string {
 }
 
 /** The result lines of one invite target, `person` already escaped. */
-function inviteTargetLines(person: string, target: InviteTargetResult): string[] {
+function inviteTargetLines(person: string | null, target: InviteTargetResult): string[] {
   const place = escapeHtml(`${target.target} ${shown(target.name)}`);
-  const line = target.outcome === 'added' ? `Added ${person} to ${place}.` : target.outcome === 'already' ? `${person} is already in ${place}.` : target.outcome === 'unconfirmed' ? updateIssuesStatus.unknown(`${person} in ${place}`) : `Could not add ${person} to ${place}.`;
+  const who = person === null ? '' : ` ${person}`;
+  const line =
+    target.outcome === 'added'
+      ? sentence(`Added${who} to ${place}`)
+      : target.outcome === 'already'
+        ? sentence(person === null ? `Already in ${place}` : `${person} is already in ${place}`)
+        : target.outcome === 'unconfirmed'
+          ? updateIssuesStatus.unknown(person === null ? sentence(`In ${place}`).slice(0, -1) : `${person} in ${place}`)
+          : sentence(`Could not add${who} to ${place}`);
   if (target.dropped === undefined || target.dropped.length === 0) return [line];
-  return [line, `Also no longer in ${place}: ${escapeHtml(target.dropped.map((name) => shownMemberName(shown(name))).join(', '))}.`];
+  return [line, sentence(`Also no longer in ${place}: ${escapeHtml(target.dropped.map((name) => shownMemberName(shown(name))).join(', '))}`)];
 }
 
 /** The Open button for an existing issue when its page link is safe. */
@@ -1725,7 +1808,7 @@ function cardSections(
 /** What a run knows when its card has ended: the results of a list of Linear changes, or the outcome of a single action. */
 export type CardRun =
   | { steps: readonly IssuesItemResult[] }
-  | { end: CardEnd; outcome: 'done' | 'failed' | 'unconfirmed'; created?: CreatedIssue | undefined; note?: CardNote | undefined; targets?: readonly InviteTargetResult[] | undefined };
+  | { end: CardEnd; outcome: 'done' | 'failed' | 'unconfirmed'; created?: CreatedIssue | undefined; note?: CardNote | undefined; targets?: readonly TargetResult[] | undefined };
 
 /**
  * What became of each action of a card that ended, with `what` and `title` as `cardItems` has them, or null for a
@@ -1752,8 +1835,26 @@ export function cardResults(payload: ActionPayload, run: CardRun, today: string)
   // A change that was made in part is not done, and its sentence says what is missing.
   const state = end === 'done' || end === 'unconfirmed' ? end : 'failed';
   const identifier = payload.kind === 'create_issue' ? created?.identifier : 'identifier' in payload ? payload.identifier : undefined;
-  const result = toldResult(items[0]!, state, identifier, cardResultLink(payload, outcome, created)?.url ?? null, state === 'done' ? null : actionSentence(payload, state, outcome, note, targets));
-  return [state === 'done' && payload.kind === 'save_routine' && payload.nextAt !== undefined ? { ...result, next: payload.nextAt } : result];
+  // A card with a line per place says what became of each also when all of it was done.
+  const placed = placeResults(targets).length > 0;
+  const said = state !== 'done' ? actionSentence(payload, state, outcome, note, targets) : placed ? placeSentence(payload, placeResults(targets)) : null;
+  const result = toldResult(items[0]!, state, identifier, cardResultLink(payload, outcome, created)?.url ?? null, said);
+  const did = payload.kind === 'linear_invite' ? inviteDid(payload, end, note, targets) : undefined;
+  return [{ ...result, ...(state === 'done' && payload.kind === 'save_routine' && payload.nextAt !== undefined ? { next: payload.nextAt } : {}), ...(did === undefined ? {} : { did }) }];
+}
+
+/** What an invite card did, or that all of it was so already; undefined when it did not get that far. */
+function inviteDid(payload: InvitePayload, end: CardEnd, note: CardNote | undefined, targets: readonly TargetResult[] | undefined): CardResult['did'] {
+  const placed = placeResults(targets);
+  if (placed.length === 0) {
+    if (note === 'already' || note === 'pending' || note === 'existing') return 'nothing';
+    if (end !== 'done') return undefined;
+    return payload.userId === null ? 'invited' : 'added';
+  }
+  if (placed.every(({ outcome }) => outcome === 'already')) return 'nothing';
+  const done = invitePlaces(payload).filter((_, index) => placed[index]?.outcome === 'done');
+  if (done.length === 0) return undefined;
+  return done.some(({ userId }) => userId === null) ? 'invited' : 'added';
 }
 
 function toldResult({ what, title }: CardItem, state: CardResult['state'], identifier: string | undefined, url: string | null, sentence: string | null): CardResult {
@@ -1768,12 +1869,14 @@ function toldResult({ what, title }: CardItem, state: CardResult['state'], ident
 }
 
 /** Why a single action is not done, in the words of its result in the chat and without what it is about. */
-function actionSentence(payload: ActionPayload, state: 'failed' | 'unconfirmed', outcome: 'done' | 'failed' | 'unconfirmed', note: CardNote | undefined, targets: readonly InviteTargetResult[] | undefined): string {
+function actionSentence(payload: ActionPayload, state: 'failed' | 'unconfirmed', outcome: 'done' | 'failed' | 'unconfirmed', note: CardNote | undefined, targets: readonly TargetResult[] | undefined): string {
   if (note === 'partial') return partialLine(payload);
+  const placed = placeResults(targets);
+  if (placed.length > 0 && (isPeopleAction(payload) || payload.kind === 'linear_invite')) return placeSentence(payload, placed)!;
   if (payload.kind === 'linear_invite') {
     const person = escapeHtml(shown(payload.personLabel, MAX_TITLE_ON_CARD));
     if (note === 'pending' || note === 'existing') return inviteStatus[note](person);
-    const missed = (targets ?? []).filter((target) => target.outcome === 'failed' || target.outcome === 'unconfirmed');
+    const missed = inviteTargets(targets ?? []).filter((target) => target.outcome === 'failed' || target.outcome === 'unconfirmed');
     if (missed.length > 0 && note !== 'refused') return missed.map((target) => inviteTargetLines(person, target)[0]!).join(' ');
   }
   // The line of a failure may say to ask again, which would repeat a change that was made.
@@ -1781,11 +1884,22 @@ function actionSentence(payload: ActionPayload, state: 'failed' | 'unconfirmed',
   return statusLine(payload, outcome, note) ?? cardStatus[outcome];
 }
 
+/** What became of the places of a card, a line each, which the app sets at their workspaces. */
+function placeSentence(payload: ActionPayload, placed: readonly InvitePlaceResult[]): string | null {
+  if (isPeopleAction(payload)) return peopleResultLines(payload, placed).join('\n');
+  return payload.kind === 'linear_invite' ? inviteResultLines(payload, placed).join('\n') : null;
+}
+
 /** The status line under a card: each kind has its own wording. */
 function statusLine(payload: ActionPayload, state: CardState, note: CardNote | undefined): string | null {
   switch (payload.kind) {
     case 'linear_batch':
       return state === 'failed' && isLinearNote(note) ? linearStatus.rejected[note] : cardStatus[state];
+    case 'linear_remove':
+    case 'linear_suspend':
+    case 'linear_reactivate':
+    case 'linear_cancel_invite':
+      return state === 'failed' ? peopleStatus.failed : cardStatus[state];
     case 'linear_invite':
       if (state === 'failed') return note === 'refused' ? inviteStatus.refused(payload.workspace === null ? null : withShownLabels(payload.workspace)) : inviteStatus.failed;
       return cardStatus[state];
@@ -1870,6 +1984,66 @@ export interface InviteTargetResult {
   /** Project members missing from the read-back after the write, by name. */
   dropped?: string[];
 }
+/** What became of one place of an invite card for several: its note and targets are those of a card for that place alone. */
+export interface InvitePlaceResult extends PeoplePlaceResult {
+  note?: InviteNote;
+  targets?: InviteTargetResult[];
+}
+/** What became of one part of a card that has several: a place, or the team or project of an invite for one place. */
+export type TargetResult = InviteTargetResult | InvitePlaceResult;
+export const inviteTargets = (targets: readonly TargetResult[]): InviteTargetResult[] => targets.filter((target) => target.target !== 'place');
+export const placeResults = (targets: readonly TargetResult[] | undefined): InvitePlaceResult[] => (targets ?? []).filter((target) => target.target === 'place');
+
+export type InvitePayload = Extract<ActionPayload, { kind: 'linear_invite' }>;
+
+/** Whom a card about somebody's Linear access or an invite is for. */
+export function cardPerson(payload: PeoplePayload | InvitePayload): CardPerson {
+  const { email } = payload;
+  if (payload.kind !== 'linear_invite') return { email, name: payload.personName };
+  const end = ` (${email})`;
+  return { email, name: payload.personLabel.endsWith(end) ? payload.personLabel.slice(0, -end.length) : email };
+}
+
+/** An invite card as one invite per place, each as a card for that place alone would hold it. */
+export function invitePlaces({ further = [], ...first }: InvitePayload): InvitePayload[] {
+  return [first, ...further.map((place) => ({ ...first, ...place }))];
+}
+
+const noteFacts = (notes: readonly string[] = []): { label: string; value: string }[] => notes.map((note) => ({ label: 'Note', value: note }));
+
+const inviteWorkspace = ({ workspace }: InvitePayload): string => (workspace === null ? 'Linear' : workspaceShown(workspace));
+
+/** What one place of an invite card for several does there; plain text. */
+function invitePlaceText({ userId, teamName, projectName, role }: InvitePayload): string {
+  const where = [teamName === null ? null : `team ${shown(teamName)}`, projectName === null ? null : `project ${shown(projectName)}`].filter((part) => part !== null).join(' and ');
+  return userId !== null ? `add to ${where}` : `invite${where === '' ? '' : ` to ${where}`} as ${role}`;
+}
+
+/** A line per place of an invite card for several, led by its workspace and naming nobody, as the card heads them; HTML. */
+function inviteResultLines(payload: InvitePayload, placed: readonly InvitePlaceResult[]): string[] {
+  return invitePlaces(payload).flatMap((place, index) => {
+    const result = placed[index];
+    return result === undefined ? [] : [`${escapeHtml(inviteWorkspace(place))}: ${invitePlaceResult(place, result)}`];
+  });
+}
+
+function invitePlaceResult(place: InvitePayload, { outcome, reason, note, targets }: InvitePlaceResult): string {
+  if (reason !== undefined) return sentence(`Not done, ${escapeHtml(reasonShown(reason, null, place.workspace ?? ''))}`);
+  // Lines per target say all there is, whatever the place as a whole counts as.
+  if (targets !== undefined) {
+    const refused = note === 'refused' && targets.every((target) => target.outcome === 'failed') ? [peopleStatus.refused] : [];
+    return [...targets.flatMap((target) => inviteTargetLines(null, target)), ...refused].join(' ');
+  }
+  if (outcome === 'failed') return note === 'refused' ? peopleStatus.refused : inviteStatus.failed;
+  if (outcome === 'unconfirmed') return cardStatus.unconfirmed;
+  if (note === 'pending' || note === 'existing') return inviteStatus[note](null);
+  const where = [place.teamName === null ? null : `team ${shown(place.teamName)}`, place.projectName === null ? null : `project ${shown(place.projectName)}`].filter((part): part is string => part !== null);
+  const to = where.length === 0 ? '' : escapeHtml(where.join(' and '));
+  if (note === 'already') return `${sentence(`Already in ${to === '' ? 'this workspace' : to}`)} Nothing changed.`;
+  if (note === 'invited_as_member') return `Invited${to === '' ? '' : ` to ${to}`} as a member. The workspace is no longer on the free plan.`;
+  return sentence(`${place.userId === null ? 'Invited' : 'Added'}${to === '' ? '' : ` to ${to}`}`);
+}
+
 export type CardNote = InviteNote | FoundNote | PersonNote | NotionNote | PollNote | ReminderNote | RoutineNote | LinearNote | MeetingNote;
 
 const isFoundNote = (note: CardNote | undefined): note is FoundNote => note === 'already' || note === 'in_linear';
@@ -1961,7 +2135,7 @@ function forgetCardStatus(state: CardState): string | null {
 /** Every target of an invite failed: the first Linear error, with the outcome of each target for the card and the audit. */
 export class InviteTargetsFailed extends Error {
   constructor(
-    readonly targets: InviteTargetResult[],
+    readonly targets: TargetResult[],
     readonly first: unknown,
   ) {
     super('every invite target failed');
@@ -1982,8 +2156,8 @@ export interface ExecutionResult {
   found?: FoundAfter;
   /** What the done card adds to its outcome, when the action finished with a caveat. */
   note?: CardNote;
-  /** An invite card's outcome per target, when the person has an account; each target is reported and audited alone. */
-  targets?: InviteTargetResult[];
+  /** The outcome of each part of a card that has several; each is reported and audited alone. */
+  targets?: TargetResult[];
 }
 
 export type ChangePayload = Extract<ActionPayload, { kind: 'set_due_date' | 'set_state' | 'assign' | 'update_issue' }>;
@@ -2156,6 +2330,11 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       }
       return { identifier: created.identifier, url: created.url };
     }
+    case 'linear_remove':
+    case 'linear_suspend':
+    case 'linear_reactivate':
+    case 'linear_cancel_invite':
+      throw new Error('access to Linear is changed by the action service, place by place');
     case 'linear_invite':
       return runInvite(linear, payload, authorize);
     case 'save_fact':

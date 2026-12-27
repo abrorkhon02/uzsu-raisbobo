@@ -1,6 +1,7 @@
 import type { ListedCard, PendingKind } from '../store/types';
-import { stepPayload, type ActionPayload } from '../tools/actions';
+import { invitePlaces, stepPayload, type ActionPayload } from '../tools/actions';
 import type { ReplyMeans } from '../tools/definitions';
+import { isPeopleCardKind } from '../tools/peopleSchemas';
 
 // Which waiting card a new card corrects. Decided here from the two payloads and the asker's own words: a card takes the
 // place of an earlier one when it writes everything the earlier one would on the same existing thing, when the asker's
@@ -55,7 +56,13 @@ function writesOf(payload: ActionPayload): { writes: Write[]; named: boolean } |
       return one(`new-issue:${plain(payload.title)}`, [], true);
     case 'linear_invite':
       // Two teams of one person are two invites, so the place is part of what is written.
-      return one(`invite:${payload.email.toLowerCase()}`, [`team:${payload.teamId}`, `project:${payload.projectId}`]);
+      return one(`invite:${payload.email.toLowerCase()}`, invitePlaces(payload).flatMap(({ teamId, projectId }) => [`team:${teamId}`, `project:${projectId}`]));
+    // Every place is part of what is written, so a card replaces an earlier one only when it holds all of its places.
+    case 'linear_remove':
+    case 'linear_suspend':
+    case 'linear_reactivate':
+    case 'linear_cancel_invite':
+      return one(`access:${payload.kind}:${payload.email.toLowerCase()}`, payload.places.map((place) => (place.do === 'cancel_invite' ? place.inviteId : place.do === 'remove' ? place.membershipId : place.accountId)));
     case 'save_fact':
       return one(`fact:${payload.sourceChatId}:${payload.sourceMessageId}`);
     case 'forget_message':
@@ -106,8 +113,9 @@ function writesOf(payload: ActionPayload): { writes: Write[]; named: boolean } |
   }
 }
 
-/** The changes of one issue share a family, whichever tool wrote the card. */
+/** The changes of one issue share a family, whichever tool wrote the card, and so do a removal from teams and a suspension: leaving the last team is one. */
 function familyOf(kind: PendingKind): string {
+  if (kind === 'linear_remove') return 'linear_suspend';
   return kind === 'set_due_date' || kind === 'set_state' || kind === 'assign' ? 'update_issue' : kind;
 }
 
@@ -344,6 +352,11 @@ function thingOf(step: Step): string | null {
       return `message:${step.messageId}`;
     case 'forget_message':
       return `message:${step.chatId}:${step.messageId}`;
+    case 'linear_remove':
+    case 'linear_suspend':
+    case 'linear_reactivate':
+    case 'linear_cancel_invite':
+      return `access:${step.email.toLowerCase()}`;
     // An invite and a saved fact are made by the press, like a task.
     case 'linear_invite':
     case 'save_fact':
@@ -362,7 +375,7 @@ function thingOf(step: Step): string | null {
 /** Whether an invite among `steps` is for the same address, or for the same place, as one of `next`; without one there is nothing to tell apart. */
 function sameInvite(next: readonly Step[], steps: readonly Step[]): boolean {
   const invites = (of: readonly Step[]): Extract<Step, { kind: 'linear_invite' }>[] => of.flatMap((step) => (step.kind === 'linear_invite' ? [step] : []));
-  return invites(steps).every((old) => invites(next).some((step) => step.email.toLowerCase() === old.email.toLowerCase() || (step.teamId === old.teamId && step.projectId === old.projectId)));
+  return invites(steps).every((old) => invites(next).some((step) => step.email.toLowerCase() === old.email.toLowerCase() || invitePlaces(step).some((place) => invitePlaces(old).some((other) => place.teamId === other.teamId && place.projectId === other.projectId))));
 }
 
 /** Whether `steps` act on existing things only and `next` on none of them: then `next` is a request of its own. */
@@ -390,9 +403,14 @@ function holdsTitles(next: readonly string[], old: readonly string[]): boolean {
   });
 }
 
+/** A card about one person's place in Linear: an invite, or a change of their access. */
+const isAboutPerson = ({ kind }: ActionPayload): boolean => kind === 'linear_invite' || isPeopleCardKind(kind);
+const personOf = (payload: ActionPayload): string | null => ('email' in payload && typeof payload.email === 'string' ? payload.email.toLowerCase() : null);
+
 /**
- * Whether `next` is the new version of the card the asker changes. It is when it writes everything that card would,
- * whatever the words are, but for words that ask for one more and a task of the same title in another team. Else it is
+ * Whether `next` is the new version of the card the asker changes. Between two cards about a person it is, for another
+ * person too, unless the words ask for one more: the card for the wrong one must not stay to be pressed. Else it is when
+ * it writes everything that card would, whatever the words are, but for words that ask for one more and a task of the same title in another team. Else it is
  * when the words ask for nothing more or new, both hold a kind of action in common, `next` holds no fewer of them, a
  * card that only changes existing things shares one of them with `next`, and an invite is still for that person or that
  * place. A word that only joins asks for more when it opens the message, or when `next` lost a title of that card. The
@@ -410,6 +428,7 @@ function newVersion(next: ActionPayload, nextTitles: readonly string[], old: Act
   // A routine card holds one thing, and its change is the answer to what should change: "also on Friday" asks for no second one.
   if (old.kind === 'save_routine' && next.kind === 'save_routine') return !onOtherThings(steps, kept);
   const adds = ADDS.test(own);
+  if (isAboutPerson(old) && isAboutPerson(next) && !adds && !ASKS_TO_ADD.test(own) && (personOf(old) === personOf(next) || !OPENS_JOINING.test(own))) return true;
   if (writesAll(steps, kept, adds)) return true;
   if (leavesOut(next, old, own)) return true;
   const joins = OPENS_JOINING.test(own) || (JOINS.test(own) && !holdsTitles(nextTitles, titles.filter(stays)));

@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { cardItems, cardResults, type ActionPayload, type InvitePayload, type InvitePlaceResult, type TargetResult } from '../../src/tools/actions';
+import type { PeoplePlaceResult } from '../../src/tools/peopleCards';
+import type { PeoplePayload, PeoplePlaceStep } from '../../src/tools/peopleSchemas';
 import type { FakeElement } from '../helpers/fakeDom';
 import { answerButton, lines, question } from '../helpers/linkQuestion';
 import { card, checked, fakeClock, item, open, settled, world, type Card, type CardPage, type Outcome } from '../helpers/cardWorld';
@@ -138,5 +141,260 @@ describe('the results under the closing line', () => {
       ['Print posters', 'It cannot be run here'],
     ]);
     expect([page.kard().querySelectorAll('img').length, page.kard().querySelectorAll('a').length]).toEqual([0, 0]);
+  });
+});
+
+describe('a card about the Linear access of a person', () => {
+  const TODAY = '2026-03-10';
+  const tasks = { count: 0, titles: [] };
+  const access = (kind: PeoplePayload['kind'], places: PeoplePlaceStep[], notes?: string[]): PeoplePayload => ({
+    kind,
+    askerName: 'Jahon',
+    email: 'anna@example.org',
+    personName: 'Anna Weber',
+    personLabel: 'Anna Weber (anna@example.org)',
+    places,
+    ...(notes === undefined ? {} : { notes }),
+  });
+  const person = 'Anna Weber';
+  const suspend = (workspace: string): PeoplePlaceStep => ({ do: 'suspend', workspace, accountId: `${workspace}-a`, person, tasks });
+  const remove = (workspace: string, teamName: string): PeoplePlaceStep => ({ do: 'remove', workspace, accountId: `${workspace}-a`, person, membershipId: `${teamName}-m`, teamId: `${teamName}-t`, teamName, tasks });
+  const reactivate = (workspace: string): PeoplePlaceStep => ({ do: 'reactivate', workspace, accountId: `${workspace}-a`, person, teamNames: [] });
+  const cancel = (workspace: string): PeoplePlaceStep => ({ do: 'cancel_invite', workspace, inviteId: `${workspace}-i` });
+  const done = (name: string, extra: Partial<PeoplePlaceResult> = {}): PeoplePlaceResult => ({ target: 'place', name, outcome: 'done', ...extra });
+  const refused = (name: string): PeoplePlaceResult => ({ target: 'place', name, outcome: 'failed', reason: 'not_allowed' });
+
+  /** The card as the server sends it to the page, and its end as the server words it. */
+  const asCard = (payload: ActionPayload): Card => card('a', 3, { kind: payload.kind, doAll: false, items: cardItems(payload, TODAY) });
+  const endedAs = (payload: ActionPayload, end: 'done' | 'partly' | 'failed', targets: TargetResult[]): End => ({
+    id: 'a',
+    state: end,
+    results: cardResults(payload, { end, outcome: end === 'done' ? 'done' : 'failed', targets }, TODAY)!,
+  });
+  /** Each line as its workspace and what stands at it. */
+  const lines = (node: FakeElement): string[][] => {
+    const values = node.querySelectorAll('.facts dd');
+    return node.querySelectorAll('.facts dt').map((label, index) => [label.textContent, values[index]!.textContent]);
+  };
+  const underLine = async (payload: PeoplePayload, end: 'done' | 'partly', targets: PeoplePlaceResult[]) => {
+    const page = await ended([asCard(payload)], [endedAs(payload, end, targets)]);
+    const said = line(page)[1];
+    const [result] = await openResults(page);
+    return [said, lines(result!)];
+  };
+
+  /** What stands at each workspace right after the press, before the server told a line. */
+  const pressed = async (payload: PeoplePayload, button: string) => {
+    const page = await open(world([asCard(payload)]));
+    await page.tap(button);
+    return lines(page.shown());
+  };
+
+  it.each([
+    ['linear_remove', remove('DE_IT', 'Design'), 'Remove', 'Removed'],
+    ['linear_suspend', suspend('DE_IT'), 'Suspend', 'Suspended'],
+    ['linear_reactivate', reactivate('DE_IT'), 'Let back in', 'Back in'],
+    ['linear_cancel_invite', cancel('DE_IT'), 'Cancel invite', 'Invite canceled'],
+  ] as const)('says after %s what was done, in the closing line, and by a word at its workspace where no line is told', async (kind, place, button, word) => {
+    const closing = line(await ended([asCard(access(kind, [place]))], [{ id: 'a', state: 'done' }]))[1];
+
+    expect([closing, await pressed(access(kind, [place]), button)]).toEqual([word, [['DE_EXEC_IT', word]]]);
+  });
+
+  it('says at each workspace of a card done whole how many tasks are still with the person, and below how to undo it', async () => {
+    const payload = access('linear_suspend', [suspend('DE_IT'), suspend('DE_OPS')]);
+
+    const told = await underLine(payload, 'done', [done('DE_IT', { tasksLeft: 1 }), done('DE_OPS', { tasksLeft: 3 })]);
+
+    expect(told).toEqual([
+      'Suspended',
+      [
+        ['DE_EXEC_IT', 'Suspended. 1 open task is still with them.'],
+        ['DE_OPS_INFOCOM', 'Suspended. 3 open tasks are still with them.'],
+        ['Note', 'Letting them back in undoes the suspension.'],
+      ],
+    ]);
+  });
+
+  it('keeps the name in the register as it stands above the workspaces of a card done whole', async () => {
+    const payload: PeoplePayload = { ...access('linear_suspend', [suspend('DE_IT')]), registerName: 'Anna M. Weber' };
+
+    const [, told] = await underLine(payload, 'done', [done('DE_IT')]);
+
+    expect(told).toEqual([
+      ['In the register', 'Anna M. Weber'],
+      ['DE_EXEC_IT', 'Suspended.'],
+      ['Note', 'Letting them back in undoes the suspension.'],
+    ]);
+  });
+
+  it.each([
+    ['linear_remove', remove('DE_IT', 'Design'), remove('DE_OPS', 'Events'), 'Out of team Design.'],
+    ['linear_suspend', suspend('DE_IT'), suspend('DE_OPS'), 'Suspended.'],
+    ['linear_reactivate', reactivate('DE_IT'), reactivate('DE_OPS'), 'Has access again.'],
+    ['linear_cancel_invite', cancel('DE_IT'), cancel('DE_OPS'), 'The invite is canceled.'],
+  ] as const)('says partly done for %s, with the reason at the refused workspace', async (kind, first, second, made) => {
+    const [said, told] = await underLine(access(kind, [first, second]), 'partly', [done('DE_IT'), refused('DE_OPS')]);
+
+    expect(said).toBe('Partly done in Linear');
+    expect((told as string[][]).slice(0, 2)).toEqual([
+      ['DE_EXEC_IT', made],
+      ['DE_OPS_INFOCOM', 'Not done, only the top leadership of Germany can do this.'],
+    ]);
+  });
+
+  it('keeps each of two teams of one workspace apart, a refusal by Linear and the way back included', async () => {
+    const payload = access('linear_remove', [remove('DE_IT', 'Design'), remove('DE_IT', 'Events'), suspend('DE_OPS')]);
+
+    const [, told] = await underLine(payload, 'partly', [done('DE_IT'), { target: 'place', name: 'DE_IT', outcome: 'failed', reason: 'by_linear' }, done('DE_OPS', { tasksLeft: 2 })]);
+
+    expect(told).toEqual([
+      ['DE_EXEC_IT', 'Out of team Design.'],
+      ['DE_EXEC_IT', 'Linear refused this. Nothing changed.'],
+      ['DE_OPS_INFOCOM', 'Suspended. 2 open tasks are still with them.'],
+      ['Note', 'Letting them back in undoes the suspension.'],
+    ]);
+  });
+
+  it('says Suspended for the workspace whose last team a removal was to leave', async () => {
+    const last: PeoplePlaceStep = { do: 'suspend', workspace: 'DE_OPS', accountId: 'o', person, tasks, lastTeams: [{ id: 't', name: 'Events' }] };
+
+    const told = await pressed(access('linear_remove', [remove('DE_IT', 'Design'), last]), 'Remove');
+
+    expect(told).toEqual([
+      ['DE_EXEC_IT', 'Removed'],
+      ['DE_OPS_INFOCOM', 'Suspended'],
+    ]);
+  });
+
+  it('puts the reason at each workspace of the card in view when nothing was done', async () => {
+    const payload = access('linear_suspend', [suspend('DE_IT'), suspend('DE_OPS')], ['Not included: UK OPS, only the top leadership of the UK can do this.']);
+
+    const page = await ended([asCard(payload)], [endedAs(payload, 'failed', [refused('DE_IT'), { target: 'place', name: 'DE_OPS', outcome: 'failed', reason: 'higher_rank' }])]);
+
+    expect([page.shown().querySelector('.outcome b')!.textContent, lines(page.shown())]).toEqual([
+      'Not done',
+      [
+        ['DE_EXEC_IT', 'Not done, only the top leadership of Germany can do this.'],
+        ['DE_OPS_INFOCOM', 'Not done, only the owner of Rais can do this for them.'],
+        ['Note', 'Not included: UK OPS, only the top leadership of the UK can do this.'],
+      ],
+    ]);
+  });
+
+  it('gives the reason at each workspace under the row of a card that stands in a list', async () => {
+    const payload = access('linear_suspend', [suspend('DE_IT'), suspend('DE_OPS')]);
+    const server = world([asCard(payload), card('one', 4)]);
+    const page = await open(server);
+    const end = endedAs(payload, 'failed', [refused('DE_IT'), refused('DE_OPS')]);
+    server.end('a', end.state, { results: end.results! });
+    await checked();
+
+    await page.click(page.kard().querySelector('.rtx')!);
+
+    expect(lines(page.kard().querySelector('.whyt')!)).toEqual([
+      ['DE_EXEC_IT', 'Not done, only the top leadership of Germany can do this.'],
+      ['DE_OPS_INFOCOM', 'Not done, only the top leadership of Germany can do this.'],
+    ]);
+  });
+
+  it('runs a card in view whose action the page cannot read', async () => {
+    const server = world([card('a', 3, { kind: 'linear_suspend', title: 'Suspend in Linear', doAll: false, items: [] })]);
+    const page = await open(server);
+
+    await page.tap('Suspend');
+
+    expect(page.shown().querySelector('.outcome b')!.textContent).toBe('Suspended');
+  });
+
+  const invite = (userId: string | null): ActionPayload => ({
+    kind: 'linear_invite',
+    askerName: 'Jahon',
+    email: 'anna@example.org',
+    personLabel: 'Anna Weber (anna@example.org)',
+    userId,
+    workspace: 'DE_IT',
+    teamId: 't-design',
+    teamName: 'Design',
+    projectId: null,
+    projectName: null,
+    role: 'member',
+    further: [{ userId, workspace: 'DE_OPS', teamId: 't-events', teamName: 'Events', projectId: null, projectName: null, role: 'member' }],
+  });
+  const added = (name: string, team: string): InvitePlaceResult => ({ ...done(name), targets: [{ target: 'team', name: team, outcome: 'added' }] });
+
+  it.each([
+    ['Invited', null, [done('DE_IT'), done('DE_OPS')], ['Invited to team Design.', 'Invited to team Events.']],
+    ['Added', 'lu-anna', [added('DE_IT', 'Design'), added('DE_OPS', 'Events')], ['Added to team Design.', 'Added to team Events.']],
+  ] as const)('closes an invite for several as %s, and names neither the person nor the address at a workspace', async (word, userId, results, said) => {
+    const payload = invite(userId);
+
+    const page = await ended([asCard(payload)], [endedAs(payload, 'done', [...results])]);
+    const closing = line(page)[1];
+    const [result] = await openResults(page);
+
+    expect([closing, lines(result!)]).toEqual([
+      word,
+      [
+        ['DE_EXEC_IT', said[0]],
+        ['DE_OPS_INFOCOM', said[1]],
+      ],
+    ]);
+  });
+
+  /** The invite for one place alone. */
+  const single = (userId: string | null): ActionPayload => ({ ...(invite(userId) as InvitePayload), further: undefined });
+
+  it.each([
+    ['Invited', null],
+    ['Added', 'lu-anna'],
+  ])('closes an invite for one place as %s before its result is told', async (word, userId) => {
+    const page = await ended([asCard(single(userId))], [{ id: 'a', state: 'done' }]);
+
+    expect(line(page)).toEqual(['done', word]);
+  });
+
+  const had = (name: string, note: 'pending' | 'existing'): InvitePlaceResult => ({ target: 'place', name, outcome: 'already', note });
+  /** An invite in one workspace and an add to a team in the other, where the person has an account. */
+  const mixed: ActionPayload = { ...(invite(null) as InvitePayload), further: [{ userId: 'lu-anna', workspace: 'DE_OPS', teamId: 't-events', teamName: 'Events', projectId: null, projectName: null, role: 'member' }] };
+
+  it.each<[string, string, ActionPayload, { note?: 'already'; targets?: TargetResult[] }]>([
+    ['the person is in the team by now', 'Nothing changed', single('lu-anna'), { note: 'already' }],
+    ['every place had it', 'Nothing changed', invite(null), { targets: [had('DE_IT', 'pending'), had('DE_OPS', 'existing')] }],
+    ['one place had it and the account was added at the other', 'Added', mixed, { targets: [had('DE_IT', 'pending'), added('DE_OPS', 'Events')] }],
+  ])('closes a card where %s as "%s"', async (_what, word, payload, run) => {
+    const results = cardResults(payload, { end: 'done', outcome: 'done', ...run }, TODAY)!;
+
+    const page = await ended([asCard(payload)], [{ id: 'a', state: 'done', results }]);
+
+    expect(line(page)).toEqual(['done', word]);
+  });
+
+  it('closes an invite that found one pending already as "Nothing changed", once it was seen', async () => {
+    const payload = single(null);
+    const results = cardResults(payload, { end: 'changed', outcome: 'done', note: 'pending' }, TODAY)!;
+    const page = await ended([asCard(payload)], [{ id: 'a', state: 'changed', results }]);
+
+    await page.type(page.byId('text'), 'Thanks.');
+    await page.click(page.byId('go'));
+    await settled();
+
+    expect(line(page)).toEqual(['changed', 'Nothing changed']);
+  });
+
+  it.each([
+    [{ note: 'pending', outcome: 'already' }, 'Already has a pending Linear invite. Nothing changed.'],
+    [{ note: 'existing', outcome: 'already' }, 'Already has a Linear account. Nothing changed.'],
+    [{ note: 'already', outcome: 'already' }, 'Already in team Events. Nothing changed.'],
+    [{ note: 'invited_as_member', outcome: 'done' }, 'Invited to team Events as a member. The workspace is no longer on the free plan.'],
+    [{ note: 'refused', outcome: 'failed' }, 'Linear refused this. Nothing changed.'],
+    [{ outcome: 'failed' }, 'Linear did not confirm. Check the team or project before retrying.'],
+    [{ outcome: 'unconfirmed' }, 'Not confirmed, it may already be in Linear. Check before asking again.'],
+  ] as const)('says of a place of an invite for several %o without a name', (result, said) => {
+    const payload = invite(null);
+
+    const [told] = cardResults(payload, { end: 'partly', outcome: 'failed', targets: [done('DE_IT'), { target: 'place', name: 'DE_OPS', ...result }] }, TODAY)!;
+
+    expect(told!.sentence!.split('\n')[1]!.replace('⚠️ ', '')).toBe(`DE_OPS_INFOCOM: ${said}`);
   });
 });
