@@ -63,11 +63,11 @@ function publish(...ids: string[]): void {
 }
 
 /** The bot with two published knowledge pages and web search, and its web server, wired as in `main`. */
-async function start(pageStore: (store: Store) => Store = (store) => store): Promise<{ h: Harness; port: number }> {
+async function start(pageStore: (store: Store) => Store = (store) => store, links: { origin: string; shortName?: string } = PAGES): Promise<{ h: Harness; port: number }> {
   index = new KnowledgeIndex(['DE']);
   index.load(pages);
   publish('page-open', 'page-fees', DASHED_RULES_ID);
-  const h = await createHarness({ register, notion: true, knowledgeIndex: index, webSearchDailyPerUser: 50, pages: PAGES });
+  const h = await createHarness({ register, notion: true, knowledgeIndex: index, webSearchDailyPerUser: 50, pages: links });
   h.tg.setStatus(MEMBERS, TG.member.id, 'member');
   const deps = h.app.answerDeps;
   server = await startWebServer({
@@ -487,11 +487,98 @@ describe('sources of an answer posted to a group', () => {
     expect((await openedPage(h, port, TG.member.id, id)).sources).toEqual([{ title: 'Fees', url: FEES, ours: true }]);
   });
 
+  it('give a task the post links its own row, as they list sources', async () => {
+    const { h, port } = await start();
+    const task = 'https://linear.app/uzsu/issue/UZ-69';
+    h.model.script(readGuide, text(`[UZ-69](${task}) is due.\n---sources: none---`));
+
+    expect((await posted(h, port, TG.amina.id, GROUP_ID)).buttons).toEqual([
+      { text: 'Open in Rais', url: `https://t.me/${BOT_INFO.username}/rais_app?startapp=t_uzsu_UZ-69` },
+      { text: 'Open in browser', url: task },
+    ]);
+  });
+
   it('list a web result by its site', async () => {
     const { h, port } = await start();
     h.model.script(searched(YR), text(`It rains.\n---sources: ${YR}---`));
 
     expect((await posted(h, port, TG.amina.id, GROUP_ID)).buttons).toEqual([{ text: 'yr.no: Result 1', url: YR }]);
+  });
+});
+
+describe('the buttons of a source the app can show', () => {
+  const TASK = 'https://linear.app/uzsu/issue/UZ-69/website-texts';
+  const APP = 'https://t.me/' + BOT_INFO.username + '/rais_app?startapp=';
+  const rowsIn = (h: Harness, chatId: number): unknown => (h.tg.messagesTo(chatId).at(-1)!.payload.reply_markup as { inline_keyboard: unknown[][] }).inline_keyboard;
+  /** The workspace address, which an exec's source carries. */
+  const RULES_EXEC = `https://www.notion.so/${DASHED_RULES_ID}`;
+  const readRules = tool('get_knowledge_page', { id: DASHED_RULES_ID });
+
+  it('are Open in Rais and Open in browser side by side for one page, a Mini App button in a private chat', async () => {
+    const { h } = await start();
+    h.model.script(readRules, text(`No shoes.\n---sources: ${DASHED_RULES_ID}---`));
+    await h.send(privateText(TG.member, 'may I wear shoes?'));
+
+    expect(rowsIn(h, TG.member.id)).toEqual([[{ text: 'Open in Rais', web_app: { url: `https://rais.example.org/app?target=n_${RULES_ID}` } }, { text: 'Open in browser', url: RULES }]]);
+  });
+
+  /** A task of the workspace `uzsu`: as the model links it, and the address. */
+  const task = (number: number): string => `https://linear.app/uzsu/issue/UZ-${number}`;
+
+  it.each([
+    ['a private chat, as a Mini App button', TG.amina.id, 'what is due?', { web_app: { url: 'https://rais.example.org/app?target=t_uzsu_UZ-69' } }],
+    ['a group, as a link', GROUP_ID, `${BOT_MENTION} what is due?`, { url: `${APP}t_uzsu_UZ-69` }],
+  ])('are Open in Rais and Open in browser for the one task an answer links, in %s', async (_where, chatId, asked, app) => {
+    const { h } = await start();
+    h.model.script(readRules, text(`[UZ-69](${TASK}) is due, see [UZ-69 again](${TASK}).\n---sources: none---`));
+    await h.send(chatId === GROUP_ID ? groupText(TG.amina, GROUP_ID, asked) : privateText(TG.amina, asked));
+
+    expect(rowsIn(h, chatId)).toEqual([[{ text: 'Open in Rais', ...app }, { text: 'Open in browser', url: TASK }]]);
+  });
+
+  it('are three rows for three tasks and a page, the tasks first in the order of the text, each named by its key and words', async () => {
+    const { h } = await start();
+    h.model.script(readRules, text(`Due: [UZ-71: Venue & catering for the spring ball](${task(71)}), [Website texts (UZ-69)](${task(69)}) and ${task(70)}\n---sources: ${DASHED_RULES_ID}---`));
+    await h.send(privateText(TG.amina, 'what is due?'));
+
+    const row = (name: string, number: number) => [{ text: name, web_app: { url: `https://rais.example.org/app?target=t_uzsu_UZ-${number}` } }, { text: 'Browser', url: task(number) }];
+    expect(rowsIn(h, TG.amina.id)).toEqual([row('UZ-71: Venue & catering for t…', 71), row('UZ-69: Website texts', 69), row('UZ-70', 70)]);
+  });
+
+  it('have no task row under an answer that links four tasks, which leaves the page alone in its row', async () => {
+    const { h } = await start();
+    h.model.script(readRules, text(`Due: ${[69, 70, 71, 72].map((number) => `[UZ-${number}](${task(number)})`).join(', ')}.\n---sources: ${DASHED_RULES_ID}---`));
+    await h.send(privateText(TG.amina, 'what is due?'));
+
+    expect(rowsIn(h, TG.amina.id)).toEqual([[{ text: 'Open in Rais', web_app: { url: `https://rais.example.org/app?target=n_${RULES_ID}` } }, { text: 'Open in browser', url: RULES_EXEC }]]);
+  });
+
+  it('are the name and Browser for a page beside a web result, which keeps its one button', async () => {
+    const { h } = await start();
+    h.model.script(readRules, searched(YR), text(`No shoes.\n---sources: ${DASHED_RULES_ID}, ${YR}---`));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} may I wear shoes?`));
+
+    expect(rowsIn(h, GROUP_ID)).toEqual([
+      [{ text: 'House rules', url: `${APP}n_${RULES_ID}` }, { text: 'Browser', url: RULES_EXEC }],
+      [{ text: 'yr.no: Result 1', url: YR }],
+    ]);
+  });
+
+  it('are not there for a web result, also one on Notion', async () => {
+    const { h } = await start();
+    const theirs = 'https://acme.notion.site/Roadmap-0123456789abcdef0123456789abcdef';
+    h.model.script(searched(theirs), text(`It is public.\n---sources: ${theirs}---`));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} is their roadmap public?`));
+
+    expect(rowsIn(h, GROUP_ID)).toEqual([[{ text: 'acme.notion.site: Result 1', url: theirs }]]);
+  });
+
+  it('are the one link to the page in a group while the app has no short name, and no row for a task', async () => {
+    const { h } = await start(undefined, { origin: PAGES.origin });
+    h.model.script(readRules, text(`See [UZ-69](${TASK}).\n---sources: ${DASHED_RULES_ID}---`));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} may I wear shoes?`));
+
+    expect(rowsIn(h, GROUP_ID)).toEqual([[{ text: 'House rules', url: RULES_EXEC }]]);
   });
 });
 
@@ -560,7 +647,7 @@ describe('the sources marker', () => {
     await h.send(privateText(TG.member, 'what does it cost?'));
 
     expect(lastHtml(h, TG.member.id)).toBe('It is free.\n\nHope this helps!');
-    expect(shownButtons(h, TG.member.id)).toEqual([{ text: 'House rules', url: RULES }]);
+    expect(shownButtons(h, TG.member.id)).toEqual([{ text: 'Open in Rais', webApp: `https://rais.example.org/app?target=n_${RULES_ID}` }, { text: 'Open in browser', url: RULES }]);
   });
 
   it('is not a sentence that ends with its source and an address', () => {

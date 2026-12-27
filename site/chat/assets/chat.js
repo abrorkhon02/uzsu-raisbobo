@@ -6,50 +6,50 @@ import './press.js?v=28a8f0ff262c';
 import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
 import { cut, TEXT_MAX } from './formSheet.js?v=8fea11bd0aad';
 import { skillSheet } from './skillSheet.js?v=d7b7b5f02720';
-import { linkOf, linkQuestion, openLink } from './links.js?v=a5105e68c01c';
-import { linkChoice } from './linkChoice.js?v=36ea32f0aa87';
-import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=5b6729f1ffaf';
+import { linkOf, linkQuestion, openLink } from './links.js?v=315870f5fbf1';
+import { linkChoice } from './linkChoice.js?v=c2dc8ea6c2aa';
+import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=f1ed1ba8442e';
 import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=f7007949d77f';
-import { sourceLayers, sourceRow } from './sources.js?v=a6f3ddb64193';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=fd43c3e7e5d3';
+import { sourceLayers, sourceRow } from './sources.js?v=1b99e0e8d4d1';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=2ba91787e522';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
 import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uuid } from './files.js?v=91b9aa0c88b3';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut } from './motion.js?v=35a6a3d6c143';
 import { longTexts } from './fold.js?v=251629b4c48b';
-import { messageJump, takePlace, takeSettings } from './launchPlace.js?v=eef684142286';
+import { messageJump, startAddress, takePlace, takeSettings, takeTarget } from './launchPlace.js?v=6506f625a2e2';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=b5fae60f509d';
 import { pictureViewer } from './viewer.js?v=43745591c17c';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
-import { memoryPage } from './notes.js?v=4441830b1418';
-import { settingsPage } from './settings.js?v=5d786e32deaa';
-import { pagesPage } from './pages.js?v=c9d6d167f4cf';
-import { tasksPage } from './tasks.js?v=f68b2ea0c860';
-import { remindersPage, routinesPage } from './routines.js?v=95b618b686fa';
-import { examplesPage, skillsPage } from './skills.js?v=88aae49619b8';
+import { memoryPage } from './notes.js?v=d498e007cfd5';
+import { settingsPage } from './settings.js?v=091cab32282f';
+import { pagesPage } from './pages.js?v=54816ffd4525';
+import { tasksPage } from './tasks.js?v=df6c18d21981';
+import { remindersPage, routinesPage } from './routines.js?v=a6572d973b8a';
+import { examplesPage, skillsPage } from './skills.js?v=f572dd89920e';
 import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=7d1b03382950';
-import { briefBlocks, isBrief } from './brief.js?v=6c29add35e0f';
-import { feedbackForm } from './feedbackForm.js?v=6bf2c6c95954';
-import { feedbackCases } from './feedbackCases.js?v=fac339ab676b';
+import { briefBlocks, isBrief } from './brief.js?v=bcc590aa9129';
+import { feedbackForm } from './feedbackForm.js?v=09832a8f9f5b';
+import { feedbackCases } from './feedbackCases.js?v=e46cbda5bfe3';
 import { chatCalls, conversationStore } from './conversations.js?v=4b41b600fc6d';
-import { threadViews } from './thread.js?v=328edca7b978';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=4d250ebb2d3d';
+import { threadViews } from './thread.js?v=ab72a29e89af';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=bf2c29cce8b3';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=fa2f5e361cde';
+import { DELETE_FAILED, navigation } from './menu.js?v=e2c357ba145d';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=33d48dd3e9f0';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=3ace4dbd3272';
+import { cardsView } from './cards.js?v=a980a8aa4e0f';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=d730c8c9a3fd';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a8356c71c5b5';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=916c6fce1d98';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=a087e18b4126';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
 export { icon } from './common.js?v=98a0073fd3a5';
-export { quoteOf } from './quote.js?v=fd43c3e7e5d3';
+export { quoteOf } from './quote.js?v=2ba91787e522';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -2390,11 +2390,14 @@ function keepDelete(storage, message, conversation, user) {
 
 /**
  * Where /app goes when a group's link opened it: the details form for the start_param that asks for it, or the answer
- * page the start_param names, keeping the hash that carries the launch data. Null for any other start_param.
+ * page the start_param names, keeping the hash that carries the launch data. Null for any other start_param, one that
+ * names a task or a Notion page among them: that opens over the chat.
  */
 export function startTarget(webApp, hash) {
   const param = webApp?.initDataUnsafe?.start_param;
   if (param === DETAILS_PARAM) return `${DETAILS_PATH}${hash}`;
+  // A task's value may be as long as a page id.
+  if (startAddress(param) !== null) return null;
   return typeof param === 'string' && PAGE_ID.test(param) ? `/a/${param}${hash}` : null;
 }
 
@@ -2562,9 +2565,12 @@ function bezierEase(curve) {
 }
 
 /** Whether this launch asks for the page `param` names, once per launch as for an answer page. */
-function launchedFor(param, webApp, storage) {
-  if (webApp?.initDataUnsafe?.start_param !== param || storage === undefined) return false;
-  const launch = `${param}@${webApp.initDataUnsafe.auth_date}`;
+const launchedFor = (param, webApp, storage) => webApp?.initDataUnsafe?.start_param === param && firstOfLaunch(param, webApp, storage);
+
+/** Notes that this launch has started `value`; false when it did already, or when storage cannot tell. */
+function firstOfLaunch(value, webApp, storage) {
+  if (storage === undefined) return false;
+  const launch = `${value}@${webApp?.initDataUnsafe?.auth_date}`;
   try {
     if (storage.getItem(STARTED_KEY) === launch) return false;
     storage.setItem(STARTED_KEY, launch);
@@ -2591,6 +2597,7 @@ function boot() {
   let followUp = toForm ? null : handed;
   const named = takePlace(location, globalThis.history);
   const toSettings = takeSettings(location, globalThis.history);
+  const tapped = takeTarget(location, globalThis.history);
   const target = launchTarget(globalThis.Telegram?.WebApp ?? null, location.hash, storage);
   if (target !== null && handed === null) {
     location.replace(target);
@@ -2646,6 +2653,8 @@ function boot() {
   let chat = null;
   /** The way to the message the address named, until it is reached or the reader does something of their own. */
   let launchJump = null;
+  /** Shows the task or page the app was started at, once the chat is open; null when there is none left to show. */
+  let launchOpen = null;
   let menu = null;
   let linksInApp = null;
   // Without an auth_date the comparison is never true. Past it the chat stays readable, and the reader's next action locks it.
@@ -4019,6 +4028,8 @@ function boot() {
     launchJump?.step();
     // Only once the chat is open: somebody without access is not asked.
     if (state.phase === 'ready') askToWrite(webApp, lastingStore());
+    // Behind the question above, which stands first.
+    if (state.phase === 'ready') launchOpen?.();
   };
   const draw = (state) => {
     const was = drawn;
@@ -5658,6 +5669,19 @@ function boot() {
     });
   }
   noteOpen();
+  // A private chat's button names the task or page in the address, a group's link as the start_param.
+  const wanted = tapped ?? webApp?.initDataUnsafe?.start_param;
+  const address = startAddress(wanted);
+  if (address !== null && firstOfLaunch(wanted, webApp, storage)) {
+    const asked = entry;
+    // Whatever stands over the chat makes the stage inert, but for the list of sources on a wide window.
+    const stays = () => entry === asked && !recorder.active() && !sourcesLayer.isOpen() && !stage.inert;
+    launchOpen = () => {
+      launchOpen = null;
+      // Not within the draw that calls it. Left again, the focus goes to the menu button, which brings up no keyboard.
+      globalThis.queueMicrotask(() => void linksInApp.arrive(address, stays, document.getElementById('menubtn') ?? text));
+    };
+  }
   if (toForm) feedback.open({ from: text });
   // A chat brought back by the browser's own history still holds its text, so the kept copy is spent.
   globalThis.addEventListener?.('pageshow', (event) => {

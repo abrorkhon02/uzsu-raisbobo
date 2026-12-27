@@ -1,5 +1,6 @@
-// The place the address of the page may name when a button in Telegram opened it: a conversation and a message in it.
-// The address is read once. What the ids open is the server's to say; here they are only checked for their shape.
+// What a button in Telegram may open the app at: a conversation and a message in it, named by the address of the page, or
+// a task or a Notion page, named by a start value. The address is read once. What the ids open is the server's to say;
+// here they are only checked for their shape.
 
 const CONVERSATION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MESSAGE = /^-[1-9]\d*$/;
@@ -37,6 +38,31 @@ export function takeSettings(location, history) {
   query.delete('open');
   rewrite(location, history, query);
   return true;
+}
+
+// The same forms as `startValue` in src/format/appLinks.ts: a page by its id, a task by the word its workspace has in its
+// Linear address and its key.
+const PAGE_START = /^n_([0-9a-f]{32})$/;
+const TASK_START = /^t_([a-z0-9-]+)_([A-Z0-9]+-\d+)$/;
+const START_MAX = 64;
+
+/** The address of what a start value names, made of the value alone; null for any other value. */
+export function startAddress(value) {
+  if (typeof value !== 'string' || value.length > START_MAX) return null;
+  const page = PAGE_START.exec(value);
+  if (page !== null) return `https://www.notion.so/${page[1]}`;
+  const task = TASK_START.exec(value);
+  return task === null ? null : `https://linear.app/${task[1]}/issue/${task[2]}`;
+}
+
+/** The start value the button of a private chat puts into the address, taken out of it like the place. */
+export function takeTarget(location, history) {
+  const query = new globalThis.URLSearchParams(location.search);
+  const value = query.get('target');
+  if (value === null) return null;
+  query.delete('target');
+  rewrite(location, history, query);
+  return value;
 }
 
 /**

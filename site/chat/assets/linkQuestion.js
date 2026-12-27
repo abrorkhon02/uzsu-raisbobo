@@ -269,6 +269,28 @@ function stand({ webApp, kind, labels, ask, first, from, pressed, fit = () => {}
 const grabTree = () => make('i', { class: 'lq-grab', 'aria-hidden': 'true' });
 const buttonOf = (name, ...children) => make('button', { type: 'button', class: `lq-btn ${name}` }, ...children);
 
+/** Says `words`, with a way on in the browser, and resolves to whether that was taken. While one layer stands, it is not said. */
+export function askBrowser(webApp, words) {
+  if (standing !== null) return Promise.resolve(false);
+  const sheet = asSheet(webApp);
+  const id = `lq${(serial += 1)}`;
+  const open = buttonOf('lq-open', 'Open in browser');
+  const close = buttonOf('lq-cancel', 'Close');
+  const body = make('div', { class: 'lq-body' }, make('p', { class: 'lq-name', id: `${id}-title` }, words));
+  const acts = make('div', { class: 'lq-acts' }, ...(sheet ? [open, close] : [close, open]));
+  const ask = make('div', { class: 'lq-ask', tabindex: '-1' }, ...(sheet ? [grabTree()] : []), body, acts);
+  return stand({
+    webApp,
+    kind: sheet ? 'sheet' : 'box',
+    labels: { 'aria-labelledby': `${id}-title` },
+    ask,
+    // It opens with no tap before it, and a focused button would wear the keyboard's ring.
+    first: ask,
+    from: document.activeElement,
+    pressed: (button) => button === open,
+  }).then((taken) => taken === true);
+}
+
 /** Asks whether `url` opens, and resolves to the answer. While one layer stands, another question is answered no. */
 export function askLink(webApp, url) {
   if (standing !== null) return Promise.resolve(false);

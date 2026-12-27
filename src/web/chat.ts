@@ -1068,6 +1068,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         // Judged as a member at every send, whatever the group's kind: a page some of the group may not read is left out, silently.
         sources,
         posted: true,
+        // The brief keeps its links in the text only.
+        ...(row.card ? {} : { taskRows: true as const }),
         ...(answer.memberPage === undefined ? {} : { memberPage: answer.memberPage }),
       },
       placement: {},

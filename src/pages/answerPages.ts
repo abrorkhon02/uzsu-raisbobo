@@ -95,6 +95,18 @@ export function pageLink(input: PageLinkInput): { kind: 'web_app' | 'url'; url: 
   return { kind: 'url', url: `https://t.me/${botUsername}/${shortName}?startapp=${id}` };
 }
 
+/**
+ * The button that opens the app at a task or a page, named by its start value (`startValue`): as `pageLink`, a Mini App
+ * button in a private chat and a link in a group. The private button carries the value in the address, since Telegram
+ * gives a start parameter to a link only.
+ */
+export function targetLink({ origin, shortName, botUsername, value, isPrivate }: Omit<PageLinkInput, 'id'> & { value: string }): ReturnType<typeof pageLink> {
+  if (!origin) return null;
+  if (isPrivate) return { kind: 'web_app', url: `https://${origin}/app?target=${value}` };
+  if (!shortName || !botUsername) return null;
+  return { kind: 'url', url: `https://t.me/${botUsername}/${shortName}?startapp=${value}` };
+}
+
 export interface PagePurgeOptions {
   store: Store;
   logger: Logger;

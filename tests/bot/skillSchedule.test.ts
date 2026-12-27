@@ -413,6 +413,17 @@ describe('a scheduled run', () => {
     expect(offered.filter((name) => writing.includes(name))).toEqual([]);
   });
 
+  it('puts no row under its answer for a task it links', async () => {
+    const server = await start({ pages: true });
+    await scheduled(server, MONDAY_9);
+    now(server, MONDAY_9);
+    server.h.model.script(tool('list_issues', {}), text('[UZ-69](https://linear.app/uzsu/issue/UZ-69) is due.'));
+
+    expect(await tick(server)).toEqual(['sent']);
+
+    expect(server.h.tg.messagesTo(AMINA).at(-1)!.payload.reply_markup).toBeUndefined();
+  });
+
   it('refuses a writing tool the model calls anyway, and nothing changes', async () => {
     const server = await start();
     await scheduled(server, MONDAY_9);

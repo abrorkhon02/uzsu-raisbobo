@@ -3,7 +3,7 @@
 // nodes and labels, and nothing of them is stored or logged. All days and times are Berlin's.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { mount } from './markdown.js?v=5b6729f1ffaf';
+import { mount } from './markdown.js?v=f1ed1ba8442e';
 import { CALM_MS, CURVE } from './motion.js?v=35a6a3d6c143';
 
 const IN_MS = 320;

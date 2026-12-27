@@ -23,9 +23,9 @@ function telegram(webApp: object) {
   return { opened, inTelegram };
 }
 
-async function openChat(markdown: string, extra: Record<string, unknown> = {}, navigator: Record<string, unknown> = {}, serve: NonNullable<OpenOptions['serve']> = {}) {
+async function openChat(markdown: string, extra: Record<string, unknown> = {}, navigator: Record<string, unknown> = {}, serve: NonNullable<OpenOptions['serve']> = {}, launch: OpenOptions = {}) {
   const rows = [{ id: 2, role: 'rais', at: '2026-03-10T09:12:00.000Z', markdown, ...extra }];
-  const page = await openPage('index.html', { replies: { '/api/chat/history': [{ status: 200, body: { rows } }] }, navigator, serve });
+  const page = await openPage('index.html', { replies: { '/api/chat/history': [{ status: 200, body: { rows } }] }, navigator, serve, ...launch });
   const webApp = (globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp;
   const links = (): FakeElement[] => page.find('.ai').querySelectorAll('a');
   const asked = (): string[] | null => lines(question(page.doc.body));
@@ -547,6 +547,78 @@ describe('a link to a task or a page in a chat answer', () => {
     const chat = await openChat('UZ-69 is due.', { sources: [{ title: 'One', url: TASK_URL }, { title: 'Two', url: 'https://linear.app/other/issue/UZ-69' }] });
 
     expect(chat.links().filter((link) => link.closest('.src') === null).map((link) => link.textContent)).toEqual([]);
+  });
+
+  const HEX = '0123456789abcdef0123456789abcdef';
+  const TASK_DETAIL = { state: 'ok', task: { id: 'DE:issue-69', title: 'Website texts in English', team: 'Operations', due: null, late: 0, status: 'progress', urgent: false, text: null, url: TASK_URL, priority: 0, labels: [], states: [], stateId: 'DE:s1', comments: [] } };
+  const PAGE_DETAIL = { state: 'ok', page: { id: PAGE_ID, title: 'Onboarding for new officers', icon: null, url: PAGE_URL, edited: '2026-03-01T10:00:00.000Z', minutes: 1, back: null, next: null, props: [], blocks: [] } };
+  /** The app started by a button under a message of Rais, with the chat read. */
+  const startedAt = (launch: OpenOptions, serve: NonNullable<OpenOptions['serve']>) => openChat('Hello.', {}, {}, serve, { authDate: '1781000000', ...launch });
+
+  it.each([
+    ['the task a group’s link names', { startParam: 't_uzsu_UZ-69' }, 'https://linear.app/uzsu/issue/UZ-69', TASK, '.tdtitle', 'task', TASK_DETAIL],
+    ['a task whose value is as long as an answer page id', { startParam: 't_uzsu-germany-x_UZ-69' }, 'https://linear.app/uzsu-germany-x/issue/UZ-69', TASK, '.tdtitle', 'task', TASK_DETAIL],
+    ['the page a private chat’s button names', { search: `?target=n_${HEX}` }, `https://www.notion.so/${HEX}`, PAGE, '.pgh1', 'notion_page', PAGE_DETAIL],
+  ] as const)('is opened over the chat at the start for %s, and Back leads to the chat', async (_name, launch, address, target, title, action, answer) => {
+    const replaced: string[] = [];
+    vi.stubGlobal('history', { state: null, replaceState: (_state: unknown, _title: string, url: string) => replaced.push(url) });
+    const chat = await startedAt(launch, { '/api/chat/link_target': () => read(target), [`/api/chat/${action}`]: () => read(answer) });
+
+    expect(views(chat, title)).toEqual([[target.title, 'Chat']]);
+    expect(sent(chat, 'link_target')).toMatchObject([{ url: address }]);
+    // The value leaves the address, so that a reload does not find it there.
+    expect(replaced).toEqual('search' in launch ? ['/#tgWebAppData=TEST'] : []);
+
+    // The button named Chat on the page itself.
+    await tap(chat.doc.body.querySelectorAll('.rtpage').find((layer) => !layer.hidden)!.querySelector('.mback')!);
+
+    expect(views(chat, title)).toEqual([]);
+    expect(chat.find('.ai').closest('[inert]')).toBeNull();
+    expect(chat.doc.activeElement).toBe(chat.byId('menubtn'));
+  });
+
+  it('says that a task of somebody else is not open here, and offers the browser with its bare address', async () => {
+    const chat = await startedAt({ startParam: 't_uzsu_UZ-70' }, { '/api/chat/link_target': () => REFUSED });
+    const window_ = question(chat.doc.body)!;
+
+    expect(['.lq-name', 'button'].flatMap((part) => window_.querySelectorAll(part).map((node) => node.textContent))).toEqual(['This one isn’t open to you in Rais', 'Open in browser', 'Close']);
+    expect([views(chat, '.tdtitle'), chat.telegram.opened, chat.navigations]).toEqual([[], [], []]);
+
+    // The window takes no press within its first moment, as after a double tap.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 400 });
+    await pick(chat, 'Open in browser');
+
+    expect(chat.telegram.opened).toEqual(['https://linear.app/uzsu/issue/UZ-70']);
+  });
+
+  it.each(['t_uzsu_UZ-69x', 't_uz.su_UZ-69', `n_${HEX.slice(1)}`, `n_${HEX}0`, `t_${'w'.repeat(58)}_UZ-69`])('asks the server nothing for the changed value %s', async (value) => {
+    const chat = await startedAt({ startParam: value }, { '/api/chat/link_target': () => read(TASK) });
+
+    expect([sent(chat, 'link_target'), question(chat.doc.body), views(chat, '.tdtitle')]).toEqual([[], null, []]);
+  });
+
+  it('is not opened at the start over a window the person has open by then', async () => {
+    let answer: (reply: Reply) => void = () => {};
+    const serve = { '/api/chat/link_target': () => new Promise<Reply>((resolve) => (answer = resolve)), '/api/chat/task': () => read(TASK_DETAIL) };
+    const chat = await openChat('See [this](https://unknown.example/a).', {}, {}, serve, { authDate: '1781000000', startParam: 't_uzsu_UZ-69' });
+    await tap(chat.anchor());
+    expect(question(chat.doc.body)).not.toBeNull();
+
+    answer(read(TASK));
+    await flush();
+
+    expect(views(chat, '.tdtitle')).toEqual([]);
+  });
+
+  it('does not open the task again when the same launch is loaded again', async () => {
+    const storage = new Map<string, string>();
+    const serve = { '/api/chat/link_target': () => read(TASK), '/api/chat/task': () => read(TASK_DETAIL) };
+    const first = await startedAt({ startParam: 't_uzsu_UZ-69', storage }, serve);
+    expect(views(first, '.tdtitle')).toEqual([['Website texts in English', 'Chat']]);
+
+    const again = await startedAt({ startParam: 't_uzsu_UZ-69', storage }, serve);
+
+    expect([sent(again, 'link_target'), views(again, '.tdtitle')]).toEqual([[], []]);
   });
 
   const WORDS = 'UZ-69 and UZ-70 are due, not UZ-690. Run `UZ-69` first.';
