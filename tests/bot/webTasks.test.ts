@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LinearError, type LinearIssue, type LinearState, type LinearUser } from '../../src/linear/types';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import type { Started } from '../helpers/chatWeb';
 import { FakeLinear, STATES, type FakeLinearOptions } from '../helpers/fakeLinear';
 import { GROUP_ID } from '../helpers/harness';
-import { AMINA, BEK, call, MEMBER, MEMBERS, outcome, REFUSED, start } from '../helpers/webConversations';
+import { AMINA, BEK, call, MEMBER, MEMBERS, outcome, REFUSED, register, start } from '../helpers/webConversations';
 import { OPERATIONS, IT, amina, bek, lola, urlOf, task, workspaces } from '../helpers/webTasks';
 
 /** Every person and task here is invented. The harness starts on Sunday 8 November 2026, 13:00 in Berlin. */
@@ -39,16 +39,16 @@ describe('the tasks of the My tasks page', () => {
         late: 3,
         first: 'DE:issue-4',
         groups: [
-          { key: 'review', tasks: [{ id: 'DE:issue-4', title: 'Print the flyers', team: 'Operations', due: '2026-11-01', late: 7, status: 'review', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-4', url: urlOf(4) }] },
+          { key: 'review', tasks: [{ id: 'DE:issue-4', title: 'Print the flyers', team: 'Operations', due: '2026-11-01', late: 7, status: 'review', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-4', url: urlOf(4), mayDelete: true }] },
           {
             key: 'todo',
             tasks: [
-              { id: 'UK:issue-6', title: 'Renew the domain', team: 'Germany IT', due: '2026-11-05', late: 3, status: 'todo', urgent: false, workspace: 'UK', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-6', url: urlOf(6) },
-              { id: 'DE:issue-3', title: 'Book the hall', team: 'Operations', due: '2026-11-06', late: 2, status: 'todo', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-3', url: urlOf(3) },
-              { id: 'DE:issue-1', title: 'Order the tea', team: 'Operations', due: null, late: 0, status: 'todo', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-1', url: urlOf(1) },
+              { id: 'UK:issue-6', title: 'Renew the domain', team: 'Germany IT', due: '2026-11-05', late: 3, status: 'todo', urgent: false, workspace: 'UK', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-6', url: urlOf(6), mayDelete: true },
+              { id: 'DE:issue-3', title: 'Book the hall', team: 'Operations', due: '2026-11-06', late: 2, status: 'todo', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-3', url: urlOf(3), mayDelete: true },
+              { id: 'DE:issue-1', title: 'Order the tea', team: 'Operations', due: null, late: 0, status: 'todo', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-1', url: urlOf(1), mayDelete: true },
             ],
           },
-          { key: 'done', tasks: [{ id: 'DE:issue-5', title: 'Sort the photos', team: 'Operations', due: '2026-11-01', late: 7, status: 'done', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-5', url: urlOf(5) }] },
+          { key: 'done', tasks: [{ id: 'DE:issue-5', title: 'Sort the photos', team: 'Operations', due: '2026-11-01', late: 7, status: 'done', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-5', url: urlOf(5), mayDelete: true }] },
         ],
         done: 1,
         total: 5,
@@ -268,15 +268,15 @@ describe('one task of a person', () => {
         late: 1,
         first: 'DE:issue-1',
         groups: [
-          { key: 'progress', tasks: [{ id: 'DE:issue-1', title: 'Fix the roof', team: 'Operations', due: '2026-11-06', late: 2, status: 'progress', urgent: true, workspace: 'DE', priority: 1, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-1', url: urlOf(1) }] },
-          { key: 'review', tasks: [{ id: 'DE:issue-2', title: 'Check the list', team: 'Operations', due: null, late: 0, status: 'review', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-2', url: urlOf(2) }] },
-          { key: 'todo', tasks: [{ id: 'DE:issue-3', title: 'Buy cups', team: 'Germany IT', due: '2026-11-12', late: 0, status: 'todo', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-3', url: urlOf(3) }] },
-          { key: 'backlog', tasks: [{ id: 'DE:issue-4', title: 'Old idea', team: 'Operations', due: null, late: 0, status: 'backlog', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-4', url: urlOf(4) }] },
+          { key: 'progress', tasks: [{ id: 'DE:issue-1', title: 'Fix the roof', team: 'Operations', due: '2026-11-06', late: 2, status: 'progress', urgent: true, workspace: 'DE', priority: 1, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-1', url: urlOf(1), mayDelete: true }] },
+          { key: 'review', tasks: [{ id: 'DE:issue-2', title: 'Check the list', team: 'Operations', due: null, late: 0, status: 'review', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-2', url: urlOf(2), mayDelete: true }] },
+          { key: 'todo', tasks: [{ id: 'DE:issue-3', title: 'Buy cups', team: 'Germany IT', due: '2026-11-12', late: 0, status: 'todo', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-3', url: urlOf(3), mayDelete: true }] },
+          { key: 'backlog', tasks: [{ id: 'DE:issue-4', title: 'Old idea', team: 'Operations', due: null, late: 0, status: 'backlog', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-01T10:00:00.000Z', identifier: 'T-4', url: urlOf(4), mayDelete: true }] },
           {
             key: 'done',
             tasks: [
-              { id: 'DE:issue-11', title: 'New done', team: 'Operations', due: null, late: 0, status: 'done', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-05T09:00:00.000Z', identifier: 'T-11', url: urlOf(11) },
-              { id: 'DE:issue-9', title: 'Edge done', team: 'Operations', due: null, late: 0, status: 'done', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-10-25T12:00:00.000Z', identifier: 'T-9', url: urlOf(9) },
+              { id: 'DE:issue-11', title: 'New done', team: 'Operations', due: null, late: 0, status: 'done', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-11-05T09:00:00.000Z', identifier: 'T-11', url: urlOf(11), mayDelete: true },
+              { id: 'DE:issue-9', title: 'Edge done', team: 'Operations', due: null, late: 0, status: 'done', urgent: false, workspace: 'DE', priority: 0, updatedAt: '2026-10-25T12:00:00.000Z', identifier: 'T-9', url: urlOf(9), mayDelete: true },
             ],
           },
         ],
@@ -360,6 +360,7 @@ describe('one task of a person', () => {
             { id: 'DE:ops-done', name: 'Done', key: 'done' },
           ],
           stateId: 'DE:ops-progress',
+          mayDelete: true,
           comments: [
             { id: 'DE:c1', name: 'Amina', at: '2026-11-07T10:00:00.000Z', text: 'Looked at it' },
             { id: 'DE:c2', name: 'Rais', at: '2026-11-07T11:00:00.000Z', text: 'Note from Telegram' },
@@ -570,9 +571,9 @@ const EDIT_LABELS = {
 const NEW_ID = '55555555-5555-4555-8555-555555555555';
 
 /** One workspace with a bot, a suspended account, a retired label and a group that takes one label. */
-function edited(issues: LinearIssue[], extra: FakeLinearOptions = {}): { de: FakeLinear; linearClient: WorkspaceLinearClient } {
+function edited(issues: LinearIssue[], extra: FakeLinearOptions = {}, label = 'DE'): { de: FakeLinear; linearClient: WorkspaceLinearClient } {
   const de = new FakeLinear({ users: [amina, bek, lola, bot, gone, zara], issues, labels: EDIT_LABELS, inactive: ['gone'], ...extra });
-  return { de, linearClient: new WorkspaceLinearClient([{ label: 'DE', client: de }]) };
+  return { de, linearClient: new WorkspaceLinearClient([{ label, client: de }]) };
 }
 
 const undoOf = (reply: unknown): string => (reply as [number, { undo: string }])[1].undo;
@@ -602,6 +603,7 @@ describe('the changes of one task', () => {
       200,
       {
         state: 'ok',
+        subTasks: 0,
         states: [
           { id: 'DE:ops-backlog', name: 'Backlog', key: 'backlog' },
           { id: 'DE:ops-todo', name: 'Todo', key: 'todo' },
@@ -1084,5 +1086,362 @@ describe('a new task from the page', () => {
     expect(await create(server, itTask(23), MEMBER)).toEqual([200, { state: 'day_limit' }]);
     now.value = new Date(began + 24 * 60 * 60_000);
     expect(await create(server, itTask(22), MEMBER)).toMatchObject([200, { state: 'ok' }]);
+  });
+});
+
+/** The register of the deletion tests: Amina leads, Bek is an exec like any other, and nobody is the owner. */
+const { owner: _owner, ...noOwner } = register;
+const LED = { ...noOwner, leaders: [{ telegramId: AMINA, country: 'DE' as const }] };
+/** A workspace of the country Amina leads. */
+const german = (issues: LinearIssue[]) => edited(issues, {}, 'DE_OPS');
+const LINE = 'Deleted by Amina through Rais, 8 Nov 2026';
+const remove = async (server: Started, id: string, subTasks: unknown = 0, userId = AMINA): Promise<unknown> => outcome(await call(server, 'task_delete', { id, subTasks }, userId));
+const removed = (undo: unknown): unknown => [200, { state: 'ok', undo }];
+const ANY_UNDO: unknown = expect.stringMatching(/^[0-9a-f-]{36}$/);
+/** The deletions of the Berlin day that count for this person. */
+const counted = ({ h }: Started, userId = AMINA): Promise<number> => h.rawStore.countChanges({ telegramUserId: userId, since: new Date('2026-11-07T23:00:00.000Z'), kinds: ['delete_issue'] });
+const loggedDeletion = ({ h }: Started, at: string, n: number): Promise<void> =>
+  h.rawStore.logAction({ at: new Date(at), telegramUserId: AMINA, kind: 'delete_issue', linearIdentifier: null, outcome: 'done', writeId: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}` });
+const trashedIn = (de: FakeLinear): string[] => de.issues.filter((issue) => issue.trashed === true).map((issue) => issue.id);
+/** Does `then` once, right after the line about the deletion stands in Linear. */
+function afterLine(de: FakeLinear, then: () => void): void {
+  const original = de.addComment.bind(de);
+  de.addComment = async (...args) => {
+    const answer = await original(...args);
+    de.addComment = original;
+    then();
+    return answer;
+  };
+}
+/** A task with two sub-tasks and one below those. */
+function family(): { de: FakeLinear; linearClient: WorkspaceLinearClient } {
+  const made = german([task(1, 'Secret plan', amina, null), task(2, 'Paint', bek, null), task(3, 'Print', lola, null), task(4, 'Buy ink', bek, null), task(5, 'Other', amina, null)]);
+  Object.assign(made.de.parents, { 'issue-2': 'issue-1', 'issue-3': 'issue-1', 'issue-4': 'issue-3' });
+  return made;
+}
+
+describe('deleting a task', () => {
+  it('is offered to a leader on their own tasks, with the sub-tasks of all levels counted, and to no other exec', async () => {
+    const { linearClient } = family();
+    const server = await start({ linearClient, register: LED });
+    const offered = async (id: string, userId: number): Promise<unknown> => {
+      const [, { groups }] = (await tasks(server, userId)) as [number, { groups: { tasks: { id: string; mayDelete?: boolean }[] }[] }];
+      const [, { task: shown }] = (await taskOf(server, id, userId)) as [number, { task: object }];
+      const [, chosen] = (await choices(server, { id }, userId)) as [number, object];
+      return { list: groups.flatMap((group) => group.tasks).find((each) => each.id === id)?.mayDelete, task: 'mayDelete' in shown, subTasks: (chosen as { subTasks?: number }).subTasks };
+    };
+
+    expect(await offered('DE_OPS:issue-1', AMINA)).toEqual({ list: true, task: true, subTasks: 3 });
+    expect(await offered('DE_OPS:issue-2', BEK)).toEqual({ list: undefined, task: false, subTasks: undefined });
+  });
+
+  it('is a leader’s for the workspaces of their own country only', async () => {
+    const linear = { de: new FakeLinear({ users: [amina], issues: [task(1, 'Mine', amina, null)] }), uk: new FakeLinear({ users: [amina], issues: [task(2, 'Paint', amina, null)] }) };
+    const linearClient = new WorkspaceLinearClient([{ label: 'DE_OPS', client: linear.de }, { label: 'UK_OPS', client: linear.uk }]);
+    const server = await start({ linearClient, register: { ...noOwner, leaders: [{ telegramId: AMINA, country: 'UK' }] } });
+    const [, { groups }] = (await tasks(server)) as [number, { groups: { tasks: { id: string; mayDelete?: boolean }[] }[] }];
+    const [, { task: shown }] = (await taskOf(server, 'DE_OPS:issue-1')) as [number, { task: object }];
+    const [, chosen] = (await choices(server, { id: 'DE_OPS:issue-1' })) as [number, object];
+
+    expect(groups.flatMap((group) => group.tasks).map(({ id, mayDelete }) => [id, mayDelete])).toEqual([
+      ['DE_OPS:issue-1', undefined],
+      ['UK_OPS:issue-2', true],
+    ]);
+    expect(['mayDelete' in shown, 'subTasks' in chosen]).toEqual([false, false]);
+    expect(await remove(server, 'DE_OPS:issue-1')).toEqual(REFUSED);
+    expect(linear.de.mutations).toEqual([]);
+    expect(await remove(server, 'UK_OPS:issue-2')).toEqual(removed(ANY_UNDO));
+  });
+
+  it('leaves the other choices of the task standing when its sub-tasks cannot be counted', async () => {
+    const { linearClient, de } = german([task(1, 'Mine', amina, null)]);
+    const server = await start({ linearClient, register: LED });
+    de.subIssues = () => Promise.reject(new LinearError('Linear answered HTTP 502', 'HTTP_502'));
+
+    const [status, body] = (await choices(server, { id: 'DE_OPS:issue-1' })) as [number, object];
+
+    expect([status, body]).toMatchObject([200, { state: 'ok', present: { stateId: 'DE_OPS:ops-todo', due: null } }]);
+    expect(body).not.toHaveProperty('subTasks');
+  });
+
+  it('leaves a line in Linear first, then moves the task and its sub-tasks to the trash and out of the lists', async () => {
+    const { linearClient, de } = family();
+    const server = await start({ linearClient, register: LED });
+    server.h.logs.length = 0;
+
+    expect(await remove(server, 'DE_OPS:issue-1', 3)).toEqual(removed(ANY_UNDO));
+
+    expect(de.mutations).toEqual([
+      { method: 'addComment', args: ['issue-1', LINE] },
+      { method: 'deleteIssue', args: ['issue-1'] },
+    ]);
+    expect(trashedIn(de)).toEqual(['issue-1', 'issue-2', 'issue-3', 'issue-4']);
+    expect(await tasks(server)).toMatchObject([200, { open: 1 }]);
+    expect(await counted(server)).toBe(1);
+    const logged = server.h.logs.join('');
+    expect(logged).toContain('"event":"task_deleted","subTasks":3');
+    for (const secret of ['Secret plan', 'Amina', 'uzsu.example', 'issue-1']) expect(logged).not.toContain(secret);
+  });
+
+  it('is refused to an exec who is no leader, for a task of somebody else, and to a leader who left the exec group', async () => {
+    const { linearClient, de } = german([task(1, 'Mine', amina, null), task(2, 'Paint', bek, null), task(3, 'Binned', bek, null, OPERATIONS, 1, { trashed: true })]);
+    const server = await start({ linearClient, register: LED, statuses: [{ chatId: MEMBERS, userId: AMINA, status: 'member' }] });
+
+    expect(await remove(server, 'DE_OPS:issue-2', 0, BEK)).toEqual(REFUSED);
+    expect(await remove(server, 'DE_OPS:issue-2')).toEqual(REFUSED);
+    // Somebody else's in the trash is not told apart from any other.
+    expect(await remove(server, 'DE_OPS:issue-3')).toEqual(REFUSED);
+    expect(await remove(server, 'nowhere')).toEqual(REFUSED);
+    server.h.tg.setStatus(GROUP_ID, AMINA, 'left');
+    expect(await remove(server, 'DE_OPS:issue-1')).toEqual(REFUSED);
+    expect(await tasks(server)).toMatchObject([200, { state: 'ok', open: 1 }]);
+    expect(de.mutations).toEqual([]);
+  });
+
+  it.each<[string, (server: Started, mine: LinearIssue) => void]>([
+    ['the right is lost', (server) => server.h.tg.setStatus(GROUP_ID, AMINA, 'left')],
+    ['the task is given away', (_server, mine) => void Object.assign(mine, { assigneeId: bek.id, assigneeName: bek.name, assigneeEmail: bek.email })],
+  ])('stops when %s between the line and the delete, and says so in Linear', async (_name, happens) => {
+    const { linearClient, de } = german([task(1, 'Mine', amina, null)]);
+    const server = await start({ linearClient, register: LED, statuses: [{ chatId: MEMBERS, userId: AMINA, status: 'member' }] });
+    afterLine(de, () => happens(server, de.issues[0]!));
+
+    expect(await remove(server, 'DE_OPS:issue-1')).toEqual(REFUSED);
+
+    expect(writes(de)).toEqual([LINE, 'Not deleted']);
+    expect(trashedIn(de)).toEqual([]);
+    expect(await counted(server)).toBe(0);
+  });
+
+  it('asks again when the number of sub-tasks is another one, also right before the delete', async () => {
+    const { linearClient, de } = family();
+    const server = await start({ linearClient, register: LED });
+
+    expect(await remove(server, 'DE_OPS:issue-1', 2)).toEqual([200, { state: 'subtasks', count: 3 }]);
+    expect(await remove(server, 'DE_OPS:issue-1', null)).toEqual([400, { state: 'bad_request' }]);
+    expect(de.mutations).toEqual([]);
+    afterLine(de, () => Object.assign(de.parents, { 'issue-5': 'issue-4' }));
+    expect(await remove(server, 'DE_OPS:issue-1', 3)).toEqual([200, { state: 'subtasks', count: 4 }]);
+
+    expect(trashedIn(de)).toEqual([]);
+    expect(await counted(server)).toBe(0);
+  });
+
+  it('deletes nothing when the line cannot be written', async () => {
+    const { linearClient, de } = german([task(1, 'Mine', amina, null)]);
+    const server = await start({ linearClient, register: LED });
+    de.addComment = () => Promise.reject(new LinearError('commentCreate was not successful', 'REJECTED'));
+
+    expect(await remove(server, 'DE_OPS:issue-1')).toEqual([200, { state: 'down' }]);
+
+    expect(de.mutations).toEqual([]);
+    // Linear may hold a line whose answer was lost, so the next one says how it ended.
+    const lines: string[] = [];
+    de.addComment = (_id, body) => {
+      lines.push(body);
+      return lines.length === 1 ? Promise.reject(new LinearError('Linear could not be reached', 'NETWORK', { mayHaveWritten: true })) : Promise.resolve('added');
+    };
+    expect(await remove(server, 'DE_OPS:issue-1')).toEqual([200, { state: 'down' }]);
+    expect(lines).toEqual([LINE, 'Not deleted']);
+    expect(trashedIn(de)).toEqual([]);
+    expect(await counted(server)).toBe(0);
+  });
+
+  it('ends for the Berlin day with the tenth, counted in the database, and an undo gives one back', async () => {
+    const { linearClient, de } = german([task(1, 'Mine', amina, null), task(2, 'Paint', amina, null), task(3, 'Print', amina, null)]);
+    const server = await start({ linearClient, register: LED });
+    // One in the last second of the day before, and nine of today that this server never saw.
+    await loggedDeletion(server, '2026-11-07T22:59:59.000Z', 0);
+    for (let n = 1; n <= 9; n += 1) await loggedDeletion(server, '2026-11-07T23:00:00.000Z', n);
+
+    const undo = undoOf(await remove(server, 'DE_OPS:issue-1'));
+    expect(trashedIn(de)).toEqual(['issue-1']);
+    de.mutations.length = 0;
+    expect(await remove(server, 'DE_OPS:issue-2')).toEqual([200, { state: 'limit' }]);
+    expect(de.mutations).toEqual([]);
+    expect(await takeBack(server, undo)).toEqual(DONE);
+    expect(await remove(server, 'DE_OPS:issue-2')).toEqual(removed(ANY_UNDO));
+    expect(await remove(server, 'DE_OPS:issue-3')).toEqual([200, { state: 'limit' }]);
+    server.h.now.value = new Date('2026-11-08T23:00:00.000Z');
+    expect(await remove(server, 'DE_OPS:issue-3')).toEqual(removed(ANY_UNDO));
+  });
+
+  it('happens once and counts once for two devices and a second press', async () => {
+    const { linearClient, de } = german([task(1, 'Mine', amina, null)]);
+    const server = await start({ linearClient, register: LED });
+
+    // The second device presses while the line of the first is on its way, and gets every chance to overtake it.
+    let second: Promise<unknown> = Promise.resolve();
+    const original = de.addComment.bind(de);
+    de.addComment = async (...args) => {
+      de.addComment = original;
+      let admitted = false;
+      server.h.tg.onCall = () => void (admitted = true);
+      second = remove(server, 'DE_OPS:issue-1');
+      await vi.waitFor(() => expect(admitted).toBe(true));
+      for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+      return original(...args);
+    };
+    const one = await remove(server, 'DE_OPS:issue-1');
+    const two = await second;
+    expect(one).toEqual(removed(ANY_UNDO));
+    expect(two).toEqual(one);
+    expect(await remove(server, 'DE_OPS:issue-1')).toEqual(one);
+
+    expect(writes(de)).toEqual([LINE, 'issue-1']);
+    expect(await counted(server)).toBe(1);
+  });
+
+  it('gives up the undo of an earlier deletion of the same task', async () => {
+    const { linearClient, de } = german([task(1, 'Mine', amina, null)]);
+    const server = await start({ linearClient, register: LED });
+    const first = undoOf(await remove(server, 'DE_OPS:issue-1'));
+    // Somebody brings it back in Linear.
+    Object.assign(de.issues[0]!, { trashed: false, archivedAt: null });
+
+    const second = undoOf(await remove(server, 'DE_OPS:issue-1'));
+
+    expect(second).not.toBe(first);
+    expect(await remove(server, 'DE_OPS:issue-1')).toEqual(removed(second));
+    expect(await takeBack(server, first)).toEqual(REFUSED);
+    expect(trashedIn(de)).toEqual(['issue-1']);
+    expect(await takeBack(server, second)).toEqual(DONE);
+  });
+
+  it('says that somebody else deleted it, also when that happens right before the delete', async () => {
+    const { linearClient, de } = german([task(1, 'Mine', amina, null, OPERATIONS, 1, { trashed: true, archivedAt: '2026-11-08T09:00:00.000Z' }), task(2, 'Paint', amina, null)]);
+    const server = await start({ linearClient, register: LED });
+
+    expect(await remove(server, 'DE_OPS:issue-1')).toEqual([200, { state: 'gone' }]);
+    afterLine(de, () => Object.assign(de.issues[1]!, { trashed: true }));
+    expect(await remove(server, 'DE_OPS:issue-2')).toEqual([200, { state: 'gone' }]);
+
+    expect(de.mutations.filter(({ method }) => method === 'deleteIssue')).toEqual([]);
+    expect(await counted(server)).toBe(0);
+  });
+
+  it('reads the task again when the answer to the delete is lost, and says what is known', async () => {
+    const { linearClient, de } = german([task(1, 'Mine', amina, null), task(2, 'Paint', amina, null), task(3, 'Print', amina, null)]);
+    const server = await start({ linearClient, register: LED });
+    const lost = new LinearError('Linear could not be reached', 'NETWORK', { mayHaveWritten: true });
+
+    // It went through.
+    afterLine(de, () => void (de.loseNextAnswer = true));
+    expect(await remove(server, 'DE_OPS:issue-1')).toEqual(removed(ANY_UNDO));
+    expect(await counted(server)).toBe(1);
+    // It did not.
+    de.failOn.deleteIssue = lost;
+    expect(await remove(server, 'DE_OPS:issue-2')).toEqual([200, { state: 'down' }]);
+    expect(de.comments['issue-2']!.map(({ body }) => body)).toEqual([LINE, 'Not deleted']);
+    expect(await counted(server)).toBe(1);
+    // It went through and cannot be read: the next press finds it in the trash.
+    const original = de.deleteIssue.bind(de);
+    de.deleteIssue = async (...args) => {
+      await original(...args);
+      de.failNext = new LinearError('Linear answered HTTP 502', 'HTTP_502');
+      throw lost;
+    };
+    expect(await remove(server, 'DE_OPS:issue-3')).toEqual([200, { state: 'unsure' }]);
+    expect(await counted(server)).toBe(2);
+    // Taking it back ends a minute after the first press, not after the one that found it.
+    const pressed = server.h.now.value.getTime();
+    server.h.now.value = new Date(pressed + 59_000);
+    const undo = undoOf(await remove(server, 'DE_OPS:issue-3'));
+    expect(await counted(server)).toBe(2);
+    server.h.now.value = new Date(pressed + 60_001);
+    expect(await takeBack(server, undo)).toEqual(REFUSED);
+    server.h.now.value = new Date(pressed + 60_000);
+    expect(await takeBack(server, undo)).toEqual(DONE);
+    expect(trashedIn(de)).toEqual(['issue-1']);
+  });
+
+  it('is taken back with its sub-tasks by the same person, once, up to 60 seconds later', async () => {
+    const { linearClient, de } = family();
+    const server = await start({ linearClient, register: { ...LED, leaders: [...LED.leaders, { telegramId: BEK, country: 'DE' }] } });
+    const { now } = server.h;
+    const began = now.value.getTime();
+    const undo = undoOf(await remove(server, 'DE_OPS:issue-1', 3));
+    const other = undoOf(await remove(server, 'DE_OPS:issue-5'));
+    de.mutations.length = 0;
+
+    expect(await takeBack(server, undo, BEK)).toEqual(REFUSED);
+    expect(trashedIn(de)).toHaveLength(5);
+    now.value = new Date(began + 60_000);
+    expect(await Promise.all([takeBack(server, undo), takeBack(server, undo)])).toEqual([DONE, REFUSED]);
+    expect(trashedIn(de)).toEqual(['issue-5']);
+    expect(de.mutations).toEqual([
+      { method: 'restoreIssue', args: ['issue-1'] },
+      { method: 'addComment', args: ['issue-1', 'Restored by Amina through Rais'] },
+    ]);
+    now.value = new Date(began + 60_001);
+    expect(await takeBack(server, other)).toEqual(REFUSED);
+    expect(trashedIn(de)).toEqual(['issue-5']);
+  });
+
+  it('leaves in the trash, when taken back, the sub-tasks that were there before', async () => {
+    const { linearClient, de } = family();
+    const server = await start({ linearClient, register: LED });
+    for (const old of [de.issues[2]!, de.issues[3]!]) Object.assign(old, { trashed: true, archivedAt: '2026-11-01T09:00:00.000Z' });
+
+    expect(await takeBack(server, undoOf(await remove(server, 'DE_OPS:issue-1', 1)))).toEqual(DONE);
+    expect(trashedIn(de)).toEqual(['issue-3', 'issue-4']);
+
+    // The task is back all the same when that second step fails.
+    const undo = undoOf(await remove(server, 'DE_OPS:issue-1', 1));
+    de.failOn.deleteIssue = new LinearError('Linear answered HTTP 502', 'HTTP_502');
+    server.h.logs.length = 0;
+    expect(await takeBack(server, undo)).toEqual(DONE);
+    expect(trashedIn(de)).toEqual([]);
+    expect(server.h.logs.join('')).toContain('task_trash_again_failed');
+  });
+
+  it('is not taken back by a leader who left the exec group meanwhile', async () => {
+    const { linearClient, de } = german([task(1, 'Mine', amina, null), task(2, 'Paint', amina, null)]);
+    const server = await start({ linearClient, register: LED, statuses: [{ chatId: MEMBERS, userId: AMINA, status: 'member' }] });
+    const undo = undoOf(await remove(server, 'DE_OPS:issue-1'));
+    server.h.tg.setStatus(GROUP_ID, AMINA, 'left');
+
+    expect(await takeBack(server, undo)).toEqual(REFUSED);
+    expect(trashedIn(de)).toEqual(['issue-1']);
+
+    // Nor by one who leaves it at the last moment, as the task is read right before the restore.
+    server.h.tg.setStatus(GROUP_ID, AMINA, 'member');
+    const last = undoOf(await remove(server, 'DE_OPS:issue-2'));
+    const original = de.getIssueOrRemoved.bind(de);
+    let reads = 0;
+    de.getIssueOrRemoved = (id) => {
+      reads += 1;
+      if (reads === 2) server.h.tg.setStatus(GROUP_ID, AMINA, 'left');
+      return original(id);
+    };
+    expect(await takeBack(server, last)).toEqual(REFUSED);
+    expect(reads).toBe(2);
+    expect(trashedIn(de)).toEqual(['issue-1', 'issue-2']);
+  });
+
+  it('can be taken back again when Linear did not answer the first time', async () => {
+    const { linearClient, de } = german([task(1, 'Mine', amina, null), task(2, 'Paint', bek, null)]);
+    const server = await start({ linearClient, register: LED });
+    const undo = undoOf(await remove(server, 'DE_OPS:issue-1'));
+    de.failOn.restoreIssue = new LinearError('Linear could not be reached', 'NETWORK', { mayHaveWritten: true });
+
+    expect(await takeBack(server, undo)).toEqual([200, { state: 'down' }]);
+    expect(await takeBack(server, undo)).toEqual(DONE);
+    expect(trashedIn(de)).toEqual([]);
+    expect(await counted(server)).toBe(0);
+
+    // The task came back, but neither the answer nor the read after it did: the old sub-task goes back at the second try.
+    Object.assign(de.parents, { 'issue-2': 'issue-1' });
+    Object.assign(de.issues[1]!, { trashed: true, archivedAt: '2026-11-01T09:00:00.000Z' });
+    const again = undoOf(await remove(server, 'DE_OPS:issue-1'));
+    const original = de.restoreIssue.bind(de);
+    de.restoreIssue = async (...args) => {
+      await original(...args);
+      de.failNext = new LinearError('Linear answered HTTP 502', 'HTTP_502');
+      throw new LinearError('Linear could not be reached', 'NETWORK', { mayHaveWritten: true });
+    };
+    expect(await takeBack(server, again)).toEqual([200, { state: 'unsure' }]);
+    expect(await takeBack(server, again)).toEqual(DONE);
+    expect(trashedIn(de)).toEqual(['issue-2']);
   });
 });

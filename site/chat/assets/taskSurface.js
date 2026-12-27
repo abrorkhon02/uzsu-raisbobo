@@ -240,9 +240,10 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     );
   };
 
-  const extra = ({ icon, name }, at) => make('button', { type: 'button', class: 'ta-item', role: 'menuitem', 'data-run': String(at), 'data-shows': `${icon} ${name}` }, span('ta-ico', glyph(icon, 17)), span('ta-grow', name));
+  const extra = ({ icon, name, danger }, at) => make('button', { type: 'button', class: danger ? 'ta-item del' : 'ta-item', role: 'menuitem', 'data-run': String(at), 'data-shows': `${icon} ${name}` }, span('ta-ico', glyph(icon, 17)), span('ta-grow', name));
 
-  const menuNodes = () => [...KINDS.map(entry), separator(), ...open.subject.extras().map(extra)];
+  // What cannot be taken for granted stands apart, behind a line of its own.
+  const menuNodes = () => [...KINDS.map(entry), separator(), ...open.subject.extras().flatMap((one, at) => (one.danger ? [separator(), extra(one, at)] : [extra(one, at)]))];
 
   /** The menu beside a window keeps its entries: only one that shows something new takes the place of its old self. */
   const drawMenu = () => {

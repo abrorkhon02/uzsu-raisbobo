@@ -19,6 +19,8 @@ import { titleOfStored, UNTITLED } from '../conversationTitle';
 import { AT_MOST_ONCE_PREFIXES, FIRST_ALLOCATED_CHAT_MESSAGE_ID, PAGE_ROW_MS, pageBelongsTo, REMINDER_CLAIM_LEASE_MS, rowConversation } from './types';
 import type {
   ActionLogEntry,
+  ActionOutcome,
+  LoggedKind,
   AnswerPage,
   AnswerPagePurge,
   AnswerRank,
@@ -399,7 +401,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     await this.prisma.actionLog.create({ data: actionLogData(entry) });
   }
 
-  async countChanges(query: { telegramUserId: number; since: Date; kinds: readonly PendingKind[]; excludeId?: string; countRunning?: boolean }): Promise<number> {
+  async countChanges(query: { telegramUserId: number; since: Date; kinds: readonly LoggedKind[]; excludeId?: string; countRunning?: boolean }): Promise<number> {
     const telegramUserId = BigInt(query.telegramUserId);
     const kinds = [...query.kinds];
     const [done, running] = await Promise.all([
@@ -411,6 +413,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
           }),
     ]);
     return done + running;
+  }
+
+  async settleAction({ telegramUserId, writeId, outcome }: { telegramUserId: number; writeId: string; outcome: ActionOutcome }): Promise<void> {
+    await this.prisma.actionLog.updateMany({ where: { telegramUserId: BigInt(telegramUserId), writeId }, data: { outcome } });
   }
 
   async openWriteId(query: { telegramUserId: number; writeKey: string; since: Date }): Promise<string | null> {

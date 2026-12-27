@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { isIsoDate } from '../clock';
+import { KeyedLock } from '../keyedLock';
 import { shownName } from '../linear/comments';
 import { workspaceName } from '../linear/country';
 import { LinearError, type Authorize, type IssueUpdate, type LinearIssue, type LinearLabel, type LinearState, type LinearUser } from '../linear/types';
+import { logError } from '../logger';
 import { addressName, isAssignedTo, isRemoved } from '../reminders/issues';
 import { ownTask, stillOwnTask, taskOwner } from '../reminders/ownTask';
 import { singleLine, truncate } from '../text';
@@ -11,7 +13,8 @@ import { MAX_LABELS, MAX_TITLE_CHARS } from '../tools/definitions';
 import { NewTaskColumns, resolveState } from '../tools/newTask';
 import type { ChatOutcome } from './chat';
 import { admitted, isId } from './noteCalls';
-import { failure, isTaskId, REFUSED, statesForChoice, taskLabels, TASK_TEXT_MAX, textVersion, type TaskAction, type TaskCall, type TaskCallDeps } from './taskCalls';
+import { deletesTask, failure, isTaskId, REFUSED, statesForChoice, taskLabels, TASK_TEXT_MAX, textVersion, type TaskAction, type TaskCall, type TaskCallDeps } from './taskCalls';
+import { taskDeletion, type HeldDeletion } from './taskDelete';
 
 // The changes of one task and a new task. Everything a change names is checked against what Linear says at that moment,
 // never against what the page was shown before.
@@ -38,7 +41,7 @@ const CHANGE_KEYS: Readonly<Record<ChangeKind, readonly string[]>> = {
 
 /** What a change that may be taken back gave the task, and what it had before. */
 type Given = { kind: 'state'; given: string; former: string } | { kind: 'assignee'; givenEmail: string; former: string };
-type Undo = Given & { userId: number; issueId: string; teamId: string; at: number };
+type Undo = (Given & { userId: number; issueId: string; teamId: string; at: number }) | HeldDeletion;
 
 type Own = NonNullable<Awaited<ReturnType<typeof ownTask>>>;
 
@@ -100,6 +103,8 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
   const { linear, doneStateName, people } = answer.tasks;
   const columns = new NewTaskColumns(linear, clock, logger);
   const undos = new Map<string, Undo>();
+  /** One deletion, or one taking back of a deletion, of a person at a time. */
+  const deleting = new KeyedLock();
 
   /** The people of a team who can be given a task: active ones, no applications, never named by an address. */
   const membersOf = async (teamId: string): Promise<Member[]> =>
@@ -136,6 +141,18 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     undos.set(id, undo);
     return id;
   };
+
+  const deletion = taskDeletion(answer, {
+    find: (userId, issueId) => {
+      for (const [undo, held] of undos) if (held.kind === 'deleted' && held.userId === userId && held.issueId === issueId) return { undo, held, over: clock().getTime() - held.at > UNDO_MS };
+      return null;
+    },
+    keep: (deleted) => {
+      for (const [id, held] of undos) if (held.kind === 'deleted' && held.issueId === deleted.issueId) undos.delete(id);
+      return keep(deleted);
+    },
+    drop: (undo) => void undos.delete(undo),
+  });
 
   const planState = async ({ issue }: Own, stateId: unknown): Promise<Plan> => {
     if (!isTaskId(stateId)) return { outcome: BAD };
@@ -251,10 +268,37 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     return ok();
   };
 
+  const takeBack = async (userId: number, undo: string): Promise<ChatOutcome> => {
+    const held = undos.get(undo);
+    if (held === undefined || held.userId !== userId || clock().getTime() - held.at > UNDO_MS) return REFUSED;
+    // Taken before the first read, so a second press finds nothing.
+    undos.delete(undo);
+    try {
+      const outcome = held.kind === 'state' ? await restoreState(userId, held) : held.kind === 'assignee' ? await restoreAssignee(userId, held) : await deletion.restore(userId, held);
+      if (outcome.kind === 'ok') logger.info({ event: 'task_change_undone', change: held.kind }, 'task change undone');
+      return outcome;
+    } catch (error) {
+      // Asked again while its minute lasts, unless a newer change went through meanwhile: nothing was written, or it was a
+      // restore, which changes nothing when repeated.
+      const repeatable = error instanceof LinearError && error.code !== 'ACCESS_LAPSED' && (held.kind === 'deleted' || !error.mayHaveWritten);
+      if (repeatable && !newerThan(held)) undos.set(undo, held);
+      return failure(logger, error);
+    }
+  };
+
   /** What may be chosen in a team, as the page is given it: no address leaves the server. */
   const choicesOf = async (teamId: string) => {
     const [states, labels, members] = await Promise.all([linear.listTeamStates(teamId), linear.listTeamLabels(teamId), membersOf(teamId)]);
     return { states: choosableStates(states, doneStateName), labels: liveLabels(labels), members };
+  };
+  /** How many sub-tasks a delete would take along; undefined when that cannot be read, which holds up no other choice. */
+  const countedSubTasks = async (issueId: string): Promise<number | undefined> => {
+    try {
+      return (await linear.subIssues(issueId)).count;
+    } catch (error) {
+      logError(logger, error, 'sub_tasks_failed');
+      return undefined;
+    }
   };
   const shownMembers = (members: readonly Member[]): { id: string; name: string }[] => members.map(({ id, name }) => ({ id, name }));
 
@@ -309,7 +353,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
   const calls: Record<EditAction, TaskCall> = {
     /** What may be chosen for one own task, or with `team` for a new task there, and the values it has now. */
     task_choices: (userId, { id, team }) =>
-      admitted(access, userId, async () => {
+      admitted(access, userId, async (rank) => {
         if (!mayCall('task_choices', userId)) return { kind: 'limited' };
         try {
           if (team !== undefined) {
@@ -330,8 +374,9 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
           const found = await ownTask(answer, userId, id);
           if (found === null) return REFUSED;
           const { issue } = found;
-          const { states, labels, members } = await choicesOf(issue.team.id);
+          const [{ states, labels, members }, subTasks] = await Promise.all([choicesOf(issue.team.id), deletesTask(access, userId, rank, issue.id) ? countedSubTasks(issue.id) : undefined]);
           return ok({
+            ...(subTasks === undefined ? {} : { subTasks }),
             states,
             labels: labels.map(shownLabel),
             members: shownMembers(members),
@@ -385,19 +430,22 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
       admitted(access, userId, async () => {
         if (!mayCall('task_undo', userId)) return { kind: 'limited' };
         if (!isId(undo)) return BAD;
-        const held = undos.get(undo);
-        if (held === undefined || held.userId !== userId || clock().getTime() - held.at > UNDO_MS) return REFUSED;
-        // Taken before the first read, so a second press finds nothing.
-        undos.delete(undo);
-        try {
-          const outcome = held.kind === 'state' ? await restoreState(userId, held) : await restoreAssignee(userId, held);
-          if (outcome.kind === 'ok') logger.info({ event: 'task_change_undone', change: held.kind }, 'task change undone');
-          return outcome;
-        } catch (error) {
-          // Nothing was written, so it can be asked again while its minute lasts, unless a newer change went through meanwhile.
-          if (error instanceof LinearError && !error.mayHaveWritten && error.code !== 'ACCESS_LAPSED' && !newerThan(held)) undos.set(undo, held);
-          return failure(logger, error);
-        }
+        return undos.get(undo)?.kind === 'deleted' ? deleting.run(String(userId), () => takeBack(userId, undo)) : takeBack(userId, undo);
+      }),
+
+    /** Moves an own task with its `subTasks` sub-tasks to Linear's trash; another number of them deletes nothing. */
+    task_delete: (userId, { id, subTasks }) =>
+      admitted(access, userId, async (rank) => {
+        if (!mayCall('task_delete', userId)) return { kind: 'limited' };
+        if (!isTaskId(id) || !deletesTask(access, userId, rank, id)) return REFUSED;
+        if (typeof subTasks !== 'number' || !Number.isInteger(subTasks) || subTasks < 0) return BAD;
+        return deleting.run(String(userId), async () => {
+          try {
+            return await deletion.remove(userId, id, subTasks);
+          } catch (error) {
+            return failure(logger, error);
+          }
+        });
       }),
 
     task_teams: (userId) =>

@@ -1,0 +1,210 @@
+import { randomUUID } from 'node:crypto';
+import { berlinDate, berlinDayStart, readableDate } from '../clock';
+import { LinearError, type Authorize, type LinearIssue } from '../linear/types';
+import { logError } from '../logger';
+import { isAssignedTo, isRemoved } from '../reminders/issues';
+import { taskOwner } from '../reminders/ownTask';
+import type { ActionOutcome } from '../store/types';
+import type { ChatOutcome } from './chat';
+import { deletesTask, REFUSED, type TaskCallDeps } from './taskCalls';
+
+/** Most tasks one person deletes in a Berlin day; one taken back is not counted. */
+const DELETES_PER_DAY = 10;
+
+const said = (state: string, body: Record<string, unknown> = {}): ChatOutcome => ({ kind: 'ok', body: { state, ...body } });
+const GONE = said('gone');
+const UNSURE = said('unsure');
+
+/** A deletion that may be taken back. */
+export interface HeldDeletion {
+  kind: 'deleted';
+  /** Names its audit row. */
+  writeId: string;
+  userId: number;
+  issueId: string;
+  /** The sub-tasks that were in the trash before, which Linear brings back with the task. */
+  trashed: readonly string[];
+  at: number;
+  /** Whether the task went to the trash is not known yet, and the person has no undo of it. */
+  unsure?: boolean;
+  /** Set once Linear may have brought the task back without an answer that says so. */
+  restoring?: boolean;
+}
+
+/** The deletions held for taking back: at most one of a task. */
+interface Holds {
+  /** The one this person made of the task; `over` when its minute has passed. */
+  find(userId: number, issueId: string): { undo: string; held: HeldDeletion; over: boolean } | null;
+  /** Holds one in the place of every older one of the same task, and names its undo. */
+  keep(deleted: HeldDeletion): string;
+  drop(undo: string): void;
+}
+
+/**
+ * Deletes an own task into Linear's trash and takes it back. A line in Linear and an audit row stand before the delete,
+ * so that no deletion is without its name and none is missing from the count of the day after a restart. The caller runs
+ * the calls of one person one after another.
+ */
+export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'store' | 'tasks' | 'clock' | 'logger'>, holds: Holds) {
+  const { access, store, clock, logger } = answer;
+  const { linear } = answer.tasks;
+
+  /** The right to delete this task as it is now, past every cache. */
+  const mayDeleteNow = async (userId: number, issueId: string): Promise<boolean> => {
+    const tier = await access.provenTier(userId, { fresh: true });
+    return tier !== null && tier.kind !== 'none' && deletesTask(access, userId, tier.kind, issueId);
+  };
+
+  /** The person's own task, one in the trash included; null for every other. */
+  const ownOrRemoved = async (userId: number, id: string): Promise<{ issue: LinearIssue; name: string } | null> => {
+    const owner = await taskOwner(answer, userId);
+    if (owner === null) return null;
+    const issue = await linear.getIssueOrRemoved(id);
+    return issue !== null && isAssignedTo(issue, owner.assigneeEmail) ? { issue, name: owner.entry.name } : null;
+  };
+
+  /** A row that cannot be settled stays `unconfirmed`, which counts. */
+  const settle = async (telegramUserId: number, writeId: string, outcome: ActionOutcome): Promise<void> => {
+    try {
+      await store.settleAction({ telegramUserId, writeId, outcome });
+    } catch (error) {
+      logError(logger, error, 'action_log_failed');
+    }
+  };
+
+  /** A line in Linear about what is already so; the answer does not depend on it. */
+  const addLine = async (issueId: string, line: string): Promise<void> => {
+    try {
+      await linear.addComment(issueId, line, undefined, randomUUID());
+    } catch (error) {
+      logError(logger, error, 'task_line_failed');
+    }
+  };
+
+  const readAgain = async (issueId: string): Promise<LinearIssue | null> => {
+    try {
+      return await linear.getIssueOrRemoved(issueId);
+    } catch {
+      return null;
+    }
+  };
+
+  /** Deletes the task when it has exactly `subTasks` sub-tasks. */
+  const remove = async (userId: number, id: string, subTasks: number): Promise<ChatOutcome> => {
+    let found: Awaited<ReturnType<typeof ownOrRemoved>>;
+    try {
+      found = await ownOrRemoved(userId, id);
+    } catch (error) {
+      if (holds.find(userId, id)?.held.unsure !== true) throw error;
+      return UNSURE;
+    }
+    if (found === null) return REFUSED;
+    const { issue, name } = found;
+    const now = clock();
+    const before = holds.find(userId, issue.id);
+    if (issue.trashed === true) {
+      if (before === null || before.over) return GONE;
+      if (before.held.unsure === true) {
+        before.held.unsure = false;
+        await settle(userId, before.held.writeId, 'done');
+      }
+      return said('ok', { undo: before.undo });
+    }
+    if (isRemoved(issue)) return REFUSED;
+    if (before?.held.unsure === true) {
+      holds.drop(before.undo);
+      await settle(userId, before.held.writeId, 'failed');
+    }
+
+    let below = await linear.subIssues(issue.id);
+    if (below.count !== subTasks) return said('subtasks', { count: below.count });
+    const today = berlinDate(now);
+    if ((await store.countChanges({ telegramUserId: userId, since: berlinDayStart(today), kinds: ['delete_issue'], countRunning: false })) >= DELETES_PER_DAY) return said('limit');
+
+    const writeId = randomUUID();
+    await store.logAction({ at: now, telegramUserId: userId, kind: 'delete_issue', linearIdentifier: issue.identifier, outcome: 'unconfirmed', writeId });
+
+    /** What the last question before a write found instead of what the person confirmed. */
+    let instead = REFUSED;
+    const stillSo: Authorize = async () => {
+      instead = REFUSED;
+      const fresh = await ownOrRemoved(userId, issue.id);
+      if (fresh?.issue.trashed === true) instead = GONE;
+      if (fresh === null || isRemoved(fresh.issue)) return false;
+      below = await linear.subIssues(issue.id);
+      if (below.count !== subTasks) {
+        instead = said('subtasks', { count: below.count });
+        return false;
+      }
+      return mayDeleteNow(userId, issue.id);
+    };
+    const notDeleted = async (error: unknown, lineStands: boolean): Promise<ChatOutcome> => {
+      await settle(userId, writeId, 'failed');
+      if (lineStands) await addLine(issue.id, 'Not deleted');
+      if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') return instead;
+      logError(logger, error, 'task_delete_failed');
+      return said('down');
+    };
+    const held = (at: Date): HeldDeletion => ({ kind: 'deleted', writeId, userId, issueId: issue.id, trashed: below.trashed, at: at.getTime() });
+
+    try {
+      await linear.addComment(issue.id, `Deleted by ${name} through Rais, ${readableDate(today)}`, stillSo, randomUUID());
+    } catch (error) {
+      return notDeleted(error, error instanceof LinearError && error.mayHaveWritten);
+    }
+    try {
+      await linear.deleteIssue(issue.id, stillSo);
+    } catch (error) {
+      if (!(error instanceof LinearError) || !error.mayHaveWritten) return notDeleted(error, true);
+      const after = await readAgain(issue.id);
+      if (after === null) {
+        holds.keep({ ...held(now), unsure: true });
+        logError(logger, error, 'task_delete_unsure');
+        return UNSURE;
+      }
+      if (after.trashed !== true) return notDeleted(error, true);
+    }
+    await settle(userId, writeId, 'done');
+    logger.info({ event: 'task_deleted', subTasks }, 'task deleted');
+    return said('ok', { undo: holds.keep(held(clock())) });
+  };
+
+  /** Puts back in the trash what was there before the deletion. The task is back already, so a failure is only logged. */
+  const trashAgain = async (userId: number, ids: readonly string[]): Promise<void> => {
+    for (const id of ids) {
+      try {
+        await linear.deleteIssue(id, () => mayDeleteNow(userId, id));
+      } catch (error) {
+        logError(logger, error, 'task_trash_again_failed');
+      }
+    }
+  };
+
+  /** Brings a deleted task back as it was. Rejects with the LinearError of a restore that failed. */
+  const restore = async (userId: number, deleted: HeldDeletion): Promise<ChatOutcome> => {
+    const { issueId, writeId } = deleted;
+    const found = await ownOrRemoved(userId, issueId);
+    if (found === null || !(await mayDeleteNow(userId, issueId))) return REFUSED;
+    if (found.issue.trashed === true) {
+      try {
+        await linear.restoreIssue(issueId, async () => (await ownOrRemoved(userId, issueId)) !== null && (await mayDeleteNow(userId, issueId)));
+      } catch (error) {
+        if (!(error instanceof LinearError) || !error.mayHaveWritten) throw error;
+        const after = await readAgain(issueId);
+        deleted.restoring = after === null;
+        if (after === null) throw error;
+        if (after.trashed === true) throw new LinearError(error.message, error.code);
+      }
+      deleted.restoring = true;
+    }
+    // A task somebody brought back in Linear stays as they left it.
+    if (deleted.restoring === true) {
+      await trashAgain(userId, deleted.trashed);
+      await addLine(issueId, `Restored by ${found.name} through Rais`);
+    }
+    await settle(userId, writeId, 'cancelled');
+    return said('ok');
+  };
+
+  return { remove, restore };
+}

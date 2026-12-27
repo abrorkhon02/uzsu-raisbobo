@@ -998,7 +998,7 @@ Overrules: the readers of the route Global in D-111. Ruled out: taking the perso
 
 Decision: eight named leaders may delete tasks through Rais, several on one card, at most 10 a day per person, with a log comment before each delete and a confirmation of its own, never as part of "Do all". The rights are checked again right before each delete.
 Why: owner, 2026-12-17 and 2026-12-24, "allow deleting issues too, to the highest leadership only".
-Status: not started. A plan review and a trial delete on a test task come first.
+Status: done in the app since 2026-12-27 for own tasks (D-197, D-201). The names stand in `leaders` of the access register, each with a country. Deleting in the chat with Rais, several on one card, is not started. Trial in the real Linear on 2026-12-27: a delete takes the sub-tasks of every level to the trash, a restore brings back all of them, also one that was in the trash before.
 Overrules: no delete at all. Ruled out: deleting for all executives, and deleting projects or comments.
 
 ### D-136 2026-12-24 The private chat leads into the app
@@ -1442,7 +1442,7 @@ Decision: a task in My tasks gets quick actions on right click (long press on a 
 Decided by: owner (the menu and the changes); rights, undo and the line in Linear follow from the walk through (briefs/task-actions.md). Why: "add all basic missing functionalities like labels changing, assignee changing, deadline changing, priority changing etc". Extends D-155.
 Added by the owner the same evening: "also deleting tasks too", "and whatever's missing that should be logically there": deleting (for the eight leaders of D-135, with a question and Undo), canceling, editing title and text, a new task from the page.
 Rules out for now: several tasks at once, other people's tasks, moving to another team.
-Status: drawing approved by the owner the same evening ("yup!") with five changes: Delete in red, main buttons in the app's blue, a way back to the menu on the phone, a grey mark for urgent and high tasks in the list, the box of names as tall as its names. Changing, giving away, canceling, editing and making tasks are done, live since 2026-12-27 with #195. Deleting is not built yet: it comes as a step of its own, for the eight leaders of D-135.
+Status: drawing approved by the owner the same evening ("yup!") with five changes: Delete in red, main buttons in the app's blue, a way back to the menu on the phone, a grey mark for urgent and high tasks in the list, the box of names as tall as its names. Changing, giving away, canceling, editing and making tasks are done, live since 2026-12-27 with #195. Deleting is done with the change that carries D-201: one question that names the task and says how many sub-tasks go too, at most 10 a day, a line in Linear before it, Undo for a minute that leaves in the trash what was there before.
 Addition 2026-12-27, owner: every task in My tasks shows three small grey dots at the right, the first card too, that open the same menu; with a mouse they show on hover only; no hint text. Why: nothing on a phone showed that a task can be edited. The window with the options stays one window that glides from entry to entry, since the exchange looked "weird, stumbling and abrupt/glitching". Status: built, live with the PR that carries this line.
 
 ### D-198 2026-12-26 A reply to a waiting card corrects that card
@@ -1463,3 +1463,24 @@ Decision: an exec can have Rais remove lines from a Notion page or change words 
 Decided by: owner ("add this asap"), after Rais had added a test line and could not take it away again. Overrules: Notion writes that only add. Why it is safe enough: what is removed goes to Notion's trash and page history, never further.
 How: the line is looked up on the page as it is now, not in the index, and has to be clear which one is meant: of equal lines the heading above decides, and in one place the last is taken. Every line is read alone once more right before the write, and a page that changed meanwhile is left as it is. Addresses are masked on the card, and a change that a mask would hide is not proposed.
 Status: done with this change.
+
+### D-201 2026-12-27 Everybody acts in the workspaces of the own country
+Decision: except for the owner of the register, a leader deletes tasks, and leaders and executives invite, remove, suspend and reactivate people, only in the Linear workspaces of their own country. The owner acts everywhere.
+Decided by: owner ("make sure that each one of them can only, edit and delete and add their own branches workspace in the first place").
+Overrules: D-192 where any executive invites to any team. Open, asked: whether creating and editing tasks is limited in the same way; until then it stays as it is.
+Status: done for deleting tasks with this change; for people it comes with the build of D-192.
+
+### D-202 2026-12-27 InfoCom tasks of the UK Executive Circle have their own topic
+Decision: tasks of the UK creative lead, who is no executive and the only InfoCom member in the UK for now, show in the InfoCom topic of the UK Executive Circle. There is no UK executive for InfoCom and for Finance and Cooperation at the moment, both are being looked for.
+Decided by: owner. Status: done on 2026-12-27 in `config/departments.json` on the server.
+
+### D-203 2026-12-27 Reminders on a task and questions through Rais
+Decision: two separate features. A) Anybody allowed can have Rais remind the assignee of a task, at most once a day per task. B) Somebody sends concrete questions to concrete people through Rais, who collects the answers in one list and shows who still owes one; people can also be picked in a list with several choices. Work that is a task belongs on a task.
+Who may ask whom: downwards and on the same level only. Leadership asks leadership and executives, executives ask executives and officers, officers ask officers, nobody asks upwards. Assumed and told to the owner: reminders follow the same ranks, a pending question is mentioned at most once a day.
+Decided by: owner ("good"; "sounds good, make sure to allow opening up a multi selector for ppl if needed").
+Status: not started. After D-192 and the routines, with a plan review and a drawing first.
+
+### D-204 2026-12-27 Arms and legs in the film work like real ones
+Decision: the limbs of people, Rais and Mosh keep their length, bend as joints do, and the body follows a reach. A check runs over every scene, and no full render is made before it passes by eye. Mosh gets a new body of one skin.
+Decided by: owner ("real problems w how limbs should work in cats and humans when they are in awkward positions"); the new body of Mosh: "This is really great", with forearms and the tail in the high kick to change.
+Overrules: arms that stretch to their target. Status: in work.

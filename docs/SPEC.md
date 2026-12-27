@@ -2171,7 +2171,8 @@ locked while it sends. With the sheet as with the menu at the pointer, Enter in 
 the arrow keys move from it. A change that went through is not followed by a read of the list, since the
 page shows it already; the list is read after a change that could not be confirmed (one line says so), after a new task and
 when the page is opened or the app is shown again with it. A call refused by its limit says "Too many at once, try later".
-The page moves a status with `task_change`; `task_state` stays for pages opened before. Deleting is not in the app.
+The page moves a status with `task_change`; `task_state` stays for pages opened before. The server's side of deleting a task
+is described with the calls below.
 
 **Ask Rais.** The open task has an "Ask Rais" button. It closes the pages, opens the main chat, keeps a draft that
 stands there, adds the task as a `task` pick with its title as a chip and puts the focus in the field. A task is never
@@ -2208,6 +2209,7 @@ address. `task` answers `assignee` as the person's name and `version` as a hash 
 | `task_choices` | `id`, or `team` for a new task | `{ state: "ok", states: [{ id, name, key }], labels: [{ id, name, group? }], members: [{ id, name }], present: { stateId, priority, due, assigneeId, labels: [{ id, name }] } }` or `{ state: "down" }`. |
 | `task_change` | `id` and exactly one of `stateId`; `priority` (0 to 4); `due` (a date or null); `assignee` (a member id); `labels: { added?, removed? }`; `title` with `text` and `version` | `{ state: "ok", undo? }`, `{ state: "changed" }`, `{ state: "long" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
 | `task_undo` | `undo` | `{ state: "ok" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
+| `task_delete` | `id`, `subTasks` (the number the person was asked about) | `{ state: "ok", undo }`, `{ state: "subtasks", count }`, `{ state: "gone" }`, `{ state: "limit" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
 | `task_teams` | none | `{ state: "ok", teams: [{ id, name, workspace }] }` or `{ state: "down" }`. |
 | `task_create` | `id` (a UUID, the issue's), `team`, `title`, and any of `stateId`, `priority`, `assignee` (a member id or null), `due`, `labels` (ids), `text` | `{ state: "ok", id }`, `{ state: "exists", id }`, `{ state: "day_limit" }`, `{ state: "down" }` or `{ state: "unsure" }`. |
 
@@ -2233,6 +2235,29 @@ address. `task` answers `assignee` as the person's name and `version` as a hash 
   through, a move by `task_state` included, drops the person's earlier hold of that kind for the task. The holds are in
   memory, at most 500, and end with the process. After `down` the same id can be asked again, unless such a newer change
   holds its own undo by then.
+- **Deleting (D-135).** For the register's `owner` and its `leaders`, while they are an exec, on their own tasks only: a
+  leader's in the workspaces of their own country (`leaders[].country` against the prefix of the workspace label, `DE_` or
+  `UK_`), the owner's in every workspace. Each such task in `tasks` and `task` carries `mayDelete: true`, and its
+  `task_choices` carries `subTasks`, the number of sub-tasks over all levels without trashed and archived ones; no other task
+  carries either, and `task_delete` refuses it. When the number cannot be read, `subTasks` is left out and the other choices
+  stand; the page then says that Linear did not answer, with "Try again", and offers no Delete.
+  `src/web/taskDelete.ts` runs the deletions and restores of one person one after another. It checks the task, the number of sub-tasks
+  (another one answers `subtasks` with the present `count`) and the day (the 11th of a Berlin day answers `limit`), stores an
+  `action_log` row `delete_issue` with outcome `unconfirmed`, adds the comment "Deleted by (name) through Rais, (date)" and
+  then sends `issueDelete`, which moves the task and its sub-tasks to Linear's trash for 30 days; `permanentlyDelete` is never
+  sent. Before the comment and again before the delete the task, the number and, last, the right are read past every cache.
+  When the comment fails nothing is deleted. A delete that does not happen after the comment leaves a second line "Not
+  deleted", as far as Linear takes it. The row then ends as `done` or `failed`; the limit counts `done` and `unconfirmed`
+  rows, so a restart forgets none. A task somebody else deleted answers `gone`. A second press within the minute answers with
+  the same `undo` and sends nothing. A new deletion of a task ends every older undo of it. When the answer to the delete is lost
+  the task is read again: in the trash is `ok`, still there is `down`, unreadable is `unsure`, and a press in the minute after
+  that settles it, with an `undo` that ends 60 seconds after the first press.
+  `task_undo` brings the task back with its sub-tasks (`issueUnarchive`) under the same 60 seconds, once, for the same person,
+  with the right checked fresh; the row becomes `cancelled`, which gives the count back, and Linear gets the line "Restored by
+  (name) through Rais". Linear brings back every sub-task in the trash, so those that were there before the delete, read with
+  the last count, are deleted again; a failure of that is logged (`task_trash_again_failed`) and the answer stays `ok`. After
+  `down` or `unsure` the page offers Undo again while the server holds it. On `gone` the row stays away, and a late `subtasks`
+  asks again only where the person was asked, over the same list or task.
 - **A new task** has the rights of a create card of the person's private chat (`ActionService.createRights` and
   `createByPerson`, on the role rule and `writeGate` of the cards): an exec any team, a linked officer their own teams with
   members of the team as assignee and within the 20 Linear changes of the day, anyone else no team (`task_teams` answers an
@@ -2243,10 +2268,10 @@ address. `task` answers `assignee` as the person's name and `version` as a hash 
   description, priority, assignee, deadline, labels, and the state when one was sent), else `exists` with nothing written,
   on which the page reads that task and opens its edit form with the title that was typed.
   Its assignee hears of it through the new-task notices.
-- **Limits.** `task_choices` and `task_teams` 60 times in ten minutes; `task_change`, `task_undo` and `task_create` 20 times
+- **Limits.** `task_choices` and `task_teams` 60 times in ten minutes; `task_change`, `task_undo`, `task_delete` and `task_create` 20 times
   a minute and 100 times an hour, each counted apart. A body of `task_change` and `task_create` may be 64 KiB.
 - **Logs** carry `task_changed` with the kind (and the number of labels added and removed), `task_change_undone` with the
-  kind and `task_created` with the number of labels; never a title, text, name, address, task id or undo id.
+  kind, `task_deleted` with the number of sub-tasks and `task_created` with the number of labels; never a title, text, name, address, task id or undo id.
 
 **The calls of the Notion pages (D-156).** Four POST calls with `initData` in `src/web/pageCalls.ts`, for every tier,
 checked fresh; the pages, who reads them and their shape are in `src/notion/view.ts` and `src/notion/shape.ts`. Each may be

@@ -20,6 +20,7 @@ import {
   type NewIssue,
   type ProjectAddResult,
   type ProjectQuery,
+  type SubIssues,
   type UserTeams,
   type WorkspaceInvite,
 } from '../../src/linear/types';
@@ -28,7 +29,7 @@ import {
 // test can prove that nothing was written.
 
 export interface Mutation {
-  method: 'updateIssue' | 'addComment' | 'createIssue' | 'addTeamMember' | 'addProjectMember' | 'inviteToWorkspace';
+  method: 'updateIssue' | 'deleteIssue' | 'restoreIssue' | 'addComment' | 'createIssue' | 'addTeamMember' | 'addProjectMember' | 'inviteToWorkspace';
   args: unknown[];
 }
 
@@ -164,6 +165,8 @@ export class FakeLinear implements LinearClient {
   /** While set, the answer to the next create or comment is lost; one that is new lands. */
   loseNextAnswer = false;
   private nextNumber = 100;
+  /** Child issue id to its parent's. */
+  readonly parents: Record<string, string> = {};
 
   /** How the send of an id Linear holds failed: with its answer lost while `loseNextAnswer` is set, else refused. */
   private foundAfter(): FoundAfter {
@@ -229,7 +232,37 @@ export class FakeLinear implements LinearClient {
     this.reads.push('getIssue');
     this.check();
     const found = this.issues.find((i) => i.id === idOrIdentifier || i.identifier === idOrIdentifier.toUpperCase());
+    // Like the HTTP client: Linear answers with a removed issue, and the client gives none.
+    return Promise.resolve(found && found.trashed !== true && !found.archivedAt ? { ...found } : null);
+  }
+
+  getIssueOrRemoved(issueId: string): Promise<LinearIssue | null> {
+    this.reads.push('getIssueOrRemoved');
+    this.check();
+    const found = this.issues.find((i) => i.id === issueId);
     return Promise.resolve(found ? { ...found } : null);
+  }
+
+  /** The issues below this one over all levels, removed ones included. */
+  private below(issueId: string): LinearIssue[] {
+    return this.issues.filter((i) => this.parents[i.id] === issueId).flatMap((child) => [child, ...this.below(child.id)]);
+  }
+
+  subIssues(issueId: string): Promise<SubIssues> {
+    this.reads.push('subIssues');
+    this.check();
+    const found: SubIssues = { count: 0, trashed: [] };
+    const walk = (parent: string): void => {
+      for (const child of this.issues.filter((i) => this.parents[i.id] === parent)) {
+        if (child.trashed === true) found.trashed.push(child.id);
+        else {
+          if (!child.archivedAt) found.count += 1;
+          walk(child.id);
+        }
+      }
+    };
+    walk(issueId);
+    return Promise.resolve(found);
   }
 
   listComments(issueId: string, limit: number): Promise<LinearComment[]> {
@@ -455,5 +488,33 @@ export class FakeLinear implements LinearClient {
     if (id !== undefined) this.landed.set(id, created);
     this.lose();
     return created;
+  }
+
+  /** As the real Linear does it: every level goes, and a repeat succeeds and changes nothing. */
+  async deleteIssue(issueId: string, authorize?: Authorize): Promise<void> {
+    if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+    this.mutations.push({ method: 'deleteIssue', args: [issueId] });
+    this.check('deleteIssue');
+    await this.gate;
+    const issue = this.issues.find((candidate) => candidate.id === issueId);
+    if (issue === undefined) throw new LinearError('Entity not found: Issue', 'NOT_FOUND');
+    if (issue.trashed !== true) {
+      for (const each of [issue, ...this.below(issueId)]) Object.assign(each, { trashed: true, archivedAt: '2026-11-08T12:00:00.000Z' });
+    }
+    this.lose();
+  }
+
+  /** As the real Linear does it: every level comes back, whenever it went to the trash, and a repeat succeeds and changes nothing. */
+  async restoreIssue(issueId: string, authorize?: Authorize): Promise<void> {
+    if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
+    this.mutations.push({ method: 'restoreIssue', args: [issueId] });
+    this.check('restoreIssue');
+    await this.gate;
+    const issue = this.issues.find((candidate) => candidate.id === issueId);
+    if (issue === undefined) throw new LinearError('Entity not found: Issue', 'NOT_FOUND');
+    if (issue.trashed === true) {
+      for (const each of [issue, ...this.below(issueId)]) if (each.trashed === true) Object.assign(each, { trashed: false, archivedAt: null });
+    }
+    this.lose();
   }
 }

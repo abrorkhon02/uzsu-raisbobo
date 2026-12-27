@@ -49,7 +49,7 @@ describe('private chats', () => {
     const sent = h.tg.messagesTo(TG.amina.id);
     expect(sent).toHaveLength(1);
     for (const message of sent) expect(message.payload.parse_mode).toBe('HTML');
-    expect(String(sent[0]!.payload.text)).toContain("<b>What's new in Rais</b> · 1/9\n\n<b>Rais 0.44</b> · 27 Dec 2026 · Rais removes and changes text in Notion\n<blockquote expandable>• Rais can now remove lines");
+    expect(String(sent[0]!.payload.text)).toContain("<b>What's new in Rais</b> · 1/9\n\n<b>Rais 0.45</b> · 27 Dec 2026 · Leaders can delete a task in the app\n<blockquote expandable>• Leaders can delete one of their own tasks");
     expect(sent[0]!.payload.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Older ›', callback_data: 'wn:2' }]] });
   });
 

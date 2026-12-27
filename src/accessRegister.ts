@@ -73,6 +73,12 @@ export interface GlobalRole {
   team: GroupTeam;
 }
 
+/** One of the named top leaders of a country. */
+export interface Leader {
+  telegramId: number;
+  country: GroupCountry;
+}
+
 /** Where application alert copies go besides the routed team lead. */
 export interface AlertTarget {
   chatKey: string;
@@ -110,6 +116,8 @@ export interface AccessRegister {
   members: MemberLimits | null;
   /** The discussion memory; absent means nothing is excluded. */
   memory?: MemorySettings;
+  /** The top leadership of each country, by Telegram id; each is an exec. No title or team name makes a leader. */
+  leaders?: readonly Leader[];
   /** Global roles for chat summaries, matched by Telegram id at request time. */
   globalRoles?: readonly GlobalRole[];
 }
@@ -139,6 +147,11 @@ const globalRoleSchema = z.strictObject({
   telegramId: z.number({ error: GLOBAL_ROLE_ID_RULE }).int(GLOBAL_ROLE_ID_RULE).positive(GLOBAL_ROLE_ID_RULE),
   level: z.enum(['chairperson', 'executive'], { error: GLOBAL_LEVEL_RULE }),
   team: z.enum(STRUCTURE_ROLE_TEAMS, { error: TEAM_RULE }),
+});
+
+const leaderSchema = z.strictObject({
+  telegramId,
+  country: z.enum(['DE', 'UK'], { error: COUNTRY_RULE }),
 });
 
 const registerSchema = z.strictObject({
@@ -179,6 +192,7 @@ const registerSchema = z.strictObject({
     })
     .default({ exclude: [] }),
   globalRoles: z.array(globalRoleSchema, { error: 'must be a list of global roles' }).default([]),
+  leaders: z.array(leaderSchema, { error: 'must be a list of leaders' }).default([]),
 });
 
 function hasDuplicates(values: readonly number[]): boolean {
@@ -257,6 +271,8 @@ export function parseAccessRegister(json: string, options: AccessRegisterOptions
   }
 
   if (data.owner !== undefined && !exec.has(data.owner)) problem(`owner: ${MUST_BE_EXEC_RULE}`);
+  if (hasDuplicates(data.leaders.map((leader) => leader.telegramId))) problem(`leaders: ${DUPLICATE_ID_RULE}`);
+  if (!data.leaders.every((leader) => exec.has(leader.telegramId))) problem(`leaders: every leader ${MUST_BE_EXEC_RULE}`);
   if (hasDuplicates(data.memory.exclude)) problem(`memory: ${DUPLICATE_EXCLUDE_RULE}`);
   if (options.briefTelegramId !== undefined) problem(BRIEF_ENV_RULE);
   if (problems.length > 0) fail(problems.join('; '));
@@ -272,6 +288,7 @@ export function parseAccessRegister(json: string, options: AccessRegisterOptions
     members: { ...data.members },
     memory: { exclude: [...data.memory.exclude] },
     globalRoles,
+    leaders: data.leaders.map((leader) => ({ ...leader })),
   };
 }
 

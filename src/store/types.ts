@@ -47,6 +47,9 @@ export interface ApplicationScanResult {
 
 export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'linear_invite' | 'update_issue' | 'update_issues' | 'linear_batch' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder' | 'save_routine' | 'send_idea' | 'meeting_create' | 'meeting_update' | 'meeting_cancel';
 
+/** What the action log counts and records: the kinds of cards, and a task the app deletes without a card. */
+export type LoggedKind = PendingKind | 'delete_issue';
+
 /**
  * pending -> running -> done | failed | cancelled (the asker lost access) |
  * interrupted (the process stopped mid-run); pending -> cancelled | expired.
@@ -84,14 +87,14 @@ export type NewPendingAction = Omit<PendingAction, 'cardMessageId' | 'state' | '
 export interface ActionLogEntry {
   at: Date;
   telegramUserId: number;
-  kind: PendingKind;
+  kind: LoggedKind;
   linearIdentifier: string | null;
   outcome: ActionOutcome;
   /** The pending action (card) the row is about. */
   actionId?: string;
   /** The step of a linear_batch card, counted from 1 as the card shows it. */
   step?: number;
-  /** The id a new Linear issue or comment was sent with, and the hash of its content. */
+  /** The id a new Linear issue or comment was sent with, and the hash of its content; for a deleted issue the id its row is settled by. */
   writeId?: string;
   writeKey?: string;
 }
@@ -1066,7 +1069,9 @@ export interface Store extends ReminderStore {
    * kinds still running, except `excludeId`. With `countRunning` false the
    * running rows are left out.
    */
-  countChanges(query: { telegramUserId: number; since: Date; kinds: readonly PendingKind[]; excludeId?: string; countRunning?: boolean }): Promise<number>;
+  countChanges(query: { telegramUserId: number; since: Date; kinds: readonly LoggedKind[]; excludeId?: string; countRunning?: boolean }): Promise<number>;
+  /** Gives the row this person's change was logged under with `writeId` its outcome; writes nothing when there is no such row. */
+  settleAction(entry: { telegramUserId: number; writeId: string; outcome: ActionOutcome }): Promise<void>;
   /**
    * The id of this person's latest new issue or comment with this content whose outcome is still open: logged
    * unconfirmed or interrupted at or after `since`, never logged done, and not logged failed after that (Linear refused

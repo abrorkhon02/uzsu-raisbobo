@@ -17,6 +17,7 @@ import {
   type LinearView,
   type NewIssue,
   type ProjectQuery,
+  type SubIssues,
   type UserTeams,
   type WorkspaceInvite,
   type InviteOutcome,
@@ -368,6 +369,30 @@ export class WorkspaceLinearClient implements LinearClient {
     if (issue.stateId !== undefined) scoped.stateId = this.inWorkspace(target.workspace, issue.stateId, 'state');
     const created = await target.workspace.client.createIssue(scoped, authorize);
     return { ...created, id: prefixId(target.workspace.label, created.id) };
+  }
+
+  async deleteIssue(issueId: string, authorize?: Authorize): Promise<void> {
+    const target = this.decode(issueId);
+    await target.workspace.client.deleteIssue(target.rawId, authorize);
+  }
+
+  async restoreIssue(issueId: string, authorize?: Authorize): Promise<void> {
+    const target = this.decode(issueId);
+    await target.workspace.client.restoreIssue(target.rawId, authorize);
+  }
+
+  async getIssueOrRemoved(issueId: string): Promise<LinearIssue | null> {
+    const at = issueId.indexOf(':');
+    if (at <= 0 || at === issueId.length - 1 || !this.byLabelLower.has(issueId.slice(0, at).toLowerCase())) return null;
+    const target = this.decode(issueId);
+    const issue = await target.workspace.client.getIssueOrRemoved(target.rawId);
+    return issue === null ? null : prefixIssue(target.workspace.label, issue);
+  }
+
+  async subIssues(issueId: string): Promise<SubIssues> {
+    const { workspace, rawId } = this.decode(issueId);
+    const { count, trashed } = await workspace.client.subIssues(rawId);
+    return { count, trashed: trashed.map((id) => prefixId(workspace.label, id)) };
   }
 
   /** Splits a prefixed id and rejects a prefix that names no configured workspace. */

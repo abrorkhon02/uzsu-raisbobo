@@ -1030,6 +1030,19 @@ describe('PrismaStore writes of unknown outcome', () => {
     expect(await store.countChanges({ telegramUserId: BIG_USER, since: T0, kinds: ['create_issue'] })).toBe(2);
   });
 
+  it('settles the row of one write of one person, which then counts by its new outcome', async () => {
+    const SECOND = '0b8f6a52-52a1-4f0e-8b43-0f3f3a0f7a02';
+    const deleted = { at: T0, telegramUserId: BIG_USER, kind: 'delete_issue' as const, linearIdentifier: null, outcome: 'unconfirmed' as const };
+    await store.logAction({ ...deleted, writeId: FIRST });
+    await store.logAction({ ...deleted, writeId: SECOND });
+    const counted = (): Promise<number> => store.countChanges({ telegramUserId: BIG_USER, since: T0, kinds: ['delete_issue'] });
+
+    await store.settleAction({ telegramUserId: BIG_USER + 1, writeId: FIRST, outcome: 'cancelled' });
+    expect(await counted()).toBe(2);
+    await store.settleAction({ telegramUserId: BIG_USER, writeId: FIRST, outcome: 'cancelled' });
+    expect(await counted()).toBe(1);
+  });
+
   it('gives back the id of an open write until a row says it is done', async () => {
     await store.logAction(row('unconfirmed'));
     expect(await store.openWriteId(query)).toBe(FIRST);
