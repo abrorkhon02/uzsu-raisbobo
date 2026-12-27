@@ -661,6 +661,46 @@ describe('the Settings page', () => {
     });
   });
 
+  it('lets the filter panel of a wide window leave by its motion, out of reach, while the next one may open', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const page = await toTasks(await chat());
+    page.byId('root').setAttribute('data-side', 'open');
+    const button = page.find('.tkfilterbtn');
+    const panels = () => page.doc.body.querySelectorAll('.tkpoplayer').map((node) => `${node.classList.contains('leaving') ? 'leaving' : 'open'}${node.inert ? ', out of reach' : ''}`);
+
+    await page.click(button);
+    const first = page.find('.tkpoplayer');
+    Object.assign(first, { animate: () => undefined });
+    // A press beside the panel closes it.
+    await page.click(first);
+    const closed = [panels(), page.doc.activeElement === button, button.getAttribute('aria-expanded')];
+    await page.click(button);
+    const openedMeanwhile = panels();
+    await vi.advanceTimersByTimeAsync(119);
+    const almostGone = panels().length;
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect({ closed, openedMeanwhile, almostGone, gone: panels() }).toEqual({
+      closed: [['leaving, out of reach'], true, 'false'],
+      openedMeanwhile: ['leaving, out of reach', 'open'],
+      almostGone: 2,
+      gone: ['open'],
+    });
+  });
+
+  it('takes the closed filter panel off at once on a page nobody sees', async () => {
+    const page = await toTasks(await chat());
+    page.byId('root').setAttribute('data-side', 'open');
+    await page.click(page.find('.tkfilterbtn'));
+    Object.assign(page.find('.tkpoplayer'), { animate: () => undefined });
+
+    Object.assign(page.doc, { hidden: true });
+    fire(page.doc.body, 'keydown', { key: 'Escape' });
+    await flush();
+
+    expect(page.doc.body.querySelector('.tkpoplayer')).toBeNull();
+  });
+
   it('shows five of a long group, twenty more on each press with the focus on the first new one, and keeps them open', async () => {
     const tasks = Array.from({ length: 31 }, (_, at) => task(`DE:${at}`, `Task ${at}`, 'Website', null, 0, 'progress'));
     const long = { state: 'ok', open: 31, late: 0, first: 'DE:0', groups: [{ key: 'progress', tasks }], done: 0, total: 31 };

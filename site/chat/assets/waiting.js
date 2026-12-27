@@ -9,9 +9,9 @@
 //   behind    the bubble of the question it was held behind, when that question ended without an answer
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { joinPicks, MAX_PICKS } from './mention.js?v=e4cb24e46709';
+import { joinPicks, MAX_PICKS } from './mention.js?v=90cd572d88cf';
 import { MAX_TEXT_CHARS } from './handoff.js?v=a2e088128397';
-import { clock } from './voice.js?v=6cb4586a1216';
+import { clock } from './voice.js?v=33d48dd3e9f0';
 
 /** Where the waiting messages of this visit are kept, in sessionStorage only. */
 export const WAITING_KEY = 'rais.waiting';

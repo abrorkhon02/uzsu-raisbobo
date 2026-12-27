@@ -3,10 +3,10 @@
 // holds the answer of the call `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf, movement } from './feedbackShared.js?v=3e22c5563a20';
-import { mount } from './markdown.js?v=c21035abf750';
-import { STATUS_NAMES, statusMark, taskPage } from './task.js?v=82640f724d3d';
-import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bab1253f85e3';
+import { dayOf, movement } from './feedbackShared.js?v=77d9a3f0c52a';
+import { mount } from './markdown.js?v=7c7d97bcf790';
+import { STATUS_NAMES, statusMark, taskPage } from './task.js?v=0c71a08635ac';
+import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=01b42cc18cf4';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);

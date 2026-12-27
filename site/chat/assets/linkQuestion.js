@@ -2,8 +2,8 @@
 // desktop client. Nothing is loaded from the site, and the address only ever goes into the page as text.
 
 import { icon, keepsVertical } from './common.js?v=98a0073fd3a5';
-import { CALM_MS, wayOut } from './motion.js?v=f753671dfd68';
-import { sheetPull } from './sheet.js?v=0b9c83295e2f';
+import { CALM_MS, wayOut } from './motion.js?v=35a6a3d6c143';
+import { sheetPull } from './sheet.js?v=f7007949d77f';
 
 const SHEET_OUT_MS = 180;
 const BOX_OUT_MS = 120;

@@ -70,6 +70,19 @@ export function farewell(node, { reduced, host = node.parentElement, to = 'trans
   };
 }
 
+/**
+ * Takes off `node`, something open over the page that its owner has closed, by the way out its styles give `.leaving`,
+ * none longer than CALM_MS. It is out of reach from now on, so the next one may open at once. On a page nobody sees, or
+ * where nothing moves, it goes at once.
+ */
+export function takeOff(node) {
+  if (typeof node.animate !== 'function' || document.hidden) return node.remove();
+  node.inert = true;
+  node.setAttribute('aria-hidden', 'true');
+  node.classList.add('leaving');
+  window.setTimeout(() => node.remove(), CALM_MS);
+}
+
 /** Lets nodes that were added come in by a short fade, or a text that was exchanged. */
 export function appear(nodes, ms = CALM_MS) {
   for (const node of nodes) node.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: 'linear' });

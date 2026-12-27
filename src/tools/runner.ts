@@ -38,7 +38,8 @@ import type { Note, NoteChange } from '../notes/types';
 import { asksForReminder } from '../reminders/words';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
-import type { ActionService, CardQuestion, CardUnderChange, NewestCard, Placement, ReplacedCard } from '../services/actions';
+import type { MeantCard } from '../services/corrections';
+import type { ActionService, CardQuestion, CardUnderChange, Placement, ReplacedCard, SentCard } from '../services/actions';
 import type { CardEnd } from '../services/cardEnd';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type PendingKind, type Poll, type PollOptionSnapshot, type RegisterCountry, type RegisterPerson, type Store } from '../store/types';
@@ -101,6 +102,8 @@ import {
   STATE_TYPES,
   STATUS_TOOL_NAMES,
   WRITE_TOOLS,
+  takeReplyMeans,
+  type ReplyMeans,
   MAX_LABEL_NAME_CHARS,
   MAX_BATCH_CARD_STEPS,
   MAX_MEMBER_BATCH_CARD_STEPS,
@@ -163,6 +166,8 @@ export interface ExecToolContext {
   offers?: (name: string) => boolean;
   /** The files the turn holds. */
   files?: readonly AttachedFile[];
+  /** What the model said the card of this call is, in a reply to a card of the asker. */
+  replyMeans?: ReplyMeans;
 }
 
 /** A member asking: only the knowledge tools and the member memory tools run for them; an officer also uses Linear. */
@@ -183,6 +188,8 @@ export interface MemberToolContext {
   offers?: (name: string) => boolean;
   /** The files the turn holds. */
   files?: readonly AttachedFile[];
+  /** What the model said the card of this call is, in a reply to a card of the asker. */
+  replyMeans?: ReplyMeans;
 }
 
 /** What open_chat_file came to: the file for the model, a file the turn already holds, a ref nobody returned, or the line that ends the turn. */
@@ -213,10 +220,12 @@ export interface TurnFacts {
   chatTitle: string | null;
   /** The message it replies to in the same chat, if any. */
   replyTo?: { messageId: number; date: Date; /** The topic of the replied message, null outside a topic. */ topicId?: number | null; /** The replied message was written by a bot (Rais itself included). */ fromBot?: boolean };
+  /** The message a Mini App question replies to; `replyTo` is set for a Telegram message only. */
+  appReplyTo?: number;
   /** The waiting card the message changes, as the Mini App names it; `quoted` holds what it was drawn from. */
   changes?: CardUnderChange;
-  /** The asker's newest card, once the question told the model that a correction means it. */
-  namedCard?: string;
+  /** The card the message means, as the question found it: the one it changes, replies to, or takes something back of. */
+  meant?: MeantCard;
   /** The refs a search of this turn returned from another conversation of the asker's private chat, each with its label. */
   otherChatRefs?: Map<string, string>;
   /** The other messages of the album this turn answers: part of the question, so left out of its context. */
@@ -509,7 +518,7 @@ const GROUP_NOTE_RULE = 'Say "group_note" to the person as written, so they know
 const DUE_DATES_NOTE = 'These are the due dates on the card. The year in your call was wrong, not the person: write nothing about the year or about a past date.';
 const REPLACED_CARDS_NOTE =
   'This card took the place of the card in "replaced": that one now reads "Replaced by the card below.", cannot be pressed and is not waiting, whatever the messages above say. Write nothing about it unless the person asks.';
-/** What became of the card a message changes when its asker pressed it before the new version was up. */
+/** What became of the card a message changes or replies to when its asker pressed it before the new version was up. */
 const PRESSED_CARD: Partial<Record<CardEnd | 'running', string>> = {
   running: 'it is running now',
   done: 'it is done',
@@ -518,8 +527,8 @@ const PRESSED_CARD: Partial<Record<CardEnd | 'running', string>> = {
   failed: 'nothing was changed',
   changed: 'nothing was changed, because what it showed is no longer so',
 };
-const pressedMeanwhile = (end: CardEnd | 'running'): string =>
-  `The person pressed the card this message changes while you worked, and ${PRESSED_CARD[end] ?? 'it ended'}. No new card was made. ` +
+const pressedMeanwhile = (end: CardEnd | 'running', replied: boolean): string =>
+  `The person pressed the card this message ${replied ? 'replies to' : 'changes'} while you worked, and ${PRESSED_CARD[end] ?? 'it ended'}. No new card was made. ` +
   'Tell the person that the card was pressed and how it ended. Make no new card unless the person asks for one in a later message.';
 const MAIL_OFF = 'mail is not configured';
 const NO_MAILBOX = 'no mailbox can be read in this chat';
@@ -786,8 +795,9 @@ export class ToolRunner {
     this.columns = new NewTaskColumns(options.linear, options.clock, options.logger);
   }
 
-  async run(name: string, input: unknown, context: ToolContext): Promise<ToolOutcome> {
-    const answered = await this.dispatch(name, withStoredLabels(input), context);
+  async run(name: string, called: unknown, context: ToolContext): Promise<ToolOutcome> {
+    const { input, means } = takeReplyMeans(called);
+    const answered = await this.dispatch(name, withStoredLabels(input), means === undefined ? context : { ...context, replyMeans: means });
     const outcome = { ...answered, content: withShownLabels(answered.content) };
     return context.turn === undefined ? outcome : countEmptyLookup(name, input, outcome, (context.turn.emptyLookups ??= new Map<string, number>()));
   }
@@ -802,13 +812,23 @@ export class ToolRunner {
     return results.length === 0 ? null : ok({ results }, results.map((result) => result.url));
   }
 
-  /** The newest card the asker was sent in this conversation; null without one or when it cannot be read. */
-  async newestCard(context: ToolContext): Promise<NewestCard | null> {
+  /** The asker's card in the message `messageId`, else the newest card they were sent in this conversation; null without one or when it cannot be read. */
+  async sentCard(context: ToolContext, messageId?: number): Promise<SentCard | null> {
     try {
-      return await this.options.actions.newestCard(context.tier === 'exec' ? context.asker.telegramId : context.askerId, context.placement, context.conversationId);
+      return await this.options.actions.sentCard(context.tier === 'exec' ? context.asker.telegramId : context.askerId, context.placement, context.conversationId, messageId);
     } catch (error) {
-      logError(this.options.logger, error, 'newest_card_failed');
+      logError(this.options.logger, error, 'sent_card_failed');
       return null;
+    }
+  }
+
+  /** Whether the message of this chat is a card Rais posted. When that cannot be read it counts as one: the words then correct no card, and both stay. */
+  async isCard(context: ToolContext, messageId: number): Promise<boolean> {
+    try {
+      return await this.options.actions.isCard(context.placement.chatId, messageId);
+    } catch (error) {
+      logError(this.options.logger, error, 'sent_card_failed');
+      return true;
     }
   }
 
@@ -3031,8 +3051,9 @@ export class ToolRunner {
       ...joinOrigins({ sourceChatIds: context.turn.chatFiles?.sourceChats() }, context.turn.quoted),
       ...(context.turn.stored ? { stored: context.turn.stored } : {}),
       ...(context.turn.askerText === undefined ? {} : { words: context.turn.askerText }),
-      ...(context.turn.namedCard === undefined ? {} : { namedCard: context.turn.namedCard }),
-      ...(context.turn.changes === undefined ? {} : { changes: context.turn.changes }),
+      ...(context.turn.meant === undefined ? {} : { meant: context.turn.meant }),
+      // The model's word counts in a reply only.
+      ...(context.turn.meant?.by === 'reply' && context.replyMeans !== undefined ? { replyMeans: context.replyMeans } : {}),
       replaced,
     };
     const posted = await this.options.actions.propose(
@@ -3048,7 +3069,7 @@ export class ToolRunner {
       if (LINEAR_WRITE_TOOLS.has(payload.kind)) context.turn.cards.linearPosted = true;
       if (payload.kind === 'linear_batch' && payload.notIncluded !== undefined) context.turn.cards.saysNotIncluded = true;
     }
-    if (question?.pressed !== undefined) return fail(pressedMeanwhile(question.pressed));
+    if (question?.pressed !== undefined) return fail(pressedMeanwhile(question.pressed, question.meant?.by === 'reply'));
     if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
     return ok({ status: 'awaiting_confirmation', ...(replaced.length === 0 ? {} : { replaced: replaced.map(({ card }) => card), replaced_note: REPLACED_CARDS_NOTE }) });
   }

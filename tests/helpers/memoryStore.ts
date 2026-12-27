@@ -198,6 +198,11 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(row ? { ...row, payload: structuredClone(row.payload) } : null);
   }
 
+  getPendingByCardMessage(chatId: number, messageId: number): Promise<PendingAction | null> {
+    const row = [...this.pending.values()].find((each) => each.chatId === chatId && each.cardMessageId === messageId);
+    return Promise.resolve(row ? { ...row, payload: structuredClone(row.payload) } : null);
+  }
+
   openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<ListedCard[]> {
     const open = [...this.pending.values()].filter((row) => {
       if (row.telegramUserId !== userId || row.chatId !== userId || !(row.state === 'running' || (row.state === 'pending' && row.expiresAt > endedSince) || (row.resolvedAt !== null && row.resolvedAt > endedSince))) return false;
@@ -1046,6 +1051,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       row && !this.isDeleted(row.conversationId)
         ? {
             ...withoutQuote(row),
+            ...(answer?.card === true ? { card: true } : {}),
             ...(answer === undefined ? {} : { answerTier: answer.tier, answerRank: answer.rank, answerReplyTo: answer.replyTo, ...(answer.pageId === undefined ? {} : { answerPageId: answer.pageId }), ...answerOrigins(answer) }),
           }
         : null,

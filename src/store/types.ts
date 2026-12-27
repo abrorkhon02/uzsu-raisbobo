@@ -251,7 +251,7 @@ export interface ChatMessageRecord {
   answer?: ChatAnswerOf;
   /** Set by `searchChatMessages`: the row is one of the bot's own answers (the stored bot flag, not the sender name). Writes ignore it. */
   bot?: boolean;
-  /** Set by `searchChatMessages` on a confirmation card: what became of its action, absent once that is no longer kept. Writes ignore both. */
+  /** Set by `searchChatMessages` and `getChatMessage` on a confirmation card; the first also tells what became of its action, absent once that is no longer kept. Writes ignore both. */
   card?: boolean;
   cardState?: PendingState;
   /** Set by `searchChatMessages` on a row of a separate chat or a thread. Writes ignore it. */
@@ -1007,6 +1007,8 @@ export interface Store extends ReminderStore {
   /** Removes an action whose card could not be posted. */
   deletePending(id: string): Promise<void>;
   getPending(id: string): Promise<PendingAction | null>;
+  /** The action whose card is this message of this chat, or null. */
+  getPendingByCardMessage(chatId: number, messageId: number): Promise<PendingAction | null>;
   /**
    * The cards in the person's private chat that run or wait, or that ended or ran out of time after `endedSince`, and
    * were asked for in this conversation, oldest first. The question a card answers tells the conversation: one asked in Telegram is of the main chat, and a card
