@@ -5,6 +5,7 @@ import {
   type FoundAfter,
   type IssueQuery,
   type IssueUpdate,
+  type LinearAccount,
   type LinearClient,
   type LinearComment,
   type LinearIssue,
@@ -16,10 +17,12 @@ import {
   type LinearUser,
   type LinearView,
   type NewIssue,
+  type OpenInvite,
   type ProjectQuery,
   type SubIssues,
   type UserTeams,
   type WorkspaceInvite,
+  type WorkspacePeople,
   type InviteOutcome,
   type ProjectAddResult,
 } from './types';
@@ -338,6 +341,48 @@ export class WorkspaceLinearClient implements LinearClient {
     return this.named(invite.workspace).client.inviteToWorkspace({ email: invite.email, role: invite.role, ...(invite.authorize === undefined ? {} : { authorize: invite.authorize }) });
   }
 
+  async account(userId: string): Promise<LinearAccount | null> {
+    const { workspace, rawId } = this.decode(userId);
+    return prefixAccount(workspace.label, await workspace.client.account(rawId));
+  }
+
+  /** Asked of Linear every time, past the cache of `resolveEmail`, which also knows no suspended account. */
+  async accountByEmail(email: string, workspace?: string): Promise<LinearAccount | null> {
+    const { label, client } = this.named(workspace);
+    return prefixAccount(label, await client.accountByEmail(email));
+  }
+
+  async workspacePeople(workspace?: string): Promise<WorkspacePeople> {
+    const { label, client } = this.named(workspace);
+    const { viewerId, active } = await client.workspacePeople();
+    return { viewerId: prefixId(label, viewerId), active: active.map((user) => ({ ...user, id: prefixId(label, user.id) })) };
+  }
+
+  async openInvites(email: string, workspace?: string): Promise<OpenInvite[]> {
+    const { label, client } = this.named(workspace);
+    return (await client.openInvites(email)).map((invite) => ({ ...invite, id: prefixId(label, invite.id) }));
+  }
+
+  async removeTeamMembership(membershipId: string, authorize: Authorize): Promise<void> {
+    const { workspace, rawId } = this.decode(membershipId);
+    await workspace.client.removeTeamMembership(rawId, authorize);
+  }
+
+  async suspendAccount(userId: string, authorize: Authorize): Promise<void> {
+    const { workspace, rawId } = this.decode(userId);
+    await workspace.client.suspendAccount(rawId, authorize);
+  }
+
+  async reactivateAccount(userId: string, authorize: Authorize): Promise<void> {
+    const { workspace, rawId } = this.decode(userId);
+    await workspace.client.reactivateAccount(rawId, authorize);
+  }
+
+  async cancelInvite(inviteId: string, authorize: Authorize): Promise<void> {
+    const { workspace, rawId } = this.decode(inviteId);
+    await workspace.client.cancelInvite(rawId, authorize);
+  }
+
   async updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void> {
     const target = this.decode(issueId);
     const scoped: IssueUpdate = { ...update };
@@ -478,6 +523,16 @@ function prefixIssue(label: string, issue: LinearIssue): LinearIssue {
     state: { ...issue.state, id: prefixId(label, issue.state.id) },
     ...(issue.labelIds === undefined ? {} : { labelIds: issue.labelIds.map((id) => prefixId(label, id)) }),
     assigneeId,
+  };
+}
+
+/** The composite view of one account: its id, its memberships' ids and their teams' ids named with the workspace. */
+function prefixAccount(label: string, account: LinearAccount | null): LinearAccount | null {
+  if (account === null) return null;
+  return {
+    ...account,
+    id: prefixId(label, account.id),
+    memberships: account.memberships.map(({ id, team }) => ({ id: prefixId(label, id), team: { ...team, id: prefixId(label, team.id) } })),
   };
 }
 

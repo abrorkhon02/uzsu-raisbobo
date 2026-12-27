@@ -23,6 +23,7 @@ const ICONS = {
   msg: [['path', { d: 'M21 4L3 11l7 3 3 7z' }], ['path', { d: 'M10 14l5-5' }]],
   arrow: [['path', { d: 'M5 12h14M13 6l6 6-6 6' }]],
   note: [['path', { d: 'M7 3h7l4 4v14H7z' }], ['path', { d: 'M14 3v4h4M10 12h5M10 16h5' }]],
+  person: [['circle', { cx: '12', cy: '8', r: '4' }], ['path', { d: 'M4 21a8 8 0 0 1 16 0' }]],
 };
 
 /** Moves what `record` shows into `row`, the node the list keeps for it. A row that holds it already is not touched. */

@@ -151,6 +151,40 @@ export interface LinearMember extends LinearUser {
   active: boolean;
 }
 
+/** An account's place in one team; `id` names the membership itself, which is what ends it. */
+export interface TeamMembership {
+  id: string;
+  team: LinearTeam;
+}
+
+/** One account of one workspace, active, suspended or only invited, with all its team memberships. */
+export interface LinearAccount {
+  id: string;
+  name: string;
+  email: string;
+  active: boolean;
+  /** Not active, with an invite to its address that nobody accepted, expired or not. Linear lists such an account with its teams, like a suspended one, but can neither suspend it nor let it back in. */
+  invited: boolean;
+  /** That invite is still open. */
+  inviteOpen: boolean;
+  /** An installed application, not a person. */
+  app: boolean;
+  memberships: TeamMembership[];
+}
+
+/** The active accounts of one workspace; an application carries `app`. */
+export interface WorkspacePeople {
+  /** The account the key belongs to: Rais's own in this workspace. */
+  viewerId: string;
+  active: LinearUser[];
+}
+
+/** An invite nobody has accepted and that has not expired. */
+export interface OpenInvite {
+  id: string;
+  email: string;
+}
+
 /** A Linear project as the read tools show it. Ids are the client's own; a composite client prefixes them. */
 export interface LinearProject {
   id: string;
@@ -322,6 +356,25 @@ export interface LinearClient {
   inviteToWorkspace(invite: WorkspaceInvite): Promise<InviteOutcome>;
   /** Whether the workspace of this team or label is on the Free plan, where everybody joins as an admin. Fails when Linear does not say. */
   onFreePlan(target: Pick<WorkspaceInvite, 'teamId' | 'workspace'>): Promise<boolean>;
+  /**
+   * One account by id, active or suspended, read fresh; null when there is none. An answer that leaves a field or a team
+   * out is an error, never a shorter list: who may act on the person hangs on it. Ids are `<LABEL>:<id>` in a composite.
+   */
+  account(userId: string): Promise<LinearAccount | null>;
+  /** The account with this address in one workspace, as `account` reads it. The workspace label is for a composite client. */
+  accountByEmail(email: string, workspace?: string): Promise<LinearAccount | null>;
+  /** The active accounts of one workspace and Rais's own id there, read fresh. */
+  workspacePeople(workspace?: string): Promise<WorkspacePeople>;
+  /** Every open invite for this address in one workspace, read fresh. */
+  openInvites(email: string, workspace?: string): Promise<OpenInvite[]>;
+  /**
+   * The mutations on a person's access. `authorize` is asked right before every send, as for an issue mutation. A lost
+   * answer is marked `mayHaveWritten` and the send is never repeated; an id Linear does not know is NOT_FOUND.
+   */
+  removeTeamMembership(membershipId: string, authorize: Authorize): Promise<void>;
+  suspendAccount(userId: string, authorize: Authorize): Promise<void>;
+  reactivateAccount(userId: string, authorize: Authorize): Promise<void>;
+  cancelInvite(inviteId: string, authorize: Authorize): Promise<void>;
   /** Issue mutations: `authorize` is asked right before every send attempt; false, or an error it throws, stops the send. */
   updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void>;
   /**
@@ -350,7 +403,7 @@ export interface LinearClient {
 /**
  * A failed Linear call. The message never carries the API key. `mayHaveWritten` is set only where a mutation (a grant:
  * teamMembershipCreate, projectUpdate, organizationInviteCreate; or an issue mutation: issueCreate, issueUpdate,
- * issueDelete, issueUnarchive, commentCreate) was sent and its outcome is unknown or it was applied:
+ * issueDelete, issueUnarchive, commentCreate; or a mutation on a person's access) was sent and its outcome is unknown or it was applied:
  * Linear unreachable, an HTTP 5xx, an unreadable answer, an answer without an explicit `success`, or a failure after a
  * confirmed write. An explicit `success: false`, a GraphQL error, a lapsed exec check and any read before the send
  * leave it false. `notLanded` is set where a create sent under an id of the caller's was refused and a completed lookup
@@ -373,3 +426,10 @@ export class LinearError extends Error {
     this.notLanded = options.notLanded === true;
   }
 }
+
+/** Whether Linear itself said no to a change, for whatever reason, rather than failing to answer. */
+export function refusedByLinear(error: unknown): error is LinearError {
+  return error instanceof LinearError && !error.mayHaveWritten && !NO_ANSWER.test(error.code);
+}
+/** The codes of a missing or unreadable answer, of a wait, and of this program's own checks, which are in small letters. */
+const NO_ANSWER = /^(NETWORK|HTTP_5\d\d|BAD_RESPONSE|RATE_LIMITED|INTERNAL_SERVER_ERROR|ACCESS_LAPSED|[a-z_]+)$/;

@@ -539,6 +539,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Undo brings the task back right after. A leader can delete 10 tasks a day.',
     ],
   },
+  {
+    id: '2026-12-27-6',
+    version: '0.46',
+    date: '2026-12-27',
+    title: 'One card for Linear access',
+    items: [
+      'Leaders can invite somebody to several Linear workspaces with one card.',
+      'Leaders can remove somebody from a Linear team, suspend them or let them back in with one card, as far as their role allows.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

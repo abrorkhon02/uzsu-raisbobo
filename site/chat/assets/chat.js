@@ -41,10 +41,10 @@ import { DELETE_FAILED, navigation } from './menu.js?v=5e37c90b516a';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=46fc2a981469';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=a61a3a6657fe';
-import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=88d5c693c830';
+import { cardsView } from './cards.js?v=b04d1d863606';
+import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=ba09624a2bb9';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
-import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=7fab68b61f12';
+import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
 import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=b8e30dd3280d';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';

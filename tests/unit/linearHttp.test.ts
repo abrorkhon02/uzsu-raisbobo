@@ -719,11 +719,11 @@ describe('HttpLinearClient', () => {
     const noUser = json({ data: { users: { nodes: [] } } });
     const noInvite = json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } });
     const { linear, sent } = client([
-      noUser,
       noInvite,
+      noUser,
       json({ data: { organizationInviteCreate: { success: true } } }),
-      json({ data: { users: { nodes: [] } } }),
       json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+      json({ data: { users: { nodes: [] } } }),
       json({ data: { organization: { subscription: { id: 's1' }, trialEndsAt: null } } }),
       json({ errors: [{ message: 'Forbidden: you need admin access to invite users', extensions: { code: 'FORBIDDEN' } }], data: null }),
     ]);
@@ -739,16 +739,16 @@ describe('HttpLinearClient', () => {
 
   it('sends no invite when the address has an open invite on a later page or a user, and ignores expired and accepted invites', async () => {
     const address = 'Laylo' + '@' + 'example.test';
-    const invite = (email: string, acceptedAt: string | null, expiresAt: string | null) => ({ email, acceptedAt, expiresAt });
+    const invite = (email: string, acceptedAt: string | null, expiresAt: string | null) => ({ id: 'i1', email, acceptedAt, expiresAt });
     const { linear, sent } = client([
-      json({ data: { users: { nodes: [] } } }),
       json({ data: { organizationInvites: { nodes: [invite(address, null, '2026-11-30T00:00:00.000Z'), invite(address, '2026-11-20T00:00:00.000Z', null)], pageInfo: { hasNextPage: true, endCursor: 'c1' } } } }),
       json({ data: { organizationInvites: { nodes: [invite('laylo' + '@' + 'example.test', null, '2026-12-08T00:00:00.000Z')], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+      json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } }),
       json({ data: { users: { nodes: [{ id: 'u9', email: 'laylo' + '@' + 'EXAMPLE.test' }] } } }),
     ]);
 
     expect(await linear.inviteToWorkspace({ email: address, role: 'member' })).toBe('pending');
-    expect(sent[2]!.variables).toEqual({ after: 'c1' });
+    expect(sent[1]!.variables).toEqual({ after: 'c1' });
     expect(await linear.inviteToWorkspace({ email: address, role: 'member' })).toBe('existing');
     expect(sent.some((request) => request.query.includes('organizationInviteCreate'))).toBe(false);
     expect(sent).toHaveLength(4);
@@ -758,8 +758,8 @@ describe('HttpLinearClient', () => {
     const address = 'new' + '@' + 'example.test';
     const plan = async (organization: unknown) => {
       const { linear, sent } = client([
-        json({ data: { users: { nodes: [] } } }),
         json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } }),
+        json({ data: { users: { nodes: [] } } }),
         json({ data: { organization } }),
         json({ data: { organizationInviteCreate: { success: true } } }),
       ]);
@@ -787,7 +787,7 @@ describe('HttpLinearClient', () => {
   });
 
   it('reads the plan anew before the retry of an invite, and gives a Free workspace no guest', async () => {
-    const start = () => [json({ data: { users: { nodes: [] } } }), json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } })];
+    const start = () => [json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } }), json({ data: { users: { nodes: [] } } })];
     const plan = (subscription: unknown) => json({ data: { organization: { subscription, trialEndsAt: null } } });
     const { linear, sent } = client([...start(), plan(null), new Response('', { status: 429, headers: { 'retry-after': '1' } }), plan({ id: 's1' }), json({ data: { organizationInviteCreate: { success: true } } }), ...start(), plan(null)]);
 
@@ -801,23 +801,22 @@ describe('HttpLinearClient', () => {
     const noUser = () => json({ data: { users: { nodes: [] } } });
     const invites = (nodes: unknown[]) => json({ data: { organizationInvites: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
     const { linear, sent } = client([
-      noUser(),
       invites([]),
+      noUser(),
       json({}, 502),
-      noUser(),
-      invites([{ email: address, acceptedAt: null, expiresAt: null }]),
-      json({ data: { users: { nodes: [] } } }),
+      invites([{ id: 'i1', email: address, acceptedAt: null, expiresAt: null }]),
       invites([]),
+      noUser(),
       new Error('socket hang up'),
-      noUser(),
       invites([]),
+      noUser(),
     ]);
 
     expect(await linear.inviteToWorkspace({ email: address, role: 'member' })).toBe('invited');
     const error = await linear.inviteToWorkspace({ email: address, role: 'member' }).catch((e: unknown) => e as LinearError);
     expect((error as LinearError).code).toBe('NETWORK');
     expect(sent.filter((request) => request.query.includes('organizationInviteCreate'))).toHaveLength(2);
-    expect(sent).toHaveLength(10);
+    expect(sent).toHaveLength(9);
   });
 
   it('sends one invite mutation when two presses for one address run together, and sees the first invite in the second check', async () => {
@@ -825,11 +824,10 @@ describe('HttpLinearClient', () => {
     const noUser = () => json({ data: { users: { nodes: [] } } });
     const invites = (nodes: unknown[]) => json({ data: { organizationInvites: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
     const { linear, sent } = client([
-      noUser(),
       invites([]),
-      json({ data: { organizationInviteCreate: { success: true } } }),
       noUser(),
-      invites([{ email: address, acceptedAt: null, expiresAt: null }]),
+      json({ data: { organizationInviteCreate: { success: true } } }),
+      invites([{ id: 'i1', email: address, acceptedAt: null, expiresAt: null }]),
     ]);
 
     const outcomes = await Promise.all([
@@ -839,32 +837,30 @@ describe('HttpLinearClient', () => {
 
     expect(outcomes).toEqual(['invited', 'pending']);
     expect(sent.filter((request) => request.query.includes('organizationInviteCreate'))).toHaveLength(1);
-    expect(sent).toHaveLength(5);
+    expect(sent).toHaveLength(4);
   });
 
   it('reconciles an invite whose answer arrived unreadable or without a success flag, and keeps an explicit refusal a refusal', async () => {
     const address = 'odd' + '@' + 'example.test';
     const noUser = () => json({ data: { users: { nodes: [] } } });
     const invites = (nodes: unknown[]) => json({ data: { organizationInvites: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
-    const open = [{ email: address, acceptedAt: null, expiresAt: null }];
+    const open = [{ id: 'i1', email: address, acceptedAt: null, expiresAt: null }];
     const { linear, sent } = client([
-      noUser(),
       invites([]),
+      noUser(),
       new Response('<html>gateway</html>', { status: 200 }),
-      noUser(),
       invites(open),
-      noUser(),
       invites([]),
-      json({ data: { organizationInviteCreate: {} } }),
       noUser(),
+      json({ data: { organizationInviteCreate: {} } }),
       invites(open),
-      noUser(),
       invites([]),
+      noUser(),
       json({ data: { organizationInviteCreate: {} } }),
-      noUser(),
       invites([]),
       noUser(),
       invites([]),
+      noUser(),
       json({ data: { organizationInviteCreate: { success: false } } }),
     ]);
 
@@ -875,7 +871,7 @@ describe('HttpLinearClient', () => {
     const refused = await linear.inviteToWorkspace({ email: address, role: 'member' }).catch((e: unknown) => e as LinearError);
     expect((refused as LinearError).code).toBe('REJECTED');
     expect(sent.filter((request) => request.query.includes('organizationInviteCreate'))).toHaveLength(4);
-    expect(sent).toHaveLength(18);
+    expect(sent).toHaveLength(16);
   });
 
   it('reads projects with status, lead, teams and percent, filters by status, and reads one with members and milestones', async () => {
@@ -928,7 +924,7 @@ describe('HttpLinearClient', () => {
     const address = 'retry' + '@' + 'example.test';
     const noUser = () => json({ data: { users: { nodes: [] } } });
     const noInvite = () => json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } });
-    const { linear, sent } = client([noUser(), noInvite(), new Response('', { status: 429, headers: { 'retry-after': '1' } }), json({ data: { organizationInviteCreate: { success: true } } })]);
+    const { linear, sent } = client([noInvite(), noUser(), new Response('', { status: 429, headers: { 'retry-after': '1' } }), json({ data: { organizationInviteCreate: { success: true } } })]);
     let calls = 0;
     const error = (await linear.inviteToWorkspace({ email: address, role: 'member', authorize: () => Promise.resolve(++calls <= 2) }).catch((e: unknown) => e)) as LinearError;
 
@@ -941,7 +937,7 @@ describe('HttpLinearClient', () => {
     const address = 'queued' + '@' + 'example.test';
     const noUser = () => json({ data: { users: { nodes: [] } } });
     const noInvite = () => json({ data: { organizationInvites: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } });
-    const { linear, sent } = client([noUser(), noInvite(), json({ errors: [{ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } }], data: null }), noUser(), noInvite()]);
+    const { linear, sent } = client([noInvite(), noUser(), json({ errors: [{ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } }], data: null }), noInvite(), noUser()]);
     // Access is still there for the first invite and gone by the time the queued one is asked.
     let exec = true;
     const authorize = (): Promise<boolean> => Promise.resolve(exec);
@@ -953,6 +949,160 @@ describe('HttpLinearClient', () => {
     expect(error).toBeInstanceOf(LinearError);
     expect(error.code).toBe('ACCESS_LAPSED');
     expect(sent.filter((request) => request.query.includes('organizationInviteCreate'))).toHaveLength(1);
+  });
+
+  const more = (nodes: unknown[], endCursor: string | null = null) => ({ nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } });
+  const membership = (n: number) => ({ id: `m${n}`, team: { id: `t${n}`, key: `T${n}`, name: `Team ${n}` } });
+  const bek = (memberships: unknown, flags: object = { active: true, app: false }, invites: unknown = more([])) => json({ data: { user: { id: 'u1', name: 'Bek N.', email: 'Bek@uzsu.example', ...flags, teamMemberships: memberships }, organizationInvites: invites } });
+
+  it('reads an account with the memberships of every page, and a suspended one by its address', async () => {
+    const { linear, sent } = client([
+      bek(more([membership(1)], 'c1')),
+      bek(more([membership(2)]), { active: false, app: false }),
+      json({ data: { users: { nodes: [{ id: 'u9', email: 'other@uzsu.example' }, { id: 'u1', email: 'Bek@uzsu.example' }] } } }),
+      bek(more([]), { active: false, app: false }),
+      json({ data: null, errors: [{ message: 'Entity not found: User', extensions: { code: 'INPUT_ERROR' } }] }),
+    ]);
+
+    expect(await linear.account('u1')).toEqual({
+      id: 'u1',
+      name: 'Bek N.',
+      email: 'Bek@uzsu.example',
+      active: false,
+      invited: false,
+      inviteOpen: false,
+      app: false,
+      memberships: [
+        { id: 'm1', team: { id: 't1', key: 'T1', name: 'Team 1' } },
+        { id: 'm2', team: { id: 't2', key: 'T2', name: 'Team 2' } },
+      ],
+    });
+    expect(await linear.accountByEmail('BEK@uzsu.example')).toMatchObject({ id: 'u1', active: false, memberships: [] });
+    expect(await linear.account('nobody')).toBeNull();
+    expect(sent.map(({ variables }) => variables)).toEqual([{ id: 'u1', after: null }, { id: 'u1', after: 'c1' }, { email: 'bek@uzsu.example' }, { id: 'u1', after: null }, { id: 'nobody', after: null }]);
+    expect(sent[2]!.query).toContain('includeDisabled: true');
+  });
+
+  it.each([
+    ['a team left out of a membership', more([membership(1), { id: 'm2' }]), {}],
+    ['no word on further pages', { nodes: [membership(1)] }, {}],
+    ['a further page without its cursor', { nodes: [membership(1)], pageInfo: { hasNextPage: true, endCursor: null } }, {}],
+    ['no memberships at all', undefined, {}],
+    ['no word on whether the account is active', more([membership(1)]), { active: undefined }],
+    ['no word on whether it is an application', more([membership(1)]), { app: undefined }],
+  ])('fails to read an account whose answer has %s', async (_what, memberships, flags) => {
+    const { linear } = client([bek(memberships, { active: true, app: false, ...flags })]);
+
+    await expect(linear.account('u1')).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+  });
+
+  it.each([
+    ['an account that is not active and has an open invite as invited', false, {}, true, true],
+    ['one that is not active and has accepted its invite as suspended', false, { acceptedAt: '2026-11-01T00:00:00.000Z' }, false, false],
+    ['one that is not active and whose invite has expired as invited, with nothing to cancel', false, { expiresAt: '2026-12-01T12:00:00.000Z' }, true, false],
+    ['one that is not active where the open invite is for another address as suspended', false, { email: 'other@uzsu.example' }, false, false],
+    ['an active one with an open invite as joined', true, {}, false, false],
+  ])('reads %s, in one request', async (_what, active, fields, invited, inviteOpen) => {
+    const { linear, sent } = client([bek(more([membership(1)]), { active, app: false }, more([{ id: 'i1', email: 'bek@UZSU.example', acceptedAt: null, expiresAt: null, ...fields }]))]);
+
+    expect(await linear.account('u1')).toMatchObject({ active, invited, inviteOpen });
+    expect(sent).toHaveLength(1);
+  });
+
+  it.each([
+    ['pending, for one whose invite is open', { expiresAt: '2026-12-01T12:00:00.001Z' }, 'pending'],
+    ['invited anew, for one whose invite has expired', { expiresAt: '2026-12-01T12:00:00.000Z' }, 'invited'],
+    ['existing, for one who once accepted an invite', { acceptedAt: '2026-11-01T00:00:00.000Z' }, 'existing'],
+  ])('answers an invite to an account that is not active with %s', async (_what, fields, outcome) => {
+    const invites = json({ data: { organizationInvites: more([{ id: 'i1', email: 'bek@uzsu.example', acceptedAt: null, expiresAt: null, ...fields }]) } });
+    const { linear } = client([invites, ...(outcome === 'pending' ? [] : [json({ data: { users: { nodes: [{ id: 'u1', email: 'Bek@uzsu.example', active: false }] } } })]), json({ data: { organizationInviteCreate: { success: true } } })]);
+
+    expect(await linear.inviteToWorkspace({ email: 'bek@uzsu.example', role: 'member' })).toBe(outcome);
+  });
+
+  it('looks for the open invite of an account that is not active on every page of invites', async () => {
+    const { linear, sent } = client([
+      bek(more([membership(1)]), { active: false, app: false }, more([{ id: 'i1', email: 'other@uzsu.example', acceptedAt: null, expiresAt: null }], 'i-page-2')),
+      json({ data: { organizationInvites: more([{ id: 'i2', email: 'bek@uzsu.example', acceptedAt: null, expiresAt: null }]) } }),
+    ]);
+
+    expect(await linear.account('u1')).toMatchObject({ active: false, invited: true });
+    expect(sent.map(({ variables }) => variables)).toEqual([{ id: 'u1', after: null }, { after: 'i-page-2' }]);
+  });
+
+  it('fails to read an account that is not active when the answer has no invites', async () => {
+    const { linear } = client([bek(more([membership(1)]), { active: false, app: false }, null)]);
+
+    await expect(linear.account('u1')).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+  });
+
+  it('refuses to pick one of two accounts with the same address', async () => {
+    const { linear } = client([json({ data: { users: { nodes: [{ id: 'u1', email: 'bek@uzsu.example' }, { id: 'u2', email: 'BEK@uzsu.example' }] } } })]);
+
+    await expect(linear.accountByEmail('bek@uzsu.example')).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+  });
+
+  it("lists the active accounts of every page with Rais's own id, and takes an account for a person only when Linear says so", async () => {
+    const user = (id: string, flags: object) => ({ id, name: id, email: `${id}@uzsu.example`, ...flags });
+    const people = (users: unknown) => json({ data: { viewer: { id: 'u-rais' }, users } });
+    const { linear } = client([people(more([user('u1', { active: true, app: false }), user('u2', { active: false, app: false })], 'c1')), people(more([user('u3', { active: true, app: true }), user('u4', { active: true })]))]);
+
+    expect(await linear.workspacePeople()).toEqual({
+      viewerId: 'u-rais',
+      active: [
+        { id: 'u1', name: 'u1', email: 'u1@uzsu.example' },
+        { id: 'u3', name: 'u3', email: 'u3@uzsu.example', app: true },
+        { id: 'u4', name: 'u4', email: 'u4@uzsu.example', app: true },
+      ],
+    });
+  });
+
+  it('finds the open invites of an address on every page, without accepted, expired and foreign ones', async () => {
+    const invite = (id: string, fields: object = {}) => ({ id, email: 'New@uzsu.example', acceptedAt: null, expiresAt: null, ...fields });
+    const { linear } = client([
+      json({ data: { organizationInvites: more([invite('i1', { acceptedAt: '2026-11-01T00:00:00.000Z' }), invite('i2', { expiresAt: '2026-12-01T12:00:00.000Z' }), invite('i3', { email: 'other@uzsu.example' })], 'c1') } }),
+      json({ data: { organizationInvites: more([invite('i4', { expiresAt: '2026-12-01T12:00:00.001Z' }), invite('i5')]) } }),
+    ]);
+
+    expect(await linear.openInvites('new@UZSU.example')).toEqual([
+      { id: 'i4', email: 'New@uzsu.example' },
+      { id: 'i5', email: 'New@uzsu.example' },
+    ]);
+  });
+
+  describe.each([
+    ['teamMembershipDelete', (linear: HttpLinearClient, authorize: () => Promise<boolean>) => linear.removeTeamMembership('id-1', authorize)],
+    ['userSuspend', (linear: HttpLinearClient, authorize: () => Promise<boolean>) => linear.suspendAccount('id-1', authorize)],
+    ['userUnsuspend', (linear: HttpLinearClient, authorize: () => Promise<boolean>) => linear.reactivateAccount('id-1', authorize)],
+    ['organizationInviteDelete', (linear: HttpLinearClient, authorize: () => Promise<boolean>) => linear.cancelInvite('id-1', authorize)],
+  ] as const)('%s', (mutation, change) => {
+    const done = (success: unknown) => json({ data: { [mutation]: { success } } });
+    const yes = () => Promise.resolve(true);
+
+    it('is sent once, for the id alone', async () => {
+      const { linear, sent } = client([done(true)]);
+
+      await change(linear, yes);
+
+      expect(sent.map(({ query, variables }) => [query, variables])).toEqual([[`mutation ChangeAccess($id: String!) { ${mutation}(id: $id) { success } }`, { id: 'id-1' }]]);
+    });
+
+    it('is not sent again after a rate limit when the right has ended meanwhile', async () => {
+      const answers = [true, false];
+      const { linear, sent } = client([json({}, 429), done(true)]);
+
+      await expect(change(linear, () => Promise.resolve(answers.shift()!))).rejects.toMatchObject({ code: 'ACCESS_LAPSED', mayHaveWritten: false });
+      expect(sent).toHaveLength(1);
+    });
+
+    it('tells a refusal from a lost answer, and repeats neither', async () => {
+      const { linear, sent } = client([done(false), new Error('connection reset'), done(undefined)]);
+
+      await expect(change(linear, yes)).rejects.toMatchObject({ code: 'REJECTED', mayHaveWritten: false });
+      await expect(change(linear, yes)).rejects.toMatchObject({ code: 'NETWORK', mayHaveWritten: true });
+      await expect(change(linear, yes)).rejects.toMatchObject({ code: 'BAD_RESPONSE', mayHaveWritten: true });
+      expect(sent).toHaveLength(3);
+    });
   });
 
   it('lists views with their team, owner and link, keeping only the asked team', async () => {

@@ -8,7 +8,7 @@ import type { Clock } from '../clock';
 import { logError, type Logger } from '../logger';
 import type { PendingAction, Store } from '../store/types';
 import { MAX_BATCH_CARD_STEPS } from '../tools/definitions';
-import type { CardNote, InviteTargetResult, IssuesItemResult } from '../tools/actions';
+import type { CardNote, TargetResult, IssuesItemResult } from '../tools/actions';
 
 // The one owner of what a pressed card answers in the Mini App: the press, a second call and a card found already ended
 // all read it here.
@@ -27,7 +27,7 @@ export interface EndedCard {
   state: 'done' | 'failed' | 'unconfirmed' | 'interrupted' | 'cancelled' | 'expired';
   note?: CardNote | undefined;
   /** What became of each change of a card that makes several: the steps of a list, or the targets of an invite. A step the asker left out does not count. */
-  parts?: readonly (IssuesItemResult['state'] | InviteTargetResult['outcome'])[] | undefined;
+  parts?: readonly (IssuesItemResult['state'] | TargetResult['outcome'])[] | undefined;
   /** Of a card cancelled because its asker may not run it: whether Telegram said so, or could not be asked. */
   access?: 'refused' | 'unknown';
 }

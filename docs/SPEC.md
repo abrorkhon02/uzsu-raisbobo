@@ -2787,7 +2787,7 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
 | Group | Tools |
 |---|---|
 | `linear_lists` | `list_teams`, `list_people`, `list_team_members`, `list_projects`, `get_project`, `list_views` |
-| `linear_changes` | `create_issue`, `linear_batch`, `update_issue`, `set_due_date`, `set_state`, `assign`, `add_comment`, `linear_invite` |
+| `linear_changes` | `create_issue`, `linear_batch`, `update_issue`, `set_due_date`, `set_state`, `assign`, `add_comment`, `linear_invite`, `linear_remove`, `linear_suspend`, `linear_reactivate`, `linear_cancel_invite` |
 | `status` | `status_round`, `status_round_report` |
 | `meetings` | `create_meeting`, `list_meetings`, `update_meeting`, `cancel_meeting` |
 | `reminders` | `set_reminder`, `list_reminders`, `cancel_reminder` |
@@ -3087,6 +3087,53 @@ next message no longer replies to its source; the model then says that without a
   another Linear client between the locked read and the write is overwritten. The in-process lock
   does not cover other clients; the read-back names members that went missing, nothing prevents
   it.
+
+- `linear_invite` for several teams (several workspaces): one card with a line per place and one
+  press. A place the asker may not invite to is left off and named on the card ("Not included: ...").
+  The press runs each place as a card for that place alone; one that fails does not stop the others,
+  and the result says what became of each. The result is headed with the person, once, and its lines
+  name neither them nor the address. In the app such a card closes as "Invited", or as "Added" when
+  every place only adds an account to a team.
+- `linear_remove` (out of one or more teams), `linear_suspend` (access to whole workspaces),
+  `linear_reactivate` and `linear_cancel_invite` (exec only, private chat only, only on the asker's
+  own words in that turn). One card per person and action, at most 12 places, with its own press:
+  "Remove", "Suspend", "Let back in" or "Cancel invite", never part of "Confirm all".
+
+  Who: the owner of Rais acts on everybody in every workspace, the configured top leadership of a
+  country on those below it in the workspaces of that country, an exec on people in the exec's own
+  Linear teams in the own country. An exec closes or reopens a whole workspace only when every team
+  of the person there is the exec's own, and cancels no invite. Only the owner acts on a person of
+  the asker's rank or above, or of unknown rank. Nobody touches the owner, the asker, Rais's own
+  account, an application or the last active person of a workspace.
+
+  Places: without named workspaces, every one where the person has an account (or an open invite).
+  The person is found by email or the people register; a name that fits several people is asked back,
+  and so is a person with accounts under different addresses. Nobody can leave their last team, so a
+  removal from it suspends in that workspace and the card says so.
+
+  Names: the person stands in the title. A line or note names them only where the title does not,
+  which is when Linear calls them by several names; "In the register: ..." stays when the register has
+  another name than Linear. The message of a result is headed as the card was. No "he" or "she".
+
+  Open tasks: the card shows their count per place (up to 50, then "50+") and at most 2 titles, then
+  "and 3 more". A list of titles stands once on the card: a later place with the same titles shows the
+  count alone. Tasks stay assigned; after a removal or suspension the result says how many are still
+  with the person.
+
+  Press: right, rank and teams are read again before every change. Each place runs and is logged on
+  its own; one refused or failed does not stop the others, and the result says which and why. A
+  change Linear did not answer is said as possibly done.
+
+  Refused: no card when nothing is left to do ("already suspended", "already has access") or nothing
+  is allowed; the answer says why. A refusal by Linear ends as a fixed line without Linear's error
+  text.
+
+  In the app the card has one line per workspace, and after the press each line carries its result,
+  also on a card done whole: the open tasks left per place and, below, the way back. The server marks
+  each such line of a card with `act` (`remove`, `suspend`, `reactivate`, `cancel_invite`, `invite`
+  or `add`), and sends the results as one text with a line per place, led by the workspace label.
+  Until that text arrives, a place of a done card shows the short word ("Removed", "Suspended",
+  "Back in", "Invite canceled", "Done").
 
 A write tool validates the target (issue exists, person known, team known,
 state resolvable), stores a pending action and returns
@@ -3513,8 +3560,11 @@ is kept apart, see "Feedback"):
   "Details form".
 - `RegisterPerson` (table `register_people`, see "Access") also carries
   `before_details`, true only for the entries that existed when the details form
-  went live, and `details_note_at`, the time of the last note asking for missing
-  details.
+  went live, `details_note_at`, the time of the last note asking for missing
+  details, and `email_by`, the Telegram id of who last wrote the email. It moves
+  only when a card changes the email; null when a sync or the start wrote it. An
+  entry whose email the asker wrote proves no low rank for a change of Linear
+  access. The rows from before the column took `updated_by`.
 - `MailCursor`: mailbox label (primary key), IMAP `UIDVALIDITY`, the last uid
   passed, `failedUids` (owed uids with their counts of witnessed failures) and
   `owedAfter` (where the owed round-robin resumes), so the next watch run
@@ -3916,8 +3966,11 @@ as a child. A heading starts with a blank line. Children are read up to
 three levels below the page, and the text is cut at 40,000 characters.
 
 A person's country (`registeredCountry`, `src/register/country.ts`) is their register entry's; for an entry
-that holds none, the branch of their Structure roles when all of them name the same one. It owns both the order of
-pages and the UK time on cards, for the asker and for invitees.
+that holds none, the branch of their Structure roles when all of them name the same one. It owns the order of
+pages, the UK time on cards, for the asker and for invitees, but not the
+country in which an exec may invite people to Linear or change their access. That one is only the entry's own country, in
+the entry that holds the exec's own Telegram id, never one attached by username: Structure roles are matched by name, and
+an exec can change the name of the own entry. Without a country in the entry the exec may do neither.
 
 For a person whose country is DE or UK, pages of that country that cover at least half of the
 question's weight rank first, in a search and among the pages given with the question, unless the question

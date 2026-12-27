@@ -1,8 +1,8 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=88d5c693c830';
-import { kit, rehome } from './draw.js?v=c13ef7d6adc4';
-import { iconOf, itemNodes, measure, metaOf, sayOf, shortOf, yesOf } from './items.js?v=e8d784ff8e6c';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=ba09624a2bb9';
+import { kit, rehome } from './draw.js?v=69b85c810ad8';
+import { iconOf, itemNodes, measure, metaOf, sayOf, shortOf, yesOf } from './items.js?v=8e676fb75f29';
 import { linkAttributes, webAddress } from './links.js?v=1d2b670e0d79';
 import { berlin, whenOf } from './routines.js?v=932970d1be45';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
@@ -40,6 +40,7 @@ const RAN = new Set(['done', 'partly', 'failed']);
 
 /** What the one action of a kind did, in the words of the closing line. A new Linear task is counted instead. */
 const DONE = {
+  ...ACCESS_DONE,
   set_due_date: 'Due date moved in Linear', set_state: 'Status changed in Linear', assign: 'Assignee changed in Linear', update_issue: 'Task changed in Linear',
   add_comment: 'Comment added in Linear', linear_invite: 'Person added in Linear', save_fact: 'Saved to the knowledge base', forget_message: 'Message forgotten',
   update_person: 'People register updated', notion_create_page: 'Page saved in Notion', notion_append: 'Added to a Notion page', notion_remove_text: 'Removed from a Notion page', notion_change_text: 'Text changed on a Notion page', notion_update_property: 'Notion page changed',
@@ -53,11 +54,18 @@ const placeOf = (entries) => {
   const places = new Set(entries.map(({ what }) => PLACES.find(([pattern]) => pattern.test(what))?.[1] ?? ''));
   return places.size === 1 ? [...places][0] : '';
 };
+/** What the one action of a card did. An invite for several places says whether it invited anybody or only added them to teams. */
+const wordOf = (item) => {
+  const acts = (item.parts?.[0]?.facts ?? []).map((fact) => fact.act).filter((act) => act !== undefined);
+  if (item.kind === 'linear_invite' && acts.length > 0) return acts.includes('invite') ? 'Invited' : 'Added';
+  return DONE[item.kind] ?? '1 action done';
+};
 /** The actions of an ended card: as the server tells them, else the steps it was to run, under the state of the card. */
 const outcomesOf = (item) => {
   const state = item.state === 'done' ? 'done' : item.state === 'skipped' || item.state === 'left' ? 'skipped' : item.state === 'unconfirmed' ? 'unconfirmed' : UNTOUCHED.has(item.state) ? item.state : 'failed';
-  if (item.results !== undefined && state !== 'skipped') return item.results.map((result) => ({ ...result, kind: item.kind }));
-  return item.parts.filter((part) => part.leftOut !== true && item.out?.includes(part.step) !== true).map((part) => ({ what: part.what, title: part.title, state, kind: item.kind }));
+  const done = wordOf(item);
+  if (item.results !== undefined && state !== 'skipped') return item.results.map((result) => ({ ...result, kind: item.kind, done }));
+  return item.parts.filter((part) => part.leftOut !== true && item.out?.includes(part.step) !== true).map((part) => ({ what: part.what, title: part.title, state, kind: item.kind, done }));
 };
 
 /** The one line of a turn's ended cards: its mark, its words, and the results it opens, where the server told them. */
@@ -72,7 +80,12 @@ export function doneLine(items) {
   const made = tried.filter((entry) => entry.state === 'done');
   const bad = tried.filter((entry) => entry.state !== 'done');
   const untouched = items.filter((item) => UNTOUCHED.has(item.state));
-  const results = items.flatMap((item) => (item.state === 'skipped' || item.state === 'left' ? [] : (item.results ?? [])));
+  /** A card about somebody's Linear access says under its result what became of each place. */
+  const placed = (item) => {
+    const facts = item.results === undefined ? null : placeResults(item, item.parts[0]);
+    return facts === null ? item.results : [{ ...item.results[0], kind: item.kind, facts }];
+  };
+  const results = items.flatMap((item) => (item.state === 'skipped' || item.state === 'left' ? [] : (placed(item) ?? [])));
   const line = (mark, text) => ({ mark, text, results });
   if (tried.length === 0) {
     // What a cancelled routine card asked for may have been saved in the app beside it, so it does not say that nothing changed.
@@ -88,7 +101,7 @@ export function doneLine(items) {
   if (unsure && made.length === 0) text = `Not confirmed${placeOf(bad)}`;
   else if (tried.length === 1 && bad.length > 0) text = `${items.some((item) => item.state === 'partly') ? 'Partly done' : 'Not done'}${placeOf(bad)}`;
   else if (tried.every((entry) => entry.what === 'New task in Linear')) text = count('task', 'created in Linear');
-  else if (tried.length === 1) text = [DONE[tried[0].kind] ?? '1 action done', ...nextOf(results)].join(', ');
+  else if (tried.length === 1) text = [tried[0].done, ...nextOf(results)].join(', ');
   else text = count('action', 'done');
   return line(unsure ? 'alert' : bad.length > 0 ? 'failed' : 'done', untouched.length > 0 ? `${text}, ${tallyOf(untouched)}` : text);
 }
@@ -117,7 +130,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   const records = new Map();
   const tools = kit(doc, reduced);
   const { make, words, icon, chev, star, fade, reshape, unfold } = tools;
-  const { detail, field } = itemNodes(tools);
+  const { detail, factList, titled, field } = itemNodes(tools);
   /** Routine cards saved in the form: each says so from then on, also before the next check brings its end. */
   const inForm = new Set();
   const lineOfDeck = (items) => (items.every((item) => inForm.has(item.id)) ? { mark: 'done', text: 'Routine saved', results: [] } : doneLine(items));
@@ -236,7 +249,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       return [...told, field(key, busy), make('div', { class: 'btns' }, yes, no), ...(stepped(item) ? [button('yes sendmarks', `marks-${key}`, {})] : [])];
     }
     if (isOut(entry)) return [outcome('skipped', 'dropped', 'Left out', '')];
-    if (item.state === 'done' || item.state === 'skipped') return [outcome(item.state, markOf(item.state), item.state === 'done' ? 'Done' : item.kind === 'save_routine' ? 'Closed' : 'Skipped', '')];
+    if (item.state === 'done' || item.state === 'skipped') return [outcome(item.state, markOf(item.state), item.state === 'done' ? (ACCESS_DONE[item.kind] ?? 'Done') : item.kind === 'save_routine' ? 'Closed' : 'Skipped', '')];
     const [word, small] = sentenceOf(item);
     if (item.state === 'failed' && item.again === true) return [stood(item, word, small, off(button('yes again1', `again-${key}`, {}, doc.createTextNode('Try again')), item.pending !== undefined))];
     if (item.state === 'failed' && item.asked !== true) return [stood(item, word, small, button('no ask-again', `ask-${key}`, {}, doc.createTextNode('Ask Rais again')))];
@@ -275,10 +288,10 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
         const box = make('div', { class: 'answer' });
         const routine = card.kind === 'save_routine';
         // A routine card says when it runs under its words, in place of the facts of other cards.
-        const head = [...(routine && !part.what.startsWith('Change') ? [] : [words('p', { class: 'where' }, part.what)]), words('h3', {}, part.title)];
+        const head = [...(routine && !part.what.startsWith('Change') ? [] : [words('p', { class: 'where' }, part.what)]), titled('h3', {}, card.kind, part.title)];
         const told = detail(card.kind, routine ? { ...part, facts: [] } : part, key, record.full.has(key));
         const node = make('div', { class: routine ? 'slide routine' : 'slide', role: 'group', tabindex: '-1' }, ...head, ...told, ...(routine ? whenOfCard(card, part) : []), ...noteOf(card), box);
-        return { node, box, sig: '' };
+        return { node, box, sig: '', placed: '' };
       });
       const track = make('div', { class: 'track' }, ...record.slides.map((entry) => entry.node));
       record.track = track;
@@ -292,6 +305,17 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     entries.forEach((entry, at) => {
       const slide = record.slides[at];
       const { state } = entry.card;
+      // Only the facts are drawn anew, so that a field in use on another card stays.
+      const results = placeResults(entry.card, entry.part);
+      const placed = results === null ? '' : JSON.stringify(results);
+      if (slide.placed !== placed) {
+        slide.placed = placed;
+        const list = slide.node.querySelector('.facts');
+        const next = factList(entry.card.kind, results ?? entry.part.facts);
+        slide.node.insertBefore(next, list);
+        list.remove();
+        fade(next, 200);
+      }
       slide.node.setAttribute('aria-label', `${many ? `${at + 1} of ${entries.length}, ` : ''}${entry.part.title}${state === 'waiting' ? '' : `, ${WORDS[state]}`}`);
       if (at === record.at) slide.node.removeAttribute('inert');
       else slide.node.setAttribute('inert', '');
@@ -374,6 +398,9 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     const [word, small] = sentenceOf(item);
     const part = make('div', { class: 'whyt' }, words('p', {}, `${word}. ${small}.`));
     if (item.state === 'failed' && item.again !== true && item.asked !== true) part.firstElementChild.appendChild(button('ask-again link', `${prefix}ask-${key}`, { 'data-id': item.id }, doc.createTextNode('Ask Rais again')));
+    const results = placeResults(item, item.parts[0]);
+    // As on the card itself: each workspace first, then what became of the whole and the way to ask again.
+    if (results !== null) part.insertBefore(factList(item.kind, results), part.firstElementChild);
     part.hidden = !shown;
     return part;
   };
@@ -396,7 +423,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     if (asks && !opened) small.insertBefore(svg('you', '14', '2.2'), small.childNodes[0] ?? null);
     const text = button('rtx', `t-${key}`, { 'data-part': key, ...(opens ? { 'aria-expanded': String(opened) } : told ? { 'aria-expanded': String(record.why.has(key)), 'data-why': 'yes' } : { 'aria-disabled': 'true', tabindex: '-1' }) },
       slot(rowMark(entry, state, current)),
-      make('span', { class: 'tx' }, words('span', { class: 'rt' }, part.title), small, ...(state === 'waiting' || state === 'left' ? [] : [words('span', { class: 'vh' }, `, ${state === 'queued' ? 'waiting' : WORDS[state]}`)])));
+      make('span', { class: 'tx' }, titled('span', { class: 'rt' }, item.kind, part.title), small, ...(state === 'waiting' || state === 'left' ? [] : [words('span', { class: 'vh' }, `, ${state === 'queued' ? 'waiting' : WORDS[state]}`)])));
     const end = toggles
       ? off(button('rdrop', `x-${key}`, { 'data-part': key, 'aria-label': `${state === 'left' ? 'Bring back' : 'Leave out'}: ${part.title}` }, state === 'left' ? svg('undo', '18', '2') : svg('x', '18', '2')), fixed(item))
       : make('span', { class: 'rend' }, ...(told ? [chev()] : []));
@@ -501,11 +528,11 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   // The closing line
 
   /** One result under the closing line: a made one opens its page, one that was not made says why. */
-  const resultRow = ({ title, state, url, sentence }) => {
+  const resultRow = ({ title, state, url, sentence, kind = '', facts }) => {
     const done = state === 'done';
     const body = [
       slot(svg(done ? 'done' : state === 'unconfirmed' ? 'alert' : 'failed', '16', '2.2')),
-      make('span', { class: 'tx' }, words('span', {}, title), words('span', { class: 'vh' }, `, ${WORDS[state]}`), ...(!done && sentence !== undefined ? [words('small', {}, sentence)] : [])),
+      make('span', { class: 'tx' }, titled('span', {}, kind, title), words('span', { class: 'vh' }, `, ${WORDS[state]}`), ...(facts !== undefined ? [factList(kind, facts)] : !done && sentence !== undefined ? [words('small', {}, sentence)] : [])),
     ];
     const link = done && webAddress(url) !== null;
     return make('li', { 'data-st': state }, link ? make('a', { class: 'dres', ...linkAttributes(url) }, ...body, svg('out', '16', '2')) : make('div', { class: 'dres' }, ...body));

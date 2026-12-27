@@ -1398,6 +1398,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       role: person.role ?? null,
       source: person.source,
       updatedBy: null,
+      emailBy: null,
       createdAt: person.now,
       updatedAt: person.now,
     };
@@ -1429,6 +1430,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     }
     if (fill.email != null && row.email === null && !this.registerClash(id, { email: fill.email })) {
       row.email = normalizeEmail(fill.email);
+      row.emailBy = null;
       changed = true;
     }
     if (fill.country != null && row.country === null) {
@@ -1471,6 +1473,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         role: change.after.role ?? null,
         source: 'card',
         updatedBy: change.updatedBy,
+        emailBy: change.after.email == null ? null : change.updatedBy,
         createdAt: change.now,
         updatedAt: change.now,
       };
@@ -1489,6 +1492,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     if (row.email !== null && email !== null && email !== row.email && !keyStays) this.moveReminderState(row.email, email);
     if (after.name !== undefined) row.name = after.name;
     if (after.telegramUsername !== undefined) row.telegramUsername = after.telegramUsername === null ? null : normalizeUsername(after.telegramUsername);
+    if (after.email !== undefined && email !== row.email) row.emailBy = change.updatedBy;
     if (after.email !== undefined) row.email = after.email === null ? null : normalizeEmail(after.email);
     if (after.country !== undefined) row.country = after.country;
     if (after.team !== undefined) row.team = after.team;
@@ -1648,6 +1652,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
         role: null,
         source: 'telegram',
         updatedBy: null,
+        emailBy: null,
         createdAt: now,
         updatedAt: now,
       };

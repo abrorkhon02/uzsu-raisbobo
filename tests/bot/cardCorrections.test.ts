@@ -360,7 +360,8 @@ describe('a card that corrects a waiting one', () => {
   });
 
   it('says that a pressed invite may have gone through in part, and has it looked up first', async () => {
-    const h = await createHarness();
+    // Only the owner invites in a workspace without a country label.
+    const h = await createHarness({ register: { on: true, groups: [{ key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' }], exec: [TG.amina.id], brief: [], mail: new Map(), owner: TG.amina.id, members: null } });
     const card = await propose(h, 'add new.person@example.org to OPS', 'linear_invite', { person: 'new.person@example.org', team: 'OPS' });
     await h.press(TG.amina, card, confirmLabel(card));
     h.model.script(text('ok'));

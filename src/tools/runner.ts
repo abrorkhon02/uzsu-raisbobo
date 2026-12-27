@@ -15,6 +15,7 @@ import { decodeIdentifier, idWorkspacePrefix, storedLabel, teamHoldsIdentifier, 
 import { OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScope, type OfficerScopes } from '../linear/officerScope';
 import { logError, type Logger } from '../logger';
 import type { AccessStatus } from '../access';
+import type { AccessRegister } from '../accessRegister';
 import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
 import { CODE_BUSY_AFTER, CODE_BUSY_NOTICE, CODE_LIMIT_AFTER, CODE_LIMIT_NOTICE, type CodeAgent } from '../code/agent';
@@ -61,7 +62,12 @@ import { detailsNote, fitLabels, namedColumn, NewTaskColumns, proposableLabels, 
 import { GUEST_CHECK_FAILED, guestMeetings, NOT_A_GUEST } from './guestMeetings';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
 import { CARD_MARGIN } from '../services/batchPages';
-import { cardPlain, cardText, factSource, maskEmail, type ActionPayload, type BatchPayload, type BatchStep } from './actions';
+import { cardPlain, cardText, factSource, maskEmail, type ActionPayload, type BatchPayload, type BatchStep, type InvitePayload } from './actions';
+import { inviteRight, type Invitee } from '../linear/peopleFacts';
+import { setsOwnCountry } from '../register/ownCountry';
+import type { PeopleRefusal, PeopleRight } from '../linear/peopleRights';
+import { reasonShown, workspaceShown } from './peopleCards';
+import { draftPeopleCard, onlyOwnWords, PEOPLE_NOT_OWN_WORDS, PEOPLE_PRIVATE_ONLY, type PeopleCall } from './peopleTools';
 import {
   inputSchemas,
   CALENDAR_TOOL_NAMES,
@@ -76,6 +82,7 @@ import {
   MAX_LISTED_PROJECTS,
   MAX_LISTED_VIEWS,
   LINEAR_INVITE_TOOLS,
+  LINEAR_PEOPLE_TOOLS,
   MAX_SCANNED_ISSUES,
   MAX_MAILBOX_LABEL_CHARS,
   MAX_MAIL_BODY_CHARS,
@@ -303,6 +310,18 @@ export interface TurnFacts {
    * the turn. The invite tool takes an address the people register does not know only from such a turn.
    */
   inviteEligible?: boolean;
+  /**
+   * The app's counterpart of `inviteEligible`, for the tools that take Linear access away or give it back: the message was
+   * typed in the app, with no file and no quote. Cleared with it.
+   */
+  typedInApp?: boolean;
+}
+
+/** Text of somebody else is in the turn from here on: what it says is no longer the asker's word alone. */
+export function endOwnWords(turn: TurnFacts | undefined): void {
+  if (turn === undefined) return;
+  turn.inviteEligible = false;
+  turn.typedInApp = false;
 }
 
 /**
@@ -384,11 +403,14 @@ export const SCHEDULED_TURN_REFUSAL = 'Not done: a question that runs by itself 
 export const ROUTINE_TURN_REFUSAL = 'Not done: routines are set only in the main private chat with Rais or in a chat of the app, and by leadership. Nothing was changed. Tell the person to ask there.';
 const ROUTINE_HOLDS_KEY = 'Not saved: a routine holds no access key of any feedback. Repeat nothing of it.';
 
+/** What the model hears back for a card that would set the country of the asker's own register entry. */
+const OWN_COUNTRY = 'Nobody can change the country of their own entry in the people register. Somebody else from leadership can do it. Nothing was proposed.';
+
 /** The tools that let the answer ping people; refused in a turn with a file or search results. */
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
 
 /** The tools whose card invites or emails people: none in a turn of a bare tag under somebody else's words. */
-const TAGGED_REFUSED: ReadonlySet<string> = new Set(['linear_invite', 'create_meeting', 'update_meeting']);
+const TAGGED_REFUSED: ReadonlySet<string> = new Set(['linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting']);
 
 /** What the model hears back for one of them. */
 export const TAGGED_TURN_REFUSAL =
@@ -743,6 +765,8 @@ export interface ToolRunnerOptions {
   linear: LinearClient;
   people: People;
   actions: ActionService;
+  /** Who is the owner, a leader or an exec; absent, nobody's Linear access is changed. */
+  register?: Pick<AccessRegister, 'owner' | 'leaders' | 'exec'>;
   /** The people register behind find_people and update_person. */
   store: Store;
   /** Telegram API for the status round messages posted into topics. */
@@ -782,6 +806,8 @@ export interface ToolRunnerOptions {
   /** The button to the asker's own details form; absent while nobody could open the form, and then both details tools are off. */
   details?: Pick<DetailsService, 'open'>;
 }
+
+const alreadyMember = (message: string): ToolOutcome => ok({ status: 'already_member', message: `${message} Nothing changed.` });
 
 /**
  * Runs the model's tool calls for the person asking. Every input is
@@ -966,6 +992,7 @@ export class ToolRunner {
       if (name === 'mention_people') return await this.mentionPeople(parsed.data as ToolInput<'mention_people'>, context);
       if (name === 'poll_non_voters') return await this.pollNonVoters(parsed.data as ToolInput<'poll_non_voters'>, context);
       if (LINEAR_INVITE_TOOLS.has(name)) return await this.proposeInvite(parsed.data as ToolInput<'linear_invite'>, context);
+      if (LINEAR_PEOPLE_TOOLS.has(name)) return await this.proposePeople(peopleCall(name, parsed.data), context, fileTurn);
       if (name === 'update_person') return await this.proposePerson(parsed.data as ToolInput<'update_person'>, context);
       if (NOTION_WRITE_TOOLS.has(name)) return await this.proposeNotion(name, parsed.data, context);
       if (POLL_WRITE_TOOLS.has(name)) return await this.proposePoll(name, parsed.data, context);
@@ -1227,11 +1254,33 @@ export class ToolRunner {
    * Whether a proposed invite is really an entry for the people register: the asker's words hold no address, no word for
    * Linear or an invite and no team key, no project is asked for, and the register has no address to invite.
    */
-  private async registerMeant(input: ToolInput<'linear_invite'>, context: ExecToolContext): Promise<boolean> {
+  private async registerMeant(input: Pick<ToolInput<'linear_invite'>, 'person' | 'project'>, context: ExecToolContext): Promise<boolean> {
     const typed = context.turn?.askerText ?? '';
     if (typed === '' || input.project !== undefined || INVITE_EMAIL.test(input.person) || typed.includes('@') || LINEAR_WORDS.test(typed) || anyQualifierWritten(typed)) return false;
     if ((await this.options.linear.listTeams()).some((team) => writtenIn(typed, team.key, false))) return false;
     return !(await this.options.store.matchRegisterPeople(input.person, { email: false })).some((entry) => entry.email !== null);
+  }
+
+  /** Builds the card that takes somebody's Linear access away or gives it back: in a private chat, on the exec's own words alone. */
+  private async proposePeople(call: PeopleCall, context: ExecToolContext, fileTurn: boolean): Promise<ToolOutcome> {
+    const { linear, people, store, logger, register } = this.options;
+    const refuse = (reason: string, message: string): ToolOutcome => {
+      logger.info({ event: 'linear_people_refused', tool: call.name, reason }, 'linear access change refused');
+      return fail(message);
+    };
+    if (context.chat.type !== 'private') return { ...refuse('group', PEOPLE_PRIVATE_ONLY), fixedReply: PEOPLE_PRIVATE_ONLY };
+    if (!onlyOwnWords(context.turn, fileTurn)) return refuse('not_own_words', PEOPLE_NOT_OWN_WORDS);
+    if (register === undefined) return refuse('off', 'This is not set up here. Nothing was proposed.');
+    const { telegramId, name } = context.asker;
+    const stillExec = (): Promise<boolean> => this.options.actions.execNow(telegramId, context.placement.chatId);
+    const notExec = 'You can no longer change who is in Linear from this chat. Nothing was proposed.';
+    if (!(await stillExec())) return refuse('not_exec', notExec);
+    const drafted = await draftPeopleCard({ linear, access: register, people, store, team: async (team) => (await this.findTeam(team, null)).team }, call, { telegramId, name }, context.turn.askerText ?? '');
+    if ('refused' in drafted) return refuse(drafted.reason, drafted.refused);
+    if ('nothing' in drafted) return ok({ status: 'already_so', message: drafted.nothing });
+    if (!(await stillExec())) return refuse('not_exec', notExec);
+    logger.info({ event: 'linear_people_proposed', kind: drafted.card.kind, workspaces: drafted.card.places.map(({ workspace }) => workspace), left: drafted.card.notes?.length ?? 0 }, 'linear access change proposed');
+    return this.post(drafted.card, context);
   }
 
   /**
@@ -1245,11 +1294,63 @@ export class ToolRunner {
    * Nothing is written until the exec presses the card, and exec is checked again right before the card is posted.
    */
   private async proposeInvite(input: ToolInput<'linear_invite'>, context: ExecToolContext): Promise<ToolOutcome> {
+    const named = input.team === undefined ? [] : [input.team].flat();
+    if (named.length < 2 || context.chat.type !== 'private') {
+      const drafted = await this.draftInvite({ ...input, team: named[0] }, context);
+      if ('already' in drafted) return alreadyMember(drafted.already);
+      return 'card' in drafted ? this.post(drafted.card, context) : drafted;
+    }
+    if (input.project !== undefined) throw new ToolInputError('A project goes with one team only: propose it in a call of its own. Nothing was proposed.');
+    const teams = [...new Map((await Promise.all(named.map(async (team) => (await this.findTeam(team, null)).team))).map((team) => [team.id, team])).values()];
+    const cards: InvitePayload[] = [];
+    const notes: string[] = [];
+    // What the person is in already: whole for the model, and on the card without the name its title has.
+    const already: { note: number; name: string; where: string; lead: string }[] = [];
+    let settled = false;
+    for (const [index, team] of teams.entries()) {
+      const workspace = workspaceOf(team.id);
+      const refusal = await this.inviteRefusal(context, workspace ?? this.options.linear.workspaceLabels?.()[0] ?? null, null);
+      if (refusal !== null) {
+        notes.push(`Not included: ${workspace === null ? '' : `${workspaceShown(workspace)} `}${team.name}, ${refusal.why}.`);
+        continue;
+      }
+      const drafted = await this.draftInvite({ ...input, team: workspace === null ? team.key : `${workspace}:${team.key}` }, context, teams);
+      if ('already' in drafted) {
+        settled = true;
+        const lead = workspace === null ? '' : `${workspaceShown(workspace)}: `;
+        already.push({ note: notes.length, name: drafted.name, where: drafted.where, lead });
+        notes.push(`${lead}${drafted.already}`);
+        continue;
+      }
+      if (!('card' in drafted)) return drafted;
+      if (drafted.card.userId === null && cards.some((card) => card.userId === null && card.workspace === drafted.card.workspace)) {
+        throw new ToolInputError(`An invite takes one team per workspace, and two of these are in ${withShownLabels(workspace ?? 'the same one')}. Ask which one ${index === 1 ? 'comes first' : 'it should be'}; the other can follow once they have joined. Nothing was proposed.`);
+      }
+      cards.push(drafted.card);
+    }
+    const [first, ...further] = cards;
+    if (first === undefined) return settled ? alreadyMember(notes.join(' ')) : this.refuseInvite('other_country', `${notes.join(' ')} Nothing was proposed.`);
+    for (const { note, name, where, lead } of already) if (name === first.personLabel) notes[note] = `${lead}Already in ${where}.`;
+    const places = further.map(({ userId, workspace, teamId, teamName, projectId, projectName, role }) => ({ userId, workspace, teamId, teamName, projectId, projectName, role }));
+    return this.post({ ...first, ...(places.length === 0 ? {} : { further: places }), ...(notes.length === 0 ? {} : { notes }) }, context);
+  }
+
+  private refuseInvite(reason: string, message: string): never {
+    this.options.logger.info({ event: 'linear_invite_refused', reason }, 'linear invite refused');
+    throw new ToolInputError(message);
+  }
+
+  /** Why the asker may not invite or add this person in this workspace, or anybody when it is null, with the rest of a sentence; null when they may. */
+  private async inviteRefusal(context: ExecToolContext, workspace: string | null, person: Invitee | null): Promise<{ reason: PeopleRefusal; why: string } | null> {
+    const { register, store, people } = this.options;
+    const right: PeopleRight = register === undefined ? { allowed: false, reason: 'not_allowed' } : await inviteRight({ access: register, people, store }, context.asker.telegramId, workspace, person);
+    return right.allowed ? null : { reason: right.reason, why: reasonShown(right.reason, null, workspace ?? '') };
+  }
+
+  /** The card of an invite for one place, where the person is already, or why there is none; `asked` are all the teams of the call. */
+  private async draftInvite(input: Omit<ToolInput<'linear_invite'>, 'team'> & { team?: string | undefined }, context: ExecToolContext, asked: readonly LinearTeam[] = []): Promise<{ card: InvitePayload } | { already: string; name: string; where: string } | ToolOutcome> {
     const { store, linear, logger } = this.options;
-    const refuse = (reason: string, message: string): never => {
-      logger.info({ event: 'linear_invite_refused', reason }, 'linear invite refused');
-      throw new ToolInputError(message);
-    };
+    const refuse = (reason: string, message: string): never => this.refuseInvite(reason, message);
     if (await this.registerMeant(input, context)) refuse('people_register', INVITE_IS_REGISTER);
     if (context.chat.type !== 'private') {
       logger.info({ event: 'linear_invite_refused', reason: 'group' }, 'linear invite refused');
@@ -1287,7 +1388,7 @@ export class ToolRunner {
     if (team !== null) {
       const teams = await linear.listTeams();
       const named = teamNamedIn(typed, team, teams);
-      const other = named.kind === 'missing' ? otherTeamIn(typed, team, teams) : undefined;
+      const other = named.kind === 'missing' ? otherTeamIn(typed, team, teams.filter(({ id }) => !asked.some((one) => one.id === id))) : undefined;
       if (other !== undefined) refuse('other_team_named', `The message names team ${other.name}, not ${team.name}. Propose the team the person named, or ask which one. Nothing was proposed.`);
       if (named.kind === 'unclear') refuse('team_unclear', `Team ${team.key} is in more than one Linear workspace (${named.workspaces.join(', ')}). Ask which one, written as WORKSPACE:KEY, for example ${named.workspaces[0]}:${team.key}. Nothing was proposed.`);
     }
@@ -1298,6 +1399,8 @@ export class ToolRunner {
     if (anchorTeamId === null && labels.length > 1) refuse('workspace_unclear', `Name a team or project: Linear has several workspaces (${labels.join(', ')}).`);
     const workspace = anchorTeamId === null ? (labels[0] ?? null) : (workspaceOf(anchorTeamId) ?? labels[0] ?? null);
     const user = anchorTeamId === null ? await linear.findUserByEmail(email) : await linear.findUserInWorkspace(email, anchorTeamId);
+    const refusal = await this.inviteRefusal(context, workspace, { email, userId: user?.id ?? null });
+    if (refusal !== null) refuse(refusal.reason, `Not included: ${workspace === null ? 'Linear' : workspaceShown(workspace)}, ${refusal.why}. Nothing was proposed.`);
     const base = {
       kind: 'linear_invite' as const,
       askerName: context.asker.name,
@@ -1318,7 +1421,7 @@ export class ToolRunner {
       if (free && role === 'guest') refuse('guest_on_free', INVITE_GUEST_ON_FREE);
       logger.info({ event: 'linear_invite_proposed', workspace, existing: false, admin: free }, 'linear invite proposed');
       await stillExec();
-      return this.post({ ...base, role: free ? 'admin' : role, userId: null, personLabel: labelOf(registerName), teamId: team?.id ?? null, teamName: team?.name ?? null, projectId: null, projectName: null }, context);
+      return { card: { ...base, role: free ? 'admin' : role, userId: null, personLabel: labelOf(registerName), teamId: team?.id ?? null, teamName: team?.name ?? null, projectId: null, projectName: null } };
     }
     const name = labelOf(registerName ?? (INVITE_EMAIL.test(user.name.trim()) ? null : user.name));
     if (team === null && project === null) return fail(`${name} already has a Linear account${workspace === null ? '' : ` in ${workspace}`}. Name a team or project to add them to. Nothing was proposed.`);
@@ -1326,12 +1429,13 @@ export class ToolRunner {
     const inTeam = team !== null && (await linear.teamMembers(team.id)).some((member) => member.email.toLowerCase() === email);
     const inProject = project !== null && ((await linear.getProject(project.id))?.members ?? []).some((member) => member.email.toLowerCase() === email);
     if ((team === null || inTeam) && (project === null || inProject)) {
-      return ok({ status: 'already_member', message: `${name} is already in ${[team === null ? null : `team ${team.name}`, project === null ? null : `project ${project.name}`].filter((part) => part !== null).join(' and ')}. Nothing changed.` });
+      const where = [team === null ? null : `team ${team.name}`, project === null ? null : `project ${project.name}`].filter((part) => part !== null).join(' and ');
+      return { already: `${name} is already in ${where}.`, name, where };
     }
     logger.info({ event: 'linear_invite_proposed', workspace, existing: true }, 'linear invite proposed');
     await stillExec();
-    return this.post(
-      {
+    return {
+      card: {
         ...base,
         userId: user.id,
         personLabel: name,
@@ -1340,8 +1444,7 @@ export class ToolRunner {
         projectId: project === null || inProject ? null : project.id,
         projectName: project === null || inProject ? null : project.name,
       },
-      context,
-    );
+    };
   }
 
   /**
@@ -1625,7 +1728,7 @@ export class ToolRunner {
     // From here on the turn holds someone else's file: the same limits as for a file a person forwards.
     turn.untrusted = true;
     turn.fileOpened = true;
-    turn.inviteEligible = false;
+    endOwnWords(turn);
     closePings(turn.pings);
     return { ...ok({ status: 'opened', name: opened.name, notice: CHAT_FILE_NOTICE, ...(opened.note === undefined ? {} : { note: opened.note }) }), file: opened.file };
   }
@@ -1839,6 +1942,7 @@ export class ToolRunner {
       const owners = (await store.matchRegisterPeople(key)).filter((entry) => entry.id !== current?.id && (label === 'email' ? entry.email === key : entry.telegramUsername === key));
       if (owners.length > 0) return fail(`That ${label} already belongs to ${owners[0]?.name ?? 'someone else'}. Nothing was proposed.`);
     }
+    if (await setsOwnCountry({ store, people: this.options.people, register: this.options.register }, context.asker.telegramId, { personId: current?.id ?? null, changes })) return fail(OWN_COUNTRY);
     return this.post(
       {
         kind: 'update_person',
@@ -2514,7 +2618,7 @@ export class ToolRunner {
         if (context.turn) {
           context.turn.untrusted = true;
           context.turn.fileOpened = true;
-          context.turn.inviteEligible = false;
+          endOwnWords(context.turn);
         }
         return ok({ result: result.outcome, content: result.text ?? '' });
     }
@@ -3618,6 +3722,15 @@ function writtenIn(text: string, wanted: string, address: boolean): boolean {
 }
 
 /** The email shape the invite tool takes as an address rather than a register name. */
+function peopleCall(name: ToolName, input: unknown): PeopleCall {
+  if (name === 'linear_remove') {
+    const { person, team } = input as ToolInput<'linear_remove'>;
+    return { name, person, teams: [team].flat() };
+  }
+  const { person, workspaces } = input as ToolInput<'linear_suspend'>;
+  return { name: name as Exclude<PeopleCall['name'], 'linear_remove'>, person, ...(workspaces === undefined ? {} : { workspaces }) };
+}
+
 const INVITE_EMAIL = /^[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+$/;
 /** Most projects read to find one by name. */
 const MAX_PROJECT_LOOKUP = 100;

@@ -45,7 +45,7 @@ export interface ApplicationScanResult {
   firstDelivered: string[];
 }
 
-export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'linear_invite' | 'update_issue' | 'update_issues' | 'linear_batch' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder' | 'save_routine' | 'send_idea' | 'meeting_create' | 'meeting_update' | 'meeting_cancel';
+export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'linear_invite' | 'linear_remove' | 'linear_suspend' | 'linear_reactivate' | 'linear_cancel_invite' | 'update_issue' | 'update_issues' | 'linear_batch' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder' | 'save_routine' | 'send_idea' | 'meeting_create' | 'meeting_update' | 'meeting_cancel';
 
 /** What the action log counts and records: the kinds of cards, and a task the app deletes without a card. */
 export type LoggedKind = PendingKind | 'delete_issue';
@@ -781,6 +781,8 @@ export interface RegisterPerson extends RegisterFields {
   telegramIdByUsername: boolean;
   source: RegisterSource;
   updatedBy: number | null;
+  /** Who last wrote the email; null without one ever written, and when a sync or the start wrote it. */
+  emailBy: number | null;
   createdAt: Date;
   updatedAt: Date;
 }

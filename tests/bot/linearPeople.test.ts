@@ -2,15 +2,18 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import type { Transcriber } from '../../src/model/transcribe';
-import { LinearError, type LinearProject, type LinearUser, type LinearView } from '../../src/linear/types';
+import { LinearError, type LinearProject, type LinearTeam, type LinearUser, type LinearView } from '../../src/linear/types';
 import { cardResultText, type ActionPayload } from '../../src/tools/actions';
-import { guestAsked, INVITE_NOT_TYPED, INVITE_PRIVATE_ONLY, INVITE_UNTRUSTED_TURN, LINEAR_LISTS_PRIVATE, MEMBER_TOOL_REFUSAL, OFFICER_TOOL_REFUSAL } from '../../src/tools/runner';
+import { guestAsked, INVITE_NOT_TYPED, INVITE_PRIVATE_ONLY, INVITE_UNTRUSTED_TURN, LINEAR_LISTS_PRIVATE, MEMBER_TOOL_REFUSAL, newTurnPings, OFFICER_TOOL_REFUSAL, SCHEDULED_TURN_REFUSAL, type TurnFacts } from '../../src/tools/runner';
+import { onlyOwnWords, PEOPLE_NOT_NAMED, PEOPLE_NOT_OWN_WORDS, PEOPLE_PRIVATE_ONLY } from '../../src/tools/peopleTools';
+import { routineRunner } from '../../src/skills/schedule';
 import { FakeLinear, TEAMS, USERS } from '../helpers/fakeLinear';
 import { contextOf } from '../helpers/context';
-import { text, tool, tools } from '../helpers/fakeModel';
-import { createHarness, GROUP_ID, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { message, text, tool, tools } from '../helpers/fakeModel';
+import { createHarness, GROUP_ID, PEOPLE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import type { MemoryStore } from '../helpers/memoryStore';
-import { BOT_INFO, BOT_MENTION, documentMessage, groupText, photoMessage, privateChat, privateText, videoMessage, voiceMessage } from '../helpers/telegram';
+import { ask as askInApp, call as callApp, exchange, heard, MAIN_ROW, speak, start as startApp, uploaded } from '../helpers/webConversations';
+import { BOT_INFO, BOT_MENTION, documentMessage, groupText, photoMessage, privateChat, privateText, videoMessage, voiceMessage, type ShownMessage } from '../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -373,8 +376,8 @@ describe('linear_invite', () => {
   it('names members a project add dropped, masking a name shaped like an address', () => {
     const payload: ActionPayload = { kind: 'linear_invite', askerName: 'Amina', email: MALIKA.email, userId: 'lu-malika', personLabel: 'Malika Linear', workspace: null, teamId: null, teamName: null, projectId: 'proj-x', projectName: 'Spring festival logistics and volunteers', role: 'member' };
     const dropped = 'timur' + '@' + 'example.test';
-    expect(cardResultText(payload, 'done', undefined, undefined, undefined, undefined, [{ target: 'project', name: 'Spring festival logistics and volunteers', outcome: 'added', dropped: ['Dilnoza R.', dropped] }])).toBe(
-      'Added Malika Linear to project Spring festival logistics and volunteers.\nAlso no longer in project Spring festival logistics and volunteers: Dilnoza R., t***@example.test.',
+    expect(cardResultText(payload, 'done', undefined, undefined, undefined, undefined, [{ target: 'project', name: 'Spring festival logistics and volunteers', outcome: 'added', dropped: [dropped, 'Dilnoza R.'] }])).toBe(
+      'Added Malika Linear to project Spring festival logistics and volunteers.\nAlso no longer in project Spring festival logistics and volunteers: t***@example.test, Dilnoza R.',
     );
   });
 
@@ -1144,6 +1147,748 @@ describe('no address from Linear reaches group output or memory', () => {
     const rows = await searchRows();
     expect(rows.some((row) => row.messageId === card.messageId && row.card === true)).toBe(true);
     expect(JSON.stringify(rows)).not.toContain(NEW_EMAIL);
+  });
+});
+
+/** Invented; people.json knows him, so his rank is proven. */
+const RUSTAM = { name: 'Rustam Testov', telegramId: 8500, linearEmail: 'rustam@example.test' };
+const SUSPEND = { name: 'linear_suspend', input: { person: 'Rustam Testov' } };
+const REACTIVATE = { name: 'linear_reactivate', input: { person: 'Rustam Testov' } };
+const remove = (...team: string[]) => ({ name: 'linear_remove', input: { person: 'Rustam Testov', team } });
+
+interface Workspaces {
+  h: Harness;
+  /** The access register the bot runs on; a test changes it as an edit of the file and a restart would. */
+  access: AccessRegister;
+  /** Germany: Rustam is in Events and Operations, with two open tasks. */
+  deOps: FakeLinear;
+  /** Germany Exec & IT: Rustam is in IT alone, with one open task. */
+  deIt: FakeLinear;
+  ukOps: FakeLinear;
+  ukExec: FakeLinear;
+  /** Every change sent to any workspace, as `<label> <method> <id>`. */
+  sent: () => string[];
+}
+
+/** One workspace: Amina, Bek, Rustam and Rais are in every team. */
+function workspace(label: string, teams: LinearTeam[], tasks: [team: LinearTeam, title: string][] = []): FakeLinear {
+  const user = { id: 'lu-rustam', name: RUSTAM.name, email: RUSTAM.linearEmail };
+  const linear = new FakeLinear({
+    teams,
+    users: [...USERS, user],
+    inactive: [],
+    pendingInvites: [],
+    issues: tasks.map(([team, title], index) => ({
+      id: `task-${index}`,
+      identifier: `${team.key}-${index}`,
+      title,
+      url: `https://linear.app/${label.toLowerCase()}/issue/${team.key}-${index}`,
+      dueDate: null,
+      updatedAt: '2026-11-01T10:00:00.000Z',
+      team,
+      state: { id: 'todo', name: 'Todo', type: 'unstarted', position: 1 },
+      assigneeId: user.id,
+      assigneeName: user.name,
+      assigneeEmail: user.email,
+      description: null,
+    })),
+  });
+  linear.freePlan = true;
+  return linear;
+}
+
+/** The four workspaces with Amina as the owner; Bek is an exec, or a leader of `leader`, with `country` in the people register. */
+async function workspaces(options: { leader?: 'DE' | 'UK'; country?: 'DE' | 'UK' | 'Global' | null; webSearchDailyPerUser?: number } = {}): Promise<Workspaces> {
+  const events = { id: 'team-ev', key: 'EV', name: 'Events' };
+  const operations = { id: 'team-ops', key: 'OPS', name: 'Operations' };
+  const it = { id: 'team-it', key: 'IT', name: 'IT' };
+  const deOps = workspace('DE_OPS', [events, operations], [[events, 'Book the hall'], [operations, 'Order tea']]);
+  const deIt = workspace('DE_IT', [it], [[it, 'Renew the domain']]);
+  const ukOps = workspace('UK_OPS', [{ id: 'team-uke', key: 'UKE', name: 'UK Events' }]);
+  const ukExec = workspace('UK_EXEC', [{ id: 'team-ukx', key: 'UKX', name: 'UK Leads' }]);
+  const access: AccessRegister = { ...register(['OPS']), leaders: options.leader === undefined ? [] : [{ telegramId: TG.bek.id, country: options.leader }] };
+  // In the order the client keeps them, by label.
+  const all: [string, FakeLinear][] = [['DE_IT', deIt], ['DE_OPS', deOps], ['UK_EXEC', ukExec], ['UK_OPS', ukOps]];
+  const h = await createHarness({
+    register: access,
+    people: [RUSTAM],
+    linearClient: new WorkspaceLinearClient(all.map(([label, client]) => ({ label, client }))),
+    webSearchDailyPerUser: options.webSearchDailyPerUser ?? 0,
+  });
+  await h.rawStore.insertRegisterPerson({ name: 'Rustam Testov', email: RUSTAM.linearEmail, source: 'card', now: h.now.value });
+  await h.rawStore.insertRegisterPerson({ name: 'Newcomer Test', email: NEW_EMAIL, source: 'card', now: h.now.value });
+  if (options.country !== undefined) await h.rawStore.insertRegisterPerson({ name: 'Bek', telegramId: TG.bek.id, country: options.country, source: 'card', now: h.now.value });
+  return { h, access, deOps, deIt, ukOps, ukExec, sent: () => all.flatMap(([label, { mutations }]) => mutations.map(({ method, args }) => `${label} ${method} ${typeof args[0] === 'string' ? args[0] : (args[0] as { email: string }).email}`)) };
+}
+
+type Presser = typeof TG.amina;
+
+/** `who` writes `said` in the private chat and the model answers with these calls; the cards then waiting there. */
+async function wish(h: Harness, who: Presser, said: string, ...calls: { name: string; input: unknown }[]): Promise<ShownMessage[]> {
+  h.model.script(calls.length === 1 ? tool(calls[0]!.name, calls[0]!.input) : tools(...calls), text('Done.'));
+  await h.send(privateText(who, said));
+  return h.tg.cardsIn(who.id);
+}
+
+/** Presses the card; what it then says. */
+async function pressed(h: Harness, who: Presser, card: ShownMessage): Promise<string> {
+  await h.press(who, card, '✅ Do it');
+  return h.tg.message(who.id, card.messageId).text;
+}
+
+const lastError = (h: Harness): string => errorOf(h, h.model.requests.length - 1);
+/** Runs `change` once, right after the first change of access was sent to this workspace. */
+function afterFirstSuspension(linear: FakeLinear, change: () => void | Promise<void>): void {
+  const suspend = linear.suspendAccount.bind(linear);
+  linear.suspendAccount = async (id, authorize) => {
+    await suspend(id, authorize);
+    await change();
+  };
+}
+/** Changes the country in Bek's entry of the people register. */
+async function moveBek(h: Harness, country: 'DE' | 'UK'): Promise<void> {
+  const entry = (await h.rawStore.findRegisterPersonByContact({ telegramId: TG.bek.id }))!;
+  if (usingPrisma()) await testPrisma().registerPerson.update({ where: { id: entry.id }, data: { country } });
+  else (h.rawStore as MemoryStore).register.set(entry.id, { ...entry, country });
+}
+
+/** Rustam's account in this workspace gets other fields. */
+function changeRustam(linear: FakeLinear, fields: Partial<LinearUser>): void {
+  const at = linear.users.findIndex(({ id }) => id === 'lu-rustam');
+  linear.users[at] = { ...linear.users[at]!, ...fields };
+}
+/** Runs `change` within the next read of this workspace's people, a part of the check of the right to act. */
+function duringNextRightCheck(linear: FakeLinear, change: () => void): void {
+  const read = linear.workspacePeople.bind(linear);
+  linear.workspacePeople = () => {
+    linear.workspacePeople = read;
+    change();
+    return read();
+  };
+}
+const suspendAt = (workspace: string) => ({ name: 'linear_suspend', input: { person: 'Rustam Testov', workspaces: [workspace] } });
+
+describe('one card takes a person out of every workspace', () => {
+  it('names each workspace with the open tasks there, and one press suspends in all four', async () => {
+    const { h, sent, deOps } = await workspaces();
+    const cards = await wish(h, TG.amina, 'take Rustam out of Linear', SUSPEND);
+
+    expect(cards.map((card) => card.text)).toEqual(['Suspend in Linear\n\nRustam Testov (rustam@example.test)\nDE_EXEC_IT: Loses access to the whole workspace. 1 open task stays with them: "Renew the domain".\nDE_OPS_INFOCOM: Loses access to the whole workspace. 2 open tasks stay with them: "Book the hall", "Order tea".\nUK_EXEC: Loses access to the whole workspace. No open tasks.\nUK_OPS: Loses access to the whole workspace. No open tasks.']);
+    expect(sent()).toEqual([]);
+
+    expect(await pressed(h, TG.amina, cards[0]!)).toBe('Rustam Testov (rustam@example.test)\nDE_EXEC_IT: Suspended. 1 open task is still with them.\nDE_OPS_INFOCOM: Suspended. 2 open tasks are still with them.\nUK_EXEC: Suspended.\nUK_OPS: Suspended.\nLetting them back in undoes the suspension.');
+    expect(sent()).toEqual(['DE_IT suspendAccount lu-rustam', 'DE_OPS suspendAccount lu-rustam', 'UK_EXEC suspendAccount lu-rustam', 'UK_OPS suspendAccount lu-rustam']);
+    expect(deOps.inactive).toEqual(['lu-rustam']);
+    expect((await h.actionLog()).map(({ kind, linearIdentifier, outcome }) => [kind, linearIdentifier, outcome])).toEqual([
+      ['linear_suspend', 'workspace:DE_IT', 'done'],
+      ['linear_suspend', 'workspace:DE_OPS', 'done'],
+      ['linear_suspend', 'workspace:UK_EXEC', 'done'],
+      ['linear_suspend', 'workspace:UK_OPS', 'done'],
+    ]);
+  });
+
+  it('lists the titles of open tasks once where places share them, two at most, and counts the rest', async () => {
+    const { h, deOps, deIt } = await workspaces();
+    const titles = ['Book the hall', 'Order tea', 'Print posters', 'Send the call', 'Pay the deposit'];
+    for (const linear of [deOps, deIt]) {
+      const held = linear.issues[0]!;
+      linear.issues.splice(0, linear.issues.length, ...titles.map((title, index) => ({ ...held, id: `task-${index}`, identifier: `${held.team.key}-${index}`, title })));
+    }
+    const [card] = await wish(h, TG.amina, 'take Rustam out of Germany', { name: 'linear_suspend', input: { person: 'Rustam Testov', workspaces: ['DE_IT', 'DE_OPS'] } });
+
+    expect(card!.text).toBe('Suspend in Linear\n\nRustam Testov (rustam@example.test)\nDE_EXEC_IT: Loses access to the whole workspace. 5 open tasks stay with them: "Book the hall", "Order tea" and 3 more.\nDE_OPS_INFOCOM: Loses access to the whole workspace. 5 open tasks stay with them.');
+  });
+
+  it('names the person on each line where Linear calls them by several names', async () => {
+    const { h, deIt } = await workspaces();
+    changeRustam(deIt, { name: 'Rustam T.' });
+    const [card] = await wish(h, TG.amina, 'take Rustam out of Germany', { name: 'linear_suspend', input: { person: 'Rustam Testov', workspaces: ['DE_IT', 'DE_OPS'] } });
+
+    expect(card!.text).toBe('Suspend in Linear\n\nRustam T., Rustam Testov (rustam@example.test)\nIn the register: Rustam Testov\nDE_EXEC_IT: Rustam T. loses access to the whole workspace. 1 open task stays with them: "Renew the domain".\nDE_OPS_INFOCOM: Rustam Testov loses access to the whole workspace. 2 open tasks stay with them: "Book the hall", "Order tea".');
+    expect(await pressed(h, TG.amina, card!)).toBe('Rustam T., Rustam Testov (rustam@example.test)\nIn the register: Rustam Testov\nDE_EXEC_IT: Rustam T. is suspended. 1 open task is still with them.\nDE_OPS_INFOCOM: Rustam Testov is suspended. 2 open tasks are still with them.\nLetting them back in undoes the suspension.');
+  });
+
+  it('leaves the name the title has out of the notes on what is not on the card', async () => {
+    const { h, deOps, ukOps } = await workspaces();
+    deOps.members['team-ops'] = ['lu-amina'];
+    ukOps.users.splice(ukOps.users.findIndex(({ id }) => id === 'lu-rustam'), 1);
+    const [card] = await wish(h, TG.amina, 'take Rustam out of EV, OPS and UKE', remove('EV', 'OPS', 'UKE'));
+
+    expect(card!.text.split('\n').slice(-2)).toEqual(['Not in team Operations (DE_OPS_INFOCOM).', 'Not included: UK_OPS, no account there.']);
+  });
+
+  it.each(['FORBIDDEN', 'INPUT_ERROR', 'REJECTED'])('says of a place Linear refuses with %s that nothing changed there, and does the others', async (code) => {
+    const { h, deIt, sent } = await workspaces();
+    const [card] = await wish(h, TG.amina, 'take Rustam out of Linear', SUSPEND);
+    deIt.failOn.suspendAccount = new LinearError('Linear returned GraphQL errors: secret detail', code);
+
+    expect(await pressed(h, TG.amina, card!)).toBe('Rustam Testov (rustam@example.test)\nDE_EXEC_IT: ⚠️ Linear refused this. Nothing changed.\nDE_OPS_INFOCOM: Suspended. 2 open tasks are still with them.\nUK_EXEC: Suspended.\nUK_OPS: Suspended.\nLetting them back in undoes the suspension.');
+    expect(deIt.inactive).toEqual([]);
+    expect(sent()).toHaveLength(4);
+  });
+
+  it('says of a place whose answer was lost that it may be done, and does the others', async () => {
+    const { h, ukOps, ukExec } = await workspaces();
+    const [card] = await wish(h, TG.amina, 'take Rustam out of Linear', SUSPEND);
+    ukOps.failOn.suspendAccount = new LinearError('no answer', 'NETWORK', { mayHaveWritten: true });
+
+    expect(await pressed(h, TG.amina, card!)).toBe('Rustam Testov (rustam@example.test)\nDE_EXEC_IT: Suspended. 1 open task is still with them.\nDE_OPS_INFOCOM: Suspended. 2 open tasks are still with them.\nUK_EXEC: Suspended.\nUK_OPS: Linear did not answer, so this may be done. Check there before asking again.\nLetting them back in undoes the suspension.');
+    expect(ukExec.inactive).toEqual(['lu-rustam']);
+    expect((await h.actionLog()).map(({ outcome }) => outcome)).toEqual(['done', 'done', 'done', 'unconfirmed']);
+  });
+
+  it('names the person as Linear does on the card and in the result, with the name in the register beside it', async () => {
+    const { h, deIt } = await workspaces();
+    // A name that ends in a period ends its sentence too.
+    changeRustam(deIt, { name: 'Rustam T.' });
+    const [card] = await wish(h, TG.amina, 'suspend Rustam Testov', suspendAt('DE_IT'));
+
+    expect(card!.text).toBe('Suspend in Linear\n\nRustam T. (rustam@example.test)\nIn the register: Rustam Testov\nDE_EXEC_IT: Loses access to the whole workspace. 1 open task stays with them: "Renew the domain".');
+    expect(await pressed(h, TG.amina, card!)).toBe('Rustam T. (rustam@example.test)\nIn the register: Rustam Testov\nDE_EXEC_IT: Suspended. 1 open task is still with them.\nLetting them back in undoes the suspension.');
+  });
+
+  it('asks back with both names when the words fit the register entry and not the name in Linear, unless the address is written', async () => {
+    const { h, deIt } = await workspaces();
+    changeRustam(deIt, { name: 'Malika Karimova' });
+
+    expect(await wish(h, TG.amina, 'suspend Rustam in Germany', suspendAt('DE_IT'))).toEqual([]);
+    expect(lastError(h)).toBe('Linear calls the person with the address rustam@example.test Malika Karimova, the register calls them Rustam Testov. Ask which person they mean, with the email address written in their own message. Nothing was proposed.');
+    const cards = await wish(h, TG.amina, `suspend ${RUSTAM.linearEmail}`, { name: 'linear_suspend', input: { person: RUSTAM.linearEmail, workspaces: ['DE_IT'] } });
+    expect(cards.map((card) => card.text.split('\n').slice(2, 4))).toEqual([['Malika Karimova (rustam@example.test)', 'In the register: Rustam Testov']]);
+  });
+
+  it('says who is suspended already without a card', async () => {
+    const { h, deOps, deIt, ukOps, ukExec } = await workspaces();
+    for (const linear of [deOps, deIt, ukOps, ukExec]) linear.inactive.push('lu-rustam');
+
+    expect(await wish(h, TG.amina, 'take Rustam out of Linear', SUSPEND)).toEqual([]);
+    expect(result(h, 1)).toEqual({ status: 'already_so', message: 'Rustam Testov is already suspended in DE_EXEC_IT. Rustam Testov is already suspended in DE_OPS_INFOCOM. Rustam Testov is already suspended in UK_EXEC. Rustam Testov is already suspended in UK_OPS. Nothing was proposed.' });
+  });
+
+  it('points to canceling the invite for a person who has not accepted it', async () => {
+    const { h, deOps } = await workspaces();
+    deOps.invite('lu-rustam');
+
+    expect(await wish(h, TG.amina, 'suspend Rustam in Germany', { name: 'linear_suspend', input: { person: 'Rustam Testov', workspaces: ['DE_OPS'] } })).toEqual([]);
+    expect(lastError(h)).toBe('Not included: DE_OPS_INFOCOM, Rustam Testov has not accepted the invite yet, ask me to cancel the invite instead. Nothing was proposed.');
+  });
+
+  it('asks back when the name in the message fits two people', async () => {
+    const { h } = await workspaces();
+    await h.rawStore.insertRegisterPerson({ name: 'Rustam Probov', email: 'probov@example.test', source: 'card', now: h.now.value });
+
+    expect(await wish(h, TG.amina, 'take Rustam out of Linear', SUSPEND)).toEqual([]);
+    expect(lastError(h)).toBe('The words of the message fit more than one person: Rustam Testov, Rustam Probov. Ask which one they mean, by full name or email address. Nothing was proposed.');
+  });
+});
+
+describe('the right to change access is read again before every change', () => {
+  it('refuses a person who became an exec between the card and the press', async () => {
+    const { h, access, deOps, sent } = await workspaces({ leader: 'DE' });
+    changeRustam(deOps, { name: 'Rustam T.' });
+    const [card] = await wish(h, TG.bek, 'suspend Rustam in Germany', { name: 'linear_suspend', input: { person: 'Rustam Testov', workspaces: ['DE_OPS'] } });
+    access.leaders = [...access.leaders!, { telegramId: RUSTAM.telegramId, country: 'DE' }];
+
+    expect(await pressed(h, TG.bek, card!)).toBe('Rustam T. (rustam@example.test)\nIn the register: Rustam Testov\nDE_OPS_INFOCOM: Not done, only the owner of Rais can do this for them.');
+    expect(sent()).toEqual([]);
+  });
+
+  it('stops after the first place when the asker is no leader any more', async () => {
+    const { h, access, deIt, sent } = await workspaces({ leader: 'DE' });
+    const [card] = await wish(h, TG.bek, 'take Rustam out of Linear', SUSPEND);
+    afterFirstSuspension(deIt, () => void (access.leaders = []));
+
+    expect(await pressed(h, TG.bek, card!)).toBe('Rustam Testov (rustam@example.test)\nDE_EXEC_IT: Suspended. 1 open task is still with them.\nDE_OPS_INFOCOM: Not done, only the top leadership of Germany can do this.\nLetting them back in undoes the suspension.');
+    expect(sent()).toEqual(['DE_IT suspendAccount lu-rustam']);
+  });
+
+  it('stops after the first place when the asker has left the leadership group', async () => {
+    const { h, deIt, sent } = await workspaces();
+    const [card] = await wish(h, TG.amina, 'take Rustam out of Linear', SUSPEND);
+    afterFirstSuspension(deIt, () => h.revoke(TG.amina));
+
+    expect(await pressed(h, TG.amina, card!)).toBe('Rustam Testov (rustam@example.test)\nDE_EXEC_IT: Suspended. 1 open task is still with them.\nDE_OPS_INFOCOM: Not done, you may no longer do this.\nUK_EXEC: Not done, you may no longer do this.\nUK_OPS: Not done, you may no longer do this.\nLetting them back in undoes the suspension.');
+    expect(sent()).toEqual(['DE_IT suspendAccount lu-rustam']);
+  });
+
+  it.each<[string, { role: string } | { email: string }]>([
+    ['changed the role of the entry', { role: 'Coordinator' }],
+    ['corrected the address, once a sync had linked the account', { email: 'malika.right@example.test' }],
+  ])('refuses an exec a person whose rank rests on an address the exec wrote, also after the owner %s', async (_what, edit) => {
+    const { h, access, deIt, sent } = await workspaces({ country: 'DE' });
+    // Rustam is an exec, and his account here has an address nobody has listed.
+    access.exec = [...access.exec, RUSTAM.telegramId];
+    const unlisted = 'rustam.private@example.test';
+    changeRustam(deIt, { email: unlisted });
+    const refusal = async (): Promise<string> => {
+      const before = h.tg.cardsIn(TG.bek.id).length;
+      expect(await wish(h, TG.bek, `suspend ${unlisted}`, { name: 'linear_suspend', input: { person: unlisted, workspaces: ['DE_IT'] } })).toHaveLength(before);
+      return lastError(h);
+    };
+    const noProof = 'Not included: DE_EXEC_IT, I cannot tell what role Rustam Testov has, so only the owner of Rais can do this. Nothing was proposed.';
+    const malika = (await h.rawStore.insertRegisterPerson({ name: 'Malika Probova', telegramId: 9100, email: 'malika@example.test', source: 'card', now: h.now.value }))!;
+    const update = (fields: object) => ({ name: 'update_person', input: { person: 'Malika Probova', ...fields } });
+
+    await pressed(h, TG.bek, (await wish(h, TG.bek, `Malika Probova has the address ${unlisted}`, update({ email: unlisted }))).at(-1)!);
+    expect(await refusal()).toBe(noProof);
+    await h.rawStore.fillRegisterPerson(malika.id, { linearId: 'DE_IT:lu-rustam' }, h.now.value);
+    await pressed(h, TG.amina, (await wish(h, TG.amina, `Malika Probova: ${Object.values(edit)[0]}`, update(edit))).at(-1)!);
+
+    expect(await h.rawStore.findRegisterPersonByContact({ telegramId: 9100 })).toMatchObject({ ...edit, linearId: 'DE_IT:lu-rustam', updatedBy: TG.amina.id });
+    expect(await refusal()).toBe(noProof);
+    expect(sent()).toEqual([]);
+  });
+
+  it('checks the access of the asker after the right to act on the person, as the last thing before the send', async () => {
+    const { h, deIt, sent } = await workspaces();
+    const [card] = await wish(h, TG.amina, 'suspend Rustam in Germany', suspendAt('DE_IT'));
+    duringNextRightCheck(deIt, () => h.revoke(TG.amina));
+    await pressed(h, TG.amina, card!);
+
+    expect(sent()).toEqual([]);
+  });
+
+  it('posts no card when the asker leaves the leadership group while the card is built', async () => {
+    const { h, deIt } = await workspaces();
+    // Within the minute in which an earlier answer about the membership still stands for everything but a fresh check.
+    duringNextRightCheck(deIt, () => h.tg.setStatus(GROUP_ID, TG.amina.id, 'left'));
+
+    expect(await wish(h, TG.amina, 'suspend Rustam in Germany', suspendAt('DE_IT'))).toEqual([]);
+    expect(h.logs.join('')).toContain('"event":"linear_people_refused","tool":"linear_suspend","reason":"not_exec"');
+  });
+
+  it('runs a card only from the private chat', async () => {
+    const { h, sent } = await workspaces();
+    const [card] = await wish(h, TG.amina, 'suspend Rustam in Germany', suspendAt('DE_IT'));
+    if (usingPrisma()) await testPrisma().pendingAction.updateMany({ data: { chatId: BigInt(GROUP_ID) } });
+    else for (const row of (h.rawStore as MemoryStore).pending.values()) row.chatId = GROUP_ID;
+    await h.press(TG.amina, { ...card!, chatId: GROUP_ID }, '✅ Do it');
+
+    expect(sent()).toEqual([]);
+    expect((await h.actionLog()).map(({ outcome }) => outcome)).toEqual(['failed']);
+  });
+
+  it('runs a card only for somebody who is still an exec, not for one who is only a member by now', async () => {
+    const { h, sent } = await workspaces();
+    const [card] = await wish(h, TG.amina, 'suspend Rustam in Germany', suspendAt('DE_IT'));
+    h.tg.setStatus(DE_MEMBERS, TG.amina.id, 'member');
+    h.revoke(TG.amina);
+    await pressed(h, TG.amina, card!);
+
+    expect(sent()).toEqual([]);
+  });
+
+  it('refuses a removal whose membership is of another team by now', async () => {
+    const { h, deOps, sent } = await workspaces();
+    const [card] = await wish(h, TG.amina, 'take Rustam out of EV', remove('EV'));
+    const read = deOps.account.bind(deOps);
+    deOps.account = async (id) => {
+      const account = await read(id);
+      return account && { ...account, memberships: account.memberships.map((held) => (held.team.key === 'EV' ? { ...held, team: IT } : held)) };
+    };
+
+    expect(await pressed(h, TG.amina, card!)).toBe('Rustam Testov (rustam@example.test)\nDE_OPS_INFOCOM: Not done, this is no longer as the card showed it, ask me again.');
+    expect(sent()).toEqual([]);
+  });
+
+  it('refuses a place whose account has another address than the card', async () => {
+    const { h, deIt, sent } = await workspaces();
+    const [card] = await wish(h, TG.amina, 'take Rustam out of Linear', SUSPEND);
+    changeRustam(deIt, { email: 'somebody.else@example.test' });
+
+    expect(await pressed(h, TG.amina, card!)).toBe('Rustam Testov (rustam@example.test)\nDE_EXEC_IT: Not done, this is no longer as the card showed it, ask me again.\nDE_OPS_INFOCOM: Suspended. 2 open tasks are still with them.\nUK_EXEC: Suspended.\nUK_OPS: Suspended.\nLetting them back in undoes the suspension.');
+    expect(sent()).toEqual(['DE_OPS suspendAccount lu-rustam', 'UK_EXEC suspendAccount lu-rustam', 'UK_OPS suspendAccount lu-rustam']);
+  });
+
+  it('leaves one of the last two active people when both are suspended at once', async () => {
+    const { h, ukExec, sent } = await workspaces();
+    await h.rawStore.insertRegisterPerson({ name: 'Sardor Probov', email: 'sardor@example.test', source: 'card', now: h.now.value });
+    ukExec.users.push({ id: 'lu-sardor', name: 'Sardor Probov', email: 'sardor@example.test' });
+    ukExec.inactive.push('lu-amina', 'lu-bek');
+    const at = { workspaces: ['UK_EXEC'] };
+    const [first] = await wish(h, TG.amina, 'suspend Rustam in UK Exec', { name: 'linear_suspend', input: { person: 'Rustam Testov', ...at } });
+    const second = (await wish(h, TG.amina, 'suspend Sardor in UK Exec', { name: 'linear_suspend', input: { person: 'Sardor Probov', ...at } })).at(-1)!;
+    expect(second.messageId).not.toBe(first!.messageId);
+
+    const texts = await Promise.all([pressed(h, TG.amina, first!), pressed(h, TG.amina, second)]);
+
+    // Which press comes first is open on a real database.
+    const [gone, kept, sentFor] = texts[0].includes('Suspended.') ? ['Rustam Testov', 'Sardor Probov', 'lu-rustam'] : ['Sardor Probov', 'Rustam Testov', 'lu-sardor'];
+    const head = (name: string): string => `${name} (${name === 'Rustam Testov' ? 'rustam' : 'sardor'}@example.test)`;
+    expect([...texts].sort()).toEqual([`${head(gone)}\nUK_EXEC: Suspended.\nLetting them back in undoes the suspension.`, `${head(kept)}\nUK_EXEC: Not done, they are the last active person there.`].sort());
+    expect(sent()).toEqual([`UK_EXEC suspendAccount ${sentFor}`]);
+  });
+});
+
+describe('linear_remove', () => {
+  it('takes a person out of one team, and suspends where the team is the last one', async () => {
+    const { h, deOps, deIt, sent } = await workspaces();
+    const cards = await wish(h, TG.amina, 'take Rustam out of EV and IT', remove('EV', 'IT'));
+
+    expect(cards.map((card) => card.text)).toEqual(['Remove from a Linear team\n\nRustam Testov (rustam@example.test)\nDE_OPS_INFOCOM: Loses access to team Events. 1 open task stays with them: "Book the hall".\nDE_EXEC_IT: Nobody can leave their last team (IT), so this suspends. Loses access to the whole workspace. 1 open task stays with them: "Renew the domain".']);
+    expect(await pressed(h, TG.amina, cards[0]!)).toBe('Rustam Testov (rustam@example.test)\nDE_OPS_INFOCOM: Out of team Events. 1 open task is still with them.\nDE_EXEC_IT: Suspended. 1 open task is still with them.\nLetting them back in undoes the suspension.');
+    expect(sent()).toEqual(['DE_IT suspendAccount lu-rustam', 'DE_OPS removeTeamMembership team-ev/lu-rustam']);
+    expect([deOps.members['team-ev'], deOps.inactive, deIt.members['team-it'], deIt.inactive]).toEqual([['lu-amina', 'lu-bek', 'lu-bot'], [], ['lu-amina', 'lu-bek', 'lu-bot', 'lu-rustam'], ['lu-rustam']]);
+  });
+
+  it('heads the card as a suspension when the last team is all there is', async () => {
+    const { h } = await workspaces();
+    const cards = await wish(h, TG.amina, 'take Rustam out of IT', remove('IT'));
+
+    expect(cards.map((card) => card.text)).toEqual(['Suspend in Linear\n\nRustam Testov (rustam@example.test)\nDE_EXEC_IT: Nobody can leave their last team (IT), so this suspends. Loses access to the whole workspace. 1 open task stays with them: "Renew the domain".']);
+  });
+
+  it('never leaves a person without a team when the other one went away after the card', async () => {
+    const { h, deOps, sent } = await workspaces();
+    const [card] = await wish(h, TG.amina, 'take Rustam out of EV', remove('EV'));
+    deOps.members['team-ops'] = ['lu-amina'];
+
+    expect(await pressed(h, TG.amina, card!)).toBe('Rustam Testov (rustam@example.test)\nDE_OPS_INFOCOM: Not done, it is now their last team there, ask me to suspend instead.');
+    expect(sent()).toEqual([]);
+  });
+
+  it('suspends nobody for leaving the last team who is in another team by the time of the press', async () => {
+    const { h, deIt, sent } = await workspaces();
+    const [card] = await wish(h, TG.amina, 'take Rustam out of IT', remove('IT'));
+    deIt.teams.push({ id: 'team-new', key: 'NEW', name: 'New team' });
+    deIt.members['team-new'] = ['lu-rustam'];
+
+    expect(await pressed(h, TG.amina, card!)).toBe('Rustam Testov (rustam@example.test)\nDE_EXEC_IT: Not done, they are in another team there by now, ask me again.');
+    expect(sent()).toEqual([]);
+  });
+
+  it('lets an exec take a person out of the own team and names who can suspend', async () => {
+    const { h, deOps } = await workspaces({ country: 'DE' });
+    deOps.members['team-ops'] = ['lu-amina', 'lu-rustam'];
+    const cards = await wish(h, TG.bek, 'take Rustam out of EV', remove('EV'));
+
+    expect(cards.map((card) => card.text)).toEqual(['Remove from a Linear team\n\nRustam Testov (rustam@example.test)\nDE_OPS_INFOCOM: Loses access to team Events. 1 open task stays with them: "Book the hall".\nStays in DE_OPS_INFOCOM. Only the top leadership of Germany can suspend there.']);
+  });
+
+  it('refuses an exec to suspend where Rais may not see every team', async () => {
+    const { h, deOps } = await workspaces({ country: 'DE' });
+    deOps.freePlan = false;
+
+    expect(await wish(h, TG.bek, 'suspend Rustam in Germany', { name: 'linear_suspend', input: { person: 'Rustam Testov', workspaces: ['DE_OPS'] } })).toEqual([]);
+    expect(lastError(h)).toBe('Not included: DE_OPS_INFOCOM, Rustam Testov may be in teams I cannot see, only the top leadership of Germany can do this. Nothing was proposed.');
+  });
+});
+
+describe('linear_reactivate and linear_cancel_invite', () => {
+  it('lets a person back in wherever they are suspended, on one card', async () => {
+    const { h, deOps, ukExec, sent } = await workspaces();
+    deOps.inactive.push('lu-rustam');
+    ukExec.inactive.push('lu-rustam');
+    const cards = await wish(h, TG.amina, 'let Rustam back into Linear', REACTIVATE);
+
+    expect(cards.map((card) => card.text)).toEqual(['Let back into Linear\n\nRustam Testov (rustam@example.test)\nDE_OPS_INFOCOM: Gets access back, in Events, Operations.\nUK_EXEC: Gets access back, in UK Leads.\nAlready has access to DE_EXEC_IT.\nAlready has access to UK_OPS.']);
+    expect(await pressed(h, TG.amina, cards[0]!)).toBe('Rustam Testov (rustam@example.test)\nDE_OPS_INFOCOM: Has access again.\nUK_EXEC: Has access again.\nSuspending undoes this.');
+    expect(sent()).toEqual(['DE_OPS reactivateAccount lu-rustam', 'UK_EXEC reactivateAccount lu-rustam']);
+  });
+
+  it('says of a person who has not accepted the invite that there is nothing to let back in', async () => {
+    const { h, deOps } = await workspaces();
+    deOps.invite('lu-rustam');
+
+    expect(await wish(h, TG.amina, 'let Rustam back into Germany', { name: 'linear_reactivate', input: { person: 'Rustam Testov', workspaces: ['DE_OPS'] } })).toEqual([]);
+    expect(lastError(h)).toBe('Not included: DE_OPS_INFOCOM, Rustam Testov has not accepted the invite yet. Nothing was proposed.');
+  });
+
+  it('cancels the open invites of an address on one card', async () => {
+    const { h, deOps, ukOps, sent } = await workspaces();
+    deOps.pendingInvites.push(NEW_EMAIL);
+    ukOps.pendingInvites.push(NEW_EMAIL);
+    const cards = await wish(h, TG.amina, `cancel the invite of ${NEW_EMAIL}`, { name: 'linear_cancel_invite', input: { person: NEW_EMAIL } });
+
+    expect(cards.map((card) => card.text)).toEqual([`Cancel a Linear invite\n\nNewcomer Test (${NEW_EMAIL})\nDE_OPS_INFOCOM: The open invite stops working.\nUK_OPS: The open invite stops working.`]);
+    expect(await pressed(h, TG.amina, cards[0]!)).toBe(`Newcomer Test (${NEW_EMAIL})\nDE_OPS_INFOCOM: The invite is canceled.\nUK_OPS: The invite is canceled.`);
+    expect(sent()).toEqual([`DE_OPS cancelInvite invite/${NEW_EMAIL}`, `UK_OPS cancelInvite invite/${NEW_EMAIL}`]);
+  });
+});
+
+describe("access is changed only on the asker's own words", () => {
+  const SAID = 'suspend Rustam Testov in Linear';
+  const quoted = { message_id: 900, date: 0, chat: privateChat(TG.amina), from: TG.bek, text: SAID };
+
+  it.each<[string, (h: Harness) => Parameters<Harness['send']>[0]]>([
+    ['a document', (h) => {
+      const bytes = Buffer.from('%PDF-1.4\n/Type /Pages\n/Type /Page\n%%EOF', 'latin1');
+      h.tg.addFile('list1', bytes);
+      return documentMessage(TG.amina, privateChat(TG.amina), { id: 'list1', name: 'list.pdf', mime: 'application/pdf', size: bytes.length }, SAID);
+    }],
+    ['a forwarded message', () => privateText(TG.amina, SAID, { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } })],
+    ["a reply to somebody's message", () => privateText(TG.amina, SAID, { reply_to_message: quoted })],
+    ['a quoted part of a message', () => privateText(TG.amina, SAID, { quote: { text: SAID, position: 0 } })],
+  ])('refuses %s', async (_what, update) => {
+    const { h, sent } = await workspaces();
+    h.model.script(tool(SUSPEND.name, SUSPEND.input), text('Done.'));
+    await h.send(update(h));
+
+    expect(lastError(h)).toBe(PEOPLE_NOT_OWN_WORDS);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(sent()).toEqual([]);
+  });
+
+  const turnOf = (facts: Partial<TurnFacts>): TurnFacts => ({ messageId: 1, date: new Date(0), chatTitle: null, stored: [], cards: { posted: 0 }, pings: newTurnPings(), ...facts });
+  it.each<[string, TurnFacts | undefined, fileTurn: boolean, taken: boolean]>([
+    ['a plain message in Telegram', turnOf({ inviteEligible: true }), false, true],
+    ['a typed message in the app', turnOf({ typedInApp: true }), false, true],
+    ['a turn of neither kind', turnOf({}), false, false],
+    ['no turn', undefined, false, false],
+    ['a turn with a file', turnOf({ inviteEligible: true }), true, false],
+    ["a turn that read somebody else's words", turnOf({ inviteEligible: true, othersText: true }), false, false],
+    ["a turn that tags somebody else's message", turnOf({ inviteEligible: true, taggedOthers: true }), false, false],
+    ['a turn that read a public page', turnOf({ inviteEligible: true, untrusted: true }), false, false],
+    ['a routine', turnOf({ typedInApp: true, scheduled: true }), false, false],
+  ])("takes %s for the asker's own words or not", (_what, turn, fileTurn, taken) => {
+    expect(onlyOwnWords(turn, fileTurn)).toBe(taken);
+  });
+
+  function searched() {
+    const found = { type: 'web_search_result' as const, url: 'https://example.org/a', title: 'A page', page_age: null, encrypted_content: 'opaque' };
+    return message([
+      { type: 'server_tool_use', id: 'srvtoolu_1', name: 'web_search', input: { query: 'q' }, caller: { type: 'direct' } },
+      { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_1', caller: { type: 'direct' }, content: [found] },
+    ], 'pause_turn', { server_tool_use: { web_fetch_requests: 0, web_search_requests: 1 } });
+  }
+
+  /** Amina's private chat in the app, with Rustam in one workspace. */
+  async function app(options: Parameters<typeof startApp>[0] = {}, ...before: ReturnType<typeof message>[]) {
+    const s = await startApp({ register: register(['OPS']), linearClient: new WorkspaceLinearClient([{ label: 'DE_IT', client: workspace('DE_IT', [IT]) }]), ...options });
+    await s.h.rawStore.insertRegisterPerson({ name: 'Rustam Testov', email: RUSTAM.linearEmail, source: 'card', now: s.h.now.value });
+    s.h.model.script(...before, tool(SUSPEND.name, SUSPEND.input), text('Done.'));
+    return s;
+  }
+
+  it('takes a message typed in the app', async () => {
+    const s = await app();
+    expect((await askInApp(s, SAID)).status).toBe(200);
+
+    expect(result(s.h, 1)).toEqual({ status: 'awaiting_confirmation' });
+    expect(s.h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(['Suspend in Linear\n\nRustam Testov (rustam@example.test)\nDE_EXEC_IT: Loses access to the whole workspace. No open tasks.']);
+    // The app is told what a line does at its workspace, and reads it from no word of the line.
+    const { cards } = JSON.parse((await callApp(s, 'changes', {})).body) as { cards: { items: { facts: unknown[] }[] }[] };
+    expect(cards.map(({ items }) => items.map(({ facts }) => facts))).toEqual([[[{ label: 'DE_EXEC_IT', value: 'Loses access to the whole workspace. No open tasks.', act: 'suspend' }]]]);
+  });
+
+  it.each<[string, () => Promise<Harness>]>([
+    ['a voice message', async () => {
+      const s = await app(heard(SAID));
+      expect((await speak(s)).status).toBe(200);
+      expect((await callApp(s, 'send', { voice: true, clientId: 'client-0001' })).status).toBe(200);
+      return s.h;
+    }],
+    ['a typed message with a file', async () => {
+      const s = await app();
+      expect((await askInApp(s, SAID, { files: [await uploaded(s, 'the plan')] })).status).toBe(200);
+      return s.h;
+    }],
+    ['a reply to an earlier message', async () => {
+      const s = await app();
+      await exchange(s.h, null, MAIN_ROW, 'ferry main');
+      expect((await askInApp(s, SAID, { reply: { messageId: MAIN_ROW } })).status).toBe(200);
+      return s.h;
+    }],
+    ['a quote of an earlier answer', async () => {
+      const s = await app();
+      await exchange(s.h, null, MAIN_ROW, 'ferry main');
+      expect((await askInApp(s, SAID, { reply: { messageId: MAIN_ROW + 1, quote: 'ferry main answer' } })).status).toBe(200);
+      return s.h;
+    }],
+    ['a turn with a search result', async () => {
+      const s = await app({ webSearchDailyPerUser: 5 }, searched());
+      expect((await askInApp(s, SAID)).status).toBe(200);
+      return s.h;
+    }],
+  ])('refuses %s in the app', async (_what, said) => {
+    expect(lastError(await said())).toBe(PEOPLE_NOT_OWN_WORDS);
+  });
+
+  it('refuses a turn that has a search result in it', async () => {
+    const { h } = await workspaces({ webSearchDailyPerUser: 5 });
+    h.model.script(searched(), tool(SUSPEND.name, SUSPEND.input), text('Done.'));
+    await h.send(privateText(TG.amina, SAID));
+
+    expect(lastError(h)).toBe(PEOPLE_NOT_OWN_WORDS);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+  });
+
+  it('refuses a person the message does not name', async () => {
+    const { h } = await workspaces();
+
+    expect(await wish(h, TG.amina, 'who left this month?', SUSPEND)).toEqual([]);
+    expect(lastError(h)).toBe(PEOPLE_NOT_NAMED);
+  });
+
+  it('answers a group with the fixed line before anything is read in Linear', async () => {
+    const { h, deOps } = await workspaces();
+    h.model.script(tool(SUSPEND.name, SUSPEND.input), text('Done.'));
+    await h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} ${SAID}`));
+
+    expect(h.tg.messagesTo(GROUP_ID).map(({ payload }) => payload.text)).toEqual([PEOPLE_PRIVATE_ONLY]);
+    expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
+    expect(deOps.reads).not.toContain('accountByEmail');
+    expect(deOps.reads).not.toContain('account');
+  });
+
+  it('proposes nothing in a routine', async () => {
+    const { h, sent } = await workspaces();
+    const dueAt = new Date(h.now.value.getTime() - 60_000);
+    await h.rawStore.routines.create(TG.amina.id, { title: 'Clean up', text: SAID, days: [1, 2, 3, 4, 5, 6, 7], minuteOfDay: 540, quiet: false, on: true, dueAt }, 'refuse', h.now.value);
+    h.model.script(tool(SUSPEND.name, SUSPEND.input), text('Done.'));
+    await routineRunner({ answer: { ...h.app.answerDeps, botUsername: () => BOT_INFO.username }, delivery: h.app.delivery }).tick();
+
+    expect(lastError(h)).toBe(SCHEDULED_TURN_REFUSAL);
+    expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
+    expect(sent()).toEqual([]);
+  });
+});
+
+it('writes neither a name nor an address into the logs from the wish to the result', async () => {
+  const { h, deIt } = await workspaces();
+  const [card] = await wish(h, TG.amina, 'take Rustam out of Linear', SUSPEND);
+  deIt.failOn.suspendAccount = new LinearError('Linear returned GraphQL errors', 'FORBIDDEN');
+  await pressed(h, TG.amina, card!);
+
+  const logs = h.logs.join('');
+  expect(logs).toContain('"event":"linear_people_place"');
+  expect(logs).not.toMatch(/rustam|testov/i);
+});
+
+describe('everybody but the owner invites in the own country only', () => {
+  const invite = (...team: string[]) => ({ name: 'linear_invite', input: { person: NEW_EMAIL, team: team.length === 1 ? team[0] : team } });
+
+  it('puts all the workspaces of the owner on one card, and one press invites to each', async () => {
+    const { h, sent } = await workspaces();
+    const cards = await wish(h, TG.amina, `invite ${NEW_EMAIL} to EV, IT, UKE and UKX`, invite('EV', 'IT', 'UKE', 'UKX'));
+
+    expect(cards.map((card) => card.text)).toEqual([`Invite to Linear\n\nNewcomer Test (${NEW_EMAIL})\nDE_OPS_INFOCOM: invite to team Events as admin\nDE_EXEC_IT: invite to team IT as admin\nUK_OPS: invite to team UK Events as admin\nUK_EXEC: invite to team UK Leads as admin`]);
+    expect(await pressed(h, TG.amina, cards[0]!)).toBe(`Newcomer Test (${NEW_EMAIL})\nDE_OPS_INFOCOM: Invited to team Events.\nDE_EXEC_IT: Invited to team IT.\nUK_OPS: Invited to team UK Events.\nUK_EXEC: Invited to team UK Leads.`);
+    expect(sent()).toEqual([`DE_IT inviteToWorkspace ${NEW_EMAIL}`, `DE_OPS inviteToWorkspace ${NEW_EMAIL}`, `UK_EXEC inviteToWorkspace ${NEW_EMAIL}`, `UK_OPS inviteToWorkspace ${NEW_EMAIL}`]);
+  });
+
+  it.each<[string, Parameters<typeof workspaces>[0]]>([
+    ['a UK leader', { leader: 'UK' }],
+    ['a UK exec', { country: 'UK' }],
+    ['an exec whose entry says Global', { country: 'Global' }],
+    ['an exec without an entry', {}],
+  ])('refuses %s an invite to Germany and says who can', async (_who, options) => {
+    const { h, sent } = await workspaces(options);
+
+    expect(await wish(h, TG.bek, `invite ${NEW_EMAIL} to EV`, invite('EV'))).toEqual([]);
+    expect(lastError(h)).toBe('Not included: DE_OPS_INFOCOM, only the top leadership of Germany can do this. Nothing was proposed.');
+    expect(sent()).toEqual([]);
+  });
+
+  it.each<[string, Parameters<typeof workspaces>[0]]>([
+    ['a UK leader', { leader: 'UK' }],
+    ['a UK exec', { country: 'UK' }],
+  ])('keeps the own place of %s and names the foreign one', async (_who, options) => {
+    const { h, sent } = await workspaces(options);
+    const cards = await wish(h, TG.bek, `invite ${NEW_EMAIL} to EV and UKE`, invite('EV', 'UKE'));
+
+    expect(cards.map((card) => card.text)).toEqual([`Invite to Linear\n\nNewcomer Test (${NEW_EMAIL})\nWorkspace: UK_OPS\nTeam: UK Events\nRole: admin\nNot included: DE_OPS_INFOCOM Events, only the top leadership of Germany can do this.`]);
+    await pressed(h, TG.bek, cards[0]!);
+    expect(sent()).toEqual([`UK_OPS inviteToWorkspace ${NEW_EMAIL}`]);
+  });
+
+  it('refuses the press when the country changed after the card', async () => {
+    const { h, sent } = await workspaces({ country: 'DE' });
+    const [card] = await wish(h, TG.bek, `invite ${NEW_EMAIL} to EV`, invite('EV'));
+    await moveBek(h, 'UK');
+
+    expect(await pressed(h, TG.bek, card!)).toBe(`Newcomer Test (${NEW_EMAIL})\nDE_OPS_INFOCOM: Not done, only the top leadership of Germany can do this.`);
+    expect(sent()).toEqual([]);
+    expect(await h.actionLog()).toEqual([{ telegramUserId: TG.bek.id, kind: 'linear_invite', linearIdentifier: 'workspace:DE_OPS', outcome: 'failed' }]);
+  });
+
+  it('refuses the second place when the country changed after the first', async () => {
+    const { h, deOps, sent } = await workspaces({ country: 'DE' });
+    const [card] = await wish(h, TG.bek, `invite ${NEW_EMAIL} to EV and IT`, invite('EV', 'IT'));
+    const send = deOps.inviteToWorkspace.bind(deOps);
+    deOps.inviteToWorkspace = async (wanted) => {
+      const answer = await send(wanted);
+      await moveBek(h, 'UK');
+      return answer;
+    };
+
+    expect(await pressed(h, TG.bek, card!)).toBe(`Newcomer Test (${NEW_EMAIL})\nDE_OPS_INFOCOM: Invited to team Events.\nDE_EXEC_IT: Not done, only the top leadership of Germany can do this.`);
+    expect(sent()).toEqual([`DE_OPS inviteToWorkspace ${NEW_EMAIL}`]);
+  });
+
+  it('lets a leader add the own account to a team, and no exec, before the card and at the press', async () => {
+    const { h, access, deIt, sent } = await workspaces({ leader: 'DE', country: 'DE' });
+    deIt.members['team-it'] = ['lu-amina', 'lu-rustam'];
+    const own = PEOPLE.byTelegramId(TG.bek.id)!.linearEmail;
+    const add = { name: 'linear_invite', input: { person: own, team: 'IT' } };
+    const cards = await wish(h, TG.bek, `add me, ${own}, to IT in Linear`, add);
+    expect(cards.map((card) => card.text.split('\n')[0])).toEqual(['Add in Linear']);
+    access.leaders = [];
+
+    expect(await pressed(h, TG.bek, cards[0]!)).toBe('Bek N. (bek@uzsu.example)\nDE_EXEC_IT: Not done, you cannot add your own account, only the top leadership of Germany can do this.');
+    const before = h.tg.cardsIn(TG.bek.id).length;
+    expect(await wish(h, TG.bek, `add me, ${own}, to IT in Linear`, add)).toHaveLength(before);
+    expect(lastError(h)).toBe('Not included: DE_EXEC_IT, you cannot add your own account, only the top leadership of Germany can do this. Nothing was proposed.');
+    expect(sent()).toEqual([]);
+  });
+
+  it('logs the workspace of each team a person is added to', async () => {
+    const { h, deIt, ukOps } = await workspaces();
+    deIt.members['team-it'] = ukOps.members['team-uke'] = ['lu-amina'];
+    const [card] = await wish(h, TG.amina, 'add Rustam to IT and UKE in Linear', { name: 'linear_invite', input: { person: 'Rustam Testov', team: ['IT', 'UKE'] } });
+    await pressed(h, TG.amina, card!);
+
+    expect((await h.actionLog()).map(({ linearIdentifier }) => linearIdentifier)).toEqual(['workspace:DE_IT team:IT', 'workspace:UK_OPS team:UK Events']);
+  });
+
+  it('names on the card the team the person is in already', async () => {
+    const { h, deOps } = await workspaces();
+    deOps.members['team-ops'] = ['lu-amina'];
+    const [card] = await wish(h, TG.amina, 'add Rustam to EV and OPS in Linear', { name: 'linear_invite', input: { person: 'Rustam Testov', team: ['EV', 'OPS'] } });
+
+    expect(card!.text.split('\n')).toContain('DE_OPS_INFOCOM: Already in team Events.');
+  });
+
+  it('refuses an exec to take a person out of an own team in the other country', async () => {
+    const { h, sent } = await workspaces({ country: 'UK' });
+
+    expect(await wish(h, TG.bek, 'take Rustam out of EV', remove('EV'))).toEqual([]);
+    expect(lastError(h)).toBe('Not included: DE_OPS_INFOCOM Events, only the top leadership of Germany can do this. Nothing was proposed.');
+    expect(sent()).toEqual([]);
+  });
+
+  it('lets nobody but the owner change the country of the own register entry, before the card and at the press', async () => {
+    const { h } = await workspaces({ country: 'DE' });
+    const country = (who: string, to: string) => ({ name: 'update_person', input: { person: who, country: to } });
+    const countries = async () => (await h.rawStore.findRegisterPeople({ limit: 50 })).filter(({ name }) => ['Amina', 'Bek', 'Second Bek'].includes(name)).map(({ name, country: held }) => [name, held]).sort();
+    await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: TG.amina.id, country: 'DE', source: 'card', now: h.now.value });
+
+    expect(await wish(h, TG.bek, 'move me to the UK', country('Bek', 'UK'))).toEqual([]);
+    expect(lastError(h)).toBe('Nobody can change the country of their own entry in the people register. Somebody else from leadership can do it. Nothing was proposed.');
+
+    const own = PEOPLE.byTelegramId(TG.bek.id)!.linearEmail;
+    const second = (await h.rawStore.insertRegisterPerson({ name: 'Second Bek', country: 'DE', source: 'card', now: h.now.value }))!;
+    // A card that writes the address people.json has for Bek makes the entry his own.
+    expect(await wish(h, TG.bek, `Second Bek is ${own}, in the UK`, { name: 'update_person', input: { person: 'Second Bek', email: own, country: 'UK' } })).toEqual([]);
+    expect(lastError(h)).toBe('Nobody can change the country of their own entry in the people register. Somebody else from leadership can do it. Nothing was proposed.');
+
+    // Here the entry gets that address between the card and the press.
+    const [card] = await wish(h, TG.bek, 'move Second Bek to the UK', country('Second Bek', 'UK'));
+    await h.rawStore.fillRegisterPerson(second.id, { email: own }, h.now.value);
+    expect(await pressed(h, TG.bek, card!)).toBe('Second Bek: ⚠️ Not saved: you cannot change the country of your own entry. Somebody else from leadership can do it.');
+
+    const [owners] = await wish(h, TG.amina, 'move me to the UK', country('Amina', 'UK'));
+    await pressed(h, TG.amina, owners!);
+    expect(await countries()).toEqual([['Amina', 'UK'], ['Bek', 'DE'], ['Second Bek', 'DE']]);
+  });
+
+  it('suspends in the own country of a leader and names the places left out', async () => {
+    const { h, sent } = await workspaces({ leader: 'UK' });
+    const cards = await wish(h, TG.bek, 'take Rustam out of Linear', SUSPEND);
+
+    expect(cards.map((card) => card.text)).toEqual(['Suspend in Linear\n\nRustam Testov (rustam@example.test)\nUK_EXEC: Loses access to the whole workspace. No open tasks.\nUK_OPS: Loses access to the whole workspace. No open tasks.\nNot included: DE_EXEC_IT, only the top leadership of Germany can do this.\nNot included: DE_OPS_INFOCOM, only the top leadership of Germany can do this.']);
+    await pressed(h, TG.bek, cards[0]!);
+    expect(sent()).toEqual(['UK_EXEC suspendAccount lu-rustam', 'UK_OPS suspendAccount lu-rustam']);
   });
 });
 

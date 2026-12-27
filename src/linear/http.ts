@@ -12,6 +12,7 @@ import {
   type InviteOutcome,
   type IssueQuery,
   type IssueUpdate,
+  type LinearAccount,
   type LinearClient,
   type LinearComment,
   type LinearIssue,
@@ -23,11 +24,14 @@ import {
   type LinearUser,
   type LinearView,
   type NewIssue,
+  type OpenInvite,
   type ProjectAddResult,
   type ProjectQuery,
   type SubIssues,
+  type TeamMembership,
   type UserTeams,
   type WorkspaceInvite,
+  type WorkspacePeople,
 } from './types';
 
 export const LINEAR_ENDPOINT = 'https://api.linear.app/graphql';
@@ -66,6 +70,9 @@ const inviteLock = new KeyedLock();
 
 /** The grant mutations; each is sent only through `grant`, which owns the exec check and the may-have-written mark. */
 type GrantMutation = 'teamMembershipCreate' | 'projectUpdate' | 'organizationInviteCreate';
+
+/** The mutations on a person's access, each sent through `mutate`. */
+type AccessMutation = 'teamMembershipDelete' | 'userSuspend' | 'userUnsuspend' | 'organizationInviteDelete';
 
 /** What a grant sends, or 'already' when the read before the send found the user in place and nothing is written. */
 type GrantVariables = Record<string, unknown> | 'already';
@@ -624,37 +631,147 @@ export class HttpLinearClient implements LinearClient {
     return organization.subscription === null && trialEnds <= this.now().getTime();
   }
 
-  /** 'existing' when a user (active or not) has the address, 'pending' when an open invite does, else null. */
+  /**
+   * 'pending' when an open invite has the address, 'existing' when an account has it, else null. An account that is not
+   * active and whose invite expired never joined: it counts as nobody, so that the person can be invited again.
+   */
   private async knownAddress(email: string): Promise<'existing' | 'pending' | null> {
+    const invites = invitesTo(email, await this.everyPage((after) => this.invitesPage(after)));
+    if (this.stillOpen(invites).length > 0) return 'pending';
     const wanted = email.toLowerCase();
-    const users = await this.request<{ users?: { nodes?: unknown[] } }>(
+    const data = await this.request<{ users?: { nodes?: unknown[] } }>(
       `query InviteUser($email: String!) {
-         users(filter: { email: { eqIgnoreCase: $email } }, includeDisabled: true, first: 5) { nodes { id email } }
+         users(filter: { email: { eqIgnoreCase: $email } }, includeDisabled: true, first: 5) { nodes { id email active } }
        }`,
       { email },
     );
-    if ((users.users?.nodes ?? []).some((node) => str(asObject(node)?.email)?.toLowerCase() === wanted)) return 'existing';
-    const now = this.now().getTime();
-    let after: string | null = null;
-    for (;;) {
-      const data: { organizationInvites?: { nodes?: unknown[]; pageInfo?: unknown } } = await this.request(
-        `query OpenInvites($after: String) {
-           organizationInvites(first: 100, after: $after) { nodes { email acceptedAt expiresAt } pageInfo { hasNextPage endCursor } }
+    const holders = (data.users?.nodes ?? []).map(asObject).filter((node) => str(node?.email)?.toLowerCase() === wanted);
+    return holders.some((node) => node?.active !== false || !neverJoined(invites)) ? 'existing' : null;
+  }
+
+  async account(userId: string): Promise<LinearAccount | null> {
+    // One reading per page: the last one stands, so a person suspended between two pages is not read as active.
+    const readings: { person: PersonFields; invites: unknown }[] = [];
+    try {
+      const nodes = await this.everyPage(async (after) => {
+        const data = await this.request<{ user?: unknown; organizationInvites?: unknown }>(
+          `query Account($id: String!, $after: String) {
+             user(id: $id) {
+               id name email active app
+               teamMemberships(first: 100, after: $after) { nodes { id team { id key name } } pageInfo { hasNextPage endCursor } }
+             }
+             organizationInvites(first: 100) { nodes { id email acceptedAt expiresAt } pageInfo { hasNextPage endCursor } }
+           }`,
+          { id: userId, after },
+        );
+        readings.push({ person: parsePerson(data.user), invites: data.organizationInvites });
+        return asObject(data.user)?.teamMemberships;
+      });
+      const { person, invites } = readings.at(-1)!;
+      // Only an account that is not active needs the invites after the first page.
+      const kept = person.active ? [] : invitesTo(person.email, await this.everyPage((after) => (after === null ? Promise.resolve(invites) : this.invitesPage(after))));
+      const invited = neverJoined(kept);
+      return { ...person, invited, inviteOpen: invited && this.stillOpen(kept).length > 0, memberships: nodes.map(parseMembership) };
+    } catch (error) {
+      if (error instanceof LinearError && error.code === 'NOT_FOUND') return null;
+      throw error;
+    }
+  }
+
+  async accountByEmail(email: string): Promise<LinearAccount | null> {
+    const wanted = email.trim().toLowerCase();
+    const data = await this.request<{ users?: { nodes?: unknown } }>(
+      `query AccountByEmail($email: String!) {
+         users(filter: { email: { eqIgnoreCase: $email } }, includeDisabled: true, first: 5) { nodes { id email } }
+       }`,
+      { email: wanted },
+    );
+    const nodes = data.users?.nodes;
+    if (!Array.isArray(nodes)) throw unreadable('users');
+    const ids = nodes.flatMap((node) => (str(asObject(node)?.email)?.toLowerCase() === wanted ? [str(asObject(node)?.id)] : []));
+    if (ids.length === 0) return null;
+    // Two accounts with one address name nobody.
+    if (ids.length > 1 || ids[0] == null) throw unreadable('users');
+    return this.account(ids[0]);
+  }
+
+  async workspacePeople(): Promise<WorkspacePeople> {
+    let viewerId = '';
+    const nodes = await this.everyPage(async (after) => {
+      const data = await this.request<{ viewer?: unknown; users?: unknown }>(
+        `query ActivePeople($after: String) {
+           viewer { id }
+           users(filter: { active: { eq: true } }, first: 100, after: $after) { nodes { id name email active app } pageInfo { hasNextPage endCursor } }
          }`,
         { after },
       );
-      for (const node of data.organizationInvites?.nodes ?? []) {
-        const object = asObject(node);
-        if (str(object?.email)?.toLowerCase() !== wanted || str(object?.acceptedAt) !== null) continue;
-        const expires = str(object?.expiresAt);
-        if (expires === null || Date.parse(expires) > now) return 'pending';
-      }
-      const info = asObject(data.organizationInvites?.pageInfo);
-      const next = str(info?.endCursor);
-      if (info?.hasNextPage !== true || next === null) break;
-      after = next;
+      viewerId = str(asObject(data.viewer)?.id) ?? '';
+      return data.users;
+    });
+    if (viewerId === '') throw unreadable('viewer');
+    const active = nodes.flatMap((node): LinearUser[] => {
+      const user = parseUser(node);
+      if (user === null || asObject(node)?.active !== true) return [];
+      // Counted as a person only when Linear says it is not an application.
+      return [asObject(node)?.app === false ? user : { ...user, app: true }];
+    });
+    return { viewerId, active };
+  }
+
+  async openInvites(email: string): Promise<OpenInvite[]> {
+    return this.stillOpen(invitesTo(email, await this.everyPage((after) => this.invitesPage(after)))).map(({ id, email: address }) => ({ id, email: address }));
+  }
+
+  private async invitesPage(after: string | null): Promise<unknown> {
+    const data = await this.request<{ organizationInvites?: unknown }>(
+      `query OpenInvitesOf($after: String) {
+         organizationInvites(first: 100, after: $after) { nodes { id email acceptedAt expiresAt } pageInfo { hasNextPage endCursor } }
+       }`,
+      { after },
+    );
+    return data.organizationInvites;
+  }
+
+  private stillOpen(invites: readonly KeptInvite[]): KeptInvite[] {
+    const now = this.now().getTime();
+    return invites.filter(({ accepted, expiresAt }) => !accepted && (expiresAt === null || Date.parse(expiresAt) > now));
+  }
+
+  /** Every node of a paged list. A page that does not say whether more follow is an error, never the end of the list. */
+  private async everyPage(page: (after: string | null) => Promise<unknown>): Promise<unknown[]> {
+    const all: unknown[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const connection = asObject(await page(after));
+      const info = asObject(connection?.pageInfo);
+      if (!Array.isArray(connection?.nodes) || typeof info?.hasNextPage !== 'boolean') throw unreadable('list');
+      all.push(...(connection.nodes as unknown[]));
+      if (!info.hasNextPage) return all;
+      after = str(info.endCursor);
+      if (after === null) throw unreadable('list');
     }
-    return null;
+  }
+
+  removeTeamMembership(membershipId: string, authorize: Authorize): Promise<void> {
+    // Without alsoLeaveParentTeams, so only the named team is left.
+    return this.changeAccess('teamMembershipDelete', membershipId, authorize);
+  }
+
+  suspendAccount(userId: string, authorize: Authorize): Promise<void> {
+    return this.changeAccess('userSuspend', userId, authorize);
+  }
+
+  reactivateAccount(userId: string, authorize: Authorize): Promise<void> {
+    return this.changeAccess('userUnsuspend', userId, authorize);
+  }
+
+  cancelInvite(inviteId: string, authorize: Authorize): Promise<void> {
+    return this.changeAccess('organizationInviteDelete', inviteId, authorize);
+  }
+
+  private async changeAccess(mutation: AccessMutation, id: string, authorize: Authorize): Promise<void> {
+    const data = await this.mutate<unknown>(`mutation ChangeAccess($id: String!) { ${mutation}(id: $id) { success } }`, { id }, authorize);
+    settle(mutation, asObject(asObject(data)?.[mutation])?.success);
   }
 
   async updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void> {
@@ -839,7 +956,7 @@ export class HttpLinearClient implements LinearClient {
   }
 
   /**
-   * One issue mutation (issueCreate, issueUpdate, issueDelete, issueUnarchive, commentCreate). `authorize` is the last await before every send
+   * One issue mutation (issueCreate, issueUpdate, issueDelete, issueUnarchive, commentCreate) or one on a person's access. `authorize` is the last await before every send
    * attempt, the retry after a rate limit included; a false answer throws ACCESS_LAPSED with nothing sent. A failure after the send whose outcome is unknown carries `mayHaveWritten`.
    */
   private async mutate<T>(query: string, variables: Record<string, unknown>, authorize: Authorize | undefined): Promise<T> {
@@ -859,7 +976,7 @@ export class HttpLinearClient implements LinearClient {
    * One GraphQL call. A rate-limited answer (HTTP 429, or a GraphQL error
    * coded RATELIMITED) is waited out once and repeated; a second refusal is
    * thrown for the caller to handle. Mutations never go through here: grants
-   * are sent by `grant`, issue mutations by `mutate`.
+   * are sent by `grant`, issue mutations and those on a person's access by `mutate`.
    */
   private async request<T>(query: string, variables: Record<string, unknown>): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
@@ -1037,6 +1154,48 @@ function parseUser(value: unknown): LinearUser | null {
 function parseMember(value: unknown): LinearMember | null {
   const user = parseUser(value);
   return user ? { ...user, active: asObject(value)?.active !== false } : null;
+}
+
+function unreadable(what: string): LinearError {
+  return new LinearError(`unexpected ${what} answer`, 'BAD_RESPONSE');
+}
+
+/** An invite as Linear keeps it, accepted and expired ones included. */
+interface KeptInvite extends OpenInvite {
+  accepted: boolean;
+  expiresAt: string | null;
+}
+
+function invitesTo(email: string, invites: readonly unknown[]): KeptInvite[] {
+  const wanted = email.trim().toLowerCase();
+  return invites.flatMap((node) => {
+    const invite = asObject(node);
+    const address = str(invite?.email);
+    if (address?.toLowerCase() !== wanted) return [];
+    const id = str(invite?.id);
+    if (id === null) throw unreadable('organizationInvites');
+    return [{ id, email: address, accepted: str(invite?.acceptedAt) !== null, expiresAt: str(invite?.expiresAt) }];
+  });
+}
+
+/** Whether an account that is not active was invited and never joined; one that accepted any invite was suspended since. */
+const neverJoined = (invites: readonly KeptInvite[]): boolean => invites.length > 0 && !invites.some(({ accepted }) => accepted);
+
+type PersonFields = Omit<LinearAccount, 'memberships' | 'invited' | 'inviteOpen'>;
+
+/** The person fields of an account; one that is missing is an error, since rights are decided on them. */
+function parsePerson(value: unknown): PersonFields {
+  const user = parseUser(value);
+  const node = asObject(value);
+  if (user === null || typeof node?.active !== 'boolean' || typeof node.app !== 'boolean') throw unreadable('user');
+  return { id: user.id, name: user.name, email: user.email, active: node.active, app: node.app };
+}
+
+function parseMembership(value: unknown): TeamMembership {
+  const id = str(asObject(value)?.id);
+  const team = parseTeam(asObject(value)?.team);
+  if (id === null || team === null) throw unreadable('teamMemberships');
+  return { id, team };
 }
 
 function parseDate(value: unknown): string | null {

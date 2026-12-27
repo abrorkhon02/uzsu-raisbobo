@@ -45,4 +45,38 @@ describe('the composite client routes the people tools by workspace', () => {
     expect(de.mutations.at(-1)).toEqual({ method: 'inviteToWorkspace', args: [{ email: 'new@example.test', role: 'guest' }] });
     await expect(composite.inviteToWorkspace({ email: 'x@example.test', role: 'member' })).rejects.toMatchObject({ code: 'unknown_workspace' });
   });
+
+  it('reads an account and sends each change of access in the workspace its id names, with every id prefixed', async () => {
+    const one = { id: 'team-1', key: 'ONE', name: 'One' };
+    const users = [{ id: 'u-1', name: 'Bek', email: 'bek@example.test' }];
+    const [a, b] = [new FakeLinear({ teams: [one], users: [...users], pendingInvites: ['new@example.test'] }), new FakeLinear({ teams: [one], users: [...users], pendingInvites: ['new@example.test'] })];
+    const both = new WorkspaceLinearClient([
+      { label: 'DE_IT', client: a },
+      { label: 'UK_OPS', client: b },
+    ]);
+    const yes = () => Promise.resolve(true);
+
+    const bek = { id: 'UK_OPS:u-1', name: 'Bek', email: 'bek@example.test', active: true, invited: false, inviteOpen: false, app: false, memberships: [{ id: 'UK_OPS:team-1/u-1', team: { ...one, id: 'UK_OPS:team-1' } }] };
+    expect(await both.accountByEmail('bek@example.test', 'uk_ops')).toEqual(bek);
+    expect(await both.account('UK_OPS:u-1')).toEqual(bek);
+    expect(await both.workspacePeople('UK_OPS')).toEqual({ viewerId: 'UK_OPS:lu-bot', active: [{ id: 'UK_OPS:u-1', name: 'Bek', email: 'bek@example.test' }] });
+    expect(await both.openInvites('new@example.test', 'UK_OPS')).toEqual([{ id: 'UK_OPS:invite/new@example.test', email: 'new@example.test' }]);
+
+    await both.suspendAccount('UK_OPS:u-1', yes);
+    // Asked again at once: the suspension shows, so no answer came out of the ten-minute cache of addresses.
+    expect(await both.accountByEmail('bek@example.test', 'UK_OPS')).toMatchObject({ active: false });
+    await both.reactivateAccount('UK_OPS:u-1', yes);
+    await both.removeTeamMembership('UK_OPS:team-1/u-1', yes);
+    await both.cancelInvite('UK_OPS:invite/new@example.test', yes);
+    await expect(both.suspendAccount('UK_OPS:u-1', () => Promise.resolve(false))).rejects.toMatchObject({ code: 'ACCESS_LAPSED' });
+
+    expect(b.mutations).toEqual([
+      { method: 'suspendAccount', args: ['u-1'] },
+      { method: 'reactivateAccount', args: ['u-1'] },
+      { method: 'removeTeamMembership', args: ['team-1/u-1'] },
+      { method: 'cancelInvite', args: ['invite/new@example.test'] },
+    ]);
+    expect(a.mutations).toEqual([]);
+    await expect(both.accountByEmail('bek@example.test')).rejects.toMatchObject({ code: 'unknown_workspace' });
+  });
 });

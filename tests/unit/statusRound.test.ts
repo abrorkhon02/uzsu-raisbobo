@@ -50,6 +50,7 @@ function person(over: Partial<RegisterPerson> = {}): RegisterPerson {
     telegramIdByUsername: false,
     source: 'card',
     updatedBy: null,
+    emailBy: null,
     createdAt: new Date(0),
     updatedAt: new Date(0),
     ...over,

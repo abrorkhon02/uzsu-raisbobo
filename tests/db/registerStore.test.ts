@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaStore } from '../../src/store/prismaStore';
+import type { RegisterFields } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
 
 const prisma = testPrisma();
@@ -15,6 +16,8 @@ afterAll(async () => {
 const NOW = new Date('2026-12-01T10:00:00.000Z');
 const CHAT = -1001234567890;
 const ACTIONS = ['3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f601', '3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f602'] as const;
+
+const EMAIL_ACTIONS = [1, 2, 3, 4].map((n) => `3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f61${n}`);
 
 async function runningAction(id: string): Promise<void> {
   await store.createPending({ id, telegramUserId: 5_123_456_789, chatId: CHAT, kind: 'update_person', payload: {}, createdAt: NOW, expiresAt: new Date(NOW.getTime() + 600_000) });
@@ -147,6 +150,26 @@ describe('register table constraints', () => {
 
     expect(await store.getPending(ACTIONS[0])).toMatchObject({ state: 'running', payload: {} });
     expect((await store.getPending(ACTIONS[1]))?.payload).toEqual({ end: 'done', results: [{ what: 'Change in the people register', title: 'Malika', state: 'done' }] });
+  });
+
+  it('keeps who wrote the email: the card that changes it, not one that changes the role or repeats the address, and nobody after a sync', async () => {
+    for (const id of EMAIL_ACTIONS) await runningAction(id);
+    const person = (await store.insertRegisterPerson({ name: 'Malika', source: 'linear', now: NOW }))!;
+    const emailBy = async (id = person.id) => (await store.getRegisterPerson(id))!.emailBy;
+    const card = (action: number, updatedBy: number, personId: string | null, before: Partial<RegisterFields>, after: Partial<RegisterFields>) =>
+      store.applyRegisterChange({ actionId: EMAIL_ACTIONS[action]!, personId, before, after, updatedBy, now: NOW });
+
+    expect(await store.fillRegisterPerson(person.id, { email: 'malika.sync@example.test' }, NOW)).toBe(true);
+    expect(await emailBy()).toBeNull();
+    expect(await card(0, 5, person.id, { email: 'malika.sync@example.test' }, { email: 'malika@example.test' })).toBe('done');
+    expect(await emailBy()).toBe(5);
+    expect(await card(1, 6, person.id, { role: null }, { role: 'Coordinator' })).toBe('done');
+    expect(await emailBy()).toBe(5);
+    expect(await card(2, 7, person.id, {}, { email: 'Malika@example.test', team: 'Events' })).toBe('done');
+    expect(await store.getRegisterPerson(person.id)).toMatchObject({ email: 'malika@example.test', role: 'Coordinator', team: 'Events', updatedBy: 7, emailBy: 5 });
+
+    expect(await card(3, 8, null, {}, { name: 'Nodira', email: 'nodira@example.test' })).toBe('done');
+    expect(await emailBy((await store.findRegisterPersonByContact({ email: 'nodira@example.test' }))!.id)).toBe(8);
   });
 
   it('refuses an insert, a fill and a card holding an @ outside the email without touching the row', async () => {

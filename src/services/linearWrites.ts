@@ -6,6 +6,7 @@ import { LinearError, type Authorize, type LinearClient } from '../linear/types'
 import { logError, type Logger } from '../logger';
 import type { ActionLogEntry, PendingAction, Store } from '../store/types';
 import type { ActionPayload, BatchPayload, BatchStep, ExecutionResult, FoundNote, LinearNote } from '../tools/actions';
+import { isPeopleAction } from '../tools/peopleSchemas';
 
 // The one owner of two rules about a confirmed Linear change: whether it may be
 // written now, and under which id a new issue or comment is sent. Single cards,
@@ -43,13 +44,13 @@ export interface WriteGateDeps {
  *
  * - an officer is still linked, under the daily cap and a member of the change's current team, and a new assignee is in
  *   that team; otherwise it throws LinearRejection with the reason, also when a check cannot be made;
- * - an invite or a grant is written only for an exec, from a private chat;
+ * - an invite, a grant or another change of somebody's access is written only for an exec, from a private chat;
  * - the asker still holds the role the run started with. This is read last and wins over an officer's refusal: false,
  *   which the client turns into ACCESS_LAPSED.
  */
 export function writeGate(deps: WriteGateDeps, row: WriteRow, change: ActionPayload, runRole: AskerRole): Authorize {
   return async () => {
-    if (change.kind === 'linear_invite' && (runRole !== 'exec' || row.chatId <= 0)) return false;
+    if ((change.kind === 'linear_invite' || isPeopleAction(change)) && (runRole !== 'exec' || row.chatId <= 0)) return false;
     const refusal = runRole === 'officer' ? await officerRefusal(deps, row, change) : null;
     if ((await deps.role()) !== runRole) return false;
     if (refusal !== null) {

@@ -7,12 +7,17 @@ import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { HELD_WRITTEN, redactAddresses, withHeldTitles } from '../format/cardAddresses';
 import { filterLinks, filterPlainLinks, linkAllowed, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
-import { LinearError, type LinearClient, type LinearIssue } from '../linear/types';
+import { LinearError, refusedByLinear, type LinearClient, type LinearIssue } from '../linear/types';
 import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerChange, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
 import { applyInvitees, MeetingError, mayManage, startProblem, titleProblem, type Meetings } from '../calendar/meetings';
+import type { AccessRegister } from '../accessRegister';
 import { KeyedLock } from '../keyedLock';
+import { isPeopleAction, type PeoplePayload } from '../tools/peopleSchemas';
+import { inviteRight } from '../linear/peopleFacts';
+import { setsOwnCountry } from '../register/ownCountry';
+import { PlaceRefused, runPeopleCard } from './linearPeople';
 import type { KnowledgeSource } from '../notion/sync';
 import { NotionError, NotionPartialWriteError, type NotionBlock, type NotionBlockNode, type NotionClient } from '../notion/types';
 import { blocksToText } from '../notion/blocks';
@@ -59,7 +64,11 @@ import {
   type CreatedIssue,
   type ExecutionResult,
   type CardNote,
-  type InviteTargetResult,
+  invitePlaces,
+  inviteTargets,
+  type InvitePayload,
+  type InvitePlaceResult,
+  type TargetResult,
   InviteTargetsFailed,
   type IssuesItemResult,
   type PersonNote,
@@ -143,7 +152,7 @@ class AccessLapsed extends Error {
 class InviteRejection extends Error {
   constructor(
     readonly note: 'refused',
-    readonly targets?: InviteTargetResult[],
+    readonly targets?: TargetResult[],
   ) {
     super(`invite card rejected: ${note}`);
   }
@@ -151,6 +160,8 @@ class InviteRejection extends Error {
 
 /** Changes and cancels of one meeting run one at a time, so two cards pressed together cannot both pass the revision check. */
 const meetingLock = new KeyedLock();
+
+const CHANGES_WHO_IS_IN = 'a change of Linear access is run only from a private chat, with the registers at hand';
 
 /** A card the asker was sent, as the model is told of it. */
 export interface SentCard {
@@ -190,7 +201,7 @@ const replacement = (row: PendingAction): Pick<LeftCard, 'replaced' | 'replacedB
 };
 
 /** Whether a card's kind masks addresses in its chat memory text. */
-const maskedCardKind = (payload: ActionPayload): boolean => isMeetingAction(payload) || payload.kind === 'linear_invite';
+const maskedCardKind = (payload: ActionPayload): boolean => isMeetingAction(payload) || payload.kind === 'linear_invite' || isPeopleAction(payload);
 /** What memory keeps of a card's text: addresses masked for the kinds the app shows them in full. */
 const memoryCardText = (payload: ActionPayload, text: string): string => (maskedCardKind(payload) ? redactAddresses(text) : text);
 
@@ -479,7 +490,9 @@ export interface ActionServiceOptions {
   /** Whether the morning brief comes to this person by itself, and the hour it comes at unless they set their own. */
   brief?: BriefFacts;
   /** The names of config/people.json, for a log comment about somebody Linear knows by their address only. */
-  people?: Pick<People, 'byEmail'>;
+  people?: People;
+  /** Who is the owner, a leader or an exec; absent, nobody's Linear access is changed. */
+  register?: Pick<AccessRegister, 'owner' | 'leaders' | 'exec'>;
 }
 
 /** A new task as a create card holds it. */
@@ -1112,7 +1125,7 @@ export class ActionService {
       ...item,
       title: ruled(item.title),
       ...(item.text === undefined ? {} : { text: ruled(item.text) }),
-      facts: item.facts.map(({ label, value, before }) => ({ label: ruled(label), value: ruled(value), ...(before === undefined ? {} : { before: ruled(before) }) })),
+      facts: item.facts.map(({ label, value, before, act }) => ({ label: ruled(label), value: ruled(value), ...(before === undefined ? {} : { before: ruled(before) }), ...(act === undefined ? {} : { act }) })),
     }));
   }
 
@@ -1298,7 +1311,7 @@ export class ActionService {
       let ids: WriteIds = {};
       let created: CreatedIssue | undefined;
       let note: CardNote | undefined;
-      let targets: InviteTargetResult[] | undefined;
+      let targets: TargetResult[] | undefined;
       let identifier = payloadIdentifier(payload);
       if (role === 'officer') {
         if ((await this.currentRun(row.id)) === null) {
@@ -1346,7 +1359,10 @@ export class ActionService {
       const results = builtResults(logger, () => cardResults(payload, { end, outcome, created, note, targets }, berlinDate(clock())));
       const kept = await finishKeeping(this.options, row.id, outcome === 'unconfirmed' ? 'failed' : outcome, { end, ...(results === null ? {} : { results }) });
       // Before the card edit, which can wait on Telegram: a restart in between must not lose the open id or the daily count.
-      const logged = targets === undefined || targets.length === 0
+      // A card for several places has written a row after each of them.
+      const logged = targets?.some(({ target }) => target === 'place')
+        ? true
+        : targets === undefined || targets.length === 0
         ? await this.log(row.telegramUserId, row, payload, outcome, identifier, ids)
         : await this.logTargets(row, payload, targets);
       if (role === 'officer' && outcome !== 'failed' && !logged) {
@@ -1373,7 +1389,8 @@ export class ActionService {
     if (payload.kind === 'save_routine') return this.storeRoutine(row, payload);
     if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
     if (isMeetingAction(payload)) return this.runMeeting(row, payload, role);
-    if (payload.kind === 'linear_invite') return this.runInvite(row, payload, role, lookups);
+    if (payload.kind === 'linear_invite') return payload.further === undefined ? this.runOneInvite(row, payload, role, lookups) : this.runInvites(row, payload, role, lookups);
+    if (isPeopleAction(payload)) return this.runPeople(row, payload, role, lookups);
     const authorize = writeGate(this.gateDeps(row, lookups), row, payload, role);
     try {
       if (!(await authorize())) throw new AccessLapsed();
@@ -1397,15 +1414,24 @@ export class ActionService {
   }
 
   /**
-   * Runs a confirmed Linear invite. Only an exec runs it (the role was read fresh just before). A refusal by
-   * Linear ends the card with one fixed line; no Linear error text reaches the chat.
+   * Runs a confirmed Linear invite for one place. Only an exec runs it (the role was read fresh just before), and only
+   * in a workspace the asker may invite to, read again before every send. A refusal by Linear ends the card with one
+   * fixed line; no Linear error text reaches the chat.
    */
   private async runInvite(row: PendingAction, payload: Extract<ActionPayload, { kind: 'linear_invite' }>, role: AskerRole, lookups: LookupLog): Promise<ExecutionResult> {
     if (role !== 'exec') throw new Error('a Linear invite is run only for an exec');
     // Invites are proposed only in a private chat, whose id is positive; a card of any other chat never runs.
     if (row.chatId <= 0) throw new Error('a Linear invite is run only from a private chat');
     try {
-      const result = await executeAction(this.options.linear, payload, writeGate(this.gateDeps(row, lookups), row, payload, role), this.options.people);
+      const gate = writeGate(this.gateDeps(row, lookups), row, payload, role);
+      const { register, store, people } = this.options;
+      const authorize = async (): Promise<boolean> => {
+        const right = register === undefined || people === undefined ? null : await inviteRight({ access: register, people, store }, row.telegramUserId, payload.workspace, { email: payload.email, userId: payload.userId });
+        if (!(await gate())) return false;
+        if (right?.allowed !== true) throw new PlaceRefused(right?.reason ?? 'not_allowed');
+        return true;
+      };
+      const result = await executeAction(this.options.linear, payload, authorize, this.options.people);
       if (payload.userId === null && (result.note === undefined || result.note === 'invited_as_member')) {
         this.options.logger.info({ event: 'linear_invite_sent', card: row.id, workspace: payload.workspace, role: result.note === undefined ? payload.role : 'member' }, 'linear invite sent');
       }
@@ -1413,11 +1439,87 @@ export class ActionService {
     } catch (error) {
       const cause = error instanceof InviteTargetsFailed ? error.first : error;
       if (cause instanceof LinearError && cause.code === 'ACCESS_LAPSED') throw new AccessLapsed();
-      if (cause instanceof LinearError && (cause.code === 'FORBIDDEN' || cause.code === 'UNAUTHORIZED')) {
+      if (cause instanceof PlaceRefused && !(error instanceof InviteTargetsFailed && error.targets.some(({ outcome }) => outcome === 'unconfirmed'))) throw cause;
+      if (refusedByLinear(cause)) {
         const { code, reason } = cause;
         this.options.logger.info({ event: 'linear_invite_refused', reason: 'by_linear', workspace: payload.workspace, code, ...(reason === undefined ? {} : { said: reason }) }, 'linear invite refused by Linear');
         throw new InviteRejection('refused', error instanceof InviteTargetsFailed ? error.targets : undefined);
       }
+      throw error;
+    }
+  }
+
+  /** Runs an invite card for one place; a place the asker may no longer invite to ends it with that reason. */
+  private async runOneInvite(row: PendingAction, payload: InvitePayload, role: AskerRole, lookups: LookupLog): Promise<ExecutionResult> {
+    try {
+      return await this.runInvite(row, payload, role, lookups);
+    } catch (error) {
+      if (!(error instanceof PlaceRefused)) throw error;
+      const refused: InvitePlaceResult = { target: 'place', name: payload.workspace ?? 'Linear', outcome: 'failed', reason: error.reason };
+      await this.logPlace(row, payload, refused);
+      throw new InviteTargetsFailed([refused], error);
+    }
+  }
+
+  /** Runs an invite card for several places, each as a card for that place alone; one that fails does not stop the others. */
+  private async runInvites(row: PendingAction, payload: InvitePayload, role: AskerRole, lookups: LookupLog): Promise<ExecutionResult> {
+    const results: InvitePlaceResult[] = [];
+    let first: unknown = null;
+    let lapsed = false;
+    for (const place of invitePlaces(payload)) {
+      const named = { target: 'place' as const, name: place.workspace ?? 'Linear' };
+      let result: InvitePlaceResult;
+      try {
+        if (lapsed) throw new AccessLapsed();
+        const { note, targets } = await this.runInvite(row, place, role, lookups);
+        const kept = inviteTargets(targets ?? []);
+        const unsure = kept.some(({ outcome }) => outcome === 'failed' || outcome === 'unconfirmed');
+        // The run of one place only ever gives the notes of an invite.
+        const same = note as InvitePlaceResult['note'];
+        const nothing = same === 'already' || same === 'pending' || same === 'existing';
+        result = { ...named, outcome: unsure ? 'unconfirmed' : nothing ? 'already' : 'done', ...(same === undefined ? {} : { note: same }), ...(kept.length === 0 ? {} : { targets: kept }) };
+      } catch (error) {
+        if (error instanceof AccessLapsed) {
+          if (results.length === 0) throw error;
+          lapsed = true;
+        } else if (!(error instanceof PlaceRefused)) logError(this.options.logger, error instanceof InviteTargetsFailed ? error.first : error, 'action_failed');
+        first ??= error;
+        const targets = error instanceof InviteTargetsFailed || error instanceof InviteRejection ? inviteTargets(error.targets ?? []) : [];
+        const unclear = mayHaveLanded(error) || targets.some(({ outcome }) => outcome === 'unconfirmed');
+        result = {
+          ...named,
+          outcome: unclear ? 'unconfirmed' : 'failed',
+          ...(error instanceof AccessLapsed ? { reason: 'lapsed' as const } : error instanceof PlaceRefused ? { reason: error.reason } : {}),
+          ...(error instanceof InviteRejection ? { note: 'refused' as const } : {}),
+          ...(targets.length === 0 ? {} : { targets }),
+        };
+      }
+      results.push(result);
+      if (result.targets === undefined) await this.logPlace(row, payload, result);
+      else await this.logTargets(row, payload, result.targets, result.name);
+    }
+    if (results.every(({ outcome }) => outcome === 'failed' || outcome === 'unconfirmed') && !results.some(({ targets = [] }) => targets.some(({ outcome }) => outcome === 'added' || outcome === 'already'))) throw new InviteTargetsFailed(results, first);
+    return { identifier: null, targets: results };
+  }
+
+  /** Runs a confirmed change of somebody's Linear access, place by place, each with an audit row of its own. */
+  private async runPeople(row: PendingAction, payload: PeoplePayload, role: AskerRole, lookups: LookupLog): Promise<ExecutionResult> {
+    const { linear, logger, store, people, register } = this.options;
+    if (row.chatId <= 0 || register === undefined || people === undefined) throw new Error(CHANGES_WHO_IS_IN);
+    try {
+      return await runPeopleCard(
+        {
+          linear,
+          logger,
+          facts: { linear, access: register, people, store },
+          askerId: row.telegramUserId,
+          gate: writeGate(this.gateDeps(row, lookups), row, payload, role),
+          record: (place, result) => this.logPlace(row, payload, result, place.do === 'remove' ? `team:${place.teamName}` : undefined),
+        },
+        payload,
+      );
+    } catch (error) {
+      if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') throw new AccessLapsed();
       throw error;
     }
   }
@@ -1995,7 +2097,9 @@ export class ActionService {
       };
       if (valid) {
         try {
-          const applied = await store.applyRegisterChange({ actionId: row.id, personId: payload.personId, before, after, stateKeptFor: this.options.stateKeptFor ?? [], updatedBy: row.telegramUserId, now: clock(), kept: resultOf('done', 'done') });
+          const applied = (await setsOwnCountry(this.options, row.telegramUserId, payload))
+            ? 'own_country'
+            : await store.applyRegisterChange({ actionId: row.id, personId: payload.personId, before, after, stateKeptFor: this.options.stateKeptFor ?? [], updatedBy: row.telegramUserId, now: clock(), kept: resultOf('done', 'done') });
           if (applied === 'not_running') {
             logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
             return cardEnd({ state: 'interrupted' });
@@ -2251,7 +2355,7 @@ export class ActionService {
     created?: CreatedIssue,
     note?: CardNote,
     results?: readonly IssuesItemResult[],
-    targets?: readonly InviteTargetResult[],
+    targets?: readonly TargetResult[],
     page: BatchPage | undefined = this.pages.pageAt(payload, 0),
   ): { html: string; plain: string } {
     const links = this.resultPolicy(payload.kind, created?.url);
@@ -2273,7 +2377,7 @@ export class ActionService {
     created?: CreatedIssue,
     note?: CardNote,
     results?: readonly IssuesItemResult[],
-    targets?: readonly InviteTargetResult[],
+    targets?: readonly TargetResult[],
   ): Promise<void> {
     if (row.cardMessageId === null) return;
     const today = berlinDate(this.options.clock());
@@ -2302,11 +2406,17 @@ export class ActionService {
     }
   }
 
-  /** One audit row per invite target (`team:<name>` or `project:<name>`, cut to the column), each with its own outcome. */
-  private async logTargets(row: PendingAction, payload: ActionPayload, targets: readonly InviteTargetResult[]): Promise<boolean> {
+  /** The audit row of one place of a card for several. */
+  private logPlace(row: PendingAction, payload: ActionPayload, { name, outcome }: InvitePlaceResult, what?: string): Promise<boolean> {
+    const identifier = `workspace:${name}${what === undefined ? '' : ` ${what}`}`.slice(0, MAX_LOGGED_IDENTIFIER_CHARS);
+    return this.log(row.telegramUserId, row, payload, outcome === 'already' ? 'done' : outcome, identifier);
+  }
+
+  /** One audit row per invite target (`team:<name>` or `project:<name>`, cut to the column), each with its own outcome; the workspace before it on a card for several. */
+  private async logTargets(row: PendingAction, payload: ActionPayload, targets: readonly TargetResult[], workspace?: string): Promise<boolean> {
     let logged = true;
     for (const target of targets) {
-      const identifier = `${target.target}:${target.name}`.slice(0, MAX_LOGGED_IDENTIFIER_CHARS);
+      const identifier = `${workspace === undefined ? '' : `workspace:${workspace} `}${target.target}:${target.name}`.slice(0, MAX_LOGGED_IDENTIFIER_CHARS);
       if (!(await this.log(row.telegramUserId, row, payload, target.outcome === 'failed' || target.outcome === 'unconfirmed' ? target.outcome : 'done', identifier))) logged = false;
     }
     return logged;

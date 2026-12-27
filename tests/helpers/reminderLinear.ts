@@ -16,6 +16,7 @@ import {
   type ProjectAddResult,
   type SubIssues,
   type UserTeams,
+  type WorkspacePeople,
 } from '../../src/linear/types';
 
 // In-memory Linear workspace for the reminder tests. It is wrapped in a
@@ -242,6 +243,39 @@ export class FakeLinear implements LinearClient {
 
   inviteToWorkspace(): Promise<InviteOutcome> {
     return Promise.resolve('invited');
+  }
+
+  /** The accounts and the mutations on them are not used by the reminder features. */
+  account(): Promise<null> {
+    return Promise.resolve(null);
+  }
+
+  accountByEmail(): Promise<null> {
+    return Promise.resolve(null);
+  }
+
+  workspacePeople(): Promise<WorkspacePeople> {
+    return Promise.resolve({ viewerId: 'viewer', active: [] });
+  }
+
+  openInvites(): Promise<never[]> {
+    return Promise.resolve([]);
+  }
+
+  removeTeamMembership(): Promise<void> {
+    return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
+  }
+
+  suspendAccount(): Promise<void> {
+    return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
+  }
+
+  reactivateAccount(): Promise<void> {
+    return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
+  }
+
+  cancelInvite(): Promise<void> {
+    return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
   }
 
   async updateIssue(issueId: string, update: IssueUpdate, authorize?: Authorize): Promise<void> {

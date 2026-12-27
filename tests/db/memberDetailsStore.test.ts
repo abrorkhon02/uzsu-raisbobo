@@ -176,7 +176,8 @@ describe('the migration on a database that already holds register entries', () =
        VALUES ('3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f601', 'Malika', 11, 'malika@example.org', 'Helper', 'card', now(), now())`,
     );
 
-    cpSync(path.join('prisma/migrations', MIGRATION), path.join(migrations, MIGRATION), { recursive: true });
+    // With the later ones, whose columns the store writes.
+    for (const name of all.filter((entry) => entry >= MIGRATION && !entry.endsWith('.toml'))) cpSync(path.join('prisma/migrations', name), path.join(migrations, name), { recursive: true });
     deploy();
     const after = new PrismaStore(old);
     await after.insertRegisterPerson({ name: 'Nodira', telegramId: 12, source: 'card', now: LATER });

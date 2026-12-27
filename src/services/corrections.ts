@@ -1,5 +1,5 @@
 import type { ListedCard, PendingKind } from '../store/types';
-import { stepPayload, type ActionPayload } from '../tools/actions';
+import { invitePlaces, stepPayload, type ActionPayload } from '../tools/actions';
 import type { ReplyMeans } from '../tools/definitions';
 
 // Which waiting card a new card corrects. Decided here from the two payloads and the asker's own words: a card takes the
@@ -55,7 +55,13 @@ function writesOf(payload: ActionPayload): { writes: Write[]; named: boolean } |
       return one(`new-issue:${plain(payload.title)}`, [], true);
     case 'linear_invite':
       // Two teams of one person are two invites, so the place is part of what is written.
-      return one(`invite:${payload.email.toLowerCase()}`, [`team:${payload.teamId}`, `project:${payload.projectId}`]);
+      return one(`invite:${payload.email.toLowerCase()}`, invitePlaces(payload).flatMap(({ teamId, projectId }) => [`team:${teamId}`, `project:${projectId}`]));
+    // Every place is part of what is written, so a card replaces an earlier one only when it holds all of its places.
+    case 'linear_remove':
+    case 'linear_suspend':
+    case 'linear_reactivate':
+    case 'linear_cancel_invite':
+      return one(`access:${payload.kind}:${payload.email.toLowerCase()}`, payload.places.map((place) => (place.do === 'cancel_invite' ? place.inviteId : place.do === 'remove' ? place.membershipId : place.accountId)));
     case 'save_fact':
       return one(`fact:${payload.sourceChatId}:${payload.sourceMessageId}`);
     case 'forget_message':
@@ -344,6 +350,11 @@ function thingOf(step: Step): string | null {
       return `message:${step.messageId}`;
     case 'forget_message':
       return `message:${step.chatId}:${step.messageId}`;
+    case 'linear_remove':
+    case 'linear_suspend':
+    case 'linear_reactivate':
+    case 'linear_cancel_invite':
+      return `access:${step.email.toLowerCase()}`;
     // An invite and a saved fact are made by the press, like a task.
     case 'linear_invite':
     case 'save_fact':
@@ -362,7 +373,7 @@ function thingOf(step: Step): string | null {
 /** Whether an invite among `steps` is for the same address, or for the same place, as one of `next`; without one there is nothing to tell apart. */
 function sameInvite(next: readonly Step[], steps: readonly Step[]): boolean {
   const invites = (of: readonly Step[]): Extract<Step, { kind: 'linear_invite' }>[] => of.flatMap((step) => (step.kind === 'linear_invite' ? [step] : []));
-  return invites(steps).every((old) => invites(next).some((step) => step.email.toLowerCase() === old.email.toLowerCase() || (step.teamId === old.teamId && step.projectId === old.projectId)));
+  return invites(steps).every((old) => invites(next).some((step) => step.email.toLowerCase() === old.email.toLowerCase() || invitePlaces(step).some((place) => invitePlaces(old).some((other) => place.teamId === other.teamId && place.projectId === other.projectId))));
 }
 
 /** Whether `steps` act on existing things only and `next` on none of them: then `next` is a request of its own. */

@@ -72,7 +72,11 @@ export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'propose_fee
   list_projects: { group: 'linear', ability: 'Team members, projects and saved views', example: 'Which projects are running?' },
   get_project: { group: 'linear', ability: 'Team members, projects and saved views', example: 'Who works on the spring event project?' },
   list_views: { group: 'linear', ability: 'Team members, projects and saved views', example: 'Which saved views do we have?' },
-  linear_invite: { group: 'changes', ability: 'Add someone to a team or project, or invite them to Linear', example: 'Invite anna@example.com to InfoCom.' },
+  linear_invite: { group: 'changes', ability: 'Add people to Linear, a team or project, or take them out', example: 'Invite anna@example.com to InfoCom.' },
+  linear_remove: { group: 'changes', ability: 'Add people to Linear, a team or project, or take them out', example: 'Take Anna out of InfoCom.' },
+  linear_suspend: { group: 'changes', ability: 'Add people to Linear, a team or project, or take them out', example: 'Suspend Anna in Linear.' },
+  linear_reactivate: { group: 'changes', ability: 'Add people to Linear, a team or project, or take them out', example: 'Let Anna back into Linear.' },
+  linear_cancel_invite: { group: 'changes', ability: 'Add people to Linear, a team or project, or take them out', example: 'Cancel the invite of Anna.' },
   status_round: { group: 'linear', ability: 'Ask assignees in their topic for a status on their issues', example: 'Ask everyone about their tasks due this week.' },
   status_round_report: { group: 'linear', ability: 'See who has answered a status round in this chat', example: 'Who has not answered the status round?' },
   set_due_date: { group: 'changes', ability: 'Move or clear a due date', example: 'Move OPS-12 to Friday.' },
@@ -149,6 +153,9 @@ const MEMBER_HISTORY_TOOLS: readonly string[] = ['ask_chat_history', 'summarize_
 /** The four Linear people, project and view reads share one guide line, to keep the introduction inside one message. */
 const LINEAR_PEOPLE_TOOLS: readonly string[] = ['list_team_members', 'list_projects', 'get_project', 'list_views'];
 
+/** The tools on a person's Linear access share one guide line, for the same reason. */
+const LINEAR_ACCESS_TOOLS: readonly string[] = ['linear_invite', 'linear_remove', 'linear_suspend', 'linear_reactivate', 'linear_cancel_invite'];
+
 /** The guide lines of the offered tool names; a tool with no line throws. */
 function linesOf(tier: GuideTier, names: readonly string[], notion: boolean): GuideLine[] {
   const lines: GuideLine[] = [];
@@ -173,6 +180,10 @@ function linesOf(tier: GuideTier, names: readonly string[], notion: boolean): Gu
     }
     if (LINEAR_PEOPLE_TOOLS.includes(name)) {
       if (name === 'list_team_members') lines.push(GUIDE_LINES.list_team_members);
+      continue;
+    }
+    if (LINEAR_ACCESS_TOOLS.includes(name)) {
+      if (name === 'linear_invite') lines.push(GUIDE_LINES.linear_invite);
       continue;
     }
     const entry = (GUIDE_LINES as Record<string, GuideLine | undefined>)[name];

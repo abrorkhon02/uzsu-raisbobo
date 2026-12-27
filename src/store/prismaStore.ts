@@ -154,6 +154,7 @@ function toRegisterPerson(row: RegisterRow): RegisterPerson {
     role: row.role,
     source: row.source as RegisterSource,
     updatedBy: row.updatedBy === null ? null : Number(row.updatedBy),
+    emailBy: row.emailBy === null ? null : Number(row.emailBy),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -1471,7 +1472,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       }
       if (fill.email != null && row.email === null) {
         const email = normalizeEmail(fill.email);
-        if (await free({ email })) data.email = email;
+        if (await free({ email })) Object.assign(data, { email, emailBy: null });
       }
       if (fill.country != null && row.country === null) data.country = fill.country;
       if (fill.team != null && row.team === null) data.team = fill.team;
@@ -1506,6 +1507,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
               name,
               source: 'card',
               updatedBy: BigInt(change.updatedBy),
+              ...(change.after.email == null ? {} : { emailBy: BigInt(change.updatedBy) }),
               createdAt: change.now,
               updatedAt: change.now,
             },
@@ -1518,8 +1520,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         for (const key of Object.keys(change.before) as (keyof RegisterFields)[]) {
           if (current[key] !== change.before[key]) throw new RegisterRollback('stale');
         }
-        await tx.registerPerson.update({ where: { id: change.personId }, data: { ...registerData(change.after), updatedBy: BigInt(change.updatedBy), updatedAt: change.now } });
         const email = change.after.email == null ? null : normalizeEmail(change.after.email);
+        const emailChanged = change.after.email !== undefined && email !== current.email;
+        await tx.registerPerson.update({
+          where: { id: change.personId },
+          data: { ...registerData(change.after), updatedBy: BigInt(change.updatedBy), ...(emailChanged ? { emailBy: BigInt(change.updatedBy) } : {}), updatedAt: change.now },
+        });
         const keyStays = current.telegramId !== null && (change.stateKeptFor ?? []).includes(current.telegramId);
         if (current.email !== null && email !== null && email !== current.email && !keyStays) await this.moveReminderState(tx, current.email, email);
         return 'done';

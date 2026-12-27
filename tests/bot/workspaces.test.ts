@@ -197,6 +197,7 @@ describe('two Linear workspaces', () => {
     const ops = workspace('ops', 'OPS', 'Operations', { users: [AMINA] });
     const linear = new WorkspaceLinearClient([{ label: 'DE_IT', client: it }, { label: 'DE_OPS', client: ops }]);
     const h = await createHarness({ linearClient: linear });
+    await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: TG.amina.id, country: 'DE', source: 'card', now: h.now.value });
     h.model.script(tool('list_teams'), tool('linear_invite', { person: 'new.person@uzsu.example', team: 'DE_OPS_INFOCOM:ops-team' }), tool('linear_invite', { person: 'new.person@uzsu.example', team: 'DE_OPS_INFOCOM:OPS' }), text('Card is up.'));
 
     await h.send(privateText(TG.amina, 'invite new.person@uzsu.example to DE_OPS_INFOCOM:OPS'));
