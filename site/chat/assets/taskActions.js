@@ -2,7 +2,7 @@
 // `task_choices`), what a pick does, the line for what did not go through and the note with Undo.
 
 import { openLink } from './links.js?v=315870f5fbf1';
-import { taskChanges } from './taskChanges.js?v=6c3a2b163853';
+import { taskChanges } from './taskChanges.js?v=afab20a3d6d2';
 import { isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=56c49497bfc0';
 
 /** How long the note after a task left the list stays; a pointer or the focus on it holds it longer. */
@@ -12,19 +12,45 @@ const UNDO_HELD_MS = 55_000;
 const MOVE_LINES = { failed: 'Couldn’t move the task', unsure: 'Couldn’t confirm the move', limited: LIMIT_LINE };
 const CHANGE_LINES = { failed: 'Couldn’t change the task', unsure: 'Couldn’t confirm the change', limited: LIMIT_LINE };
 const UNDO_LINES = { failed: 'Couldn’t undo', unsure: 'Couldn’t confirm the undo', limited: LIMIT_LINE };
-const LINES = [MOVE_LINES, CHANGE_LINES, UNDO_LINES].flatMap(Object.values);
+const DELETE_LINES = { failed: 'Couldn’t delete the task', unsure: 'Couldn’t confirm the delete', limited: LIMIT_LINE, day_limit: 'That was the 10th today. More tomorrow.', gone: 'Somebody already deleted it.' };
+const LINES = [MOVE_LINES, CHANGE_LINES, UNDO_LINES, DELETE_LINES].flatMap(Object.values);
 
 /**
  * `changed()` follows every change of what lies over the data, `reread(id)` asks for the list and the data of a task
  * anew, where the page cannot tell what Linear holds, and `leaving(id)` runs as a task is given away or canceled. `ask(task)` is Ask Rais, `edit(id, title)` opens the form of
- * the title and text, and `redraw()` follows the choices that arrive.
+ * the title and text, `remove(id, title)` asks before a delete, and `redraw()` follows the choices that arrive.
+ * `deleted(id)` follows a task that Linear no longer has, and `askAgain(id, title)` asks once more, false where the page
+ * cannot.
  */
-export function taskActions({ api, webApp, toast, say, ask, me, changed, reread, leaving, edit, redraw }) {
+export function taskActions({ api, webApp, toast, say, ask, me, changed, reread, leaving, edit, remove, deleted, askAgain, redraw }) {
   const engine = taskChanges({ api, changed, told });
   /** The choices last read of each task, and the number of the read under way. */
   const read = new Map();
 
+  /** What became of a delete. The row is back already where it did not happen. */
+  function toldDelete(id, value, outcome, body) {
+    if (outcome === 'ok') {
+      toast.unsay(LINES);
+      say('Deleted');
+      deleted(id);
+      // Its sub-tasks may be rows of the list too.
+      if (value.subTasks > 0) reread();
+      if (typeof body?.undo === 'string') offer({ id, kind: 'deleted', token: body.undo, until: Date.now() + UNDO_HELD_MS }, 'Deleted');
+      return;
+    }
+    if (outcome === 'subtasks') {
+      const known = read.get(id)?.data;
+      if (known && !known.failed) known.subTasks = body.count;
+      if (!askAgain(id, value.title)) toast.tell(DELETE_LINES.failed);
+      return;
+    }
+    toast.tell(DELETE_LINES[outcome] ?? DELETE_LINES.failed);
+    if (outcome === 'gone') deleted(id);
+    if (outcome === 'gone' || outcome === 'unsure') reread(id);
+  }
+
   function told(id, kind, value, outcome, body) {
+    if (kind === 'deleted') return toldDelete(id, value, outcome, body);
     if (kind === 'text') {
       if (outcome === 'unsure') reread(id);
       return;
@@ -84,6 +110,13 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
     });
   }
 
+  /** How many sub-tasks go with a delete: null while that is read, `{ limited }` when it could not be. */
+  const subTasks = (id) => {
+    const known = read.get(id)?.data;
+    if (!known) return null;
+    return known.failed ? { limited: known.limited } : (known.subTasks ?? 0);
+  };
+
   const copy = async (url) => {
     try {
       await navigator.clipboard.writeText(url);
@@ -139,7 +172,9 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
         engine.pick(id, kind, next, from);
       },
       extras: () => {
-        const { url } = data();
+        const { url, mayDelete } = data();
+        // Not offered again while one is on its way.
+        const removable = mayDelete === true && !('deleted' in engine.overrides(id, data().mark));
         return [
           { icon: 'edit', name: 'Edit', returns: false, run: () => edit(id) },
           ...(ask === undefined ? [] : [{ icon: 'chat', name: 'Ask Rais', returns: false, run: () => ask({ id, title: data().title, url }) }]),
@@ -149,10 +184,11 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
                 { icon: 'link', name: 'Copy link', run: () => void copy(url) },
                 { icon: 'external', name: 'Open in Linear', run: () => void openLink(webApp, url) },
               ]),
+          ...(removable ? [{ icon: 'trash', name: 'Delete', returns: false, danger: true, run: () => remove(id, merged().title) }] : []),
         ];
       },
     };
   };
 
-  return { engine, subject, load };
+  return { engine, subject, load, subTasks };
 }

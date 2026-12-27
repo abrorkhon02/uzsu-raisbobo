@@ -1490,6 +1490,7 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .ta-go{flex:none;color:var(--muted)}
 .ta-tick{display:grid;place-items:center;flex:none;width:18px;height:18px}
 .ta-sep{flex:none;height:1px;margin:2px 8px;background:var(--line)}
+.ui .ta-item.del,.ui .ta-item.del .ta-ico{color:var(--danger)}
 .ta-av{display:grid;place-items:center;flex:none;width:20px;height:20px;border-radius:50%;background:var(--tk-face);color:var(--text);font:700 9px/1 var(--sans);letter-spacing:.01em}
 .ta-opts{display:flex;flex-direction:column;gap:4px}
 .ta-grouplabel{flex:none;padding:8px 12px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font:600 13px/18px var(--sans)}
@@ -1598,6 +1599,17 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 @media (prefers-reduced-motion:reduce){
   .ta-form .sk-save[aria-busy]::after{animation:none}
 }
+/* The question before a delete: the title is the question and may take several lines. */
+.sheet.skill.ta-question .sh-h{align-items:flex-start}
+.ui .sheet.skill.ta-question .sh-tt h2{padding-block:4px;overflow-wrap:anywhere}
+.ta-ask .ta-too{min-height:22px;margin:0 0 var(--s4);color:var(--muted);font:400 15px/22px var(--sans)}
+.ui .ta-ask .ta-too.warn{color:var(--danger)}
+.ta-ask .ta-actions .mb{flex:1;height:48px;border-radius:24px;font-size:16px}
+.ui .ta-ask .mb.sec{background:color-mix(in srgb,var(--text) 10%,var(--bg))}
+.ta-ask .mb[aria-busy]{color:transparent;cursor:default}
+.ta-ask .mb[aria-busy]::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;border:2px solid var(--on-danger);border-right-color:transparent;animation:turn .8s linear infinite}
+@container vp (min-width:720px){.ta-dialog .ta-ask .ta-actions .mb{flex:none;min-width:104px;height:44px;border-radius:22px;font-size:15px}}
+@media (prefers-reduced-motion:reduce){.ta-ask .mb[aria-busy]::after{animation:none}}
 .sheet.skill:is(.ta-sheet,.ta-dialog,.tkfilter){border-top-left-radius:26px;border-top-right-radius:26px}
 .sheet.skill:is(.choice,.tkfilter) .sh-tt h2{font:700 21px/27px var(--sans)}
 /* The person's row at the foot of the menu, which opens Settings */

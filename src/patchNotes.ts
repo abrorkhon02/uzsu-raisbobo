@@ -529,6 +529,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Rais can now change words on a Notion page, such as a date, on a card that shows the line before and after.',
     ],
   },
+  {
+    id: '2026-12-27-5',
+    version: '0.45',
+    date: '2026-12-27',
+    title: 'Leaders can delete a task in the app',
+    items: [
+      'Leaders can delete one of their own tasks from its menu in My tasks. One question comes first, and sub-tasks go with it.',
+      'Undo brings the task back right after. A leader can delete 10 tasks a day.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

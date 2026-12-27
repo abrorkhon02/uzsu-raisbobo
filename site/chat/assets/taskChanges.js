@@ -1,13 +1,15 @@
 // The changes made to tasks from the app, before and after Linear has them. A change shows at once; one request is under
-// way for a task at a time, the last choice wins, a refused one is taken back, and what was given away or canceled can be
-// taken back for a while. It draws nothing: the pages ask what lies over the data they read, and are told what happened.
+// way for a task at a time, the last choice wins, a refused one is taken back, and what was given away, canceled or
+// deleted can be taken back for a while. It draws nothing: the pages ask what lies over the data they read, and are told
+// what happened.
 
 /**
  * What became of a write: `ok`, `failed` when nothing was changed, `limited` when the server's limit refused it,
- * `unsure` when it may have been written, or `changed` and `long` as the server says of a text.
+ * `unsure` when it may have been written, or `changed` and `long` as the server says of a text. A delete may also find the
+ * task `gone`, another number of `subtasks` under it, or the `day_limit` reached.
  */
 export const outcomeOf = ({ status, body }) => {
-  if (status === 200) return ({ ok: 'ok', down: 'failed', changed: 'changed', long: 'long' })[body?.state] ?? 'unsure';
+  if (status === 200) return ({ ok: 'ok', down: 'failed', changed: 'changed', long: 'long', gone: 'gone', subtasks: 'subtasks', limit: 'day_limit' })[body?.state] ?? 'unsure';
   if (status === 429) return 'limited';
   return status >= 400 && status < 500 ? 'failed' : 'unsure';
 };
@@ -29,13 +31,14 @@ function bodyOf(kind, value, base) {
   if (kind === 'due') return { due: value };
   if (kind === 'assignee') return { assignee: value.id };
   if (kind === 'text') return { title: value.title, text: value.text, version: value.version };
+  if (kind === 'deleted') return { subTasks: value.subTasks };
   const had = new Set((base ?? []).map((label) => label.id));
   const has = new Set(value.map((label) => label.id));
   return { labels: { added: [...has].filter((id) => !had.has(id)), removed: [...had].filter((id) => !has.has(id)) } };
 }
 
-/** Takes a task that somebody else has now, or that was canceled, off the person's list. */
-const takesAway = (values) => values.state?.key === 'canceled' || values.assignee?.me === false;
+/** Takes a task that somebody else has now, or that was canceled or deleted, off the person's list. */
+const takesAway = (values) => values.deleted !== undefined || values.state?.key === 'canceled' || values.assignee?.me === false;
 
 /**
  * `api.routine` posts the calls. `changed()` follows every change of what lies over the data; `told(id, kind, value,
@@ -62,7 +65,7 @@ export function taskChanges({ api, changed, told }) {
         continue;
       }
       record.flight = kind;
-      const reply = await api.routine('task_change', { id, ...bodyOf(kind, value, record.base[kind]) });
+      const reply = await api.routine(kind === 'deleted' ? 'task_delete' : 'task_change', { id, ...bodyOf(kind, value, record.base[kind]) });
       record.flight = null;
       const outcome = outcomeOf(reply);
       if (outcome === 'ok') {
@@ -131,9 +134,9 @@ export function taskChanges({ api, changed, told }) {
       changed();
     },
     /**
-     * Takes back a task given away or canceled; the row is back at once. `shown` is false when the value it had before
-     * is not known here, so only a new read can show it. `held` says that the server still holds the undo, so that it
-     * can be asked again.
+     * Takes back a task given away, canceled or deleted; the row is back at once. `shown` is false when the value it had
+     * before is not known here, so only a new read can show it. `held` says that the server still holds the undo, so
+     * that it can be asked again.
      */
     async undo(id, token, kind) {
       const record = recordOf(id);

@@ -1,16 +1,17 @@
-// The two forms of the tasks: the title and text of one, and a new one. What was typed is kept while the app is open, so
-// that a sheet closed by mistake loses nothing. Nothing of it is stored or logged.
+// The forms of the tasks: the title and text of one, a new one, and the question before one is deleted. What was typed is
+// kept while the app is open, so that a sheet closed by mistake loses nothing. Nothing of it is stored or logged.
 
 import { make, sheetFrame } from './formSheet.js?v=8fea11bd0aad';
-import { outcomeOf } from './taskChanges.js?v=6c3a2b163853';
+import { outcomeOf } from './taskChanges.js?v=afab20a3d6d2';
 import { LIMIT_LINE } from './taskParts.js?v=56c49497bfc0';
-import { chipNode } from './taskSurface.js?v=39dcc8fc439c';
+import { chipNode } from './taskSurface.js?v=01314f138102';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;
 const CREATE_LINES = { down: 'Linear did not answer', unsure: 'Couldn’t confirm the task', day_limit: 'Daily limit reached', refused: 'Not allowed', limited: LIMIT_LINE };
 const SAVE_LINES = { failed: 'Couldn’t save the task', unsure: 'Couldn’t confirm the change', changed: 'Changed in Linear meanwhile', long: 'This text is too long to change here', limited: LIMIT_LINE };
 const MADE_BEFORE = 'Already created';
+const subTaskLine = (count) => (count === 0 ? '' : count === 1 ? 'Its sub-task goes too.' : `Its ${count} sub-tasks go too.`);
 
 const nameBox = (field) => make('label', { class: 'sk-box sk-name' }, field);
 const titleField = () => make('input', { type: 'text', 'aria-label': 'Title', placeholder: 'Title', maxlength: String(TITLE_MAX), autocomplete: 'off', enterkeyhint: 'done' });
@@ -46,9 +47,9 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
   };
 
   /** A sheet with a form in it, a dialog on a wide window. */
-  const sheet = (title, form, under, back) => {
+  const sheet = (title, form, under, back, cls = '') => {
     close({ refocus: false });
-    const frame = sheetFrame({ root, title, content: form, reduced, webApp, cls: 'choice ta-dialog', close: (exit) => close({ exit }) });
+    const frame = sheetFrame({ root, title, content: form, reduced, webApp, cls: `choice ta-dialog${cls}`, close: (exit) => close({ exit }) });
     under.inert = true;
     open = { frame, under, back };
     moved();
@@ -357,9 +358,52 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
     subject.load();
   };
 
+  /**
+   * The one question before a task is deleted. `count()` is how many sub-tasks go with it, null while that is read and
+   * `{ limited }` when it could not be; `load()` reads it anew, and `run(count)` deletes.
+   */
+  const remove = ({ title, under, back, count, load, run }) => {
+    const line = make('p', { class: 'ta-too', role: 'status' });
+    const cancel = make('button', { type: 'button', class: 'mb sec' }, 'Cancel');
+    const again = make('button', { type: 'button', class: 'mb sec' }, 'Try again');
+    const yes = make('button', { type: 'button', class: 'mb dang' }, 'Delete');
+    const form = make('div', { class: 'ta-form ta-ask' }, line, make('div', { class: 'ta-actions' }, cancel, again, yes));
+    const mine = sheet(`Delete “${title}”?`, form, under, back, ' ta-question');
+
+    const paint = () => {
+      const known = count();
+      const failed = typeof known === 'object' && known !== null;
+      line.classList.toggle('warn', failed);
+      line.textContent = failed ? (known.limited ? LIMIT_LINE : CREATE_LINES.down) : known === null ? '' : subTaskLine(known);
+      // Hidden and disabled, so that Tab does not stop on it.
+      again.hidden = again.disabled = !failed;
+      yes.hidden = failed;
+      busy(yes, known === null);
+    };
+    mine.paint = paint;
+    cancel.addEventListener('click', () => close());
+    again.addEventListener('click', () => {
+      load();
+      paint();
+      cancel.focus({ preventScroll: true });
+    });
+    yes.addEventListener('click', () => {
+      const known = count();
+      // A second press reaches a sheet that is on its way out.
+      if (open !== mine || typeof known !== 'number') return;
+      close();
+      run(known);
+    });
+    paint();
+    cancel.focus({ preventScroll: true });
+  };
+
   return {
     edit,
     create,
+    remove,
+    /** Draws the open question anew with what has arrived. */
+    redraw: () => open?.paint?.(),
     close,
     isOpen: () => open !== null,
     stops: () => open?.frame.stops() ?? null,

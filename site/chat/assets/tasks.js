@@ -7,12 +7,12 @@
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=486d2c3d312a';
 import { mount } from './markdown.js?v=f1ed1ba8442e';
-import { taskPage } from './task.js?v=20b923d98485';
-import { taskActions } from './taskActions.js?v=34eed8817232';
+import { taskPage } from './task.js?v=78d0ee20b89b';
+import { taskActions } from './taskActions.js?v=172d76905247';
 import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bf4f6633bbb6';
-import { taskForms } from './taskForms.js?v=e5a97cdedb1e';
+import { taskForms } from './taskForms.js?v=2308cd706ed3';
 import { isClosed, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=56c49497bfc0';
-import { taskSurface } from './taskSurface.js?v=39dcc8fc439c';
+import { taskSurface } from './taskSurface.js?v=01314f138102';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -203,14 +203,22 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       reread();
       if (id !== undefined) detail.reread(id);
     },
-    leaving: (id) => {
-      remember(id);
-      if (detail.isOpen() && detail.current() === id) closeTask();
-    },
+    leaving: (id) => leave(id),
     edit: (id) => openEdit(id),
+    remove: (id, name) => openDelete(id, name),
+    deleted: (id) => {
+      // A task opened from the chat has no list to fall back to.
+      if (alone !== null && detail.current() === id) close();
+    },
+    askAgain: (id, name) => {
+      const free = open && !surface.isOpen() && !forms.isOpen() && !filters.isOpen() && (alone === null || detail.current() === id);
+      if (free) openDelete(id, name);
+      return free;
+    },
     redraw: () => {
       surface.redraw();
       detail.redraw();
+      forms.redraw();
     },
   });
   const { engine } = actions;
@@ -281,6 +289,12 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       const at = tasks.findIndex((task) => task.id === id);
       if (at >= 0) places.set(id, { row: tasks[at], group: key, at });
     }
+  };
+
+  /** A task that is about to leave the list: its place is kept, and its page goes. */
+  const leave = (id) => {
+    remember(id);
+    if (detail.isOpen() && detail.current() === id) closeTask();
   };
 
   const view = () => {
@@ -464,6 +478,22 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
     const over = detail.isOpen() && detail.current() === id;
     const name = over ? detail.titled() : rows().find((task) => task.id === id)?.title;
     forms.edit({ id, title: name ?? '', under: over ? detail.node : page, back: () => (over ? detail.focus() : (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true })) });
+  };
+
+  const openDelete = (id, name) => {
+    const over = detail.isOpen() && detail.current() === id;
+    forms.remove({
+      title: name,
+      under: detail.isOpen() ? detail.node : page,
+      back: () => (over ? detail.focus() : (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true })),
+      count: () => actions.subTasks(id),
+      load: () => actions.load(id),
+      run: (subTasks) => {
+        // From the list the row goes at once. Over the chat the task stays until the answer, so that it can ask again.
+        if (alone === null) leave(id);
+        engine.pick(id, 'deleted', { subTasks, title: name });
+      },
+    });
   };
 
   const openNew = () => {
