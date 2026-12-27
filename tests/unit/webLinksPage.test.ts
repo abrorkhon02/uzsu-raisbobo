@@ -597,6 +597,19 @@ describe('a link to a task or a page in a chat answer', () => {
     expect([sent(chat, 'link_target'), question(chat.doc.body), views(chat, '.tdtitle')]).toEqual([[], null, []]);
   });
 
+  it('is not opened at the start over a window the person has open by then', async () => {
+    let answer: (reply: Reply) => void = () => {};
+    const serve = { '/api/chat/link_target': () => new Promise<Reply>((resolve) => (answer = resolve)), '/api/chat/task': () => read(TASK_DETAIL) };
+    const chat = await openChat('See [this](https://unknown.example/a).', {}, {}, serve, { authDate: '1781000000', startParam: 't_uzsu_UZ-69' });
+    await tap(chat.anchor());
+    expect(question(chat.doc.body)).not.toBeNull();
+
+    answer(read(TASK));
+    await flush();
+
+    expect(views(chat, '.tdtitle')).toEqual([]);
+  });
+
   it('does not open the task again when the same launch is loaded again', async () => {
     const storage = new Map<string, string>();
     const serve = { '/api/chat/link_target': () => read(TASK), '/api/chat/task': () => read(TASK_DETAIL) };

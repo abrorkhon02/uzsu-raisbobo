@@ -5674,7 +5674,8 @@ function boot() {
   const address = startAddress(wanted);
   if (address !== null && firstOfLaunch(wanted, webApp, storage)) {
     const asked = entry;
-    const stays = () => entry === asked && !pageOpen() && !viewer.isOpen() && !recorder.active() && chat.state.sheet === null && sourcesLayer.stops() === null && (menu?.stops() ?? null) === null;
+    // Whatever stands over the chat makes the stage inert, but for the list of sources on a wide window.
+    const stays = () => entry === asked && !recorder.active() && !sourcesLayer.isOpen() && !stage.inert;
     launchOpen = () => {
       launchOpen = null;
       // Not within the draw that calls it. Left again, the focus goes to the menu button, which brings up no keyboard.
