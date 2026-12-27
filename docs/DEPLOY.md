@@ -143,6 +143,7 @@ chmod 600 config/access.json
 Fields:
 
 - `groups`: every UzSU chat RaisBobo works in, each `{ key, chatId, country, kind }` with `country` `DE` or `UK` and `kind` `exec` or `members`. Each group may also carry `branch` (`DE`, `UK` or `Global`) and `team` (`leadership`, `operations`, `infocom`, `finance-coop`, `it`, `strategy` or `other`) for chat summaries; set both or neither. `GROUP_CHAT_ID` (Superheroes) must be listed as a `DE` `exec` group. Mail topics, reminders and boards still post only to `GROUP_CHAT_ID`; other exec groups only widen who may talk to RaisBobo.
+- `leaders`: optional list of `{ telegramId, country }`, the top leadership of Germany (`DE`) and the UK (`UK`), each an exec and named once. It decides who may delete tasks and act on the people of a whole country in Linear. Without the list only the `owner` may. Added after the release that knows the field, since an older one refuses an unknown key.
 - `globalRoles`: optional list of `{ telegramId, level, team }`, with `telegramId` required (a Telegram id, matched by id only), `level` `chairperson` or `executive` and one of the team values above. The branch is always `Global`. A listed person may summarise the chats their global role covers: a chairperson every chat, tagged or not, a global team executive that team in every branch.
 - `exec`: Telegram ids of the executives; each must be in `config/people.json`.
 - `brief`: Telegram ids that receive the morning brief; each must be an exec.

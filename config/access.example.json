@@ -8,6 +8,9 @@
   "globalRoles": [
     { "telegramId": 100000001, "level": "chairperson", "team": "leadership" }
   ],
+  "leaders": [
+    { "telegramId": 100000002, "country": "UK" }
+  ],
   "exec": [100000001, 100000002],
   "brief": [100000001],
   "mail": {
