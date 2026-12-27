@@ -1002,7 +1002,7 @@ describe('a turn that opened a file', () => {
     expect(errorOf(h, 3)).toEqual({
       is_error: true,
       content: refusal(
-        "The people register does not know this address, so it is taken only from a plain message or voice message of the person: no file, photo, forward, quote, edit or search in the turn, and no reply to anyone else's message. Ask them to send the address as a message of its own. Nothing was proposed.",
+        "The people register does not know this address, so it is taken only from a plain message or voice message of the person in Telegram, or a message they typed in the app: no file, photo, forward, quote, edit or search in the turn, and no reply to anyone else's message. Ask them to send the address as a message of its own. Nothing was proposed.",
       ),
     });
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);

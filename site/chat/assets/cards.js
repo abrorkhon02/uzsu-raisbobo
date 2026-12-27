@@ -1,8 +1,8 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=ba09624a2bb9';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=a1485ee1d267';
 import { kit, rehome } from './draw.js?v=69b85c810ad8';
-import { iconOf, itemNodes, measure, metaOf, sayOf, shortOf, yesOf } from './items.js?v=8e676fb75f29';
+import { ACCESS_DONE, iconOf, itemNodes, measure, metaOf, placeResults, sayOf, shortOf, yesOf } from './items.js?v=89d82a2c5eaa';
 import { linkAttributes, webAddress } from './links.js?v=1d2b670e0d79';
 import { berlin, whenOf } from './routines.js?v=932970d1be45';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
@@ -54,9 +54,19 @@ const placeOf = (entries) => {
   const places = new Set(entries.map(({ what }) => PLACES.find(([pattern]) => pattern.test(what))?.[1] ?? ''));
   return places.size === 1 ? [...places][0] : '';
 };
-/** What the one action of a card did. An invite for several places says whether it invited anybody or only added them to teams. */
+/** What an invite did, as its result tells it. */
+const DID = { invited: 'Invited', added: 'Added', nothing: 'Nothing changed' };
+/** Whether all a card set out to do was so already. */
+const idle = (item) => item.results?.[0]?.did === 'nothing';
+/**
+ * What the one action of a card did. An invite says whether it invited anybody or only added them to teams: by its result,
+ * and before that is told by what the card was to do.
+ */
 const wordOf = (item) => {
-  const acts = (item.parts?.[0]?.facts ?? []).map((fact) => fact.act).filter((act) => act !== undefined);
+  const did = item.results?.[0]?.did;
+  if (did !== undefined) return DID[did];
+  const part = item.parts?.[0];
+  const acts = [part, ...(part?.facts ?? [])].map((said) => said?.act).filter((act) => act !== undefined);
   if (item.kind === 'linear_invite' && acts.length > 0) return acts.includes('invite') ? 'Invited' : 'Added';
   return DONE[item.kind] ?? '1 action done';
 };
@@ -75,11 +85,13 @@ export function doneLine(items) {
     const due = results.length === 1 ? berlin(results[0].next) : null;
     return due === null ? [] : [`next ${due.day} ${due.time}`];
   };
-  const all = items.flatMap(outcomesOf);
+  // A card that found everything so already is neither done nor missed: it is not counted.
+  const acted = items.filter((item) => !idle(item));
+  const all = acted.flatMap(outcomesOf);
   const tried = all.filter((entry) => TRIED.has(entry.state));
   const made = tried.filter((entry) => entry.state === 'done');
   const bad = tried.filter((entry) => entry.state !== 'done');
-  const untouched = items.filter((item) => UNTOUCHED.has(item.state));
+  const untouched = acted.filter((item) => UNTOUCHED.has(item.state));
   /** A card about somebody's Linear access says under its result what became of each place. */
   const placed = (item) => {
     const facts = item.results === undefined ? null : placeResults(item, item.parts[0]);
@@ -87,6 +99,7 @@ export function doneLine(items) {
   };
   const results = items.flatMap((item) => (item.state === 'skipped' || item.state === 'left' ? [] : (placed(item) ?? [])));
   const line = (mark, text) => ({ mark, text, results });
+  if (acted.length === 0) return line(items.every((item) => item.state === 'done') ? 'done' : 'changed', DID.nothing);
   if (tried.length === 0) {
     // What a cancelled routine card asked for may have been saved in the app beside it, so it does not say that nothing changed.
     if (untouched.length === 0 && items.every((item) => item.kind === 'save_routine')) return line('dropped', 'Closed');

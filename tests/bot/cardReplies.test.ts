@@ -297,7 +297,7 @@ describe('a card made on a change of a waiting card', () => {
     expect((await cardsOf(s)).map(({ id, state }) => [id, state])).toEqual([[old.id, 'changed'], [now.id, 'waiting']]);
   });
 
-  // An invite is proposed from a message typed in Telegram only, so no message of the web chat makes the second card: the rule is asked itself.
+  // Which pairs of invites correct each other: the rule is asked itself.
   const invite = (email: string, teamId: string): ActionPayload =>
     ({ kind: 'linear_invite', askerName: 'Amina', workspace: 'ops', email, teamId, teamName: teamId, projectId: null }) as unknown as ActionPayload;
   it.each([

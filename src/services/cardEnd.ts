@@ -67,6 +67,8 @@ const cardResultSchema = z.object({
   state: z.enum(['done', 'failed', 'unconfirmed', 'not_run']),
   /** Why it is not done, in the words of the result in the chat. */
   sentence: z.string().optional(),
+  /** Of an invite: what it did, so that the app words its closing line. `nothing`: all was so already, whatever `state` says. */
+  did: z.enum(['invited', 'added', 'nothing']).optional(),
 });
 
 /** What became of one action of a card that ended. Plain text without an e-mail address. */

@@ -12,6 +12,7 @@ export const ACCESS_DONE = { linear_remove: 'Removed', linear_suspend: 'Suspende
 const readPart = (part) => (typeof part?.title !== 'string' ? null : {
   what: typeof part.what === 'string' ? part.what : '',
   title: part.title,
+  ...(typeof part.act === 'string' ? { act: part.act } : {}),
   ...(typeof part.text === 'string' && part.text !== '' ? { text: part.text } : {}),
   facts: (Array.isArray(part.facts) ? part.facts : [])
     .filter((fact) => typeof fact?.label === 'string' && typeof fact.value === 'string')

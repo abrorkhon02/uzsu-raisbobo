@@ -1563,7 +1563,9 @@ over: two photos with one caption are two questions, and a Telegram turn may sti
   place, followed to the end. For any other id, and for a card its person may not see now (ended, running, unknown, of another
   person, drawn from a chat that is closed to them or could not be asked about), and in a follow-up or a thread, which post no card, the
   message is an ordinary question; the response never says why. Otherwise the model gets the card's title and fields with a
-  fixed sentence (`changedCardBlock`), and the tools of its kind are loaded.
+  fixed sentence (`changedCardBlock`), and the tools of its kind are loaded. On the person's own waiting card about
+  somebody's Linear access or an invite, a typed message that replies to that card counts as their own words and may
+  keep its person, taken from the stored card, without naming them; anybody else must be named, and every right is read anew.
 - `send` with `reply: { quote }` and no `messageId` quotes the answer the thread
   follows, in the first send and in later ones. The server compares the words with
   that answer, read fresh. Words it does not hold, and a quote outside a thread, are
@@ -2999,7 +3001,7 @@ next message no longer replies to its source; the model then says that without a
   only an address the people register does not know: the turn must carry the flag, and the address
   must be written in the asker's text of this message or of an earlier one of the chat that the
   model was given word for word, forwards left out (case ignored, as a whole: a longer address that
-  contains it does not count). Someone of the register needs neither, and the team, project and
+  contains it does not count). A message typed in the app without a file or a quote carries the flag too. Someone of the register needs neither, and the team, project and
   role are taken from the conversation (D-154): the card names all of them and only the exec's
   press sends the invite. Earlier messages count with their captions and pasted quotes.
 
@@ -3092,8 +3094,8 @@ next message no longer replies to its source; the model then says that without a
   press. A place the asker may not invite to is left off and named on the card ("Not included: ...").
   The press runs each place as a card for that place alone; one that fails does not stop the others,
   and the result says what became of each. The result is headed with the person, once, and its lines
-  name neither them nor the address. In the app such a card closes as "Invited", or as "Added" when
-  every place only adds an account to a team.
+  name neither them nor the address. In the app an invite card closes as "Invited", as "Added" when
+  what was done only added an account, or as "Nothing changed" when all was so already (`did` of its result).
 - `linear_remove` (out of one or more teams), `linear_suspend` (access to whole workspaces),
   `linear_reactivate` and `linear_cancel_invite` (exec only, private chat only, only on the asker's
   own words in that turn). One card per person and action, at most 12 places, with its own press:

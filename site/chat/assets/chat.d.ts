@@ -146,6 +146,7 @@ export interface ChatCardPart {
   step: number;
   what: string;
   title: string;
+  act?: string;
   text?: string;
   facts: { label: string; value: string; before?: string }[];
   leftOut?: true;

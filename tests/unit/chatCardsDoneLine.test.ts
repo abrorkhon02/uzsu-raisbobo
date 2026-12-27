@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { cardItems, cardResults, type ActionPayload, type InvitePlaceResult, type TargetResult } from '../../src/tools/actions';
+import { cardItems, cardResults, type ActionPayload, type InvitePayload, type InvitePlaceResult, type TargetResult } from '../../src/tools/actions';
 import type { PeoplePlaceResult } from '../../src/tools/peopleCards';
 import type { PeoplePayload, PeoplePlaceStep } from '../../src/tools/peopleSchemas';
 import type { FakeElement } from '../helpers/fakeDom';
@@ -340,6 +340,46 @@ describe('a card about the Linear access of a person', () => {
         ['DE_OPS_INFOCOM', said[1]],
       ],
     ]);
+  });
+
+  /** The invite for one place alone. */
+  const single = (userId: string | null): ActionPayload => ({ ...(invite(userId) as InvitePayload), further: undefined });
+
+  it.each([
+    ['Invited', null],
+    ['Added', 'lu-anna'],
+  ])('closes an invite for one place as %s before its result is told', async (word, userId) => {
+    const page = await ended([asCard(single(userId))], [{ id: 'a', state: 'done' }]);
+
+    expect(line(page)).toEqual(['done', word]);
+  });
+
+  const had = (name: string, note: 'pending' | 'existing'): InvitePlaceResult => ({ target: 'place', name, outcome: 'already', note });
+  /** An invite in one workspace and an add to a team in the other, where the person has an account. */
+  const mixed: ActionPayload = { ...(invite(null) as InvitePayload), further: [{ userId: 'lu-anna', workspace: 'DE_OPS', teamId: 't-events', teamName: 'Events', projectId: null, projectName: null, role: 'member' }] };
+
+  it.each<[string, string, ActionPayload, { note?: 'already'; targets?: TargetResult[] }]>([
+    ['the person is in the team by now', 'Nothing changed', single('lu-anna'), { note: 'already' }],
+    ['every place had it', 'Nothing changed', invite(null), { targets: [had('DE_IT', 'pending'), had('DE_OPS', 'existing')] }],
+    ['one place had it and the account was added at the other', 'Added', mixed, { targets: [had('DE_IT', 'pending'), added('DE_OPS', 'Events')] }],
+  ])('closes a card where %s as "%s"', async (_what, word, payload, run) => {
+    const results = cardResults(payload, { end: 'done', outcome: 'done', ...run }, TODAY)!;
+
+    const page = await ended([asCard(payload)], [{ id: 'a', state: 'done', results }]);
+
+    expect(line(page)).toEqual(['done', word]);
+  });
+
+  it('closes an invite that found one pending already as "Nothing changed", once it was seen', async () => {
+    const payload = single(null);
+    const results = cardResults(payload, { end: 'changed', outcome: 'done', note: 'pending' }, TODAY)!;
+    const page = await ended([asCard(payload)], [{ id: 'a', state: 'changed', results }]);
+
+    await page.type(page.byId('text'), 'Thanks.');
+    await page.click(page.byId('go'));
+    await settled();
+
+    expect(line(page)).toEqual(['changed', 'Nothing changed']);
   });
 
   it.each([

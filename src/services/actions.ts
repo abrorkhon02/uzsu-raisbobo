@@ -1106,7 +1106,7 @@ export class ActionService {
     if (kept === null || role === null || !resultsWithinTier(row.kind, kept, role === 'exec')) return {};
     const ruled = (text: string): string => filterPlainLinks(text, this.cardLinkPolicy());
     return {
-      results: kept.results.map(({ what, title, identifier, url, state, sentence, next }) => {
+      results: kept.results.map(({ what, title, identifier, url, state, sentence, next, did }) => {
         const link = url === undefined ? null : safeUrl(url);
         return {
           what,
@@ -1116,6 +1116,7 @@ export class ActionService {
           state,
           ...(sentence === undefined ? {} : { sentence: ruled(sentence) }),
           ...(next === undefined ? {} : { next }),
+          ...(did === undefined ? {} : { did }),
         };
       }),
     };

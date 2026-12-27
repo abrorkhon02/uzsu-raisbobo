@@ -8,6 +8,8 @@ import { guestAsked, INVITE_NOT_TYPED, INVITE_PRIVATE_ONLY, INVITE_UNTRUSTED_TUR
 import { onlyOwnWords, PEOPLE_NOT_NAMED, PEOPLE_NOT_OWN_WORDS, PEOPLE_PRIVATE_ONLY } from '../../src/tools/peopleTools';
 import { routineRunner } from '../../src/skills/schedule';
 import { FakeLinear, TEAMS, USERS } from '../helpers/fakeLinear';
+import type { Raw } from '../helpers/answerPageWeb';
+import type { Started } from '../helpers/chatWeb';
 import { contextOf } from '../helpers/context';
 import { message, text, tool, tools } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, PEOPLE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
@@ -1166,6 +1168,8 @@ interface Workspaces {
   deIt: FakeLinear;
   ukOps: FakeLinear;
   ukExec: FakeLinear;
+  /** The web chat over the same bot, when asked for. */
+  s?: Started;
   /** Every change sent to any workspace, as `<label> <method> <id>`. */
   sent: () => string[];
 }
@@ -1198,7 +1202,7 @@ function workspace(label: string, teams: LinearTeam[], tasks: [team: LinearTeam,
 }
 
 /** The four workspaces with Amina as the owner; Bek is an exec, or a leader of `leader`, with `country` in the people register. */
-async function workspaces(options: { leader?: 'DE' | 'UK'; country?: 'DE' | 'UK' | 'Global' | null; webSearchDailyPerUser?: number } = {}): Promise<Workspaces> {
+async function workspaces(options: { leader?: 'DE' | 'UK'; country?: 'DE' | 'UK' | 'Global' | null; webSearchDailyPerUser?: number; app?: true; transcribe?: Transcriber } = {}): Promise<Workspaces> {
   const events = { id: 'team-ev', key: 'EV', name: 'Events' };
   const operations = { id: 'team-ops', key: 'OPS', name: 'Operations' };
   const it = { id: 'team-it', key: 'IT', name: 'IT' };
@@ -1209,16 +1213,19 @@ async function workspaces(options: { leader?: 'DE' | 'UK'; country?: 'DE' | 'UK'
   const access: AccessRegister = { ...register(['OPS']), leaders: options.leader === undefined ? [] : [{ telegramId: TG.bek.id, country: options.leader }] };
   // In the order the client keeps them, by label.
   const all: [string, FakeLinear][] = [['DE_IT', deIt], ['DE_OPS', deOps], ['UK_EXEC', ukExec], ['UK_OPS', ukOps]];
-  const h = await createHarness({
+  const bot = {
     register: access,
     people: [RUSTAM],
     linearClient: new WorkspaceLinearClient(all.map(([label, client]) => ({ label, client }))),
     webSearchDailyPerUser: options.webSearchDailyPerUser ?? 0,
-  });
+    ...(options.transcribe === undefined ? {} : { transcribe: options.transcribe }),
+  };
+  const s = options.app === undefined ? undefined : await startApp(bot);
+  const h = s?.h ?? (await createHarness(bot));
   await h.rawStore.insertRegisterPerson({ name: 'Rustam Testov', email: RUSTAM.linearEmail, source: 'card', now: h.now.value });
   await h.rawStore.insertRegisterPerson({ name: 'Newcomer Test', email: NEW_EMAIL, source: 'card', now: h.now.value });
   if (options.country !== undefined) await h.rawStore.insertRegisterPerson({ name: 'Bek', telegramId: TG.bek.id, country: options.country, source: 'card', now: h.now.value });
-  return { h, access, deOps, deIt, ukOps, ukExec, sent: () => all.flatMap(([label, { mutations }]) => mutations.map(({ method, args }) => `${label} ${method} ${typeof args[0] === 'string' ? args[0] : (args[0] as { email: string }).email}`)) };
+  return { h, access, deOps, deIt, ukOps, ukExec, ...(s === undefined ? {} : { s }), sent: () => all.flatMap(([label, { mutations }]) => mutations.map(({ method, args }) => `${label} ${method} ${typeof args[0] === 'string' ? args[0] : (args[0] as { email: string }).email}`)) };
 }
 
 type Presser = typeof TG.amina;
@@ -1741,6 +1748,157 @@ describe("access is changed only on the asker's own words", () => {
     expect(lastError(h)).toBe(SCHEDULED_TURN_REFUSAL);
     expect(h.tg.cardsIn(TG.amina.id)).toEqual([]);
     expect(sent()).toEqual([]);
+  });
+});
+
+interface Listed {
+  id: string;
+  messageId: number;
+  kind: string;
+  state: string;
+  replacedBy?: string;
+  items?: { act?: string }[];
+  results?: { did?: string }[];
+}
+
+type ModelCall = { name: string; input: unknown };
+const inviteTo = (person: string, team: string | string[]): ModelCall => ({ name: 'linear_invite', input: { person, team } });
+
+/** The cards of `who` as the web chat lists them, oldest first. */
+const listed = async (w: Workspaces, who: Presser): Promise<Listed[]> => (JSON.parse((await callApp(w.s!, 'changes', {}, who.id)).body) as { cards?: Listed[] }).cards ?? [];
+/** What the page sends with words from the field of a card. */
+const changeOf = (card: Listed): object => ({ change: card.id, reply: { messageId: card.messageId } });
+
+let typedSends = 0;
+/** `who` sends `words` in the web chat and the model answers with this call. */
+function typed(w: Workspaces, who: Presser, words: string, call: ModelCall, body: object = {}): Promise<Raw> {
+  w.h.model.script(tool(call.name, call.input), text('Done.'));
+  typedSends += 1;
+  return askInApp(w.s!, words, { clientId: `client-p${String(typedSends).padStart(4, '0')}`, ...body }, who.id);
+}
+/** The same, for a message that makes a card; the card. */
+async function typedCard(w: Workspaces, who: Presser, words: string, call: ModelCall, body: object = {}): Promise<Listed> {
+  expect((await typed(w, who, words, call, body)).status).toBe(200);
+  return (await listed(w, who)).at(-1)!;
+}
+
+describe('words typed in the field of a waiting card about a person', () => {
+  it.each<[string, string, ModelCall, string, ModelCall, string, string]>([
+    [
+      'a suspension',
+      'take Rustam out of Linear',
+      SUSPEND,
+      'only the UK Ops one',
+      { name: 'linear_suspend', input: { person: 'same', workspaces: ['UK_OPS'] } },
+      'Suspend in Linear\n\nRustam Testov (rustam@example.test)\nUK_OPS: Loses access to the whole workspace. No open tasks.',
+      'UK_OPS suspendAccount lu-rustam',
+    ],
+    [
+      'an invite of an address the register does not know',
+      `invite ${STRANGER} to EV and UKE`,
+      inviteTo(STRANGER, ['EV', 'UKE']),
+      'only the UK one',
+      inviteTo('same', 'UKE'),
+      `Invite to Linear\n\n${STRANGER}\nWorkspace: UK_OPS\nTeam: UK Events\nRole: admin`,
+      `UK_OPS inviteToWorkspace ${STRANGER}`,
+    ],
+  ])('keep the person of %s and put the new card in the place of the old one', async (_what, words, first, change, second, shown, sent) => {
+    const w = await workspaces({ app: true });
+    const asked = await typed(w, TG.amina, words, first);
+    const old = (await listed(w, TG.amina)).at(-1)!;
+    // The first message no longer holds the name or the address: only the card says who is meant.
+    await w.h.rawStore.editChatMessage(TG.amina.id, null, (JSON.parse(asked.body) as { question: { id: number } }).question.id, 'the first wish');
+
+    const now = await typedCard(w, TG.amina, change, second, changeOf(old));
+
+    expect((await listed(w, TG.amina)).map(({ id, state, replacedBy }) => [id, state, replacedBy])).toEqual([[old.id, 'changed', now.id], [now.id, 'waiting', undefined]]);
+    const card = w.h.tg.cardsIn(TG.amina.id).at(-1)!;
+    expect(card.text).toBe(shown);
+    expect(JSON.stringify(w.h.model.requests.at(-1))).toContain('give \\"same\\" as person');
+    expect(w.sent()).toEqual([]);
+    await w.h.press(TG.amina, card, '✅ Do it');
+    expect(w.sent()).toEqual([sent]);
+  });
+
+  const SAID = 'suspend Rustam Testov';
+  it.each<[string, (w: Workspaces, own: Listed) => Promise<Raw>, [number, string | null]]>([
+    ['with a file', async (w, own) => typed(w, TG.amina, SAID, SUSPEND, { ...changeOf(own), files: [await uploaded(w.s!, 'the plan')] }), [400, null]],
+    ['with a quote', (w, own) => typed(w, TG.amina, SAID, SUSPEND, { change: own.id, reply: { messageId: own.messageId, quote: SAID } }), [400, null]],
+    ['by voice', async (w, own) => {
+      await speak(w.s!);
+      w.h.model.script(tool(SUSPEND.name, SUSPEND.input), text('Done.'));
+      return callApp(w.s!, 'send', { voice: true, clientId: 'client-0001', ...changeOf(own) });
+    }, [400, null]],
+    ['in a reply to another message', async (w, own) => {
+      await exchange(w.h, null, MAIN_ROW, 'ferry main');
+      return typed(w, TG.amina, SAID, SUSPEND, { change: own.id, reply: { messageId: MAIN_ROW } });
+    }, [200, PEOPLE_NOT_OWN_WORDS]],
+    ['on the card of somebody else', async (w) => typed(w, TG.amina, SAID, SUSPEND, changeOf(await typedCard(w, TG.bek, 'suspend Rustam in Germany', suspendAt('DE_OPS')))), [200, PEOPLE_NOT_OWN_WORDS]],
+    ['on a card that is not about a person', async (w) => typed(w, TG.amina, SAID, SUSPEND, changeOf(await typedCard(w, TG.amina, 'a task to order tea', { name: 'create_issue', input: { team: 'EV', title: 'Order tea' } }))), [200, PEOPLE_NOT_OWN_WORDS]],
+    ['that names nobody while the model names another person', (w, own) => typed(w, TG.amina, 'only the Events one', { name: 'linear_suspend', input: { person: 'Newcomer Test' } }, changeOf(own)), [200, PEOPLE_NOT_NAMED]],
+    ['of an invite that names nobody while the model names another person', async (w) => typed(w, TG.amina, 'only the UK one', inviteTo('Rustam Testov', 'UKE'), changeOf(await typedCard(w, TG.amina, `invite ${STRANGER} to EV`, inviteTo(STRANGER, 'EV')))), [200, PEOPLE_NOT_NAMED]],
+    ['that changes no card and gives the person as "same"', (w) => typed(w, TG.amina, 'and in the UK too', { name: 'linear_suspend', input: { person: 'same' } }), [200, 'No one in the register matches "same". Ask for their email address. Nothing was proposed.']],
+  ])('change nobody\'s access in a message %s', async (_what, send, expected) => {
+    const w = await workspaces({ app: true, leader: 'DE', ...heard(SAID) });
+    const own = await typedCard(w, TG.amina, SAID, suspendAt('DE_IT'));
+
+    const res = await send(w, own);
+
+    expect([res.status, res.status === 200 ? lastError(w.h) : null]).toEqual(expected);
+    expect((await listed(w, TG.amina)).filter(({ kind }) => kind === 'linear_suspend').map(({ state }) => state)).toEqual(['waiting']);
+  });
+
+  it.each<[string, string, ModelCall, string, ModelCall, string]>([
+    [
+      'a removal',
+      'take Rustam out of EV',
+      remove('EV'),
+      'out of UK Events instead',
+      { name: 'linear_remove', input: { person: 'same', team: ['UKE'] } },
+      'Not included: UK_OPS, only the top leadership of the UK can do this. Nobody can leave their last team (UK Events), so this would suspend Rustam Testov. Nothing was proposed.',
+    ],
+    ['an invite', `invite ${NEW_EMAIL} to EV`, inviteTo(NEW_EMAIL, 'EV'), 'to UK Events instead', inviteTo('same', 'UKE'), 'Not included: UK_OPS, only the top leadership of the UK can do this. Nothing was proposed.'],
+  ])('are checked anew when an exec moves %s to the other country', async (_what, words, first, change, second, refusal) => {
+    const w = await workspaces({ app: true, country: 'DE' });
+    const old = await typedCard(w, TG.bek, words, first);
+
+    await typed(w, TG.bek, change, second, changeOf(old));
+
+    expect(lastError(w.h)).toBe(refusal);
+    expect((await listed(w, TG.bek)).map(({ id, state }) => [id, state])).toEqual([[old.id, 'waiting']]);
+  });
+});
+
+describe('an invite of an address the register does not know, typed in the app', () => {
+  const WORDS = `invite ${STRANGER} to IT`;
+  const CARD = `Invite to Linear\n\n${STRANGER}\nWorkspace: DE_EXEC_IT\nTeam: IT\nRole: admin`;
+
+  it.each<[string, string, (w: Workspaces) => Promise<object>, string | null]>([
+    ['proposes it from the words alone', WORDS, () => Promise.resolve({}), null],
+    ['refuses it with a quote', WORDS, async (w) => {
+      await exchange(w.h, null, MAIN_ROW, 'ferry main');
+      return { reply: { messageId: MAIN_ROW + 1, quote: 'ferry main answer' } };
+    }, INVITE_UNTRUSTED_TURN],
+    ['refuses it with a file', WORDS, async (w) => ({ files: [await uploaded(w.s!, 'the plan')] }), INVITE_UNTRUSTED_TURN],
+    ['refuses an address the words do not hold', 'invite the new colleague to IT', () => Promise.resolve({}), INVITE_NOT_TYPED],
+  ])('%s', async (_what, words, body, refusal) => {
+    const w = await workspaces({ app: true });
+
+    expect((await typed(w, TG.amina, words, inviteTo(STRANGER, 'IT'), await body(w))).status).toBe(200);
+
+    expect(result(w.h, w.h.model.requests.length - 1)).toEqual(refusal === null ? { status: 'awaiting_confirmation' } : { error: refusal });
+    expect(w.h.tg.cardsIn(TG.amina.id).map((card) => card.text)).toEqual(refusal === null ? [CARD] : []);
+  });
+
+  it('tells the app what the card does, and after the press that a repeated invite changed nothing', async () => {
+    const w = await workspaces({ app: true });
+    w.deIt.pendingInvites.push(STRANGER);
+    const card = await typedCard(w, TG.amina, WORDS, inviteTo(STRANGER, 'IT'));
+    expect(card.items!.map(({ act }) => act)).toEqual(['invite']);
+
+    await callApp(w.s!, 'confirm', { own: card.id });
+
+    expect((await listed(w, TG.amina)).map(({ state, results }) => [state, results?.map(({ did }) => did)])).toEqual([['changed', ['nothing']]]);
   });
 });
 

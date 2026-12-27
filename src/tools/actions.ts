@@ -1236,6 +1236,8 @@ export interface CardItem {
   /** A description, comment or message, whole. */
   text?: string;
   facts: CardFact[];
+  /** On an invite for one place: what it does there, which closes the card until its result is told. */
+  act?: 'invite' | 'add';
   /** The asker left this step out at the press. */
   leftOut?: true;
 }
@@ -1371,6 +1373,7 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
       return {
         what: payload.userId === null ? 'Invite to Linear' : 'Add in Linear',
         title: singleLine(payload.personLabel),
+        act: payload.userId === null ? 'invite' : 'add',
         facts: [
           ...fact('Workspace', payload.workspace === null ? null : workspaceShown(payload.workspace)),
           ...fact('Team', payload.teamName === null ? null : shown(payload.teamName)),
@@ -1836,7 +1839,22 @@ export function cardResults(payload: ActionPayload, run: CardRun, today: string)
   const placed = placeResults(targets).length > 0;
   const said = state !== 'done' ? actionSentence(payload, state, outcome, note, targets) : placed ? placeSentence(payload, placeResults(targets)) : null;
   const result = toldResult(items[0]!, state, identifier, cardResultLink(payload, outcome, created)?.url ?? null, said);
-  return [state === 'done' && payload.kind === 'save_routine' && payload.nextAt !== undefined ? { ...result, next: payload.nextAt } : result];
+  const did = payload.kind === 'linear_invite' ? inviteDid(payload, end, note, targets) : undefined;
+  return [{ ...result, ...(state === 'done' && payload.kind === 'save_routine' && payload.nextAt !== undefined ? { next: payload.nextAt } : {}), ...(did === undefined ? {} : { did }) }];
+}
+
+/** What an invite card did, or that all of it was so already; undefined when it did not get that far. */
+function inviteDid(payload: InvitePayload, end: CardEnd, note: CardNote | undefined, targets: readonly TargetResult[] | undefined): CardResult['did'] {
+  const placed = placeResults(targets);
+  if (placed.length === 0) {
+    if (note === 'already' || note === 'pending' || note === 'existing') return 'nothing';
+    if (end !== 'done') return undefined;
+    return payload.userId === null ? 'invited' : 'added';
+  }
+  if (placed.every(({ outcome }) => outcome === 'already')) return 'nothing';
+  const done = invitePlaces(payload).filter((_, index) => placed[index]?.outcome === 'done');
+  if (done.length === 0) return undefined;
+  return done.some(({ userId }) => userId === null) ? 'invited' : 'added';
 }
 
 function toldResult({ what, title }: CardItem, state: CardResult['state'], identifier: string | undefined, url: string | null, sentence: string | null): CardResult {

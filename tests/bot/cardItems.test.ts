@@ -128,7 +128,7 @@ describe('the items of a waiting card', () => {
     [
       'an invite, with its address',
       INVITE,
-      { what: 'Invite to Linear', title: 'newcomer@example.test', facts: [{ label: 'Workspace', value: 'DE' }, { label: 'Team', value: 'Operations' }, { label: 'Role', value: 'member' }] },
+      { what: 'Invite to Linear', title: 'newcomer@example.test', act: 'invite', facts: [{ label: 'Workspace', value: 'DE' }, { label: 'Team', value: 'Operations' }, { label: 'Role', value: 'member' }] },
     ],
     [
       'a message to forget, without its text',
