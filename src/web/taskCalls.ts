@@ -33,7 +33,7 @@ type TaskStatus = 'progress' | 'review' | 'todo' | 'backlog' | 'done';
 const OPEN_TASK_GROUPS: readonly TaskStatus[] = ['progress', 'review', 'todo', 'backlog'];
 
 /** The group a state stands in; null for canceled. */
-function statusOfState(state: LinearState, doneStateName: string): TaskStatus | null {
+export function statusOfState(state: LinearState, doneStateName: string): TaskStatus | null {
   if (isDoneState({ state }, doneStateName)) return 'review';
   switch (state.type) {
     case 'started':

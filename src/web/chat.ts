@@ -41,6 +41,7 @@ import type { NoteTextProblem } from '../notes/text';
 import type { ShownNoteChange } from '../notes/types';
 import { noteCalls, type NoteAction } from './noteCalls';
 import { isSettingsAction, settingsCalls, type SettingsAction } from './settingsCalls';
+import { isLinkAction, linkCalls, type LinkAction } from './linkCalls';
 import { isPageAction, pageCalls, type PageAction } from './pageCalls';
 import { isTaskAction, taskCalls, type TaskAction } from './taskCalls';
 import { taskEdits } from './taskEdits';
@@ -60,7 +61,7 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | SettingsAction | TaskAction | PageAction | ConversationAction | NoteAction;
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | SettingsAction | TaskAction | PageAction | LinkAction | ConversationAction | NoteAction;
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, a note whose text breaks a rule, or a malformed request. */
 /** Nothing can be decided or run now. `crowded`: the person has RUNNING_MAX turns running already. */
@@ -98,7 +99,7 @@ export const VOICE_LIMIT = 30;
 export const SKILL_LIMIT = 60;
 /** Changes one person may make to the notes about them on the page within LIMIT_WINDOW_MS. */
 export const NOTE_LIMIT = 60;
-/** Times one person may open the Settings page, and as many the tasks, within LIMIT_WINDOW_MS. */
+/** Times one person may open the Settings page, and as many the tasks and ask what a link is, within LIMIT_WINDOW_MS. */
 export const SETTINGS_LIMIT = 60;
 /** Notion pages one person may open, and as many lists, groups and searches of them, within PAGE_WINDOW_MS. */
 export const PAGE_LIMIT = 30;
@@ -305,6 +306,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     pages_search: perPerson(PAGE_LIMIT, PAGE_WINDOW_MS),
     notion_page: perPerson(PAGE_LIMIT, PAGE_WINDOW_MS),
   };
+  const mayLink = perPerson(SETTINGS_LIMIT);
   const mayFeedback = perPerson(FEEDBACK_LIMIT);
   const conversations = new Conversations(answer, now);
   const waiting = new WaitingFiles(() => now().getTime());
@@ -354,6 +356,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const edits = taskEdits(taskDeps);
   const taskActions = { ...taskCalls({ ...taskDeps, stateMoved: edits.stateMoved }), ...edits.calls };
   const pageActions = pageCalls({ answer, mayCall: (action, userId) => mayPage[action](userId, now().getTime()) });
+  const linkActions = linkCalls({ answer, mayCall: (userId) => mayLink(userId, now().getTime()) });
   const feedback = deps.feedback === undefined ? null : feedbackCalls({ answer, desk: deps.feedback, now, mayCall: (userId) => mayFeedback(userId, now().getTime()) });
   const calls = conversationCalls({
     answer,
@@ -1117,6 +1120,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (isSettingsAction(action)) return settings[action](userId);
       if (isTaskAction(action)) return taskActions[action](userId, body);
       if (isPageAction(action)) return pageActions[action](userId, body);
+      if (isLinkAction(action)) return linkActions[action](userId, body);
       if (isNoteAction(action)) return notes[action](userId, body);
       return calls[action](userId, body);
     },

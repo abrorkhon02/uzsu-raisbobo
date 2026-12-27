@@ -1449,3 +1449,10 @@ Addition 2026-12-27, owner: every task in My tasks shows three small grey dots a
 Decision: a reply to the person's own waiting card takes that card away when the new card is that card corrected, and a single asterisk at the start or end of a message counts as a correction. A request of its own leaves both cards. The model that writes the new card states which of the two it is, in a field that counts in such a reply only, and the code guards it: the person's own card, still waiting, the same kind of action, no fewer actions unless the words take one out. Without that word only a certain correction takes the old card away. In doubt both stay.
 Decided by: owner (reported as a bug, UZSP-127 and UZSP-128 out of one request). Why: "bug, old card worked after sending the corrected one". Overrules: D-103 where a plain reply went by its words alone. Rejected: word lists for replies, since two rounds of them still read ordinary sentences wrong both ways.
 Status: done, live since 2026-12-27 with #194.
+
+### D-199 2026-12-27 A link to a task or a page opens in the app or in the browser
+Decision: in the app, a link in an answer or in its sources to one of the person's own tasks or to a Notion page they may read opens a small window with its name and two buttons side by side, "Open in Rais" and "Open in browser". What the app cannot show this person goes to the browser at once, and nobody is told why. A task key in an answer is a link where the list under the answer holds its address.
+Decided by: owner. Why: "separating them would be a pain in the ass", one way for tasks and pages. Drawing approved the same day ("good"). Extends D-155.
+How: one read action, `link_target`, by the rules that already open a task and a page, with no new right. It has 2.5 seconds, then the browser opens, and nothing opens when the person went elsewhere meanwhile.
+Rules out for now: links inside a task's text, a Notion page and an answer page; other people's tasks. Open: the same buttons under messages in Telegram.
+Status: built, live with the PR that carries this line.

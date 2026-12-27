@@ -1,5 +1,6 @@
-// The question before a link to a site that is not known (D-080): a sheet in Telegram on a phone, a dialog on a
-// desktop client. Nothing is loaded from the site, and the address only ever goes into the page as text.
+// What a tap on a link may ask before it opens: the question before a site that is not known (D-080), a sheet in
+// Telegram on a phone and a dialog on a desktop client, and where a task or a page the app can show opens, a sheet or a
+// small window at the link. Nothing is loaded from the site, and an address only ever goes into the page as text.
 
 import { icon, keepsVertical } from './common.js?v=98a0073fd3a5';
 import { CALM_MS, wayOut } from './motion.js?v=35a6a3d6c143';
@@ -10,6 +11,9 @@ const BOX_OUT_MS = 120;
 const DOUBLE_TAP_MS = 400;
 const TICK_MS = 2000;
 const LINE_PX = 20;
+/** Room between the small window and the edges of the screen, and between it and its link. */
+const EDGE = 12;
+const GAP = 8;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const PHONE_CLIENTS = /^(android|android_x|ios)$/;
 const DESKTOP_CLIENTS = /^(tdesktop|macos|unigram|web|weba|webk)$/;
@@ -37,16 +41,18 @@ function make(tag, attrs, ...children) {
   return node;
 }
 
-/** An icon of the page's sprite. */
-function glyph(name, size) {
-  const tree = icon(name, size);
+/** An icon tree as `icon` makes it, on the page. */
+function drawn(tree) {
   const svg = document.createElementNS(SVG_NS, 'svg');
   for (const [attr, value] of Object.entries(tree.attrs)) svg.setAttribute(attr, value);
   const use = document.createElementNS(SVG_NS, 'use');
-  use.setAttribute('href', `#i-${name}`);
+  use.setAttribute('href', tree.children[0].attrs.href);
   svg.append(use);
   return svg;
 }
+
+/** An icon of the page's sprite. */
+const glyph = (name, size) => drawn(icon(name, size));
 
 /** The text of an `xn--` label (RFC 3492), or null when it is not one that can be read. */
 function punycode(input) {
@@ -173,73 +179,27 @@ function asSheet(webApp) {
   return globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches !== true;
 }
 
-/** Asks whether `url` opens, and resolves to the answer. While one question stands, another one is answered no. */
-export function askLink(webApp, url) {
-  if (standing !== null) return Promise.resolve(false);
-  const from = document.activeElement;
-  const sheet = asSheet(webApp);
+/**
+ * Stands one layer over the page: a sheet, a dialog or a small window, with `ask` in it. It resolves to the value
+ * `pressed(button)` gives for one of its buttons, or to null when it is left in any other way. `fit` lays it out, also as
+ * the window changes, `gone` runs as it closes, `first` takes the focus and `from` gets it back.
+ */
+function stand({ webApp, kind, labels, ask, first, from, pressed, fit = () => {}, gone = () => {} }) {
+  const sheet = kind === 'sheet';
   const reduced = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-  const id = `lq${(serial += 1)}`;
-  const button = (name, ...children) => make('button', { type: 'button', class: `lq-btn ${name}` }, ...children);
-
-  const site = make('p', { class: 'lq-site' });
-  const letters = ownLetters(url.hostname);
-  let address = make('p', { class: 'lq-addr' });
-  const facts = make(
-    'div',
-    { id: `${id}-facts` },
-    site,
-    ...(letters === null ? [] : [make('p', { class: 'lq-also' }, letters)]),
-    ...(url.protocol === 'http:' ? [make('span', { class: 'lq-tag' }, glyph('unlock', 14), 'Unencrypted')] : []),
-    address,
-    make('p', { class: 'lq-note' }, 'Rais hasn’t checked this site.'),
-  );
-  const body = make('div', { class: 'lq-body' }, make('h2', { id: `${id}-title` }, 'Open this link?'), facts);
-  const open = button('lq-open', 'Open');
-  const mark = glyph('copy', 18);
-  const copy = button('lq-copy', mark, make('span', {}, 'Copy link'));
-  const cancel = button('lq-cancel', 'Cancel');
-  const said = make('span', { class: 'vh' });
-  const ask = make(
-    'div',
-    { class: 'lq-ask' },
-    ...(sheet ? [make('i', { class: 'lq-grab', 'aria-hidden': 'true' })] : []),
-    body,
-    make('div', { class: 'lq-acts' }, ...(sheet ? [open, copy, cancel] : [copy, cancel, open])),
-    said,
-  );
   const scrim = make('div', { class: 'lq-scrim' });
-  const dialog = make(
-    'dialog',
-    { class: sheet ? 'lq lq-sheet' : 'lq lq-box', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': `${id}-title`, 'aria-describedby': `${id}-facts` },
-    scrim,
-    ask,
-  );
+  const dialog = make('dialog', { class: `lq lq-${kind}`, role: 'dialog', 'aria-modal': 'true', ...labels }, scrim, ask);
 
   return new Promise((resolve) => {
     let done = false;
-    let tick = 0;
     let grip = null;
 
-    // A body that scrolls takes the finger itself; such a sheet is pulled by its grab alone.
-    const markScroll = () => ask.classList.toggle('lq-scrolls', body.scrollHeight > body.clientHeight);
-    const fit = () => {
-      const whole = address.getAttribute('aria-expanded') === 'true';
-      const focused = document.activeElement === address;
-      paintSite(site, url.hostname);
-      address = fitAddress(address, url);
-      const button = address.getAttribute('aria-expanded') !== null;
-      if (whole && button) expand();
-      if (focused) (button ? address : cancel).focus({ preventScroll: true });
-      markScroll();
-    };
-
     /** `exit` is how a sheet that was pulled leaves. */
-    const answer = (yes, exit) => {
+    const answer = (value, exit) => {
       if (done) return;
       done = true;
       standing = null;
-      window.clearTimeout(tick);
+      gone();
       globalThis.removeEventListener?.('resize', fit);
       const way = exit ?? wayOut(0, 0, sheet ? SHEET_OUT_MS : BOX_OUT_MS);
       const ms = reduced() ? CALM_MS : way.duration;
@@ -258,63 +218,31 @@ export function askLink(webApp, url) {
       dialog.classList.add('lq-leaving');
       dialog.inert = true;
       window.setTimeout(() => dialog.remove(), ms);
-      // What the page held behind the question is free before the focus goes back into it.
+      // What the page held behind the layer is free before the focus goes back into it.
       changed();
       if (from !== document.body && from?.isConnected) from.focus({ preventScroll: true });
-      resolve(yes);
+      resolve(value);
     };
 
-    const copyAddress = async () => {
-      try {
-        await navigator.clipboard.writeText(url.href);
-      } catch {
-        // A refused clipboard shows nothing.
-        return;
-      }
-      if (done) return;
-      const use = mark.firstElementChild;
-      use.setAttribute('href', '#i-check');
-      said.textContent = 'Link copied';
-      // The page keeps one live region; this line is an alert only while it says something.
-      said.setAttribute('role', 'alert');
-      window.clearTimeout(tick);
-      tick = window.setTimeout(() => {
-        use.setAttribute('href', '#i-copy');
-        said.textContent = '';
-        said.removeAttribute('role');
-      }, TICK_MS);
-    };
-
-    const expand = () => {
-      const all = address.getAttribute('aria-expanded') !== 'true';
-      address.setAttribute('aria-expanded', String(all));
-      const shown = address.querySelector('.lq-at');
-      if (all) write(shown, url.href);
-      else shorten(shown, url);
-      markScroll();
-    };
-
-    // The page's own handlers hear nothing of the question: they would close what stands beneath it.
+    // The page's own handlers hear nothing of the layer: they would close what stands beneath it.
     dialog.addEventListener('pointerdown', (event) => event.stopPropagation());
     dialog.addEventListener('click', (event) => {
       event.stopPropagation();
       // The second half of a double tap on the link is no answer; the keyboard's clicks have no count.
       if (event.detail > 0 && Date.now() - askedAt < DOUBLE_TAP_MS) return;
-      if (event.target === scrim) return answer(false);
-      const pressed = event.target.closest('button');
-      if (pressed === open) answer(true);
-      else if (pressed === cancel) answer(false);
-      else if (pressed === copy) void copyAddress();
-      else if (pressed !== null && pressed === address) expand();
+      if (event.target === scrim) return answer(null);
+      const button = event.target.closest('button');
+      const value = button === null ? undefined : pressed(button);
+      if (value !== undefined) answer(value);
     });
     dialog.addEventListener('cancel', (event) => {
       event.preventDefault();
-      answer(false);
+      answer(null);
     });
-    dialog.addEventListener('close', () => answer(false));
+    dialog.addEventListener('close', () => answer(null));
 
     const askedAt = Date.now();
-    standing = { answer, stops: () => [...ask.querySelectorAll('button')] };
+    standing = { answer: () => answer(null), stops: () => [...ask.querySelectorAll('button')] };
     (document.body.querySelector('.ui') ?? document.body).append(dialog);
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.setAttribute('open', '');
@@ -328,12 +256,163 @@ export function askLink(webApp, url) {
         open: () => (done ? null : { sheet: ask, scrim }),
         reduced,
         taken: () => dialog.classList.add('lq-taken'),
-        close: (exit) => answer(false, exit),
+        close: (exit) => answer(null, exit),
       });
     }
     changed();
-    cancel.focus({ preventScroll: true });
+    first.focus({ preventScroll: true });
     // `showModal` focuses the first button while it is still below the edge, and scrolls the layer to it.
     dialog.scrollTop = 0;
+  });
+}
+
+const grabTree = () => make('i', { class: 'lq-grab', 'aria-hidden': 'true' });
+const buttonOf = (name, ...children) => make('button', { type: 'button', class: `lq-btn ${name}` }, ...children);
+
+/** Asks whether `url` opens, and resolves to the answer. While one layer stands, another question is answered no. */
+export function askLink(webApp, url) {
+  if (standing !== null) return Promise.resolve(false);
+  const sheet = asSheet(webApp);
+  const id = `lq${(serial += 1)}`;
+
+  const site = make('p', { class: 'lq-site' });
+  const letters = ownLetters(url.hostname);
+  let address = make('p', { class: 'lq-addr' });
+  const facts = make(
+    'div',
+    { id: `${id}-facts` },
+    site,
+    ...(letters === null ? [] : [make('p', { class: 'lq-also' }, letters)]),
+    ...(url.protocol === 'http:' ? [make('span', { class: 'lq-tag' }, glyph('unlock', 14), 'Unencrypted')] : []),
+    address,
+    make('p', { class: 'lq-note' }, 'Rais hasn’t checked this site.'),
+  );
+  const body = make('div', { class: 'lq-body' }, make('h2', { id: `${id}-title` }, 'Open this link?'), facts);
+  const open = buttonOf('lq-open', 'Open');
+  const mark = glyph('copy', 18);
+  const copy = buttonOf('lq-copy', mark, make('span', {}, 'Copy link'));
+  const cancel = buttonOf('lq-cancel', 'Cancel');
+  const said = make('span', { class: 'vh' });
+  const ask = make(
+    'div',
+    { class: 'lq-ask' },
+    ...(sheet ? [grabTree()] : []),
+    body,
+    make('div', { class: 'lq-acts' }, ...(sheet ? [open, copy, cancel] : [copy, cancel, open])),
+    said,
+  );
+
+  let done = false;
+  let tick = 0;
+
+  // A body that scrolls takes the finger itself; such a sheet is pulled by its grab alone.
+  const markScroll = () => ask.classList.toggle('lq-scrolls', body.scrollHeight > body.clientHeight);
+  const fit = () => {
+    const whole = address.getAttribute('aria-expanded') === 'true';
+    const focused = document.activeElement === address;
+    paintSite(site, url.hostname);
+    address = fitAddress(address, url);
+    const button = address.getAttribute('aria-expanded') !== null;
+    if (whole && button) expand();
+    if (focused) (button ? address : cancel).focus({ preventScroll: true });
+    markScroll();
+  };
+
+  const copyAddress = async () => {
+    try {
+      await navigator.clipboard.writeText(url.href);
+    } catch {
+      // A refused clipboard shows nothing.
+      return;
+    }
+    if (done) return;
+    const use = mark.firstElementChild;
+    use.setAttribute('href', '#i-check');
+    said.textContent = 'Link copied';
+    // The page keeps one live region; this line is an alert only while it says something.
+    said.setAttribute('role', 'alert');
+    window.clearTimeout(tick);
+    tick = window.setTimeout(() => {
+      use.setAttribute('href', '#i-copy');
+      said.textContent = '';
+      said.removeAttribute('role');
+    }, TICK_MS);
+  };
+
+  const expand = () => {
+    const all = address.getAttribute('aria-expanded') !== 'true';
+    address.setAttribute('aria-expanded', String(all));
+    const shown = address.querySelector('.lq-at');
+    if (all) write(shown, url.href);
+    else shorten(shown, url);
+    markScroll();
+  };
+
+  return stand({
+    webApp,
+    kind: sheet ? 'sheet' : 'box',
+    labels: { 'aria-labelledby': `${id}-title`, 'aria-describedby': `${id}-facts` },
+    ask,
+    first: cancel,
+    from: document.activeElement,
+    fit,
+    gone: () => {
+      done = true;
+      window.clearTimeout(tick);
+    },
+    pressed: (button) => {
+      if (button === open) return true;
+      if (button === cancel) return false;
+      if (button === copy) void copyAddress();
+      else if (button === address) expand();
+      return undefined;
+    },
+  }).then((value) => value === true);
+}
+
+/** Puts the small window below its link, or above where there is no room, and inside the screen either way. */
+function placeAt(ask, at) {
+  const width = document.documentElement.clientWidth || globalThis.innerWidth;
+  const height = globalThis.innerHeight;
+  const left = Math.max(EDGE, Math.min(at.left, width - ask.offsetWidth - EDGE));
+  const below = at.bottom + GAP;
+  const up = below + ask.offsetHeight > height - EDGE && at.top - GAP - ask.offsetHeight >= EDGE;
+  const top = up ? at.top - GAP - ask.offsetHeight : Math.max(EDGE, Math.min(below, height - ask.offsetHeight - EDGE));
+  ask.style.left = `${left}px`;
+  ask.style.top = `${top}px`;
+  ask.style.transformOrigin = `${Math.max(0, at.left - left + at.width / 2)}px ${up ? '100%' : '0'}`;
+}
+
+/**
+ * Asks where the task or the page behind `link` opens: `mark` is its icon tree, `name` and `line` what it is called.
+ * Resolves to 'rais', to 'browser', or to null when neither was chosen. `at` is where the link stood when it was tapped.
+ */
+export function askChoice(webApp, link, at, { mark, name, line }) {
+  if (standing !== null) return Promise.resolve(null);
+  const sheet = asSheet(webApp);
+  const id = `lq${(serial += 1)}`;
+  const own = buttonOf('lq-own', 'Open in Rais');
+  const out = buttonOf('lq-out', 'Open in browser');
+  const ask = make(
+    'div',
+    { class: 'lq-ask' },
+    ...(sheet ? [grabTree()] : []),
+    make(
+      'div',
+      { class: 'lq-head' },
+      make('span', { class: 'lq-mark', 'aria-hidden': 'true' }, drawn(mark)),
+      make('div', { class: 'lq-words' }, make('h2', { class: 'lq-name', id: `${id}-title`, title: name }, name), make('p', { class: 'lq-sub', id: `${id}-facts` }, line)),
+    ),
+    make('div', { class: 'lq-two' }, own, out),
+  );
+  return stand({
+    webApp,
+    kind: sheet ? 'sheet' : 'pop',
+    labels: { 'aria-labelledby': `${id}-title`, 'aria-describedby': `${id}-facts` },
+    ask,
+    first: own,
+    from: link,
+    fit: sheet ? undefined : () => placeAt(ask, link.isConnected ? link.getBoundingClientRect() : at),
+    pressed: (button) => (button === own ? 'rais' : button === out ? 'browser' : undefined),
   });
 }

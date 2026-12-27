@@ -3,7 +3,7 @@
 // server told is shown and never sent, stored or logged.
 
 import { el, feedbackWords, icon } from './common.js?v=98a0073fd3a5';
-import { openLink, webAddress } from './links.js?v=73dfb4d5d46a';
+import { openLink, webAddress } from './links.js?v=a5105e68c01c';
 import { takeOff } from './motion.js?v=35a6a3d6c143';
 
 export { feedbackWords };

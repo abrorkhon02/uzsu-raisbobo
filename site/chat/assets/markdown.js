@@ -2,7 +2,7 @@
 // into a plain node tree and mounted with createElement, createElementNS, setAttribute and createTextNode only:
 // answer text is never handed to an HTML parser, so it cannot become markup.
 
-import { linkAttributes, webAddress } from './links.js?v=73dfb4d5d46a';
+import { linkAttributes, taskKeyOf, webAddress } from './links.js?v=a5105e68c01c';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_LIST_DEPTH = 6;
@@ -41,6 +41,47 @@ export function link(href, children) {
 
 export function textOf(nodes) {
   return nodes.map((node) => (typeof node === 'string' ? node : textOf(node.children ?? []))).join('');
+}
+
+// The task keys of an answer
+
+/** Where a key stays text: in a link already, in code, and in a control. */
+const KEYLESS = new Set(['a', 'code', 'pre', 'button', 'svg']);
+/** What may be a key, standing as a word of its own. */
+const KEY_WORD = /(?<![\p{L}\p{N}_-])([A-Z][A-Z0-9]*-\d+)(?![\p{L}\p{N}_-])/u;
+
+const workspaceOf = (url) => (url === undefined ? null : new URL(url).pathname.split('/')[1].toLowerCase());
+
+/**
+ * The tree with every task key that one of `sources` gives the Linear address of made a link to it. Every other key, and
+ * a key in code or in a link, stays as it is.
+ */
+export function keyLinks(nodes, sources = []) {
+  const addresses = new Map();
+  for (const { url } of sources) {
+    const key = taskKeyOf(url);
+    if (key === null) continue;
+    const same = !addresses.has(key) || workspaceOf(addresses.get(key)) === workspaceOf(url);
+    // A key that two workspaces share names no one task.
+    addresses.set(key, same ? url : undefined);
+  }
+  if (addresses.size === 0) return nodes;
+  const linked = (node) => {
+    if (typeof node !== 'string') return node.children === undefined || KEYLESS.has(node.tag) ? [node] : [{ ...node, children: node.children.flatMap(linked) }];
+    const out = [];
+    let text = '';
+    node.split(KEY_WORD).forEach((part, index) => {
+      // Splitting by a group puts what matched at the odd places.
+      const address = index % 2 === 1 ? addresses.get(part) : undefined;
+      if (address === undefined) text += part;
+      else {
+        out.push(...(text === '' ? [] : [text]), link(address, [part]));
+        text = '';
+      }
+    });
+    return text === '' ? out : [...out, text];
+  };
+  return nodes.flatMap(linked);
 }
 
 // The numbers of sources in an answer
