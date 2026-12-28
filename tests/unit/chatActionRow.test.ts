@@ -104,7 +104,7 @@ describe('action rows', () => {
     ]);
   });
 
-  it('stay as a question is sent, and the new message holds the place of what it cannot do yet', async () => {
+  it('show nothing under a message on its way, which holds the place of its whole row until it is stored', async () => {
     const page = await open(chatServer());
 
     await ask(page, 'And travel?');
@@ -113,7 +113,7 @@ describe('action rows', () => {
     expect(rows(page)).toEqual([
       ['1', 'own', 'copy, save-skill, delete'],
       ['2', 'answer', 'copy, react, reply, more'],
-      [sent, 'own', 'copy, save-skill (held), delete (held)'],
+      [sent, 'own', 'copy (held), save-skill (held), delete (held)'],
     ]);
   });
 

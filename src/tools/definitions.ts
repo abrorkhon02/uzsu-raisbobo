@@ -110,6 +110,8 @@ export const MAX_CODE_QUESTION_CHARS = 500;
 export const MAX_GOOGLE_URL_CHARS = 500;
 
 export const MAX_REMINDER_TEXT_CHARS = 500;
+/** What a person can send to the developer (`IdeaKind`). */
+export const IDEA_SORTS = ['idea', 'fault', 'report'] as const;
 export const MAX_IDEA_TITLE_CHARS = 80;
 export const MAX_IDEA_SUMMARY_CHARS = 600;
 /** A reminder is set at most this many days ahead. */
@@ -518,6 +520,7 @@ export const inputSchemas = {
     persons: z.array(lineText('person', NAME_MAX), { error: 'persons must be a list of names' }).max(SUBJECTS_MAX),
   }),
   propose_idea: z.object({
+    kind: z.enum(IDEA_SORTS, { error: `kind must be one of ${IDEA_SORTS.join(', ')}` }).default('idea'),
     title: lineText('title', MAX_IDEA_TITLE_CHARS),
     summary: lineText('summary', MAX_IDEA_SUMMARY_CHARS),
   }),
@@ -1533,18 +1536,19 @@ export const CODE_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
-/** Proposes a missing feature to the developer, every tier; the person sends it by pressing a card. */
+/** Sends an idea, a fault or a report to the developer, every tier; the person sends it by pressing a card. */
 export const IDEA_TOOLS: Anthropic.Tool[] = [
   {
     name: 'propose_idea',
-    description: `Offer the asker to send a feature idea to the developer, as a card they may press. Call it whenever they ask you to do something no tool of yours does, errands included (book a train, order food, call someone), also when you can name a website or a person for it; never for a question or a request refused by policy (code, secrets, access). Call it once per request. Title and summary are the person's own wish, written as they would say it, in their language. Title at most ${MAX_IDEA_TITLE_CHARS} characters. Summary one or two short sentences, at most ${MAX_IDEA_SUMMARY_CHARS} characters, saying what they want, and what for if they said it. Never "the user", "the bot" or "tool", and never what you cannot do. Example: title "Delete tasks from chat", summary "I want to delete a Linear task by asking Rais, with a card to confirm." No personal data beyond what the asker wrote.`,
+    description: `Offer the asker to send an idea, a fault or a report to the developer, as a card they press. This is the one way to reach the developer, so never say you cannot reach them. Call it whenever they ask you to send, pass on or report something to the developer, and whenever they ask you to do something no tool of yours does, errands included (book a train, order food, call someone), also when you can name a website or a person for it; never for a question you can answer or a request refused by policy (code, secrets, access). Call it once per request. kind: idea for a wish or a missing feature, fault for something that is broken or wrong, report for anything else they want the developer to know, such as a summary of what happened or an account that is not connected. Title and summary are what the person wrote or asked you to send, written as they would say it, in their language; a summary they ask for tells their own request and what became of it. Never pass on other people's words. Title at most ${MAX_IDEA_TITLE_CHARS} characters. Summary one or two short sentences, at most ${MAX_IDEA_SUMMARY_CHARS} characters. Never "the user", "the bot" or "tool". Example: kind idea, title "Delete tasks from chat", summary "I want to delete a Linear task by asking Rais, with a card to confirm." No personal data beyond what the asker wrote.`,
     input_schema: {
       type: 'object',
       properties: {
+        kind: { type: 'string', enum: [...IDEA_SORTS] },
         title: { type: 'string', maxLength: MAX_IDEA_TITLE_CHARS },
         summary: { type: 'string', maxLength: MAX_IDEA_SUMMARY_CHARS },
       },
-      required: ['title', 'summary'],
+      required: ['kind', 'title', 'summary'],
     },
   },
 ];

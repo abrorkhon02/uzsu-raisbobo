@@ -1563,10 +1563,11 @@ export class ActionService {
       askerId: row.telegramUserId,
       chatId: row.chatId,
       tier: payload.tier,
+      kind: payload.about,
       title: payload.title,
       summary: payload.summary,
     });
-    logger.info({ event: 'idea_stored', id: idea.id, tier: payload.tier }, 'idea stored');
+    logger.info({ event: 'idea_stored', id: idea.id, tier: payload.tier, kind: idea.kind }, 'idea stored');
     return { identifier: null };
   }
 

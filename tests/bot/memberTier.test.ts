@@ -401,9 +401,9 @@ describe('in-chat access and officers', () => {
 
     expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'propose_idea', 'load_tools', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new', 'read_google_file']);
     expect((h.model.requests[0]!.tools ?? []).some((entry) => (entry as { type?: string }).type === 'web_search_20250305')).toBe(false);
-    expect(JSON.stringify(h.model.requests[0]!.system)).toContain('tell them to ask leadership to link their Linear account');
+    expect(JSON.stringify(h.model.requests[0]!.system)).toContain('you can tell the person who looks after it');
     const results = h.model.toolResults(1);
-    expect(results[0]).toMatchObject({ is_error: true, content: '{"error":"This person is not linked to a Linear account in the register, so Linear is not available to them. Tell them to ask leadership to link their Linear account. Nothing was read or changed."}' });
+    expect(results[0]).toMatchObject({ is_error: true, content: '{"error":"This person\'s Linear account is not connected yet, so you cannot read Linear for them. Say so in one sentence and that you can tell the person who looks after it; when they agree, call propose_idea with kind report. Nothing was read or changed."}' });
     expect(results[1]).toMatchObject({ is_error: true, content: JSON.stringify({ error: OFFICER_TOOL_REFUSAL }) });
     expect(h.linear.reads).toEqual([]);
     expect(h.linear.mutations).toEqual([]);

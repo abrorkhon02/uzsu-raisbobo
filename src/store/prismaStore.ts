@@ -44,6 +44,7 @@ import type {
   Idea,
   IdeaFilter,
   IdeaStatus,
+  IdeaKind,
   IdeaTier,
   NewDevMessage,
   NewMemberDetails,
@@ -554,8 +555,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   async createIdea(idea: NewIdea): Promise<Idea> {
     const id = randomUUID();
     const rows = await this.prisma.$queryRaw<IdeaRow[]>`
-      INSERT INTO "ideas" ("id", "created_at", "asker_id", "chat_id", "tier", "title", "summary", "status")
-      VALUES (${id}::uuid, ${idea.createdAt}, ${BigInt(idea.askerId)}, ${BigInt(idea.chatId)}, ${idea.tier}, ${idea.title}, ${idea.summary}, 'new')
+      INSERT INTO "ideas" ("id", "created_at", "asker_id", "chat_id", "tier", "kind", "title", "summary", "status")
+      VALUES (${id}::uuid, ${idea.createdAt}, ${BigInt(idea.askerId)}, ${BigInt(idea.chatId)}, ${idea.tier}, ${idea.kind}, ${idea.title}, ${idea.summary}, 'new')
       RETURNING ${IDEA_COLUMNS}`;
     return toIdea(rows[0]!);
   }
@@ -2291,6 +2292,7 @@ interface IdeaRow {
   asker_id: bigint;
   chat_id: bigint;
   tier: string;
+  kind: string;
   title: string;
   summary: string;
   status: string;
@@ -2298,7 +2300,7 @@ interface IdeaRow {
   notified_at: Date | null;
 }
 
-const IDEA_COLUMNS = Prisma.sql`"id"::text AS "id", "created_at", "asker_id", "chat_id", "tier", "title", "summary", "status", "decided_at", "notified_at"`;
+const IDEA_COLUMNS = Prisma.sql`"id"::text AS "id", "created_at", "asker_id", "chat_id", "tier", "kind", "title", "summary", "status", "decided_at", "notified_at"`;
 
 function toIdea(row: IdeaRow): Idea {
   return {
@@ -2307,6 +2309,7 @@ function toIdea(row: IdeaRow): Idea {
     askerId: Number(row.asker_id),
     chatId: Number(row.chat_id),
     tier: row.tier as IdeaTier,
+    kind: row.kind as IdeaKind,
     title: row.title,
     summary: row.summary,
     status: row.status as IdeaStatus,

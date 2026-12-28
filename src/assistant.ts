@@ -805,7 +805,8 @@ export class Assistant {
       }
       logger.info({ event: 'first_answer_kept' }, 'no other answer after one was sent back');
       ({ used, cited, reaction } = firstAnswer);
-      return finish(firstAnswer.text);
+      // The card may have been posted after this answer was written.
+      return finish(turn.context.turn?.ideaCardPosted === true ? withoutNotSent(firstAnswer.text) : firstAnswer.text);
     };
     for (;;) {
       if (!(await turn.stillServed())) return lost();
@@ -981,7 +982,7 @@ export class Assistant {
       const told = turn.context.turn?.scheduled === true ? sourced.text.replace(NOTHING_NEW_MARK, '').trim() : sourced.text;
       // Before the marks are read, so that their places are those of the text every surface shows.
       cited = citations.read(readableEmails(told));
-      const text = cited.text;
+      const text = turn.context.turn?.ideaCardPosted === true ? withoutNotSent(cited.text) : cited.text;
       // Silence hides everything from the person, so it takes a look-up, none that failed or was left out, and no answer held back. Anything else is a failed run.
       if (turn.context.turn?.quiet === true && told !== sourced.text.trim() && !/[\p{L}\p{N}]/u.test(text)) {
         const whole = firstAnswer === undefined && (lookedUp || searchedInTurn) && failedTools === lookups.repaired && !lookups.searchFailed && !lookups.summaryHeld;
@@ -1755,6 +1756,40 @@ function isNotDone(line: string): boolean {
   const bare = line.trim().replace(/^[-*]\s+/, '').replace(/^(\*\*|__)/, '');
   return bare.startsWith(NOT_DONE_PREFIX) || bare.startsWith(NOT_DONE_BOLD) || bare.startsWith(NOT_DONE_UNDERSCORE);
 }
+
+/** The developer, or the person who looks after it, as an answer names them in the languages Rais answers in. A "dev board" or "dev team" is neither. */
+const DEVELOPER_NAMED = new RegExp(
+  [
+    String.raw`(?<!\p{L})(?:dev|developers?|разработчик\p{L}*|dasturchi\p{L}*)(?!\p{L})(?!\s+(?:board|team|project|branch))`,
+    String.raw`person\s+who\s+looks\s+after`,
+    String.raw`(?:человек\p{L}*,?\s+котор\p{L}+|(?:тому|тем),?\s+кто)\s+(?:\p{L}+\s+){0,3}?(?:отвеча|следит|присматрива|занима|поддержива|смотрит|вед[её]т)`,
+    String.raw`ответственн\p{L}+\s+(?:человек|лиц)`,
+    String.raw`(?:mas[ʻʼ‘’']?ul|qaraydigan|qarab\s+turadigan|javob\s+beradigan|shug[ʻʼ‘’']?ullanadigan)\s+(?:odam|kishi|shaxs)`,
+  ].join('|'),
+  'iu',
+);
+
+/** Words for sending something or reaching somebody. */
+const SENDING = /(?<!\p{L})(?:(?:send|reach|forward|contact)(?:s|ed|ing)?|sent|tell(?:s|ing)?|told|pass(?:es|ed|ing)?|(?:пере)?отправ\p{L}*|переда\p{L}*|связ\p{L}*|yubor\p{L}*|yetkaz\p{L}*)(?!\p{L})/iu;
+/** Where the reason of a "Not done:" line starts; what follows it names no further thing left undone. */
+const REASON_START = /(?<!\p{L})(?:because|since|потому|поскольку|так\s+как|chunki|sababi)(?!\p{L})/iu;
+/** Where one line goes on to a second thing. */
+const NEXT_THING = /;|[.!?]\s|(?<!\p{L})(?:and|or|nor|also|plus|и|или|также|va|hamda|yoki|shuningdek)(?!\p{L})/iu;
+
+/** Whether a line says only that something was not sent to the developer: every thing it names is that sending. */
+function saysNotSent(line: string): boolean {
+  if (!isNotDone(line) || !DEVELOPER_NAMED.test(line) || !SENDING.test(line)) return false;
+  const things = line.slice(line.indexOf(':') + 1).split(REASON_START)[0]!.split(NEXT_THING);
+  return things.every((thing) => !/\p{L}/u.test(thing) || SENDING.test(thing) || /(?<!\p{L})to\s+(?:the\s+)?dev(?:eloper)?(?!\p{L})/iu.test(thing));
+}
+
+/** The reply without a "Not done:" line about sending to the developer: in a turn whose card does send, that line is wrong. */
+const withoutNotSent = (reply: string): string =>
+  reply
+    .split('\n')
+    .filter((line) => !saysNotSent(line))
+    .join('\n')
+    .trim();
 
 /** The answer split into its "Not done:" lines (`isNotDone`), kept as written, and the rest. */
 function splitNotDone(text: string): { notDone: string; rest: string } {

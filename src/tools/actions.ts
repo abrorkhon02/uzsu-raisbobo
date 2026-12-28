@@ -7,7 +7,7 @@ import { commentText, shownName } from '../linear/comments';
 import { withShownLabels } from '../linear/identifier';
 import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
-import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_NOTION_REMOVED_LINES, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, NOTION_WRITE_TOOLS, REMINDER_REPEATS, type ToolName } from './definitions';
+import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_NOTION_REMOVED_LINES, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, IDEA_SORTS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, NOTION_WRITE_TOOLS, REMINDER_REPEATS, type ToolName } from './definitions';
 import { PEOPLE_HEADERS, peopleCardLines, peoplePlaceFacts, peopleResultLines, reasonShown, workspaceShown, type PeoplePlaceResult } from './peopleCards';
 import { isPeopleAction, peopleCardSchemas, type CardPerson, type PeoplePayload, type PeoplePlaceStep } from './peopleSchemas';
 import { replacesWholeLine } from '../notion/lines';
@@ -373,6 +373,8 @@ export const payloadSchema = z.discriminatedUnion('kind', [
   ]),
   z.object({
     kind: z.literal('send_idea'),
+    /** What is sent; a card of an earlier release says nothing and is an idea. */
+    about: z.enum(IDEA_SORTS).default('idea'),
     title: z.string().min(1).max(MAX_IDEA_TITLE_CHARS),
     summary: z.string().min(1).max(MAX_IDEA_SUMMARY_CHARS),
     tier: z.enum(['exec', 'officer', 'member']),
@@ -1069,7 +1071,7 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
     }
     case 'send_idea':
       return {
-        header: 'Send this idea to the developer?',
+        header: `Send this ${payload.about} to the developer?`,
         issue: escapeHtml(singleLine(payload.title)),
         detail: null,
         block: quote(payload.summary),
@@ -1450,7 +1452,7 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
       };
     }
     case 'send_idea':
-      return { what: 'Send this idea to the developer', title: singleLine(payload.title), ...textOf(payload.summary), facts: [] };
+      return { what: `Send this ${payload.about} to the developer`, title: singleLine(payload.title), ...textOf(payload.summary), facts: [] };
     case 'meeting_create':
       return {
         what: 'Schedule a meeting',
@@ -1659,7 +1661,7 @@ export function cardResultText(
     case 'save_routine':
       return routineStatus.done(resultTarget(payload), shortTimes(payload.days, payload.minuteOfDay), routineNext(payload));
     case 'send_idea':
-      return ideaStatus.done;
+      return ideaStatus.done(payload.about);
     case 'meeting_create': {
       const link = created === undefined ? null : safeUrl(created.url);
       const done = meetingDone.create(escapeHtml(singleLine(payload.title)));
@@ -1919,7 +1921,7 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
     case 'save_routine':
       return routineCardStatus(payload, state, isRoutineNote(note) ? note : undefined);
     case 'send_idea':
-      return ideaCardStatus(state);
+      return ideaCardStatus(payload.about, state);
     case 'meeting_create':
     case 'meeting_update':
     case 'meeting_cancel':
@@ -2094,8 +2096,8 @@ function routineCardStatus(payload: RoutinePayload, state: CardState, note: Rout
 }
 
 /** An idea card says it was sent, or in plain words that it was not. */
-function ideaCardStatus(state: CardState): string | null {
-  if (state === 'done') return ideaStatus.done;
+function ideaCardStatus(about: (typeof IDEA_SORTS)[number], state: CardState): string | null {
+  if (state === 'done') return ideaStatus.done(about);
   if (state === 'failed') return ideaStatus.failed;
   if (state === 'interrupted') return ideaStatus.interrupted;
   return cardStatus[state];

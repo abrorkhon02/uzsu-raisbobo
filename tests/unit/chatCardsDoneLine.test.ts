@@ -53,6 +53,18 @@ describe('the closing line of ended cards', () => {
     expect(line(page)).toEqual(['done', 'Due date moved in Linear']);
   });
 
+  it.each([
+    ['Send this idea to the developer', 'Idea sent to the developer'],
+    ['Send this fault to the developer', 'Fault sent to the developer'],
+    ['Send this report to the developer', 'Report sent to the developer'],
+  ])('says what was sent: %s', async (what, words) => {
+    const sent = card('s', 3, { kind: 'send_idea', items: [item('Sign-in stops', { what })] });
+
+    const page = await ended([sent], [{ id: 's', state: 'done' }]);
+
+    expect(line(page)).toEqual(['done', words]);
+  });
+
   it('says partly done for one action that was made in part', async () => {
     const removal = card('r', 3, { kind: 'notion_remove_text', items: [item('Spring event', { what: 'Remove from a Notion page' })] });
 
