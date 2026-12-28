@@ -116,7 +116,7 @@ async function inviteAnswer({ invites }: InviteDeps, userId: number, met: Exclud
     case 'joined':
     case 'claimed':
     case 'yours':
-      return { ...(await invites.standing(userId, met.position)) };
+      return { ...(await invites.standing(userId, met)) };
     case 'held':
       return { state: 'held', text: heldText };
     case 'often':

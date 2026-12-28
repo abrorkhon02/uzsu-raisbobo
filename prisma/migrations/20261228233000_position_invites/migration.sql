@@ -37,6 +37,10 @@ CREATE TABLE "position_invites" (
     "disowned_at" TIMESTAMPTZ(3),
     -- The register entries as they were before the link made through this invite, without an address; empty without one.
     "link_made" JSONB,
+    -- The one link into the group of the team that Rais made for the taker, until it is revoked or used or its day is over.
+    "group_chat" BIGINT,
+    "group_link" VARCHAR(255),
+    "group_until" TIMESTAMPTZ(3),
 
     CONSTRAINT "position_invites_pkey" PRIMARY KEY ("id"),
     CONSTRAINT "position_invites_code_check" CHECK ("code_hash" ~ '^[0-9a-f]{64}$'),
@@ -55,7 +59,8 @@ CREATE TABLE "position_invites" (
     CONSTRAINT "position_invites_in_time_check" CHECK ("taken_at" < "ends_at"),
     CONSTRAINT "position_invites_private_check" CHECK (
         ("email" IS NULL OR "state" = 'open') AND ("first_name" IS NULL OR "state" IN ('open', 'taken'))),
-    CONSTRAINT "position_invites_after_check" CHECK ("state" = 'taken' OR ("disowned_at" IS NULL AND "link_made" IS NULL)),
+    CONSTRAINT "position_invites_after_check" CHECK ("state" = 'taken' OR ("disowned_at" IS NULL AND "link_made" IS NULL AND "group_link" IS NULL)),
+    CONSTRAINT "position_invites_group_check" CHECK (("group_chat" IS NULL) = ("group_link" IS NULL) AND ("group_until" IS NULL) = ("group_link" IS NULL)),
     CONSTRAINT "position_invites_claim_id_fkey" FOREIGN KEY ("claim_id") REFERENCES "positions"("id") ON DELETE RESTRICT ON UPDATE CASCADE
 );
 

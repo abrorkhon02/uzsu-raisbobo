@@ -481,6 +481,8 @@ export class TelegramStub {
         return { id: chatId, type: 'private', first_name: 'Someone', ...this.accounts.get(chatId) };
       case 'createChatInviteLink':
         return { invite_link: `https://t.me/+group${chatId}` };
+      case 'revokeChatInviteLink':
+        return { invite_link: payload.invite_link, is_revoked: true };
       case 'getChatMemberCount':
         return this.memberCounts.get(chatId);
       case 'getFile': {

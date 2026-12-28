@@ -6,7 +6,7 @@ import { sendFailure } from '../reminders/privateSend';
 import type { Store } from '../store/types';
 import { telegramUser } from '../telegramUser';
 import { HTML_OPTIONS } from '../text';
-import { SETTLE_MS, type InviteDesk, type InviteOpened, type InviteTaken } from './inviteDesk';
+import { SETTLE_MS, type InviteDesk, type InviteDisowned, type InviteOpened, type InviteTaken } from './inviteDesk';
 import type { InviteForm } from './invites';
 import type { PositionService } from './service';
 import type { GroupButton, TeamGroups } from './teamGroups';
@@ -21,7 +21,7 @@ export interface InviteServiceDeps {
   store: Pick<Store, 'positionInvites' | 'positionRequests' | 'getMemberDetails'>;
   desk: InviteDesk;
   positions: Pick<PositionService, 'own' | 'holding' | 'soon'>;
-  groups: Pick<TeamGroups, 'button'>;
+  groups: Pick<TeamGroups, 'link' | 'button' | 'isIn' | 'revoke'>;
   access: Pick<Access, 'freshTier'>;
   api: Pick<Api, 'sendMessage' | 'getChatMember' | 'getChat'>;
   nameOf: (userId: number) => Promise<string>;
@@ -77,7 +77,7 @@ export class InviteService {
     const opened = await this.open(userId, code);
     if (opened.outcome === 'often') return opened.first ? { text: inviteOften } : null;
     if (opened.outcome === 'yours') {
-      const standing = await this.standing(userId, opened.position);
+      const standing = await this.standing(userId, opened);
       return { text: standing.text, ...(standing.state === 'joined' && standing.group !== null ? { keys: new InlineKeyboard().url(standing.group.text, standing.group.url) } : {}) };
     }
     const { formUrl, nameOf } = this.deps;
@@ -104,11 +104,47 @@ export class InviteService {
     return taken;
   }
 
-  async standing(userId: number, { state, ...place }: TitledPlace & { state: string }): Promise<InviteStanding> {
-    if (state === 'confirmed') return { state: 'joined', text: joinedWords(place), group: await this.deps.groups.button(place, userId) };
+  async standing(userId: number, { inviteId, position }: { inviteId: string; position: TitledPlace & { state: string } }): Promise<InviteStanding> {
+    if (position.state === 'confirmed') return { state: 'joined', text: joinedWords(position), group: await this.wayIn(userId, inviteId) };
     const own = await this.deps.positions.own(userId);
     const by = own?.state === 'claimed' ? own.by : [];
     return { state: 'waiting', by, text: waitingText(by.map(({ name }) => name)) };
+  }
+
+  /**
+   * The way into the group of the team for whoever took this invite. There is one link at a time, the same at every opening,
+   * and none is made after the seven days of the inviter: "Not them" has to be able to end it.
+   */
+  private wayIn(userId: number, inviteId: string): Promise<GroupButton | null> {
+    const { store, desk, positions, groups, clock } = this.deps;
+    return positions.holding(userId, async () => {
+      const now = clock();
+      const own = await desk.confirmed(userId, inviteId);
+      if (own === null) return null;
+      const { invite, position } = own;
+      if (invite.group !== null && now < invite.group.until) return (await groups.isIn(invite.group.chatId, userId)) ? null : groups.button(position, invite.group);
+      if (now.getTime() >= invite.takenAt!.getTime() + SETTLE_MS) return null;
+      const made = await groups.link(position, userId);
+      if (made === null) return null;
+      // Kept before anybody sees it.
+      await store.positionInvites.holdGroup(inviteId, made);
+      return groups.button(position, made);
+    });
+  }
+
+  /** Ends the link into the group of a disowned person, or of one who is in; what Telegram did not revoke is tried again until its day is over. */
+  private async closeGroup(inviteId: string): Promise<void> {
+    const { store, groups, clock } = this.deps;
+    const invite = await store.positionInvites.find(inviteId);
+    if (invite === null || invite.group === null) return;
+    const { group, takenBy, claimId, inviter, disownedAt } = invite;
+    if (clock() < group.until) {
+      const ends = disownedAt !== null || (await groups.isIn(group.chatId, takenBy!));
+      if (!ends || !(await groups.revoke(group))) return;
+    }
+    await store.positionInvites.holdGroup(inviteId, null);
+    // They may have come in up to now, which the notice has to say.
+    if (disownedAt !== null) await store.positionRequests.drew(claimId!, inviter, null);
   }
 
   /** The inviter of a link that ended, for somebody else to write to. */
@@ -133,7 +169,13 @@ export class InviteService {
     await store.positionRequests.noticeSent(invite.claimId, userId, messageId, 0);
     let press: InvitePress = 'refused';
     if ((await access.freshTier(userId)).kind === 'exec') {
-      const { outcome } = choice === 'link' ? await desk.linkLinear(userId, inviteId) : await desk.notThem(userId, inviteId);
+      // Together with the way into the group, so that no link is made for them beside it.
+      const disown = async (): Promise<InviteDisowned> => {
+        const disowned = await desk.notThem(userId, inviteId);
+        if (disowned.outcome === 'ended') await this.closeGroup(inviteId);
+        return disowned;
+      };
+      const { outcome } = choice === 'link' ? await desk.linkLinear(userId, inviteId) : await positions.holding(invite.takenBy!, disown);
       press = outcome === 'started' || outcome === 'ended' ? 'done' : outcome;
     }
     logger.info({ event: 'invite_press', inviteId, choice, press }, 'invite press');
@@ -142,13 +184,19 @@ export class InviteService {
     return press;
   }
 
-  /** Takes buttons and address from the notices whose seven days are over, tidies, and tells the owner of links that stay. */
+  /** Takes buttons and address from the notices whose seven days are over, tidies, ends links into groups, and tells the owner of links to Linear that stay. */
   async tick(): Promise<void> {
-    const { store, desk, clock, logger } = this.deps;
-    for (const { claimId, inviter } of await store.positionInvites.settling(new Date(clock().getTime() - SETTLE_MS))) {
+    const { store, desk, positions, clock, logger } = this.deps;
+    // One time for both: what is emptied has its notice written again.
+    const now = clock();
+    for (const { claimId, inviter } of await store.positionInvites.settling(new Date(now.getTime() - SETTLE_MS))) {
       if (claimId !== null) await store.positionRequests.drew(claimId, inviter, null);
     }
-    for (const invite of await desk.tidy()) {
+    const owing = await desk.tidy(now);
+    for (const { id, takenBy } of await store.positionInvites.grouped()) {
+      await positions.holding(takenBy!, () => this.closeGroup(id)).catch((error: unknown) => logError(logger, error, 'group_link_revoke_failed'));
+    }
+    for (const invite of owing) {
       try {
         if (invite.claimId !== null && invite.takenBy !== null) await this.tellOwner(invite.id, invite.claimId, invite.takenBy);
       } catch (error) {

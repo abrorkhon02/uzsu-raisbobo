@@ -17,6 +17,8 @@ const DAY = 24 * 60 * 60 * 1000;
 const OPEN_FOR_MS = 7 * DAY;
 /** How long after the taking the inviter can say "Not them" or start the link to Linear, and the address is kept at most. */
 export const SETTLE_MS = 7 * DAY;
+/** How long after them what "Not them" needs is still kept, for a press that was under way at their end. */
+const PRESS_MS = 60 * 60 * 1000;
 const MAX_OPEN = 20;
 
 export interface InviteDeskDeps {
@@ -157,6 +159,13 @@ export class InviteDesk {
     return { outcome: 'good', inviteId: invite.id, inviter: invite.inviter, firstName: invite.firstName, place: placeOf(invite) };
   }
 
+  /** The invite this person took, with the position it gave them, while that is confirmed. */
+  async confirmed(userId: number, inviteId: string): Promise<{ invite: PositionInvite; position: Position } | null> {
+    const invite = await this.deps.store.positionInvites.find(inviteId);
+    const own = await this.taken(this.deps.positions, userId, invite);
+    return invite !== null && own?.position.state === 'confirmed' ? { invite, position: own.position } : null;
+  }
+
   /**
    * Takes the invite with the form of the person, all in one transaction. `wish` is the place in the form: unchanged, and
    * with an inviter who may still give it, it is confirmed; otherwise it is an ordinary claim. The limits against flooding
@@ -212,8 +221,9 @@ export class InviteDesk {
   async notThem(userId: number, inviteId: string): Promise<InviteDisowned> {
     const given = await this.given(userId, inviteId);
     if (given === null) return { outcome: 'gone' };
-    const ended = await this.deps.desk.end(userId, given.position.id, async ({ invites }) => {
-      if (!(await invites.disown(inviteId, this.deps.clock()))) throw new Error('position invite not disowned');
+    const ended = await this.deps.desk.end(userId, given.position.id, ({ invites }) => {
+      const now = this.deps.clock();
+      return invites.disown(inviteId, now, new Date(now.getTime() - SETTLE_MS));
     });
     if (ended.outcome !== 'ended') return ended;
     return { outcome: 'ended', link: await this.unlink(inviteId) };
@@ -223,10 +233,9 @@ export class InviteDesk {
    * Empties what nobody needs any more and finishes what a stop left of "Not them". Returns the invites whose link stays,
    * of which the owner has to be told; each comes again until `ownerTold`.
    */
-  async tidy(): Promise<PositionInvite[]> {
+  async tidy(now = this.deps.clock()): Promise<PositionInvite[]> {
     const { positionInvites } = this.deps.store;
-    const now = this.deps.clock();
-    await positionInvites.tidy(now, new Date(now.getTime() - SETTLE_MS));
+    await positionInvites.tidy(now, new Date(now.getTime() - SETTLE_MS), new Date(now.getTime() - SETTLE_MS - PRESS_MS));
     const kept: PositionInvite[] = [];
     for (const invite of await positionInvites.owing()) if ((await this.unlink(invite.id)) === 'kept') kept.push(invite);
     return kept;
@@ -280,7 +289,7 @@ export class InviteDesk {
 
   private fresh(inviter: number, { firstName, place, email }: Omit<InviteWish, 'firstName'> & { firstName: string | null }, at: Date): { invite: PositionInvite; code: string } {
     const code = randomSecret();
-    const nobody = { takenBy: null, takenAt: null, claimId: null, disownedAt: null, linkMade: false };
+    const nobody = { takenBy: null, takenAt: null, claimId: null, disownedAt: null, linkMade: false, group: null };
     return { code, invite: { ...place, ...nobody, id: randomUUID(), codeHash: sha256Hex(code), inviter, firstName, email, createdAt: at, endsAt: new Date(at.getTime() + OPEN_FOR_MS), state: 'open' } };
   }
 

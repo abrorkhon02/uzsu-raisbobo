@@ -152,8 +152,8 @@ export interface JoinedNotice extends CardPerson {
   /** Null once nobody may act on the notice: the address leaves it together with the buttons. */
   email: string | null;
   link: PositionLink | null;
-  /** The group they have to be added to by hand. */
-  addTo: boolean;
+  /** What is left to do by hand in the group of the team; null for nothing. */
+  group: 'add' | 'remove' | null;
 }
 
 export function joinedNotice(card: JoinedNotice): string {
@@ -164,9 +164,9 @@ export function joinedNotice(card: JoinedNotice): string {
       ? [
           telegramRow(card),
           ...(card.link === 'linked' ? [...linear, ...address] : [...address.map((email) => row('Email', email)), ...linear]),
-          ...(card.addTo ? [row('Group', `Add to ${teamWords(card.place)} ${COUNTRY_NAMES[card.place.country]}`)] : []),
         ]
       : [telegramRow(card), row('Status', card.state === 'disowned' ? positionCopy.notThem : 'Position ended')];
+  if (card.group !== null) rows.push(row('Group', `${card.group === 'add' ? 'Add to' : 'Remove from'} ${teamWords(card.place)} ${COUNTRY_NAMES[card.place.country]}`));
   return `<b>${escapeHtml(singleLine(card.name))}</b>\nJoined as ${escapeHtml(placeWords(card.place))}\n\n${rows.join('\n')}`;
 }
 

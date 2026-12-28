@@ -175,11 +175,11 @@ export class PositionDesk {
     });
   }
 
-  /** Ends a confirmed position, and does `also` in the same transaction. */
-  end(deciderId: number, id: string, also?: (positions: PositionWrites) => Promise<void>): Promise<PositionEnded> {
+  /** Ends a confirmed position, with `first` in the same transaction before it; nothing is there to end when that says no. */
+  end(deciderId: number, id: string, first?: (positions: PositionWrites) => Promise<boolean>): Promise<PositionEnded> {
     return this.withRight(deciderId, id, async (positions) => {
+      if (first !== undefined && !(await first(positions))) return { outcome: 'gone' };
       await positions.change(id, { state: 'ended', endedBy: deciderId, endedAt: this.clock(), endedWhy: 'removed' });
-      await also?.(positions);
       return { outcome: 'ended' };
     });
   }

@@ -146,7 +146,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly questions = new MemoryQuestionStore();
   readonly positions = new MemoryPositionStore();
   readonly positionRequests = new MemoryPositionRequestStore(this.positions, (telegramId) => this.memberDetails.has(telegramId));
-  readonly positionInvites = new MemoryPositionInviteStore(this.positions, this.positionRequests, (details) => this.saveMemberDetails(details));
+  readonly positionInvites = new MemoryPositionInviteStore(this.positions, this.positionRequests, (details) => this.saveMemberDetails(details), (userId, writtenAt) => {
+    if (this.memberDetails.get(userId)?.updatedAt.getTime() === writtenAt.getTime()) this.memberDetails.delete(userId);
+  });
   readonly pictures = new MemoryPictureStore();
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];

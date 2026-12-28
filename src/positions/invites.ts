@@ -4,6 +4,14 @@ import type { TitledPlace } from './types';
 /** An invite whose time is over stays `open`; `replaced` by a new link for the same person. */
 export type InviteState = 'open' | 'taken' | 'withdrawn' | 'replaced';
 
+/** A link into a Telegram group for one person. Never logged, and shown to nobody but that person. */
+export interface GroupLink {
+  chatId: number;
+  url: string;
+  /** When Telegram ends it by itself. */
+  until: Date;
+}
+
 /** A position offered by link. */
 export interface PositionInvite extends TitledPlace {
   id: string;
@@ -25,6 +33,8 @@ export interface PositionInvite extends TitledPlace {
   disownedAt: Date | null;
   /** Whether a link to Linear made through this invite is still to be taken back, or could be. */
   linkMade: boolean;
+  /** The link into the group of the team made for the taker, while it could still be used. */
+  group: GroupLink | null;
 }
 
 /** The form of whoever takes an invite, stored with the taking. */
@@ -59,8 +69,11 @@ export interface InviteWrites extends InviteReads {
   form(userId: number, claimId: string, form: InviteForm, link: InviteLink, now: Date): Promise<void>;
   /** Lets a link that waited for the inviter start now; false when none waits any more. */
   startLink(claimId: string, now: Date): Promise<boolean>;
-  /** "Not them", once. */
-  disown(id: string, now: Date): Promise<boolean>;
+  /**
+   * "Not them", once, for an invite taken after `takenAfter`. The form the taking wrote goes with it, so that the address is
+   * free for the right account; one its person has changed since stays.
+   */
+  disown(id: string, now: Date, takenAfter: Date): Promise<boolean>;
 }
 
 export interface PositionInviteStore extends InviteReads {
@@ -68,10 +81,14 @@ export interface PositionInviteStore extends InviteReads {
   byClaim(claimId: string): Promise<PositionInvite | null>;
   /** The invites taken up to this time that `tidy` has not emptied yet. */
   settling(takenBefore: Date): Promise<PositionInvite[]>;
-  /** Empties the names and addresses nobody needs any more: of invites that are over, and `takenBefore` this time. */
-  tidy(now: Date, takenBefore: Date): Promise<void>;
+  /** Empties the names and addresses nobody needs any more: of invites that are over, and `takenBefore` this time; and what "Not them" needs of those taken up to `undoBefore`. */
+  tidy(now: Date, takenBefore: Date, undoBefore: Date): Promise<void>;
   /** The invites after "Not them" whose link to Linear is still there. */
   owing(): Promise<PositionInvite[]>;
   /** The owner knows of a link that stays, so nothing is owed any more. */
   settled(id: string): Promise<void>;
+  /** Keeps the link into the group with a taken invite, null for none any more. */
+  holdGroup(id: string, group: GroupLink | null): Promise<void>;
+  /** The invites with a link into a group. */
+  grouped(): Promise<PositionInvite[]>;
 }

@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import { signed, type Started } from '../helpers/chatWeb';
+import { send } from '../helpers/answerPageWeb';
+import { signed, TOKEN, type Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
 import { GROUP_ID, START_TIME, submitDetails, testPrisma, usingPrisma, type Harness } from '../helpers/harness';
 import { call, confirmed, ends, FARIDA, LENA, MALIKA, NODIR, RUSTAM, SABINA, startPeople } from '../helpers/peopleWorld';
@@ -53,6 +54,9 @@ async function open(started: Started, who: Who): Promise<{ firstName: string }[]
 /** The code inside the address of a share sheet. */
 const codeIn = (share: string): string => new URL(new URL(share).searchParams.get('url')!).searchParams.get('start')!;
 
+/** What chat memory holds of a message of Rais. */
+const kept = async (h: Harness, { id }: Who, messageId: number) => (await h.rawStore.getChatMessage(id, null, messageId))!;
+
 /** Everything the store holds, whatever the shape of its parts. */
 const stored = (h: Harness): string => JSON.stringify(h.rawStore, (_key, value: unknown) => (value instanceof Map || value instanceof Set ? [...value] : typeof value === 'bigint' ? String(value) : value));
 
@@ -78,6 +82,13 @@ describe('positions asked in the chat', () => {
       note: expect.any(String) as string,
     });
     expect(toInviter.open_invites).toEqual([{ first_name: 'Umid', place: 'Finance officer · Germany', sent: '2026-11-08', ends: '2026-11-15' }]);
+  });
+
+  it('binds the answer to the person who asked', async () => {
+    const { h } = await start();
+    await asks(h, LENA, 'list_positions', {});
+    const answer = await kept(h, LENA, h.tg.messagesTo(LENA.id).at(-1)!.messageId!);
+    expect([answer.text, answer.sourceChatIds]).toEqual(['Here it is.', [LENA.id]]);
   });
 
   it('answers in no group, and nobody who may not read the page', async () => {
@@ -141,6 +152,38 @@ describe('an invite asked for in the chat', () => {
     expect(proposed.buttons.map(({ text: label }) => label)).toEqual(['Create link', 'Cancel']);
     expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect([done.text, stored(h), h.logs.join(''), JSON.stringify(h.model.requests), JSON.stringify(texts), JSON.stringify(history), JSON.stringify(changes)].map((held) => held.includes(code))).toEqual([false, false, false, false, false, false, false]);
+  });
+
+  it('shows the typed address on the open card alone, and keeps it nowhere once the invite is over', async () => {
+    const { h } = await start();
+    const email = 'umid.typed@example.org';
+    await asks(h, FARIDA, 'invite_person', { ...UMID, email });
+    const { text: remembered } = await kept(h, FARIDA, cardOf(h, FARIDA).messageId);
+    expect([shownNow(h, FARIDA).text.includes(email), remembered.includes('Umid'), remembered.includes(email)]).toEqual([true, true, false]);
+
+    await h.press(FARIDA, cardOf(h, FARIDA), 'Create link');
+    await h.app.idle();
+    const [made] = await h.app.inviteDesk.list(FARIDA.id);
+    expect([made!.email, shownNow(h, FARIDA).text]).toEqual([email, 'Umid\nFinance officer · Germany\n\nShare the link. It works once, until 15 Nov.']);
+    await h.app.inviteDesk.withdraw(FARIDA.id, made!.id);
+    expect(stored(h).includes(email)).toBe(false);
+  });
+
+  it('starts from words typed on the card of an invite, but not beside a file, a quote or a mention', async () => {
+    const started = await start();
+    const { h, port } = started;
+    await asks(h, FARIDA, 'invite_person', UMID);
+    const reply = { messageId: cardOf(h, FARIDA).messageId };
+    const fileId = '00000000-0000-4000-8000-000000000001';
+    await send(port, 'POST', '/api/chat/upload', 'plan', { 'content-type': 'application/octet-stream', 'content-length': '4', 'x-init-data': signed(h, FARIDA.id, TOKEN, FARIDA.username), 'x-file-id': fileId, 'x-file-name': 'plan.txt' });
+    const said: boolean[] = [];
+    for (const [at, extra] of [{ reply: { ...reply, quote: 'Umid' } }, { reply, mentions: [{ search: 'ladders' }] }, { reply, files: [fileId] }, { files: [fileId] }, { reply }].entries()) {
+      h.model.script(tool('invite_person', { ...UMID, first_name: `Olim ${at}` }), text('Here it is.'));
+      const [status, body] = await call(started, FARIDA, 'send', { text: 'invite another one', clientId: `client-000${at}`, ...extra });
+      console.log(at, status, JSON.stringify(body).slice(0, 200), resultOf(h).slice(0, 200));
+      said.push(resultOf(h).startsWith('{"error":'));
+    }
+    expect(said).toEqual([true, true, true, true, false]);
   });
 
   it('makes nothing for a press by somebody else, or once the right is gone', async () => {

@@ -8,6 +8,7 @@ import { normalizeEmail } from '../register/fields';
 import { sendFailure } from '../reminders/privateSend';
 import { notModified } from '../services/batchPages';
 import type { Store } from '../store/types';
+import { telegramUser } from '../telegramUser';
 import { HTML_OPTIONS } from '../text';
 import { decidersOf } from './deciders';
 import type { PositionAsked, PositionDesk } from './desk';
@@ -39,7 +40,7 @@ export interface PositionServiceDeps {
   store: LinkDeps['store'] & Pick<Store, 'positionRequests' | 'positionInvites' | 'saveMemberDetails' | 'findRegisterPersonByContact' | 'chatTitles'>;
   linear: LinkDeps['linear'];
   people: LinkDeps['people'];
-  api: Pick<Api, 'sendMessage' | 'editMessageText'>;
+  api: Pick<Api, 'sendMessage' | 'editMessageText' | 'getChatMember' | 'getChat'>;
   access: Pick<Access, 'freshTier' | 'probeMember'>;
   register: AccessRegister;
   desk: PositionDesk;
@@ -531,7 +532,21 @@ export class PositionService {
   /** The one notice to the inviter about somebody their invite confirmed. */
   private async tellJoined(claim: Position, request: PositionRequest): Promise<void> {
     const invite = await this.confirming(claim.id, request);
-    if (invite !== null) await this.once(claim.id, invite.inviter, () => this.joined(claim, request, invite));
+    if (invite === null) return;
+    const open = this.mayAct(invite);
+    await this.once(claim.id, invite.inviter, () => this.joined(claim, request, invite));
+    if (open) await this.overtaken(invite);
+  }
+
+  /** Whether the inviter can still press the buttons of the notice. */
+  private mayAct({ takenAt, disownedAt }: PositionInvite): boolean {
+    return disownedAt === null && this.deps.clock().getTime() < takenAt!.getTime() + SETTLE_MS;
+  }
+
+  /** A notice whose end came while it was written may still show address and buttons, so it is written again. */
+  private async overtaken({ claimId, inviter }: PositionInvite): Promise<void> {
+    const now = await this.deps.store.positionInvites.byClaim(claimId!);
+    if (now === null || !this.mayAct(now)) await this.deps.store.positionRequests.drew(claimId!, inviter, null);
   }
 
   /** The invite that confirmed this claim; null for one that somebody has decided. */
@@ -541,14 +556,18 @@ export class PositionService {
 
   /** The notice as it is now. The address stands in it only together with a button, which is how it is known in a reply. */
   private async joined(claim: Position, { link, email }: PositionRequest, invite: PositionInvite): Promise<{ text: string; keys?: InlineKeyboard }> {
-    const { store, groups, clock } = this.deps;
+    const { store, groups, api } = this.deps;
     const position = await resulting(store.positions, claim.id);
     const state = invite.disownedAt !== null ? 'disowned' : position?.state === 'confirmed' ? 'stands' : 'gone';
-    const open = state === 'stands' && clock().getTime() < invite.takenAt!.getTime() + SETTLE_MS;
+    const open = state === 'stands' && this.mayAct(invite);
     // A settled request holds no address any more; the register has the linked one.
     const linked = link === 'linked' ? ((await store.findRegisterPersonByContact({ telegramId: claim.userId }))?.email ?? null) : null;
-    const addTo = state === 'stands' && (await groups.standing(position!, claim.userId)) === 'closed';
-    const text = joinedNotice({ ...(await this.person(claim, position ?? claim)), state, email: open ? (email ?? linked) : null, link, addTo });
+    const inGroup = state === 'gone' ? null : await groups.standing(position ?? claim, claim.userId);
+    const group = state === 'stands' && inGroup === 'closed' ? 'add' : state === 'disowned' && inGroup === 'in' ? 'remove' : null;
+    const person = await this.person(claim, position ?? claim);
+    // "Not them" deleted their form: the account's own name is the one the group lists them under.
+    if (state === 'disowned' && (await store.getMemberDetails(claim.userId)) === null) person.name = (await telegramUser(api, [], claim.userId))?.name ?? person.name;
+    const text = joinedNotice({ ...person, state, email: open ? (email ?? linked) : null, link, group });
     if (!open) return { text };
     const keys = new InlineKeyboard();
     if (link === 'waiting') keys.text(positionCopy.linkLinear, invitePress('l', invite.id)).row();
@@ -577,6 +596,7 @@ export class PositionService {
     let text: string;
     let keys: InlineKeyboard | undefined;
     let drawn = 0;
+    let open: PositionInvite | null = null;
     if (claim.state === 'claimed') {
       const may = await this.may(pass, recipient, await this.holder(claim.userId), claim);
       const shown = may === true ? await this.shown(pass, claim) : null;
@@ -596,8 +616,10 @@ export class PositionService {
       else text = await this.confirmed(claim, position, request.link);
     } else {
       const invite = await this.confirming(claimId, request);
-      if (invite?.inviter === recipient) ({ text, keys } = await this.joined(claim, request, invite));
-      else {
+      if (invite?.inviter === recipient) {
+        if (this.mayAct(invite)) open = invite;
+        ({ text, keys } = await this.joined(claim, request, invite));
+      } else {
         text = closedCard(await this.closed(claim, request.link));
         if (request.username !== null && (await resulting(store.positions, claimId))?.state === 'confirmed') keys = new InlineKeyboard().url(positionCopy.message, `https://t.me/${request.username}`);
       }
@@ -611,6 +633,7 @@ export class PositionService {
       if (!lost && !notModified(error)) return;
     }
     await store.positionRequests.drew(claimId, recipient, drawn);
+    if (open !== null) await this.overtaken(open);
   }
 
   /** The card of a claim that is not open any more, without the address. */

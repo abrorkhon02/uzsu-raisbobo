@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import { LinearError } from '../../src/linear/types';
@@ -21,6 +21,7 @@ export const STRANGER = 6_000_000_012;
 const START = Date.parse('2026-12-28T10:00:00.000Z');
 const SECOND = 1000;
 const DAY = 24 * 60 * 60 * SECOND;
+const HOUR = 60 * 60 * SECOND;
 export const EMAIL = 'umid@example.org';
 export const DE_OFFICER = place('DE', 'officer', 'it');
 export const FORM: InviteForm = { fullName: 'Umid Example', email: EMAIL, position: 'IT officer, Germany', username: 'umid' };
@@ -145,6 +146,7 @@ export function describeInvites(openStore: () => Promise<Store>): void {
         claimId: null,
         disownedAt: null,
         linkMade: false,
+        group: null,
       });
       expect(JSON.stringify(row)).not.toContain(code);
     });
@@ -261,12 +263,14 @@ export function describeInvites(openStore: () => Promise<Store>): void {
 
       // Not at the very end of its time.
       expect(await taking(first.id, claims[0]!, new Date(START + 7 * DAY))).toBe(false);
-      expect(await write((invites) => invites.disown(first.id, new Date(world.time)))).toBe(false);
+      const disown = (now: number, takenAfter = START - 1) => write((invites) => invites.disown(first.id, new Date(now), new Date(takenAfter)));
+      expect(await disown(world.time)).toBe(false);
       expect(await taking(first.id, claims[0]!)).toBe(true);
       expect(await taking(first.id, claims[1]!)).toBe(false);
       expect(await write((invites) => invites.end(first.id, 'withdrawn'))).toBe(false);
-      expect(await write((invites) => invites.disown(first.id, new Date(world.time)))).toBe(true);
-      expect(await write((invites) => invites.disown(first.id, new Date(world.time + SECOND)))).toBe(false);
+      expect(await disown(world.time, START)).toBe(false);
+      expect(await disown(world.time)).toBe(true);
+      expect(await disown(world.time + SECOND)).toBe(false);
       expect(await write((invites) => invites.end(second.id, 'withdrawn'))).toBe(true);
       expect(await write((invites) => invites.end(second.id, 'replaced'))).toBe(false);
       expect(await taking(second.id, claims[1]!)).toBe(false);
@@ -281,6 +285,19 @@ export function describeInvites(openStore: () => Promise<Store>): void {
 
       expect(await store.positionInvites.byClaim(positionId)).toMatchObject({ id, takenBy: UMID });
       expect(await store.positionInvites.byClaim(other)).toBeNull();
+    });
+
+    it('keeps the link into a group from the taking until it is emptied, and none before', async () => {
+      const [open, taken] = [await world.made(), await world.joined()];
+      const group = { chatId: -1001000000401, url: 'https://t.me/+one', until: new Date(START + DAY) };
+      const held = async () => (await store.positionInvites.grouped()).map((invite) => [invite.id, invite.group]);
+
+      await store.positionInvites.holdGroup(open.id, group);
+      expect([await held(), (await store.positionInvites.find(open.id))?.group]).toEqual([[], null]);
+      await store.positionInvites.holdGroup(taken.id, group);
+      expect([await held(), (await store.positionInvites.find(taken.id))?.group]).toEqual([[[taken.id, group]], group]);
+      await store.positionInvites.holdGroup(taken.id, null);
+      expect([await held(), (await store.positionInvites.find(taken.id))?.group]).toEqual([[], null]);
     });
 
     it('waits to be settled from the very time of its taking until it is emptied', async () => {
@@ -650,6 +667,39 @@ export function describeInvites(openStore: () => Promise<Store>): void {
       expect(await world.standing(STRANGER)).toEqual(['DE it officer confirmed']);
     });
 
+    it('comes too late where the seven days end while the rights are asked, and changes nothing', async () => {
+      const { id } = await world.joined();
+      world.time += 7 * DAY - 1;
+      vi.spyOn(world.groups, 'get').mockImplementation(() => {
+        world.time += 1;
+        return ['DE'];
+      });
+
+      expect(await world.invites.notThem(LEADER_DE, id)).toEqual({ outcome: 'gone' });
+      expect(await world.standing(UMID)).toEqual(['DE it officer confirmed']);
+      expect(await store.positionInvites.find(id)).toMatchObject({ disownedAt: null });
+    });
+
+    it('deletes the form of the taking, so that the right account is linked with the address', async () => {
+      const wrong = await world.joined({ email: EMAIL });
+      await world.service.tick();
+      expect(await world.invites.notThem(LEADER_DE, wrong.id)).toEqual({ outcome: 'ended', link: 'undone' });
+      expect(await store.getMemberDetails(UMID)).toBeNull();
+
+      const { code } = await world.made(LEADER_DE, { email: EMAIL });
+      expect(await world.invites.take(STRANGER, code, FORM, DE_OFFICER)).toMatchObject({ outcome: 'joined' });
+      await world.service.tick();
+      expect(await world.register()).toMatchObject([{ telegramId: STRANGER, email: EMAIL }]);
+    });
+
+    it('leaves a form its person changed since', async () => {
+      const { id } = await world.joined();
+      await store.saveMemberDetails({ telegramId: UMID, fullName: 'Umid Karimov', email: 'umid.karimov@example.org', position: 'Helper', now: new Date(START + 1) });
+
+      expect(await world.invites.notThem(LEADER_DE, id)).toMatchObject({ outcome: 'ended' });
+      expect(await store.getMemberDetails(UMID)).toMatchObject({ fullName: 'Umid Karimov', email: 'umid.karimov@example.org' });
+    });
+
     it('takes away the register entry the link made', async () => {
       const { id } = await world.joined({ email: EMAIL });
       await world.service.tick();
@@ -759,14 +809,20 @@ export function describeInvites(openStore: () => Promise<Store>): void {
       expect(await world.register()).toEqual([]);
     });
 
-    it('cannot be said any more after seven days, when name and record go too', async () => {
+    it('cannot be said any more after seven days, when the name goes, and the record once no press can be under way', async () => {
       const { id } = await world.joined({ email: EMAIL });
       await world.service.tick();
       expect(await store.positionInvites.find(id)).toMatchObject({ firstName: 'Umid', email: null, linkMade: true });
 
       world.time += 7 * DAY;
       await world.invites.tidy();
-      expect(await store.positionInvites.find(id)).toMatchObject({ firstName: null, linkMade: false });
+      expect(await store.positionInvites.find(id)).toMatchObject({ firstName: null, linkMade: true });
+      world.time += HOUR - 1;
+      await world.invites.tidy();
+      expect(await store.positionInvites.find(id)).toMatchObject({ linkMade: true });
+      world.time += 1;
+      await world.invites.tidy();
+      expect(await store.positionInvites.find(id)).toMatchObject({ linkMade: false });
       expect(await world.register()).toHaveLength(1);
     });
   });

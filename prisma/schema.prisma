@@ -602,6 +602,10 @@ model PositionInvite {
   disownedAt DateTime?           @map("disowned_at") @db.Timestamptz(3)
   // The register entries before the link made through this invite, without an address.
   linkMade   Json?               @map("link_made")
+  // The one link into the group of the team made for the taker; empty once it is revoked or used or its day is over.
+  groupChat  BigInt?             @map("group_chat")
+  groupLink  String?             @map("group_link") @db.VarChar(255)
+  groupUntil DateTime?           @map("group_until") @db.Timestamptz(3)
   claim      Position?           @relation(fields: [claimId], references: [id], onDelete: Restrict)
 
   @@index([state])

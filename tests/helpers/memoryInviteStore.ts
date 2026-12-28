@@ -1,4 +1,4 @@
-import type { InviteForm, InviteLink, InviteWrites, PositionInvite, PositionInviteStore } from '../../src/positions/invites';
+import type { GroupLink, InviteForm, InviteLink, InviteWrites, PositionInvite, PositionInviteStore } from '../../src/positions/invites';
 import type { NewMemberDetails, RegisterPerson } from '../../src/store/types';
 import type { MemoryPositionStore } from './memoryPositionStore';
 import type { MemoryPositionRequestStore } from './memoryRequestStore';
@@ -20,6 +20,8 @@ export class MemoryPositionInviteStore implements PositionInviteStore {
     positions: MemoryPositionStore,
     private readonly requests: MemoryPositionRequestStore,
     private readonly saveForm: (details: NewMemberDetails) => Promise<void>,
+    /** Deletes the form of a person where it is still the one of this time. */
+    private readonly dropForm: (userId: number, writtenAt: Date) => void,
   ) {
     const writes: InviteWrites = {
       find: (id) => this.find(id),
@@ -30,7 +32,12 @@ export class MemoryPositionInviteStore implements PositionInviteStore {
       take: (id, taken) => this.change(id, (row) => row.state === 'open' && taken.takenAt < row.endsAt, { ...taken, state: 'taken', email: null }),
       form: (userId, claimId, form, link, now) => this.form(userId, claimId, form, link, now),
       startLink: (claimId, now) => this.requests.startLink(claimId, now),
-      disown: (id, now) => this.change(id, (row) => row.state === 'taken' && row.disownedAt === null, { disownedAt: now }),
+      disown: async (id, now, takenAfter) => {
+        const disowned = await this.change(id, (row) => row.state === 'taken' && row.disownedAt === null && row.takenAt! > takenAfter, { disownedAt: now });
+        const { takenBy, takenAt } = this.rows.get(id) ?? {};
+        if (disowned) this.dropForm(takenBy!, takenAt!);
+        return disowned;
+      },
     };
     const kept = (): (() => void) => {
       const before = structuredClone(this.rows);
@@ -60,12 +67,12 @@ export class MemoryPositionInviteStore implements PositionInviteStore {
     return Promise.resolve([...this.rows.values()].filter((row) => row.takenAt !== null && row.takenAt <= takenBefore && row.firstName !== null).map((row) => this.seen(row)!));
   }
 
-  tidy(now: Date, takenBefore: Date): Promise<void> {
+  tidy(now: Date, takenBefore: Date, undoBefore: Date): Promise<void> {
     for (const row of this.rows.values()) {
       if (row.state === 'open' && row.endsAt <= now) Object.assign(row, { firstName: null, email: null });
       if (row.takenAt === null || row.takenAt > takenBefore) continue;
       row.firstName = null;
-      if (row.disownedAt === null) this.links.delete(row.id);
+      if (row.disownedAt === null && row.takenAt <= undoBefore) this.links.delete(row.id);
     }
     return Promise.resolve();
   }
@@ -77,6 +84,16 @@ export class MemoryPositionInviteStore implements PositionInviteStore {
   settled(id: string): Promise<void> {
     if (this.rows.get(id)?.disownedAt != null) this.links.delete(id);
     return Promise.resolve();
+  }
+
+  holdGroup(id: string, group: GroupLink | null): Promise<void> {
+    const row = this.rows.get(id);
+    if (row?.state === 'taken') row.group = structuredClone(group);
+    return Promise.resolve();
+  }
+
+  grouped(): Promise<PositionInvite[]> {
+    return Promise.resolve([...this.rows.values()].filter((row) => row.group !== null).map((row) => this.seen(row)!));
   }
 
   noteLink(claimId: string, made: LinkMade): void {

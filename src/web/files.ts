@@ -4,6 +4,7 @@ import { checkFile, claimOf, fileLabel, maxFileBytes, uploadedFile, type Checked
 import { BURST_MAX_FILES } from '../bot/bursts';
 import { MAX_JPEG_BYTES, refusedByName } from '../files';
 import { imageTypeOf, MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_TURN_BYTES } from '../model/files';
+import { coverCodes } from '../positions/inviteTelegram';
 import type { ConversationId } from '../store/types';
 import type { Closed } from './conversations';
 import { readBody } from './rawBody';
@@ -280,10 +281,10 @@ async function admitUpload(deps: UploadDeps, userId: number, input: UploadInput,
   return { kind: 'ok', body: { fileId: upload.fileId, name, ...file }, file: logged };
 }
 
-/** The name as the page sent it, '' without one; null when the header is not percent-encoded text. */
+/** The name as the page sent it but for the code of an invite, '' without one; null when the header is not percent-encoded text. */
 function decodedName(header: string | undefined): string | null {
   try {
-    return decodeURIComponent(header ?? '');
+    return coverCodes(decodeURIComponent(header ?? ''));
   } catch {
     return null;
   }

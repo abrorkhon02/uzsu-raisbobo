@@ -37,6 +37,7 @@ import { mentionCalls, type MentionAction } from './mentionCalls';
 import { isRoutineAction, routineCalls, type RoutineAction } from './routineCalls';
 import { uploadCall, WaitingFiles, type HeldFiles, type UploadInput, type UploadOutcome } from './files';
 import { typedBy } from '../notes/said';
+import { coverCodes } from '../positions/inviteTelegram';
 import { noteLines, type ShownNoteLine } from '../notes/shown';
 import type { NoteTextProblem } from '../notes/text';
 import type { ShownNoteChange } from '../notes/types';
@@ -533,6 +534,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     answer.store.seeConversation(userId, row.id, row.lastMessageAt).catch((error: unknown) => logError(answer.logger, error, 'conversation_not_seen'));
 
   const send = async (userId: number, body: Record<string, unknown>): Promise<ChatOutcome> => {
+    // Before anything of it is kept or read, as in Telegram.
+    coverCodes(body);
     const { clientId, pageId } = body;
     const voice = body.voice === true;
     if (body.voice !== undefined && (!voice || body.text !== undefined)) return { kind: 'bad_request' };

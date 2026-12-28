@@ -1844,9 +1844,9 @@ export function cardResultText(
     case 'invite_person':
     case 'change_invite': {
       if (payload.kind === 'change_invite' && payload.action === 'withdraw') return `${resultTarget(payload)}: ${inviteCard.withdrawn}`;
-      // The link itself is in the button under these words and nowhere else.
+      // The link itself is in the button under these words and nowhere else. The card outlives the invite, so an address is not on it.
       const until = payload.endsAt === undefined ? [] : ['', inviteCard.ready(dayLabel(berlinDate(new Date(payload.endsAt)), today))];
-      return [`<b>${resultTarget(payload)}</b>`, escapeHtml(placeWords(payload)), ...(payload.kind === 'invite_person' && payload.email !== null ? [escapeHtml(payload.email)] : []), ...until].join('\n');
+      return [`<b>${resultTarget(payload)}</b>`, escapeHtml(placeWords(payload)), ...until].join('\n');
     }
     case 'send_idea':
       return ideaStatus.done(payload.about);
