@@ -97,6 +97,19 @@ describe('the card about a claim', () => {
     expect(await states(h)).toEqual(['confirmed executive']);
   });
 
+  it('goes for the leadership of a branch to the Global chairperson, whose press confirms it', async () => {
+    const h = await start({ register: { ...REGISTER, globalRoles: [] } });
+    h.tg.setStatus(GROUP_ID, DANA.id, 'member');
+    const claimed = await h.app.positionDesk.claim(DANA.id, { country: 'Global', rank: 'leadership', team: null, title: null });
+    if (claimed.outcome !== 'claimed') throw new Error(claimed.outcome);
+    expect((await h.app.positionDesk.confirm(OWNER.id, claimed.position.id)).outcome).toBe('confirmed');
+    await sends(h, place('leadership', null));
+    for (const who of [OWNER, LENA, TIMUR]) expect(chat(h, who)).toEqual([]);
+
+    expect(await press(h, DANA, card(h, DANA), 'Confirm')).toBeUndefined();
+    expect(await states(h)).toEqual(['confirmed leadership']);
+  });
+
   it('counts the first decision alone', async () => {
     const h = await start();
     await sends(h, place('officer'));

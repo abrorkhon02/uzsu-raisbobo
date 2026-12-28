@@ -1512,7 +1512,7 @@ Rules out: anonymous answers, answers in groups, choices to tap (a poll does tha
 Status: built, 2026-12-28. Status of the decision: active.
 
 ### D-209 2026-12-28 Positions are confirmed in Rais, and leaving ends access
-Decision: a new person names country, team and position in the form. Whoever is above in the own country confirms, from a notice that links the Telegram account; the owner confirms everywhere. A claimed position gives nothing until then. When somebody leaves, the position, Rais's features and the Linear accounts of the country end. A page shows the whole structure with a way to write to each person.
+Decision: a new person names country, team and position in the form. Whoever is above confirms, from a notice that links the Telegram account; the owner confirms everywhere. A claimed position gives nothing until then. When somebody leaves, the position, Rais's features and the Linear accounts of the country end. A page shows the whole structure with a way to write to each person.
 Decided by: owner ("I can't be backfilling all the data all the time myself"), after a new executive filled in the form and Rais did not connect the Linear account.
 Added by the owner on 2026-12-28 on the drawings:
 - The page is open to everybody with a confirmed position.
@@ -1520,6 +1520,11 @@ Added by the owner on 2026-12-28 on the drawings:
 - A drawn map of each branch and of all of UzSU stands beside the list.
 - A person's page shows team, country, since when and Message, and nothing more.
 - A person may have a picture, an uploaded photo or one of a set of avatars; without one the initials stay. A photo is made small (512 px square, WebP) in the page before it is sent, its place data and other hidden data are gone, and the server takes only a real picture. The same people see it as the page, never by a public address. The person changes or removes it at any time, it is gone at once when the position ends, and the owner and those who confirm can remove a picture that does not belong there. The pictures are kept in the database of Rais (about 40 KB each), which for this one use overrules that Rais keeps no pictures.
+Who decides, ruled by the owner on 2026-12-28. It replaces the rule of stage 1 that only the owner decides about Global places:
+- Strictly from top to bottom. Nobody decides about themselves, the own rank or above.
+- An executive decides below their own rank in the own team of the own country. The leadership of a branch decides everything below in that branch.
+- A Global executive decides below in the own Global team only, never in a branch. The Global chairperson decides everything below in Global and everything in every branch, its leadership included. The owner stays above all.
+- A claim goes to the nearest first: the executives of the team, the leadership of the branch, the Global chairperson, the owner. The next ones hear of it only where nobody before them can decide or be reached. The owner hears of a claim to be an executive of a branch together with its leadership.
 Rights as built in stage 1:
 - The database holds who has which position; `access.json`, `people.json` and `departments.json` stay as the first filling and the fallback. Today's people keep the rights they have. A claim gives nothing.
 - An ended position wins over the files, except for the owner.
