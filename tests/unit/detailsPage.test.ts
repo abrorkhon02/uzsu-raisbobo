@@ -1,23 +1,43 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fire, type FakeElement } from '../helpers/fakeDom';
 import { openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
 // The "Your details" page booted from its real shell and driven the way a person does. The 2 s return runs on fake
 // timers. Everyone here is invented.
 
-const PERSON = { name: 'Madina Rashidova', email: 'madina.rashidova@example.org', position: 'Events coordinator' };
-const stored = (values: Partial<typeof PERSON> = {}, saved = false): Reply => ({ status: 200, body: { ...PERSON, ...values, saved } });
-const savedReply = (waiting: boolean): Reply => ({ status: 200, body: { state: 'saved', waiting } });
+const PERSON = { name: 'Madina Rashidova', email: 'madina.rashidova@example.org' };
+const PLACE = { country: 'DE', team: 'finance-coop', position: 'officer' };
+type Stored = Partial<typeof PERSON> & { place?: Record<string, string | null> | null };
+const stored = ({ place = { ...PLACE, title: null }, ...values }: Stored = {}, saved = false): Reply => ({ status: 200, body: { ...PERSON, ...values, position: 'Finance officer · Germany', saved, ...(place === null ? {} : { place }) } });
+/** A stored place with a title of the person's own. */
+const titled = (title: string): Stored => ({ place: { ...PLACE, position: 'other', title } });
+const savedReply = (waiting: boolean, claim: Record<string, unknown> | null = null): Reply => ({ status: 200, body: { state: 'saved', waiting, claim } });
+const LENA = { name: 'Lena Weber', role: 'Finance executive' };
+const WAITING = { state: 'waiting', by: [LENA], text: 'Lena confirms' };
+const HELD = { state: 'held', text: 'Already your position' };
 const NOT_AVAILABLE: Reply = { status: 403, body: { state: 'not_available' } };
 const BROKEN: Reply = { status: 500, body: { state: 'error' } };
 
-const open = (get: Reply[], save: Reply[] = [savedReply(false)], options: OpenOptions = {}): Promise<Page> =>
+const open = (get: Reply[], save: Array<Reply | Promise<Reply>> = [savedReply(false)], options: OpenOptions = {}): Promise<Page> =>
   openPage('details.html', { ...options, replies: { '/api/details/get': get, '/api/details/save': save } });
 
 const submit = (page: Page): Promise<void> => page.click(page.byId('submit'));
-const values = (page: Page): string[] => ['name', 'email', 'position'].map((key) => page.byId(key).value);
+const chosen = (page: Page, key: string): string => page.find('span', page.byId(key)).textContent;
+const values = (page: Page): string[] => [page.byId('name').value, page.byId('email').value, chosen(page, 'country'), chosen(page, 'team'), chosen(page, 'position')];
+const PREFILLED = ['Madina Rashidova', 'madina.rashidova@example.org', 'Germany', 'Finance', 'Officer'];
+const options = (page: Page): FakeElement[] => page.byId('menu').querySelectorAll('[role="option"]');
+const names = (page: Page): string[] => options(page).map((option) => option.textContent);
+/** Opens a list and presses one of its choices. */
+const pick = async (page: Page, key: string, name: string): Promise<void> => {
+  await page.click(page.byId(key));
+  const option = options(page).find((row) => row.textContent === name);
+  if (option === undefined) throw new Error(`no choice ${name}`);
+  await page.click(option);
+};
+const press = (element: FakeElement, key: string): void => fire(element, 'keydown', { key });
 const errorOf = (page: Page, key: string): string => page.byId(`${key}-e`).textContent;
 const saves = (page: Page): unknown[] => page.requests.filter((request) => request.path === '/api/details/save').map((request) => request.body);
-const shown = (page: Page): string[] => ['form', 'answering', 'done', 'gate'].filter((id) => !page.byId(id).hidden);
+const shown = (page: Page): string[] => ['form', 'answering', 'sent', 'done', 'gate'].filter((id) => !page.byId(id).hidden);
 /** The heading and the buttons of the screen that is up. */
 const screen = (page: Page, id: string): string[] => [page.find(id === 'gate' ? 'h2' : 'h1', page.byId(id)).textContent, ...page.byId(id).querySelectorAll('button').map((button) => button.textContent)];
 
@@ -36,7 +56,8 @@ describe('details page: loading', () => {
     const page = await open([stored()]);
 
     expect(page.requests).toEqual([{ path: '/api/details/get', body: { initData: 'query_id=TEST' } }]);
-    expect(values(page)).toEqual(['Madina Rashidova', 'madina.rashidova@example.org', 'Events coordinator']);
+    expect(values(page)).toEqual(PREFILLED);
+    expect(page.byId('title-f').hidden).toBe(true);
     expect(page.byId('submit').textContent).toBe('Continue');
     expect(page.byId('submit').disabled).toBe(false);
   });
@@ -47,6 +68,14 @@ describe('details page: loading', () => {
     expect(page.byId('submit').textContent).toBe('Save');
   });
 
+  it('opens a place with a title of its own on Something else, with the title filled in', async () => {
+    const page = await open([stored(titled('Budget lead'), true)]);
+
+    expect(chosen(page, 'position')).toBe('Something else');
+    expect(page.byId('title-f').hidden).toBe(false);
+    expect(page.byId('title').value).toBe('Budget lead');
+  });
+
   it('offers a retry after a failed load and shows the form once it succeeds', async () => {
     const page = await open([BROKEN, stored()]);
     expect(shown(page)).toEqual(['gate']);
@@ -55,7 +84,7 @@ describe('details page: loading', () => {
     await page.click(page.find('button', page.byId('gate')));
 
     expect(shown(page)).toEqual(['form']);
-    expect(values(page)).toEqual(['Madina Rashidova', 'madina.rashidova@example.org', 'Events coordinator']);
+    expect(values(page)).toEqual(PREFILLED);
   });
 
   it('offers a retry when the load is refused by something in front of the API', async () => {
@@ -75,16 +104,185 @@ describe('details page: loading', () => {
   });
 });
 
-describe('details page: saving', () => {
-  it('sends the values trimmed, with the launch data', async () => {
+describe('details page: choices', () => {
+  it('offers the lists in the order of the design', async () => {
     const page = await open([stored()]);
+
+    await page.click(page.byId('country'));
+    expect(names(page)).toEqual(['Germany', 'UK', 'Global']);
+    await page.click(page.byId('team'));
+    expect(names(page)).toEqual(['Operations', 'InfoCom', 'Finance', 'IT', 'Strategy', 'Leadership', 'No team']);
+    await page.click(page.byId('position'));
+    expect(names(page)).toEqual(['Executive', 'Officer', 'Member', 'Something else']);
+  });
+
+  it('follows the team with the positions, keeping only one the new team has', async () => {
+    const page = await open([stored()]);
+
+    await pick(page, 'team', 'IT');
+    expect(chosen(page, 'position')).toBe('Officer');
+
+    await pick(page, 'team', 'Leadership');
+    expect(chosen(page, 'position')).toBe('');
+    await submit(page);
+    expect(errorOf(page, 'position')).toBe('Choose a position');
+    expect(saves(page)).toEqual([]);
+    await page.click(page.byId('position'));
+    expect(names(page)).toEqual(['Secretary General', 'Deputy', 'Head of Strategy', 'Something else']);
+  });
+
+  it('asks for a title only for Something else, and sends it', async () => {
+    const page = await open([stored()]);
+    expect(page.byId('title-f').hidden).toBe(true);
+
+    await pick(page, 'position', 'Something else');
+    expect(page.byId('title-f').hidden).toBe(false);
+    await page.type(page.byId('title'), ' Budget lead ');
+    await submit(page);
+
+    expect(saves(page)).toEqual([{ initData: 'query_id=TEST', ...PERSON, ...PLACE, position: 'other', title: 'Budget lead' }]);
+  });
+
+  it('hides the position without a team and sends none', async () => {
+    const page = await open([stored(titled('Budget lead'))]);
+
+    await pick(page, 'team', 'No team');
+    expect([page.byId('position-f').hidden, page.byId('title-f').hidden]).toEqual([true, true]);
+    await submit(page);
+
+    expect(saves(page)).toEqual([{ initData: 'query_id=TEST', ...PERSON, country: 'DE', team: 'none' }]);
+  });
+
+  it('chooses with the keys and tells a screen reader where they are', async () => {
+    const page = await open([stored()]);
+    const team = page.byId('team');
+    const at = (): string => options(page)[Number(team.getAttribute('aria-activedescendant')?.slice(4))]!.textContent;
+
+    press(team, 'ArrowDown');
+    expect(team.getAttribute('aria-expanded')).toBe('true');
+    expect(at()).toBe('Finance');
+    expect(options(page).map((option) => option.getAttribute('aria-selected'))).toEqual(['false', 'false', 'true', 'false', 'false', 'false', 'false']);
+    press(team, 'ArrowDown');
+    expect(at()).toBe('IT');
+    press(team, 's');
+    expect(at()).toBe('Strategy');
+    press(team, 'Enter');
+
+    expect(chosen(page, 'team')).toBe('Strategy');
+    expect(team.getAttribute('aria-expanded')).toBe('false');
+    expect(page.byId('menu').hidden).toBe(true);
+  });
+
+  it.each(['Telegram’s Back', 'Escape'])('closes an open list on %s before it leaves for Settings', async (way) => {
+    const page = await open([stored({}, true)], [], { search: '?from=settings' });
+    const back = async (): Promise<void> => (way === 'Escape' ? press(page.byId('team'), 'Escape') : page.back());
+    await page.click(page.byId('team'));
+
+    await back();
+    expect(page.byId('menu').hidden).toBe(true);
+    expect(chosen(page, 'team')).toBe('Finance');
+    expect(page.navigations).toEqual([]);
+
+    await back();
+    expect(page.navigations).toEqual(['/app?open=settings#tgWebAppData=TEST']);
+  });
+});
+
+describe('details page: saving', () => {
+  it('sends the values trimmed and the choices, with the launch data', async () => {
+    const page = await open([stored({ place: null })]);
     await page.type(page.byId('name'), '  Timur Saidov ');
     await page.type(page.byId('email'), ' timur.saidov@example.org  ');
-    await page.type(page.byId('position'), ' Treasurer ');
+    await pick(page, 'country', 'UK');
+    await pick(page, 'team', 'Leadership');
+    await pick(page, 'position', 'Head of Strategy');
 
     await submit(page);
 
-    expect(saves(page)).toEqual([{ initData: 'query_id=TEST', name: 'Timur Saidov', email: 'timur.saidov@example.org', position: 'Treasurer' }]);
+    expect(saves(page)).toEqual([{ initData: 'query_id=TEST', name: 'Timur Saidov', email: 'timur.saidov@example.org', country: 'UK', team: 'leadership', position: 'Head of Strategy' }]);
+  });
+
+  it('sends once when the button is pressed twice', async () => {
+    const page = await open([stored()], [new Promise<Reply>(() => {})]);
+
+    await submit(page);
+    expect(page.byId('submit').disabled).toBe(true);
+    fire(page.byId('form'), 'submit');
+
+    expect(saves(page)).toHaveLength(1);
+  });
+
+  it('names who confirms after a save that claims a position', async () => {
+    const timur = { name: 'Timur Saidov', role: null };
+    const page = await open([stored()], [savedReply(false, { ...WAITING, by: [LENA, timur], text: 'Lena or Timur confirms' })]);
+
+    await submit(page);
+
+    expect(shown(page)).toEqual(['sent']);
+    expect(screen(page, 'sent')).toEqual(['Lena or Timur confirms', 'Open chat']);
+    expect(page.byId('deciders').querySelectorAll('li').map((row) => row.querySelectorAll('span').map((part) => part.textContent))).toEqual([
+      ['LW', 'Lena WeberFinance executive', 'Finance executive'],
+      ['TS', 'Timur Saidov'],
+    ]);
+    expect(page.doc.activeElement.textContent).toBe('Lena or Timur confirms');
+    await page.click(page.find('button', page.byId('sent')));
+    expect(page.navigations).toEqual(['/app#tgWebAppData=TEST']);
+  });
+
+  it('puts who confirms in one line beside a waiting question', async () => {
+    const page = await open([stored()], [savedReply(true, WAITING)]);
+
+    await submit(page);
+
+    expect(shown(page)).toEqual(['answering']);
+    expect([page.byId('waits').hidden, page.byId('waits').textContent]).toEqual([false, 'Lena confirms']);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(page.closes()).toBe(1);
+  });
+
+  it.each([
+    ['held', HELD],
+    ['often', { state: 'often', text: 'Too many changes. Try again later.' }],
+    ['declined', { state: 'declined', text: 'Lena said no to this. Message Lena.', username: 'lena' }],
+  ])('shows the server’s own text for a claim that is %s', async (_state, claim) => {
+    const page = await open([stored()], [savedReply(false, claim)]);
+
+    await submit(page);
+
+    expect(shown(page)).toEqual(['sent']);
+    expect(screen(page, 'sent')).toEqual([claim.text, 'Open chat']);
+    expect(page.byId('deciders').hidden).toBe(true);
+  });
+
+  it('says Saved, not Already your position, when a later save leaves the held place', async () => {
+    const page = await open([stored({}, true)], [savedReply(false, HELD)]);
+    await page.type(page.byId('email'), 'madina@example.org');
+
+    await submit(page);
+
+    expect(shown(page)).toEqual(['form']);
+    expect(page.byId('note').textContent).toBe('Saved');
+  });
+
+  it('says Already your position when a later save chose another place', async () => {
+    const page = await open([stored({}, true)], [savedReply(false, HELD)]);
+    await pick(page, 'position', 'Member');
+
+    await submit(page);
+
+    expect(screen(page, 'sent')).toEqual(['Already your position', 'Open chat']);
+  });
+
+  it('puts names, titles and roles on the page as text only', async () => {
+    const markup = '<img src=x onerror=alert(1)>';
+    const page = await open([stored({ name: markup, ...titled(markup) })], [savedReply(false, { ...WAITING, by: [{ name: markup, role: markup }], text: `${markup} confirms` })]);
+    expect([page.byId('name').value, page.byId('title').value]).toEqual([markup, markup]);
+
+    await submit(page);
+
+    expect(page.byId('sent').querySelectorAll('img')).toEqual([]);
+    expect(page.find('b', page.byId('deciders')).textContent).toBe(markup);
+    expect(page.byId('sent-text').textContent).toBe(`${markup} confirms`);
   });
 
   it('returns to the chat two seconds after a save that answers a waiting question', async () => {
@@ -158,15 +356,16 @@ describe('details page: saving', () => {
     expect(page.byId('note').hidden).toBe(true);
   });
 
-  it('keeps the values and says so when a save fails', async () => {
+  it('keeps what was typed and chosen and says so when a save fails', async () => {
     const page = await open([stored()], [BROKEN]);
-    await page.type(page.byId('position'), 'Treasurer');
+    await page.type(page.byId('name'), 'Madina Saidova');
+    await pick(page, 'team', 'IT');
 
     await submit(page);
 
     expect(shown(page)).toEqual(['form']);
     expect(page.byId('msg').textContent).toBe('Not saved. Try again');
-    expect(values(page)).toEqual(['Madina Rashidova', 'madina.rashidova@example.org', 'Treasurer']);
+    expect(values(page)).toEqual(['Madina Saidova', 'madina.rashidova@example.org', 'Germany', 'IT', 'Officer']);
     expect(page.byId('submit').disabled).toBe(false);
   });
 
@@ -196,6 +395,18 @@ describe('details page: saving', () => {
     expect(page.byId('email').getAttribute('aria-invalid')).toBe(null);
   });
 
+  it('marks a refused choice until another is made', async () => {
+    const page = await open([stored()], [{ status: 422, body: { fields: ['position'] } }]);
+
+    await submit(page);
+    expect(errorOf(page, 'position')).toBe('Choose a position');
+    expect(page.doc.activeElement).toBe(page.byId('position'));
+
+    await pick(page, 'position', 'Member');
+    expect(errorOf(page, 'position')).toBe('');
+    expect(page.byId('position').getAttribute('aria-invalid')).toBe(null);
+  });
+
   it('counts a 403 from in front of the API as a failed save', async () => {
     const page = await open([stored()], [{ status: 403, body: null }, savedReply(false)]);
 
@@ -203,7 +414,7 @@ describe('details page: saving', () => {
 
     expect(shown(page)).toEqual(['form']);
     expect(page.byId('msg').textContent).toBe('Not saved. Try again');
-    expect(values(page)).toEqual(['Madina Rashidova', 'madina.rashidova@example.org', 'Events coordinator']);
+    expect(values(page)).toEqual(PREFILLED);
     await submit(page);
     expect(shown(page)).toEqual(['done']);
   });
@@ -225,32 +436,32 @@ describe('details page: validation', () => {
   it.each([
     ['a name of 2 characters', 'name', 'Al'],
     ['a name of 64 characters', 'name', 'a'.repeat(64)],
-    ['a position of 2 characters', 'position', 'IT'],
-    ['a position of 64 characters', 'position', 'p'.repeat(64)],
+    ['a title of 2 characters', 'title', 'IT'],
+    ['a title of 64 characters', 'title', 'p'.repeat(64)],
     ['an email of 254 characters', 'email', address(254)],
   ])('saves %s', async (_label, key, value) => {
-    const page = await open([stored()]);
+    const page = await open([stored(titled('Budget lead'))]);
     await page.type(page.byId(key), value);
 
     await submit(page);
 
-    expect(saves(page)).toEqual([{ initData: 'query_id=TEST', ...PERSON, [key]: value }]);
+    expect(saves(page)).toEqual([{ initData: 'query_id=TEST', ...PERSON, ...PLACE, position: 'other', title: 'Budget lead', [key]: value }]);
   });
 
   it.each([
     ['an empty name', 'name', '   ', 'Enter your full name'],
     ['an empty email', 'email', '', 'Enter your email'],
-    ['an empty position', 'position', '', 'Enter your position'],
+    ['an empty title', 'title', '', 'Enter your title'],
     ['a name of 1 character', 'name', 'A', 'Check your name'],
     ['a name of 65 characters', 'name', 'a'.repeat(65), 'At most 64 characters'],
-    ['a position of 1 character', 'position', 'P', 'Check your position'],
-    ['a position of 65 characters', 'position', 'p'.repeat(65), 'At most 64 characters'],
+    ['a title of 1 character', 'title', 'P', 'Check your title'],
+    ['a title of 65 characters', 'title', 'p'.repeat(65), 'At most 64 characters'],
     ['an @ in the name', 'name', 'Madina @madina', 'Check your name'],
-    ['a control character in the position', 'position', 'Events\u0007coordinator', 'Check your position'],
+    ['a control character in the title', 'title', 'Events\u0007coordinator', 'Check your title'],
     ['an email without a domain', 'email', 'madina.rashidova@', 'Check this email address'],
     ['an email of 255 characters', 'email', address(255), 'Check this email address'],
   ])('refuses %s', async (_label, key, value, message) => {
-    const page = await open([stored()]);
+    const page = await open([stored(titled('Budget lead'))]);
     await page.type(page.byId(key), value);
 
     await submit(page);
@@ -259,27 +470,38 @@ describe('details page: validation', () => {
     expect(saves(page)).toEqual([]);
   });
 
-  it('leaves an empty field passed over unmarked until the button is pressed', async () => {
-    const page = await open([stored({ position: '' })]);
-    await page.type(page.byId('position'), '');
-
-    page.leave(page.byId('position'));
-    expect(errorOf(page, 'position')).toBe('');
+  it('stands each missing answer at its field, with the focus on the first', async () => {
+    const page = await open([stored({ name: '', email: '', place: null })]);
 
     await submit(page);
-    expect(errorOf(page, 'position')).toBe('Enter your position');
+
+    expect(['name', 'email', 'country', 'team', 'position'].map((key) => errorOf(page, key))).toEqual(['Enter your full name', 'Enter your email', 'Choose a country', 'Choose a team', 'Choose a position']);
+    expect(['country', 'team', 'position'].map((key) => page.byId(key).getAttribute('aria-describedby'))).toEqual(['country-e', 'team-e', 'position-e']);
+    expect(page.doc.activeElement).toBe(page.byId('name'));
+    expect(saves(page)).toEqual([]);
+  });
+
+  it('leaves an empty field passed over unmarked until the button is pressed', async () => {
+    const page = await open([stored({ name: '' })]);
+    await page.type(page.byId('name'), '');
+
+    page.leave(page.byId('name'));
+    expect(errorOf(page, 'name')).toBe('');
+
+    await submit(page);
+    expect(errorOf(page, 'name')).toBe('Enter your full name');
   });
 });
 
 describe('details page: screen', () => {
   it('puts the caret in the first empty field for a mouse', async () => {
-    const page = await open([stored({ email: '', position: '' })], [], { finePointer: true });
+    const page = await open([stored({ email: '', place: null })], [], { finePointer: true });
 
     expect(page.doc.activeElement).toBe(page.byId('email'));
   });
 
   it('focuses nothing on a touch screen, so no keyboard covers the page', async () => {
-    const page = await open([stored({ email: '', position: '' })], [], { finePointer: false });
+    const page = await open([stored({ email: '', place: null })], [], { finePointer: false });
 
     expect(page.doc.activeElement).toBe(page.doc.body);
   });

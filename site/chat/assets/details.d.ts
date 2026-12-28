@@ -1,23 +1,34 @@
 import type { ChatReply } from './chat';
 
-export type DetailsField = 'name' | 'email' | 'position';
-export type DetailsValues = Record<DetailsField, string>;
+export type DetailsField = 'name' | 'email' | 'country' | 'team' | 'position' | 'title';
+export type DetailsPick = 'country' | 'team' | 'position';
+export type DetailsPicks = Record<DetailsPick, string>;
+export type DetailsTexts = Record<'name' | 'email' | 'title', string>;
+
+/** What the claim of a saved form came to: `text` is the server's own line, `by` who confirms. */
+export interface DetailsClaim {
+  state: 'waiting' | 'held' | 'often' | 'declined';
+  text: string;
+  by: { name: string; role: string | null }[];
+}
 
 export interface DetailsState {
-  phase: 'loading' | 'form' | 'answering' | 'in' | 'blocked' | 'failed';
-  /** The person saved the form before: the button says Save and a save ends in a toast. */
+  phase: 'loading' | 'form' | 'answering' | 'sent' | 'in' | 'blocked' | 'failed';
+  /** The person saved the form before: the button says Save and a save that claims nothing ends in a toast. */
   edit: boolean;
-  values: DetailsValues | null;
-  errors: Partial<DetailsValues>;
+  values: DetailsTexts | null;
+  picks: DetailsPicks;
+  errors: Partial<Record<DetailsField, string>>;
   saving: boolean;
   failed: boolean;
+  claim: DetailsClaim | null;
   refused: number;
   saves: number;
 }
 
 export interface DetailsApi {
   get(): Promise<ChatReply>;
-  save(values: DetailsValues): Promise<ChatReply>;
+  save(values: Partial<Record<DetailsField, string>>): Promise<ChatReply>;
 }
 
 export interface DetailsController {
@@ -26,11 +37,12 @@ export interface DetailsController {
   load(): Promise<void>;
   check(key: DetailsField, value: string): string;
   typed(key: DetailsField, value: string): void;
-  save(values: DetailsValues): Promise<void>;
+  choose(key: DetailsPick, value: string): void;
+  save(texts: DetailsTexts): Promise<void>;
 }
 
 /** How long "answering" stays before the Mini App closes back to the chat. */
 export const RETURN_MS: number;
-/** Why a typed value does not pass, or '' when it does. */
+/** Why a typed value does not pass, or '' when it does; a choice is only missing or made. */
 export function problemOf(key: DetailsField, raw: string): string;
 export function createDetails(deps: { api: DetailsApi; draftWaiting?: () => boolean }): DetailsController;
