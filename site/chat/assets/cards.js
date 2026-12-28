@@ -425,7 +425,9 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   const reasonRow = (record, item, key, prefix) => {
     const shown = record.why.has(key);
     const [word, small] = sentenceOf(item);
-    const part = make('div', { class: 'whyt' }, words('p', {}, small === '' ? `${word}.` : `${word}. ${small}.`));
+    // The rows of the card, whose part is missing among them, are not shown in the list.
+    const more = item.again === true && item.half !== undefined ? `Missing: ${item.half.missing.join(', ')}` : small;
+    const part = make('div', { class: 'whyt' }, words('p', {}, more === '' ? `${word}.` : `${word}. ${more}.`));
     if (item.state === 'failed' && item.again !== true && item.asked !== true) part.firstElementChild.appendChild(button('ask-again link', `${prefix}ask-${key}`, { 'data-id': item.id }, doc.createTextNode('Ask Rais again')));
     const results = placeResults(item, item.parts[0]);
     // As on the card itself: each workspace first, then what became of the whole and the way to ask again.

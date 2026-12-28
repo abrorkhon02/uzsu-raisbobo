@@ -197,6 +197,17 @@ describe('two or more actions of a turn', () => {
     expect([before, foot(page)]).toEqual([['Try again', 'Check each', 'Cancel'], ['Try again', 'Check each', 'Cancel']]);
   });
 
+  it('say under its row whose part of a task for several people is missing', async () => {
+    const { server, page } = await listOf();
+    server.confirm = () => ok({ cards: [{ id: 'OPS-1', state: 'failed', again: true, half: { identifier: 'OPS-101', missing: ['Nodira', 'Farrux'] } }, ...['OPS-2', 'OPS-3', 'OPS-4'].map((id) => ({ id, state: 'done' }))] });
+    await page.press('Confirm all');
+    await pass(1000);
+
+    await openRow(page, 0);
+
+    expect(page.kard().querySelector('.whyt p')!.textContent).toBe('Not everyone has OPS-101. Missing: Nodira, Farrux.');
+  });
+
   it('skip only the row left out once the others are done', async () => {
     const { page } = await listOf();
     await page.press('Leave out: Create OPS-2');
