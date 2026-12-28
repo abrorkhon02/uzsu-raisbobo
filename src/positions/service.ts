@@ -16,7 +16,7 @@ import type { PositionLink, PositionNotice, PositionRequest } from './requests';
 import { covers, highestOf, mayDecide, placesFor, samePlace, standing, type FileRanks, type PositionDecider, type PositionHolder } from './rules';
 import { pressData } from './telegram';
 import { POSITION_COUNTRIES, type Place, type Position, type PositionCountry, type TitledPlace } from './types';
-import { closedCard, confirmedText, COUNTRY_NAMES, declinedText, openCard, positionCopy, refusedCard, reminderText, roleWords, type CardPerson, type ClosedCard, type OpenCard } from './words';
+import { closedCard, confirmedText, COUNTRY_NAMES, declinedText, openCard, placeWords, positionCopy, refusedCard, reminderText, roleWords, type CardPerson, type ClosedCard, type OpenCard } from './words';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -257,7 +257,8 @@ export class PositionService {
   private async named(userId: number, country: PositionCountry): Promise<NamedDecider> {
     const places = standing(await this.holder(userId));
     const near = highestOf(places.filter((place) => place.country === country)) ?? highestOf(places);
-    return { name: await this.deps.nameOf(userId), role: near === null ? null : roleWords(near) };
+    // A role held elsewhere, as the chairperson's, is told with where it is.
+    return { name: await this.deps.nameOf(userId), role: near === null ? null : near.country === country ? roleWords(near) : placeWords(near) };
   }
 
   private async deciderUsername(claimId: string): Promise<string | null> {

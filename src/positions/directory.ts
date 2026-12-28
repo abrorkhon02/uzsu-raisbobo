@@ -73,12 +73,6 @@ export interface DirectoryRequest {
   mayRemove?: (userId: number) => boolean;
 }
 
-export interface BuiltDirectory {
-  payload: PeopleDirectory;
-  /** Who a key of this directory stands for; never part of the payload. */
-  idOf: (key: string) => number | undefined;
-}
-
 export const personKey = (botToken: string, userId: number): string => createHmac('sha256', botToken).update(`people:${userId}`).digest('base64url').slice(0, 22);
 
 /** Keeps what Telegram answered for an hour; a failed lookup is asked again. */
@@ -138,16 +132,21 @@ function placesOf(positions: readonly Position[], entry: RegisterPerson | undefi
  * Everybody with a confirmed position that counts, but for those who left every group they were seen in. It fails when
  * the database does not answer, rather than list somebody who left.
  */
-export async function peopleDirectory(sources: DirectorySources, { viewer, faces, mayRemove }: DirectoryRequest): Promise<BuiltDirectory> {
-  const { store, people, botToken, telegramName } = sources;
+export async function listedPositions({ store, positions }: { store: Pick<Store, 'listGroupMemberships'>; positions: DirectorySources['positions'] }): Promise<Map<number, Position[]>> {
   const memberships = await store.listGroupMemberships();
   const inSome = new Set(memberships.filter(({ status }) => status === 'member').map(({ telegramId }) => telegramId));
   const gone = new Set(memberships.map(({ telegramId }) => telegramId).filter((userId) => !inSome.has(userId)));
   const held = new Map<number, Position[]>();
-  for (const position of sources.positions.confirmed()) {
+  for (const position of positions.confirmed()) {
     if (!gone.has(position.userId)) held.set(position.userId, [...(held.get(position.userId) ?? []), position]);
   }
+  return held;
+}
 
+/** The page of everybody who is listed. */
+export async function peopleDirectory(sources: DirectorySources, { viewer, faces, mayRemove }: DirectoryRequest): Promise<PeopleDirectory> {
+  const { store, people, botToken, telegramName } = sources;
+  const held = await listedPositions(sources);
   const ids = [...held.keys()];
   const forms = await formsOf(store, ids);
   const entries = ids.length === 0 ? [] : await store.findRegisterPeople({ telegramIds: ids, limit: ids.length });
@@ -161,11 +160,9 @@ export async function peopleDirectory(sources: DirectorySources, { viewer, faces
     clean(await telegramName(userId).catch(() => null)) ??
     UNNAMED_PERSON;
 
-  const byKey = new Map<string, number>();
   const listed = await Promise.all(
     [...held].map(async ([userId, positions]): Promise<DirectoryPerson> => {
       const key = personKey(botToken, userId);
-      byKey.set(key, userId);
       const places = placesOf(positions, proven.get(userId), roles);
       return { key, name: await nameOf(userId), places, face: faces?.get(userId) ?? null, mayRemove: mayRemove?.(userId) ?? false };
     }),
@@ -184,6 +181,6 @@ export async function peopleDirectory(sources: DirectorySources, { viewer, faces
     ...teams.filter((at) => at.country === country && !holds(country, at.team, 'executive')).map(({ team }) => ({ country, team, rank: 'executive' }) as const),
   ]);
 
-  const me = personKey(botToken, viewer);
-  return { payload: { me: byKey.has(me) ? me : null, people: listed, teams, vacancies, may: { invite: [] } }, idOf: (key) => byKey.get(key) };
+  const me = held.has(viewer) ? personKey(botToken, viewer) : null;
+  return { me, people: listed, teams, vacancies, may: { invite: [] } };
 }

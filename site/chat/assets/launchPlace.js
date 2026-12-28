@@ -47,6 +47,13 @@ const TASK_START = /^t_([a-z0-9-]+)_([A-Z0-9]+-\d+)$/;
 const START_MAX = 64;
 
 const QUESTION_START = /^question-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+const POSITION_START = /^position-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+
+/** The claim a start value asks to adjust; null for any other value. */
+export function startPosition(value) {
+  const found = typeof value === 'string' ? POSITION_START.exec(value) : null;
+  return found === null ? null : found[1];
+}
 
 /** What a start value of the questions names: the list, or one question by its `id`; null for any other value. */
 export function startQuestion(value) {

@@ -68,6 +68,7 @@ import { LinearUsers } from './reminders/dueReads';
 import { withShownLabels } from './linear/identifier';
 import { PositionDesk } from './positions/desk';
 import { LivePositions } from './positions/live';
+import { PeopleReader } from './positions/reader';
 import { PositionService } from './positions/service';
 import { positionsComposer } from './positions/telegram';
 import { homeTeam, NO_GROUPS, type DepartmentsConfig } from './reminders/departments';
@@ -215,6 +216,8 @@ export interface App {
   positionDesk: PositionDesk;
   /** Tells people about claims and takes their decisions; main.ts schedules its tick. */
   positionService: PositionService;
+  /** Reads the positions again, then deletes the pictures of those whose last position has ended. */
+  positionsTick: () => Promise<void>;
   /** Writes the command menus of the execs of this moment and takes them back from everybody else. */
   syncMenus: () => Promise<void>;
   /** One sweep: expire unanswered cards, end stranded actions, delete old actions and old member usage. */
@@ -561,6 +564,11 @@ export function createApp(options: AppOptions): App {
     clock,
     logger,
   });
+  const structure = new PeopleReader({ store: options.store, positions, people: options.people, groups: register.groups, departments: options.departments ?? null, owner: register.owner, access, api: bot.api, botToken: options.token, clock, logger });
+  const positionsTick = async (): Promise<void> => {
+    await positions.refresh();
+    await structure.deleteEndedPictures();
+  };
   const idle = async (): Promise<void> => {
     while (running.size > 0) await Promise.all([...running]);
   };
@@ -801,7 +809,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, register, positions, positionDesk, positionService, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
-    answerDeps: { positionService, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    bot, register, positions, positionDesk, positionService, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
+    answerDeps: { positionService, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

@@ -17,7 +17,8 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=ffc0f527e727';
 import { longTexts } from './fold.js?v=9c9b07427aa1';
-import { messageJump, startAddress, startQuestion, takePlace, takeSettings, takeTarget } from './launchPlace.js?v=751a980178f8';
+import { messageJump, startAddress, startQuestion, takePlace, takeSettings, startPosition, takeTarget } from './launchPlace.js?v=93a2f776b621';
+import { positionCards, positionSlot } from './positionCard.js?v=be7101041f16';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=28714cb86122';
@@ -35,7 +36,7 @@ import { feedbackForm } from './feedbackForm.js?v=2a1ed264fbda';
 import { feedbackCases } from './feedbackCases.js?v=67bf14743d5a';
 import { questionCards } from './questionCard.js?v=ebfab791ac1b';
 import { questionsPage } from './questions.js?v=e8c834b31f7c';
-import { peoplePage } from './people.js?v=36d926b8b846';
+import { peoplePage } from './people.js?v=612f6012f9e2';
 import { chatCalls, conversationStore } from './conversations.js?v=3e4684da8ba6';
 import { threadViews } from './thread.js?v=07dc30b75a19';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=5fe3298ddbe2';
@@ -2201,7 +2202,14 @@ function messageNodes(state, ctx, options) {
   let previous = null;
   let asked = null;
   const newest = state.rows.findLast((row) => row.role === 'rais' && !spots.hidden.has(row.id));
+  // A card about a position stands after the row it arrived behind, and at the end when that row is not listed.
+  const known = new Set(state.rows.map((row) => row.id));
+  const positions = options.positions ?? [];
+  const positionsAt = (id) => positions.filter(({ after }) => after === id).map(({ key }) => positionSlot(key));
+  let due = positionsAt(null);
   for (const row of state.rows) {
+    nodes.push(...due);
+    due = positionsAt(row.id);
     if (row.local === true && tail.length > 0) {
       place(tail);
       tail = [];
@@ -2240,7 +2248,8 @@ function messageNodes(state, ctx, options) {
     }
   }
   place(tail);
-  return [...nodes, ...thinking];
+  const lost = positions.filter(({ after }) => after !== null && !known.has(after)).map(({ key }) => positionSlot(key));
+  return [...nodes, ...due, ...lost, ...thinking];
 }
 
 /** The tile text of a group: the first letter or digit of its first two words, never punctuation or quotes; '#' when it has none. */
@@ -2313,7 +2322,7 @@ function sheetTree(sheet) {
  * What the screen shows for a state: the message list (class and nodes), the note line, the reply bar, the composer
  * flags, the gate flag (the chat is not available: no composer) and the target sheet. ctx is { now, locale, timeZone }.
  */
-export function view(full, ctx, { thread = false, started = () => false } = {}) {
+export function view(full, ctx, { thread = false, started = () => false, positions = [] } = {}) {
   const state = shownState(full);
   let className = 'msgs';
   let nodes = [];
@@ -2334,14 +2343,14 @@ export function view(full, ctx, { thread = false, started = () => false } = {}) 
       el('div', { class: 'skb u s', 'aria-hidden': 'true' }),
       el('span', { class: 'vh' }, LOADING),
     ];
-  } else if (state.phase === 'ready' && state.rows.length === 0 && state.pending === null && !thread) {
+  } else if (state.phase === 'ready' && state.rows.length === 0 && state.pending === null && !thread && positions.length === 0) {
     className = 'msgs empty';
     nodes = [
       el('div', { class: 'hello' }, el('h2', null, 'What can I help with?')),
       el('div', { class: 'sugs' }, ...SUGGESTIONS.map((text, at) => el('button', { class: 'sug', type: 'button', 'data-action': 'suggest', 'data-id': String(at) }, text))),
     ];
   } else if (state.phase === 'ready') {
-    nodes = messageNodes(state, ctx, { thread, started });
+    nodes = messageNodes(state, ctx, { thread, started, positions });
     // The limit note stays on the screen: the list keeps clear of it from the start, so the note never moves it.
     if (state.limit) className = 'msgs lim';
   }
@@ -2673,6 +2682,8 @@ function boot() {
   let launchJump = null;
   /** Shows the task or page the app was started at, once the chat is open; null when there is none left to show. */
   let launchOpen = null;
+  let positions = null;
+  let positionsRead = false;
   let menu = null;
   let linksInApp = null;
   // Without an auth_date the comparison is never true. Past it the chat stays readable, and the reader's next action locks it.
@@ -4048,8 +4059,10 @@ function boot() {
     return stays === undefined ? 0 : now.get(stays.id) - stays.top;
   };
 
+  /** The cards about positions stand in the main chat alone. */
+  const positionsIn = (state) => (entry.main && state.phase === 'ready' ? positions.slots(state.rows.findLast((row) => row.local !== true)?.id ?? null) : []);
   /** The screen of the chat; the open picker is no part of the list, `syncPicker` puts it there. */
-  const viewOf = (state) => view({ ...withQuotes(state), picker: null }, ctx(), { thread: threads.isThread(entry), started: (row) => threads.of(row) !== undefined });
+  const viewOf = (state) => view({ ...withQuotes(state), picker: null }, ctx(), { thread: threads.isThread(entry), started: (row) => threads.of(row) !== undefined, positions: positionsIn(state) });
 
   /** Where in the view the bubble of a question from an answer page stood before the last draw, which took it out to be sent. */
   let heldAt;
@@ -4068,6 +4081,11 @@ function boot() {
     if (state.phase === 'ready') askToWrite(webApp, lastingStore());
     // Behind the question above, which stands first.
     if (state.phase === 'ready') launchOpen?.();
+    // Read once the chat is open, so that the one request for a position is never used up on a locked chat.
+    if (state.phase === 'ready' && !positionsRead) {
+      positionsRead = true;
+      void positions.read();
+    }
   };
   const draw = (state) => {
     const was = drawn;
@@ -4238,6 +4256,7 @@ function boot() {
     threads.paint(state);
     paintWork(state);
     actionsOf().paint(msgs, state.decks ?? [], inCard);
+    positions.paint(msgs);
     // An answer that just arrived may have put cards up: they are read at once.
     if (was?.pending != null && state.pending === null && state.failed.length <= was.failed.length) {
       if (!(Date.now() >= signedUntil)) cardsDue = {};
@@ -4509,6 +4528,17 @@ function boot() {
     return result;
   };
   const inPlace = (change) => rearrange(change, { still: true });
+  /** Draws the list again where a card about a position came, went or changed; a reader at the end stays there. */
+  const paintPositions = () => {
+    const { state } = chat;
+    if (!entry.main || state.phase !== 'ready') return;
+    rearrange(() => {
+      const screen = viewOf(state);
+      msgs.classList.toggle('empty', screen.msgs.className.includes('empty'));
+      list.sync(screen.msgs.nodes, listId);
+      positions.paint(msgs);
+    });
+  };
   const redrawLines = () => rearrange(() => threads.lines(chat.state), { end: 2 });
   /**
    * A new conversation whose first reply was lost is looked for, so that it is not listed a second time. One found while
@@ -4641,6 +4671,7 @@ function boot() {
     if (hidden() || Date.now() - cameBack < ONE_RETURN_MS) return watch.check();
     cameBack = Date.now();
     readNewest();
+    if (positionsRead) void positions.read();
   };
 
   /** Puts away what belongs to the conversation on screen: what is open over it, its typed text and its place. */
@@ -4802,6 +4833,30 @@ function boot() {
     focusElse: elseTo(toMenuButton),
   });
 
+  positions = positionCards({
+    root,
+    behind: underPages,
+    api: calls,
+    reduced,
+    webApp,
+    toast: { tell: (words) => menu?.tell(words) },
+    say,
+    repaint: paintPositions,
+    toForm: () => toDetails(),
+    // Today needs no word beside the time.
+    time: (at) => formatStamp(at, ctx()).replace(/^Today /, ''),
+    avatar: AVATAR_SRC,
+    opened: () => {
+      closeSmall();
+      clear(positions);
+    },
+    moved: () => {
+      menu?.draw();
+      pageMoved();
+    },
+    focusElse: toMenuButton,
+  });
+
   /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */
   const notes = memoryPage({
     root,
@@ -4950,7 +5005,7 @@ function boot() {
     if (globalThis.matchMedia?.('(pointer:fine)').matches === true) text.focus({ preventScroll: true });
   };
   /** The full pages over the chat, the upper first: Escape and Telegram's Back go through them in this order. */
-  const fullPages = [feedback, cases, notes, routines, reminders, questions, myTasks, ownSkills, canDo, notionPages, people, settings];
+  const fullPages = [feedback, cases, notes, routines, reminders, questions, positions, myTasks, ownSkills, canDo, notionPages, people, settings];
   const pageOpen = () => fullPages.some((page) => page.isOpen());
   /**
    * Opening one page closes the others, but for Settings, which stays underneath until the way leads out of it. False
@@ -5787,6 +5842,16 @@ function boot() {
     };
   }
   if (toForm) feedback.open({ from: text });
+  // The button of a claim's message opens the page that adjusts it; the address named it, so it opens once.
+  const claim = startPosition(tapped);
+  if (claim !== null) {
+    launchOpen = () => {
+      launchOpen = null;
+      globalThis.queueMicrotask(() => {
+        if (clear(positions)) positions.openAdjust(claim);
+      });
+    };
+  }
   // A chat brought back by the browser's own history still holds its text, so the kept copy is spent.
   globalThis.addEventListener?.('pageshow', (event) => {
     if (event.persisted !== true) return;

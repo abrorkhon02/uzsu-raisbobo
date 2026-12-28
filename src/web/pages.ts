@@ -37,7 +37,7 @@ export function privacyPage(): string {
   return layout(
     'Rais privacy notice',
     `<h1>Privacy notice</h1>
-<p>Rais is the Telegram assistant of the Uzbekistan Students Union (UzSU). This notice covers the Google data Rais uses.</p>
+<p>Rais is the Telegram assistant of the Uzbekistan Students Union (UzSU). This notice covers the Google data Rais uses and the pictures people choose for the People page.</p>
 <h2>What Rais does with Google</h2>
 <ul>
 <li>One UzSU Google account is connected to Rais, once, by an administrator. Members connect no account and share no calendar.</li>
@@ -48,6 +48,8 @@ export function privacyPage(): string {
 <h2>How it is stored</h2>
 <p>Only the connected account's Google refresh token, the key that lets Rais act for it, is stored. It is encrypted on UzSU's server in Germany. It is never sold or shared, and Google data is never used for advertising or to train AI models.</p>
 <p>Rais's use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+<h2>Pictures on the People page</h2>
+<p>Whoever has a confirmed position in UzSU may add a photo or choose an avatar. It is kept in Rais's own database, without the place and other hidden data of the photo, and only those who may open the People page in Rais see it. It is deleted when its person removes it, when the UzSU leadership above them removes it, or when their last position ends. Backups keep a deleted picture for up to a month.</p>
 <h2>Disconnecting</h2>
 <p>The administrator sends <code>/calendar disconnect</code> to Rais in Telegram. Rais then revokes its access at Google and deletes the stored token.</p>
 <h2>Contact</h2>

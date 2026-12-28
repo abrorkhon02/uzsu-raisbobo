@@ -80,7 +80,7 @@ const sources = (positions: LivePositions): DirectorySources => ({
 });
 
 const build = async (request: Partial<DirectoryRequest> = {}) => peopleDirectory(sources(await live()), { viewer: OWNER, ...request });
-const names = async (): Promise<string[]> => (await build()).payload.people.map(({ name }) => name);
+const names = async (): Promise<string[]> => (await build()).people.map(({ name }) => name);
 
 async function form(telegramId: number, fullName: string): Promise<void> {
   await store.saveMemberDetails({ telegramId, fullName, email: `${telegramId}@example.org`, position: 'Typed position', now: NOW });
@@ -102,7 +102,7 @@ describe('who the directory lists', () => {
     await form(MALIKA, 'Malika Yusupova');
     await position(MALIKA, ['DE', 'officer', 'it']);
 
-    expect((await build()).payload.people).toEqual([
+    expect((await build()).people).toEqual([
       { key: '5krPx2ljj1sYfObwn4zvbs', name: 'Malika Yusupova', places: [{ country: 'DE', team: 'it', rank: 'officer', title: 'IT officer', since: '2026-12-01' }], face: null, mayRemove: false },
     ]);
   });
@@ -110,25 +110,25 @@ describe('who the directory lists', () => {
   it('never lists an open claim', async () => {
     await position(MALIKA, ['DE', 'officer', 'it'], { state: 'claimed', decidedBy: null, decidedAt: null, since: null });
 
-    expect((await build()).payload.people).toEqual([]);
+    expect((await build()).people).toEqual([]);
   });
 
   it('never lists a declined position', async () => {
     await position(MALIKA, ['DE', 'officer', 'it'], { state: 'declined', since: null });
 
-    expect((await build()).payload.people).toEqual([]);
+    expect((await build()).people).toEqual([]);
   });
 
   it('never lists an ended position', async () => {
     await position(MALIKA, ['DE', 'officer', 'it'], { state: 'ended', endedBy: OWNER, endedAt: NOW, endedWhy: 'removed' });
 
-    expect((await build()).payload.people).toEqual([]);
+    expect((await build()).people).toEqual([]);
   });
 
   it('never lists a position of the files whose holder the files no longer name', async () => {
     await position(MALIKA, ['DE', 'executive', 'it'], { source: 'files', claimedBy: null, claimedAt: null, decidedBy: null, since: null });
 
-    expect((await build()).payload.people).toEqual([]);
+    expect((await build()).people).toEqual([]);
   });
 
   it('never lists somebody who left every group', async () => {
@@ -136,7 +136,7 @@ describe('who the directory lists', () => {
     await membership(MALIKA, -1001, 'left');
     await membership(MALIKA, -1002, 'left');
 
-    const { payload } = await build();
+    const payload = await build();
 
     expect(payload.people).toEqual([]);
     expect(payload.teams).toEqual([]);
@@ -163,7 +163,7 @@ describe('who the directory lists', () => {
 
     await expect(positions.locked([MALIKA], (writes) => writes.change(id, { state: 'ended', endedBy: OWNER, endedAt: NOW, endedWhy: 'removed' }))).rejects.toThrow('the answer was lost');
 
-    expect((await peopleDirectory(sources(positions), { viewer: OWNER })).payload.people).toEqual([]);
+    expect((await peopleDirectory(sources(positions), { viewer: OWNER })).people).toEqual([]);
   });
 });
 
@@ -190,7 +190,7 @@ describe('the names in the directory', () => {
     telegram.set(MALIKA, 'Malika Telegram');
     await position(MALIKA, ['DE', 'leadership', null]);
 
-    const [person] = (await build()).payload.people;
+    const [person] = (await build()).people;
 
     expect(person).toMatchObject({ name: 'Malika Telegram', places: [{ title: 'Leadership' }] });
   });
@@ -219,7 +219,7 @@ describe('the names in the directory', () => {
     );
     await position(MALIKA, ['DE', 'member', 'it']);
     const positions = await live();
-    const read = async () => (await peopleDirectory({ ...sources(positions), telegramName: name }, { viewer: OWNER })).payload.people[0]!.name;
+    const read = async () => (await peopleDirectory({ ...sources(positions), telegramName: name }, { viewer: OWNER })).people[0]!.name;
 
     expect(await read()).toBe('UzSU member');
     fails = false;
@@ -235,7 +235,7 @@ describe('the places in the directory', () => {
     await form(AZIZ, 'Aziz');
     await form(MALIKA, 'Malika');
 
-    expect((await build()).payload.people.map(({ places }) => places)).toEqual([
+    expect((await build()).people.map(({ places }) => places)).toEqual([
       [{ country: 'DE', team: 'finance-coop', rank: 'executive', title: 'Finance executive', since: null }],
       [{ country: 'UK', team: 'infocom', rank: 'member', title: 'Designer', since: '2026-12-01' }],
     ]);
@@ -262,7 +262,7 @@ describe('the places in the directory', () => {
       role({ name: 'Lola', branch: 'Global', team: 'leadership', level: 'chairperson', role: 'Global Chairperson' }),
     );
 
-    expect(Object.fromEntries((await build()).payload.people.map(({ name, places }) => [name, places[0]!.title]))).toEqual({
+    expect(Object.fromEntries((await build()).people.map(({ name, places }) => [name, places[0]!.title]))).toEqual({
       Malika: 'Secretary General',
       Aziz: 'Head of Strategy',
       Nodira: 'Leadership',
@@ -292,7 +292,7 @@ describe('the places in the directory', () => {
     await position(MALIKA, ['DE', 'officer', 'it']);
     await position(MALIKA, ['UK', 'executive', 'strategy']);
 
-    const { people: listed } = (await build()).payload;
+    const { people: listed } = (await build());
 
     expect(listed).toHaveLength(1);
     expect(listed[0]!.places.map(({ country, team, rank }) => `${country} ${team} ${rank}`)).toEqual(['UK strategy executive', 'DE it officer']);
@@ -302,7 +302,7 @@ describe('the places in the directory', () => {
     await position(MALIKA, ['DE', 'member', 'it']);
     await position(MALIKA, ['DE', 'executive', 'it']);
 
-    expect((await build()).payload.people[0]!.places.map(({ rank }) => rank)).toEqual(['executive']);
+    expect((await build()).people[0]!.places.map(({ rank }) => rank)).toEqual(['executive']);
   });
 });
 
@@ -317,7 +317,7 @@ describe('teams and vacancies in the directory', () => {
     departments = { leadership: {}, groups: [{ chatId: -4, boards: [{ workspace: 'DE_OPS' }], departments: [{ key: 'infocom', name: 'InfoCom', emoji: '📣', topicId: 2, members: [] }], leadershipFor: [] }] };
     await roles(role({ name: 'Nobody', branch: 'Global', team: 'finance-coop', level: 'officer', role: 'Treasurer' }));
 
-    expect((await build()).payload.teams).toEqual([
+    expect((await build()).teams).toEqual([
       { country: 'DE', team: 'infocom' },
       { country: 'DE', team: 'it' },
       { country: 'UK', team: 'operations' },
@@ -330,7 +330,7 @@ describe('teams and vacancies in the directory', () => {
     await position(AZIZ, ['DE', 'executive', 'it']);
     await position(NODIRA, ['DE', 'officer', 'strategy']);
 
-    expect((await build()).payload.vacancies).toEqual([
+    expect((await build()).vacancies).toEqual([
       { country: 'DE', team: 'strategy', rank: 'executive' },
       { country: 'UK', team: null, rank: 'leadership' },
       { country: 'Global', team: null, rank: 'leadership' },
@@ -353,20 +353,11 @@ describe('what the directory says about people', () => {
     expect(sent).toContain('Malika');
   });
 
-  it('tells which account a key of the directory stands for, and no other', async () => {
-    await position(MALIKA, ['DE', 'officer', 'it']);
-
-    const { idOf } = await build();
-
-    expect(idOf('5krPx2ljj1sYfObwn4zvbs')).toBe(MALIKA);
-    expect(idOf('unknown')).toBeUndefined();
-  });
-
   it('marks the reader only when they are listed', async () => {
     await position(MALIKA, ['DE', 'officer', 'it']);
 
-    expect((await build({ viewer: MALIKA })).payload.me).toBe('5krPx2ljj1sYfObwn4zvbs');
-    expect((await build({ viewer: AZIZ })).payload.me).toBeNull();
+    expect((await build({ viewer: MALIKA })).me).toBe('5krPx2ljj1sYfObwn4zvbs');
+    expect((await build({ viewer: AZIZ })).me).toBeNull();
   });
 
   it('gives each person their own face and remove right', async () => {
@@ -375,7 +366,7 @@ describe('what the directory says about people', () => {
     await position(MALIKA, ['DE', 'officer', 'it']);
     await position(AZIZ, ['DE', 'officer', 'it']);
 
-    const { payload } = await build({ faces: new Map([[MALIKA, { photo: 3 }]]), mayRemove: (userId) => userId === MALIKA });
+    const payload = await build({ faces: new Map([[MALIKA, { photo: 3 }]]), mayRemove: (userId) => userId === MALIKA });
 
     expect(payload.people.map(({ name, face, mayRemove }) => ({ name, face, mayRemove }))).toEqual([
       { name: 'Aziz', face: null, mayRemove: false },

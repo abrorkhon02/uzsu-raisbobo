@@ -152,6 +152,11 @@ describe('what the app shows of positions', () => {
     const at = started.h.now.value.toISOString();
     await decide(started, LENA, { id, version: 1, choice: 'confirm' });
     expect(await shown(started, CLAIMANT)).toEqual({ own: { state: 'confirmed', place: 'Finance officer · Germany', by: { name: 'Lena Weber', role: 'Leadership' }, at, adjusted: false }, cards: [], ask: false });
+
+    // A leadership of Germany is confirmed from outside it, which the role says.
+    await started.h.app.positionService.sent(OTHER.id, { fullName: 'Lola N', email: 'lola@uzsu.example', position: 'Deputy', username: null }, { country: 'DE', team: null, rank: 'leadership', title: 'Deputy' });
+    await started.h.app.idle();
+    expect((await shown(started, OTHER)).own).toMatchObject({ by: [{ role: 'Leadership · Global' }] });
   });
 
   it('tells the claimant who said no, with the username they said it under', async () => {
