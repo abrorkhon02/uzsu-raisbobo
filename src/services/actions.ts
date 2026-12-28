@@ -15,7 +15,7 @@ import { dailyQuestions, mayAsk } from '../questions/rules';
 import type { QuestionFile } from '../questions/types';
 import { logError, type Logger } from '../logger';
 import { applyInvitees, MeetingError, mayManage, startProblem, titleProblem, type Meetings } from '../calendar/meetings';
-import type { AccessRegister } from '../accessRegister';
+import type { RightsRegister } from '../accessRegister';
 import { KeyedLock } from '../keyedLock';
 import { isPeopleAction, type CardPerson, type PeoplePayload, type PeoplePlaceStep } from '../tools/peopleSchemas';
 import { inviteRight } from '../linear/peopleFacts';
@@ -574,7 +574,7 @@ export interface ActionServiceOptions {
   /** The names of config/people.json, for a log comment about somebody Linear knows by their address only. */
   people?: People;
   /** Who is the owner, a leader or an exec; absent, nobody's Linear access is changed. */
-  register?: Pick<AccessRegister, 'owner' | 'leaders' | 'exec'>;
+  register?: RightsRegister;
   /** Told of a task a card changed. Never rejects. */
   taskChanged?: (issueId: string) => Promise<void>;
   /** Told that a press stored a question, so that it is sent at once. */

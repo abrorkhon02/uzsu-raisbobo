@@ -43,8 +43,8 @@ export interface PeoplePlace {
 export type AccountAction = { kind: 'remove'; membershipId: string } | { kind: 'suspend' } | { kind: 'reactivate' };
 
 export type PeopleRequest = { asker: PeopleAsker; workspace: string } & (
-  /** A new invite, or adding somebody to a team or a project; `own` when it is the asker's own account. */
-  | { action: { kind: 'invite' }; own: boolean }
+  /** A new invite, or adding somebody to a team or a project; `own` when it is the asker's own account, `unsure` when what the person may do is not known now. */
+  | { action: { kind: 'invite' }; own: boolean; unsure?: boolean }
   | { action: { kind: 'cancel_invite' }; /** Whether the invite is still open. */ open: boolean }
   /** `target` is null when Linear no longer has the account. */
   | { action: AccountAction; target: PeopleTarget | null; place: PeoplePlace }
@@ -98,7 +98,10 @@ function refusal(request: PeopleRequest): PeopleRefusal | null {
     if (asker.rank === 'exec') return 'not_allowed';
     return request.open ? null : 'gone';
   }
-  if (!('target' in request)) return asker.rank === 'exec' && request.own ? 'own_account' : null;
+  if (!('target' in request)) {
+    if (asker.rank === 'exec' && request.own) return 'own_account';
+    return asker.rank !== 'owner' && request.unsure === true ? 'unknown_rank' : null;
+  }
   const { action, target, place } = request;
   if (target === null) return 'gone';
   return protectedTarget(asker, target, place) ?? outsideOwnTeams(asker, action, target, place) ?? wrongState(action, target, place);

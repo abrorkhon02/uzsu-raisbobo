@@ -26,7 +26,7 @@ export interface FilePlace {
 /** What the files name, read once. */
 export interface FileNames {
   ranks(userId: number): FileRanks;
-  /** Every place the files name in full. */
+  /** Every place the files name in full, each once. */
   places: readonly FilePlace[];
   /** The execs whose country or team the files do not say, and the officers with two teams in one country. */
   unplaced: readonly number[];
@@ -58,7 +58,11 @@ function departmentsOf({ people, departments }: FileSources): Map<number, (Omit<
       const team = teamOf(department);
       for (const email of department.members) {
         const person = people.byEmail(email);
-        if (person !== undefined) found.set(person.telegramId, [...(found.get(person.telegramId) ?? []), country === null || team === null ? null : { country, team }]);
+        if (person === undefined) continue;
+        const at = country === null || team === null ? null : { country, team };
+        const own = found.get(person.telegramId) ?? [];
+        // Two departments of one team are one place.
+        if (at === null || !own.some((other) => other?.country === country && other.team === team)) found.set(person.telegramId, [...own, at]);
       }
     }
   }
@@ -76,29 +80,33 @@ export function readFileNames(sources: FileSources, roles: readonly NamedRole[])
   const departments = departmentsOf(sources);
   const execs = new Set(register.exec);
   const places: FilePlace[] = [];
-  const unplaced: number[] = [];
+  const unplaced = new Set<number>();
+  const isNamed = (list: readonly FilePlace[], userId: number, place: Place): boolean => list.some((other) => other.userId === userId && samePlace(other.place, place));
+  const add = (userId: number, place: Place): void => {
+    if (!isNamed(places, userId, place)) places.push({ userId, place });
+  };
 
-  for (const { telegramId, country } of register.leaders ?? []) places.push({ userId: telegramId, place: { country, team: null, rank: 'leadership' } });
+  for (const { telegramId, country } of register.leaders ?? []) add(telegramId, { country, team: null, rank: 'leadership' });
   const leaders = new Set(places.map(({ userId }) => userId));
   const global = new Set<number>();
   for (const { telegramId, level, team } of register.globalRoles ?? []) {
-    if (level === 'chairperson') places.push({ userId: telegramId, place: { country: 'Global', team: null, rank: 'leadership' } });
-    else if (isTeam(team)) places.push({ userId: telegramId, place: { country: 'Global', team, rank: 'executive' } });
-    else unplaced.push(telegramId);
+    if (level === 'chairperson') add(telegramId, { country: 'Global', team: null, rank: 'leadership' });
+    else if (isTeam(team)) add(telegramId, { country: 'Global', team, rank: 'executive' });
+    else unplaced.add(telegramId);
     global.add(telegramId);
   }
   for (const userId of execs) {
     if (leaders.has(userId)) continue;
     const [only, ...others] = departments.get(userId) ?? [];
-    if (only && others.length === 0) places.push({ userId, place: { ...only, rank: 'executive' } });
-    else if (!global.has(userId)) unplaced.push(userId);
+    if (only && others.length === 0) add(userId, { ...only, rank: 'executive' });
+    else if (!global.has(userId)) unplaced.add(userId);
   }
 
   const officers: FilePlace[] = [];
   const isOfficer = (userId: number): boolean => !execs.has(userId) && !leaders.has(userId) && !global.has(userId) && userId !== register.owner;
   const officer = (userId: number, at: Omit<Place, 'rank'>): void => {
     const place: Place = { ...at, rank: 'officer' };
-    if (isOfficer(userId) && !officers.some((named) => named.userId === userId && samePlace(named.place, place))) officers.push({ userId, place });
+    if (isOfficer(userId) && !isNamed(officers, userId, place)) officers.push({ userId, place });
   };
   for (const [userId, found] of departments) for (const at of found) if (at !== null) officer(userId, at);
   for (const { role, person } of roles) {
@@ -108,11 +116,11 @@ export function readFileNames(sources: FileSources, roles: readonly NamedRole[])
   // One place a country: two teams of one country leave open which it is.
   const open = ({ userId, place }: FilePlace): boolean => officers.filter((other) => other.userId === userId && other.place.country === place.country).length > 1;
   places.push(...officers.filter((named) => !open(named)));
-  unplaced.push(...new Set(officers.filter(open).map(({ userId }) => userId)));
+  for (const { userId } of officers.filter(open)) unplaced.add(userId);
 
   return {
     places,
-    unplaced,
+    unplaced: [...unplaced],
     ranks: (userId) => {
       const own = places.filter((named) => named.userId === userId).map(({ place }) => place);
       const globalExecutive = (register.globalRoles ?? []).some(({ telegramId, level }) => telegramId === userId && level === 'executive');

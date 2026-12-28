@@ -1,4 +1,7 @@
-import { POSITION_TEAMS, type Place, type Position, type PositionCountry, type PositionRank } from './types';
+import type { STRUCTURE_ROLE_LEVELS } from '../structure/levels';
+import { POSITION_COUNTRIES, POSITION_TEAMS, type Place, type Position, type PositionCountry, type PositionRank } from './types';
+
+type StructureRoleLevel = (typeof STRUCTURE_ROLE_LEVELS)[number];
 
 /** What an entry of the files says at the least: a rank in a country. */
 export type Entry = Pick<Place, 'country' | 'rank'>;
@@ -56,18 +59,31 @@ export const standing = ({ files, positions }: PositionHolder): Position[] => po
 export const wasRemoved = (position: Position): boolean => position.endedWhy === 'removed';
 
 /**
- * What the files still say of somebody. Once an executive or leadership position of theirs was ended, only what a
- * position from the files, still confirmed, stands for. The owner keeps everything: nothing in the table locks them out.
+ * What the files still say of somebody. An ended executive or leadership position takes the entries of its own country,
+ * unless one from the files with the same rank still stands there. The exec list names no country: it falls with such a
+ * position once no leading place of the files is left. The owner keeps everything: nothing in the table locks them out.
  */
 function filesNow(holder: PositionHolder): Omit<FileRanks, 'owner'> {
   const { files, positions } = holder;
-  if (files.owner || !positions.some((position) => wasRemoved(position) && leading(position))) return files;
+  const taken = positions.filter((position) => wasRemoved(position) && leading(position));
+  if (files.owner || taken.length === 0) return files;
   const left = standing(holder).filter((position) => position.source === 'files' && leading(position));
-  return {
-    exec: files.exec && left.length > 0,
-    leads: files.leads.filter((country) => left.some((position) => position.rank === 'leadership' && position.country === country)),
-    holds: files.holds.filter((place) => !leading(place) || left.some((position) => sameEntry(position, place))),
-  };
+  const stays = (entry: Entry): boolean => !taken.some(({ country }) => country === entry.country) || left.some((position) => sameEntry(position, entry));
+  const leads = files.leads.filter((country) => stays({ country, rank: 'leadership' }));
+  const holds = files.holds.filter((entry) => !leading(entry) || stays(entry));
+  return { exec: files.exec && (left.length > 0 || leads.length > 0 || holds.some(leading)), leads, holds };
+}
+
+/** The countries that have exec groups. */
+const GROUP_COUNTRIES = ['DE', 'UK'] as const satisfies readonly PositionCountry[];
+type GroupCountries = readonly (typeof GROUP_COUNTRIES)[number][];
+
+/** A leading place from a claim counts only through an exec group of its country, a Global one through any. */
+const through = (inExecGroupsOf: readonly PositionCountry[], { country }: Pick<Place, 'country'>): boolean => (country === 'Global' ? inExecGroupsOf.length > 0 : inExecGroupsOf.includes(country));
+
+/** A place that stands in a country where another was ended; `byClaim` when it needs an exec group. */
+interface PlaceLeft extends Place {
+  byClaim: boolean;
 }
 
 /** The rights of somebody at this moment, as far as positions and files decide them. */
@@ -76,46 +92,107 @@ export interface PositionRights {
   execIn: readonly PositionCountry[] | null;
   /** Whether the files still make them one, or they are the owner. */
   execByFiles: boolean;
+  /** The countries whose leader the files still name them. */
   leads: readonly PositionCountry[];
   /** Whether the files make them a Global executive. */
   globalByFiles: boolean;
-  /** Their leading Global places from claims. */
-  globalByClaim: readonly Place[];
-  /** The countries of their leading positions from claims. */
-  claimedIn: readonly PositionCountry[];
-  /** Somebody took a position from them and nothing is left: an exec group gives them nothing any more. */
-  lapsed: boolean;
+  /** Their leading places from claims; whether one counts now, `heldNow` says. */
+  claimed: readonly Place[];
+  /** The countries whose exec groups give them nothing any more: a position there was taken and nothing is left. */
+  shut: GroupCountries;
+  /** Where a position was taken from them, with what they still hold there: nothing else names them in that country any more. */
+  ended: readonly { country: PositionCountry; left: readonly PlaceLeft[] }[];
+  /** What they may do is not known now, so nothing is given. */
+  unsure: boolean;
 }
+
+/** Somebody of whom it is not known what they may do. */
+export const UNSURE: PositionRights = {
+  execIn: [],
+  execByFiles: false,
+  leads: [],
+  globalByFiles: false,
+  claimed: [],
+  shut: GROUP_COUNTRIES,
+  ended: POSITION_COUNTRIES.map((country) => ({ country, left: [] })),
+  unsure: true,
+};
+
+const placeOf = ({ country, team, rank }: Place): Place => ({ country, team, rank });
 
 /** `claims` false leaves out what somebody has from a claimed position alone. The owner is an exec whatever the table says. */
 export function rightsOf(holder: PositionHolder, { claims }: { claims: boolean }): PositionRights {
+  const { owner } = holder.files;
   const named = filesNow(holder);
   const left = standing(holder).filter(({ source }) => claims || source === 'files');
-  const held = left.filter((position) => position.source === 'claim' && leading(position));
-  const everywhere = holder.files.owner || named.exec || held.some(({ country }) => country === 'Global');
-  const claimedIn = [...new Set(held.map(({ country }) => country))];
-  const execIn = everywhere ? null : claimedIn;
+  const claimed = left.filter((position) => position.source === 'claim' && leading(position)).map(placeOf);
+  const removed = owner ? [] : holder.positions.filter(wasRemoved);
+  const stands: Entry[] = [...left, ...named.holds, ...named.leads.map((country) => ({ country, rank: 'leadership' }) as const)];
+  // Whoever is an exec by the exec list alone stays one when a lower position of theirs ends.
+  const closing = removed.filter((position) => leading(position) || !named.exec);
+  const shut = GROUP_COUNTRIES.filter((country) => {
+    const reaches = (entry: Entry): boolean => entry.country === country || entry.country === 'Global';
+    return closing.some(reaches) && !stands.some(reaches);
+  });
+  const everywhere = owner || named.exec || claimed.some(({ country }) => country === 'Global');
+  const open = shut.length === 0 ? null : GROUP_COUNTRIES.filter((country) => !shut.includes(country));
   return {
-    execIn,
-    claimedIn,
-    execByFiles: holder.files.owner || named.exec,
-    leads: [...new Set([...named.leads, ...held.filter(({ rank }) => rank === 'leadership').map(({ country }) => country)])],
+    execIn: everywhere ? open : [...new Set(claimed.map(({ country }) => country))],
+    execByFiles: owner || named.exec,
+    leads: [...new Set(named.leads)],
     globalByFiles: named.holds.some(({ country, rank }) => country === 'Global' && rank === 'executive'),
-    globalByClaim: held.filter(({ country }) => country === 'Global'),
-    lapsed: execIn?.length === 0 && left.length === 0 && holder.positions.some(wasRemoved),
+    claimed,
+    shut,
+    ended: POSITION_COUNTRIES.filter((country) => removed.some((position) => position.country === country)).map((country) => ({
+      country,
+      left: [
+        ...left.filter((position) => position.country === country).map((position) => ({ ...placeOf(position), byClaim: position.source === 'claim' && leading(position) })),
+        ...[...named.leads.map((at) => ({ country: at, rank: 'leadership' }) as const), ...named.holds].filter((entry) => entry.country === country && leading(entry)).map((entry) => ({ ...entry, team: null, byClaim: false })),
+      ],
+    })),
+    unsure: false,
   };
 }
 
-/** The places somebody decides from: one from a claim only while they are in an exec group of its country, one of the files in any. */
+const RANK_OF_LEVEL: Readonly<Record<StructureRoleLevel, PositionRank>> = { chairperson: 'leadership', 'branch-leadership': 'leadership', executive: 'executive', 'head-of-office': 'officer', officer: 'officer' };
+
+/** A role as a Structure page names it. */
+export interface NamedPlace {
+  branch: PositionCountry;
+  team: string;
+  level: StructureRoleLevel;
+}
+
+/** What somebody has at this moment, once it is known which exec groups they are in. */
+export interface HeldNow {
+  leads: readonly PositionCountry[];
+  /** Their leading places from claims that count. */
+  claimed: readonly Place[];
+  /** Whether what names them in this country, such as the people register, still counts. */
+  names(country: PositionCountry): boolean;
+  /** The same for one role of a Structure page: where a position was ended, only what they still hold there. */
+  namesRole(role: NamedPlace): boolean;
+}
+
+/** The one place where a claimed position meets the exec groups its holder is in. */
+export function heldNow(rights: PositionRights, inExecGroupsOf: readonly PositionCountry[]): HeldNow {
+  const claimed = rights.claimed.filter((place) => through(inExecGroupsOf, place));
+  const leftIn = (at: PositionCountry): PlaceLeft[] | null => rights.ended.find(({ country }) => country === at)?.left.filter((place) => !place.byClaim || through(inExecGroupsOf, place)) ?? null;
+  return {
+    claimed,
+    leads: [...new Set([...rights.leads, ...claimed.filter(({ rank }) => rank === 'leadership').map(({ country }) => country)])],
+    names: (country) => leftIn(country)?.length !== 0,
+    namesRole: ({ branch, team, level }) => leftIn(branch)?.some((place) => (place.rank === 'leadership' ? 'leadership' : place.team) === team && LEVEL[place.rank] >= LEVEL[RANK_OF_LEVEL[level]]) ?? true,
+  };
+}
+
+/** The places somebody decides from: one from a claim only while they are in an exec group of its country, one of the files in any that is not shut to them. */
 function decidesFrom(decider: PositionDecider): Place[] {
-  const { inExecGroupsOf } = decider;
-  if (inExecGroupsOf.length === 0) return [];
+  const { shut } = rightsOf(decider, { claims: true });
+  const open = decider.inExecGroupsOf.filter((country) => country === 'Global' || !shut.includes(country));
+  if (open.length === 0) return [];
   const { exec, leads } = filesNow(decider);
-  const held = standing(decider).filter((position) => {
-    if (!leading(position)) return false;
-    if (position.source === 'claim') return position.country === 'Global' || inExecGroupsOf.includes(position.country);
-    return position.rank === 'executive' && exec;
-  });
+  const held = standing(decider).filter((position) => leading(position) && (position.source === 'claim' ? through(open, position) : position.rank === 'executive' && exec));
   return [...held, ...leads.map((country): Place => ({ country, team: null, rank: 'leadership' }))];
 }
 

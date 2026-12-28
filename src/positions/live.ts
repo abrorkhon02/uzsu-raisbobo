@@ -1,4 +1,4 @@
-import type { AccessRegister, GlobalRole, GroupCountry, Leader } from '../accessRegister';
+import type { AccessRegister, ClaimLookups, GlobalRole, GroupCountry, Leader } from '../accessRegister';
 import type { Clock } from '../clock';
 import { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
@@ -6,7 +6,7 @@ import { isPersonName } from '../people';
 import type { Store } from '../store/types';
 import { readFileNames, type FileNames, type FileSources, type NamedRole } from './files';
 import { countFill, fillPositions, planFill, type FillCounts } from './fill';
-import { rightsOf, type FileRanks, type PositionRights } from './rules';
+import { heldNow, rightsOf, UNSURE, type FileRanks, type PositionRights } from './rules';
 import type { Position, PositionStore, PositionWrites } from './types';
 
 /** How often the table is read again. */
@@ -20,6 +20,8 @@ export interface LivePositionsOptions extends Omit<FileSources, 'register'> {
   store: Pick<Store, 'positions' | 'findRegisterPersonByContact' | 'getRegisterPerson' | 'listStructureRoles'>;
   clock: Clock;
   logger: Logger;
+  /** The countries whose exec groups somebody is in, asked of Telegram; one that could not be asked is left out. */
+  execGroupsOf: (userId: number, lookups?: ClaimLookups) => Promise<readonly GroupCountry[]>;
 }
 
 /** The Structure roles whose person the people register knows. */
@@ -51,9 +53,11 @@ export class LivePositions implements PositionStore {
   /** The lists of the files that the rights were last judged from. */
   private seen: readonly unknown[] = [];
   private rights = new Map<number, PositionRights>();
-  /** What the rows give when claims count, whether or not they do now. */
-  private known = new Map<number, PositionRights>();
+  /** What the rows of somebody may be instead, after a write whose end is unknown; empty again with the next read. */
+  private doubts = new Map<number, Position[][]>();
   private exec: readonly number[] = [];
+  /** The execs the listener last heard of. */
+  private heard = '';
   private leaders: readonly Leader[] = [];
   private globalRoles: readonly GlobalRole[] = [];
   private readonly called = new Map<number, string>();
@@ -85,13 +89,15 @@ export class LivePositions implements PositionStore {
       },
       positions: {
         execIn: (userId) => live.rightsNow(userId).execIn,
-        execByFiles: (userId) => live.rightsNow(userId).execByFiles,
-        claimedIn: (userId) => live.rightsNow(userId).claimedIn,
-        lapsed: (userId) => live.rightsNow(userId).lapsed,
+        shut: (userId) => live.rightsNow(userId).shut,
         taken: (userId) => live.former.includes(userId),
-        suspended: (userId) => {
-          live.current();
-          return !live.readable && JSON.stringify(live.known.get(userId)) !== JSON.stringify(live.rights.get(userId));
+        suspended: (userId) => live.rightsNow(userId).unsure,
+        execGroups: async (userId, lookups) => (live.rightsNow(userId).claimed.length === 0 ? [] : options.execGroupsOf(userId, lookups)),
+        held: (userId, inExecGroupsOf) => {
+          const rights = live.rightsNow(userId);
+          const held = heldNow(rights, inExecGroupsOf);
+          const { execByFiles } = rights;
+          return { ...held, execByFiles, leads: held.leads.filter((country) => country !== 'Global'), globalRoles: live.globalRolesOf(userId, rights, held.claimed) };
         },
         name: (userId) => live.called.get(userId) ?? UNNAMED_EXEC,
       },
@@ -171,6 +177,7 @@ export class LivePositions implements PositionStore {
       rows = await this.options.store.positions.all();
     } while (before !== this.taken);
     this.rows = new Map();
+    this.doubts = new Map();
     this.take(rows);
     this.readable = true;
   }
@@ -182,10 +189,11 @@ export class LivePositions implements PositionStore {
 
   /** Counts what is in memory at once, then looks up the names it needs. */
   private async settle(): Promise<void> {
-    const before = [...this.exec].sort().join();
     this.current();
     this.judgeAll();
-    if ([...this.exec].sort().join() !== before) this.changed();
+    const execs = [...this.exec].sort().join();
+    if (execs !== this.heard) this.changed();
+    this.heard = execs;
     const { people, store, logger } = this.options;
     const taken = new Set(people.all.map(({ name }) => name.toLowerCase()));
     for (const userId of this.exec) {
@@ -208,31 +216,46 @@ export class LivePositions implements PositionStore {
     return this.rights.get(userId) ?? this.judge(userId);
   }
 
-  private judge(userId: number, claims = this.readable): PositionRights {
-    return rightsOf({ userId, files: this.names.ranks(userId), positions: this.rows.get(userId) ?? [] }, { claims });
+  /**
+   * What counts for somebody. It is what the rows give while the table can be read. Otherwise claims rest, and after a
+   * write whose end is unknown the rows may be the ones before or after it: whoever would have other rights by one of
+   * these than by another gets nothing until the next read, the owner excepted.
+   */
+  private judge(userId: number): PositionRights {
+    const files = this.names.ranks(userId);
+    const rows = this.rows.get(userId) ?? [];
+    const rights = rightsOf({ userId, files, positions: rows }, { claims: true });
+    if (files.owner) return rights;
+    const known = JSON.stringify(rights);
+    const same = [rows, ...(this.doubts.get(userId) ?? [])].every((positions) =>
+      (this.readable ? [true] : [true, false]).every((claims) => JSON.stringify(rightsOf({ userId, files, positions }, { claims })) === known),
+    );
+    return same ? rights : UNSURE;
   }
 
   private judgeAll(): void {
     const { files } = this.options;
     const roles = files.globalRoles ?? [];
-    const everybody = new Set([...files.exec, ...(files.leaders ?? []).map(({ telegramId }) => telegramId), ...roles.map(({ telegramId }) => telegramId), ...this.rows.keys()]);
+    const everybody = new Set([...files.exec, ...(files.leaders ?? []).map(({ telegramId }) => telegramId), ...roles.map(({ telegramId }) => telegramId), ...this.rows.keys(), ...this.doubts.keys()]);
     this.rights = new Map([...everybody].map((userId) => [userId, this.judge(userId)]));
-    this.known = this.readable ? this.rights : new Map([...everybody].map((userId) => [userId, this.judge(userId, true)]));
     const of = (userId: number): PositionRights => this.rights.get(userId)!;
     this.exec = [...everybody].filter((userId) => of(userId).execIn?.length !== 0);
     // The leaders of the files first, in their order.
     const listed = (files.leaders ?? []).filter(({ telegramId, country }) => of(telegramId).leads.includes(country));
     const claimed = [...everybody].flatMap((telegramId) =>
-      of(telegramId).leads.flatMap((country): Leader[] =>
-        country === 'Global' || listed.some((leader) => leader.telegramId === telegramId && leader.country === country) ? [] : [{ telegramId, country: country satisfies GroupCountry }],
+      of(telegramId).claimed.flatMap(({ country, rank }): Leader[] =>
+        rank !== 'leadership' || country === 'Global' || listed.some((leader) => leader.telegramId === telegramId && leader.country === country) ? [] : [{ telegramId, country }],
       ),
     );
     this.leaders = [...listed, ...claimed];
-    this.globalRoles = [
-      ...roles.filter(({ telegramId, level }) => (level === 'chairperson' ? of(telegramId).leads.includes('Global') : of(telegramId).globalByFiles)),
-      ...[...everybody].flatMap((telegramId) =>
-        of(telegramId).globalByClaim.map(({ team }): GlobalRole => ({ telegramId, level: team === null ? 'chairperson' : 'executive', team: team ?? 'leadership' })),
-      ),
+    const inFiles = [...new Set(roles.map(({ telegramId }) => telegramId))];
+    this.globalRoles = [...inFiles, ...[...everybody].filter((userId) => !inFiles.includes(userId))].flatMap((userId) => this.globalRolesOf(userId, of(userId), of(userId).claimed));
+  }
+
+  private globalRolesOf(userId: number, rights: PositionRights, claimed: PositionRights['claimed']): GlobalRole[] {
+    return [
+      ...(this.options.files.globalRoles ?? []).filter(({ telegramId, level }) => telegramId === userId && (level === 'chairperson' ? rights.leads.includes('Global') : rights.globalByFiles)),
+      ...claimed.filter(({ country }) => country === 'Global').map(({ team }): GlobalRole => ({ telegramId: userId, level: team === null ? 'chairperson' : 'executive', team: team ?? 'leadership' })),
     ];
   }
 
@@ -251,7 +274,7 @@ export class LivePositions implements PositionStore {
   /** One write at a time, so that memory takes them in the order the database does. */
   locked<T>(userIds: readonly number[] | 'all', work: (positions: PositionWrites) => Promise<T>): Promise<T> {
     return this.writes.run('positions', async () => {
-      let stored: Position[] = [];
+      let stored: Position[] | null = null;
       let result: T;
       try {
         result = await this.options.store.positions.locked(userIds, async (positions) => {
@@ -260,15 +283,26 @@ export class LivePositions implements PositionStore {
           return done;
         });
       } catch (error) {
-        // An answer lost on the way may still have been stored.
+        // An answer lost on the way may still have been stored. An error of the work itself has undone everything.
+        if (stored !== null) this.doubt(userIds, stored);
         await this.refresh();
         throw error;
       }
-      if (userIds === 'all') this.rows = new Map();
-      else for (const userId of userIds) this.rows.delete(userId);
-      this.take(stored);
+      for (const userId of userIds === 'all' ? [...this.rows.keys(), ...this.doubts.keys()] : userIds) {
+        this.rows.delete(userId);
+        this.doubts.delete(userId);
+      }
+      this.take(stored ?? []);
       await this.settle();
       return result;
     });
+  }
+
+  /** Counts at once, and makes a read that was under way start again: it may have been from before the write. */
+  private doubt(userIds: readonly number[] | 'all', stored: readonly Position[]): void {
+    const touched = new Set(userIds === 'all' ? [...this.rows.keys(), ...this.doubts.keys(), ...stored.map(({ userId }) => userId)] : userIds);
+    for (const userId of touched) this.doubts.set(userId, [...(this.doubts.get(userId) ?? []), stored.filter((position) => position.userId === userId)]);
+    this.taken += 1;
+    this.judgeAll();
   }
 }

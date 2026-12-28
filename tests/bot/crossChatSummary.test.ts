@@ -1703,10 +1703,10 @@ describe('summaries of other chats: resolution cost', () => {
       return Promise.resolve(true);
     };
     for (const group of chairRegister.groups) {
-      expect(await canSummariseGroup(roles, group, TG.amina.id, probeMember)).toBe(true);
+      expect(await canSummariseGroup(() => roles, group, TG.amina.id, probeMember)).toBe(true);
     }
     expect(probes).toEqual([]);
-    expect(await resolveSummaryTarget('untagged', chairRegister, store, (group) => canSummariseGroup(roles, group, TG.amina.id, probeMember))).toEqual({
+    expect(await resolveSummaryTarget('untagged', chairRegister, store, (group) => canSummariseGroup(() => roles, group, TG.amina.id, probeMember))).toEqual({
       kind: 'found',
       target: { key: 'untagged', chatId: UNTAGGED },
     });

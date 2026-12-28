@@ -1,7 +1,7 @@
 import type { BriefProvider } from '../brief/types';
 import { MembershipUnknown, type Access, type LookupLog } from '../access';
 import type { MentionKind, Store } from '../store/types';
-import { canSummariseGroup, loadSummaryRoles } from '../summaries/chatSummaries';
+import { canSummariseGroup, summaryRoles } from '../summaries/chatSummaries';
 import type { BuiltInName } from '../skills/names';
 import type { ToolName } from '../tools/definitions';
 import { opensKind, type Reader } from './mentions';
@@ -74,9 +74,9 @@ export async function skillsOf(options: SkillOptions, { userId, rank }: Reader, 
 
 /** Everyone is given summarize_chat, which then refuses by scope: whether any group is open to this person. Throws when only a group that could not be checked might be. */
 async function maySummarise({ store, access }: SkillOptions, userId: number): Promise<boolean> {
-  const roles = await loadSummaryRoles(store, access.register, userId);
-  const excluded = access.register.memory?.exclude ?? [];
   const log: LookupLog = { failed: false };
+  const roles = await summaryRoles(store, access.register, userId, { fresh: false, log });
+  const excluded = access.register.memory?.exclude ?? [];
   for (const group of access.register.groups) {
     if (excluded.includes(group.chatId)) continue;
     if (await canSummariseGroup(roles, group, userId, (chatId, id) => access.inGroupLately(id, chatId, log))) return true;

@@ -1,6 +1,6 @@
 import type { Api } from 'grammy';
 import type { ChatMember } from 'grammy/types';
-import type { AccessGroup, AccessRegister, GroupCountry } from './accessRegister';
+import { heldRights, type AccessGroup, type AccessRegister, type ClaimLookups, type GroupCountry } from './accessRegister';
 import type { Clock } from './clock';
 import { withoutRetry } from './bot/rateLimitRetry';
 import { errorSummary, logError, type Logger } from './logger';
@@ -107,8 +107,9 @@ export interface AccessOptions {
 /**
  * The one access rule. An exec is in the register's exec list and is a member
  * of an exec group right now; one by a claimed position alone, of an exec group
- * of that position's country. Somebody whose last position was taken gets
- * nothing from an exec group. A member is in any
+ * of that position's country. Where a position was taken and nothing is left,
+ * the exec groups give nothing. The positions are read again after every
+ * lookup, so that one that ended meanwhile counts. A member is in any
  * configured group right now and is not an exec; that tier exists only while
  * the register turns it on. Membership answers are cached per chat and user
  * for a minute. A failed lookup denies and leaves nothing in the cache, so the
@@ -173,7 +174,7 @@ export class Access {
   async allowedPerson(userId: number): Promise<NamedPerson | null> {
     const person = this.execPerson(userId);
     if (!person) return null;
-    return (await this.membershipStatus(this.execGroupsOf(userId), userId)) === 'allowed' ? person : null;
+    return (await this.membershipStatus(() => this.execGroupsOf(userId), userId)) === 'allowed' ? person : null;
   }
 
   /** The person when `execStatusIn` allows them in this chat, otherwise null; a failed lookup denies. */
@@ -189,7 +190,7 @@ export class Access {
    */
   async status(userId: number, options: { fresh?: boolean; log?: LookupLog } = {}): Promise<AccessStatus> {
     if (!this.execPerson(userId)) return 'denied';
-    return this.membershipStatus(this.execGroupsOf(userId), userId, options.fresh === true, undefined, options.log);
+    return this.membershipStatus(() => this.execGroupsOf(userId), userId, options.fresh === true, undefined, options.log);
   }
 
   /**
@@ -199,7 +200,7 @@ export class Access {
    */
   async useStatus(userId: number, options: { fresh?: boolean } = {}): Promise<AccessStatus> {
     if (this.options.register.members === null) return this.status(userId, options);
-    return this.membershipStatus(this.groupsOf(userId), userId, options.fresh === true);
+    return this.membershipStatus(() => this.groupsOf(userId), userId, options.fresh === true);
   }
 
   /**
@@ -222,16 +223,14 @@ export class Access {
    */
   async officerIn(userId: number, chatId: number, options: { fresh?: boolean } = {}): Promise<boolean> {
     if (this.options.register.members === null) return false;
-    const groups = this.officerGroupsOf(userId);
     const fresh = options.fresh === true;
     if (chatId > 0) {
-      if (groups.length === 0) return false;
+      if (this.officerGroupsOf(userId).length === 0) return false;
       // An exec through the groups of their country is no officer through the others; nobody else is asked about twice.
-      if (this.execPerson(userId) !== undefined && (await this.membershipStatus(this.execGroupsOf(userId), userId, fresh)) === 'allowed') return false;
-      return (await this.membershipStatus(groups, userId, fresh)) === 'allowed';
+      if (this.execPerson(userId) !== undefined && (await this.membershipStatus(() => this.execGroupsOf(userId), userId, fresh)) === 'allowed') return false;
+      return (await this.membershipStatus(() => this.officerGroupsOf(userId), userId, fresh)) === 'allowed';
     }
-    if (!groups.some((group) => group.chatId === chatId)) return false;
-    return (await this.memberOf(chatId, userId, fresh)) === 'allowed';
+    return (await this.membershipStatus(() => this.officerGroupsOf(userId).filter((group) => group.chatId === chatId), userId, fresh)) === 'allowed';
   }
 
   /**
@@ -262,23 +261,23 @@ export class Access {
       if (!person && this.options.register.members === null) return { kind: 'none' };
       if (group.kind === 'members') return this.options.register.members === null ? { kind: 'none' } : { kind: 'member' };
       if (person && this.execBy(userId, group)) {
-        const execStatus = await this.membershipStatus(this.execGroupsOf(userId), userId, fresh, lookups, log);
+        const execStatus = await this.membershipStatus(() => this.execGroupsOf(userId), userId, fresh, lookups, log);
         if (execStatus === 'allowed') return { kind: 'exec', person };
         if (conclusive && execStatus === 'unknown') return { kind: 'none' };
-        return this.options.register.members === null ? { kind: 'none' } : { kind: 'member' };
+        return this.options.register.members === null || this.isShut(userId, group) ? { kind: 'none' } : { kind: 'member' };
       }
       return this.options.register.members === null || !this.officerGroupsOf(userId).includes(group) ? { kind: 'none' } : { kind: 'officer' };
     }
     if (person) {
-      const execStatus = await this.membershipStatus(this.execGroupsOf(userId), userId, fresh, lookups, log);
+      const execStatus = await this.membershipStatus(() => this.execGroupsOf(userId), userId, fresh, lookups, log);
       if (execStatus === 'allowed') return { kind: 'exec', person };
       if (conclusive && execStatus === 'unknown') return { kind: 'none' };
     }
     if (this.options.register.members === null) return { kind: 'none' };
-    const officerStatus = await this.membershipStatus(this.officerGroupsOf(userId), userId, fresh, lookups, log);
+    const officerStatus = await this.membershipStatus(() => this.officerGroupsOf(userId), userId, fresh, lookups, log);
     if (officerStatus === 'allowed') return { kind: 'officer' };
     if (conclusive && officerStatus === 'unknown') return { kind: 'none' };
-    return (await this.membershipStatus(this.memberGroups, userId, fresh, undefined, log)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
+    return (await this.membershipStatus(() => this.memberGroups, userId, fresh, undefined, log)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
   }
 
   /**
@@ -292,25 +291,28 @@ export class Access {
     const membersOn = this.options.register.members !== null;
     if (!person && !membersOn) return { kind: 'none' };
     if (person) {
-      const isExec = await this.provenStatus(this.execGroupsOf(userId), userId, options);
+      const isExec = await this.provenStatus(() => this.execGroupsOf(userId), userId, options);
       if (isExec === 'unknown') return null;
       if (isExec === 'allowed') return { kind: 'exec', person };
     }
     if (!membersOn) return { kind: 'none' };
-    const isOfficer = await this.provenStatus(this.officerGroupsOf(userId), userId, options);
+    const isOfficer = await this.provenStatus(() => this.officerGroupsOf(userId), userId, options);
     if (isOfficer === 'unknown') return null;
     if (isOfficer === 'allowed') return { kind: 'officer' };
-    const inMembersGroup = await this.provenStatus(this.memberGroups, userId, options);
+    const inMembersGroup = await this.provenStatus(() => this.memberGroups, userId, options);
     return inMembersGroup === 'unknown' ? null : { kind: inMembersGroup === 'allowed' ? 'member' : 'none' };
   }
 
   /**
-   * Whether the register names this person as a leader of this country, or as its owner, who leads everywhere. It says
-   * nothing about their groups: `provenTier` does.
+   * Whether somebody leads a country, asked country by country: the register names them its leader, by a claimed position
+   * only while they are in an exec group there, or they are its owner, who leads everywhere. For a leader the files name
+   * it says nothing about their groups: `provenTier` does.
    */
-  leadsIn(userId: number, country: GroupCountry | null): boolean {
-    const { owner, leaders = [] } = this.options.register;
-    return userId === owner || leaders.some((leader) => leader.telegramId === userId && leader.country === country);
+  async leadership(userId: number, lookups?: ClaimLookups): Promise<(country: GroupCountry | null) => boolean> {
+    const { register } = this.options;
+    if (userId === register.owner) return () => true;
+    const held = await heldRights(register, userId, lookups);
+    return (country) => country !== null && held().leads.includes(country);
   }
 
   /** The tier of a user right now: every lookup asked of Telegram past the cache, and a failed exec-group lookup gives no tier. */
@@ -331,11 +333,13 @@ export class Access {
     const person = this.execPerson(userId);
     const membersOn = this.options.register.members !== null;
     if (!membersOn && (group.kind === 'members' || !person)) return { kind: 'none' };
-    const isExec = person !== undefined && group.kind === 'exec' && this.execBy(userId, group);
-    if (group.kind === 'exec' && !isExec && (!membersOn || !this.officerGroupsOf(userId).includes(group))) return { kind: 'none' };
+    if (group.kind === 'members') return (await this.memberOf(group.chatId, userId, true, lookups, log)) === 'allowed' ? { kind: 'member' } : { kind: 'none' };
+    const isExec = (): boolean => this.execGroupsOf(userId).includes(group);
+    const isOfficer = (): boolean => membersOn && this.officerGroupsOf(userId).includes(group);
+    if (!isExec() && !isOfficer()) return { kind: 'none' };
     if ((await this.memberOf(group.chatId, userId, true, lookups, log)) !== 'allowed') return { kind: 'none' };
-    if (group.kind === 'members') return { kind: 'member' };
-    return isExec ? { kind: 'exec', person } : { kind: 'officer' };
+    if (person !== undefined && isExec()) return { kind: 'exec', person };
+    return isOfficer() ? { kind: 'officer' } : { kind: 'none' };
   }
 
   /** Whether the user is in this chat right now; `fresh` asks Telegram again past the cache, as `lookups` always does. */
@@ -363,11 +367,11 @@ export class Access {
   async provesRank(userId: number, rank: AnswerRank, lookups: DecisionLookups, log?: LookupLog): Promise<boolean> {
     const person = this.execPerson(userId);
     const membersOn = this.options.register.members !== null;
-    const isIn = async (groups: readonly AccessGroup[]): Promise<boolean> => (await this.membershipStatus(groups, userId, true, lookups, log)) === 'allowed';
-    if (person !== undefined && (await isIn(this.execGroupsOf(userId)))) return true;
+    const isIn = async (groups: () => readonly AccessGroup[]): Promise<boolean> => (await this.membershipStatus(groups, userId, true, lookups, log)) === 'allowed';
+    if (person !== undefined && (await isIn(() => this.execGroupsOf(userId)))) return true;
     if (!membersOn || rank === 'exec') return false;
-    if (await isIn(this.officerGroupsOf(userId))) return true;
-    return rank === 'member' && (await isIn(this.memberGroups));
+    if (await isIn(() => this.officerGroupsOf(userId))) return true;
+    return rank === 'member' && (await isIn(() => this.memberGroups));
   }
 
   /**
@@ -429,47 +433,59 @@ export class Access {
     return countries === null || countries.includes(group.country);
   }
 
+  /** The exec groups that make this person an exec; none for somebody who is none. */
   private execGroupsOf(userId: number): readonly AccessGroup[] {
-    return this.execGroups.filter((group) => this.execBy(userId, group));
+    return this.options.register.exec.includes(userId) ? this.execGroups.filter((group) => this.execBy(userId, group)) : [];
   }
 
-  /** The exec groups that make this person an officer: all for somebody who is no exec, and those that do not make an exec one. */
+  /** Whether this exec group gives this person nothing any more. */
+  private isShut(userId: number, { country }: AccessGroup): boolean {
+    return this.options.register.positions?.shut(userId).includes(country) === true;
+  }
+
+  /** The exec groups that make this person an officer: all for somebody who is no exec, and those that do not make an exec one, but for those shut to them. */
   private officerGroupsOf(userId: number): readonly AccessGroup[] {
-    if (this.options.register.positions?.lapsed(userId) === true) return [];
-    return this.execPerson(userId) === undefined ? this.execGroups : this.execGroups.filter((group) => !this.execBy(userId, group));
+    const isExec = this.execPerson(userId) !== undefined;
+    return this.execGroups.filter((group) => !this.isShut(userId, group) && !(isExec && this.execBy(userId, group)));
+  }
+
+  /** Whether being in this exec group makes this person an officer or an exec. */
+  countsIn(userId: number, group: AccessGroup): boolean {
+    return this.execGroups.includes(group) && !this.isShut(userId, group);
   }
 
   /** The groups that give this person anything at all. */
   private groupsOf(userId: number): readonly AccessGroup[] {
-    return this.options.register.positions?.lapsed(userId) === true ? this.memberGroups : this.options.register.groups;
+    return this.options.register.groups.filter((group) => group.kind === 'members' || !this.isShut(userId, group));
   }
 
-  /** The countries whose exec groups the person is in, asked of Telegram now; a group that could not be asked is left out. */
-  async execGroupCountries(userId: number): Promise<GroupCountry[]> {
+  /** The countries whose exec groups the person is in, asked of Telegram now unless `fresh` is false; a group that could not be asked is left out. */
+  async execGroupCountries(userId: number, { fresh = true, lookups, log }: ClaimLookups = {}): Promise<GroupCountry[]> {
     const found = new Set<GroupCountry>();
-    for (const { chatId, country } of this.execGroups) if ((await this.memberOf(chatId, userId, true)) === 'allowed') found.add(country);
+    for (const { chatId, country } of this.execGroups) if ((await this.memberOf(chatId, userId, fresh, lookups, log)) === 'allowed') found.add(country);
     return [...found];
   }
 
-  /** Allowed when any group says member; unknown when none does and a lookup failed. */
-  private async membershipStatus(groups: readonly AccessGroup[], userId: number, fresh = false, lookups?: DecisionLookups, log?: LookupLog): Promise<AccessStatus> {
+  /** Allowed when any group says member and still counts then; unknown when none does and a lookup failed. */
+  private async membershipStatus(groups: () => readonly AccessGroup[], userId: number, fresh = false, lookups?: DecisionLookups, log?: LookupLog): Promise<AccessStatus> {
     let failed = false;
-    for (const group of groups) {
+    for (const group of groups()) {
       const answer = await this.memberOf(group.chatId, userId, fresh, lookups, log);
-      if (answer === 'allowed') return 'allowed';
+      if (answer === 'allowed' && groups().includes(group)) return 'allowed';
       if (answer === 'unknown') failed = true;
     }
     return failed ? 'unknown' : 'denied';
   }
 
   /** `membershipStatus` for `provenTier`: a refusal counts as denied, and is not asked again for as long as an answer is cached. */
-  private async provenStatus(groups: readonly AccessGroup[], userId: number, options: LookupOptions): Promise<AccessStatus> {
+  private async provenStatus(groups: () => readonly AccessGroup[], userId: number, options: LookupOptions): Promise<AccessStatus> {
     const isRefused = (chatId: number): boolean => this.isRefused(`${chatId}:${userId}`);
     let failed = false;
-    for (const { chatId } of groups) {
+    for (const group of groups()) {
+      const { chatId } = group;
       if (options.fresh !== true && isRefused(chatId)) continue;
       const answer = await this.lookUp(chatId, userId, options);
-      if (answer === 'allowed') return 'allowed';
+      if (answer === 'allowed' && groups().includes(group)) return 'allowed';
       if (answer === 'unknown' && !isRefused(chatId)) failed = true;
     }
     return failed ? 'unknown' : 'denied';

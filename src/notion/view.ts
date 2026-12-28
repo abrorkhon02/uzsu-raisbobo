@@ -1,3 +1,4 @@
+import { heldRights, type RightsRegister } from '../accessRegister';
 import { redactAddresses } from '../format/cardAddresses';
 import type { Clock } from '../clock';
 import { logError, type Logger } from '../logger';
@@ -375,8 +376,8 @@ interface OpenBranch {
 export interface NotionViewOptions {
   sources: readonly KnowledgeSource[];
   store: Pick<Store, 'findRegisterPersonByContact' | 'listStructureRoles' | 'listKnowledgePages'>;
-  /** The Telegram ids that hold a global role in the access register. */
-  globalIds: () => readonly number[];
+  /** The access register, whose Global roles read every branch. */
+  register: RightsRegister;
   clock: Clock;
   logger: Logger;
 }
@@ -395,13 +396,15 @@ export class NotionView {
     );
   }
 
-  /** The branches this person reads, their own first. The register entry must be proven by its Telegram id: one attached by username says nothing here. */
+  /** The branches this person reads, their own first. The register entry must be proven by its Telegram id: one attached by username says nothing here, and neither does one that names a country where a position of theirs was ended. */
   private async branchesOf(userId: number): Promise<KnowledgeWorkspace[]> {
-    const { store, sources, globalIds } = this.options;
+    const { store, sources, register } = this.options;
     const found = await store.findRegisterPersonByContact({ telegramId: userId });
     const entry = found?.telegramId === userId && !found.telegramIdByUsername ? found : null;
-    const own = await registeredCountry(entry, store);
-    const all = entry?.country === 'Global' || globalIds().includes(userId);
+    const named = await registeredCountry(entry, store);
+    const held = (await heldRights(register, userId, { fresh: false }))();
+    const own = named !== null && held.names(named) ? named : null;
+    const all = (entry?.country === 'Global' && held.names('Global')) || held.globalRoles.length > 0;
     const branches = all ? [...BRANCHES].sort((a, b) => Number(b === own) - Number(a === own)) : own === null ? [] : [own];
     return branches.filter((branch) => sources.some(({ workspace }) => workspace === branch));
   }

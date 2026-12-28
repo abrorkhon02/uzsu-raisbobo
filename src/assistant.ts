@@ -35,7 +35,7 @@ import { mayPlanRoutines, toolsOfTurn } from './skills/routineTools';
 import { typedBy, typedPart } from './notes/said';
 import { joinOrigins, oneGroup } from './pages/pageAccess';
 import type { AnswerRank, ConversationSummary, MemberRequestOutcome, SpendPool, Store } from './store/types';
-import { canSummariseGroup, collectSummaryMaterial, fitSummary, loadSummaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_MATTERS_NOT_ALONE, SUMMARY_NOT_ALONE, SUMMARY_OWN_CHAT, SUMMARY_WRONG_DAYS, SUMMARY_UNREACHABLE, summaryNoMessages, summaryRange, summaryRefusal, type SummaryMaterial, type SummaryRange, type TargetResolution } from './summaries/chatSummaries';
+import { canSummariseGroup, collectSummaryMaterial, fitSummary, summaryRoles, redact, resolveSummaryTarget, SUMMARY_ASK_THERE, SUMMARY_ASK_THERE_AFTER, SUMMARY_DENIED, SUMMARY_MATTERS_NOT_ALONE, SUMMARY_NOT_ALONE, SUMMARY_OWN_CHAT, SUMMARY_WRONG_DAYS, SUMMARY_UNREACHABLE, summaryNoMessages, summaryRange, summaryRefusal, type SummaryMaterial, type SummaryRange, type TargetResolution } from './summaries/chatSummaries';
 import { summaryDays, summaryExtent, summaryHeader, summaryPeriod, withoutOwnHeading, type SummaryAbout } from './summaries/summaryPage';
 import { summaryPlacement } from './summaries/scope';
 import type { Pick } from './text';
@@ -1494,9 +1494,9 @@ export class Assistant {
       summary: { ...outcome(text, elsewhere, targetIds).summary, unmade: true },
     });
     const failed = (elsewhere: boolean) => ({ summary: { ...refused(failedText, elsewhere).summary, after: failedAfter } });
-    let roles: Awaited<ReturnType<typeof loadSummaryRoles>>;
+    let roles: Awaited<ReturnType<typeof summaryRoles>>;
     try {
-      roles = await loadSummaryRoles(store, register, askerId);
+      roles = await summaryRoles(store, register, askerId);
     } catch (error) {
       logError(logger, error, 'summary_scope_failed');
       return failed(await this.askInOtherGroup(parsed.data.chat, currentChatId));

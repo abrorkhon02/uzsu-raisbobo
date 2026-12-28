@@ -15,7 +15,7 @@ import { decodeIdentifier, idWorkspacePrefix, storedLabel, teamHoldsIdentifier, 
 import { OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScope, type OfficerScopes } from '../linear/officerScope';
 import { logError, type Logger } from '../logger';
 import type { AccessStatus } from '../access';
-import type { AccessRegister } from '../accessRegister';
+import type { RightsRegister } from '../accessRegister';
 import type { MailAccess, MailChat } from '../mail/access';
 import { MailError } from '../mail/client';
 import { CODE_BUSY_AFTER, CODE_BUSY_NOTICE, CODE_LIMIT_AFTER, CODE_LIMIT_NOTICE, type CodeAgent } from '../code/agent';
@@ -816,7 +816,7 @@ export interface ToolRunnerOptions {
   people: People;
   actions: ActionService;
   /** Who is the owner, a leader or an exec; absent, nobody's Linear access is changed. */
-  register?: Pick<AccessRegister, 'owner' | 'leaders' | 'exec' | 'positions'>;
+  register?: RightsRegister;
   /** The people register behind find_people and update_person. */
   store: Store;
   /** Telegram API for the status round messages posted into topics. */
