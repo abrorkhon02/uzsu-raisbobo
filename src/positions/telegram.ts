@@ -1,0 +1,57 @@
+import type { MiddlewareFn } from 'grammy';
+import type { BotContext } from '../bot/context';
+import { logError, type Logger } from '../logger';
+import type { PositionDecision, PositionService } from './service';
+import { positionCopy } from './words';
+
+const PREFIX = 'pos:';
+const CALLBACK = /^pos:(c|n):([0-9a-f-]{36}):(\d{1,9})$/;
+
+export const pressData = (choice: 'c' | 'n', claimId: string, version: number): string => `${PREFIX}${choice}:${claimId}:${version}`;
+
+const TOASTS: Partial<Record<PositionDecision, string>> = {
+  refused: positionCopy.toastRefused,
+  changed: positionCopy.toastChanged,
+  gone: positionCopy.toastGone,
+  held: positionCopy.toastGone,
+};
+
+/**
+ * The buttons of a card about a claim. It also takes the card away from a message that replies to it: the card holds an
+ * address, and nothing after this may read or keep it. So it stands before chat memory.
+ */
+export function positionsComposer({ service, logger }: { service: Pick<PositionService, 'decide'>; logger: Logger }): MiddlewareFn<BotContext> {
+  return async (ctx, next) => {
+    for (const message of [ctx.message, ctx.editedMessage]) {
+      const replied = message?.reply_to_message;
+      // The address and the buttons leave a card in one edit, so a card without them holds none.
+      if (message === undefined || replied?.reply_markup?.inline_keyboard.some((row) => row.some((key) => 'callback_data' in key && key.callback_data.startsWith(PREFIX))) !== true) continue;
+      delete message.reply_to_message;
+      delete message.quote;
+    }
+    const query = ctx.callbackQuery;
+    if (query?.data?.startsWith(PREFIX) !== true) return next();
+    const answer = (text?: string): Promise<unknown> => ctx.answerCallbackQuery(text === undefined ? {} : { text }).catch((error: unknown) => logError(logger, error, 'press_answer_failed'));
+    const { message, from } = query;
+    const business = message !== undefined && 'business_connection_id' in message && message.business_connection_id !== undefined;
+    if (message === undefined || message.date === 0 || message.chat.type !== 'private' || message.chat.id !== from.id || business) {
+      logger.warn({ event: 'position_press_refused', reason: 'chat' }, 'position press refused');
+      await answer(positionCopy.toastRefused);
+      return;
+    }
+    const match = CALLBACK.exec(query.data);
+    if (match === null) {
+      await answer(positionCopy.toastGone);
+      return;
+    }
+    let decision: PositionDecision;
+    try {
+      decision = await service.decide({ userId: from.id, username: from.username ?? null, messageId: message.message_id }, match[2]!, Number(match[3]), match[1] === 'c' ? 'confirm' : 'decline');
+    } catch (error) {
+      logError(logger, error, 'position_decide_failed');
+      await answer(positionCopy.toastFailed);
+      return;
+    }
+    await answer(TOASTS[decision]);
+  };
+}

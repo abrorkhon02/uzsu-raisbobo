@@ -68,6 +68,8 @@ import { LinearUsers } from './reminders/dueReads';
 import { withShownLabels } from './linear/identifier';
 import { PositionDesk } from './positions/desk';
 import { LivePositions } from './positions/live';
+import { PositionService } from './positions/service';
+import { positionsComposer } from './positions/telegram';
 import { homeTeam, NO_GROUPS, type DepartmentsConfig } from './reminders/departments';
 import { syncPrivateMenus } from './commandMenu';
 import { ActionService, type SavedRoutine } from './services/actions';
@@ -211,6 +213,8 @@ export interface App {
   positions: LivePositions;
   /** Where positions are claimed, decided and ended. */
   positionDesk: PositionDesk;
+  /** Tells people about claims and takes their decisions; main.ts schedules its tick. */
+  positionService: PositionService;
   /** Writes the command menus of the execs of this moment and takes them back from everybody else. */
   syncMenus: () => Promise<void>;
   /** One sweep: expire unanswered cards, end stranded actions, delete old actions and old member usage. */
@@ -541,6 +545,22 @@ export function createApp(options: AppOptions): App {
       .finally(() => running.delete(task));
     running.add(task);
   };
+  const positionService = new PositionService({
+    store: options.store,
+    linear: options.linear,
+    people: options.people,
+    api: bot.api,
+    access,
+    register,
+    desk: positionDesk,
+    byFiles: (userId) => positions.byFiles(userId),
+    nameOf: (userId) => questions.nameOf(userId),
+    button: (target) => questionLink(target, true),
+    formUrl: options.pages === undefined ? null : `https://${options.pages.origin}/app/details`,
+    background,
+    clock,
+    logger,
+  });
   const idle = async (): Promise<void> => {
     while (running.size > 0) await Promise.all([...running]);
   };
@@ -656,6 +676,8 @@ export function createApp(options: AppOptions): App {
   );
   // When the member chat is also a registered members group, addressed text there reaches member Q&A.
   const memberQuestions = doorOptions !== undefined && register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
+  // Ahead of whatever keeps or reads a message: a reply to a card about a claim brings the card along, and with it an address.
+  bot.use(positionsComposer({ service: positionService, logger }));
   // Before every handler that answers or swallows an update: the door drops edits in the member chat, so storing comes first.
   // Ahead of the recorder too: what is written for a feedback case is not kept in chat memory.
   if (feedback !== null) bot.use(feedback.chat.composer());
@@ -779,7 +801,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, register, positions, positionDesk, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
+    bot, register, positions, positionDesk, positionService, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
     answerDeps: { questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }
