@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -503,9 +504,9 @@ async function siteFile(file: string): Promise<Buffer | null> {
 
 /**
  * The Mini App, read from site/chat per request: its pages are never cached, the assets are versioned by name and
- * cached for a year. Only a strict file name with an allowed extension is read; anything else and a missing file are 404.
+ * cached for a year under their present stamp. Only a strict file name with an allowed extension is read; anything else and a missing file are 404.
  */
-async function chatShellReply(match: NonNullable<ReturnType<typeof matchChatShell>>, method: string | undefined, siteDir: string | undefined): Promise<Reply> {
+async function chatShellReply(match: NonNullable<ReturnType<typeof matchChatShell>>, asked: string | null, method: string | undefined, siteDir: string | undefined): Promise<Reply> {
   if (method !== 'GET') return { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
   const dir = path.join(siteDir ?? DEFAULT_SITE_DIR, CHAT_DIR);
   if (match.route === 'chatShell') {
@@ -519,13 +520,24 @@ async function chatShellReply(match: NonNullable<ReturnType<typeof matchChatShel
   if (type === undefined) return { status: 404, body: PAGES.notFound() };
   const asset = await siteFile(path.join(dir, 'assets', match.name));
   if (asset === null) return { status: 404, body: PAGES.notFound() };
+  // The avatars share one version, which the stamping writes into the sheet that names them.
+  const present = match.name.startsWith('face-') ? /const FACES = '([0-9a-f]{12})'/.exec(String(await siteFile(path.join(dir, 'assets', 'pictureSheet.js'))))?.[1] : stampOf(asset);
   return {
     status: 200,
     body: asset,
     contentType: type,
-    headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'public, max-age=31536000, immutable' },
+    headers: { 'content-security-policy': PAGE_CSP, 'cache-control': assetCache(asked, present) },
   };
 }
+
+/** The version site/stamp.mjs writes behind a file's name. */
+const stampOf = (data: Buffer): string => createHash('sha256').update(data).digest('hex').slice(0, 12);
+
+/**
+ * A file is kept for a year only under the stamp it has now. Asked under any other, as by a page from before a release,
+ * the present one must not be kept under that name.
+ */
+const assetCache = (asked: string | null, present: string | undefined): string => (asked === present ? 'public, max-age=31536000, immutable' : 'no-store');
 
 /**
  * Answers an upload or a recording whose body is still arriving. The answer goes out whole at once, and the rest of the body is thrown
@@ -577,8 +589,8 @@ async function pageShell(siteDir: string | undefined): Promise<Reply> {
   return { status: 200, body: shell, headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'no-store' } };
 }
 
-/** A file of the answer page: versioned by the shell's ?v=, so it is cached for a year. */
-async function pageAssetReply(file: string, method: string | undefined, siteDir: string | undefined): Promise<Reply> {
+/** A file of the answer page: versioned by the shell's ?v=, so it is cached for a year under that stamp. */
+async function pageAssetReply(file: string, asked: string | null, method: string | undefined, siteDir: string | undefined): Promise<Reply> {
   if (method !== 'GET') return { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
   const type = Object.hasOwn(PAGE_ASSET_TYPES, file) ? PAGE_ASSET_TYPES[file] : undefined;
   if (type === undefined) return { status: 404, body: PAGES.notFound() };
@@ -588,7 +600,7 @@ async function pageAssetReply(file: string, method: string | undefined, siteDir:
     status: 200,
     body: asset,
     contentType: type,
-    headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'public, max-age=31536000, immutable' },
+    headers: { 'content-security-policy': PAGE_CSP, 'cache-control': assetCache(asked, stampOf(asset)) },
   };
 }
 
@@ -647,7 +659,7 @@ export function createWebHandler(
         reply = await fileLinkReply(fileKey, request, options.chat, chatApi, limiter);
       } else if (chatShell !== null) {
         route = chatShell.route;
-        reply = options.chat === undefined ? { status: 404, body: PAGES.notFound() } : await chatShellReply(chatShell, request.method, options.siteDir);
+        reply = options.chat === undefined ? { status: 404, body: PAGES.notFound() } : await chatShellReply(chatShell, url.searchParams.get('v'), request.method, options.siteDir);
       } else if (chatAction !== null || detailsAction !== null) {
         route = chatAction !== null ? 'chatApi' : 'detailsApi';
         const action = (chatAction ?? detailsAction)!;
@@ -671,7 +683,7 @@ export function createWebHandler(
         pageId = pageMatch.id;
         if (options.pages === undefined || (route !== 'pageAsset' && !isPageId(pageMatch.id))) reply = { status: 404, body: PAGES.notFound() };
         else if (route === 'pageAsset') {
-          reply = await pageAssetReply(pageMatch.id, request.method, options.siteDir);
+          reply = await pageAssetReply(pageMatch.id, url.searchParams.get('v'), request.method, options.siteDir);
         } else if (route === 'page') {
           reply =
             request.method === 'GET'

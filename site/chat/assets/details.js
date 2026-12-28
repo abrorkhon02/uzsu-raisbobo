@@ -221,14 +221,15 @@ function hasDraft() {
 function takeInvite() {
   const code = INVITE.exec(location.hash)?.[1];
   if (code === undefined) return null;
-  const rest = location.hash.replace(`invite=${code}`, '').replace(/^#[&?]+/, '#').replace(/[&?]+$/, '').replace(/&{2,}/g, '&');
+  // Every invite with a code leaves the address; the first one counts.
+  const rest = location.hash.replace(new RegExp(INVITE.source, 'g'), (found) => found.slice(0, found.indexOf('invite='))).replace(/^#[&?]+/, '#').replace(/[&?]+$/, '').replace(/&{2,}/g, '&');
   globalThis.history?.replaceState(null, '', `${location.pathname}${location.search}${rest}`);
   try {
     const storage = sessionStore();
     const params = JSON.parse(storage?.getItem(TELEGRAM_PARAMS) ?? 'null');
     if (params !== null) {
       delete params.invite;
-      if (String(params._path).includes(code)) delete params._path;
+      if (String(params._path).includes('invite=')) delete params._path;
       storage.setItem(TELEGRAM_PARAMS, JSON.stringify(params));
     }
   } catch {

@@ -8,11 +8,11 @@ import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { movement } from './feedbackShared.js?v=6d6645595df5';
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=e77db784ea3c';
-import { invitePage } from './invitePage.js?v=3c390feb03ae';
+import { invitePage } from './invitePage.js?v=cc13713201eb';
 import { inviteSheet } from './inviteSheet.js?v=ac6c3f4fb115';
 import { mount } from './markdown.js?v=d7fb17a88e45';
 import { peopleMap } from './peopleMap.js?v=2dcbdd008b0c';
-import { faceSrc, pictureSheet } from './pictureSheet.js?v=1a13d8c2821b';
+import { faceSrc, pictureSheet } from './pictureSheet.js?v=edde180cb13c';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
 /** The branches in the order the page names them. */
@@ -488,6 +488,9 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     if (current === key) drawPerson();
   };
 
+  /** Counts the questions for a username. */
+  let questions = 0;
+
   /** The username is read each time, since a released one can come to belong to somebody else. */
   /** With `again` the line of the failed read stands until the answer. */
   const readUsername = async (again = false) => {
@@ -498,8 +501,10 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
       drawFoot();
     }
     if (key === data.me) return;
+    const question = ++questions;
     const reply = await api.routine('people_person', { person: key });
-    if (current !== key) return;
+    // The same person may have been opened again meanwhile: only the newest question is answered.
+    if (current !== key || question !== questions) return;
     // No longer listed, or the reader no longer may look: the list says which.
     if (reply.status === 403) {
       closeOne();
@@ -593,12 +598,14 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     if (listOpen) void read();
   };
 
+  const tell = (words) => toast?.tell(words);
   const pictures = pictureSheet({
     root,
     initData,
     api,
     reduced,
     webApp,
+    tell,
     preview: (node) => {
       const person = personOf(data?.me);
       if (person !== undefined) fill(node, person, sourceOf(person, 'photo') === null ? 'thumb' : 'photo');
@@ -619,7 +626,6 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     if (listOpen) void read();
   };
 
-  const tell = (words) => toast?.tell(words);
   const sheets = inviteSheet({ root, api, reduced, webApp, tell, moved: hold, made: (made) => changed(made.id, made), reread: () => void read() });
   const invited = invitePage({ root, behind: [list], home: 'People', api, reduced, webApp, tell, moved: hold, changed, reread: () => void read(), left: focusInvite });
 

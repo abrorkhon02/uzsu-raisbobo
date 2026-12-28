@@ -191,7 +191,8 @@ export function invitePage({ root, behind, home, api, reduced, webApp, tell, mov
           left(id);
         } else changed(id, null);
       } else if (reply.status === 403) {
-        close({ refocus: false });
+        // Late for an invite that was left: whatever is open now stays, and the list says what is still theirs.
+        if (current?.id === id) close({ refocus: false });
         void reread();
       } else if (ask === view) {
         line.textContent = 'Not withdrawn. Try again';

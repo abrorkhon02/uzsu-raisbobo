@@ -163,10 +163,10 @@ async function filesOf(source, { x, y, side }) {
 
 /**
  * `api.routine` posts the calls and `initData` signs the upload. `preview(node)` draws the person's picture of now into a
- * circle, `saved(key, face, files)` takes what the server stored, with the two files of a photo, and `moved()` runs after
- * something of this opened or closed. The rest is as for the other pages.
+ * circle, `saved(key, face, files)` takes what the server stored, with the two files of a photo, `tell(words)` says a
+ * line on the page and `moved()` runs after something of this opened or closed. The rest is as for the other pages.
  */
-export function pictureSheet({ root, initData, api, reduced, webApp, preview, saved, moved }) {
+export function pictureSheet({ root, initData, api, reduced, webApp, preview, saved, tell, moved }) {
   /** The sheet, the photo being moved and the question, each null while closed. */
   let sheet = null;
   let crop = null;
@@ -334,8 +334,9 @@ export function pictureSheet({ root, initData, api, reduced, webApp, preview, sa
       if (sheet === view) closeSheet();
       return;
     }
-    const line = crop === own ? own.line : sheet?.line;
-    if (line !== undefined) line.textContent = lineOf(reply);
+    // Its sheet was closed meanwhile: a newer one is not the place to say it.
+    if (sheet !== view) return tell(lineOf(reply));
+    (crop === own ? own : view).line.textContent = lineOf(reply);
   };
 
   const openCrop = (source) => {
@@ -469,6 +470,7 @@ export function pictureSheet({ root, initData, api, reduced, webApp, preview, sa
       saved(view.key, reply.body.face);
       if (sheet === view) closeSheet();
     } else if (sheet === view) view.line.textContent = lineOf(reply);
+    else tell(lineOf(reply));
   };
 
   const removeOwn = async () => {
@@ -482,6 +484,7 @@ export function pictureSheet({ root, initData, api, reduced, webApp, preview, sa
       saved(view.key, null);
       if (sheet === view) closeSheet();
     } else if (sheet === view) view.line.textContent = lineOf(reply, 'Couldn’t remove. Try again');
+    else tell(lineOf(reply, 'Couldn’t remove. Try again'));
   };
 
   const take = async (input) => {
