@@ -1514,6 +1514,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       const placed = (await this.positions.of(invite.takenBy!)).some(({ state }) => state === 'confirmed');
       const edited = entry.emailBy !== invite.takenBy || (entry.updatedBy !== null && entry.updatedAt > at);
       if (placed || edited || (target === null && this.structureRoles.some(({ registerPersonId }) => registerPersonId === entryId))) return 'kept';
+      if (own !== null && this.registerClash(entryId, own)) return 'kept';
       if (target === null) this.register.delete(entryId);
       else this.register.set(entryId, { ...target, updatedAt: now });
       if (own !== null) this.register.set(own.id, { ...own, updatedAt: now });

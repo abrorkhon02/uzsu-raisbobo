@@ -1,13 +1,14 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import { LinearError } from '../../src/linear/types';
 import { createLogger } from '../../src/logger';
+import { linkClaim, type LinkDeps } from '../../src/positions/link';
 import { People } from '../../src/people';
 import { PositionDesk, type PositionFacts } from '../../src/positions/desk';
 import { InviteDesk, type InviteWish } from '../../src/positions/inviteDesk';
-import type { InviteForm } from '../../src/positions/invites';
+import type { InviteForm, InviteWrites } from '../../src/positions/invites';
 import type { FileRanks } from '../../src/positions/rules';
 import { PositionService } from '../../src/positions/service';
 import type { PositionCountry, TitledPlace } from '../../src/positions/types';
@@ -35,6 +36,8 @@ const byFiles = (userId: number): FileRanks => files.get(userId) ?? { owner: fal
 /** The real desks and the real position service on one store. Telegram and Linear are the only stand-ins. */
 export class InviteWorld {
   time = START;
+  /** How far the clock runs on with every reading. */
+  step = 0;
   /** The exec groups somebody is in now; both for everybody not named. */
   readonly groups = new Map<number, PositionCountry[]>();
   readonly linear = { DE_IT: linearOf('DE_IT', EMAIL), UK_OPS: linearOf('UK_OPS', 'umid.uk@example.org') };
@@ -43,21 +46,28 @@ export class InviteWorld {
   readonly desk: PositionDesk;
   readonly invites: InviteDesk;
   readonly service: PositionService;
+  readonly linkNow: (claimId: string) => ReturnType<typeof linkClaim>;
 
   constructor(readonly store: Store) {
-    const clock = () => new Date(this.time);
+    const clock = () => {
+      const now = new Date(this.time);
+      this.time += this.step;
+      return now;
+    };
     const facts: PositionFacts = { byFiles, execNow: (userId) => Promise.resolve(this.groups.get(userId) ?? ['DE', 'UK']) };
-    const logger = createLogger('trace', { write: (line: string) => void this.logs.push(line) } as never);
+    const logger = createLogger('trace', { write: (line: string) => void this.logs.push(line) });
     this.desk = new PositionDesk(store.positions, facts, clock);
     this.invites = new InviteDesk({ positions: store.positions, store, desk: this.desk, facts, clock, logger });
     const workspaces = new WorkspaceLinearClient(Object.entries(this.linear).map(([label, client]) => ({ label, client })));
+    const linear: LinkDeps['linear'] = {
+      accountByEmail: (email, label) => (this.linearDown ? Promise.reject(new LinearError('down', 'UNAVAILABLE')) : workspaces.accountByEmail(email, label)),
+      workspaceLabels: () => workspaces.workspaceLabels(),
+      workspacePeople: (label) => workspaces.workspacePeople(label),
+    };
+    this.linkNow = (claimId) => linkClaim({ linear, people: new People([]), access: { owner: OWNER }, store, clock, logger }, claimId);
     this.service = new PositionService({
       store,
-      linear: {
-        accountByEmail: (email, label) => (this.linearDown ? Promise.reject(new LinearError('down', 'UNAVAILABLE')) : workspaces.accountByEmail(email, label)),
-        workspaceLabels: () => workspaces.workspaceLabels(),
-        workspacePeople: (label) => workspaces.workspacePeople(label),
-      },
+      linear,
       people: new People([]),
       api: { sendMessage: () => Promise.resolve({ message_id: 1 }), editMessageText: () => Promise.resolve(true) } as never,
       access: { freshTier: () => Promise.resolve({ kind: 'none' }), probeMember: () => Promise.resolve('denied') } as never,
@@ -229,7 +239,37 @@ export function describeInvites(openStore: () => Promise<Store>): void {
       world.groups.set(LEADER_DE, []);
 
       expect(await world.invites.share(LEADER_DE, id)).toEqual({ outcome: 'refused' });
+      // The owner shares in the name of the inviter, so their right is the one that counts.
+      expect(await world.invites.share(OWNER, id)).toEqual({ outcome: 'refused' });
       expect(await store.positionInvites.find(id)).toMatchObject({ state: 'open' });
+    });
+
+    it('is not shared again once its seven days are over', async () => {
+      const { id } = await world.made();
+      world.time += 7 * DAY;
+
+      expect(await world.invites.share(LEADER_DE, id)).toEqual({ outcome: 'gone' });
+      expect(await store.positionInvites.open(new Date(world.time))).toEqual([]);
+    });
+
+    it('is given to one taker, ended once and disowned once by the store itself', async () => {
+      const [first, second] = [await world.made(), await world.made()];
+      const claims = [await given(world.desk, STRANGER, place('UK', 'member')), await given(world.desk, MALIKA, place('UK', 'member'))];
+      const write = <T>(work: (invites: InviteWrites) => Promise<T>): Promise<T> => store.positions.locked([LEADER_DE], ({ invites }) => work(invites));
+      const taking = (id: string, claimId: string, takenAt = new Date(world.time)) => write((invites) => invites.take(id, { takenBy: UMID, takenAt, claimId }));
+
+      // Not at the very end of its time.
+      expect(await taking(first.id, claims[0]!, new Date(START + 7 * DAY))).toBe(false);
+      expect(await write((invites) => invites.disown(first.id, new Date(world.time)))).toBe(false);
+      expect(await taking(first.id, claims[0]!)).toBe(true);
+      expect(await taking(first.id, claims[1]!)).toBe(false);
+      expect(await write((invites) => invites.end(first.id, 'withdrawn'))).toBe(false);
+      expect(await write((invites) => invites.disown(first.id, new Date(world.time)))).toBe(true);
+      expect(await write((invites) => invites.disown(first.id, new Date(world.time + SECOND)))).toBe(false);
+      expect(await write((invites) => invites.end(second.id, 'withdrawn'))).toBe(true);
+      expect(await write((invites) => invites.end(second.id, 'replaced'))).toBe(false);
+      expect(await taking(second.id, claims[1]!)).toBe(false);
+      expect(await store.positionInvites.find(first.id)).toMatchObject({ claimId: claims[0], disownedAt: new Date(START) });
     });
 
     it('ends when it is withdrawn, and loses name and address', async () => {
@@ -285,6 +325,14 @@ export function describeInvites(openStore: () => Promise<Store>): void {
       expect(await world.invites.open(UMID, code)).toEqual({ outcome: 'bad', inviter: LEADER_DE });
       expect(await world.invites.take(UMID, code, FORM, DE_OFFICER)).toEqual({ outcome: 'bad', inviter: LEADER_DE });
       expect(await store.positions.of(UMID)).toEqual([]);
+    });
+
+    it('takes in the very last millisecond while the clock runs on', async () => {
+      const { code } = await world.made();
+      world.time += 7 * DAY - 1;
+      world.step = 1;
+
+      expect(await world.invites.take(UMID, code, FORM, DE_OFFICER)).toMatchObject({ outcome: 'joined' });
     });
 
     it('answers a code nobody made, one of another shape and one somebody else took alike', async () => {
@@ -374,6 +422,15 @@ export function describeInvites(openStore: () => Promise<Store>): void {
       expect(await world.invites.take(UMID, code, FORM, DE_OFFICER)).toMatchObject({ outcome: 'joined' });
     });
 
+    it('leaves somebody who changes the place to one they have, and the invite open', async () => {
+      await given(world.desk, MALIKA, place('UK', 'officer'));
+      const { code } = await world.made();
+
+      expect(await world.invites.take(MALIKA, code, FORM, place('UK', 'member'))).toEqual({ outcome: 'held' });
+      expect(await world.standing(MALIKA)).toEqual(['UK it officer confirmed']);
+      expect(await world.invites.take(UMID, code, FORM, DE_OFFICER)).toMatchObject({ outcome: 'joined' });
+    });
+
     it('is not used up by the owner or by a leader the files name', async () => {
       const { code } = await world.made(LEADER_DE);
       const second = await world.made(OWNER);
@@ -446,6 +503,22 @@ export function describeInvites(openStore: () => Promise<Store>): void {
       expect(await request(positionId)).toMatchObject({ link: 'linked', email: null });
     });
 
+    it('is not linked by the link itself while it waits', async () => {
+      const { positionId } = await world.joined();
+
+      expect(await world.linkNow(positionId)).toBe('waiting');
+      expect(await world.register()).toEqual([]);
+    });
+
+    it('is started by the store only while it waits and its seven days are not over', async () => {
+      const { positionId } = await world.joined();
+      const start = (at: number) => store.positions.locked([LEADER_DE], ({ invites }) => invites.startLink(positionId, new Date(at)));
+
+      expect(await start(START + 7 * DAY)).toBe(false);
+      expect(await start(START + 7 * DAY - 1)).toBe(true);
+      expect(await start(START + 7 * DAY - 1)).toBe(false);
+    });
+
     it('passes the checks of every link: no account of another country by the word of a branch', async () => {
       const { id, positionId } = await world.joined({}, { email: 'umid.uk@example.org' });
       await world.invites.linkLinear(LEADER_DE, id);
@@ -484,14 +557,17 @@ export function describeInvites(openStore: () => Promise<Store>): void {
     ])('keeps the address no longer than seven days where %s', async (_why, link, email) => {
       world.linearDown = link === 'failed';
       const { positionId } = await world.joined({ email }, { email });
+      // A tick is never on the minute of the taking.
+      world.time += 60 * SECOND;
 
       for (let hour = 0; hour < 7 * 24; hour += 1) {
         await world.service.tick();
         world.time += DAY / 24;
       }
-      world.time -= 1;
+      world.time = START + 7 * DAY - 1;
       await world.service.tick();
-      expect(await request(positionId)).toMatchObject({ email });
+      // The last try is planned for the very end, never after it.
+      expect(await request(positionId)).toMatchObject({ email, linkNext: new Date(START + 7 * DAY) });
       world.time += 1;
       await world.service.tick();
       expect(await request(positionId)).toMatchObject({ link, email: null });
@@ -499,6 +575,14 @@ export function describeInvites(openStore: () => Promise<Store>): void {
   });
 
   describe('"Not them"', () => {
+    /** An edit of the entry by a confirmed card. */
+    async function edit(personId: string, team: string, now: Date): Promise<void> {
+      const actionId = randomUUID();
+      await store.createPending({ id: actionId, telegramUserId: OWNER, chatId: OWNER, kind: 'update_person', payload: {}, createdAt: now, expiresAt: new Date(now.getTime() + DAY) });
+      await store.claimPending(actionId, now);
+      expect(await store.applyRegisterChange({ actionId, personId, before: {}, after: { team }, updatedBy: OWNER, now })).toBe('done');
+    }
+
     it('ends the position and what waits for Linear, once, for the inviter alone', async () => {
       const { id, code, positionId } = await world.joined();
 
@@ -521,6 +605,17 @@ export function describeInvites(openStore: () => Promise<Store>): void {
       expect(await world.standing(UMID)).toEqual(['DE it officer confirmed']);
     });
 
+    it('needs the place the inviter gave it from, as the link to Linear does', async () => {
+      const executive = await given(world.desk, EXEC_IT, place('DE', 'executive'));
+      const { id, code } = await world.made(EXEC_IT);
+      expect(await world.invites.take(UMID, code, FORM, DE_OFFICER)).toMatchObject({ outcome: 'joined' });
+      expect(await world.desk.end(LEADER_DE, executive)).toEqual({ outcome: 'ended' });
+
+      expect(await world.invites.linkLinear(EXEC_IT, id)).toEqual({ outcome: 'refused' });
+      expect(await world.invites.notThem(EXEC_IT, id)).toEqual({ outcome: 'refused' });
+      expect(await world.standing(UMID)).toEqual(['DE it officer confirmed']);
+    });
+
     it('is possible for seven days after the taking', async () => {
       const [first, second] = [await world.joined(), await world.made()];
       await world.invites.take(STRANGER, second.code, { ...FORM, email: 'other@example.org' }, DE_OFFICER);
@@ -536,9 +631,13 @@ export function describeInvites(openStore: () => Promise<Store>): void {
       const { id } = await world.joined({ email: EMAIL });
       await world.service.tick();
       expect(await world.register()).toHaveLength(1);
+      // The store takes nothing back before the word.
+      expect(await store.unlinkRegisterLinear(id, new Date(world.time))).toBe('none');
+      expect(await world.register()).toHaveLength(1);
 
       expect(await world.invites.notThem(LEADER_DE, id)).toEqual({ outcome: 'ended', link: 'undone' });
       expect(await world.register()).toEqual([]);
+      expect(await store.positionInvites.find(id)).toMatchObject({ linkMade: false });
     });
 
     it('gives the entry of the account and the profile back as they were before the link merged them', async () => {
@@ -568,6 +667,17 @@ export function describeInvites(openStore: () => Promise<Store>): void {
       expect(await world.register()).toMatchObject([{ name: 'umid', telegramId: UMID, role: 'Helper', email: null, emailBy: null, linearId: null }]);
     });
 
+    it('takes the link back from an entry somebody edited before it was made', async () => {
+      const entry = (await store.insertRegisterPerson({ name: 'umid', telegramId: UMID, source: 'card', now: new Date(START) }))!;
+      await edit(entry.id, 'Media', new Date(START));
+      world.time += DAY;
+      const { id } = await world.joined({ email: EMAIL });
+      await world.service.tick();
+
+      expect(await world.invites.notThem(LEADER_DE, id)).toEqual({ outcome: 'ended', link: 'undone' });
+      expect(await world.register()).toMatchObject([{ telegramId: UMID, team: 'Media', email: null, linearId: null }]);
+    });
+
     it('leaves a link the person had before the invite', async () => {
       await store.insertRegisterPerson({ name: 'umid', telegramId: UMID, email: EMAIL, linearId: 'DE_IT:u-DE_IT', source: 'telegram', now: new Date(START) });
       const { id } = await world.joined({ email: EMAIL });
@@ -589,6 +699,30 @@ export function describeInvites(openStore: () => Promise<Store>): void {
       expect((await world.invites.tidy()).map((invite) => invite.id)).toEqual([id]);
       await world.invites.ownerTold(id);
       expect(await world.invites.tidy()).toEqual([]);
+    });
+
+    it('leaves an entry somebody edited since the link', async () => {
+      const { id } = await world.joined({ email: EMAIL });
+      await world.service.tick();
+      const [entry] = await world.register();
+      await edit(entry!.id, 'Media', new Date(world.time + SECOND));
+
+      expect(await world.invites.notThem(LEADER_DE, id)).toEqual({ outcome: 'ended', link: 'kept' });
+      expect(await world.register()).toMatchObject([{ telegramId: UMID, team: 'Media', linearId: 'DE_IT:u-DE_IT' }]);
+    });
+
+    it('leaves the merged entry where the profile cannot be given back under its name', async () => {
+      await store.insertRegisterPerson({ name: 'Umid Account', email: EMAIL, linearId: 'DE_IT:u-DE_IT', source: 'linear', now: new Date(START) });
+      await store.insertRegisterPerson({ name: 'umid', telegramId: UMID, source: 'telegram', now: new Date(START) });
+      const { id } = await world.joined({ email: EMAIL });
+      await world.service.tick();
+      // Somebody else got the name of the profile meanwhile.
+      await store.insertRegisterPerson({ name: 'umid', source: 'card', now: new Date(world.time) });
+      const before = await world.register();
+
+      expect(await world.invites.notThem(LEADER_DE, id)).toEqual({ outcome: 'ended', link: 'kept' });
+      expect(await world.register()).toEqual(before);
+      expect((await world.invites.tidy()).map((invite) => invite.id)).toEqual([id]);
     });
 
     it('is finished by the next tidying where the register could not be written', async () => {

@@ -145,7 +145,7 @@ export class InviteDesk {
     const invite = await this.byCode(this.deps.store.positionInvites, code);
     const own = await this.taken(this.deps.positions, userId, invite);
     if (own !== null) return own;
-    if (invite === null || invite.firstName === null || !this.isFor(userId, invite)) return bad(invite);
+    if (invite === null || invite.firstName === null || !this.isFor(userId, invite, this.deps.clock())) return bad(invite);
     return { outcome: 'good', inviteId: invite.id, inviter: invite.inviter, firstName: invite.firstName, place: placeOf(invite) };
   }
 
@@ -167,11 +167,12 @@ export class InviteDesk {
       const invite = await invites.find(known.id);
       const own = await this.taken(positions, userId, invite);
       if (own !== null) return own;
-      if (invite === null || !this.isFor(userId, invite)) return bad(invite);
+      // One time for the check and the writes, so that the end cannot pass between them.
+      const at = clock();
+      if (invite === null || !this.isFor(userId, invite, at)) return bad(invite);
       const person = await this.holder(positions, userId);
       if (needsNone(person, invite) || holds(person, place)) return { outcome: 'held' };
 
-      const at = clock();
       const open = person.positions.find(({ state }) => state === 'claimed');
       if (open !== undefined) await positions.change(open.id, { state: 'ended', endedBy: userId, endedAt: at, endedWhy: 'replaced' });
       const claim = newClaim(userId, place, at);
@@ -252,8 +253,8 @@ export class InviteDesk {
     return position?.state === 'confirmed' || position?.state === 'claimed' ? { outcome: 'yours', inviteId: invite.id, position } : null;
   }
 
-  private isFor(userId: number, invite: PositionInvite): boolean {
-    return invite.inviter !== userId && works(invite, this.deps.clock());
+  private isFor(userId: number, invite: PositionInvite, at: Date): boolean {
+    return invite.inviter !== userId && works(invite, at);
   }
 
   private async byCode(invites: Pick<Store['positionInvites'], 'byCode'>, code: string): Promise<PositionInvite | null> {
