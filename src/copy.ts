@@ -536,9 +536,12 @@ export const routineStatus = {
 /** What Edit on a routine card asks in Telegram; the reply makes the card anew. */
 export const EDIT_QUESTION = 'What should change?';
 
+/** What was sent to the developer, as the first word of what says it. */
+export const IDEA_NAMES = { idea: 'Idea', fault: 'Fault', report: 'Report' } as const;
+
 /** The status line of an idea card that has ended. */
 export const ideaStatus = {
-  done: 'Sent to the developer.',
+  done: (kind: keyof typeof IDEA_NAMES): string => `${IDEA_NAMES[kind]} sent to the developer.`,
   failed: '⚠️ Not sent. Ask again.',
   interrupted: '⚠️ Interrupted, nothing confirmed. Ask again.',
 } as const;
@@ -768,7 +771,7 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   mention_people: 'Mention people',
   open_my_details: 'Open the details form',
   list_missing_details: 'Look up missing details',
-  propose_idea: 'Prepare an idea for the developer',
+  propose_idea: 'Prepare a message for the developer',
   propose_feedback: 'Prepare the feedback card',
   set_reminder: 'Prepare a reminder',
   list_reminders: 'List reminders',

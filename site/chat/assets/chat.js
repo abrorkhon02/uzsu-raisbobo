@@ -41,7 +41,7 @@ import { DELETE_FAILED, navigation } from './menu.js?v=5e37c90b516a';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=46fc2a981469';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=ed359d1a8709';
+import { cardsView } from './cards.js?v=2c9c51b14542';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=a1485ee1d267';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
@@ -1954,8 +1954,8 @@ function answerTools(row, state, options) {
 }
 
 /**
- * The row under the person's own message: copy, save as skill and delete. A message on its way has no id of the server
- * yet, so what needs one holds its place, unseen, and nothing moves when the answer comes.
+ * The row under the person's own message: copy, save as skill and delete. A message on its way is not stored yet, so
+ * the whole row holds its place, unseen, and appears in one piece without anything moving.
  */
 function ownBar(row, state) {
   const sending = row.local === true;
@@ -1966,7 +1966,7 @@ function ownBar(row, state) {
     'div',
     { class: 'acts mine', role: 'group', 'aria-label': 'Your message' },
     // Files alone have no words to copy.
-    ...(row.markdown === '' ? [] : [action('Copy', 'copy', copyIcon(state.copied === row.id))]),
+    ...(row.markdown === '' ? [] : [action('Copy', 'copy', copyIcon(state.copied === row.id), later)]),
     ...(savesAsSkill(row) ? [action('Save as skill', 'save-skill', icon('bolt'), { title: 'Save as skill', ...later })] : []),
     ...(isMessage(row) || sending ? [action('Delete', 'delete', icon('trash'), later)] : []),
   );

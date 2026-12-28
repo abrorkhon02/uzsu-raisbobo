@@ -54,6 +54,8 @@ const placeOf = (entries) => {
   const places = new Set(entries.map(({ what }) => PLACES.find(([pattern]) => pattern.test(what))?.[1] ?? ''));
   return places.size === 1 ? [...places][0] : '';
 };
+/** What the developer card sent, where it was not an idea, by what it was to do. */
+const SENT_TO_DEVELOPER = { 'Send this fault to the developer': 'Fault sent to the developer', 'Send this report to the developer': 'Report sent to the developer' };
 /** What an invite did, as its result tells it. */
 const DID = { invited: 'Invited', added: 'Added', nothing: 'Nothing changed' };
 /** Whether all a card set out to do was so already. */
@@ -68,7 +70,7 @@ const wordOf = (item) => {
   const part = item.parts?.[0];
   const acts = [part, ...(part?.facts ?? [])].map((said) => said?.act).filter((act) => act !== undefined);
   if (item.kind === 'linear_invite' && acts.length > 0) return acts.includes('invite') ? 'Invited' : 'Added';
-  return DONE[item.kind] ?? '1 action done';
+  return SENT_TO_DEVELOPER[part?.what] ?? DONE[item.kind] ?? '1 action done';
 };
 /** The actions of an ended card: as the server tells them, else the steps it was to run, under the state of the card. */
 const outcomesOf = (item) => {

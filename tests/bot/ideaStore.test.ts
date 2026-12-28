@@ -16,7 +16,7 @@ beforeEach(async () => {
 });
 
 function idea(title: string, at: Date = T0): NewIdea {
-  return { createdAt: at, askerId: 42, chatId: 42, tier: 'member', title, summary: `${title} summary` };
+  return { createdAt: at, askerId: 42, chatId: 42, tier: 'member', kind: 'idea', title, summary: `${title} summary` };
 }
 
 describe('idea decisions', () => {

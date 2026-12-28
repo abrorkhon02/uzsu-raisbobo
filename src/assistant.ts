@@ -981,7 +981,7 @@ export class Assistant {
       const told = turn.context.turn?.scheduled === true ? sourced.text.replace(NOTHING_NEW_MARK, '').trim() : sourced.text;
       // Before the marks are read, so that their places are those of the text every surface shows.
       cited = citations.read(readableEmails(told));
-      const text = cited.text;
+      const text = turn.context.turn?.ideaCardPosted === true ? withoutNotSent(cited.text) : cited.text;
       // Silence hides everything from the person, so it takes a look-up, none that failed or was left out, and no answer held back. Anything else is a failed run.
       if (turn.context.turn?.quiet === true && told !== sourced.text.trim() && !/[\p{L}\p{N}]/u.test(text)) {
         const whole = firstAnswer === undefined && (lookedUp || searchedInTurn) && failedTools === lookups.repaired && !lookups.searchFailed && !lookups.summaryHeld;
@@ -1755,6 +1755,17 @@ function isNotDone(line: string): boolean {
   const bare = line.trim().replace(/^[-*]\s+/, '').replace(/^(\*\*|__)/, '');
   return bare.startsWith(NOT_DONE_PREFIX) || bare.startsWith(NOT_DONE_BOLD) || bare.startsWith(NOT_DONE_UNDERSCORE);
 }
+
+/** The developer, as an answer names them in the languages Rais answers in. */
+const DEVELOPER_WORD = /(?<!\p{L})(?:dev|developers?|разработчик\p{L}*|dasturchi\p{L}*)(?!\p{L})/iu;
+
+/** The reply without a "Not done:" line about the developer: in a turn whose card sends to them, that line is wrong. */
+const withoutNotSent = (reply: string): string =>
+  reply
+    .split('\n')
+    .filter((line) => !(isNotDone(line) && DEVELOPER_WORD.test(line)))
+    .join('\n')
+    .trim();
 
 /** The answer split into its "Not done:" lines (`isNotDone`), kept as written, and the rest. */
 function splitNotDone(text: string): { notDone: string; rest: string } {

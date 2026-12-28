@@ -460,6 +460,9 @@ export const OFFICER_TOOL_REFUSAL =
 /** What an officer hears back for a Linear tool when their Telegram account is not linked to a Linear user in the register. */
 export const OFFICER_UNLINKED =
   'This person is not linked to a Linear account in the register, so Linear is not available to them. Tell them to ask leadership to link their Linear account. Nothing was read or changed.';
+/** The same while the developer can be reached. */
+export const OFFICER_UNLINKED_REPORT =
+  'This person\'s Linear account is not connected yet, so you cannot read Linear for them. Say so in one sentence and that you can tell the person who looks after it; when they agree, call propose_idea with kind report. Nothing was read or changed.';
 
 /** What an officer hears back for a Linear change over the daily cap; no card is posted. */
 /** The four Linear lists in a group chat that names no Linear teams in the access register. */
@@ -894,6 +897,10 @@ export class ToolRunner {
     }
   }
 
+  private officerUnlinked(): string {
+    return this.options.ideasInbox === true ? OFFICER_UNLINKED_REPORT : OFFICER_UNLINKED;
+  }
+
   /**
    * Why a tool of this person's tier is missing from their turn, in the words the model gets; null for a tool the person
    * may not know about, and for one whose absence has no reason of its own.
@@ -902,7 +909,7 @@ export class ToolRunner {
     if (context.turn?.followUpContext !== undefined) return null;
     const officer = context.tier === 'member' && context.officer === true;
     if (context.tier === 'member' && !(officer ? OFFICER_TOOLS : MEMBER_TOOLS).has(name)) return null;
-    if (officer && OFFICER_LINEAR_TOOLS.has(name)) return OFFICER_UNLINKED;
+    if (officer && OFFICER_LINEAR_TOOLS.has(name)) return this.officerUnlinked();
     if (CALENDAR_TOOL_NAMES.has(name)) return MEETINGS_OFF;
     if (name === 'search_mail' || name === 'get_mail') return this.options.mail ? NO_MAILBOX : MAIL_OFF;
     if (name === 'open_my_details' || name === 'list_missing_details') return DETAILS_OFF;
@@ -1073,7 +1080,7 @@ export class ToolRunner {
     const scope = (await this.options.officers?.forTelegram(context.askerId, { fresh: LINEAR_WRITE_TOOLS.has(name) })) ?? null;
     if (scope === null) {
       this.options.logger.info({ event: 'officer_linear_unlinked', tool: name }, 'officer has no linked Linear account');
-      return fail(OFFICER_UNLINKED);
+      return fail(this.officerUnlinked());
     }
     if (STATUS_TOOL_NAMES.has(name)) return this.statusTool(name, input, context, scope);
     if (!LINEAR_WRITE_TOOLS.has(name)) return await this.readLinear(name, input, context.askerId, scope, context);
@@ -2311,7 +2318,7 @@ export class ToolRunner {
     // Taken before the card goes up, and given back when it could not.
     if (turn !== undefined) turn.ideaCardPosted = true;
     const tier = context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member';
-    const outcome = await this.post({ kind: 'send_idea', title: input.title, summary: input.summary, tier }, context);
+    const outcome = await this.post({ kind: 'send_idea', about: input.kind, title: input.title, summary: input.summary, tier }, context);
     if (outcome.isError && turn !== undefined) turn.ideaCardPosted = false;
     return outcome;
   }

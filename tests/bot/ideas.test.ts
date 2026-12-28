@@ -61,8 +61,8 @@ async function ideas(status?: 'new' | 'taken' | 'skipped') {
   return h.rawStore.listIdeas({ ...(status === undefined ? {} : { status }), limit: 50 });
 }
 
-async function seed(store: Store, title: string, minutesAgo: number, askerId = TG.member.id, summary = `${title} summary`) {
-  return store.createIdea({ createdAt: new Date(START_TIME.getTime() - minutesAgo * 60_000), askerId, chatId: askerId, tier: 'member', title, summary });
+async function seed(store: Store, title: string, minutesAgo: number, askerId = TG.member.id, summary = `${title} summary`, kind: 'idea' | 'fault' | 'report' = 'idea') {
+  return store.createIdea({ createdAt: new Date(START_TIME.getTime() - minutesAgo * 60_000), askerId, chatId: askerId, tier: 'member', kind, title, summary });
 }
 
 describe('the idea card', () => {
@@ -76,7 +76,43 @@ describe('the idea card', () => {
     const stored = await ideas();
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({ title: TITLE, summary: SUMMARY, status: 'new', askerId: OWNER.id, tier: 'exec', notifiedAt: null });
-    expect(h.tg.message(card.chatId, card.messageId).text).toContain('Sent to the developer.');
+    expect(h.tg.message(card.chatId, card.messageId).text).toContain('Idea sent to the developer.');
+  });
+
+  it.each([
+    ['fault', 'Send this fault to the developer?', 'Fault sent to the developer.'],
+    ['report', 'Send this report to the developer?', 'Report sent to the developer.'],
+  ])('names a %s on the card, stores its kind and says what was sent', async (kind, header, sentLine) => {
+    h.model.script(tool('propose_idea', { kind, title: TITLE, summary: SUMMARY }), text('Offered.'));
+    await h.send(privateText(OWNER, 'send this to the developer'));
+    const card = h.tg.cardsIn(OWNER.id).at(-1)!;
+    expect(card.text).toContain(header);
+
+    await h.press(OWNER, card, DO_IT);
+
+    expect((await ideas()).map((idea) => idea.kind)).toEqual([kind]);
+    expect(h.tg.message(card.chatId, card.messageId).text).toContain(sentLine);
+  });
+
+  /** Everything the chat shows of a turn that put the card up and then wrote `words`. */
+  async function beside(words: string): Promise<string> {
+    h.model.script(tool('propose_idea', { kind: 'report', title: TITLE, summary: SUMMARY }), text(words));
+    await h.send(privateText(TG.member, 'send the summary of this situation to the dev'));
+    return h.tg.messagesTo(TG.member.id).map((call) => h.tg.message(TG.member.id, call.messageId!).text).join('\n');
+  }
+
+  it.each([
+    'Not done: sending the summary to the developer, since I have no way to reach them directly.',
+    'Не сделано.\nNot done: отправить это разработчику, у меня нет способа связаться с ним.',
+  ])('never says beside the card that sending to the developer was not done', async (words) => {
+    const shown = await beside(words);
+
+    expect(shown).toContain('Send this report to the developer?');
+    expect(shown).not.toContain('Not done');
+  });
+
+  it('keeps a not done line about something else beside the card', async () => {
+    expect(await beside('Not done: booking a train, no tool of mine does that.')).toContain('Not done: booking a train');
   });
 
   it('stores nothing when the asker declines', async () => {
@@ -164,7 +200,7 @@ describe('the digest', () => {
 
     expect(api.sent).toHaveLength(1);
     expect(api.sent[0]!.chatId).toBe(OWNER.id);
-    expect(api.sent[0]!.text).toContain('<b>New ideas (2)</b>');
+    expect(api.sent[0]!.text).toContain('<b>Ideas (2)</b>');
     expect(api.sent[0]!.text).toContain('<b>1. Alpha idea</b>');
     expect(api.sent[0]!.text).toContain('<b>2. Beta idea</b>');
     const all = await store.listIdeas({ limit: 10 });
@@ -172,6 +208,20 @@ describe('the digest', () => {
 
     expect(await run()).toBe(false);
     expect(api.sent).toHaveLength(1);
+  });
+
+  it.each([
+    [['fault'], '<b>Fault</b>\n\n<b>1. Alpha</b>'],
+    [['report', 'report'], '<b>Reports (2)</b>\n\n<b>1. Alpha</b>'],
+    [['fault', 'idea'], '<b>Faults and ideas (2)</b>\n\n<b>1. Fault: Alpha</b>'],
+  ] as const)('starts the message with what was sent: %j', async (kinds, start) => {
+    const store = await makeStore();
+    const api = new FakeApi();
+    for (const [at, kind] of kinds.entries()) await seed(store, at === 0 ? 'Alpha' : 'Beta', 30 - at, TG.member.id, 'Words.', kind);
+
+    await runIdeasDigestTick({ store, api: api as never, logger: createLogger('silent'), clock: () => START_TIME, ownerId: OWNER.id });
+
+    expect(api.sent[0]!.text.slice(0, start.length)).toBe(start);
   });
 
   it('sends nothing before 09:00 Berlin and leaves the day for the 09:00 tick', async () => {
@@ -199,7 +249,7 @@ describe('the digest', () => {
     const body = api.sent[0]!.text;
     const blocks = [...body.matchAll(/<b>\d+\. /g)].length;
     expect(blocks).toBe(11);
-    expect(body.startsWith('<b>New ideas (11)</b>')).toBe(true);
+    expect(body.startsWith('<b>Ideas (11)</b>')).toBe(true);
   });
 });
 
@@ -319,7 +369,7 @@ describe('the idea card payload', () => {
     const card = h.tg.cardsIn(OWNER.id).at(-1)!;
     const id = card.buttons.find((b) => b.text === DO_IT)!.data!.split(':')[2]!;
 
-    expect((await h.rawStore.getPending(id))!.payload).toEqual({ kind: 'send_idea', title: TITLE, summary: SUMMARY, tier: 'exec' });
+    expect((await h.rawStore.getPending(id))!.payload).toEqual({ kind: 'send_idea', about: 'idea', title: TITLE, summary: SUMMARY, tier: 'exec' });
   });
 });
 

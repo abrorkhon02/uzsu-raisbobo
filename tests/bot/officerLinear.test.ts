@@ -138,13 +138,21 @@ describe('officer compact rows', () => {
 });
 
 describe('an officer without a Linear link', () => {
+  it('has a report to the developer offered in place of the leadership', async () => {
+    const { h } = await officerHarness({ linked: false });
+    await ask(h, { name: 'list_issues', input: {} });
+
+    const system = JSON.stringify(h.model.requests[0]!.system);
+    expect(system).toContain('you can tell the person who looks after it');
+    expect(system).not.toContain('ask leadership to link their Linear account');
+  });
+
   it('is offered no Linear tool and is refused if one is called anyway', async () => {
     const { h, linear } = await officerHarness({ linked: false });
     await ask(h, { name: 'list_issues', input: {} });
 
     expect(toolNames(h, 0)).toEqual(['search_knowledge', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'propose_idea', 'load_tools', 'forget_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'whats_new', 'read_google_file']);
-    expect(JSON.stringify(h.model.requests[0]!.system)).toContain('ask leadership to link their Linear account');
-    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: '{"error":"This person is not linked to a Linear account in the register, so Linear is not available to them. Tell them to ask leadership to link their Linear account. Nothing was read or changed."}' });
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: '{"error":"This person\'s Linear account is not connected yet, so you cannot read Linear for them. Say so in one sentence and that you can tell the person who looks after it; when they agree, call propose_idea with kind report. Nothing was read or changed."}' });
     expect(linear.reads).toEqual([]);
   });
 });

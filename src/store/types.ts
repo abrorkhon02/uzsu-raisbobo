@@ -619,9 +619,13 @@ export interface NewDevMessage {
 export type IdeaTier = 'exec' | 'officer' | 'member';
 export type IdeaStatus = 'new' | 'taken' | 'skipped';
 
-/** A feature idea Rais sent to the developer when its asker pressed the card. */
+/** What a person sent to the developer. All three go one way, through the idea box. */
+export type IdeaKind = 'idea' | 'fault' | 'report';
+
+/** An idea, a fault or a report Rais sent to the developer when its asker pressed the card. */
 export interface Idea {
   id: string;
+  kind: IdeaKind;
   createdAt: Date;
   askerId: number;
   chatId: number;
@@ -634,7 +638,7 @@ export interface Idea {
   notifiedAt: Date | null;
 }
 
-export type NewIdea = Pick<Idea, 'createdAt' | 'askerId' | 'chatId' | 'tier' | 'title' | 'summary'>;
+export type NewIdea = Pick<Idea, 'createdAt' | 'askerId' | 'chatId' | 'tier' | 'kind' | 'title' | 'summary'>;
 
 export interface IdeaFilter {
   status?: IdeaStatus;

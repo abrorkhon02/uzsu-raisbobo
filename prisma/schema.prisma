@@ -695,13 +695,14 @@ model ChatReminder {
   @@map("chat_reminders")
 }
 
-// A feature idea Rais sent to the developer on a person's press. Decided rows are deleted after 180 days.
+// A feature idea, a fault or a report Rais sent to the developer on a person's press. Decided rows are deleted after 180 days.
 model Idea {
   id         String    @id @db.Uuid
   createdAt  DateTime  @map("created_at") @db.Timestamptz(3)
   askerId    BigInt    @map("asker_id")
   chatId     BigInt    @map("chat_id")
   tier       String    @db.VarChar(8)
+  kind       String    @default("idea") @db.VarChar(8)
   title      String    @db.VarChar(80)
   summary    String    @db.VarChar(600)
   status     String    @db.VarChar(8)

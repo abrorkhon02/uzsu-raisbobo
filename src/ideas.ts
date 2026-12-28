@@ -3,9 +3,11 @@ import type { MiddlewareFn } from 'grammy';
 import { berlinDate, berlinHour, type Clock } from './clock';
 import type { BotContext } from './bot/context';
 import { logError, type Logger } from './logger';
+import { IDEA_NAMES } from './copy';
 import { notModified } from './services/batchPages';
-import type { Idea, Store } from './store/types';
+import type { Idea, IdeaKind, Store } from './store/types';
 import { escapeHtml, truncate, visibleLength } from './text';
+import { joinedNames } from './tools/assignee';
 
 /** How often the digest job checks whether it is due. */
 export const IDEAS_DIGEST_INTERVAL_MS = 5 * 60 * 1000;
@@ -25,8 +27,17 @@ export function ideasDigestKey(date: string): string {
 }
 
 export const ideaCopy = {
-  digestHeader: (count: number): string => (count === 1 ? 'New idea' : `New ideas (${count})`),
-  ideasHeader: 'New ideas',
+  /** What the message holds, first word first: "Fault", "Reports (2)", "Faults and ideas (3)". */
+  digestHeader: (ideas: readonly Pick<Idea, 'kind'>[]): string => {
+    const kinds = sortsOf(ideas);
+    const one = ideas.length === 1;
+    const words = kinds.map((kind, at) => `${at === 0 ? IDEA_NAMES[kind] : IDEA_NAMES[kind].toLowerCase()}${one ? '' : 's'}`);
+    return one ? words[0]! : `${joinedNames(words, 'and')} (${ideas.length})`;
+  },
+  ideasHeader: (ideas: readonly Pick<Idea, 'kind'>[]): string => {
+    const kinds = sortsOf(ideas);
+    return kinds.every((kind) => kind === 'idea') ? 'New ideas' : `New ${joinedNames(kinds.map((kind) => `${IDEA_NAMES[kind].toLowerCase()}s`), 'and')}`;
+  },
   decidedHeader: 'Decided',
   none: 'No ideas yet.',
   take: (n: number): string => `Take ${n}`,
@@ -39,6 +50,9 @@ export const ideaCopy = {
 } as const;
 
 const CALLBACK = /^idea:(take|skip):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+
+/** The kinds among `ideas`, in the order they first come. */
+const sortsOf = (ideas: readonly Pick<Idea, 'kind'>[]): IdeaKind[] => [...new Set(ideas.map((idea) => idea.kind))];
 
 /** The callback data of a Take or Skip button. */
 export function ideaCallbackData(action: 'take' | 'skip', id: string): string {
@@ -58,10 +72,11 @@ async function askerName(store: Pick<Store, 'findRegisterPersonByContact'>, logg
   }
 }
 
-async function newBlock(store: IdeaStore, logger: Logger, idea: Idea, n: number): Promise<string> {
+/** `named` puts the kind before the title, for a message that holds more than one kind. */
+async function newBlock(store: IdeaStore, logger: Logger, idea: Idea, n: number, named: boolean): Promise<string> {
   const who = await askerName(store, logger, idea.askerId);
   return [
-    `<b>${n}. ${escapeHtml(idea.title)}</b>`,
+    `<b>${n}. ${named ? `${IDEA_NAMES[idea.kind]}: ` : ''}${escapeHtml(idea.title)}</b>`,
     escapeHtml(truncate(idea.summary, MAX_SUMMARY_SHOWN)),
     `${escapeHtml(who)}, ${berlinDate(idea.createdAt)}`,
   ].join('\n');
@@ -76,17 +91,18 @@ interface Rendered {
 
 /**
  * The message of `ideas` with a Take and a Skip button each, then the `decided` lines, as many whole rows as fit one
- * Telegram message by their visible length. Nothing is cut inside a row. The header is given the number of ideas
+ * Telegram message by their visible length. Nothing is cut inside a row. The header is given the ideas
  * shown; its length for every idea offered is what the rows are measured against.
  */
-async function renderNew(store: IdeaStore, logger: Logger, header: (shown: number) => string, ideas: readonly Idea[], decided: readonly string[]): Promise<Rendered> {
+async function renderNew(store: IdeaStore, logger: Logger, header: (ideas: readonly Idea[]) => string, ideas: readonly Idea[], decided: readonly string[]): Promise<Rendered> {
   const keyboard = new InlineKeyboard();
   const shown: Idea[] = [];
   const blocks: string[] = [];
   const offered = ideas.slice(0, MAX_NEW_SHOWN);
-  let size = visibleLength(header(offered.length));
+  let size = visibleLength(header(offered));
+  const named = sortsOf(offered).length > 1;
   for (const idea of offered) {
-    const block = await newBlock(store, logger, idea, shown.length + 1);
+    const block = await newBlock(store, logger, idea, shown.length + 1, named);
     const blockSize = visibleLength(block) + 2;
     if (shown.length > 0 && size + blockSize > MAX_MESSAGE_CHARS) break;
     blocks.push(block);
@@ -97,7 +113,7 @@ async function renderNew(store: IdeaStore, logger: Logger, header: (shown: numbe
     keyboard.text(ideaCopy.take(n), ideaCallbackData('take', idea.id)).text(ideaCopy.skip(n), ideaCallbackData('skip', idea.id));
   }
   if (shown.length === 0) size = 0;
-  const parts = blocks.length > 0 ? [`<b>${escapeHtml(header(shown.length))}</b>`, ...blocks] : [];
+  const parts = blocks.length > 0 ? [`<b>${escapeHtml(header(shown))}</b>`, ...blocks] : [];
   const rows: string[] = [];
   let restSize = visibleLength(ideaCopy.decidedHeader) + 2;
   for (const line of decided) {
@@ -201,7 +217,7 @@ export function ideasComposer(options: IdeasComposerOptions): MiddlewareFn<BotCo
         .sort((a, b) => (b.decidedAt?.getTime() ?? 0) - (a.decidedAt?.getTime() ?? 0))
         .slice(0, DECIDED_IDEAS_SHOWN);
       const lines = decided.map((idea) => `${idea.status === 'taken' ? 'Taken' : 'Skipped'}: ${escapeHtml(idea.title)}`);
-      const rendered = await renderNew(store, logger, () => ideaCopy.ideasHeader, fresh, lines);
+      const rendered = await renderNew(store, logger, ideaCopy.ideasHeader, fresh, lines);
       if (rendered.text === '') {
         await ctx.reply(ideaCopy.none);
         return;
