@@ -1,7 +1,7 @@
 // A picture in full: over the whole window on a dark ground, fitted, from the file the page holds. Two fingers or a
 // double tap zoom it, a swipe or the arrow keys go to the next one, and a tap beside it closes it.
 
-import { el, icon, keepsVertical } from './common.js?v=2f7bc57fc039';
+import { el, icon, keepsVertical } from './common.js?v=4c34d4c7f64a';
 import { takeOff } from './motion.js?v=ffc0f527e727';
 
 const DOUBLE_ZOOM = 2.5;

@@ -1,9 +1,9 @@
 // A tap on a link to a Linear task or a Notion page in the chat: the server says whether the app can show it to this
 // person, and if it can, a window offers both ways. Answers are held in memory only, and no address is logged.
 
-import { icon } from './common.js?v=2f7bc57fc039';
-import { askBrowser, askChoice, openLink, opensInApp } from './links.js?v=f77ae4bfa27e';
-import { statusMark } from './taskParts.js?v=b5ba5ef28c1a';
+import { icon } from './common.js?v=4c34d4c7f64a';
+import { askBrowser, askChoice, openLink, opensInApp } from './links.js?v=32f0c3e17614';
+import { statusMark } from './taskParts.js?v=100ac097b8ad';
 
 /** How long the server may take before the link opens in the browser like any other. */
 const WAIT_MS = 2500;

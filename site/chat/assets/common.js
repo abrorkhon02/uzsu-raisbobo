@@ -21,6 +21,27 @@ export function icon(name, size = 20, width = '1.75') {
   };
 }
 
+/** The one button under a load that failed: a reload arrow named "Try again". press.css holds its look. */
+export const reloadButton = (attrs = {}) => el('button', { class: 'reload', type: 'button', 'aria-label': 'Try again', ...attrs }, icon('retry'));
+
+/**
+ * Turns a reload button until `load` has settled; a press meanwhile does nothing. Where the load takes the button
+ * away and the focus with it, `lost()` gives the focus its next place.
+ */
+export async function reloading(button, load, lost) {
+  if (button.getAttribute('aria-busy') === 'true') return;
+  button.setAttribute('aria-busy', 'true');
+  button.setAttribute('aria-disabled', 'true');
+  try {
+    await load();
+  } finally {
+    button.removeAttribute('aria-busy');
+    button.removeAttribute('aria-disabled');
+    const active = button.ownerDocument.activeElement;
+    if ((!button.isConnected || button.hidden) && (active === button || active === button.ownerDocument.body)) lost?.();
+  }
+}
+
 /** A centred state, such as not available or failed to load: the icon tile, the title and what follows it. */
 export function centered(glyph, title, more = []) {
   return [el('div', { class: 'bigtile', 'aria-hidden': 'true' }, glyph), el('h2', null, title), ...more];

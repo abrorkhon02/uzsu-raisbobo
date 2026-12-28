@@ -3,8 +3,8 @@
 // while their view is open: none is stored, logged or put into the address, and they reach the page only as a field value
 // or a text node.
 
-import { el, icon, keepsOpen, keepsVertical } from './common.js?v=2f7bc57fc039';
-import { FADE, HOLDS_KEY, LIMIT, NOT_SENT, TOO_LONG, button, caller, countryName, dayOf, field, kindOf, line, make, movement, pageHead, question } from './feedbackShared.js?v=c2370396022e';
+import { el, icon, keepsOpen, keepsVertical, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { FADE, HOLDS_KEY, LIMIT, NOT_SENT, TOO_LONG, button, caller, countryName, dayOf, field, kindOf, line, make, movement, pageHead, question } from './feedbackShared.js?v=6d6645595df5';
 
 /** Where a case stands, in the words and icons its sender reads. */
 const STATES = {
@@ -114,7 +114,7 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
     el('div', { class: 'mloading', 'aria-busy': 'true', 'aria-label': 'Loading' }, el('ul', { class: 'fbcases' }, ...[0, 1, 2].map(() => el('li', { class: 'msk' }))));
 
   const lost = (words, retry) =>
-    el('div', { class: 'mcenter', ...(retry === null ? {} : { role: 'alert' }) }, el('p', null, words), ...(retry === null ? [] : [button('mb sec', retry, ['Try again'])]));
+    el('div', { class: 'mcenter', ...(retry === null ? {} : { role: 'alert' }) }, el('p', null, words), ...(retry === null ? [] : [reloadButton({ 'data-action': retry })]));
 
   const caseRow = (action, id, glyph, head, under) =>
     el(
@@ -248,11 +248,14 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
 
   /* ---- The list and the case ---- */
 
-  const loadList = async () => {
+  /** With `again` the failed read stands, its button turning, until the answer. */
+  const loadList = async (again = false) => {
     const turn = ++listTurn;
-    // The rows of the last visit stand while they are asked for again.
-    if (state.list.status !== 'ok') state.list = { status: 'loading', cases: [] };
-    drawList();
+    if (!again) {
+      // The rows of the last visit stand while they are asked for again.
+      if (state.list.status !== 'ok') state.list = { status: 'loading', cases: [] };
+      drawList();
+    }
     const reply = await call('cases');
     if (turn !== listTurn) return;
     if (reply.status === 200 && Array.isArray(reply.body?.cases)) state.list = { status: 'ok', cases: reply.body.cases };
@@ -260,10 +263,12 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
     drawList();
   };
 
-  const loadCase = async () => {
+  const loadCase = async (again = false) => {
     const turn = ++caseTurn;
-    state.shown = { status: 'loading', case: null };
-    drawCase();
+    if (!again) {
+      state.shown = { status: 'loading', case: null };
+      drawCase();
+    }
     const reply = await call('case', state.proof);
     if (turn !== caseTurn) return;
     const shown = caseOf(reply);
@@ -559,8 +564,8 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
 
   const actions = {
     'fbc-back': () => back(),
-    'fbc-reload': () => loadList(),
-    'fbc-again': () => loadCase(),
+    'fbc-reload': (id, target) => reloading(target, () => loadList(true)),
+    'fbc-again': (id, target) => reloading(target, () => loadCase(true)),
     'fbc-case': (id) => openCase(id),
     'fbc-key': () => {
       push('key');
@@ -577,7 +582,7 @@ export function feedbackCases({ root, behind, home, api, reduced, toast, opened,
   const onClick = (event) => {
     const target = event.target.closest('[data-action]');
     if (target === null || target.getAttribute('aria-disabled') === 'true') return;
-    actions[target.dataset.action]?.(target.dataset.id);
+    actions[target.dataset.action]?.(target.dataset.id, target);
   };
   for (const node of [page, ask]) node.addEventListener('click', onClick);
 

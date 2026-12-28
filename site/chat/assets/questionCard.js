@@ -3,11 +3,11 @@
 // on. Each change goes to the server, which checks everything again and rewrites the card; until the check brings that
 // card, Send waits. A name is somebody's writing and reaches the page as text only.
 
-import { glyph, make } from './formSheet.js?v=1ad84c877807';
-import { paintProgress } from './files.js?v=bedcff5934eb';
-import { mount } from './markdown.js?v=bd8a839c7102';
-import { cardFileTree, chosenFiles } from './questionFiles.js?v=4e42a4cf2bd0';
-import { taskSurface } from './taskSurface.js?v=20063a84b72f';
+import { glyph, make } from './formSheet.js?v=e77db784ea3c';
+import { paintProgress } from './files.js?v=cfae48d0ae43';
+import { mount } from './markdown.js?v=d7fb17a88e45';
+import { cardFileTree, chosenFiles } from './questionFiles.js?v=e368cce8557e';
+import { taskSurface } from './taskSurface.js?v=14d0e8bd12ce';
 
 const MOST_FILES = 5;
 /** A card that is not drawn anew this long after its change was taken can be pressed again. */
@@ -34,9 +34,10 @@ export function questionCards({ root, api, upload, reduced, webApp, say, changed
 
   const surface = taskSurface({ root, reduced, webApp, moved: () => moved() });
 
-  const load = async () => {
+  /** With `again` the failed read stands until the answer. */
+  const load = async (again = false) => {
     if (known?.people !== undefined) return;
-    known = {};
+    if (!again) known = {};
     const reply = await api.routine('question_people', {});
     known = reply.status === 200 && Array.isArray(reply.body?.people) ? { people: reply.body.people } : { failed: true, limited: reply.status === 429, line: 'Couldn’t load the people' };
     if (reply.status === 200) most = reply.body.most ?? most;
@@ -114,9 +115,9 @@ export function questionCards({ root, api, upload, reduced, webApp, say, changed
       value: () => chosen,
       // Who is on the card can always be taken off, also when the list does not name them.
       choices: () => (known?.people === undefined ? (known ?? {}) : { people: [...record.data.people.filter((person) => !known.people.some((other) => other.id === person.id)), ...known.people] }),
-      load: () => {
-        known = null;
-        void load();
+      load: ({ again = false } = {}) => {
+        if (!again) known = null;
+        return load(again);
       },
       pick: (_kind, value) => {
         const id = Number(value);

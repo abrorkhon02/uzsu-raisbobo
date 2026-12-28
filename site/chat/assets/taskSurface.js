@@ -2,13 +2,14 @@
 // choice beside it; else a sheet holds the menu, and a choice takes its place with a way back. The same choices open
 // alone from a chip. It asks its `subject` what may be chosen and what stands now, and tells it what was picked.
 
-import { dayOf } from './feedbackShared.js?v=c2370396022e';
-import { glyph, make, sheetFrame } from './formSheet.js?v=1ad84c877807';
-import { mount } from './markdown.js?v=bd8a839c7102';
+import { reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { dayOf } from './feedbackShared.js?v=6d6645595df5';
+import { glyph, make, sheetFrame } from './formSheet.js?v=e77db784ea3c';
+import { mount } from './markdown.js?v=d7fb17a88e45';
 import { appear, spendTap, takeOff } from './motion.js?v=ffc0f527e727';
-import { plain } from './taskFilter.js?v=bb27ff404cca';
+import { plain } from './taskFilter.js?v=d7d5e6e03ab0';
 import { glide, menuAim } from './taskMotion.js?v=f3947cf0610c';
-import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=b5ba5ef28c1a';
+import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=100ac097b8ad';
 
 export const KINDS = ['state', 'priority', 'assignee', 'due', 'labels'];
 export const KIND_NAMES = { state: 'Status', priority: 'Priority', assignee: 'Assignee', due: 'Deadline', labels: 'Labels', team: 'Team', people: 'People' };
@@ -56,13 +57,18 @@ export function chipNode(kind, subject, { label, cls = '' } = {}) {
 }
 
 const wait = (rows) => [make('div', { class: 'mloading rlist ta-wait', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...Array.from({ length: rows }, () => span('msk')))];
+const retryButton = () => {
+  const node = mount(document, reloadButton());
+  node.setAttribute('data-retry', '');
+  return node;
+};
 /** What stands in place of a choice: a read that failed can be asked again, a task that is gone only closed. */
 const failure = ({ gone, limited, line }) => [
   make(
     'div',
     { class: 'ta-fail', role: 'alert' },
     make('p', {}, gone ? GONE_LINE : limited ? LIMIT_LINE : (line ?? 'Linear did not answer')),
-    make('button', { type: 'button', class: 'mb sec', [gone ? 'data-close' : 'data-retry']: '' }, gone ? 'Close' : 'Try again'),
+    gone ? make('button', { type: 'button', class: 'mb sec', 'data-close': '' }, 'Close') : retryButton(),
   ),
 ];
 const separator = () => make('div', { class: 'ta-sep', role: 'separator' });
@@ -284,12 +290,14 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     if (open === null || at === null || !open.holder.contains(at)) return null;
     const { kind, value, run } = at.dataset;
     if (at.getAttribute('type') === 'search') return null;
-    return { inSub: at.closest('.ta-sub') !== null, kind, value, run, date: at.classList.contains('ta-date') };
+    return { inSub: at.closest('.ta-sub') !== null, kind, value, run, date: at.classList.contains('ta-date'), retry: at.hasAttribute('data-retry') };
   };
   const refocus = (mark) => {
     if (mark === null) return;
     const within = mark.inSub && open.panel !== undefined ? open.panel : open.holder;
-    const found = mark.date ? within.querySelector('.ta-date') : [...within.querySelectorAll('button')].find((node) => node.dataset.kind === mark.kind && node.dataset.value === mark.value && node.dataset.run === mark.run);
+    // The reload button of a failed read has no kind or value of its own to be told by.
+    const alone = mark.retry ? '[data-retry]' : mark.date ? '.ta-date' : null;
+    const found = alone !== null ? within.querySelector(alone) : [...within.querySelectorAll('button')].find((node) => node.dataset.kind === mark.kind && node.dataset.value === mark.value && node.dataset.run === mark.run);
     // Focusing what has the focus already would end what is being typed into a date field.
     if (found !== document.activeElement) found?.focus({ preventScroll: true });
   };
@@ -439,8 +447,8 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     const button = event.target.closest('button, input');
     if (button === null) return;
     if (button.hasAttribute('data-retry')) {
-      open.subject.load();
-      redraw();
+      const { subject } = open;
+      void reloading(button, () => subject.load({ again: true }), () => (open?.holder ?? open?.frame?.sheet)?.querySelector('[data-retry], [data-value], input')?.focus({ preventScroll: true }));
       return;
     }
     if (button === open.way) {

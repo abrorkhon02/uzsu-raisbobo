@@ -684,8 +684,6 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .msgs.center>*+*{margin-top:var(--s3)}
 .msgs.center h2{max-width:300px;font:600 20px/26px var(--sans);text-wrap:balance}
 .msgs.center .bigtile{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:var(--card);color:var(--muted)}
-.act{position:relative;display:inline-flex;align-items:center;gap:var(--s2);height:36px;padding:0 16px 0 12px;border:0;border-radius:18px;background:var(--soft);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 55%,var(--ground));color:var(--ink);font:600 15px/20px var(--sans);cursor:pointer}
-.act::after{content:"";position:absolute;inset:-4px 0}
 
 /* Scrim and sheet */
 .vp.ui.gate.blocked{--ground:var(--bg)}
@@ -799,6 +797,8 @@ p.note{position:absolute;z-index:6;left:0;right:0;bottom:100%;margin-inline:auto
 .sh-x::after{content:"";position:absolute;inset:-4px}
 .sh-line{display:flex;align-items:center;gap:var(--s2);min-height:44px;color:var(--muted);font:400 15px/22px var(--sans)}
 .sh-line.err{color:var(--danger);margin-top:var(--s2)}
+.sh-failed{display:flex;align-items:center;gap:var(--s3)}
+.sh-failed .sh-line{flex:1;min-width:0;margin:0}
 .sh-msg{display:flex;align-items:center;justify-content:center;gap:6px;min-height:40px;margin:var(--s2) 0 0;color:var(--danger);font:400 14px/20px var(--sans)}
 .sh-msg svg{flex:none}
 /* Over the list that grows out from behind it */
@@ -1186,9 +1186,8 @@ button.cmdtag:active{transform:scale(.97)}
 .opt[aria-selected="true"] :is(.m,.to){color:color-mix(in srgb,var(--text) 72%,var(--raise))}
 .atpanel .empty{display:flex;align-items:center;justify-content:center;min-height:56px;padding:0 16px;color:var(--muted);font:400 15px/20px var(--sans)}
 .atpanel .fail{display:flex;align-items:center;gap:12px;flex:none;min-height:56px;padding:6px 6px 6px 18px;font:500 15px/20px var(--sans)}
-.atpanel .fail svg{flex:none;color:var(--danger)}
+.atpanel .fail>svg{flex:none;color:var(--danger)}
 .atpanel .fail span{flex:1;min-width:0}
-.atpanel .fail button{flex:none;min-height:44px;padding:0 14px;border:0;border-radius:14px;background:none;color:var(--accent);font:600 15px/20px var(--sans);cursor:pointer}
 .atpanel .fail+.scroll{border-top:1px solid var(--line)}
 .atpanel .spin{display:block;width:18px;height:18px;border-radius:50%;border:2px solid color-mix(in srgb,var(--text) 20%,transparent);border-top-color:var(--text);animation:atSpin .8s linear infinite}
 @keyframes atSpin{to{transform:rotate(360deg)}}

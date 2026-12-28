@@ -166,6 +166,7 @@ describe('the People page', () => {
     const page = await app({}, () => (up ? ok(directory([TIMUR])) : { status: 500, body: null }));
     const state = () => ({
       said: list(page).querySelectorAll('[role="alert"]').map((node) => node.textContent),
+      retry: list(page).querySelector('[data-action="pp-retry"]')?.getAttribute('aria-label'),
       names: names(page),
       controls: [!page.find('.tkchips', list(page)).hidden, !page.find('.search', list(page)).hidden],
     });
@@ -177,8 +178,8 @@ describe('the People page', () => {
     await reopen(page);
 
     expect([first, state()]).toEqual([
-      { said: ['Couldn’t loadTry again'], names: [], controls: [false, false] },
-      { said: ['Couldn’t loadTry again'], names: ['Timur Rakhimov'], controls: [true, true] },
+      { said: ['Couldn’t load'], retry: 'Try again', names: [], controls: [false, false] },
+      { said: ['Couldn’t load'], retry: 'Try again', names: ['Timur Rakhimov'], controls: [true, true] },
     ]);
   });
 

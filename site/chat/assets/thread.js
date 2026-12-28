@@ -2,12 +2,12 @@
 // own list and composer. Here: which thread an answer has, the way in and back, the answer block, the line under an
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
-import { centered, el, icon } from './common.js?v=2f7bc57fc039';
-import { cutTitle } from './conversations.js?v=3e4684da8ba6';
-import { byAge } from './sync.js?v=7c950db9a152';
-import { cards, keyLinks, withCopy } from './markdown.js?v=bd8a839c7102';
-import { sourceRow } from './sources.js?v=03f648bb7bea';
-import { answerText } from './quote.js?v=2dbdaa3ddb73';
+import { centered, el, icon, reloadButton } from './common.js?v=4c34d4c7f64a';
+import { cutTitle } from './conversations.js?v=947e6297a1d8';
+import { byAge } from './sync.js?v=e5c2f525f7e7';
+import { cards, keyLinks, withCopy } from './markdown.js?v=d7fb17a88e45';
+import { sourceRow } from './sources.js?v=e6a8c5d3c2f3';
+import { answerText } from './quote.js?v=a357ccb003d7';
 import { appear, CALM_MS, CURVE, farewell } from './motion.js?v=ffc0f527e727';
 
 const IN_MS = 320;
@@ -234,8 +234,9 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
   // The answer at the top.
 
   /** Reads the answer page of a thread; a busy server is asked again, later each time, while the thread is on screen. */
-  const read = async (entry, tries = 0) => {
-    entry.source = { state: 'loading' };
+  const read = async (entry, tries = 0, again = false) => {
+    // Asked again from its button, a failed read stands until the answer.
+    if (!again) entry.source = { state: 'loading' };
     const { status, body } = await answer(entry.pageId);
     if (status === 200 && typeof body?.markdown === 'string' && typeof body.question === 'string') {
       entry.source = { state: 'ready', question: body.question, createdAt: body.createdAt, markdown: body.markdown, sources: body.sources, marks: body.marks };
@@ -245,6 +246,11 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       entry.chat.refuse(status);
       return;
     } else if (status === 503 || status === 0) {
+      // From the button too, a busy server is waited for as on the first read.
+      if (again) {
+        entry.source = { state: 'loading' };
+        if (current() === entry) redraw();
+      }
       window.setTimeout(() => {
         if (current() === entry) void read(entry, tries + 1);
         else delete entry.source;
@@ -476,7 +482,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
       if (msgs.firstElementChild !== node) msgs.insertBefore(node, msgs.firstElementChild);
     } else if (entry.source?.state === 'failed' && entry.id === null && state.rows.length === 0) {
       msgs.className = 'msgs center';
-      msgs.replaceChildren(...build(centered(icon('alert', 28), 'Couldn’t load this answer', [el('button', { class: 'act', type: 'button', 'data-action': 'thread-retry' }, icon('retry', 18), 'Try again')])));
+      msgs.replaceChildren(...build(centered(icon('alert', 28), 'Couldn’t load this answer', [reloadButton({ 'data-action': 'thread-retry' })])));
     }
     msgs.classList.add('inthread');
   };
@@ -490,5 +496,7 @@ export function threadViews({ root, msgs, stage, composer, store, avatar, ctx, b
     return true;
   };
 
-  return { of, home, hold, covering, open, openAnswer, openFrom, back, paint, place, lines, head, words, textIn, isThread, awaits, recheck };
+  const reread = (entry) => read(entry, 0, true);
+
+  return { reread, of, home, hold, covering, open, openAnswer, openFrom, back, paint, place, lines, head, words, textIn, isThread, awaits, recheck };
 }

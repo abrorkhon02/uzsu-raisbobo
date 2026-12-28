@@ -14,9 +14,9 @@
 
 @media (prefers-reduced-motion:no-preference){
   /* round */
-  :root :is(.ib,.ab,.emo-b,.pb,.go,.composer .go,.play,.sh-x,.src-x,.rm,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.latest,.jump,.tile.up,.cite,.pcopy,.turn .pager button,.turn .rdrop,.turn .snd,.pv-b)[data-press="down"]{scale:.9}
+  :root :is(.ib,.ab,.emo-b,.pb,.go,.composer .go,.play,.sh-x,.src-x,.rm,.rowx,.search .sx,.toast .tx2,.toast .undo,.ml-u,.rb-x,.latest,.jump,.tile.up,.cite,.pcopy,.turn .pager button,.turn .rdrop,.turn .snd,.pv-b,.reload)[data-press="down"]{scale:.9}
   /* pills, words, cards */
-  :root :is(.hdr .who.chattl,.way,.tline,.ml-t,.qp,button.rx,.qblock,.sug,.act,.primary,.btn,.gr:not(.sk),.src .src-line,.fold,.foot>button.open,.turn .kard .yes,.turn .kard .no:not(.link),.turn .swap button,.lq-btn,.seepic)[data-press="down"]{scale:.97}
+  :root :is(.hdr .who.chattl,.way,.tline,.ml-t,.qp,button.rx,.qblock,.sug,.primary,.gr:not(.sk),.src .src-line,.fold,.foot>button.open,.turn .kard .yes,.turn .kard .no:not(.link),.turn .swap button,.lq-btn,.seepic)[data-press="down"]{scale:.97}
 }
 
 /* bare icons: a round fill; the radius stays while it fades */
@@ -26,7 +26,7 @@
 /* the selection popover is filled with the accent: its buttons darken what is under them */
 :root .qp[data-press="down"]{background-color:rgba(0,0,0,.16)}
 /* filled: slightly darker */
-:root :is(.go,.composer .go,.play,.sh-x,.src-x,.rm,.latest,.jump,.tile.up,.cite,button.rx,.qblock,.sug,.act,.primary,.btn,.gr:not(.sk),.turn .kard .yes,.turn .kard .no:not(.link),.lq-open,.lq-copy,.pv-b,.seepic)[data-press="down"]{filter:brightness(.9)}
+:root :is(.go,.composer .go,.play,.sh-x,.src-x,.rm,.latest,.jump,.tile.up,.cite,button.rx,.qblock,.sug,.primary,.gr:not(.sk),.turn .kard .yes,.turn .kard .no:not(.link),.lq-open,.lq-copy,.pv-b,.seepic,.reload)[data-press="down"]{filter:brightness(.9)}
 /* links in text, buttons of bare words with no room for a fill, the voice waveform */
 :root :is(a:not(.src-row),.fold,.foot>button.open,.vw,.turn .more,.turn .ask-again.link,.lq-cancel,button.lq-addr)[data-press="down"]{opacity:.6}
 
@@ -37,3 +37,12 @@
 :root .mainrow[data-press="down"]{--fill:var(--main-press)}
 :root :is(.trow.on:has(>.row[data-press="down"]),.mainrow.on[data-press="down"]){--fill:var(--mark-press)}
 :root :is(.row[data-press="down"] .rm2,.mainrow[data-press="down"] :is(.ms,.rm2)){color:var(--text)}
+
+/* The button under a load that failed, the same on every page. It turns while the load runs again. */
+.reload{display:inline-grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:color-mix(in srgb,var(--text) 9%,transparent);color:var(--text);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.reload[hidden]{display:none}
+.reload:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.reload[aria-busy]{cursor:default}
+.reload[aria-busy] svg{animation:reloadturn .8s linear infinite}
+@keyframes reloadturn{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.reload[aria-busy]{opacity:.4}.reload[aria-busy] svg{animation:none}}

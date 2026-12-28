@@ -3,10 +3,10 @@
 // Typed values go into the bodies of the calls only: never into a URL, storage or the console.
 
 import './press.js?v=28a8f0ff262c';
-import { applyTheme, caller, centered, el, icon } from './common.js?v=2f7bc57fc039';
+import { applyTheme, caller, centered, el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=a2e088128397';
 import { backSteps } from './layers.js?v=25f450368393';
-import { mount } from './markdown.js?v=bd8a839c7102';
+import { mount } from './markdown.js?v=d7fb17a88e45';
 
 /** The fields in their order on the page. The text ones are typed, the others are chosen from a list. */
 const FIELDS = ['name', 'email', 'country', 'team', 'position', 'title'];
@@ -78,8 +78,9 @@ export function createDetails({ api, draftWaiting = () => false }) {
   };
   const problem = (key, value) => (rejected[key] === value.trim() ? BAD[key] : problemOf(key, value));
 
-  const load = async () => {
-    set({ phase: 'loading' });
+  /** With `again` the failed screen stands, its button turning, until the answer. */
+  const load = async (again = false) => {
+    if (!again) set({ phase: 'loading' });
     const { status, body } = await api.get();
     if (refused(status, body)) return set({ phase: 'blocked' });
     if (status !== 200 || !isDetails(body)) return set({ phase: 'failed' });
@@ -392,7 +393,7 @@ function boot() {
   const paintGate = (blocked) => {
     const nodes = blocked
       ? centered(icon('lock', 28), 'This chat isn’t available to you.')
-      : centered(icon('alert', 28), 'Couldn’t load your details', [el('button', { class: 'act', type: 'button', 'data-action': 'reload' }, icon('retry', 18), 'Try again')]);
+      : centered(icon('alert', 28), 'Couldn’t load your details', [reloadButton({ 'data-action': 'reload' })]);
     gate.replaceChildren(...nodes.map(build));
   };
 
@@ -519,7 +520,7 @@ function boot() {
     if (action === 'close') closeApp();
     else if (action === 'settings') toSettings();
     else if (action === 'chat') location.replace(`/app${location.hash}`);
-    else if (action === 'reload') void details.load();
+    else if (action === 'reload') void reloading(event.target.closest('[data-action]'), () => details.load(true));
   });
 
   /**

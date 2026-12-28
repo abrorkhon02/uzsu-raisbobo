@@ -7,14 +7,14 @@
 // A task for several people shows who asked and, above the text, its people with who is done. Its main task, which only
 // whoever asked can open, is read only.
 
-import { el, icon } from './common.js?v=2f7bc57fc039';
-import { dayOf, movement } from './feedbackShared.js?v=c2370396022e';
-import { glyph, make } from './formSheet.js?v=1ad84c877807';
-import { linkOf, openLink } from './links.js?v=f77ae4bfa27e';
-import { mount, parseInline, readBlocks } from './markdown.js?v=bd8a839c7102';
+import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { dayOf, movement } from './feedbackShared.js?v=6d6645595df5';
+import { glyph, make } from './formSheet.js?v=e77db784ea3c';
+import { linkOf, openLink } from './links.js?v=32f0c3e17614';
+import { mount, parseInline, readBlocks } from './markdown.js?v=d7fb17a88e45';
 import { outcomeOf } from './taskChanges.js?v=464574f6068e';
-import { finePointer, initials, isFinished } from './taskParts.js?v=b5ba5ef28c1a';
-import { chipNode, presentOf } from './taskSurface.js?v=20063a84b72f';
+import { finePointer, initials, isFinished } from './taskParts.js?v=100ac097b8ad';
+import { chipNode, presentOf } from './taskSurface.js?v=14d0e8bd12ce';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;
@@ -203,7 +203,7 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
 
   const treesOf = () => {
     if (task !== null) return textAndComments(task).map(html);
-    if (failed !== null) return [el('div', { class: 'mcenter', role: 'alert' }, el('p', null, FAILURES[failed]), el('button', { class: 'mb sec', type: 'button', 'data-action': 'td-retry' }, 'Try again'))].map(html);
+    if (failed !== null) return [el('div', { class: 'mcenter', role: 'alert' }, el('p', null, FAILURES[failed]), reloadButton({ 'data-action': 'td-retry' }))].map(html);
     return [el('div', { class: 'mloading rlist', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2, 3].map(() => el('span', { class: 'msk' })))].map(html);
   };
 
@@ -371,18 +371,15 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     }
     const chip = event.target.closest('.ta-chip');
     if (chip !== null) return chip.dataset.kind === undefined ? undefined : pick(chip, chip.dataset.kind, event.detail === 0);
-    const action = event.target.closest('[data-action]')?.dataset.action;
+    const target = event.target.closest('[data-action]');
+    const action = target?.dataset.action;
     if (action === 'td-back') back();
     else if (action === 'td-more') pick(more, null, event.detail === 0);
     else if (action === 'td-send') void send();
     else if (action === 'td-done') finish();
     else if (action === 'td-ask') ask(task);
-    else if (action === 'td-retry') {
-      failed = null;
-      draw();
-      title.focus({ preventScroll: true });
-      void read();
-    }
+    // A read that failed again draws a new button, which takes the focus the old one had.
+    else if (action === 'td-retry') void reloading(target, read, () => (body.querySelector('[data-action="td-retry"]') ?? title).focus({ preventScroll: true }));
   });
   field.addEventListener('input', () => {
     drafts.set(id, Object.assign(drafts.get(id) ?? {}, { text: field.value }));

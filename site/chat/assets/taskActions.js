@@ -1,9 +1,9 @@
 // What the list and the page of a task share about changing one: what it shows and may be changed to (the call
 // `task_choices`), what a pick does, the line for what did not go through and the note with Undo.
 
-import { openLink } from './links.js?v=f77ae4bfa27e';
+import { openLink } from './links.js?v=32f0c3e17614';
 import { taskChanges } from './taskChanges.js?v=464574f6068e';
-import { isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=b5ba5ef28c1a';
+import { isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=100ac097b8ad';
 
 /** How long the note after a task left the list stays; a pointer or the focus on it holds it longer. */
 const UNDO_NOTE_MS = 10_000;
@@ -135,15 +135,16 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
   };
 
   /** Reads what may be chosen for a task; what was read before is shown meanwhile. */
-  function load(id) {
+  function load(id, { again = false } = {}) {
     const entry = read.get(id) ?? { turn: 0, data: null };
     read.set(id, entry);
-    if (entry.data?.failed) entry.data = null;
+    // Asked again from its button, a failed read stands until the answer.
+    if (entry.data?.failed && !again) entry.data = null;
     entry.turn += 1;
     entry.reading = true;
     const { turn } = entry;
     const mark = engine.mark();
-    void api.routine('task_choices', { id }).then((reply) => {
+    return api.routine('task_choices', { id }).then((reply) => {
       if (turn !== entry.turn) return;
       Object.assign(entry, { reading: false, limited: reply.status === 429 });
       if (reply.status === 200 && reply.body?.state === 'ok') Object.assign(entry, { data: reply.body, mark });
@@ -151,7 +152,7 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
       else if (reply.status === 403) {
         entry.data = { failed: true, gone: true };
         reread(id);
-      } else entry.data ??= { failed: true, limited: entry.limited };
+      } else if (entry.data === null || entry.data.failed) entry.data = { failed: true, limited: entry.limited };
       redraw();
     });
   }
@@ -162,7 +163,7 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
     if (entry?.data?.gone) return { gone: true };
     // The other choices may have come without it.
     if (typeof entry?.data?.subTasks === 'number') return entry.data.subTasks;
-    return entry === undefined || entry.reading ? null : { limited: entry.limited };
+    return entry === undefined || (entry.reading && !entry.data?.failed) ? null : { limited: entry.limited };
   };
 
   /** Whose parts go with a delete of a task for several people, once read. */
@@ -212,7 +213,7 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
       title: () => merged().title,
       value,
       choices,
-      load: () => load(id),
+      load: (options) => load(id, options),
       late: (due) => due !== null && due < today() && !isClosed(value('state').key),
       pick: (kind, picked, keyboard) => {
         const known = ready();

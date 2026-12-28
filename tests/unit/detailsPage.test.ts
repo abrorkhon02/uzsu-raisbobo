@@ -38,8 +38,8 @@ const press = (element: FakeElement, key: string): void => fire(element, 'keydow
 const errorOf = (page: Page, key: string): string => page.byId(`${key}-e`).textContent;
 const saves = (page: Page): unknown[] => page.requests.filter((request) => request.path === '/api/details/save').map((request) => request.body);
 const shown = (page: Page): string[] => ['form', 'answering', 'sent', 'done', 'gate'].filter((id) => !page.byId(id).hidden);
-/** The heading and the buttons of the screen that is up. */
-const screen = (page: Page, id: string): string[] => [page.find(id === 'gate' ? 'h2' : 'h1', page.byId(id)).textContent, ...page.byId(id).querySelectorAll('button').map((button) => button.textContent)];
+/** The heading and the buttons of the screen that is up; an icon button by its name. */
+const screen = (page: Page, id: string): string[] => [page.find(id === 'gate' ? 'h2' : 'h1', page.byId(id)).textContent, ...page.byId(id).querySelectorAll('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)];
 
 beforeEach(() => {
   vi.useFakeTimers();
