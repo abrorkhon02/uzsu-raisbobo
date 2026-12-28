@@ -73,6 +73,10 @@ const face = (person, size) => make('span', { class: `ppface pm${size}`, 'data-i
 const emptyFace = (size) => make('span', { class: `ppface ppempty pm${size}`, 'aria-hidden': 'true' }, glyph('plus', 16));
 const svg = (name, size) => mount(document, icon(name, size, '2'));
 
+/** The empty circle of a place the reader may fill, which opens the invite for it; `fill` is null where they may not. */
+const fillButton = ({ id, label }, className, ...children) => make('button', { class: className, type: 'button', 'data-action': 'pp-invite', 'data-id': id, 'aria-label': label }, ...children);
+const emptySeat = (fill, className, size) => (fill === null ? emptyFace(size) : fillButton(fill, className, emptyFace(size)));
+
 /** Puts a picture of `size` on the axis of a column, in the middle of a button `height` high. */
 const onAxis = (picture, size, height) => spot(picture, AXIS - size / 2, (height - size) / 2, size, size);
 
@@ -146,7 +150,7 @@ function teamItem(team, { me, open, id }) {
     'li',
     { class: opened ? 'pmteam pmopened' : 'pmteam' },
     make('h3', {}, toggle),
-    head === null ? emptyFace(44) : personButton(head.person, me, 'pmhead', face(head.person, 44)),
+    head === null ? emptySeat(team.fill, 'pmhead', 44) : personButton(head.person, me, 'pmhead', face(head.person, 44)),
   );
   if (!opened) return { item, height: HEAD_BOX, step: FOLDED };
   const officers = below.filter(({ rank }) => rank !== 'member');
@@ -173,7 +177,10 @@ function leadership(branch, me) {
     if (column > 1) item.classList.add('pmjoin');
     return item;
   });
-  if (leaders.length === 0) items.push(make('li', {}, make('span', { class: 'pmlead pmvacant' }, emptyFace(48), make('b', {}, branch.vacant ? 'Vacant' : 'Nobody yet'))));
+  if (leaders.length === 0) {
+    const words = [emptyFace(48), make('b', {}, branch.vacant ? 'Vacant' : 'Nobody yet')];
+    items.push(make('li', {}, branch.fill === null ? make('span', { class: 'pmlead pmvacant' }, ...words) : fillButton(branch.fill, 'pmlead pmvacant', ...words)));
+  }
   return make('ul', { class: 'pmleads', 'aria-label': 'Leadership' }, ...items);
 }
 
@@ -286,7 +293,7 @@ function wideTree(branches, { me, view, open }) {
     const name = spot(make(action === null ? 'span' : 'button', attrs, ...words), x(centre) - 60, top + 54, 120);
     const picture =
       first === undefined
-        ? spot(emptyFace(52), x(centre) - 26, top, 52, 52)
+        ? spot(emptySeat(branch.fill, 'pmnode', 52), x(centre) - 26, top, 52, 52)
         : spot(personButton(first.person, me, 'pmnode', face(first.person, 52)), x(centre) - 26, top, 52, 52);
     return [name, picture];
   };
@@ -327,11 +334,13 @@ function wideTree(branches, { me, view, open }) {
       const words = [spot(make('b', {}, team.name), EDGE, head === null && !team.vacant ? 17 : 8, NAME), spot(second, EDGE, 30, NAME)];
       const picture = onAxis(head === null ? emptyFace(40) : face(head.person, 40), 40, HEAD_HEIGHT);
       let headNode;
-      if (head === null) {
+      if (head !== null) headNode = personButton(head.person, me, 'pmcol', picture, ...words);
+      else if (team.fill !== null) headNode = fillButton(team.fill, 'pmcol', picture, ...words);
+      else {
         headNode = make('button', { class: 'pmcol', type: 'button' }, picture, ...words);
         headNode.disabled = true;
-      } else headNode = personButton(head.person, me, 'pmcol', picture, ...words);
-      headNode.setAttribute('aria-label', `${team.name}, ${head === null ? 'Vacant' : head.person.name}`);
+      }
+      if (head !== null || team.fill === null) headNode.setAttribute('aria-label', `${team.name}, ${head === null ? 'Vacant' : head.person.name}`);
       const rows = below.map(({ person }, row) => {
         const button = personButton(person, me, 'pmrow', onAxis(face(person, 28), 28, ROW_HEIGHT), spot(named('', short.get(person.key)), EDGE, 8, NAME));
         return make('li', {}, spot(button, start, top + 198 + row * STEP, BOX, ROW_HEIGHT));
@@ -347,7 +356,7 @@ function wideTree(branches, { me, view, open }) {
     const global = branches.find(({ country }) => country === 'Global');
     const first = global.leaders[0];
     const at = x(above);
-    const picture = first === undefined ? emptyFace(52) : personButton(first.person, me, 'pmnode', face(first.person, 52));
+    const picture = first === undefined ? emptySeat(global.fill, 'pmnode', 52) : personButton(first.person, me, 'pmnode', face(first.person, 52));
     const name = make('button', { class: 'pmrootname', type: 'button', 'data-action': 'pp-branch', 'data-id': 'Global' }, make('b', {}, global.name), make('span', {}, leaderLine(global)));
     items.push(make('li', {}, spot(name, at + 36, 34, 150), spot(picture, at - 26, TREE_TOP, 52, 52)));
     const stops = [above, ...centres.values()].map(x);

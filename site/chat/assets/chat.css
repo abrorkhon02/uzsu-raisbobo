@@ -2218,3 +2218,31 @@ html[data-scheme="dark"] .pcard .pa{background:color-mix(in srgb,var(--text) 10%
 .posbody .ferr{min-height:24px;padding:2px 20px 0;color:var(--danger);font:400 14px/20px var(--sans)}
 @container vp (min-width:480px){.posbody{flex:0 1 auto}}
 @media (prefers-reduced-motion:reduce){.posfoot .primary[aria-busy="true"]::after{animation:none}}
+
+/* The fields of the details form and of the sheet that invites, and the list of a choice. */
+.flds .f{display:grid;grid-template-columns:minmax(0,1fr);margin-bottom:11px}
+.flds .f[hidden]{display:none}
+/* The error stands on the label's line, so showing it moves no field */
+.flds .fl{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;column-gap:var(--s2);max-width:none;padding:0 20px;margin-bottom:var(--s1)}
+.flds .f label{color:var(--muted);font:600 13px/18px var(--sans)}
+.flds .err{display:flex;align-items:center;gap:var(--s1);margin-left:auto;color:var(--danger);font:400 13px/18px var(--sans)}
+.flds .err:not(.on){visibility:hidden}
+.flds .f input,.ui .flds .pick{width:100%;min-width:0;height:48px;margin:0;padding:0 20px;border:0;border-radius:24px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--edge);color:var(--text);font:400 17px/24px var(--sans);outline:0;transition:box-shadow .12s ease-out}
+.flds .f input{caret-color:var(--accent)}
+.ui .flds .pick{display:flex;align-items:center;gap:var(--s2);text-align:left;cursor:pointer}
+.ui .flds .pick[hidden]{display:none}
+.flds .pick>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.flds .pick>svg{color:var(--muted)}
+.ui .flds .f input:focus,.ui .flds .f .pick:focus-visible,.ui .flds .f .pick[aria-expanded="true"]{outline:0;box-shadow:inset 0 0 0 1.5px var(--accent)}
+.ui .flds .f [aria-invalid="true"]{box-shadow:inset 0 0 0 1.5px var(--danger)}
+.ui .flds .f input[aria-invalid="true"]:focus,.ui .flds .f .pick[aria-invalid="true"]:focus-visible{box-shadow:inset 0 0 0 2.5px var(--danger)}
+/* The list of a choice floats over the page, under its field or above it where there is more room */
+.pkm{position:absolute;z-index:7;overflow-y:auto;overscroll-behavior:contain;padding:6px;border-radius:20px;background:var(--raise);box-shadow:0 0 0 1px var(--line),0 12px 28px -12px rgba(0,0,0,.35);animation:popIn .16s cubic-bezier(.2,.8,.2,1) both}
+.pkm[hidden]{display:none}
+.pkm .opt{background:none}
+.pkm .opt.at{background:color-mix(in srgb,var(--text) 10%,var(--raise))}
+.pkm .opt>svg{color:var(--ink)}
+@media (prefers-reduced-motion:reduce){
+  .flds .f input,.ui .flds .pick{transition:none}
+  .pkm{animation:msgFade .12s linear both}
+}

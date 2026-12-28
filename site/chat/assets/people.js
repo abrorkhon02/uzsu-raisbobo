@@ -1,13 +1,17 @@
 // The People page, opened from Settings: everybody with a confirmed position by branch and team, as a list and as a map,
-// a search over all of UzSU, and one person on top of either. A name and a title are somebody's writing: they reach the
-// page as text only.
+// a search over all of UzSU, and one person on top of either. Whoever may invite finds Invite at the head and at an empty
+// place, and the open invites as grey rows of the list. A name and a title are somebody's writing: they reach the page as
+// text only.
 // The last answer and the pictures read are held while the page is open and stored nowhere.
 
 import { el, icon } from './common.js?v=2f7bc57fc039';
 import { movement } from './feedbackShared.js?v=c2370396022e';
+import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=1ad84c877807';
+import { invitePage } from './invitePage.js?v=6c4723086d4b';
+import { inviteSheet } from './inviteSheet.js?v=1d79bcffa023';
 import { mount } from './markdown.js?v=bd8a839c7102';
-import { peopleMap } from './peopleMap.js?v=bb77b1d536ce';
+import { peopleMap } from './peopleMap.js?v=59cb0b5563d3';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=196a1287a291';
 import { initials } from './taskParts.js?v=b5ba5ef28c1a';
 
@@ -42,6 +46,20 @@ const placed = ({ people }, country, team) =>
     return place === undefined ? [] : [{ person, place }];
   });
 
+/** The places the reader may offer by invite, and the open invites they see. */
+const offeredPlaces = (data) => data?.may?.invite ?? [];
+const openInvites = (data) => data.invites ?? [];
+/** The role of an invite's place; its words end on the country. */
+const roleOf = ({ words }) => words.slice(0, words.lastIndexOf(' · '));
+
+/** An empty place the reader may fill, with what its Invite button says; null otherwise. */
+function fillable(data, country, team) {
+  const rank = team === null ? 'leadership' : 'executive';
+  if (!offeredPlaces(data).some((place) => place.country === country && place.team === team && place.rank === rank)) return null;
+  const what = team === null ? 'leadership' : `${TEAM_NAMES[team]} executive`;
+  return { id: `${country}_${team ?? ''}`, label: `Invite ${what}, ${COUNTRY_NAMES[country]}` };
+}
+
 /** A branch as the list and the map both draw it: its leaders, and its teams with their people and empty places. */
 function branchOf(data, country) {
   const vacant = (team) => data.vacancies.some((each) => each.country === country && each.team === team);
@@ -51,6 +69,7 @@ function branchOf(data, country) {
       team,
       name: TEAM_NAMES[team],
       vacant: vacant(team),
+      fill: vacant(team) ? fillable(data, country, team) : null,
       people: placed(data, country, team)
         .sort((a, b) => RANKS.indexOf(a.place.rank) - RANKS.indexOf(b.place.rank) || a.person.name.localeCompare(b.person.name, 'en'))
         .map(({ person, place }) => ({ person, rank: place.rank, title: inTeam(place) })),
@@ -61,49 +80,83 @@ function branchOf(data, country) {
     count: data.people.filter((person) => person.places.some((place) => place.country === country)).length,
     leaders: placed(data, country, null).map(({ person, place }) => ({ person, title: place.title })),
     vacant: vacant(null),
+    fill: vacant(null) ? fillable(data, country, null) : null,
     teams,
   };
 }
 
-/** A branch of the list: its leadership, then each of its teams. */
+/** A branch of the list: its leadership, then each of its teams, with the open invites under their people. */
 function branchSections(data, country) {
   const branch = branchOf(data, country);
+  const open = openInvites(data).filter((invite) => invite.place.country === country);
+  const invited = (team) => open.filter((invite) => invite.place.team === team).map((invite) => ({ invite, line: roleOf(invite) }));
   const leadership = {
     head: 'Leadership',
     count: branch.leaders.length,
-    rows: [...(branch.vacant ? [{ line: '' }] : []), ...branch.leaders.map(({ person, title }) => ({ person, line: title }))],
+    rows: [...(branch.vacant ? [{ line: '', fill: branch.fill }] : []), ...branch.leaders.map(({ person, title }) => ({ person, line: title })), ...invited(LEADERSHIP)],
   };
-  const teams = branch.teams.map((team) => ({
-    head: team.name,
-    count: team.people.length,
-    rows: [...(team.vacant ? [{ line: 'Executive' }] : []), ...team.people.map(({ person, title }) => ({ person, line: title }))],
-  }));
+  const teams = Object.keys(TEAM_NAMES).map((key) => {
+    // A team nobody is in yet stands in the list for its invite.
+    const team = branch.teams.find((each) => each.team === key) ?? { name: TEAM_NAMES[key], people: [], vacant: false, fill: null };
+    return {
+      head: team.name,
+      count: team.people.length,
+      rows: [...(team.vacant ? [{ line: 'Executive', fill: team.fill }] : []), ...team.people.map(({ person, title }) => ({ person, line: title })), ...invited(key)],
+    };
+  });
   return [leadership, ...teams].filter((section) => section.rows.length > 0);
 }
 
-/** The whole of UzSU: each branch with its people, each once. */
-const allSections = ({ people }) =>
+/** The whole of UzSU: each branch with its people, each once, and its open invites. */
+const allSections = (data) =>
   COUNTRIES.map(([country, head]) => {
-    const rows = people.flatMap((person) => {
+    const rows = data.people.flatMap((person) => {
       const place = person.places.find((each) => each.country === country);
       return place === undefined ? [] : [{ person, line: place.title }];
     });
-    return { head, count: rows.length, rows };
+    const invited = openInvites(data).filter((invite) => invite.place.country === country);
+    return { head, count: rows.length, rows: [...rows, ...invited.map((invite) => ({ invite, line: roleOf(invite) }))] };
   });
 
-const found = ({ people }, words) =>
-  people
-    .filter((person) => {
-      const name = folded(person.name);
-      return words.every((word) => name.includes(word));
-    })
-    .map((person) => ({ person, line: `${person.places[0].title} · ${COUNTRY_NAMES[person.places[0].country]}` }));
+const found = (data, words) => {
+  const fits = (name) => words.every((word) => folded(name).includes(word));
+  return [
+    ...data.people.filter((person) => fits(person.name)).map((person) => ({ person, line: `${person.places[0].title} · ${COUNTRY_NAMES[person.places[0].country]}` })),
+    ...openInvites(data)
+      .filter((invite) => fits(invite.firstName))
+      .map((invite) => ({ invite, line: invite.words })),
+  ];
+};
 
-/** One person, or the empty place of a row without one. */
-const rowTree = ({ person, line }, me) => {
+/** One person, an open invite, or the empty place of a row without either. */
+const rowTree = ({ person, invite, line, fill }, me) => {
   const text = (name) => el('span', { class: 'tktext' }, el('span', { class: 'tkname' }, name), ...(line === '' ? [] : [el('span', { class: 'tkline' }, line)]));
+  const chevron = () => el('span', { class: 'ppgo', 'aria-hidden': 'true' }, icon('chevron', 16, '2'));
+  if (invite !== undefined)
+    return el(
+      'div',
+      { class: 'tkit' },
+      el(
+        'button',
+        { class: 'tkrow ppinvited', type: 'button', 'data-action': 'pp-invited', 'data-id': invite.id },
+        el('span', { class: 'ppface ppempty', 'aria-hidden': 'true' }, initials(invite.firstName)),
+        text(invite.firstName),
+        el('span', { class: 'ppsent' }, 'Invited'),
+        chevron(),
+      ),
+    );
   if (person === undefined)
-    return el('div', { class: 'tkit' }, el('div', { class: 'tkrow ppvacant' }, el('span', { class: 'ppface ppempty', 'aria-hidden': 'true' }, icon('plus', 16)), text('Vacant')));
+    return el(
+      'div',
+      { class: 'tkit' },
+      el(
+        'div',
+        { class: 'tkrow ppvacant' },
+        el('span', { class: 'ppface ppempty', 'aria-hidden': 'true' }, icon('plus', 16)),
+        text('Vacant'),
+        ...(fill ? [el('button', { class: 'ppfill', type: 'button', 'data-action': 'pp-invite', 'data-id': fill.id, 'aria-label': fill.label }, 'Invite')] : []),
+      ),
+    );
   const mine = person.key === me;
   return el(
     'div',
@@ -114,7 +167,7 @@ const rowTree = ({ person, line }, me) => {
       el('span', { class: 'ppface', 'aria-hidden': 'true', 'data-id': person.key }),
       text(person.name),
       ...(mine ? [el('span', { class: 'tkpill ppyou' }, 'You')] : []),
-      el('span', { class: 'ppgo', 'aria-hidden': 'true' }, icon('chevron', 16, '2')),
+      chevron(),
     ),
   );
 };
@@ -148,9 +201,9 @@ const loading = () => el('div', { class: 'mloading rlist', 'aria-busy': 'true', 
 
 /**
  * `api.routine` posts the calls and `initData` signs the read of a photo; `viewer` is the picture viewer of the chat,
- * `behind` what the page slides over and `home()` its name. The rest is as for the other pages.
+ * `behind` what the page slides over and `home()` its name, `toast` says a line. The rest is as for the other pages.
  */
-export function peoplePage({ root, behind, home, initData, api, viewer, reduced, webApp, opened, moved, focusElse }) {
+export function peoplePage({ root, behind, home, initData, api, viewer, reduced, webApp, toast, opened, moved, focusElse }) {
   const html = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
 
@@ -166,8 +219,10 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
       ...[['list', 'List'], ['map', 'Map']].map(([id, name]) => el('button', { type: 'button', 'data-action': 'pp-view', 'data-id': id, 'aria-pressed': String(id === 'list') }, name)),
     ),
   );
-  // The head's end holds the switch between list and map; it is free for Invite beside it.
-  const head = make('header', { class: 'mhead' }, back, make('div', { class: 'ppend' }, views));
+  const invite = make('button', { class: 'ppinvite-head', type: 'button', 'data-action': 'pp-invite' }, 'Invite');
+  invite.hidden = true;
+  // The head's end holds the switch between list and map, and Invite for whoever may.
+  const head = make('header', { class: 'mhead' }, back, make('div', { class: 'ppend' }, views, invite));
   const title = make('h1', { class: 'tktitle', id: 'pptitle', tabindex: '-1' }, 'People');
   const chips = html(
     el(
@@ -224,7 +279,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
   /** Counts the times everything was forgotten, so that a read from before adds nothing. */
   let forgotten = 0;
 
-  const map = peopleMap({ webApp, reduced, busy: () => (current !== null && !aside) || viewer.isOpen?.() === true });
+  const map = peopleMap({ webApp, reduced, busy: () => (current !== null && !aside) || viewer.isOpen?.() === true || sheets.isOpen() || invited.isOpen() });
   const wide = () => list.clientWidth >= WIDE_PX;
   const personOf = (key) => data?.people.find((person) => person.key === key);
   const keyOf = (kind, { key, face }) => `${kind}:${key}:${face.photo}`;
@@ -288,6 +343,12 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
   /** A branch of the map shown alone, on a phone: Back leads from it to the whole of UzSU. */
   const inBranch = () => view === 'map' && data !== null && branch !== 'all' && !wide();
 
+  /** The list takes no presses while something lies over it. */
+  const hold = () => {
+    list.inert = sheets.isOpen() || invited.isOpen() || (current !== null && !aside);
+    moved();
+  };
+
   const draw = () => {
     if (!listOpen) return;
     const words = folded(field.value).split(/\s+/).filter((word) => word !== '');
@@ -305,6 +366,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     chips.hidden = bare;
     search.hidden = bare;
     views.hidden = data === null || gone;
+    invite.hidden = data === null || gone || offeredPlaces(data).length === 0;
     wipe.hidden = field.value === '';
     for (const node of views.querySelectorAll('button')) node.setAttribute('aria-pressed', String(node.dataset.id === view));
     list.classList.toggle('ppmapped', onMap);
@@ -352,6 +414,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
 
   const controlOf = (action, id) => [...slot.querySelectorAll('[data-action]')].find((node) => node.dataset.action === action && node.dataset.id === id);
   const rowOf = (key) => controlOf('pp-open', key);
+  const focusInvite = (id) => (controlOf('pp-invited', id) ?? title).focus({ preventScroll: true });
   /** On the computer's map, shows whose facts stand beside it. */
   const mark = () => {
     for (const node of slot.querySelectorAll('[data-action="pp-open"]')) node.classList.toggle('pmpicked', aside && node.dataset.id === current);
@@ -456,6 +519,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
       release();
       if (current !== null && personOf(current) === undefined) closeOne();
       draw();
+      invited.refresh(openInvites(data));
       // A person opened over the answer before this one is told anew.
       if (current !== null) {
         drawPerson();
@@ -467,6 +531,9 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     if (reply.status === 403) {
       // Nothing of it stays on screen or in memory.
       if (current !== null) closeOne();
+      sheets.close({ refocus: false });
+      invited.close({ refocus: false });
+      invited.forget();
       data = null;
       gone = true;
       forgotten += 1;
@@ -538,6 +605,28 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     },
   });
 
+  /** Puts `next` in the place of the invite `old`, at once, and reads the list anew. */
+  const changed = (old, next) => {
+    if (data !== null) {
+      data.invites = [...openInvites(data).filter((one) => one.id !== old && one.id !== next?.id), ...(next === null ? [] : [next])];
+      draw();
+    }
+    if (listOpen) void read();
+  };
+
+  const tell = (words) => toast?.tell(words);
+  const sheets = inviteSheet({ root, api, reduced, webApp, tell, moved: hold, made: (made) => changed(made.id, made), reread: () => void read() });
+  const invited = invitePage({ root, behind: [list], home: 'People', api, reduced, webApp, tell, moved: hold, changed, reread: () => void read(), left: focusInvite });
+
+  /** Invite at the head, for the branch on screen, or at an empty place, `id` its `country_team`. */
+  const openSheet = (id) => {
+    const [country, team] = id === undefined ? [] : id.split('_');
+    let wish = { country: branch === 'all' ? personOf(data.me)?.places[0].country : branch };
+    if (team === '') wish = { country, team: LEADERSHIP, position: LEADERSHIP_TITLES[0] };
+    else if (team !== undefined) wish = { country, team, position: 'executive' };
+    sheets.open(offeredPlaces(data), wish, () => (id === undefined ? invite : (controlOf('pp-invite', id) ?? title)));
+  };
+
   const openOne = (key, from = null) => {
     current = key;
     opener = from;
@@ -585,14 +674,13 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
 
   const close = ({ refocus = true } = {}) => {
     if (!listOpen) return true;
-    // Left from the person, their page slides away and the list under it goes at once.
-    if (current !== null && !aside) {
-      leaveOne();
-      Object.assign(list, { hidden: true, inert: true });
-    } else {
-      if (current !== null) leaveOne();
-      slide(list, false);
-    }
+    sheets.close({ refocus: false });
+    // Left from the person or an invite, their page slides away and the list under it goes at once.
+    const covered = (current !== null && !aside) || invited.isOpen();
+    if (current !== null) leaveOne();
+    invited.close({ refocus: false });
+    if (covered) Object.assign(list, { hidden: true, inert: true });
+    else slide(list, false);
     listOpen = false;
     map.show(false);
     moved();
@@ -629,6 +717,8 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
       else if (inBranch() && field.value === '') choose('all');
       else close();
     } else if (action === 'pp-open') openOne(target.dataset.id, target);
+    else if (action === 'pp-invite') openSheet(target.dataset.id);
+    else if (action === 'pp-invited') invited.open(openInvites(data).find((one) => one.id === target.dataset.id));
     else if (action === 'pp-branch') choose(target.dataset.id);
     else if (action === 'pp-view') show(target.dataset.id);
     else if (action === 'pp-team' || action === 'pp-unfold') {
@@ -668,11 +758,13 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     open,
     close,
     isOpen: () => listOpen,
-    /** The controls Tab goes round while a sheet of a picture is open. */
-    stops: () => pictures.stops(),
+    /** The controls Tab goes round while a sheet or a question is open. */
+    stops: () => sheets.stops() ?? invited.stops() ?? pictures.stops(),
     /** For Telegram's Back and Escape: what lies over the person, the person, a branch of the map, then the page. */
     layers: [
       ...pictures.layers,
+      ...sheets.layers,
+      ...invited.layers,
       { open: () => current !== null, close: closeOne },
       { open: () => listOpen && inBranch() && field.value === '', close: () => choose('all') },
       { open: () => listOpen, close: () => close() },

@@ -5,57 +5,20 @@
 
 import { el } from './common.js?v=2f7bc57fc039';
 import { movement } from './feedbackShared.js?v=c2370396022e';
+import { countryWord, fitted, LEADERSHIP, LEADERSHIP_TITLES, OTHER, positionWord, teamWord, TITLE_MAX, titleProblem } from './formRules.js?v=e3201741fad0';
 import { glyph, make } from './formSheet.js?v=1ad84c877807';
 import { initials } from './taskParts.js?v=b5ba5ef28c1a';
 
 /** How long the claimant sees that their place was confirmed: the card is news, not a standing badge. */
 const NEWS_MS = 24 * 60 * 60 * 1000;
-const TITLE_MAX = 64;
-const LEADERSHIP = 'leadership';
-const OTHER = 'other';
-const COUNTRIES = { DE: 'Germany', UK: 'UK', Global: 'Global' };
-const TEAMS = { operations: 'Operations', infocom: 'InfoCom', 'finance-coop': 'Finance', it: 'IT', strategy: 'Strategy', [LEADERSHIP]: 'Leadership' };
-const LEADERSHIP_TITLES = ['Secretary General', 'Deputy', 'Head of Strategy'];
-const RANKS = { executive: 'Executive', officer: 'Officer', member: 'Member' };
 const LINES = { refused: 'You can’t confirm this', failed: 'Try again', limited: 'Too many for now. Try later' };
 const ADD_LINE = 'Add your position so it can be confirmed.';
-
-const unique = (values) => [...new Set(values)];
-
-/** What the lists offer for `choice`, from the places the server sent and nothing else. */
-function offered(places, { country, team }) {
-  const countries = unique(places.map((place) => place.country));
-  const at = countries.includes(country) ? country : countries[0];
-  const found = unique(places.filter((place) => place.country === at).map((place) => place.team));
-  const teams = [...found.filter((one) => one !== LEADERSHIP), ...found.filter((one) => one === LEADERSHIP)];
-  const within = teams.includes(team) ? team : teams[0];
-  const ranks = places.filter((place) => place.country === at && place.team === within).map((place) => place.rank);
-  const positions =
-    within === LEADERSHIP
-      ? [...LEADERSHIP_TITLES, OTHER]
-      : [...Object.keys(RANKS).filter((rank) => ranks.includes(rank)), ...(ranks.includes('member') ? [OTHER] : [])];
-  return { countries, teams, positions, country: at, team: within };
-}
 
 /** The list entry a claim stands for. */
 function positionOf({ team, rank, title }) {
   if (team === LEADERSHIP) return LEADERSHIP_TITLES.includes(title) || title === null ? title : OTHER;
   return rank === 'member' && title !== null ? OTHER : rank;
 }
-
-/** The choice brought into what is offered for it. */
-function fitted(places, choice) {
-  const lists = offered(places, choice);
-  const position = lists.positions.includes(choice.position) ? choice.position : lists.positions[0];
-  return { lists, choice: { ...choice, country: lists.country, team: lists.team, position } };
-}
-
-const titleProblem = (value) => {
-  const text = value.trim();
-  if (text === '') return 'Enter a title';
-  if ([...text].length > TITLE_MAX) return `At most ${TITLE_MAX} characters`;
-  return [...text].length < 2 || text.includes('@') || /\p{Cc}/u.test(text) ? 'Check the title' : '';
-};
 
 /** What a choice asks the server to confirm. */
 function placeOf({ country, team, position, title }) {
@@ -336,9 +299,9 @@ export function positionCards({ root, behind, api, reduced, webApp, toast, say, 
     const fill = (wanted) => {
       const fit = fitted(made.places, wanted);
       made.choice = fit.choice;
-      options(lists.country.select, fit.lists.countries, fit.choice.country, (value) => COUNTRIES[value] ?? value);
-      options(lists.team.select, fit.lists.teams, fit.choice.team, (value) => TEAMS[value] ?? value);
-      options(lists.position.select, fit.lists.positions, fit.choice.position, (value) => (value === OTHER ? 'Something else' : (RANKS[value] ?? value)));
+      options(lists.country.select, fit.lists.countries, fit.choice.country, countryWord);
+      options(lists.team.select, fit.lists.teams, fit.choice.team, teamWord);
+      options(lists.position.select, fit.lists.positions, fit.choice.position, positionWord);
       titled.hidden = fit.choice.position !== OTHER;
     };
     for (const [key, { select }] of Object.entries(lists)) {

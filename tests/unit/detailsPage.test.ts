@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fire, type FakeElement } from '../helpers/fakeDom';
-import { openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
+import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
 // The "Your details" page booted from its real shell and driven the way a person does. The 2 s return runs on fake
 // timers. Everyone here is invented.
@@ -58,6 +58,7 @@ describe('details page: loading', () => {
     expect(page.requests).toEqual([{ path: '/api/details/get', body: { initData: 'query_id=TEST' } }]);
     expect(values(page)).toEqual(PREFILLED);
     expect(page.byId('title-f').hidden).toBe(true);
+    expect(page.byId('invitee').hidden).toBe(true);
     expect(page.byId('submit').textContent).toBe('Continue');
     expect(page.byId('submit').disabled).toBe(false);
   });
@@ -523,5 +524,126 @@ describe('details page: screen', () => {
 
     expect(page.byId('page').style.getPropertyValue('--page-h')).toBe('');
     expect(page.byId('page').classList.contains('kb')).toBe(false);
+  });
+});
+
+describe('details page: an invite', () => {
+  const CODE = 'k7Qm2xRb9cTfA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p';
+  const PLACE_IT = { country: 'DE', team: 'it', position: 'officer', title: null };
+  type Met = { name?: string; email?: string; saved?: boolean };
+  const met = ({ name = '', email = '', saved = false }: Met = {}): Reply => ({ status: 200, body: { state: 'invite', firstName: 'Bekzod', words: 'IT officer · Germany', place: PLACE_IT, name, email, saved } });
+  const KNOWN = { name: 'Bekzod Rahimov', email: 'bekzod.rahimov@example.org', saved: true };
+  const JOINED: Reply = { status: 200, body: { state: 'joined', text: 'You’re in. IT officer · Germany.', group: null } };
+  /** As Telegram opens it: its own data behind the code. */
+  const invited = (get: Reply[], save: Array<Reply | Promise<Reply>> = [JOINED], options: OpenOptions = {}): Promise<Page> => open(get, save, { hash: `#invite=${CODE}&tgWebAppData=TEST`, ...options });
+  const card = (page: Page): string[] => ['invitee-name', 'invitee-words', 'invitee-email'].filter((id) => !page.byId(id).hidden).map((id) => page.byId(id).textContent);
+  const fields = (page: Page): string[] => ['name', 'email', 'country', 'team', 'position', 'title'].filter((key) => !page.byId(`${key}-f`).hidden);
+  const join = async (page: Page): Promise<void> => {
+    await page.type(page.byId('name'), 'Bekzod Rahimov');
+    await page.type(page.byId('email'), 'bekzod.rahimov@example.org');
+    await submit(page);
+  };
+  const telegram = (): string[] => {
+    const opened: string[] = [];
+    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { openTelegramLink: (url: string) => opened.push(url) });
+    return opened;
+  };
+
+  it('takes the code out of the address and out of what Telegram stored, and sends it with its calls alone', async () => {
+    const storage = new Map([['__telegram__initParams', JSON.stringify({ invite: CODE, tgWebAppData: 'TEST' })]]);
+    const page = await invited([met()], [JOINED], { storage });
+
+    await join(page);
+
+    expect([(globalThis as unknown as { location: { hash: string } }).location.hash, [...storage], page.requests.map((request) => (request.body as { invite?: string }).invite)]).toEqual([
+      '#tgWebAppData=TEST',
+      [['__telegram__initParams', '{"tgWebAppData":"TEST"}']],
+      [CODE, CODE],
+    ]);
+  });
+
+  it('shows somebody new the card and two fields, and joins with the place as offered', async () => {
+    const page = await invited([met()]);
+    const opened = [card(page), fields(page), page.byId('submit').textContent];
+
+    await join(page);
+
+    expect([opened, saves(page), screen(page, 'done')]).toEqual([
+      [['Bekzod', 'IT officer · Germany'], ['name', 'email'], 'Join'],
+      [{ initData: 'query_id=TEST', invite: CODE, name: 'Bekzod Rahimov', email: 'bekzod.rahimov@example.org' }],
+      ['You’re in', 'Open chat'],
+    ]);
+  });
+
+  it('opens the three lists on Change, without "No team", and sends the place chosen there', async () => {
+    const page = await invited([met()]);
+
+    await page.click(page.byId('change'));
+    const opened = [page.byId('invitee').hidden, fields(page), page.doc.activeElement.id];
+    await page.click(page.byId('team'));
+    const teams = names(page);
+    await page.click(page.byId('team'));
+    await pick(page, 'team', 'Finance');
+    await join(page);
+
+    expect([opened, teams, saves(page)]).toEqual([
+      [true, ['name', 'email', 'country', 'team', 'position'], 'country'],
+      ['Operations', 'InfoCom', 'Finance', 'IT', 'Strategy', 'Leadership'],
+      [{ initData: 'query_id=TEST', invite: CODE, country: 'DE', team: 'finance-coop', position: 'officer', name: 'Bekzod Rahimov', email: 'bekzod.rahimov@example.org' }],
+    ]);
+  });
+
+  it('joins somebody with saved details by one press, and lets them correct first', async () => {
+    const one = await invited([met(KNOWN)]);
+    const shownFirst = [card(one), fields(one)];
+    await submit(one);
+    const once = saves(one);
+
+    const other = await invited([met(KNOWN)]);
+    await other.click(other.byId('change'));
+    await other.type(other.byId('name'), 'Bekzod Karimov');
+    await submit(other);
+
+    expect([shownFirst, once, saves(other)]).toEqual([
+      [['Bekzod Rahimov', 'IT officer · Germany', 'bekzod.rahimov@example.org'], []],
+      [{ initData: 'query_id=TEST', invite: CODE, known: true }],
+      [{ initData: 'query_id=TEST', invite: CODE, country: 'DE', team: 'it', position: 'officer', name: 'Bekzod Karimov', email: 'bekzod.rahimov@example.org' }],
+    ]);
+  });
+
+  it.each([
+    ['waiting', { state: 'waiting', by: [LENA], text: 'Lena confirms' }, 'sent', ['Lena confirms', 'Open chat']],
+    ['held', HELD, 'sent', ['Already your position', 'Open chat']],
+    ['too many tries', { state: 'often', text: 'Too many tries. Try again in ten minutes.' }, 'sent', ['Too many tries. Try again in ten minutes.', 'Close']],
+    ['a link that ended, with nobody to write to', { state: 'gone', text: 'This invite link no longer works.', inviter: null }, 'sent', ['This invite link no longer works.', 'Close']],
+  ])('says %s in place of the form', async (_way, body, id, expected) => {
+    const page = await invited([{ status: 200, body }]);
+
+    expect([shown(page), screen(page, id)]).toEqual([[id], expected]);
+  });
+
+  it.each([
+    ['into the group after joining', { state: 'joined', text: 'You’re in.', group: { text: 'Join the IT group', url: 'https://t.me/+abc' } }, 'done', ['You’re in', 'Join the IT group'], 'https://t.me/+abc'],
+    ['to the inviter from a link that ended', { state: 'gone', text: 'This invite link no longer works.', inviter: { name: 'Lena', username: 'lena_w' } }, 'sent', ['This invite link no longer works.', 'Write to Lena'], 'https://t.me/lena_w'],
+  ])('leads %s', async (_way, body, id, expected, url) => {
+    const page = await invited([met()], [{ status: 200, body }]);
+    const opened = telegram();
+    await join(page);
+    const said = screen(page, id);
+
+    await page.click(page.find('button', page.byId(id)));
+
+    expect([said, opened]).toEqual([expected, [url]]);
+  });
+
+  it('keeps what was typed after a save that fails, and sends once while it is on its way', async () => {
+    let answer = (_reply: Reply): void => {};
+    const page = await invited([met()], [new Promise<Reply>((resolve) => (answer = resolve))]);
+    await join(page);
+    fire(page.byId('form'), 'submit');
+    answer(BROKEN);
+    await flush();
+
+    expect([saves(page).length, shown(page), page.byId('name').value, page.byId('email').value, page.byId('msg').textContent]).toEqual([1, ['form'], 'Bekzod Rahimov', 'bekzod.rahimov@example.org', 'Not saved. Try again']);
   });
 });

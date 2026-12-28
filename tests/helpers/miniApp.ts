@@ -30,6 +30,8 @@ export interface OpenOptions {
   pathname?: string;
   /** The query of the page's address, with its question mark. */
   search?: string;
+  /** What stands behind the address's "#", with it; Telegram's own data alone unless a test says more. */
+  hash?: string;
   startParam?: string;
   /** When this launch of the Mini App was signed. */
   authDate?: string;
@@ -171,7 +173,11 @@ export async function openPage(shell: Shell, options: OpenOptions = {}) {
     vi.stubGlobal('addEventListener', () => {});
     vi.stubGlobal('scrollTo', () => {});
   }
-  vi.stubGlobal('location', { pathname: options.pathname ?? '/', search: options.search ?? '', hash: '#tgWebAppData=TEST', assign: (url: string) => navigations.push(url), replace: (url: string) => navigations.push(url) });
+  const location = { pathname: options.pathname ?? '/', search: options.search ?? '', hash: options.hash ?? '#tgWebAppData=TEST', assign: (url: string) => navigations.push(url), replace: (url: string) => navigations.push(url) };
+  vi.stubGlobal('location', location);
+  // Only the address after the "#" follows: a page that rewrites it without leaving is read back from `location`. A test
+  // that watches the history itself sets no `hash` here.
+  if (options.hash !== undefined) vi.stubGlobal('history', { replaceState: (_state: unknown, _title: string, url: string) => (location.hash = url.includes('#') ? url.slice(url.indexOf('#')) : '') });
   const posted: string[] = [];
   const viewEvents = new Map<string, Set<(type: string, data: unknown) => void>>();
   const emitView = (type: string, data: unknown): void => [...(viewEvents.get(type) ?? [])].forEach((listener) => listener(type, data));

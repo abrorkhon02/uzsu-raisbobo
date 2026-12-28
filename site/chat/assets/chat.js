@@ -18,7 +18,7 @@ import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=ffc0f527e727';
 import { longTexts } from './fold.js?v=9c9b07427aa1';
 import { messageJump, startAddress, startQuestion, takePlace, takeSettings, startPosition, takeTarget } from './launchPlace.js?v=93a2f776b621';
-import { positionCards, positionSlot } from './positionCard.js?v=be7101041f16';
+import { positionCards, positionSlot } from './positionCard.js?v=21b10ab70386';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
 import { attachMenu, trayDrawing } from './attach.js?v=28714cb86122';
@@ -36,7 +36,7 @@ import { feedbackForm } from './feedbackForm.js?v=2a1ed264fbda';
 import { feedbackCases } from './feedbackCases.js?v=67bf14743d5a';
 import { questionCards } from './questionCard.js?v=ebfab791ac1b';
 import { questionsPage } from './questions.js?v=e8c834b31f7c';
-import { peoplePage } from './people.js?v=0b4cffffb108';
+import { peoplePage } from './people.js?v=0e07456804a4';
 import { chatCalls, conversationStore } from './conversations.js?v=3e4684da8ba6';
 import { threadViews } from './thread.js?v=07dc30b75a19';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=5fe3298ddbe2';
@@ -4825,6 +4825,7 @@ function boot() {
     viewer,
     reduced,
     webApp,
+    toast: { tell: (words) => menu?.tell(words) },
     opened: () => {
       closeSmall();
       clear(people);
