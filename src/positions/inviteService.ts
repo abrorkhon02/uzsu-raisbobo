@@ -149,15 +149,15 @@ export class InviteService {
     for (const { claimId, inviter } of disowned) await store.positionRequests.drew(claimId!, inviter, null);
   }
 
-  /** The invites whose "Not them" ends the link of this one: of the same person in the same team, and so the same group, said after this one was taken. */
-  private async disowning({ id, takenBy, takenAt, claimId }: PositionInvite): Promise<PositionInvite[]> {
+  /** The invites whose "Not them" ends the link of this one: of the same person in the same team, and so the same group, said after this one gave its position. */
+  private async disowning({ id, takenBy, claimId }: PositionInvite): Promise<PositionInvite[]> {
     const { positions, positionInvites } = this.deps.store;
     const place = await resulting(positions, claimId!);
     const found: PositionInvite[] = [];
     for (const other of await positionInvites.disowned(takenBy!)) {
       const theirs = await resulting(positions, other.claimId!);
       const same = theirs?.country === place?.country && theirs?.team === place?.team;
-      if (other.id === id || (same && other.disownedAt! >= takenAt!)) found.push(other);
+      if (other.id === id || (same && place?.decidedAt != null && other.disownedAt! >= place.decidedAt)) found.push(other);
     }
     return found;
   }

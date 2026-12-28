@@ -558,6 +558,28 @@ describe('the group of the team', () => {
     expect([(await heldGroup(h, again))?.url, revoked(h).length]).toEqual([LINK, 3]);
   });
 
+  it('stays for a position confirmed after "Not them" about an earlier one', async () => {
+    const started = await start();
+    const { h } = started;
+    h.tg.setStatus(IT_GROUP, BOT_INFO.id, 'administrator');
+    h.tg.mayInvite.add(IT_GROUP);
+    const earlier = await invited(h, { place: { ...OFFICER, rank: 'member' } });
+    await call(started, 'save', UMID, { invite: earlier.code, country: 'DE', team: 'it', position: 'member', ...FORM });
+    await tick(h);
+    later(h, MINUTE);
+    const next = await invited(h, { by: TIMUR.id });
+    const form = { fullName: 'Umid Rahimov', email: EMAIL, position: 'IT', username: null };
+    expect((await h.app.invites.take(UMID.id, next.code, form, { ...OFFICER, title: 'Lead developer' })).outcome).toBe('claimed');
+    later(h, MINUTE);
+    await press(h, LENA, first(h, LENA), 'Not them');
+    later(h, MINUTE);
+    const { claimId } = (await h.rawStore.positionInvites.find(next.id))!;
+    expect((await h.app.positionDesk.confirm(TIMUR.id, claimId!)).outcome).toBe('confirmed');
+    await call(started, 'get', UMID, { invite: next.code });
+    await tick(h);
+    expect([await heldGroup(h, earlier.id), (await heldGroup(h, next.id))?.url]).toEqual([null, LINK]);
+  });
+
   it('is emptied by the tick without losing one made at the same time', async () => {
     const { h, code, id } = await shown();
     later(h, DAY);
