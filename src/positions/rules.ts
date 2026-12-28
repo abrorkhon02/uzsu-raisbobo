@@ -237,14 +237,43 @@ function reaches(from: Place, to: Place): boolean {
   return from.rank === 'leadership' || (from.rank === 'executive' && from.team === to.team);
 }
 
+/** Never oneself, the owner included, and never anybody who is in no exec group now. */
+const decidesAbout = (decider: PositionDecider, person: PositionHolder): boolean => decider.userId !== person.userId && decider.inExecGroupsOf.length > 0;
+
+/** The places of the decider that stand above whatever the person already is. */
+const above = (decider: PositionDecider, person: PositionHolder): Place[] => decidesFrom(decider).filter(({ rank }) => LEVEL[rank] > highestLevel(person));
+
+/** The ranks from which a place of the decider reaches this one; being the owner is none of them. */
+export const reachedFrom = (decider: PositionDecider, person: PositionHolder, place: Place): PositionRank[] =>
+  decidesAbout(decider, person) ? above(decider, person).flatMap((from) => (reaches(from, place) ? [from.rank] : [])) : [];
+
 /**
  * Whether the decider may give or take every one of these places: never for oneself, the owner included, and otherwise
  * only from a place that reaches it and stands above whatever the person already is. The owner decides everything else.
  * Whoever is in no exec group now decides nothing.
  */
 export function mayDecide(decider: PositionDecider, person: PositionHolder, places: readonly Place[]): boolean {
-  if (decider.userId === person.userId || decider.inExecGroupsOf.length === 0) return false;
+  if (!decidesAbout(decider, person)) return false;
   if (decider.files.owner) return true;
-  const above = decidesFrom(decider).filter(({ rank }) => LEVEL[rank] > highestLevel(person));
-  return places.every((place) => above.some((from) => reaches(from, place)));
+  const froms = above(decider, person);
+  return places.every((place) => froms.some((from) => reaches(from, place)));
+}
+
+/** At most this many claims of one person count within the window. */
+const MAX_CLAIMS = 3;
+/** For the count of claims, and for how long a place that was answered "Not right" is not asked about again. */
+const CLAIM_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** `declined`: this place was refused by `by` not long ago. `often`: too many claims in a short time. */
+export type ClaimLimit = { outcome: 'declined'; by: number } | { outcome: 'often' };
+
+/** Why somebody's own claim of this place is one too many now, from all their positions; null when it is not. */
+export function claimLimit(own: readonly Position[], place: Place, now: Date): ClaimLimit | null {
+  const recent = (at: Date | null): boolean => at !== null && at.getTime() > now.getTime() - CLAIM_WINDOW_MS;
+  // A claim that was adjusted is declined beside the position confirmed for it: one claim, and no "Not right".
+  const adjusted = new Set(own.map(({ adjusts }) => adjusts));
+  const no = own.find((position) => position.state === 'declined' && !adjusted.has(position.id) && samePlace(position, place) && recent(position.decidedAt));
+  if (no?.decidedBy != null) return { outcome: 'declined', by: no.decidedBy };
+  const claims = own.filter((position) => position.adjusts === null && recent(position.claimedAt));
+  return claims.length >= MAX_CLAIMS ? { outcome: 'often' } : null;
 }

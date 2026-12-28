@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { berlinDate, isIsoDate, type Clock, type IsoDate } from '../clock';
 import { singleLine } from '../text';
-import { belowOf, covers, isPlace, mayDecide, samePlace, standing, type FileRanks, type PositionHolder } from './rules';
+import { belowOf, claimLimit, covers, isPlace, mayDecide, samePlace, standing, type ClaimLimit, type FileRanks, type PositionHolder } from './rules';
 import { MAX_POSITION_TITLE_CHARS, type Place, type Position, type PositionCountry, type PositionState, type PositionStore, type PositionWrites, type TitledPlace } from './types';
 
 /** What a decision needs to know from outside the table. */
@@ -25,6 +25,12 @@ export type PositionClaimed =
   | { outcome: 'waiting'; position: Position }
   | Held
   | Unfit;
+
+/** A claim somebody makes for themselves, which the limits against flooding can turn down. */
+export type PositionAsked = PositionClaimed | ClaimLimit;
+
+/** `open`: the person does not hold the place, so the claim waits on. */
+export type PositionWithdrawn = { outcome: 'withdrawn' | 'gone' | 'open' };
 
 export type PositionConfirmed = { outcome: 'confirmed'; position: Position } | NotDecided | Held | { outcome: 'since' };
 export type PositionAdjusted = PositionConfirmed | Unfit;
@@ -53,7 +59,23 @@ export class PositionDesk {
   ) {}
 
   /** Claims a place for oneself. An open claim of the same person ends with it: there is one at most. */
-  async claim(userId: number, wish: TitledPlace): Promise<PositionClaimed> {
+  claim(userId: number, wish: TitledPlace): Promise<PositionClaimed> {
+    return this.enter<never>(userId, wish, () => null);
+  }
+
+  /**
+   * What a person's own form calls: `claim` within the limits against flooding, at most three claims in seven days and
+   * not the same place for seven days after "Not right". The same open claim sent again is `waiting` whatever the limits.
+   */
+  ask(userId: number, wish: TitledPlace): Promise<PositionAsked> {
+    return this.enter(userId, wish, claimLimit);
+  }
+
+  private async enter<Refusal extends object>(
+    userId: number,
+    wish: TitledPlace,
+    limit: (own: readonly Position[], place: Place, now: Date) => Refusal | null,
+  ): Promise<PositionClaimed | Refusal> {
     const place = fitted(wish);
     if ('outcome' in place) return place;
     return this.store.locked([userId], async (positions) => {
@@ -63,6 +85,8 @@ export class PositionDesk {
       const open = own.find(({ state }) => state === 'claimed');
       if (open !== undefined && samePlace(open, place) && open.title === place.title) return { outcome: 'waiting', position: open };
       const at = this.clock();
+      const refusal = limit(own, place, at);
+      if (refusal !== null) return refusal;
       if (open !== undefined) await positions.change(open.id, { state: 'ended', endedBy: userId, endedAt: at, endedWhy: 'replaced' });
       const position: Position = {
         ...place,
@@ -82,6 +106,22 @@ export class PositionDesk {
       };
       await positions.add(position);
       return { outcome: 'claimed', position, replaced: open?.id ?? null };
+    });
+  }
+
+  /**
+   * Ends an open claim whose place its person holds by now, by this or a higher position: nothing is left to decide. It
+   * gives and takes nothing, so it needs no decider.
+   */
+  async withdraw(id: string): Promise<PositionWithdrawn> {
+    const seen = await this.store.find(id);
+    if (seen?.state !== 'claimed') return { outcome: 'gone' };
+    return this.store.locked([seen.userId], async (positions) => {
+      const claim = await positions.find(id);
+      if (claim?.state !== 'claimed') return { outcome: 'gone' };
+      if (!holds(await this.holder(positions, claim.userId), claim)) return { outcome: 'open' };
+      await positions.change(id, { state: 'ended', endedBy: claim.userId, endedAt: this.clock(), endedWhy: 'replaced' });
+      return { outcome: 'withdrawn' };
     });
   }
 

@@ -318,5 +318,102 @@ export function describePositionStore(openStore: () => Promise<PositionStore>): 
       await expect(add(openClaim(uuid(4), { country: 'UK' }))).rejects.toThrow();
       expect(await store.of(MALIKA)).toHaveLength(2);
     });
+
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    /** A desk whose time the test sets, in milliseconds after NOW. */
+    const timed = () => {
+      let after = 0;
+      return { own: deskOn(store, undefined, () => new Date(NOW.getTime() + after)), at: (ms: number) => void (after = ms) };
+    };
+    const DE_MEMBER_OPERATIONS = place('DE', 'member', 'operations');
+    const UK_MEMBER = place('UK', 'member');
+    const UK_OFFICER = place('UK', 'officer');
+
+    it('refuses a fourth claim of somebody within seven days, and takes it once the first is seven days old', async () => {
+      const { own, at } = timed();
+      expect(await own.ask(MALIKA, DE_OFFICER)).toMatchObject({ outcome: 'claimed' });
+      at(DAY_MS);
+      const second = await own.ask(MALIKA, UK_MEMBER);
+      if (second.outcome !== 'claimed') throw new Error(second.outcome);
+      await own.decline(OWNER, second.position.id);
+      expect(await own.ask(MALIKA, DE_MEMBER_OPERATIONS)).toMatchObject({ outcome: 'claimed' });
+
+      at(7 * DAY_MS - 1);
+      expect(await own.ask(MALIKA, UK_OFFICER)).toEqual({ outcome: 'often' });
+      expect(await states(MALIKA)).toEqual(['DE it officer ended replaced', 'DE operations member claimed null', 'UK it member declined null']);
+
+      at(7 * DAY_MS);
+      expect(await own.ask(MALIKA, UK_OFFICER)).toMatchObject({ outcome: 'claimed' });
+    });
+
+    it('leaves the same open claim as it is for somebody who has no claim left', async () => {
+      for (const wish of [DE_OFFICER, UK_MEMBER, DE_MEMBER_OPERATIONS]) expect(await desk.ask(MALIKA, wish)).toMatchObject({ outcome: 'claimed' });
+      const before = await store.of(MALIKA);
+
+      expect(await desk.ask(MALIKA, DE_MEMBER_OPERATIONS)).toMatchObject({ outcome: 'waiting', position: { state: 'claimed' } });
+      expect(await store.of(MALIKA)).toEqual(before);
+    });
+
+    it('counts a claim that was adjusted once', async () => {
+      const id = await claimed(desk, MALIKA, DE_OFFICER);
+      await desk.adjust(OWNER, id, place('DE', 'member'));
+
+      expect(await desk.ask(MALIKA, UK_MEMBER)).toMatchObject({ outcome: 'claimed' });
+      expect(await desk.ask(MALIKA, DE_MEMBER_OPERATIONS)).toMatchObject({ outcome: 'claimed' });
+      expect(await desk.ask(MALIKA, UK_OFFICER)).toEqual({ outcome: 'often' });
+    });
+
+    it('takes only one of two claims made at once by somebody who has one left', async () => {
+      for (const wish of [DE_OFFICER, UK_MEMBER]) await desk.ask(MALIKA, wish);
+
+      const both = await Promise.all([desk.ask(MALIKA, DE_MEMBER_OPERATIONS), desk.ask(MALIKA, UK_OFFICER)]);
+
+      expect(both.map(({ outcome }) => outcome).sort()).toEqual(['claimed', 'often']);
+      expect(await store.of(MALIKA)).toHaveLength(3);
+    });
+
+    it('refuses the same place for seven days after "Not right", whatever the title, and no other place', async () => {
+      const { own, at } = timed();
+      const id = await claimed(own, MALIKA, DE_OFFICER);
+      await own.decline(LEADER_DE, id);
+
+      at(7 * DAY_MS - 1);
+      expect(await own.ask(MALIKA, { ...DE_OFFICER, title: 'Something else' })).toEqual({ outcome: 'declined', by: LEADER_DE });
+      expect(await store.of(MALIKA)).toHaveLength(1);
+      expect(await own.ask(MALIKA, UK_OFFICER)).toMatchObject({ outcome: 'claimed' });
+
+      at(7 * DAY_MS);
+      expect(await own.ask(MALIKA, DE_OFFICER)).toMatchObject({ outcome: 'claimed' });
+    });
+
+    it('takes a place again that was adjusted to another and not answered "Not right"', async () => {
+      const id = await claimed(desk, MALIKA, DE_OFFICER);
+      await desk.adjust(OWNER, id, place('DE', 'member'));
+
+      expect(await desk.ask(MALIKA, DE_OFFICER)).toMatchObject({ outcome: 'claimed' });
+    });
+
+    const held = (over: Partial<Position>): Promise<void> => {
+      const confirmed = openClaim('00000000-0000-4000-8000-000000000009', { state: 'confirmed', decidedBy: OWNER, decidedAt: NOW, since: '2026-12-28', ...over });
+      return store.locked([MALIKA], (positions) => positions.add(confirmed));
+    };
+
+    it('withdraws a claim whose place its person got meanwhile', async () => {
+      const id = await claimed(desk, MALIKA, DE_OFFICER);
+      await held({});
+      expect(await desk.confirm(OWNER, id)).toEqual({ outcome: 'held' });
+
+      expect(await desk.withdraw(id)).toEqual({ outcome: 'withdrawn' });
+      expect(await store.find(id)).toEqual(openClaim(id, { state: 'ended', endedBy: MALIKA, endedAt: NOW, endedWhy: 'replaced' }));
+      expect(await desk.withdraw(id)).toEqual({ outcome: 'gone' });
+    });
+
+    it('leaves a claim open on withdraw while its person holds only a lower place', async () => {
+      const id = await claimed(desk, MALIKA, DE_OFFICER);
+      await held({ rank: 'member' });
+
+      expect(await desk.withdraw(id)).toEqual({ outcome: 'open' });
+      expect(await store.find(id)).toEqual(openClaim(id));
+    });
   });
 }

@@ -515,9 +515,58 @@ model Position {
   adjusts    String?        @unique @db.Uuid
   claim      Position?      @relation("adjusted", fields: [adjusts], references: [id], onDelete: Restrict)
   adjusted   Position?      @relation("adjusted")
+  request    PositionRequest?
 
   @@index([telegramId])
   @@map("positions")
+}
+
+enum PositionLink {
+  linked
+  none
+  two
+  held
+  country
+  pending
+  failed
+  skipped
+}
+
+enum PositionNoticeState {
+  sending
+  sent
+  failed
+}
+
+/** What a claim needs beside its position. The address is there only while the link to Linear is open; the checks are in the migration. */
+model PositionRequest {
+  claimId         String           @id @map("claim_id") @db.Uuid
+  version         Int              @default(1)
+  email           String?          @db.VarChar(254)
+  username        String?          @db.VarChar(32)
+  deciderUsername String?          @map("decider_username") @db.VarChar(32)
+  remindedAt      DateTime?        @map("reminded_at") @db.Timestamptz(3)
+  ownerToldAt     DateTime?        @map("owner_told_at") @db.Timestamptz(3)
+  link            PositionLink?
+  linkNext        DateTime?        @map("link_next") @db.Timestamptz(3)
+  claim           Position         @relation(fields: [claimId], references: [id], onDelete: Restrict)
+  notices         PositionNotice[]
+
+  @@map("position_requests")
+}
+
+/** The one message to a person about a claim. */
+model PositionNotice {
+  claimId   String              @map("claim_id") @db.Uuid
+  recipient BigInt
+  messageId Int?                @map("message_id")
+  state     PositionNoticeState
+  // The version of the open claim the message shows, 0 for the closed card.
+  drawn     Int?
+  request   PositionRequest     @relation(fields: [claimId], references: [claimId], onDelete: Restrict)
+
+  @@id([claimId, recipient])
+  @@map("position_notices")
 }
 
 model Ping {
@@ -774,6 +823,8 @@ model MemberDetails {
   position   String   @db.VarChar(64)
   createdAt  DateTime @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime @map("updated_at") @db.Timestamptz(3)
+  // When a person with a stored form was asked to add a position.
+  positionAskedAt DateTime? @map("position_asked_at") @db.Timestamptz(3)
 
   @@map("member_details")
 }

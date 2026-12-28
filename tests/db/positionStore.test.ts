@@ -65,6 +65,20 @@ describe('positions, two calls at once', () => {
     expect((await store.of(MALIKA)).map(({ country, state }) => `${country} ${state}`).sort()).toEqual(['DE ended', 'UK claimed']);
   });
 
+  it('counts the claims of somebody inside the lock', async () => {
+    for (const wish of [DE_OFFICER, place('UK', 'member')]) await desk.ask(MALIKA, wish);
+
+    expect(await atOnce([() => desk.ask(MALIKA, place('DE', 'member', 'operations')), () => desk.ask(MALIKA, place('UK', 'officer'))])).toEqual(['claimed', 'often']);
+    expect(await store.of(MALIKA)).toHaveLength(3);
+  });
+
+  it('refuses a place whose "Not right" is being written', async () => {
+    const id = await claimed(desk, MALIKA, DE_OFFICER);
+
+    expect(await atOnce([() => desk.decline(LEADER_DE, id), () => desk.ask(MALIKA, DE_OFFICER)])).toEqual(['declined', 'declined']);
+    expect(await store.of(MALIKA)).toHaveLength(1);
+  });
+
   it('takes no row in which somebody decided about themselves', async () => {
     const id = await claimed(desk, MALIKA, DE_OFFICER);
 

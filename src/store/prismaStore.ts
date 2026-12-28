@@ -10,6 +10,7 @@ import type { EndedRow } from '../services/cardEnd';
 import { profileName, profileUsername } from '../membership/profile';
 import { PrismaNoteStore, purgeNotesOf } from '../notes/prismaNoteStore';
 import { PrismaPositionStore } from '../positions/prismaPositionStore';
+import { PrismaPositionRequestStore } from '../positions/prismaRequestStore';
 import { PrismaQuestionStore } from '../questions/prismaQuestionStore';
 import { PrismaRoutineStore } from '../skills/prismaRoutineStore';
 import { PrismaSkillStore } from '../skills/prismaSkillStore';
@@ -143,6 +144,11 @@ function toPending(row: PendingRow): PendingAction {
   };
 }
 
+/** The form as typed; the other columns of the row stay out. */
+function toMemberDetails({ telegramId, fullName, email, position, createdAt, updatedAt }: Prisma.MemberDetailsGetPayload<object>): MemberDetails {
+  return { telegramId: Number(telegramId), fullName, email, position, createdAt, updatedAt };
+}
+
 type RegisterRow = Prisma.RegisterPersonGetPayload<object>;
 
 function toRegisterPerson(row: RegisterRow): RegisterPerson {
@@ -253,6 +259,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   readonly routines: PrismaRoutineStore;
   readonly questions: PrismaQuestionStore;
   readonly positions: PrismaPositionStore;
+  readonly positionRequests: PrismaPositionRequestStore;
 
   constructor(prisma: PrismaClient) {
     super(prisma);
@@ -261,6 +268,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     this.routines = new PrismaRoutineStore(prisma);
     this.questions = new PrismaQuestionStore(prisma);
     this.positions = new PrismaPositionStore(prisma);
+    this.positionRequests = new PrismaPositionRequestStore(prisma);
   }
 
   async createPending(action: NewPendingAction): Promise<void> {
@@ -1405,7 +1413,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async getMemberDetails(telegramId: number): Promise<MemberDetails | null> {
     const row = await this.prisma.memberDetails.findUnique({ where: { telegramId: BigInt(telegramId) } });
-    return row && { ...row, telegramId: Number(row.telegramId) };
+    return row && toMemberDetails(row);
   }
 
   async listMemberDetails({ telegramIds, email }: MemberDetailsQuery = {}): Promise<MemberDetails[]> {
@@ -1416,7 +1424,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       },
       orderBy: [{ createdAt: 'asc' }, { telegramId: 'asc' }],
     });
-    return rows.map((row) => ({ ...row, telegramId: Number(row.telegramId) }));
+    return rows.map(toMemberDetails);
   }
 
   async saveMemberDetails(details: NewMemberDetails): Promise<void> {

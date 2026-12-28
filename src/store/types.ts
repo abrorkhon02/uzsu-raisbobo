@@ -5,6 +5,7 @@ import type { TokenCounts } from '../model/cost';
 import type { NoteStore } from '../notes/types';
 import type { RoutineStore, SkillStore } from '../skills/types';
 import type { ReminderStore } from '../reminders/storeTypes';
+import type { PositionRequestStore } from '../positions/requests';
 import type { PositionStore } from '../positions/types';
 import type { QuestionStore } from '../questions/types';
 
@@ -1026,6 +1027,8 @@ export interface Store extends ReminderStore {
   readonly questions: QuestionStore;
   /** Who has which position in which country and team. */
   readonly positions: PositionStore;
+  /** What claimed positions need beside themselves: addresses, who was told, the link to Linear. */
+  readonly positionRequests: PositionRequestStore;
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
   /** Removes an action whose card could not be posted. */

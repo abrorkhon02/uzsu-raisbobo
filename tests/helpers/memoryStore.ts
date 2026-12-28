@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { holdsParts } from '../../src/store/partsCard';
 import { noNotes } from './memoryNoteStore';
 import { MemoryPositionStore } from './memoryPositionStore';
+import { MemoryPositionRequestStore } from './memoryRequestStore';
 import { MemoryQuestionStore } from './memoryQuestionStore';
 import { MemoryRoutineStore } from './memoryRoutineStore';
 import { MemorySkillStore } from './memorySkillStore';
@@ -138,6 +139,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly routines = new MemoryRoutineStore(this.skills);
   readonly questions = new MemoryQuestionStore();
   readonly positions = new MemoryPositionStore();
+  readonly positionRequests = new MemoryPositionRequestStore(this.positions, (telegramId) => this.memberDetails.has(telegramId));
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];
   readonly usage: UsageEntry[] = [];

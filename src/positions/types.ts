@@ -14,9 +14,9 @@ export type PositionState = 'claimed' | 'confirmed' | 'declined' | 'ended';
 /** Named by the person and decided here, or read in from the files. */
 export type PositionSource = 'claim' | 'files';
 /**
- * `replaced`: an open claim its person changed, which never gave anything. `removed`: a confirmed position somebody above
- * ended. `promoted`: a higher one in the same country and team was confirmed. `unlisted`: one from the files whose holder
- * the files no longer name.
+ * `replaced`: an open claim that was never decided and gave nothing: its person changed it, or holds the place by now.
+ * `removed`: a confirmed position somebody above ended. `promoted`: a higher one in the same country and team was
+ * confirmed. `unlisted`: one from the files whose holder the files no longer name.
  */
 export type PositionEnd = 'replaced' | 'removed' | 'promoted' | 'unlisted';
 
