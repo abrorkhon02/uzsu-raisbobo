@@ -1522,8 +1522,13 @@ Added by the owner on 2026-12-28 on the drawings:
 - A person may have a picture, an uploaded photo or one of a set of avatars; without one the initials stay. A photo is made small (512 px square, WebP) in the page before it is sent, its place data and other hidden data are gone, and the server takes only a real picture. The same people see it as the page, never by a public address. The person changes or removes it at any time, it is gone at once when the position ends, and the owner and those who confirm can remove a picture that does not belong there. The pictures are kept in the database of Rais (about 40 KB each), which for this one use overrules that Rais keeps no pictures.
 Rights as built in stage 1:
 - The database holds who has which position; `access.json`, `people.json` and `departments.json` stay as the first filling and the fallback. Today's people keep the rights they have. A claim gives nothing.
-- An ended position wins over the files, except for the owner. An executive by a claimed position is one only through an exec group of that country.
-- While the table cannot be read, what ended stays ended and what a claim alone gave rests. A start without the table fails.
+- An ended position wins over the files, except for the owner.
+- A right from a claimed position, Linear of that country included, counts only while its holder is in an exec group of that country.
+- When a position ends, the Structure page, the country in the register, summaries, Notion pages and Linear stop naming the person in that country, even while they hold a position elsewhere, and a new position there gives only what it says.
+- An ended position takes nothing beyond its own country, so a Global role of the files falls only with a Global position, and what the exec list alone gives falls only when no leading place of the files is left, a Global role counted.
+- While the table cannot be read, whoever would have other rights than in the last state read has no executive or officer right and is invited or changed in Linear by nobody but the owner, until a read works; the owner keeps every right.
+- After a change whose end is unknown, the people it touched have no more than the smaller of the states before and after it until a read works, the owner excepted.
+- A start without the table fails.
 Status: stage 1 of 4 built (positions and the rights that come from them; no screen, no message). Form and notice, leaving, and the page follow. Status of the decision: active.
 
 ### D-210 2026-12-28 Pace in the film and in the stickers

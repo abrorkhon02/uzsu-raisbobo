@@ -169,9 +169,9 @@ export interface HeldNow {
   /** Their leading places from claims that count. */
   claimed: readonly Place[];
   /** Whether what names them in this country, such as the people register, still counts. */
-  names(country: PositionCountry): boolean;
+  names: (country: PositionCountry) => boolean;
   /** The same for one role of a Structure page: where a position was ended, only what they still hold there. */
-  namesRole(role: NamedPlace): boolean;
+  namesRole: (role: NamedPlace) => boolean;
 }
 
 /** The one place where a claimed position meets the exec groups its holder is in. */
@@ -186,14 +186,14 @@ export function heldNow(rights: PositionRights, inExecGroupsOf: readonly Positio
   };
 }
 
-/** The places somebody decides from: one from a claim only while they are in an exec group of its country, one of the files in any that is not shut to them. */
+/** The places somebody decides from: what they hold now, and an executive position from the files. None through a group shut to them. */
 function decidesFrom(decider: PositionDecider): Place[] {
-  const { shut } = rightsOf(decider, { claims: true });
-  const open = decider.inExecGroupsOf.filter((country) => country === 'Global' || !shut.includes(country));
+  const rights = rightsOf(decider, { claims: true });
+  const open = decider.inExecGroupsOf.filter((country) => country === 'Global' || !rights.shut.includes(country));
   if (open.length === 0) return [];
-  const { exec, leads } = filesNow(decider);
-  const held = standing(decider).filter((position) => leading(position) && (position.source === 'claim' ? through(open, position) : position.rank === 'executive' && exec));
-  return [...held, ...leads.map((country): Place => ({ country, team: null, rank: 'leadership' }))];
+  const { claimed, leads } = heldNow(rights, open);
+  const byFiles = rights.execByFiles ? standing(decider).filter(({ source, rank }) => source === 'files' && rank === 'executive') : [];
+  return [...claimed, ...byFiles, ...leads.map((country): Place => ({ country, team: null, rank: 'leadership' }))];
 }
 
 /** The level of the highest rank somebody has anywhere, 0 for none. An open claim is none. */

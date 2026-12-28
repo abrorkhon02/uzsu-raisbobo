@@ -1,14 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { berlinDate, berlinDayStart, readableDate } from '../clock';
-import { workspaceCountry } from '../linear/country';
 import { LinearError, type Authorize, type LinearIssue } from '../linear/types';
 import { logError } from '../logger';
-import { workspaceOf } from '../reminders/departments';
 import { assigneeLabel, isAssignedTo, isRemoved } from '../reminders/issues';
 import { taskOwner } from '../reminders/ownTask';
 import type { ActionOutcome } from '../store/types';
 import type { ChatOutcome } from './chat';
-import { REFUSED, type TaskCallDeps } from './taskCalls';
+import { deletesTasks, REFUSED, type TaskCallDeps } from './taskCalls';
 
 /** Most tasks one person deletes in a Berlin day; one taken back is not counted. */
 const DELETES_PER_DAY = 10;
@@ -56,9 +54,10 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
 
   /** The right to delete this task as it is now, past every cache. */
   const mayDeleteNow = async (userId: number, issueId: string): Promise<boolean> => {
-    const leads = await access.leadership(userId);
+    // Who leads is asked first and read last, so that a position that ended during the other lookups counts.
+    const deletes = await deletesTasks(access, userId, 'exec', { fresh: true });
     const tier = await access.provenTier(userId, { fresh: true });
-    return tier?.kind === 'exec' && leads(workspaceCountry(workspaceOf(issueId)));
+    return tier?.kind === 'exec' && deletes(issueId);
   };
 
   const isShared = async (issueId: string): Promise<boolean> => (await store.getSharedTask(issueId)) !== null;

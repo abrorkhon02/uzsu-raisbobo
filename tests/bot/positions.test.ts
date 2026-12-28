@@ -209,7 +209,7 @@ async function end(h: Harness, deciderId: number, userId: number, rank: Position
 const rows = async (h: Harness): Promise<Position[]> => (await h.rawStore.positions.all()).sort((a, b) => a.id.localeCompare(b.id));
 
 /** The recipients the brief job of main.ts sends today's brief to. */
-async function briefed(h: Harness, recipients: number[], on = true): Promise<number[]> {
+async function briefed(h: Harness, recipients: number[], on = true, atBuild: () => void = () => undefined): Promise<number[]> {
   const sent: number[] = [];
   const tick = createBriefTick({
     // Job rows of its own, so that every call is the first of its day.
@@ -218,7 +218,10 @@ async function briefed(h: Harness, recipients: number[], on = true): Promise<num
     logger: h.logger,
     hour: 8,
     recipients,
-    build: () => Promise.resolve({ message: { summary: 'brief', details: [], linearUrl: null }, card: { markdown: 'brief' }, counts: { overdue: 0, dueToday: 0, dueSoon: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 }, tasksRead: true }),
+    build: () => {
+      atBuild();
+      return Promise.resolve({ message: { summary: 'brief', details: [], linearUrl: null }, card: { markdown: 'brief' }, counts: { overdue: 0, dueToday: 0, dueSoon: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 }, tasksRead: true });
+    },
     send: (recipientId) => {
       sent.push(recipientId);
       return Promise.resolve();
@@ -258,10 +261,16 @@ describe('the first filling', () => {
     ]);
   });
 
-  it('is counted by the dry run, officers of two teams as unplaced, and nothing is written', async () => {
-    const h = await bot();
+  it('is counted by the dry run, every place once and officers of two teams as unplaced, nothing written, and the filling writes the same', async () => {
+    // The files name the chairperson twice, under two teams, and an executive in two departments of one team.
+    const register: AccessRegister = { ...REGISTER, globalRoles: [...REGISTER.globalRoles!, { telegramId: AMINA, level: 'chairperson', team: 'strategy' }] };
+    const departments: DepartmentsConfig = {
+      ...DEPARTMENTS,
+      groups: DEPARTMENTS.groups.map((group) => ({ ...group, departments: [...group.departments, { key: 'de_it_web', name: 'Web IT', emoji: 'x', topicId: 14, members: ['bek@uzsu.example'] }] })),
+    };
+    const h = await bot({ register, departments });
 
-    const counts = await dryFill({ register: REGISTER, people: EVERYBODY, departments: DEPARTMENTS }, h.rawStore);
+    const counts = await dryFill({ register, people: EVERYBODY, departments }, h.rawStore);
 
     expect(formatFillCounts(counts)).toBe(
       'dry run (nothing written; the start writes these)\n' +
@@ -270,6 +279,8 @@ describe('the first filling', () => {
         'without a clear country or team, rights unchanged: 2\n',
     );
     expect(await h.rawStore.positions.all()).toEqual([]);
+    await h.app.positions.load();
+    expect(await h.app.positions.fill()).toEqual({ added: { leadership: 3, executive: 4, officer: 2, member: 0 }, ended: 0, unplaced: 2 });
   });
 
   it('changes nothing at a second start, and brings back nobody whose position was ended or replaced by a higher one', async () => {
@@ -355,12 +366,69 @@ describe('an ended position, while the files still name the person', () => {
 
   it('takes the Global role and the Notion pages of every branch from a Global executive', async () => {
     const h = await start({ notionSources: [{ workspace: 'UK', notion: new FakeNotion() }] });
+    await h.rawStore.insertRegisterPerson({ name: 'Gio', telegramId: GIO, country: 'Global', source: 'card', now: h.now.value });
     expect(await h.app.answerDeps.notionView!.reads(GIO)).toBe(true);
 
     await end(h, AMINA, GIO, 'executive', 'Global');
 
     expect(await may(h, GIO)).toBe(NOTHING);
     expect(await h.app.answerDeps.notionView!.reads(GIO)).toBe(false);
+  });
+
+  it('takes what names the holder in that country, which no position elsewhere keeps and a new one gives back only as far as it says', async () => {
+    const h = await start({ notionSources: [{ workspace: 'DE', notion: new FakeNotion() }] });
+    await h.rawStore.insertRegisterPerson({ name: 'Gio', telegramId: GIO, country: 'DE', source: 'card', now: h.now.value });
+    await confirmed(h, AMINA, BEK, place('UK', 'member'));
+
+    await end(h, AMINA, BEK, 'executive', 'DE');
+
+    expect(await loadSummaryRoles(h.rawStore, h.app.register, BEK)).toEqual([]);
+    expect(await h.app.answerDeps.notionView!.reads(BEK)).toBe(false);
+
+    await confirmed(h, AMINA, BEK, place('DE', 'officer'));
+
+    // The Structure page says executive, the new position officer.
+    expect(await loadSummaryRoles(h.rawStore, h.app.register, BEK)).toEqual([]);
+    expect(await h.app.answerDeps.notionView!.reads(BEK)).toBe(true);
+
+    // Linear: somebody who stays an executive of Global loses the country the register names.
+    await confirmed(h, LENA, GIO, place('DE', 'executive', 'strategy'));
+    expect(await may(h, GIO)).toBe(`${EXEC}, Global executive, invites in DE`);
+
+    await end(h, LENA, GIO, 'executive', 'DE');
+
+    expect(await may(h, GIO)).toBe(`${EXEC}, Global executive`);
+  });
+
+  it('takes nothing beyond its country: a Global role of the files stands, and an officer stays one through the group of another', async () => {
+    // "other" is no team a Global position could name, so the role stays in the files alone.
+    const h = await start({ register: { ...REGISTER, globalRoles: [...REGISTER.globalRoles!, { telegramId: BEK, level: 'executive', team: 'other' }] } });
+    h.tg.setStatus(GROUP_ID, UMA, 'member');
+    expect(await may(h, BEK)).toBe(`${EXEC}, Global executive, invites in DE`);
+
+    await end(h, LENA, BEK, 'executive', 'DE');
+    await end(h, AMINA, UMA, 'leadership', 'UK');
+
+    expect(await may(h, BEK)).toBe(`${EXEC}, Global executive`);
+    expect(await may(h, UMA)).toBe('officer, in group none, reads Linear, asks as officer');
+  });
+
+  it('holds back the brief of an executive whose position ends while Telegram is asked for the last time', async () => {
+    const h = await start();
+    const ending: Promise<void>[] = [];
+    const atBuild = (): void => {
+      h.tg.onCall = (method) => {
+        if (method !== 'getChatMember') return;
+        h.tg.onCall = null;
+        ending.push(end(h, AMINA, BEK, 'executive', 'DE'));
+        return ending[0];
+      };
+    };
+
+    expect(await briefed(h, [BEK], true, atBuild)).toEqual([]);
+    expect(ending).toHaveLength(1);
+    await Promise.all(ending);
+    expect(await may(h, BEK)).toBe(NOTHING);
   });
 
   it('takes the brief from an exec also without config/access.json', async () => {
@@ -390,19 +458,27 @@ describe('an ended position, while the files still name the person', () => {
 });
 
 describe('a database that cannot be read', () => {
-  it('gives nobody more: ended stays ended, what a claim gave rests, the files stand, and a start fails', async () => {
+  it('gives nobody more: ended stays ended, whoever\'s rights are uncertain has none, the others keep theirs, and a start fails', async () => {
     const h = await start();
     await end(h, AMINA, BEK, 'executive', 'DE');
     await confirmed(h, LENA, OLIM, place('DE', 'executive', 'operations'));
     const promoted = `${EXEC}, invites in DE`;
     await h.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: OLIM, country: 'DE', source: 'card', now: h.now.value });
     expect(await may(h, OLIM)).toBe(promoted);
+    // An exec of the files whom the register puts in the UK and a claimed position makes a leader of Germany.
+    await h.rawStore.insertRegisterPerson({ name: 'Nura', telegramId: NURA, country: 'UK', source: 'card', now: h.now.value });
+    await confirmed(h, AMINA, NURA, place('DE', 'leadership', null));
+    const leading = 'exec, in group exec, asks as leadership, on the exec list, leads DE, invites in DE';
+    expect(await may(h, NURA)).toBe(leading);
+    const invitesOlim = () => inviteRight({ access: h.app.register, people: EVERYBODY, store: h.rawStore }, LENA, 'DE_OPS', { email: 'olim@uzsu.example', userId: null });
 
     const reads = vi.spyOn(h.rawStore.positions, 'all').mockRejectedValue(new Error('database unavailable'));
     await h.app.positions.refresh();
 
+    expect(await may(h, NURA)).toBe('none, in group none, asks as nobody');
+    expect(await invitesOlim()).toEqual({ allowed: false, reason: 'unknown_rank' });
     expect(await may(h, BEK)).toBe(NOTHING);
-    expect(await may(h, OLIM)).toBe('officer, in group officer, reads Linear, asks as nobody');
+    expect(await may(h, OLIM)).toBe('none, in group none, asks as nobody');
     expect(await may(h, LENA)).toBe(TODAY.LENA);
     const next = await bot({ store: h.rawStore, clock: h.now, world: h.tg.world });
     await expect(next.app.positions.load()).rejects.toThrow('database unavailable');
@@ -410,6 +486,31 @@ describe('a database that cannot be read', () => {
     reads.mockRestore();
     await h.app.positions.refresh();
     expect(await may(h, OLIM)).toBe(promoted);
+    expect(await may(h, NURA)).toBe(leading);
+    expect(await invitesOlim()).toEqual({ allowed: true });
+    expect(await may(h, BEK)).toBe(NOTHING);
+  });
+
+  it('leaves somebody no more than the smaller of both states after a write whose end is unknown, until a read works', async () => {
+    const h = await start();
+    const { id } = await positionOf(h, BEK, 'executive', 'DE');
+    const store = h.rawStore.positions;
+    const write = store.locked.bind(store);
+    let reads: { mockRestore(): void } | undefined;
+    // The write is stored, its answer is lost and the read after it fails.
+    vi.spyOn(store, 'locked').mockImplementationOnce(async (userIds, work) => {
+      await write(userIds, work);
+      reads = vi.spyOn(store, 'all').mockRejectedValue(new Error('database unavailable'));
+      throw new Error('connection lost');
+    });
+
+    await expect(h.app.positionDesk.end(AMINA, id)).rejects.toThrow('connection lost');
+
+    expect(await may(h, BEK)).toBe('none, in group none, asks as nobody');
+    expect(await may(h, LENA)).toBe(TODAY.LENA);
+    expect(await may(h, AMINA)).toBe(TODAY.AMINA);
+    reads!.mockRestore();
+    await h.app.positions.refresh();
     expect(await may(h, BEK)).toBe(NOTHING);
   });
 });
@@ -420,8 +521,7 @@ describe('an executive by a claim', () => {
     await confirmed(h, UMA, OLIM, place('UK', 'executive'));
     const theirs = await claim(h, STRANGER, place('UK', 'officer'));
 
-    // The Linear right reads the lists alone; the bot asks it only in a turn of an exec.
-    expect(await may(h, OLIM)).toBe(`${OFFICER}, on the exec list, invites in UK`);
+    expect(await may(h, OLIM)).toBe(`${OFFICER}, on the exec list`);
     expect(await h.app.positionDesk.confirm(OLIM, theirs)).toEqual({ outcome: 'refused' });
 
     h.tg.setStatus(UK_GROUP, OLIM, 'member');
@@ -429,6 +529,10 @@ describe('an executive by a claim', () => {
 
     expect((await h.app.access.tier(OLIM, { fresh: true })).kind).toBe('exec');
     expect(await h.app.positionDesk.confirm(OLIM, theirs)).toMatchObject({ outcome: 'confirmed', position: { userId: STRANGER, state: 'confirmed', decidedBy: OLIM } });
+
+    // Being an exec through the group of another country gives a claimed position nothing.
+    await confirmed(h, UMA, BEK, place('UK', 'executive'));
+    expect(await may(h, BEK)).toBe(`${EXEC}, invites in DE`);
   });
 });
 

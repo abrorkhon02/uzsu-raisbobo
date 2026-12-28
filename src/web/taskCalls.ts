@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { ClaimLookups } from '../accessRegister';
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { berlinDate, type IsoDate } from '../clock';
 import { commentBody, shownComments } from '../linear/comments';
@@ -58,9 +59,9 @@ export function statusOfState(state: LinearState, doneStateName: string): TaskSt
 }
 
 /** Which tasks this person may delete when they are theirs: an exec those of the workspaces whose country they lead, the register's owner every one. */
-export const deletesTasks = async (access: Pick<AnswerTurnDeps['access'], 'leadership'>, userId: number, rank: AnswerRank): Promise<(issueId: string) => boolean> => {
+export const deletesTasks = async (access: Pick<AnswerTurnDeps['access'], 'leadership'>, userId: number, rank: AnswerRank, lookups: ClaimLookups = { fresh: false }): Promise<(issueId: string) => boolean> => {
   if (rank !== 'exec') return () => false;
-  const leads = await access.leadership(userId, { fresh: false });
+  const leads = await access.leadership(userId, lookups);
   return (issueId) => leads(workspaceCountry(workspaceOf(issueId)));
 };
 

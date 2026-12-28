@@ -115,9 +115,9 @@ export interface HeldRights {
   claimed: readonly { country: GroupBranch }[];
   globalRoles: readonly GlobalRole[];
   /** Whether what names them in this country still counts: not after a position there was ended, but for what they hold there now. */
-  names(country: GroupBranch): boolean;
+  names: (country: GroupBranch) => boolean;
   /** The same for a role of a Structure page. */
-  namesRole(role: { branch: GroupBranch; team: string; level: (typeof STRUCTURE_ROLE_LEVELS)[number] }): boolean;
+  namesRole: (role: { branch: GroupBranch; team: string; level: (typeof STRUCTURE_ROLE_LEVELS)[number] }) => boolean;
 }
 
 /** What the confirmed and ended positions say beyond the lists of the register. */
