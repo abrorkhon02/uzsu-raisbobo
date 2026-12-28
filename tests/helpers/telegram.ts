@@ -150,6 +150,8 @@ export class TelegramStub {
   readonly movedGroups = new Map<number, number>();
   /** The chats whose administrators may not delete messages. */
   readonly cannotDelete = new Set<number>();
+  /** The chats where an administrator may make links. */
+  readonly mayInvite = new Set<number>();
   /** What accounts show of themselves, as getChatMember and getChat answer it; anybody else is 'Someone' without a username. */
   readonly accounts = new Map<number, { first_name: string; last_name?: string; username?: string }>();
   /** Membership statuses by "<chatId>:<userId>", as getChatMember answers them. */
@@ -473,10 +475,12 @@ export class TelegramStub {
         if (status === 'restricted-in' || status === 'restricted-out') {
           return { status: 'restricted', is_member: status === 'restricted-in', user, until_date: 0 };
         }
-        return { status, user, ...(status === 'administrator' ? { can_delete_messages: !this.cannotDelete.has(chatId) } : {}) };
+        return { status, user, ...(status === 'administrator' ? { can_delete_messages: !this.cannotDelete.has(chatId), can_invite_users: this.mayInvite.has(chatId) } : {}) };
       }
       case 'getChat':
         return { id: chatId, type: 'private', first_name: 'Someone', ...this.accounts.get(chatId) };
+      case 'createChatInviteLink':
+        return { invite_link: `https://t.me/+group${chatId}` };
       case 'getChatMemberCount':
         return this.memberCounts.get(chatId);
       case 'getFile': {

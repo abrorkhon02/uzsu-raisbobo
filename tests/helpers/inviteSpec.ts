@@ -73,6 +73,7 @@ export class InviteWorld {
       access: { freshTier: () => Promise.resolve({ kind: 'none' }), probeMember: () => Promise.resolve('denied') } as never,
       register: { owner: OWNER, exec: [OWNER], groups: [] } as unknown as AccessRegister,
       desk: this.desk,
+      groups: { standing: () => Promise.resolve('closed') },
       byFiles,
       nameOf: () => Promise.resolve('Lena Example'),
       button: () => null,

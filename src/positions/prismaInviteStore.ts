@@ -80,6 +80,15 @@ export class PrismaPositionInviteStore implements PositionInviteStore {
     return this.reads.open(now);
   }
 
+  async byClaim(claimId: string): Promise<PositionInvite | null> {
+    const row = await this.prisma.positionInvite.findUnique({ where: { claimId } });
+    return row === null ? null : toInvite(row);
+  }
+
+  async settling(takenBefore: Date): Promise<PositionInvite[]> {
+    return (await this.prisma.positionInvite.findMany({ where: { takenAt: { lte: takenBefore }, firstName: { not: null } }, orderBy: { takenAt: 'asc' } })).map(toInvite);
+  }
+
   async tidy(now: Date, takenBefore: Date): Promise<void> {
     await this.prisma.positionInvite.updateMany({ where: { state: 'open', endsAt: { lte: now }, firstName: { not: null } }, data: NAMELESS });
     await this.prisma.positionInvite.updateMany({ where: { takenAt: { lte: takenBefore }, firstName: { not: null } }, data: { firstName: null } });

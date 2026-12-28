@@ -64,6 +64,10 @@ export interface InviteWrites extends InviteReads {
 }
 
 export interface PositionInviteStore extends InviteReads {
+  /** The invite this claim came from; null for every other claim. */
+  byClaim(claimId: string): Promise<PositionInvite | null>;
+  /** The invites taken up to this time that `tidy` has not emptied yet. */
+  settling(takenBefore: Date): Promise<PositionInvite[]>;
   /** Empties the names and addresses nobody needs any more: of invites that are over, and `takenBefore` this time. */
   tidy(now: Date, takenBefore: Date): Promise<void>;
   /** The invites after "Not them" whose link to Linear is still there. */

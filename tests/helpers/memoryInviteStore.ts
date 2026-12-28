@@ -52,6 +52,14 @@ export class MemoryPositionInviteStore implements PositionInviteStore {
     return Promise.resolve(open.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id)).map((row) => this.seen(row)!));
   }
 
+  byClaim(claimId: string): Promise<PositionInvite | null> {
+    return Promise.resolve(this.seen([...this.rows.values()].find((row) => row.claimId === claimId)));
+  }
+
+  settling(takenBefore: Date): Promise<PositionInvite[]> {
+    return Promise.resolve([...this.rows.values()].filter((row) => row.takenAt !== null && row.takenAt <= takenBefore && row.firstName !== null).map((row) => this.seen(row)!));
+  }
+
   tidy(now: Date, takenBefore: Date): Promise<void> {
     for (const row of this.rows.values()) {
       if (row.state === 'open' && row.endsAt <= now) Object.assign(row, { firstName: null, email: null });

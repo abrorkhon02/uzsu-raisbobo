@@ -2,12 +2,17 @@ import type { MiddlewareFn } from 'grammy';
 import type { Message } from 'grammy/types';
 import type { BotContext } from '../bot/context';
 import { logError, type Logger } from '../logger';
+import type { InvitePress, InviteService } from './inviteService';
 import type { PositionDecision, PositionService } from './service';
-import { holdsOpenCard, positionCopy } from './words';
+import { holdsAddress, positionCopy } from './words';
 
 const PREFIX = 'pos:';
 const CALLBACK = /^pos:(c|n):([0-9a-f-]{36}):(\d{1,9})$/;
 
+/** The buttons of the notice to an inviter: "Link Linear" and "Not them". */
+const INVITE_CALLBACK = /^pos:(l|x):([0-9a-f-]{36})$/;
+
+export const invitePress = (choice: 'l' | 'x', inviteId: string): string => `${PREFIX}${choice}:${inviteId}`;
 export const pressData = (choice: 'c' | 'n', claimId: string, version: number): string => `${PREFIX}${choice}:${claimId}:${version}`;
 
 const hasCardButtons = (message: Message): boolean =>
@@ -15,7 +20,7 @@ const hasCardButtons = (message: Message): boolean =>
 
 /** A forwarded card: Telegram leaves its buttons behind and names Rais as who wrote it. */
 const isForwardedCard = ({ forward_origin: origin, text }: Message, botId: number): boolean =>
-  origin?.type === 'user' && origin.sender_user.id === botId && holdsOpenCard(text ?? '');
+  origin?.type === 'user' && origin.sender_user.id === botId && holdsAddress(text ?? '');
 
 /** What a press says beyond the card it changes; the app says the same. */
 export const TOASTS: Partial<Record<PositionDecision, string>> = {
@@ -25,11 +30,13 @@ export const TOASTS: Partial<Record<PositionDecision, string>> = {
   held: positionCopy.toastGone,
 };
 
+const INVITE_TOASTS: Partial<Record<InvitePress, string>> = { refused: positionCopy.toastRefused, gone: positionCopy.toastGone };
+
 /**
- * The buttons of a card about a claim. It also takes the card away from a message that replies to it, and the words of a
+ * The buttons of a card about a claim, and of the notice to an inviter. It also takes the card away from a message that replies to it, and the words of a
  * forwarded one: the card holds an address, and nothing after this may read or keep it. So it stands before chat memory.
  */
-export function positionsComposer({ service, logger }: { service: Pick<PositionService, 'decide'>; logger: Logger }): MiddlewareFn<BotContext> {
+export function positionsComposer({ service, invites, logger }: { service: Pick<PositionService, 'decide'>; invites: Pick<InviteService, 'press'>; logger: Logger }): MiddlewareFn<BotContext> {
   return async (ctx, next) => {
     for (const message of [ctx.message, ctx.editedMessage]) {
       if (message === undefined) continue;
@@ -52,6 +59,16 @@ export function positionsComposer({ service, logger }: { service: Pick<PositionS
     if (message === undefined || message.date === 0 || message.chat.type !== 'private' || message.chat.id !== from.id || business) {
       logger.warn({ event: 'position_press_refused', reason: 'chat' }, 'position press refused');
       await answer(positionCopy.toastRefused);
+      return;
+    }
+    const about = INVITE_CALLBACK.exec(query.data);
+    if (about !== null) {
+      try {
+        await answer(INVITE_TOASTS[await invites.press({ userId: from.id, messageId: message.message_id }, about[2]!, about[1] === 'l' ? 'link' : 'notThem')]);
+      } catch (error) {
+        logError(logger, error, 'invite_press_failed');
+        await answer(positionCopy.toastFailed);
+      }
       return;
     }
     const match = CALLBACK.exec(query.data);

@@ -70,6 +70,10 @@ import { PositionDesk } from './positions/desk';
 import { LivePositions } from './positions/live';
 import { PeopleReader } from './positions/reader';
 import { PositionService } from './positions/service';
+import { InviteDesk } from './positions/inviteDesk';
+import { InviteService } from './positions/inviteService';
+import { invitesComposer } from './positions/inviteTelegram';
+import { TeamGroups } from './positions/teamGroups';
 import { positionsComposer } from './positions/telegram';
 import { homeTeam, NO_GROUPS, type DepartmentsConfig } from './reminders/departments';
 import { syncPrivateMenus } from './commandMenu';
@@ -216,6 +220,10 @@ export interface App {
   positionDesk: PositionDesk;
   /** Tells people about claims and takes their decisions; main.ts schedules its tick. */
   positionService: PositionService;
+  /** Where invites by link are made, taken and taken back. */
+  inviteDesk: InviteDesk;
+  /** What the two people of an invite see of it. */
+  invites: InviteService;
   /** Reads the positions again, then deletes the pictures of those whose last position has ended. */
   positionsTick: () => Promise<void>;
   /** Writes the command menus of the execs of this moment and takes them back from everybody else. */
@@ -548,6 +556,8 @@ export function createApp(options: AppOptions): App {
       .finally(() => running.delete(task));
     running.add(task);
   };
+  const groups = new TeamGroups({ api: bot.api, register, selfId: () => bot.botInfo.id, clock, logger });
+  const formUrl = options.pages === undefined ? null : `https://${options.pages.origin}/app/details`;
   const positionService = new PositionService({
     store: options.store,
     linear: options.linear,
@@ -556,14 +566,17 @@ export function createApp(options: AppOptions): App {
     access,
     register,
     desk: positionDesk,
+    groups,
     byFiles: (userId) => positions.byFiles(userId),
     nameOf: (userId) => questions.nameOf(userId),
     button: (target) => questionLink(target, true),
-    formUrl: options.pages === undefined ? null : `https://${options.pages.origin}/app/details`,
+    formUrl,
     background,
     clock,
     logger,
   });
+  const inviteDesk = new InviteDesk({ positions, store: options.store, desk: positionDesk, facts: { byFiles: (userId) => positions.byFiles(userId), execNow: (userId) => access.execGroupCountries(userId) }, clock, logger });
+  const invites = new InviteService({ store: options.store, desk: inviteDesk, positions: positionService, groups, access, api: bot.api, nameOf: (userId) => questions.nameOf(userId), formUrl, owner: register.owner, clock, logger });
   const structure = new PeopleReader({ store: options.store, positions, people: options.people, groups: register.groups, departments: options.departments ?? null, owner: register.owner, access, api: bot.api, botToken: options.token, clock, logger });
   const positionsTick = async (): Promise<void> => {
     await positions.refresh();
@@ -646,6 +659,8 @@ export function createApp(options: AppOptions): App {
             links: () => unaskedPolicy(withBotUsername(linkTargets, botUsername())),
           },
         });
+  // Ahead of everything: nothing else sees the code of an invite.
+  bot.use(invitesComposer({ invites, background, logger }));
   if (recaps !== null) {
     bot.api.config.use(recaps.onSent);
     // Ahead of every handler: some keep a message to themselves.
@@ -685,7 +700,7 @@ export function createApp(options: AppOptions): App {
   // When the member chat is also a registered members group, addressed text there reaches member Q&A.
   const memberQuestions = doorOptions !== undefined && register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
   // Ahead of whatever keeps or reads a message: a reply to a card about a claim brings the card along, and with it an address.
-  bot.use(positionsComposer({ service: positionService, logger }));
+  bot.use(positionsComposer({ service: positionService, invites, logger }));
   // Before every handler that answers or swallows an update: the door drops edits in the member chat, so storing comes first.
   // Ahead of the recorder too: what is written for a feedback case is not kept in chat memory.
   if (feedback !== null) bot.use(feedback.chat.composer());
@@ -809,7 +824,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, register, positions, positionDesk, positionService, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
-    answerDeps: { positionService, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    bot, register, positions, positionDesk, positionService, inviteDesk, invites, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
+    answerDeps: { positionService, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

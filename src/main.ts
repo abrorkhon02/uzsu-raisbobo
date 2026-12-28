@@ -373,6 +373,7 @@ async function main(): Promise<void> {
   // No tick at the start: a word written while the bot was down must first be read, or a recap above it would be edited.
   const stopRecaps = recaps === null ? null : scheduleEvery(logger, 'app_recaps', RECAP_TICK_MS, () => recaps.tick());
   const stopFeedback = feedback === null ? null : scheduleEvery(logger, 'feedback', FEEDBACK_TICK_MS, () => feedback.tick(), { runNow: true });
+  const stopInvites = scheduleEvery(logger, 'position_invites', 60_000, () => app.invites.tick(), { runNow: true });
   const stopPositionNotices = scheduleEvery(logger, 'position_notices', 60_000, () => app.positionService.tick(), { runNow: true });
   const stopQuestions = scheduleEvery(logger, 'questions', 60_000, () => app.questions.tick(), { runNow: true });
   const stopIdeasDigest =
@@ -445,6 +446,7 @@ async function main(): Promise<void> {
     stopRecaps?.();
     stopIdeasDigest();
     stopPositions();
+    stopInvites();
     stopPositionNotices();
     stopQuestions();
     stopConversationSweep();

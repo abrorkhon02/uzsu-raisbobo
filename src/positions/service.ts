@@ -11,12 +11,15 @@ import type { Store } from '../store/types';
 import { HTML_OPTIONS } from '../text';
 import { decidersOf } from './deciders';
 import type { PositionAsked, PositionDesk } from './desk';
+import { SETTLE_MS } from './inviteDesk';
+import type { PositionInvite } from './invites';
 import { findAddress, linkClaim, resulting, type LinkDeps } from './link';
 import type { PositionLink, PositionNotice, PositionRequest } from './requests';
 import { covers, highestOf, mayDecide, placesFor, samePlace, standing, type FileRanks, type PositionDecider, type PositionHolder } from './rules';
-import { pressData } from './telegram';
+import type { TeamGroups } from './teamGroups';
+import { invitePress, pressData } from './telegram';
 import { POSITION_COUNTRIES, type Place, type Position, type PositionCountry, type TitledPlace } from './types';
-import { closedCard, confirmedText, COUNTRY_NAMES, declinedText, openCard, placeWords, positionCopy, refusedCard, reminderText, roleWords, type CardPerson, type ClosedCard, type OpenCard } from './words';
+import { closedCard, confirmedText, COUNTRY_NAMES, declinedText, joinedAsClaim, joinedNotice, openCard, placeWords, positionCopy, refusedCard, reminderText, roleWords, type CardPerson, type ClosedCard, type OpenCard } from './words';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -33,13 +36,14 @@ const LOOK_FOR_MS = 30 * DAY;
 const DOUBT_MS = HOUR;
 
 export interface PositionServiceDeps {
-  store: LinkDeps['store'] & Pick<Store, 'positionRequests' | 'saveMemberDetails' | 'findRegisterPersonByContact' | 'chatTitles'>;
+  store: LinkDeps['store'] & Pick<Store, 'positionRequests' | 'positionInvites' | 'saveMemberDetails' | 'findRegisterPersonByContact' | 'chatTitles'>;
   linear: LinkDeps['linear'];
   people: LinkDeps['people'];
   api: Pick<Api, 'sendMessage' | 'editMessageText'>;
   access: Pick<Access, 'freshTier' | 'probeMember'>;
   register: AccessRegister;
   desk: PositionDesk;
+  groups: Pick<TeamGroups, 'standing'>;
   byFiles: (userId: number) => FileRanks;
   nameOf: (userId: number) => Promise<string>;
   /** The button that opens the app at a target from a private chat; null while the app has no address. */
@@ -272,7 +276,12 @@ export class PositionService {
     return run;
   }
 
-  private soon(): void {
+  /** Runs `work` while nothing else stores a form of this person or decides about them. */
+  holding<T>(userId: number, work: () => Promise<T>): Promise<T> {
+    return this.persons.run(String(userId), work);
+  }
+
+  soon(): void {
     this.deps.background(() => this.tick());
   }
 
@@ -351,6 +360,7 @@ export class PositionService {
     }
     if (able.length > 0 && this.spread.has(claim.id)) this.doubts.delete(claim.id);
     else await this.tell(pass, claim, person, notices, able.length > 0 || !unsure);
+    await this.tellInviter(pass, claim, person);
 
     const age = now - claim.claimedAt!.getTime();
     if (age >= REMIND_AFTER_MS && request.remindedAt === null && able.length > 0 && (await requests.claimReminder(claim.id, clock()))) {
@@ -383,6 +393,21 @@ export class PositionService {
       this.spread.add(claim.id);
       return;
     }
+  }
+
+  /** Somebody joined by an invite and has to be confirmed: its inviter gets the card where they may decide, else a word of it. */
+  private async tellInviter(pass: Pass, claim: Position, person: PositionHolder): Promise<void> {
+    const { positionInvites, positionRequests: requests } = this.deps.store;
+    const invite = await positionInvites.byClaim(claim.id);
+    if (invite === null || (await requests.notices(claim.id)).some(({ recipient }) => recipient === invite.inviter)) return;
+    const may = await this.may(pass, invite.inviter, person, claim);
+    if (may === null) return;
+    if (may) {
+      await this.send(pass, claim, invite.inviter);
+      return;
+    }
+    // Kept as a closed card: it becomes an open one if they may decide after all.
+    await this.once(claim.id, invite.inviter, async () => ({ text: joinedAsClaim(await this.person(claim, claim), samePlace(claim, invite) && claim.title === invite.title) }));
   }
 
   /** Everybody who could decide the claim, with the exec groups they are in now. Telegram is asked only about those who could. */
@@ -458,12 +483,17 @@ export class PositionService {
       return;
     }
     const now = clock();
-    if (request.link !== null && request.linkNext !== null && request.linkNext > now) return;
     if (request.link === 'waiting') {
+      // The person does not wait for the word of the inviter to hear that they are in.
+      await this.hear(claim, { text: await this.confirmed(claim, position, request.link) });
+      await this.tellJoined(claim, request);
+      if (request.linkNext !== null && request.linkNext > now) return;
       // The inviter never said a word: the address goes, and nothing is linked.
+      for (const { recipient, state } of await requests.notices(claim.id)) if (state === 'sent') await requests.drew(claim.id, recipient, null);
       await requests.setLink(claim.id, 'skipped', null);
       return;
     }
+    if (request.link !== null && request.linkNext !== null && request.linkNext > now) return;
     const { link, next } = nextTry(await linkClaim({ ...this.deps, access: register }, claim.id), request.link, position.decidedAt!, now, request.linkUntil);
     const heard = await this.hear(claim, { text: await this.confirmed(claim, position, link) });
     const { owner } = register;
@@ -476,19 +506,53 @@ export class PositionService {
     if (link !== request.link) {
       for (const { recipient, state } of await requests.notices(claim.id)) if (state === 'sent' && !(heard && recipient === claim.userId)) await requests.drew(claim.id, recipient, null);
     }
+    await this.tellJoined(claim, { ...request, link });
     await requests.setLink(claim.id, link, next);
     logger.info({ event: 'position_concluded', claimId: claim.id, link }, 'position claim concluded');
   }
 
   /** The one message to the claimant about the end of the claim. True when it was sent now. */
-  private async hear(claim: Position, { text, keys }: { text: string; keys?: InlineKeyboard }): Promise<boolean> {
+  private hear(claim: Position, words: { text: string; keys?: InlineKeyboard }): Promise<boolean> {
+    return this.once(claim.id, claim.userId, () => Promise.resolve(words));
+  }
+
+  /** The one closed message to this person about this claim. True when it was sent now. */
+  private async once(claimId: string, userId: number, words: () => Promise<{ text: string; keys?: InlineKeyboard }>): Promise<boolean> {
     const { positionRequests: requests } = this.deps.store;
-    if (!(await requests.claimNotice(claim.id, claim.userId))) return false;
-    const outcome = await this.message(claim.userId, text, keys);
+    if (!(await requests.claimNotice(claimId, userId))) return false;
+    const { text, keys } = await words();
+    const outcome = await this.message(userId, text, keys);
     if (outcome === 'uncertain') return false;
-    if (typeof outcome === 'number') await requests.noticeSent(claim.id, claim.userId, outcome, 0);
-    else await requests.noticeFailed(claim.id, claim.userId);
+    if (typeof outcome === 'number') await requests.noticeSent(claimId, userId, outcome, 0);
+    else await requests.noticeFailed(claimId, userId);
     return typeof outcome === 'number';
+  }
+
+  /** The one notice to the inviter about somebody their invite confirmed. */
+  private async tellJoined(claim: Position, request: PositionRequest): Promise<void> {
+    const invite = await this.confirming(claim.id, request);
+    if (invite !== null) await this.once(claim.id, invite.inviter, () => this.joined(claim, request, invite));
+  }
+
+  /** The invite that confirmed this claim; null for one that somebody has decided. */
+  private confirming(claimId: string, { linkUntil }: PositionRequest): Promise<PositionInvite | null> {
+    return linkUntil === null ? Promise.resolve(null) : this.deps.store.positionInvites.byClaim(claimId);
+  }
+
+  /** The notice as it is now. The address stands in it only together with a button, which is how it is known in a reply. */
+  private async joined(claim: Position, { link, email }: PositionRequest, invite: PositionInvite): Promise<{ text: string; keys?: InlineKeyboard }> {
+    const { store, groups, clock } = this.deps;
+    const position = await resulting(store.positions, claim.id);
+    const state = invite.disownedAt !== null ? 'disowned' : position?.state === 'confirmed' ? 'stands' : 'gone';
+    const open = state === 'stands' && clock().getTime() < invite.takenAt!.getTime() + SETTLE_MS;
+    // A settled request holds no address any more; the register has the linked one.
+    const linked = link === 'linked' ? ((await store.findRegisterPersonByContact({ telegramId: claim.userId }))?.email ?? null) : null;
+    const addTo = state === 'stands' && (await groups.standing(position!, claim.userId)) === 'closed';
+    const text = joinedNotice({ ...(await this.person(claim, position ?? claim)), state, email: open ? (email ?? linked) : null, link, addTo });
+    if (!open) return { text };
+    const keys = new InlineKeyboard();
+    if (link === 'waiting') keys.text(positionCopy.linkLinear, invitePress('l', invite.id)).row();
+    return { text, keys: keys.text(positionCopy.notThem, invitePress('x', invite.id)) };
   }
 
   private async confirmed(claim: Position, position: Position, link: PositionLink | null): Promise<string> {
@@ -531,8 +595,12 @@ export class PositionService {
       if (position === null) ({ text, keys } = await this.declined(claim, request));
       else text = await this.confirmed(claim, position, request.link);
     } else {
-      text = closedCard(await this.closed(claim, request.link));
-      if (request.username !== null && (await resulting(store.positions, claimId))?.state === 'confirmed') keys = new InlineKeyboard().url(positionCopy.message, `https://t.me/${request.username}`);
+      const invite = await this.confirming(claimId, request);
+      if (invite?.inviter === recipient) ({ text, keys } = await this.joined(claim, request, invite));
+      else {
+        text = closedCard(await this.closed(claim, request.link));
+        if (request.username !== null && (await resulting(store.positions, claimId))?.state === 'confirmed') keys = new InlineKeyboard().url(positionCopy.message, `https://t.me/${request.username}`);
+      }
     }
     try {
       await api.editMessageText(recipient, messageId, text, { ...HTML_OPTIONS, ...(keys === undefined ? {} : { reply_markup: keys }) });

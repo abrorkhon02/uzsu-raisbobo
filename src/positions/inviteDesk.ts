@@ -16,7 +16,7 @@ const DAY = 24 * 60 * 60 * 1000;
 /** How long a link works. */
 const OPEN_FOR_MS = 7 * DAY;
 /** How long after the taking the inviter can say "Not them" or start the link to Linear, and the address is kept at most. */
-const SETTLE_MS = 7 * DAY;
+export const SETTLE_MS = 7 * DAY;
 const MAX_OPEN = 20;
 
 export interface InviteDeskDeps {

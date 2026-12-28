@@ -1,8 +1,9 @@
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { checkEmails } from '../calendar/meetings';
 import type { PositionAsked } from '../positions/desk';
+import type { InviteOpened, InviteTaken } from '../positions/inviteDesk';
 import { MAX_POSITION_TITLE_CHARS, POSITION_COUNTRIES, POSITION_TEAMS, type Place, type PositionCountry, type TitledPlace } from '../positions/types';
-import { COUNTRY_NAMES, heldText, LEADERSHIP_TITLES, oftenText, placeWords, refusedText, waitingText } from '../positions/words';
+import { COUNTRY_NAMES, heldText, inviteGone, inviteOften, LEADERSHIP_TITLES, oftenText, placeWords, refusedText, waitingText } from '../positions/words';
 import { hasNoAt } from '../register/fields';
 
 export type DetailsAction = 'get' | 'save';
@@ -58,9 +59,14 @@ function chosenPlace({ country: at, team: chosen, position, title }: Record<stri
   const role = chosenRole(within, position, title);
   if (typeof role === 'string') return { fields: [role] };
   const wish = { country, team: within, ...role };
+  return { wish, words: storedWords(wish) };
+}
+
+/** A place in the words the form keeps. */
+function storedWords(wish: TitledPlace): string {
   const words = placeWords(wish);
   // The column of the form holds no more; a long title says more than the team before it.
-  return { wish, words: [...words].length <= MAX_POSITION_TITLE_CHARS || wish.title === null ? words : wish.title };
+  return [...words].length <= MAX_POSITION_TITLE_CHARS || wish.title === null ? words : wish.title;
 }
 
 /** A place as the form chooses it: the opposite of `chosenPlace`. */
@@ -93,6 +99,64 @@ async function claimed({ positionService }: Pick<AnswerTurnDeps, 'positionServic
   }
 }
 
+type InviteDeps = Pick<AnswerTurnDeps, 'details' | 'store' | 'invites'>;
+
+/** What the form opens with: what the person typed before, else their register entry. */
+async function openedWith(store: AnswerTurnDeps['store'], userId: number): Promise<{ name: string; email: string; position: string; saved: boolean }> {
+  const typed = await store.getMemberDetails(userId);
+  if (typed !== null) return { name: typed.fullName, email: typed.email, position: typed.position, saved: true };
+  const entry = await store.findRegisterPersonByContact({ telegramId: userId });
+  const email = entry === null || entry.telegramIdByUsername ? null : entry.email;
+  return { name: entry?.name ?? '', email: email ?? '', position: entry?.role ?? '', saved: false };
+}
+
+/** Every answer about an invite that is not the form itself. */
+async function inviteAnswer({ invites }: InviteDeps, userId: number, met: Exclude<InviteOpened, { outcome: 'good' }> | InviteTaken | { outcome: 'often' }): Promise<Record<string, unknown>> {
+  switch (met.outcome) {
+    case 'joined':
+    case 'claimed':
+    case 'yours':
+      return { ...(await invites.standing(userId, met.position)) };
+    case 'held':
+      return { state: 'held', text: heldText };
+    case 'often':
+      return { state: 'often', text: inviteOften };
+    case 'bad':
+      return { state: 'gone', text: inviteGone, inviter: await invites.contact(userId, met.inviter) };
+    case 'place':
+    case 'title':
+      throw new Error(`the form let a wrong ${met.outcome} through`);
+  }
+}
+
+/**
+ * The form of whoever opens an invite, also without a tier: the code opens this one form and nothing else. A save without
+ * a place takes the offered one, and `known` takes the details the person saved before.
+ */
+async function inviteCall(deps: InviteDeps, action: DetailsAction, userId: number, code: string, body: Record<string, unknown>, username: string | null): Promise<DetailsOutcome> {
+  const { store, invites } = deps;
+  const opened = await invites.open(userId, code);
+  if (opened.outcome !== 'good') return { kind: 'ok', body: await inviteAnswer(deps, userId, opened) };
+  const before = await openedWith(store, userId);
+  if (action === 'get') {
+    const { name, email, saved } = before;
+    return { kind: 'ok', body: { state: 'invite', firstName: opened.firstName, words: placeWords(opened.place), place: asChosen(opened.place), name, email, saved } };
+  }
+  const known = body.known === true && before.saved;
+  const [fullName, email] = known ? [before.name, before.email] : [accepted('name', body.name), accepted('email', body.email)];
+  const changed = ['country', 'team', 'position', 'title'].some((field) => field in body);
+  const offered = asChosen(opened.place);
+  const place = !changed || FIELDS.slice(2).every((field) => (body[field] ?? null) === offered[field]) ? { wish: opened.place, words: storedWords(opened.place) } : chosenPlace(body);
+  const wrong = 'fields' in place ? place.fields : place.wish === null ? ['team' as const] : [];
+  if (fullName === null || email === null || 'fields' in place || place.wish === null) {
+    const fields = new Set<DetailsField>([...(fullName === null ? ['name' as const] : []), ...(email === null ? ['email' as const] : []), ...wrong]);
+    return { kind: 'invalid', fields: FIELDS.filter((field) => fields.has(field)) };
+  }
+  const taken = await invites.take(userId, code, { fullName, email, position: place.words, username }, place.wish);
+  if (taken.outcome === 'joined' || taken.outcome === 'claimed') deps.details.submitted(userId);
+  return { kind: 'ok', body: await inviteAnswer(deps, userId, taken) };
+}
+
 /**
  * One call of the details form, for a user already verified from initData. The tier is read fresh and only a person with
  * one passes. The form opens with what the person typed before, else with their register entry; an entry tied to the
@@ -101,20 +165,17 @@ async function claimed({ positionService }: Pick<AnswerTurnDeps, 'positionServic
  * free text: it is stored and claims nothing. `username` is the one Telegram signed.
  */
 export async function detailsCall(
-  deps: Pick<AnswerTurnDeps, 'access' | 'details' | 'store' | 'positionService' | 'clock'>,
+  deps: Pick<AnswerTurnDeps, 'access' | 'details' | 'store' | 'positionService' | 'invites' | 'clock'>,
   action: DetailsAction,
   userId: number,
   body: Record<string, unknown>,
   username: string | null = null,
 ): Promise<DetailsOutcome> {
+  if (typeof body.invite === 'string') return inviteCall(deps, action, userId, body.invite, body, username);
   if ((await deps.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
   if (action === 'get') {
-    const [typed, held] = await Promise.all([deps.store.getMemberDetails(userId), deps.positionService.placeOf(userId)]);
-    const place = held === null ? {} : { place: asChosen(held) };
-    if (typed !== null) return { kind: 'ok', body: { name: typed.fullName, email: typed.email, position: typed.position, saved: true, ...place } };
-    const entry = await deps.store.findRegisterPersonByContact({ telegramId: userId });
-    const email = entry === null || entry.telegramIdByUsername ? null : entry.email;
-    return { kind: 'ok', body: { name: entry?.name ?? '', email: email ?? '', position: entry?.role ?? '', saved: false, ...place } };
+    const [opened, held] = await Promise.all([openedWith(deps.store, userId), deps.positionService.placeOf(userId)]);
+    return { kind: 'ok', body: { ...opened, ...(held === null ? {} : { place: asChosen(held) }) } };
   }
   const [name, email] = [accepted('name', body.name), accepted('email', body.email)];
   const listed = 'country' in body || 'team' in body || 'title' in body;
