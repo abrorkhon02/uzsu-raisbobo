@@ -40,3 +40,174 @@
 .ppfacts b{min-width:0;overflow-wrap:anywhere;font-weight:400;text-align:right}
 .ppfoot{flex:none;padding:0 max(16px,calc((100% - 640px) / 2)) calc(20px + var(--safe));background:var(--ground)}
 .ppfoot .ppstale{margin:0}
+
+/* The switch between list and map, at the end of the head. */
+.ppend{display:flex;align-items:center;gap:var(--s2)}
+.ppseg{display:inline-grid;grid-template-columns:1fr 1fr;gap:2px;padding:3px;border-radius:20px;background:var(--card)}
+.ppseg[hidden]{display:none}
+.ui .ppseg button{position:relative;min-width:60px;height:34px;padding:0 10px;border:0;border-radius:17px;background:none;color:var(--muted);font:500 15px/20px var(--sans);cursor:pointer}
+.ppseg button::after{content:"";position:absolute;inset:-5px 0}
+.ui .ppseg button[aria-pressed="true"]{background:var(--raise);color:var(--text);font-weight:600;box-shadow:0 0 0 1px var(--line)}
+html[data-scheme="dark"] .ui .ppseg button[aria-pressed="true"]{background:color-mix(in srgb,var(--text) 16%,var(--ground));box-shadow:none}
+
+/* With the map the page has no scroller of its own: what stands over the map stays, and the map takes the rest. */
+.ui .ppage.ppmapped:not(.ppwide):not(.ppsearching) .mbody{display:flex;flex-direction:column;overflow:clip;padding:0}
+.ppage.ppmapped:not(.ppwide):not(.ppsearching) .mbody>:is(.tktitle,.tkchips){flex:none;margin-inline:16px}
+.ppage.ppmapped:not(.ppsearching) .ppslot{display:flex;flex:1;flex-direction:column;min-height:0}
+.ppage.ppmapped:not(.ppwide):not(.ppsearching) .search{display:none}
+.ppage.ppbranch:not(.ppwide) :is(.tktitle,.tkchips){display:none}
+.ppslot>.ppstale{flex:none;margin:0 16px 12px}
+
+.ppmap{position:relative;display:flex;flex:1;flex-direction:column;min-height:0}
+.pmtitle{display:flex;flex:none;align-items:baseline;gap:8px;padding:0 16px 14px}
+.pmtitle[hidden],.pmzoom[hidden]{display:none}
+.ui .pmtitle h1{min-width:0;margin:0;overflow-wrap:anywhere;font:700 28px/34px var(--sans);letter-spacing:-.015em}
+.pmtitle span{color:var(--muted);font:500 17px/22px var(--sans)}
+.pmview{position:relative;flex:1;min-height:0;overflow:clip;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:grab}
+.pmview:active{cursor:grabbing}
+.pmlayer{position:absolute;left:0;top:0;width:100%;transform-origin:0 0}
+.pmlayer.ease{transition:transform .2s cubic-bezier(.2,.8,.2,1)}
+.pmlayer :is(ul,li,h3){margin:0;padding:0;list-style:none;font:inherit}
+.ui .pmlayer button{display:block;min-width:0;margin:0;padding:0;border:0;background:none;color:var(--text);font:inherit;cursor:pointer}
+.ui .pmlayer button:disabled{cursor:default}
+.pmlayer button>*{pointer-events:none}
+.pmzoom{position:absolute;right:12px;bottom:calc(20px + var(--safe));display:grid;width:44px;overflow:hidden;border-radius:22px;background:var(--raise);box-shadow:0 0 0 1px var(--line),0 6px 16px -8px rgba(0,0,0,.3)}
+.ui .pmzoom button{display:grid;place-items:center;height:44px;padding:0;border:0;background:none;color:var(--text);cursor:pointer}
+.ui .pmzoom button+button{border-top:1px solid var(--line)}
+.ui .pmzoom button:focus-visible{outline-offset:-4px;border-radius:22px}
+
+/* Faces on the map. */
+.pmlayer .ppface{pointer-events:none}
+.ppface.pm52{width:52px;height:52px;font-size:15px}
+.ppface.pm48{width:48px;height:48px;font-size:15px}
+.ppface.pm44{width:44px;height:44px;font-size:14px}
+.ppface.pm40{width:40px;height:40px}
+.ppface.pm32{width:32px;height:32px}
+.ppface.pm28{width:28px;height:28px;font-size:10px}
+.ppface.ppempty{background:var(--ground)}
+.pmmine>.ppface{box-shadow:0 0 0 2px var(--ground),0 0 0 4px var(--accent);color:var(--ink)}
+.pmlabel>span,.pmlead>span:not(.ppface),.pmteambtn b>span,.pmcard b,.pmcard>.pmsub,.pmbrname>:is(b,span),.pmrootname>*,.pmcol>:is(b,span:not(.ppface,.pmlabel)){display:block;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* The phone: the leaders, then the teams in two columns on one trunk. */
+.pmbranch{max-width:480px;margin:0 auto;padding:2px 0 100px}
+.pmleads{display:flex;flex-wrap:wrap;justify-content:center;row-gap:12px}
+.pmleads>li{position:relative;width:min(120px,(100% - 16px) / 3);height:94px}
+.pmleads>li.pmjoin::before{content:"";position:absolute;left:calc(-50% + 32px);width:calc(100% - 64px);top:23.25px;border-top:1.5px solid color-mix(in srgb,var(--text) 40%,var(--ground))}
+.ui .pmlayer .pmlead{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;width:100%;padding:0 5px;text-align:center}
+.pmlead .ppface{margin-bottom:4px}
+.pmlead b{font:700 15px/22px var(--sans)}
+.pmlead>span:not(.ppface){font:400 13px/18px var(--sans)}
+.pmvacant b,.pmvacant>span:not(.ppface){color:var(--muted)}
+.pmlayer .pmteams{position:relative;margin-top:10px}
+.ui .pmteams::before{content:"";position:absolute;left:calc(50% - .75px);top:var(--pm-from);height:calc(var(--pm-to) - var(--pm-from));border-left:1.5px solid color-mix(in srgb,var(--text) 40%,var(--ground))}
+.pmteams>li{position:absolute;width:calc(50% - 21px);border-radius:18px}
+.pmteams>li.pml{left:8px}
+.pmteams>li.pmr{right:8px}
+.pmteams>li.pmopened{background:var(--card)}
+.pmteams>li::after{content:"";position:absolute;top:31.25px;width:20px;border-top:1.5px solid color-mix(in srgb,var(--text) 40%,var(--ground))}
+.pmteams>li.pml::after{left:calc(100% - 7px)}
+.pmteams>li.pmr::after{right:calc(100% - 7px)}
+.pmteams>li.pmopened.pml::after{left:100%;width:13px}
+.pmteams>li.pmopened.pmr::after{right:100%;width:13px}
+.pmteams h3,.pmteams>li>.ppface,.ui .pmlayer .pmhead{position:absolute;top:10px}
+.pml h3{left:0;right:58px}
+.pmr h3{left:59px;right:0}
+.pml>:is(.ppface,.pmhead){right:7px}
+.pmr>:is(.ppface,.pmhead){left:7px}
+.ui .pmlayer .pmhead{width:44px;height:44px;border-radius:50%}
+.ui .pmlayer .pmteambtn{display:grid;grid-template-columns:minmax(0,1fr);align-content:center;width:100%;height:44px;border-radius:8px}
+.pml .pmteambtn{justify-items:end;text-align:right}
+.pmr .pmteambtn{justify-items:start;text-align:left}
+.pmteambtn b{display:flex;align-items:center;gap:6px;max-width:100%;font:700 15px/22px var(--sans)}
+.pml .pmteambtn b{flex-direction:row-reverse}
+.pmsub{display:flex;align-items:center;gap:6px;max-width:100%;font:400 13px/20px var(--sans)}
+.pmcnt{display:inline-flex;flex:none;align-items:center;gap:1px;height:20px;padding:0 7px;border-radius:10px;background:var(--card);color:var(--text);font:600 12px/20px var(--sans);font-style:normal;font-variant-numeric:tabular-nums}
+.pmcnt:has(svg){padding-right:4px}
+.pmopened .pmcnt{background:var(--text);color:var(--ground)}
+.pmopened .pmcnt svg{transform:rotate(180deg)}
+.pmyou{flex:none;padding:0 7px;border-radius:9px;background:var(--accent);color:var(--on-accent);font:600 11px/18px var(--sans);font-style:normal}
+.ui .pmteams .pmmembers{position:absolute;left:0;right:0;top:78px;display:flex;flex-wrap:wrap;align-content:flex-start}
+.pmmembers>li{width:calc(100% / 3);height:60px}
+.pmmembers>li.pmrule{width:auto;flex:0 0 calc(100% - 28px);height:1px;margin:1px 14px 8px;background:var(--line)}
+.ui .pmlayer .pmmem{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;width:100%;padding:0 2px;border-radius:8px;text-align:center}
+.pmmem .pm36{margin-bottom:5px}
+.pmmem .pm32{margin-bottom:4px}
+.ui .pmmem>.ppface:not(.ppempty),.ui .pmopened .pmhead>.ppface{background:color-mix(in srgb,var(--text) 10%,var(--card))}
+.pmmem.pmmine>.ppface{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--accent)}
+.pmname{font:400 13px/16px var(--sans)}
+.pmmine .pmname{color:var(--ink);font-weight:650}
+.pmlayer .pmlabel{display:flex;justify-content:center;max-width:100%;min-width:0;white-space:nowrap}
+.pmlayer .pmlabel>i{flex:none;margin-left:.3em;font-style:normal}
+
+/* The phone: the whole of UzSU as cards. */
+.pmall{max-width:480px;margin:0 auto;padding-bottom:24px}
+.ui .pmlayer .pmcard{position:relative;display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;align-content:start;width:100%;padding:16px 12px 10px;border-radius:22px;background:var(--card);text-align:center}
+.ui .pmlayer .pmglobal{width:calc(100% - 24px);min-height:180px;margin:0 12px;padding:12px 12px 14px}
+.pmcard b{margin-top:8px;font:700 19px/24px var(--sans)}
+.pmglobal b{margin-top:6px}
+.pmcard>.pmsub{margin-bottom:10px;color:var(--muted);font:400 13px/18px var(--sans)}
+.pmglobal>.pmsub{margin-bottom:8px}
+.ui .pmcard .ppface:not(.ppempty){background:color-mix(in srgb,var(--text) 10%,var(--card))}
+.ui .pmcard .ppempty{background:none}
+.pmcard.pmmine>.ppface{box-shadow:none}
+.pmgo{position:absolute;right:10px;top:10px;display:flex;color:var(--muted)}
+.pmcounts{display:block;align-self:stretch;justify-self:stretch;padding-top:4px;border-top:1px solid var(--line);text-align:left}
+.pmcounts>span{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;font:400 15px/20px var(--sans)}
+.pmcounts>span>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pmcounts i{color:var(--muted);font-style:normal;font-variant-numeric:tabular-nums}
+.pmglobal .pmcounts{display:flex;flex-wrap:wrap;justify-content:center;padding-top:8px}
+.pmglobal .pmcounts>span{justify-content:center;gap:6px;width:calc(100% / 3);min-width:0;min-height:20px}
+.pmglobal .pmcounts i{color:var(--text)}
+.pmglobal .pmcounts>span>span{color:var(--muted)}
+.pmcounts>span.pmmine,.pmcounts>span.pmmine :is(span,i){color:var(--ink);font-weight:650}
+.pmfork{position:relative;height:40px}
+.pmfork::before{content:"";position:absolute;left:calc(50% - .75px);top:0;height:20px;border-left:1.5px solid color-mix(in srgb,var(--text) 26%,var(--ground))}
+.pmfork::after{content:"";position:absolute;left:calc(25% + 2.25px);right:calc(25% + 2.25px);top:19.25px;bottom:0;border:solid color-mix(in srgb,var(--text) 26%,var(--ground));border-width:1.5px 1.5px 0}
+.pmlayer .pmcards{display:flex;align-items:flex-start;gap:12px;padding:0 12px}
+.pmcards>li{flex:1;min-width:0}
+
+/* The computer: the page is as wide as the window leaves it, so the head, the branches and the search share one bar. */
+.ui .rtpage.ppage.ppwide{display:grid;grid-template-columns:auto auto auto minmax(0,1fr) auto;grid-template-rows:68px auto minmax(0,1fr);column-gap:20px}
+.ui .rtpage.ppage.ppwide[hidden]{display:none}
+.ui .ppage.ppwide>:is(.mhead,.mbody),.ui .ppage.ppwide .ppend{display:contents}
+.ppage.ppwide::before{content:"";grid-area:1 / 1 / 2 / -1;box-shadow:0 1px 0 var(--line)}
+.ui .ppage.ppwide .mback{grid-area:1 / 1;align-self:center;margin-right:-8px;margin-left:12px}
+.ui[data-side="closed"]>.ppage.ppwide .mback{margin-left:96px}
+.ppage.ppwide .mback span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.ui .ppage.ppwide .tktitle{grid-area:1 / 2;align-self:center;margin:0;font:700 22px/28px var(--sans)}
+.ui .ppage.ppwide .tkchips{grid-area:1 / 3;align-self:center;flex-wrap:nowrap;margin:0}
+.ui .ppage.ppwide .search{grid-area:1 / 4;align-self:center;justify-self:end;width:min(220px,100%);height:40px;margin:0}
+.ppage.ppwide .ppseg{grid-area:1 / 5;align-self:center;margin-right:20px}
+.ui .ppage.ppwide .ppslot{grid-area:3 / 1 / 4 / -1;display:flex;flex-direction:column;min-height:0;margin-right:316px}
+.ui .ppage.ppwide.ppsearching .ppslot{display:block;overflow-y:auto;padding:0 20px var(--s4)}
+.ppwide .ppslot>.ppstale{margin-top:12px}
+.ppwide .pmview{-webkit-user-select:none;user-select:none}
+.ui .rtpage.ppage.ppperson.ppaside{inset:68px 0 0 auto;width:316px;box-shadow:-1px 0 0 var(--line)}
+.ui .rtpage.ppage.ppperson.ppaside[hidden]{display:none}
+.ppaside .mhead{display:none}
+.ui .ppaside .mbody{padding:16px 16px 0}
+.ppaside .ppprofile{padding:0 0 24px}
+.ppaside .ppfoot{padding:12px 16px 16px}
+
+/* The computer's tree: names and lines where they were counted to stand. */
+.pmtree{position:relative}
+.pmline{position:absolute;background:color-mix(in srgb,var(--text) 26%,var(--ground))}
+.pmtree :is(.pmnode,.pmbrname,.pmrootname,.pmside,.pmcol,.pmrow,.ppempty.pm52){position:absolute}
+.ui .pmlayer .pmnode{border-radius:50%}
+.ui .pmlayer .pmbrname{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;align-content:start;border-radius:8px;text-align:center}
+.pmbrname b,.pmrootname b{font:700 17px/22px var(--sans)}
+.pmbrname>span,.pmrootname>span{font:400 13px/18px var(--sans)}
+.pmbrname .pmcnt{margin-top:2px}
+.ui .pmlayer .pmrootname{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;border-radius:8px;text-align:left}
+.ui .pmlayer .pmside{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;width:90px;border-radius:8px;text-align:center}
+.pmside>span:not(.ppface){margin-top:4px;font:400 13px/18px var(--sans)}
+.ui .pmlayer .pmcol{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;align-content:start;padding:8px 2px 0;border-radius:18px;text-align:center}
+.pmcol .ppface{margin-bottom:4px}
+.pmcol>b{font:700 15px/22px var(--sans)}
+.pmcol>span:not(.ppface){font:400 13px/18px var(--sans)}
+.ui .pmlayer .pmcol.pmpicked{background:var(--card);box-shadow:inset 0 0 0 1.5px var(--text)}
+.ui .pmlayer .pmrow{display:flex;align-items:center;gap:9px;height:32px;border-radius:16px;text-align:left}
+.pmrow>span:not(.ppface){font:400 13px/16px var(--sans)}
+.ui .pmlayer .pmrow .pmlabel{justify-content:flex-start}
+.pmrow.pmmine>span:not(.ppface),.pmside.pmmine>span:not(.ppface){color:var(--ink);font-weight:650}
+.ui .pmpicked>.ppface{background:color-mix(in srgb,var(--text) 18%,var(--card))}
