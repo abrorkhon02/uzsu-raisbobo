@@ -35,6 +35,8 @@ async function tryLink(deps: LinkDeps, claimId: string): Promise<PositionLink> {
   if (request === null) return 'skipped';
   // A settled request holds no address any more, and its result stays.
   if (request.email === null) return request.link ?? 'skipped';
+  // Only the word of the inviter starts this one.
+  if (request.link === 'waiting') return 'waiting';
   const position = await resulting(store.positions, claimId);
   if (position?.state !== 'confirmed') return 'skipped';
   const { userId } = position;

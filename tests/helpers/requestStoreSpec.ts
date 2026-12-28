@@ -34,6 +34,7 @@ export function describeRequestStore(openStore: () => Promise<Store>): void {
       ownerToldAt: null,
       link: null,
       linkNext: null,
+      linkUntil: null,
       ...over,
     });
 

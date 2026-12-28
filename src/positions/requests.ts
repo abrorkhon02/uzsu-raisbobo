@@ -1,9 +1,10 @@
 /**
  * Where the link of a confirmed position to Linear stands. `pending`: a try that could not be finished. `none`: no account
  * has the address. `two`: more than one could be meant. `held`: it belongs to somebody else. `country`: the account is in
- * another country's workspace. `failed`: given up. `skipped`: the claim ended without anything to link.
+ * another country's workspace. `failed`: given up. `skipped`: the claim ended without anything to link. `waiting`: the
+ * position was given by an invite with another address than the inviter knew, and only their word starts the link.
  */
-export type PositionLink = 'linked' | 'none' | 'two' | 'held' | 'country' | 'pending' | 'failed' | 'skipped';
+export type PositionLink = 'linked' | 'none' | 'two' | 'held' | 'country' | 'pending' | 'failed' | 'skipped' | 'waiting';
 
 /** What a claim needs beside its position, kept under the claim's id. */
 export interface PositionRequest {
@@ -20,6 +21,8 @@ export interface PositionRequest {
   /** Null while nothing was tried. */
   link: PositionLink | null;
   linkNext: Date | null;
+  /** Of a position given by an invite: when its link is given up and the address emptied. Null for every other claim. */
+  linkUntil: Date | null;
 }
 
 /** The one message to a person about a claim. A send that stays `sending` is one whose end is unknown. */

@@ -1,3 +1,4 @@
+import type { InviteLink } from '../../src/positions/invites';
 import type { Claimant, PositionLink, PositionNotice, PositionRequest, PositionRequestStore } from '../../src/positions/requests';
 import type { PositionStore } from '../../src/positions/types';
 import { normalizeEmail } from '../../src/register/fields';
@@ -22,7 +23,7 @@ export class MemoryPositionRequestStore implements PositionRequestStore {
   async add(claimId: string, claimant: Claimant): Promise<boolean> {
     if ((await this.positions.find(claimId)) === null) throw new Error('position request check failed: no claim');
     if (this.requests.has(claimId)) return false;
-    this.requests.set(claimId, { claimId, version: 1, ...typed(claimant), deciderUsername: null, remindedAt: null, ownerToldAt: null, link: null, linkNext: null });
+    this.requests.set(claimId, { claimId, version: 1, ...typed(claimant), deciderUsername: null, remindedAt: null, ownerToldAt: null, link: null, linkNext: null, linkUntil: null });
     return true;
   }
 
@@ -43,9 +44,22 @@ export class MemoryPositionRequestStore implements PositionRequestStore {
     const decided = (await this.positions.find(claimId))?.state !== 'claimed';
     const row = this.requests.get(claimId);
     if (row === undefined || row.email === null || !decided) return false;
-    if ((next !== null && link !== 'pending' && link !== 'none') || (next === null && link === 'pending')) throw new Error('position request not written: position_requests_next_check');
+    if ((next !== null && link !== 'pending' && link !== 'none' && link !== 'waiting') || (next === null && (link === 'pending' || link === 'waiting'))) throw new Error('position request not written: position_requests_next_check');
     Object.assign(row, { link, linkNext: next }, next === null ? { email: null } : {});
     return true;
+  }
+
+  /** The request of a taken invite. */
+  async taken(claimId: string, claimant: Claimant, link: InviteLink): Promise<void> {
+    await this.add(claimId, claimant);
+    Object.assign(this.requests.get(claimId)!, { link: link.link, linkNext: link.next, linkUntil: link.until });
+  }
+
+  startLink(claimId: string, now: Date): Promise<boolean> {
+    const row = this.requests.get(claimId);
+    if (row?.link !== 'waiting' || row.linkUntil === null || row.linkUntil <= now) return Promise.resolve(false);
+    Object.assign(row, { link: 'pending', linkNext: now });
+    return Promise.resolve(true);
   }
 
   claimReminder(claimId: string, now: Date): Promise<boolean> {

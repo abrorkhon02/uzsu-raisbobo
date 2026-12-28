@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { holdsParts } from '../../src/store/partsCard';
 import { noNotes } from './memoryNoteStore';
+import { MemoryPositionInviteStore } from './memoryInviteStore';
 import { MemoryPositionStore } from './memoryPositionStore';
 import { MemoryPositionRequestStore } from './memoryRequestStore';
 import { MemoryPictureStore } from './memoryPictureStore';
@@ -93,6 +94,7 @@ import type {
   RegisterChangeOutcome,
   RegisterLink,
   RegisterLinkOutcome,
+  RegisterUnlinkOutcome,
   RegisterFields,
   RegisterPerson,
   RegisterQuery,
@@ -144,6 +146,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly questions = new MemoryQuestionStore();
   readonly positions = new MemoryPositionStore();
   readonly positionRequests = new MemoryPositionRequestStore(this.positions, (telegramId) => this.memberDetails.has(telegramId));
+  readonly positionInvites = new MemoryPositionInviteStore(this.positions, this.positionRequests, (details) => this.saveMemberDetails(details));
   readonly pictures = new MemoryPictureStore();
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];
@@ -1482,10 +1485,13 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       if (!fieldsAllowed({ name: link.name }) || this.registerClash(null, { name: link.name })) return 'two';
       const id = randomUUID();
       this.register.set(id, { ...proven, id, name: link.name, linearId: link.linearIds[0]!, telegramUsername: null, country: null, team: null, role: null, source: 'telegram', updatedBy: null, createdAt: link.now });
+      this.positionInvites.noteLink(position.adjusts ?? position.id, { entryId: id, at: link.now, target: null, own: null });
       return 'linked';
     }
     if (plan.outcome !== 'write') return plan.outcome;
     const { target, merge, linearId } = plan;
+    const whole = merge === null && target.telegramId !== null && !target.telegramIdByUsername && target.email !== null && target.linearId !== null;
+    if (!whole) this.positionInvites.noteLink(position.adjusts ?? position.id, structuredClone({ entryId: target.id, at: link.now, target, own: merge }));
     if (merge !== null) {
       this.register.delete(merge.id);
       if (this.beforeDetails.has(merge.id)) this.beforeDetails.add(target.id);
@@ -1496,6 +1502,24 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     }
     Object.assign(target, proven, { linearId });
     return 'linked';
+  }
+
+  async unlinkRegisterLinear(inviteId: string, now: Date): Promise<RegisterUnlinkOutcome> {
+    const invite = await this.positionInvites.find(inviteId);
+    const made = this.positionInvites.links.get(inviteId);
+    if (invite === null || invite.disownedAt === null || made === undefined) return 'none';
+    const { entryId, at, target, own } = made;
+    const entry = this.register.get(entryId);
+    if (entry !== undefined && entry.telegramId === invite.takenBy) {
+      const placed = (await this.positions.of(invite.takenBy!)).some(({ state }) => state === 'confirmed');
+      const edited = entry.emailBy !== invite.takenBy || (entry.updatedBy !== null && entry.updatedAt > at);
+      if (placed || edited || (target === null && this.structureRoles.some(({ registerPersonId }) => registerPersonId === entryId))) return 'kept';
+      if (target === null) this.register.delete(entryId);
+      else this.register.set(entryId, { ...target, updatedAt: now });
+      if (own !== null) this.register.set(own.id, { ...own, updatedAt: now });
+    }
+    this.positionInvites.links.delete(inviteId);
+    return 'undone';
   }
 
   applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome> {

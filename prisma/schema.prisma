@@ -516,6 +516,7 @@ model Position {
   claim      Position?      @relation("adjusted", fields: [adjusts], references: [id], onDelete: Restrict)
   adjusted   Position?      @relation("adjusted")
   request    PositionRequest?
+  invite     PositionInvite?
 
   @@index([telegramId])
   @@map("positions")
@@ -530,6 +531,7 @@ enum PositionLink {
   pending
   failed
   skipped
+  waiting
 }
 
 enum PositionNoticeState {
@@ -549,6 +551,8 @@ model PositionRequest {
   ownerToldAt     DateTime?        @map("owner_told_at") @db.Timestamptz(3)
   link            PositionLink?
   linkNext        DateTime?        @map("link_next") @db.Timestamptz(3)
+  // Of a position given by an invite: when its link is given up.
+  linkUntil       DateTime?        @map("link_until") @db.Timestamptz(3)
   claim           Position         @relation(fields: [claimId], references: [id], onDelete: Restrict)
   notices         PositionNotice[]
 
@@ -567,6 +571,41 @@ model PositionNotice {
 
   @@id([claimId, recipient])
   @@map("position_notices")
+}
+
+enum PositionInviteState {
+  open
+  taken
+  withdrawn
+  replaced
+}
+
+/** A position offered by link to somebody Rais may not know. */
+model PositionInvite {
+  id         String              @id @db.Uuid
+  // SHA-256 of the code; the code itself is nowhere.
+  codeHash   String              @unique @map("code_hash") @db.VarChar(64)
+  inviter    BigInt
+  firstName  String?             @map("first_name") @db.VarChar(64)
+  country    String              @db.VarChar(8)
+  team       String?             @db.VarChar(16)
+  rank       PositionRank
+  title      String?             @db.VarChar(64)
+  // Typed by the inviter; empty once the invite is taken or over.
+  email      String?             @db.VarChar(254)
+  createdAt  DateTime            @map("created_at") @db.Timestamptz(3)
+  endsAt     DateTime            @map("ends_at") @db.Timestamptz(3)
+  state      PositionInviteState
+  takenBy    BigInt?             @map("taken_by")
+  takenAt    DateTime?           @map("taken_at") @db.Timestamptz(3)
+  claimId    String?             @unique @map("claim_id") @db.Uuid
+  disownedAt DateTime?           @map("disowned_at") @db.Timestamptz(3)
+  // The register entries before the link made through this invite, without an address.
+  linkMade   Json?               @map("link_made")
+  claim      Position?           @relation(fields: [claimId], references: [id], onDelete: Restrict)
+
+  @@index([state])
+  @@map("position_invites")
 }
 
 model Ping {

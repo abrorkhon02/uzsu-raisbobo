@@ -245,7 +245,7 @@ export const belowOf = (place: Place, positions: readonly Position[]): Position[
   positions.filter((position) => position.state === 'confirmed' && position.country === place.country && position.team === place.team && LEVEL[position.rank] < LEVEL[place.rank]);
 
 /** Whether the position is this place already, or a higher one in the same country and team. */
-export const covers = (position: Position, place: Place): boolean =>
+export const covers = (position: Place, place: Place): boolean =>
   position.country === place.country && position.team === place.team && LEVEL[position.rank] >= LEVEL[place.rank];
 
 /** The highest of these places, the first of several; null for none. */
@@ -260,6 +260,20 @@ const PLACES: readonly Place[] = POSITION_COUNTRIES.flatMap((country): Place[] =
 /** What a decider may confirm in place of a claim: every place they may give this person, who does not have it yet. */
 export const placesFor = (decider: PositionDecider, person: PositionHolder, claim: Place): Place[] =>
   PLACES.filter((place) => mayDecide(decider, person, [claim, place]) && !standing(person).some((position) => covers(position, place)));
+
+/** Somebody Rais knows nothing of. */
+const NOBODY_KNOWN: PositionHolder = { userId: 0, files: NO_FILE_RANKS, positions: [] };
+
+/** What somebody may offer by invite now: every place they may give a person nobody knows. */
+export const placesToInvite = (inviter: PositionDecider): Place[] => PLACES.filter((place) => mayInvite(inviter, place));
+
+export const mayInvite = (inviter: PositionDecider, place: Place): boolean => mayDecide(inviter, NOBODY_KNOWN, [place]);
+
+/** Whether this place would give the person nothing: they hold it, a higher one in its team, or one that stands above it. */
+export function needsNone(person: PositionHolder, place: Place): boolean {
+  const leads = filesNow(person).leads.map((country): Place => ({ country, team: null, rank: 'leadership' }));
+  return person.files.owner || [...standing(person), ...leads].some((held) => covers(held, place) || reaches(held, place));
+}
 
 /**
  * Whether a place reaches another, always a lower one: the Global chairperson everything, the leadership of a branch

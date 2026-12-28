@@ -105,17 +105,22 @@ interface Pass {
   shown: Map<string, Promise<Shown | null>>;
 }
 
-/** When a link that did not come off is tried again, from the time of the decision; null when it is settled. */
-export function nextTry(link: PositionLink, before: PositionLink | null, decidedAt: Date, now: Date): { link: PositionLink; next: Date | null } {
+/**
+ * When a link that did not come off is tried again, from the time of the decision; null when it is settled. With `until`,
+ * for a position given by an invite, it is tried up to then and never after.
+ */
+export function nextTry(link: PositionLink, before: PositionLink | null, decidedAt: Date, now: Date, until: Date | null = null): { link: PositionLink; next: Date | null } {
   const age = now.getTime() - decidedAt.getTime();
-  const after = (ms: number): Date => new Date(now.getTime() + ms);
-  if (link === 'none') return { link, next: age < LOOK_FOR_MS ? after(DAY) : null };
+  const capped = (at: number): Date => new Date(until === null ? at : Math.min(at, until.getTime()));
+  const after = (ms: number): Date => capped(now.getTime() + ms);
+  const within = (ms: number): boolean => (until === null ? age < ms : now < until);
+  if (link === 'none') return { link, next: within(LOOK_FOR_MS) ? after(DAY) : null };
   if (link !== 'pending') return { link, next: null };
   // Linear answered before that nobody has the address: it is only looked up again.
-  if (before === 'none') return { link: 'none', next: age < LOOK_FOR_MS ? after(HOUR) : null };
-  if (age >= GIVE_UP_AFTER_MS) return { link: 'failed', next: null };
+  if (before === 'none') return { link: 'none', next: within(LOOK_FOR_MS) ? after(HOUR) : null };
+  if (!within(GIVE_UP_AFTER_MS)) return { link: 'failed', next: null };
   const early = EARLY_TRIES_MS.find((ms) => ms > age);
-  return { link, next: early === undefined ? after(HOUR) : new Date(decidedAt.getTime() + early) };
+  return { link, next: early === undefined ? after(HOUR) : capped(decidedAt.getTime() + early) };
 }
 
 /**
@@ -453,7 +458,12 @@ export class PositionService {
     }
     const now = clock();
     if (request.link !== null && request.linkNext !== null && request.linkNext > now) return;
-    const { link, next } = nextTry(await linkClaim({ ...this.deps, access: register }, claim.id), request.link, position.decidedAt!, now);
+    if (request.link === 'waiting') {
+      // The inviter never said a word: the address goes, and nothing is linked.
+      await requests.setLink(claim.id, 'skipped', null);
+      return;
+    }
+    const { link, next } = nextTry(await linkClaim({ ...this.deps, access: register }, claim.id), request.link, position.decidedAt!, now, request.linkUntil);
     const heard = await this.hear(claim, { text: await this.confirmed(claim, position, link) });
     const { owner } = register;
     if (link === 'failed' && owner !== undefined && owner !== claim.userId && (await requests.claimNotice(claim.id, owner))) {

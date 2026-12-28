@@ -3,14 +3,14 @@ import { normalizeEmail } from '../register/fields';
 import type { Claimant, PositionLink, PositionNotice, PositionRequest, PositionRequestStore } from './requests';
 
 const toNotice = ({ recipient, ...row }: NoticeRow): PositionNotice => ({ ...row, recipient: Number(recipient) });
-const typed = ({ email, username }: Claimant) => ({ email: normalizeEmail(email), username: username || null });
+export const typed = ({ email, username }: Claimant) => ({ email: normalizeEmail(email), username: username || null });
 
 /** A database error can quote the whole row, the address too, so only the name of the broken rule goes further. */
-async function withoutAddress<T>(write: () => PromiseLike<T>): Promise<T> {
+export async function withoutAddress<T>(write: () => PromiseLike<T>): Promise<T> {
   try {
     return await write();
   } catch (error) {
-    const rule = error instanceof Error ? /position_requests_\w+/.exec(error.message)?.[0] : undefined;
+    const rule = error instanceof Error ? /position_(?:requests|invites)_\w+/.exec(error.message)?.[0] : undefined;
     throw new Error(`position request not written: ${rule ?? 'database error'}`);
   }
 }

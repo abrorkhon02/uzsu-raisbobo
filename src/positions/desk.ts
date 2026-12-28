@@ -13,11 +13,11 @@ export interface PositionFacts {
 }
 
 /** The place does not fit together, or the title is too long. */
-type Unfit = { outcome: 'place' | 'title' };
+export type Unfit = { outcome: 'place' | 'title' };
 /** The person already holds this place, or a higher one in the same country and team. */
 type Held = { outcome: 'held' };
 /** `gone`: no longer in the state the decision is about. */
-type NotDecided = { outcome: 'gone' | 'refused' };
+export type NotDecided = { outcome: 'gone' | 'refused' };
 
 export type PositionClaimed =
   | { outcome: 'claimed'; position: Position; replaced: string | null }
@@ -37,14 +37,61 @@ export type PositionAdjusted = PositionConfirmed | Unfit;
 export type PositionDeclined = { outcome: 'declined' } | NotDecided;
 export type PositionEnded = { outcome: 'ended' } | NotDecided;
 
-function fitted(wish: TitledPlace): TitledPlace | Unfit {
+/** The place as it is stored, or what does not fit. */
+export function fitted(wish: TitledPlace): TitledPlace | Unfit {
   if (!isPlace(wish)) return { outcome: 'place' };
   const title = singleLine(wish.title ?? '');
   if ([...title].length > MAX_POSITION_TITLE_CHARS) return { outcome: 'title' };
   return { country: wish.country, team: wish.team, rank: wish.rank, title: title === '' ? null : title };
 }
 
-const holds = (person: PositionHolder, place: Place): boolean => standing(person).some((position) => covers(position, place));
+export const holds = (person: PositionHolder, place: Place): boolean => standing(person).some((position) => covers(position, place));
+
+/** An open claim, not stored yet. */
+export const newClaim = (userId: number, place: TitledPlace, at: Date): Position => ({
+  ...place,
+  id: randomUUID(),
+  userId,
+  state: 'claimed',
+  source: 'claim',
+  claimedBy: userId,
+  claimedAt: at,
+  decidedBy: null,
+  decidedAt: null,
+  since: null,
+  endedBy: null,
+  endedAt: null,
+  endedWhy: null,
+  adjusts: null,
+});
+
+interface Confirming {
+  claim: Position;
+  person: PositionHolder;
+  /** The claimed place, or the one confirmed instead. */
+  place: TitledPlace;
+  deciderId: number;
+  since: IsoDate;
+  at: Date;
+}
+
+/** Writes a confirmation whose right was checked in the same transaction, and returns the position. */
+export async function confirmIn(positions: PositionWrites, { claim, person, place, deciderId, since, at }: Confirming): Promise<Position> {
+  // The same place from files that no longer name its holder makes room, and a lower one in the same team ends with this.
+  const unlisted = person.positions.filter((position) => position.state === 'confirmed' && samePlace(position, place));
+  for (const old of unlisted) await positions.change(old.id, { state: 'ended', endedBy: null, endedAt: at, endedWhy: 'unlisted' });
+  for (const lower of belowOf(place, person.positions)) await positions.change(lower.id, { state: 'ended', endedBy: deciderId, endedAt: at, endedWhy: 'promoted' });
+  const decided = { decidedBy: deciderId, decidedAt: at };
+  const confirmed = { ...decided, state: 'confirmed', since } as const;
+  if (samePlace(place, claim) && place.title === claim.title) {
+    await positions.change(claim.id, confirmed);
+    return { ...claim, ...confirmed };
+  }
+  await positions.change(claim.id, { ...decided, state: 'declined' });
+  const position: Position = { ...claim, ...place, ...confirmed, id: randomUUID(), adjusts: claim.id };
+  await positions.add(position);
+  return position;
+}
 
 /**
  * Where a position is claimed, decided and ended. A claim gives nothing. A decision looks its decider up first and then,
@@ -88,22 +135,7 @@ export class PositionDesk {
       const refusal = limit(own, place, at);
       if (refusal !== null) return refusal;
       if (open !== undefined) await positions.change(open.id, { state: 'ended', endedBy: userId, endedAt: at, endedWhy: 'replaced' });
-      const position: Position = {
-        ...place,
-        id: randomUUID(),
-        userId,
-        state: 'claimed',
-        source: 'claim',
-        claimedBy: userId,
-        claimedAt: at,
-        decidedBy: null,
-        decidedAt: null,
-        since: null,
-        endedBy: null,
-        endedAt: null,
-        endedWhy: null,
-        adjusts: null,
-      };
+      const position = newClaim(userId, place, at);
       await positions.add(position);
       return { outcome: 'claimed', position, replaced: open?.id ?? null };
     });
@@ -143,12 +175,18 @@ export class PositionDesk {
     });
   }
 
-  /** Ends a confirmed position. */
-  end(deciderId: number, id: string): Promise<PositionEnded> {
-    return this.decide(deciderId, id, 'confirmed', [], async (positions) => {
+  /** Ends a confirmed position, and does `also` in the same transaction. */
+  end(deciderId: number, id: string, also?: (positions: PositionWrites) => Promise<void>): Promise<PositionEnded> {
+    return this.withRight(deciderId, id, async (positions) => {
       await positions.change(id, { state: 'ended', endedBy: deciderId, endedAt: this.clock(), endedWhy: 'removed' });
+      await also?.(positions);
       return { outcome: 'ended' };
     });
+  }
+
+  /** Runs `work` on a confirmed position in one transaction with the check that this person may give or take it now. */
+  withRight<T>(deciderId: number, id: string, work: (positions: PositionWrites) => Promise<T>): Promise<T | NotDecided> {
+    return this.decide(deciderId, id, 'confirmed', [], work);
   }
 
   private async settle(deciderId: number, id: string, wish: TitledPlace | null, since?: IsoDate): Promise<PositionConfirmed> {
@@ -158,21 +196,7 @@ export class PositionDesk {
     return this.decide(deciderId, id, 'claimed', wish === null ? [] : [wish], async (positions, claim, person) => {
       const place = wish ?? claim;
       if (holds(person, place)) return { outcome: 'held' };
-      const at = this.clock();
-      // The same place from files that no longer name its holder makes room, and a lower one in the same team ends with this.
-      const unlisted = person.positions.filter((position) => position.state === 'confirmed' && samePlace(position, place));
-      for (const old of unlisted) await positions.change(old.id, { state: 'ended', endedBy: null, endedAt: at, endedWhy: 'unlisted' });
-      for (const lower of belowOf(place, person.positions)) await positions.change(lower.id, { state: 'ended', endedBy: deciderId, endedAt: at, endedWhy: 'promoted' });
-      const decided = { decidedBy: deciderId, decidedAt: at };
-      const confirmed = { ...decided, state: 'confirmed', since: first } as const;
-      if (samePlace(place, claim) && place.title === claim.title) {
-        await positions.change(id, confirmed);
-        return { outcome: 'confirmed', position: { ...claim, ...confirmed } };
-      }
-      await positions.change(id, { ...decided, state: 'declined' });
-      const position: Position = { ...claim, ...place, ...confirmed, id: randomUUID(), adjusts: id };
-      await positions.add(position);
-      return { outcome: 'confirmed', position };
+      return { outcome: 'confirmed', position: await confirmIn(positions, { claim, person, place, deciderId, since: first, at: this.clock() }) };
     });
   }
 

@@ -5,6 +5,7 @@ import type { TokenCounts } from '../model/cost';
 import type { NoteStore } from '../notes/types';
 import type { RoutineStore, SkillStore } from '../skills/types';
 import type { ReminderStore } from '../reminders/storeTypes';
+import type { PositionInviteStore } from '../positions/invites';
 import type { PositionRequestStore } from '../positions/requests';
 import type { PositionStore } from '../positions/types';
 import type { PictureStore } from '../pictures/types';
@@ -864,6 +865,7 @@ export interface RegisterLink {
  * the address. skipped: the position is no longer confirmed. Nothing changed for the last three.
  */
 export type RegisterLinkOutcome = 'linked' | 'held' | 'two' | 'skipped';
+export type RegisterUnlinkOutcome = 'undone' | 'kept' | 'none';
 
 /**
  * done: applied and the card's action ended done in the same transaction. not_running: the action was no longer
@@ -1050,6 +1052,8 @@ export interface Store extends ReminderStore {
   readonly positions: PositionStore;
   /** What claimed positions need beside themselves: addresses, who was told, the link to Linear. */
   readonly positionRequests: PositionRequestStore;
+  /** Positions offered by link; every write that gives or ends one goes through `positions`. */
+  readonly positionInvites: PositionInviteStore;
   /** The picture each person chose for the People page. */
   readonly pictures: PictureStore;
   createPending(action: NewPendingAction): Promise<void>;
@@ -1465,6 +1469,11 @@ export interface Store extends ReminderStore {
    * that holds the address or the account. The position and the forms of others are read again in it.
    */
   linkRegisterLinear(link: RegisterLink): Promise<RegisterLinkOutcome>;
+  /**
+   * Takes back what the link made through this invite wrote, after its inviter said "Not them": the entries are as they
+   * were before it. kept: something else stands on the entry, nothing changed. none: nothing to take back.
+   */
+  unlinkRegisterLinear(inviteId: string, now: Date): Promise<RegisterUnlinkOutcome>;
   /**
    * Applies a confirmed card in one transaction with the action's running -> done, under a lock on the entry (a
    * change) after the register lock. A change applies only while every before-value still holds; a name already

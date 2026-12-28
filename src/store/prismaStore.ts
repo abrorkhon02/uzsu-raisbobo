@@ -10,8 +10,10 @@ import type { EndedRow } from '../services/cardEnd';
 import { profileName, profileUsername } from '../membership/profile';
 import { PrismaNoteStore, purgeNotesOf } from '../notes/prismaNoteStore';
 import { planRegisterLink } from '../positions/link';
+import { detailsWrite, PrismaPositionInviteStore } from '../positions/prismaInviteStore';
 import { PrismaPositionStore } from '../positions/prismaPositionStore';
 import { PrismaPositionRequestStore } from '../positions/prismaRequestStore';
+import { noteLink, undoLink } from '../positions/prismaUnlink';
 import type { Place } from '../positions/types';
 import { PrismaPictureStore } from '../pictures/prismaPictureStore';
 import { PrismaQuestionStore } from '../questions/prismaQuestionStore';
@@ -110,6 +112,7 @@ import type {
   RegisterChangeOutcome,
   RegisterLink,
   RegisterLinkOutcome,
+  RegisterUnlinkOutcome,
   RegisterCountry,
   RegisterFields,
   RegisterPerson,
@@ -279,6 +282,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   readonly questions: PrismaQuestionStore;
   readonly positions: PrismaPositionStore;
   readonly positionRequests: PrismaPositionRequestStore;
+  readonly positionInvites: PrismaPositionInviteStore;
   readonly pictures: PrismaPictureStore;
 
   constructor(prisma: PrismaClient) {
@@ -289,6 +293,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     this.questions = new PrismaQuestionStore(prisma);
     this.positions = new PrismaPositionStore(prisma);
     this.positionRequests = new PrismaPositionRequestStore(prisma);
+    this.positionInvites = new PrismaPositionInviteStore(prisma);
     this.pictures = new PrismaPictureStore(prisma);
   }
 
@@ -1449,9 +1454,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   }
 
   async saveMemberDetails(details: NewMemberDetails): Promise<void> {
-    const telegramId = BigInt(details.telegramId);
-    const typed = { fullName: details.fullName, email: normalizeEmail(details.email), position: details.position, updatedAt: details.now };
-    await this.prisma.memberDetails.upsert({ where: { telegramId }, create: { telegramId, ...typed, createdAt: details.now }, update: typed });
+    await this.prisma.memberDetails.upsert(detailsWrite(details));
   }
 
   async claimDetailsNote(telegramId: number, now: Date, notAfter: Date): Promise<boolean> {
@@ -1550,10 +1553,12 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         const roles = (await tx.structureRole.findMany()).map(toStructureRole);
         const plan = planRegisterLink({ link: { ...link, email }, place: position as Place, entries: rows.map(toRegisterPerson), roles });
         const proven = { telegramId, telegramIdByUsername: false, email, emailBy: telegramId, updatedAt: link.now };
+        const claimId = position.adjusts ?? position.id;
         if (plan.outcome === 'insert') {
           if (!fieldsAllowed({ name: link.name })) return 'two';
           // Its name is the person's own word, so its source keeps it from ever matching a Structure role.
-          await tx.registerPerson.create({ data: { ...proven, id: randomUUID(), name: link.name, linearId: linearIds[0]!, source: 'telegram', createdAt: link.now } });
+          const made = await tx.registerPerson.create({ data: { ...proven, id: randomUUID(), name: link.name, linearId: linearIds[0]!, source: 'telegram', createdAt: link.now } });
+          await noteLink(tx, claimId, made.id, {}, link.now);
           return 'linked';
         }
         if (plan.outcome !== 'write') return plan.outcome;
@@ -1562,12 +1567,26 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         const from = rows.find(({ id }) => id === merge?.id);
         if (from !== undefined) await tx.registerPerson.delete({ where: { id: from.id } });
         await tx.registerPerson.update({ where: { id: into.id }, data: { ...proven, linearId, ...(from === undefined ? {} : mergedFields(into, from)) } });
+        await noteLink(tx, claimId, into.id, { target: into, own: from }, link.now);
         return 'linked';
       });
     } catch (error) {
       if (isUniqueViolation(error)) return 'two';
       // A database error can quote the row, the address too.
       throw new Error('register link not written');
+    }
+  }
+
+  async unlinkRegisterLinear(inviteId: string, now: Date): Promise<RegisterUnlinkOutcome> {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
+        return undoLink(tx, inviteId, now);
+      });
+    } catch (error) {
+      // An entry from before the link would clash with one made since.
+      if (isUniqueViolation(error)) return 'kept';
+      throw new Error('register link not taken back');
     }
   }
 
