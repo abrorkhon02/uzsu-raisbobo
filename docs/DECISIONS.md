@@ -1523,11 +1523,13 @@ Added by the owner on 2026-12-28 on the drawings:
 Rights as built in stage 1:
 - The database holds who has which position; `access.json`, `people.json` and `departments.json` stay as the first filling and the fallback. Today's people keep the rights they have. A claim gives nothing.
 - An ended position wins over the files, except for the owner.
-- A right from a claimed position, Linear of that country included, counts only while its holder is in an exec group of that country.
-- When a position ends, the Structure page, the country in the register, summaries, Notion pages and Linear stop naming the person in that country, even while they hold a position elsewhere, and a new position there gives only what it says.
-- An ended position takes nothing beyond its own country, so a Global role of the files falls only with a Global position, and what the exec list alone gives falls only when no leading place of the files is left, a Global role counted.
+- A right from a claimed position, Linear of that country included, counts only while its holder is in an exec group of that country. In the exec chats of a country, a claim there counts through the exec group of that country alone.
+- When a position ends, the Structure page, the country in the register, summaries, Notion pages and Linear stop naming the person in that country, even while they hold a position elsewhere, and a new position there gives only what it says: a member or officer position brings back no executive right.
+- An ended position takes nothing beyond its own country, so a Global role of the files falls only with a Global position of its own team, and what the exec list alone gives falls only when no leading place of the files is left, a Global role counted.
 - While the table cannot be read, whoever would have other rights than in the last state read has no executive or officer right and is invited or changed in Linear by nobody but the owner, until a read works; the owner keeps every right.
 - After a change whose end is unknown, the people it touched have no more than the smaller of the states before and after it until a read works, the owner excepted.
+- Whoever's rights are uncertain keeps what the members group alone gives, since that never came from a position.
+- A position that ends while an action is already past its last check counts from the next check, exactly as leaving a Telegram group does today.
 - A start without the table fails.
 Status: stage 1 of 4 built (positions and the rights that come from them; no screen, no message). Form and notice, leaving, and the page follow. Status of the decision: active.
 

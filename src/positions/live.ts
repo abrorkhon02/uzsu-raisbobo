@@ -6,7 +6,7 @@ import { isPersonName } from '../people';
 import type { Store } from '../store/types';
 import { readFileNames, type FileNames, type FileSources, type NamedRole } from './files';
 import { countFill, fillPositions, planFill, type FillCounts } from './fill';
-import { heldNow, rightsOf, UNSURE, type FileRanks, type PositionRights } from './rules';
+import { execThrough, heldNow, rightsOf, UNSURE, type FileRanks, type PositionRights } from './rules';
 import type { Position, PositionStore, PositionWrites } from './types';
 
 /** How often the table is read again. */
@@ -65,6 +65,9 @@ export class LivePositions implements PositionStore {
   private readable = true;
   /** Counts what was taken into memory, so that a read that overlapped it is known to be old. */
   private taken = 0;
+  /** Numbers the reads of the table as they begin, and keeps the newest one that worked. */
+  private begun = 0;
+  private worked = 0;
   private readonly writes = new KeyedLock();
   private changed: () => void = () => undefined;
 
@@ -88,10 +91,14 @@ export class LivePositions implements PositionStore {
         return live.globalRoles;
       },
       positions: {
-        execIn: (userId) => live.rightsNow(userId).execIn,
+        execIn: (userId, country) => execThrough(live.rightsNow(userId), country),
         shut: (userId) => live.rightsNow(userId).shut,
         taken: (userId) => live.former.includes(userId),
         suspended: (userId) => live.rightsNow(userId).unsure,
+        anySuspended: () => {
+          live.current();
+          return [...live.rights.values()].some(({ unsure }) => unsure);
+        },
         execGroups: async (userId, lookups) => (live.rightsNow(userId).claimed.length === 0 ? [] : options.execGroupsOf(userId, lookups)),
         held: (userId, inExecGroupsOf) => {
           const rights = live.rightsNow(userId);
@@ -159,7 +166,7 @@ export class LivePositions implements PositionStore {
   /** Reads the table again. When that fails, whatever ended stays ended and what a claim alone gave rests. */
   async refresh(): Promise<void> {
     try {
-      await this.read();
+      if (!(await this.read())) return;
     } catch (error) {
       logError(this.options.logger, error, 'positions_read_failed');
       this.readable = false;
@@ -169,17 +176,29 @@ export class LivePositions implements PositionStore {
     await this.settle();
   }
 
-  private async read(): Promise<void> {
-    let before: number;
-    let rows: Position[];
-    do {
-      before = this.taken;
-      rows = await this.options.store.positions.all();
-    } while (before !== this.taken);
-    this.rows = new Map();
-    this.doubts = new Map();
-    this.take(rows);
-    this.readable = true;
+  /** Takes the table into memory. False, with nothing changed, when a read that began later has worked meanwhile, however this one ended. */
+  private async read(): Promise<boolean> {
+    for (;;) {
+      const mine = ++this.begun;
+      const before = this.taken;
+      let rows: Position[];
+      try {
+        rows = await this.options.store.positions.all();
+      } catch (error) {
+        if (mine > this.worked) throw error;
+        logError(this.options.logger, error, 'positions_read_failed');
+        return false;
+      }
+      if (mine < this.worked) return false;
+      // A write was taken meanwhile: what was read may be from before it.
+      if (before !== this.taken) continue;
+      this.worked = mine;
+      this.rows = new Map();
+      this.doubts = new Map();
+      this.take(rows);
+      this.readable = true;
+      return true;
+    }
   }
 
   private take(positions: readonly Position[]): void {
@@ -254,7 +273,7 @@ export class LivePositions implements PositionStore {
 
   private globalRolesOf(userId: number, rights: PositionRights, claimed: PositionRights['claimed']): GlobalRole[] {
     return [
-      ...(this.options.files.globalRoles ?? []).filter(({ telegramId, level }) => telegramId === userId && (level === 'chairperson' ? rights.leads.includes('Global') : rights.globalByFiles)),
+      ...(this.options.files.globalRoles ?? []).filter(({ telegramId, level, team }) => telegramId === userId && (level === 'chairperson' ? rights.leads.includes('Global') : rights.globalTeams.includes(team))),
       ...claimed.filter(({ country }) => country === 'Global').map(({ team }): GlobalRole => ({ telegramId: userId, level: team === null ? 'chairperson' : 'executive', team: team ?? 'leadership' })),
     ];
   }

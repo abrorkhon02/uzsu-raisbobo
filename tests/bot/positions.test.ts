@@ -11,7 +11,7 @@ import { parseDepartments, type DepartmentsConfig } from '../../src/reminders/de
 import { loadSummaryRoles } from '../../src/summaries/chatSummaries';
 import { post, signed, startChatServer, type Started } from '../helpers/chatWeb';
 import { text } from '../helpers/fakeModel';
-import { FakeNotion } from '../helpers/fakeNotion';
+import { FakeNotion, notionPage } from '../helpers/fakeNotion';
 import { createHarness, GROUP_ID, MINUTE, PEOPLE, TG, type Harness, type HarnessOptions } from '../helpers/harness';
 import { MemoryStore } from '../helpers/memoryStore';
 import { privateText } from '../helpers/telegram';
@@ -398,11 +398,43 @@ describe('an ended position, while the files still name the person', () => {
     await end(h, LENA, GIO, 'executive', 'DE');
 
     expect(await may(h, GIO)).toBe(`${EXEC}, Global executive`);
+
+    // Neither a member nor an officer position there brings back what an executive may.
+    for (const rank of ['member', 'officer'] as const) {
+      await confirmed(h, LENA, GIO, place('DE', rank, 'strategy'));
+      expect(await may(h, GIO)).toBe(`${EXEC}, Global executive`);
+    }
   });
 
-  it('takes nothing beyond its country: a Global role of the files stands, and an officer stays one through the group of another', async () => {
-    // "other" is no team a Global position could name, so the role stays in the files alone.
-    const h = await start({ register: { ...REGISTER, globalRoles: [...REGISTER.globalRoles!, { telegramId: BEK, level: 'executive', team: 'other' }] } });
+  it('opens the exec pages of a branch again only to an executive position there', async () => {
+    const notion = new FakeNotion();
+    notion.pages = [notionPage('plan', '2026-11-01T10:00:00.000Z', 'Plan'), notionPage('accounts', '2026-11-01T10:00:00.000Z', 'Access register')];
+    const h = await start({ notionSources: [{ workspace: 'DE', notion }] });
+    h.tg.setStatus(UK_GROUP, BEK, 'member');
+    await confirmed(h, UMA, BEK, place('UK', 'executive'));
+    // The plan is for everybody of the branch, the access register for its execs.
+    const opened = (): Promise<string[]> =>
+      Promise.all(
+        ['plan', 'accounts'].map(async (id) => {
+          const found = await h.app.answerDeps.notionView!.opens({ userId: BEK, rank: 'exec' }, id);
+          return typeof found === 'string' ? found : found.state;
+        }),
+      );
+    expect(await opened()).toEqual(['ok', 'ok']);
+
+    await end(h, LENA, BEK, 'executive', 'DE');
+    await confirmed(h, LENA, BEK, place('DE', 'member'));
+
+    expect(await opened()).toEqual(['ok', 'closed']);
+
+    await confirmed(h, LENA, BEK, place('DE', 'executive'));
+
+    expect(await opened()).toEqual(['ok', 'ok']);
+  });
+
+  it('takes nothing beyond its country and team: other Global roles of the files stand, and an officer stays one through the group of another', async () => {
+    // "other" is no team a Global position could name, so the role stays in the files alone. Gio has two Global teams.
+    const h = await start({ register: { ...REGISTER, globalRoles: [...REGISTER.globalRoles!, { telegramId: BEK, level: 'executive', team: 'other' }, { telegramId: GIO, level: 'executive', team: 'it' }] } });
     h.tg.setStatus(GROUP_ID, UMA, 'member');
     expect(await may(h, BEK)).toBe(`${EXEC}, Global executive, invites in DE`);
 
@@ -411,6 +443,22 @@ describe('an ended position, while the files still name the person', () => {
 
     expect(await may(h, BEK)).toBe(`${EXEC}, Global executive`);
     expect(await may(h, UMA)).toBe('officer, in group none, reads Linear, asks as officer');
+
+    const teams = async (): Promise<string[]> => (await loadSummaryRoles(h.rawStore, h.app.register, GIO)).map(({ team }) => team);
+    const endGlobal = async (team: PositionTeam): Promise<void> => {
+      const { id } = (await h.rawStore.positions.of(GIO)).find((position) => position.team === team)!;
+      expect(await h.app.positionDesk.end(AMINA, id)).toEqual({ outcome: 'ended' });
+    };
+    expect(await teams()).toEqual(['strategy', 'it']);
+
+    await endGlobal('it');
+
+    expect(await teams()).toEqual(['strategy']);
+
+    await endGlobal('strategy');
+
+    expect(await teams()).toEqual([]);
+    expect(await may(h, GIO)).toBe(NOTHING);
   });
 
   it('holds back the brief of an executive whose position ends while Telegram is asked for the last time', async () => {
@@ -458,7 +506,7 @@ describe('an ended position, while the files still name the person', () => {
 });
 
 describe('a database that cannot be read', () => {
-  it('gives nobody more: ended stays ended, whoever\'s rights are uncertain has none, the others keep theirs, and a start fails', async () => {
+  it('gives nobody more: ended stays ended, whoever\'s rights are uncertain has only what a members group gives, the others keep theirs, and a start fails', async () => {
     const h = await start();
     await end(h, AMINA, BEK, 'executive', 'DE');
     await confirmed(h, LENA, OLIM, place('DE', 'executive', 'operations'));
@@ -471,11 +519,13 @@ describe('a database that cannot be read', () => {
     const leading = 'exec, in group exec, asks as leadership, on the exec list, leads DE, invites in DE';
     expect(await may(h, NURA)).toBe(leading);
     const invitesOlim = () => inviteRight({ access: h.app.register, people: EVERYBODY, store: h.rawStore }, LENA, 'DE_OPS', { email: 'olim@uzsu.example', userId: null });
+    // What the members group gives never came from a position.
+    h.tg.setStatus(DE_MEMBERS, NURA, 'member');
 
     const reads = vi.spyOn(h.rawStore.positions, 'all').mockRejectedValue(new Error('database unavailable'));
     await h.app.positions.refresh();
 
-    expect(await may(h, NURA)).toBe('none, in group none, asks as nobody');
+    expect(await may(h, NURA)).toBe('member, in group none, asks as nobody');
     expect(await invitesOlim()).toEqual({ allowed: false, reason: 'unknown_rank' });
     expect(await may(h, BEK)).toBe(NOTHING);
     expect(await may(h, OLIM)).toBe('none, in group none, asks as nobody');
@@ -489,6 +539,45 @@ describe('a database that cannot be read', () => {
     expect(await may(h, NURA)).toBe(leading);
     expect(await invitesOlim()).toEqual({ allowed: true });
     expect(await may(h, BEK)).toBe(NOTHING);
+  });
+
+  it('has an invitee looked up in the register only while somebody\'s rights are in doubt', async () => {
+    const h = await start();
+    // Somebody only the register knows by the address, an executive by a claim alone.
+    await h.rawStore.insertRegisterPerson({ name: 'Sardor Testov', telegramId: STRANGER, email: 'sardor@uzsu.example', source: 'card', now: h.now.value });
+    await confirmed(h, LENA, STRANGER, place('DE', 'executive'));
+    const invites = (email: string, userId: string | null = null) => inviteRight({ access: h.app.register, people: EVERYBODY, store: h.rawStore }, LENA, 'DE_OPS', { email, userId });
+    // A register that fails on whoever is invited stops nothing.
+    const find = h.rawStore.findRegisterPersonByContact.bind(h.rawStore);
+    const lookups = vi
+      .spyOn(h.rawStore, 'findRegisterPersonByContact')
+      .mockImplementation((contact) => ('linearId' in contact || ('email' in contact && contact.email === 'new@uzsu.example') ? Promise.reject(new Error('register unavailable')) : find(contact)));
+    expect(await invites('new@uzsu.example', 'DE_OPS:new')).toEqual({ allowed: true });
+    lookups.mockRestore();
+
+    vi.spyOn(h.rawStore.positions, 'all').mockRejectedValue(new Error('database unavailable'));
+    await h.app.positions.refresh();
+
+    expect(await invites('sardor@uzsu.example')).toEqual({ allowed: false, reason: 'unknown_rank' });
+  });
+
+  it.each(['fails', 'ends'] as const)('changes nothing by a read that %s after a newer one has worked', async (how) => {
+    const h = await start();
+    await confirmed(h, LENA, OLIM, place('DE', 'executive', 'operations'));
+    let finish!: () => void;
+    const held = new Promise<Position[]>((resolve, reject) => {
+      finish = how === 'fails' ? () => reject(new Error('database unavailable')) : () => resolve([]);
+    });
+    const reads = vi.spyOn(h.rawStore.positions, 'all').mockImplementationOnce(() => held);
+
+    const older = h.app.positions.refresh();
+    await h.app.positions.refresh();
+    // A further read of the older one would fail.
+    reads.mockRejectedValue(new Error('database unavailable'));
+    finish();
+    await older;
+
+    expect(await may(h, OLIM)).toBe(`${EXEC}, invites in DE`);
   });
 
   it('leaves somebody no more than the smaller of both states after a write whose end is unknown, until a read works', async () => {
@@ -533,6 +622,27 @@ describe('an executive by a claim', () => {
     // Being an exec through the group of another country gives a claimed position nothing.
     await confirmed(h, UMA, BEK, place('UK', 'executive'));
     expect(await may(h, BEK)).toBe(`${EXEC}, invites in DE`);
+
+    // In the exec chat of a country, only what counts there makes somebody an exec.
+    const inChat = async (userId: number, chatId: number): Promise<string[]> => [
+      await h.app.access.execStatusIn(userId, chatId, { fresh: true }),
+      (await h.app.access.tier(userId, { chatId, fresh: true })).kind,
+    ];
+    await confirmed(h, LENA, MEMBER, place('DE', 'executive'));
+    await confirmed(h, UMA, MEMBER, place('UK', 'executive'));
+    h.tg.setStatus(GROUP_ID, MEMBER, 'member');
+    expect(await inChat(MEMBER, GROUP_ID)).toEqual(['allowed', 'exec']);
+    expect(await inChat(MEMBER, UK_GROUP)).toEqual(['denied', 'member']);
+
+    h.tg.setStatus(UK_GROUP, MEMBER, 'member');
+    h.tg.setStatus(GROUP_ID, MEMBER, 'left');
+    expect(await inChat(MEMBER, GROUP_ID)).toEqual(['denied', 'member']);
+    expect(await inChat(MEMBER, UK_GROUP)).toEqual(['allowed', 'exec']);
+
+    // A Global position counts through any exec group, and the files name no country.
+    await confirmed(h, AMINA, NODIRA, place('Global', 'executive'));
+    expect(await inChat(NODIRA, GROUP_ID)).toEqual(['allowed', 'exec']);
+    expect(await inChat(BEK, UK_GROUP)).toEqual(['allowed', 'exec']);
   });
 });
 

@@ -107,7 +107,8 @@ export interface AccessOptions {
 /**
  * The one access rule. An exec is in the register's exec list and is a member
  * of an exec group right now; one by a claimed position alone, of an exec group
- * of that position's country. Where a position was taken and nothing is left,
+ * of that position's country, so in the chats of a country a claim there counts
+ * through that country's group alone. Where a position was taken and nothing is left,
  * the exec groups give nothing. The positions are read again after every
  * lookup, so that one that ended meanwhile counts. A member is in any
  * configured group right now and is not an exec; that tier exists only while
@@ -189,8 +190,13 @@ export class Access {
    * answers, and the new answers replace them in the cache.
    */
   async status(userId: number, options: { fresh?: boolean; log?: LookupLog } = {}): Promise<AccessStatus> {
+    return this.execStatus(userId, undefined, options);
+  }
+
+  /** `status` for the chats of `country`, or for anywhere without one. */
+  private async execStatus(userId: number, country: GroupCountry | undefined, options: { fresh?: boolean; log?: LookupLog }): Promise<AccessStatus> {
     if (!this.execPerson(userId)) return 'denied';
-    return this.membershipStatus(() => this.execGroupsOf(userId), userId, options.fresh === true, undefined, options.log);
+    return this.membershipStatus(() => this.execGroupsOf(userId, country), userId, options.fresh === true, undefined, options.log);
   }
 
   /**
@@ -212,7 +218,7 @@ export class Access {
   async execStatusIn(userId: number, chatId: number, options: { fresh?: boolean; log?: LookupLog } = {}): Promise<AccessStatus> {
     const group = this.group(chatId);
     if (chatId <= 0 && (group?.kind !== 'exec' || !this.execBy(userId, group))) return 'denied';
-    return this.status(userId, options);
+    return this.execStatus(userId, group?.country, options);
   }
 
   /**
@@ -261,7 +267,7 @@ export class Access {
       if (!person && this.options.register.members === null) return { kind: 'none' };
       if (group.kind === 'members') return this.options.register.members === null ? { kind: 'none' } : { kind: 'member' };
       if (person && this.execBy(userId, group)) {
-        const execStatus = await this.membershipStatus(() => this.execGroupsOf(userId), userId, fresh, lookups, log);
+        const execStatus = await this.membershipStatus(() => this.execGroupsOf(userId, group.country), userId, fresh, lookups, log);
         if (execStatus === 'allowed') return { kind: 'exec', person };
         if (conclusive && execStatus === 'unknown') return { kind: 'none' };
         return this.options.register.members === null || this.isShut(userId, group) ? { kind: 'none' } : { kind: 'member' };
@@ -427,15 +433,20 @@ export class Access {
     return { telegramId: userId, name: register.positions.name(userId) };
   }
 
-  /** Whether being in this exec group makes this exec person one: every group does for an exec of the files. */
+  /** Whether being in this exec group makes this person an exec. */
   private execBy(userId: number, group: AccessGroup): boolean {
-    const countries = this.options.register.positions?.execIn(userId) ?? null;
-    return countries === null || countries.includes(group.country);
+    return this.execGroupsOf(userId).includes(group);
   }
 
-  /** The exec groups that make this person an exec; none for somebody who is none. */
-  private execGroupsOf(userId: number): readonly AccessGroup[] {
-    return this.options.register.exec.includes(userId) ? this.execGroups.filter((group) => this.execBy(userId, group)) : [];
+  /**
+   * Where somebody is an exec now, asked by every question about it: the exec groups whose membership makes them one in
+   * the chats of `country`, or anywhere without one; none for somebody who is no exec.
+   */
+  private execGroupsOf(userId: number, country?: GroupCountry): readonly AccessGroup[] {
+    const { exec, positions } = this.options.register;
+    if (!exec.includes(userId)) return [];
+    const countries = positions?.execIn(userId, country) ?? null;
+    return this.execGroups.filter((group) => countries === null || countries.includes(group.country));
   }
 
   /** Whether this exec group gives this person nothing any more. */

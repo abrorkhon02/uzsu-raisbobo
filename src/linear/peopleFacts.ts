@@ -69,8 +69,9 @@ export interface Invitee {
 /** Whether the asker may invite or add this person in this workspace now, or anybody when it is null; a workspace without a label belongs to no country. */
 export async function inviteRight(deps: Pick<PeopleFactsDeps, 'access' | 'people' | 'store'>, askerId: number, workspace: string | null, person: Invitee | null): Promise<PeopleRight> {
   const own = person !== null && (await isOwnAccount(deps, askerId, person));
-  const holders = person === null || deps.access.positions === undefined ? [] : await holderIds(deps, person);
   const asker = await askerOf(deps, askerId, workspace ?? '', null);
+  // Only while somebody's rights are in doubt is the invitee looked up, so that otherwise a register that fails on them stops nothing.
+  const holders = person !== null && deps.access.positions?.anySuspended() === true ? await holderIds(deps, person) : [];
   return peopleRight({ asker: asker(), workspace: workspace ?? '', action: { kind: 'invite' }, own, unsure: holders.some((id) => deps.access.positions?.suspended(id) === true) });
 }
 
@@ -109,12 +110,12 @@ async function askerOf({ access, store }: Pick<PeopleFactsDeps, 'access' | 'stor
   const named = held().execByFiles && held().leads.length === 0 ? await entryCountry(store, telegramId) : null;
   const teamIds = own?.active === true ? own.memberships.map(({ team }) => team.id) : [];
   return () => {
-    const { leads, claimed, execByFiles, names } = held();
+    const { leads, claimed, execByFiles, namesExec } = held();
     const execHere = here !== null && claimed.some(({ country }) => country === here);
     const led = here !== null && leads.includes(here) ? here : execHere ? undefined : leads.find((country) => country !== 'Global');
     if (led !== undefined) return { rank: 'leader', country: led };
     if (execHere) return { rank: 'exec', country: here, teamIds };
-    if (execByFiles) return { rank: 'exec', country: named !== null && names(named) ? named : null, teamIds };
+    if (execByFiles) return { rank: 'exec', country: named !== null && namesExec(named) ? named : null, teamIds };
     return access.exec.includes(telegramId) ? { rank: 'exec', country: null, teamIds } : { rank: 'other' };
   };
 }

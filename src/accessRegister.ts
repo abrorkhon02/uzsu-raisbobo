@@ -116,20 +116,24 @@ export interface HeldRights {
   globalRoles: readonly GlobalRole[];
   /** Whether what names them in this country still counts: not after a position there was ended, but for what they hold there now. */
   names: (country: GroupBranch) => boolean;
+  /** Whether it still makes them an executive there: a member or officer position brings no executive right back. */
+  namesExec: (country: GroupBranch) => boolean;
   /** The same for a role of a Structure page. */
   namesRole: (role: { branch: GroupBranch; team: string; level: (typeof STRUCTURE_ROLE_LEVELS)[number] }) => boolean;
 }
 
 /** What the confirmed and ended positions say beyond the lists of the register. */
 export interface RegisterPositions {
-  /** The countries whose exec groups make an exec one, null for every group; empty for somebody who is no exec. */
-  execIn(userId: number): readonly GroupBranch[] | null;
+  /** The countries whose exec groups make somebody an exec in `country`, or anywhere without one; null for every group, empty for none. */
+  execIn(userId: number, country?: GroupCountry): readonly GroupBranch[] | null;
   /** The countries whose exec groups give them nothing any more. */
   shut(userId: number): readonly GroupCountry[];
   /** An exec of the files or of a position who is none now. */
   taken(userId: number): boolean;
   /** What they may do is not known now, because the table could not be read: they get nothing and nobody acts on them. */
   suspended(userId: number): boolean;
+  /** Whether that is so for anybody now. */
+  anySuspended(): boolean;
   /** The countries whose exec groups somebody with a leading position from a claim is in; asks nobody about anyone else, whose rights need none. */
   execGroups(userId: number, lookups?: ClaimLookups): Promise<readonly GroupCountry[]>;
   /** What they have now, being in the exec groups of these countries. */
@@ -158,6 +162,7 @@ export async function heldRights(register: RightsRegister, userId: number, looku
     claimed: [],
     globalRoles: (register.globalRoles ?? []).filter(({ telegramId }) => telegramId === userId),
     names: () => true,
+    namesExec: () => true,
     namesRole: () => true,
   });
 }

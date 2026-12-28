@@ -123,13 +123,13 @@ export function readFileNames(sources: FileSources, roles: readonly NamedRole[])
     unplaced: [...unplaced],
     ranks: (userId) => {
       const own = places.filter((named) => named.userId === userId).map(({ place }) => place);
-      const globalExecutive = (register.globalRoles ?? []).some(({ telegramId, level }) => telegramId === userId && level === 'executive');
-      if (own.length === 0 && !globalExecutive && !execs.has(userId) && userId !== register.owner) return NO_FILE_RANKS;
+      const globalTeams = (register.globalRoles ?? []).filter(({ telegramId, level }) => telegramId === userId && level === 'executive').map(({ team }) => team);
+      if (own.length === 0 && globalTeams.length === 0 && !execs.has(userId) && userId !== register.owner) return NO_FILE_RANKS;
       return {
         owner: userId === register.owner,
         exec: execs.has(userId),
         leads: own.filter(({ rank }) => rank === 'leadership').map(({ country }) => country),
-        holds: [...own.filter(({ rank }) => rank === 'officer'), ...(globalExecutive ? [{ country: 'Global', rank: 'executive' } as const] : [])],
+        holds: [...own.filter(({ rank }) => rank === 'officer'), ...globalTeams.map((team) => ({ country: 'Global', rank: 'executive', team }) as const)],
       };
     },
   };

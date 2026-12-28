@@ -396,8 +396,13 @@ export class NotionView {
     );
   }
 
-  /** The branches this person reads, their own first. The register entry must be proven by its Telegram id: one attached by username says nothing here, and neither does one that names a country where a position of theirs was ended. */
-  private async branchesOf(userId: number): Promise<KnowledgeWorkspace[]> {
+  /**
+   * The branches this person reads, their own first. The register entry must be proven by its Telegram id: one attached by
+   * username says nothing here, and neither does one that names a country where a position of theirs was ended and nothing
+   * is left. `asExec` is false where the entry alone names them and no executive position is left: an exec reads it as
+   * everybody does.
+   */
+  private async branchesOf(userId: number): Promise<{ key: KnowledgeWorkspace; asExec: boolean }[]> {
     const { store, sources, register } = this.options;
     const found = await store.findRegisterPersonByContact({ telegramId: userId });
     const entry = found?.telegramId === userId && !found.telegramIdByUsername ? found : null;
@@ -406,7 +411,9 @@ export class NotionView {
     const own = named !== null && held.names(named) ? named : null;
     const all = (entry?.country === 'Global' && held.names('Global')) || held.globalRoles.length > 0;
     const branches = all ? [...BRANCHES].sort((a, b) => Number(b === own) - Number(a === own)) : own === null ? [] : [own];
-    return branches.filter((branch) => sources.some(({ workspace }) => workspace === branch));
+    const asExec = (branch: KnowledgeWorkspace): boolean =>
+      held.globalRoles.length > 0 || (entry?.country === 'Global' && held.namesExec('Global')) || (branch === own && held.namesExec(branch));
+    return branches.filter((branch) => sources.some(({ workspace }) => workspace === branch)).map((key) => ({ key, asExec: asExec(key) }));
   }
 
   /** Whether this person has a branch to read, so that the app offers its pages. */
@@ -427,12 +434,12 @@ export class NotionView {
 
   /** The person's branches, each as they may see it or `down`; null for somebody without one. */
   private async branches({ userId, rank }: PageReader): Promise<{ open: OpenBranch[]; down: KnowledgeWorkspace[]; keys: KnowledgeWorkspace[] } | null> {
-    const keys = await this.branchesOf(userId);
-    if (keys.length === 0) return null;
-    const reads = await Promise.all(keys.map(async (key) => ({ key, read: await this.trees.read(key, key, '', () => this.readTree(key)) })));
+    const branches = await this.branchesOf(userId);
+    if (branches.length === 0) return null;
+    const reads = await Promise.all(branches.map(async ({ key, asExec }) => ({ key, asExec, read: await this.trees.read(key, key, '', () => this.readTree(key)) })));
     return {
-      keys,
-      open: reads.flatMap(({ key, read }) => (read.state === 'ok' ? [{ key, view: read.value[rank === 'exec' ? 'exec' : 'others'], stale: read.stale }] : [])),
+      keys: branches.map(({ key }) => key),
+      open: reads.flatMap(({ key, asExec, read }) => (read.state === 'ok' ? [{ key, view: read.value[rank === 'exec' && asExec ? 'exec' : 'others'], stale: read.stale }] : [])),
       down: reads.flatMap(({ key, read }) => (read.state === 'ok' ? [] : [key])),
     };
   }
