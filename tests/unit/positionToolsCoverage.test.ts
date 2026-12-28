@@ -30,6 +30,7 @@ const WHO = 'who did it, which the People page does not show';
 const WHEN = 'the history of a decision, which the People page does not show';
 const CARD = 'the delivery of the claim card: claims are decided on that card or in the app, never by a tool';
 const CONTACT = 'an address or username kept for the linking of accounts, which no answer shows';
+const GROUP = 'the way into a Telegram group for the joiner alone, which no tool may show';
 const PICTURE = 'a picture or avatar, chosen and looked at in the app alone';
 
 const EXEMPT: Record<string, string> = {
@@ -66,6 +67,10 @@ const EXEMPT: Record<string, string> = {
   'PositionInvite.claimId': ID,
   'PositionInvite.disownedAt': '"Not them" is pressed on the notice, never by a tool',
   'PositionInvite.linkMade': CONTACT,
+  'PositionInvite.formBefore': 'the earlier form of the joiner, kept only for "Not them" to put back, which no tool may show',
+  'PositionInvite.groupChat': GROUP,
+  'PositionInvite.groupLink': GROUP,
+  'PositionInvite.groupUntil': GROUP,
   'PersonPicture.telegramId': ID,
   'PersonPicture.avatar': PICTURE,
   'PersonPicture.photo': PICTURE,

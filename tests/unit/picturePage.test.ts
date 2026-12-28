@@ -154,13 +154,10 @@ describe('the picture sheet', () => {
     expect([failed, sent(page, '/api/chat/picture_avatar'), sheetOpen(page)]).toEqual([[true, ['Teapot'], 'Couldn’t save. Try again'], [{ avatar: 'teapot' }, { avatar: 'teapot' }], false]);
   });
 
-  it.each([
-    ['an avatar', 'Couldn’t save. Try again'],
-    ['a photo', 'Couldn’t save. Try again'],
-    ['a removal', 'Couldn’t remove. Try again'],
-  ])('says the late failure of %s on the page, not in the sheet opened since', async (what, words) => {
-    let fail = (): void => {};
-    const late = () => new Promise<Reply>((resolve) => (fail = () => resolve({ status: 0, body: null })));
+  /** The page after `reply` came to a call whose sheet was closed meanwhile, with a newer sheet open. */
+  const reopened = async (what: string, reply: Reply) => {
+    let answer = (): void => {};
+    const late = () => new Promise<Reply>((resolve) => (answer = () => resolve(reply)));
     const page = await app({ '/api/chat/picture_avatar': late, '/api/chat/picture_remove': late }, server({ mk: { avatar: 'bread' } }));
     camera(page);
     uploads(late);
@@ -176,11 +173,29 @@ describe('the picture sheet', () => {
     await page.back();
     await page.click(page.find('[data-action="pp-picture"]'));
 
-    fail();
+    answer();
     await flush();
+    return { page, newer: () => page.doc.body.querySelectorAll('.sheet.pics').find((node) => !node.classList.contains('leaving'))! };
+  };
 
-    const newer = page.doc.body.querySelectorAll('.sheet.pics').find((node) => !node.classList.contains('leaving'))!;
-    expect([page.find('.pline', newer).textContent, page.byId('toastw').textContent]).toEqual(['', words]);
+  it.each([
+    ['an avatar', 'Couldn’t save. Try again'],
+    ['a photo', 'Couldn’t save. Try again'],
+    ['a removal', 'Couldn’t remove. Try again'],
+  ])('says the late failure of %s on the page, not in the sheet opened since', async (what, words) => {
+    const { page, newer } = await reopened(what, { status: 0, body: null });
+
+    expect([page.find('.pline', newer()).textContent, page.byId('toastw').textContent]).toEqual(['', words]);
+  });
+
+  it.each([
+    ['a photo', { state: 'saved', face: { photo: 2 } }],
+    ['an avatar', { state: 'saved', face: { avatar: 'teapot' } }],
+    ['the removal', { state: 'removed' }],
+  ])('leaves the sheet opened since open after the late success of %s', async (what, body) => {
+    const { page, newer } = await reopened(what, ok(body));
+
+    expect([sheetOpen(page), newer()?.querySelector('.pline')?.textContent]).toEqual([true, '']);
   });
 
   it('sends one save however often Save is pressed while it is on its way', async () => {

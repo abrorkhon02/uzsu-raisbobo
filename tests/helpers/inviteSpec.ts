@@ -269,7 +269,9 @@ export function describeInvites(openStore: () => Promise<Store>): void {
       expect(await taking(first.id, claims[1]!)).toBe(false);
       expect(await write((invites) => invites.end(first.id, 'withdrawn'))).toBe(false);
       expect(await disown(world.time, START)).toBe(false);
+      expect(await store.positionInvites.disowned(UMID)).toEqual([]);
       expect(await disown(world.time)).toBe(true);
+      expect([await store.positionInvites.disowned(UMID), await store.positionInvites.disowned(STRANGER)]).toMatchObject([[{ id: first.id }], []]);
       expect(await disown(world.time + SECOND)).toBe(false);
       expect(await write((invites) => invites.end(second.id, 'withdrawn'))).toBe(true);
       expect(await write((invites) => invites.end(second.id, 'replaced'))).toBe(false);
@@ -625,10 +627,15 @@ export function describeInvites(openStore: () => Promise<Store>): void {
 
     it('ends the position and what waits for Linear, once, for the inviter alone', async () => {
       const { id, code, positionId } = await world.joined();
+      await world.service.tick();
+      const drawn = async () => (await store.positionRequests.notices(positionId)).map((notice) => [notice.recipient, notice.drawn]);
 
       expect(await world.invites.notThem(LEADER_UK, id)).toEqual({ outcome: 'gone' });
       expect(await world.standing(UMID)).toEqual(['DE it officer confirmed']);
+      expect(await drawn()).toEqual([[LEADER_DE, 0], [UMID, 0]].sort(([a], [b]) => a! - b!));
       expect(await world.invites.notThem(LEADER_DE, id)).toEqual({ outcome: 'ended', link: 'none' });
+      // Due by the very write that ends it, so that a stop right after it leaves no address and no buttons.
+      expect(await drawn()).toEqual([[LEADER_DE, null], [UMID, 0]].sort(([a], [b]) => a! - b!));
       expect(await store.positions.of(UMID)).toMatchObject([{ state: 'ended', endedBy: LEADER_DE, endedWhy: 'removed' }]);
       expect(await world.invites.notThem(LEADER_DE, id)).toEqual({ outcome: 'gone' });
       expect(await world.invites.linkLinear(LEADER_DE, id)).toEqual({ outcome: 'gone' });
@@ -704,7 +711,61 @@ export function describeInvites(openStore: () => Promise<Store>): void {
       expect(await world.register()).toMatchObject([{ telegramId: STRANGER, email: EMAIL }]);
     });
 
+    const EARLIER = { telegramId: UMID, fullName: 'Umid Early', email: 'umid.early@example.org', position: 'Volunteer' };
+    const formNow = async () => {
+      const form = await store.getMemberDetails(UMID);
+      return form === null ? null : [form.fullName, form.email, form.position, form.createdAt.getTime() - START, form.updatedAt.getTime() - START];
+    };
+
+    it('gives back the form its person had before the taking, as it was', async () => {
+      await store.saveMemberDetails({ ...EARLIER, now: new Date(START - DAY) });
+      const { id } = await world.joined();
+      expect(await formNow()).toEqual(['Umid Example', EMAIL, 'IT officer, Germany', -DAY, 0]);
+      const kept = JSON.stringify(await store.positionInvites.find(id));
+
+      expect(await world.invites.notThem(LEADER_DE, id)).toMatchObject({ outcome: 'ended' });
+      expect(await formNow()).toEqual(['Umid Early', 'umid.early@example.org', 'Volunteer', -DAY, -DAY]);
+      expect(`${kept} ${world.logs.join('')}`).not.toContain('umid.early');
+    });
+
+    it.each<[string, boolean, ('first' | 'second')[], string | null]>([
+      ['the earlier taking and then the later one', true, ['first', 'second'], 'umid.early@example.org'],
+      ['the later taking and then the earlier one', true, ['second', 'first'], 'umid.early@example.org'],
+      ['the later taking alone', true, ['second'], EMAIL],
+      ['the earlier taking and then the later one, without a form before both', false, ['first', 'second'], null],
+    ])('gives back no form of a taking that is not theirs: %s', async (_case, had, order, email) => {
+      if (had) await store.saveMemberDetails({ ...EARLIER, now: new Date(START - DAY) });
+      const first = await world.joined();
+      world.time += SECOND;
+      const strategy = { ...DE_OFFICER, team: 'strategy' as const };
+      const second = await world.made(LEADER_DE, { place: strategy });
+      expect(await world.invites.take(UMID, second.code, { ...FORM, email: 'other@example.org' }, strategy)).toMatchObject({ outcome: 'joined' });
+
+      for (const which of order) expect(await world.invites.notThem(LEADER_DE, { first, second }[which].id)).toMatchObject({ outcome: 'ended' });
+      expect((await store.getMemberDetails(UMID))?.email ?? null).toBe(email);
+    });
+
+    it('has no earlier form left an hour after the seven days, and has it until then', async () => {
+      await store.saveMemberDetails({ ...EARLIER, now: new Date(START - DAY) });
+      const { id } = await world.joined();
+      const second = await world.made(LEADER_DE);
+      await store.saveMemberDetails({ ...EARLIER, telegramId: STRANGER, email: 'stranger@example.org', now: new Date(START - DAY) });
+      expect(await world.invites.take(STRANGER, second.code, { ...FORM, email: 'other@example.org' }, DE_OFFICER)).toMatchObject({ outcome: 'joined' });
+      // A press that was under way at the end, as the store sees it.
+      const disown = (inviteId: string) => store.positions.locked([LEADER_DE], ({ invites }) => invites.disown(inviteId, new Date(world.time), new Date(START - 1)));
+
+      world.time += 7 * DAY + HOUR - 1;
+      await world.invites.tidy();
+      await disown(id);
+      expect((await store.getMemberDetails(UMID))?.email).toBe('umid.early@example.org');
+      world.time += 1;
+      await world.invites.tidy();
+      await disown(second.id);
+      expect(await store.getMemberDetails(STRANGER)).toBeNull();
+    });
+
     it('leaves a form its person changed since', async () => {
+      await store.saveMemberDetails({ ...EARLIER, now: new Date(START - DAY) });
       const { id } = await world.joined();
       await store.saveMemberDetails({ telegramId: UMID, fullName: 'Umid Karimov', email: 'umid.karimov@example.org', position: 'Helper', now: new Date(START + 1) });
 

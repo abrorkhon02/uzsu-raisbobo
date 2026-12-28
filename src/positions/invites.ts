@@ -65,13 +65,13 @@ export interface InviteWrites extends InviteReads {
   end(id: string, state: Extract<InviteState, 'withdrawn' | 'replaced'>): Promise<boolean>;
   /** Gives an open invite to its one taker and empties the address; false when it was not open at that time. */
   take(id: string, taken: { takenBy: number; takenAt: Date; claimId: string }): Promise<boolean>;
-  /** Stores the form of the taker and what the claim needs beside its position. */
+  /** Stores the form of the taker, keeps the one they had before with the invite, and stores what the claim needs beside its position. */
   form(userId: number, claimId: string, form: InviteForm, link: InviteLink, now: Date): Promise<void>;
   /** Lets a link that waited for the inviter start now; false when none waits any more. */
   startLink(claimId: string, now: Date): Promise<boolean>;
   /**
    * "Not them", once, for an invite taken after `takenAfter`. The form the taking wrote goes with it, so that the address is
-   * free for the right account; one its person has changed since stays.
+   * free for the right account, and the one they had before comes back; one its person has changed since stays. The notice of the inviter is due again.
    */
   disown(id: string, now: Date, takenAfter: Date): Promise<boolean>;
 }
@@ -89,6 +89,8 @@ export interface PositionInviteStore extends InviteReads {
   settled(id: string): Promise<void>;
   /** Keeps the link into the group with a taken invite, null for none any more. */
   holdGroup(id: string, group: GroupLink | null): Promise<void>;
+  /** The invites this person took whose inviter said "Not them". */
+  disowned(takenBy: number): Promise<PositionInvite[]>;
   /** The invites with a link into a group. */
   grouped(): Promise<PositionInvite[]>;
 }

@@ -71,7 +71,7 @@ export class PrismaPositionRequestStore implements PositionRequestStore {
     return count === 1;
   }
 
-  async noticeSent(claimId: string, recipient: number, messageId: number, version: number): Promise<void> {
+  async noticeSent(claimId: string, recipient: number, messageId: number, version: number | null): Promise<void> {
     await this.prisma.positionNotice.updateMany({ where: { claimId, recipient: BigInt(recipient), state: 'sending' }, data: { state: 'sent', messageId, drawn: version } });
   }
 

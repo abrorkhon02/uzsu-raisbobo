@@ -518,13 +518,13 @@ export class PositionService {
   }
 
   /** The one closed message to this person about this claim. True when it was sent now. */
-  private async once(claimId: string, userId: number, words: () => Promise<{ text: string; keys?: InlineKeyboard }>): Promise<boolean> {
+  private async once(claimId: string, userId: number, words: () => Promise<{ text: string; keys?: InlineKeyboard; due?: boolean }>): Promise<boolean> {
     const { positionRequests: requests } = this.deps.store;
     if (!(await requests.claimNotice(claimId, userId))) return false;
-    const { text, keys } = await words();
+    const { text, keys, due } = await words();
     const outcome = await this.message(userId, text, keys);
     if (outcome === 'uncertain') return false;
-    if (typeof outcome === 'number') await requests.noticeSent(claimId, userId, outcome, 0);
+    if (typeof outcome === 'number') await requests.noticeSent(claimId, userId, outcome, due === true ? null : 0);
     else await requests.noticeFailed(claimId, userId);
     return typeof outcome === 'number';
   }
@@ -554,8 +554,8 @@ export class PositionService {
     return linkUntil === null ? Promise.resolve(null) : this.deps.store.positionInvites.byClaim(claimId);
   }
 
-  /** The notice as it is now. The address stands in it only together with a button, which is how it is known in a reply. */
-  private async joined(claim: Position, { link, email }: PositionRequest, invite: PositionInvite): Promise<{ text: string; keys?: InlineKeyboard }> {
+  /** The notice as it is now. The address stands in it only together with a button, which is how it is known in a reply. `due`: Telegram did not say who is in the group, so it is written again. */
+  private async joined(claim: Position, { link, email }: PositionRequest, invite: PositionInvite): Promise<{ text: string; keys?: InlineKeyboard; due: boolean }> {
     const { store, groups, api } = this.deps;
     const position = await resulting(store.positions, claim.id);
     const state = invite.disownedAt !== null ? 'disowned' : position?.state === 'confirmed' ? 'stands' : 'gone';
@@ -568,10 +568,11 @@ export class PositionService {
     // "Not them" deleted their form: the account's own name is the one the group lists them under.
     if (state === 'disowned' && (await store.getMemberDetails(claim.userId)) === null) person.name = (await telegramUser(api, [], claim.userId))?.name ?? person.name;
     const text = joinedNotice({ ...person, state, email: open ? (email ?? linked) : null, link, group });
-    if (!open) return { text };
+    const due = inGroup === 'unknown';
+    if (!open) return { text, due };
     const keys = new InlineKeyboard();
     if (link === 'waiting') keys.text(positionCopy.linkLinear, invitePress('l', invite.id)).row();
-    return { text, keys: keys.text(positionCopy.notThem, invitePress('x', invite.id)) };
+    return { text, due, keys: keys.text(positionCopy.notThem, invitePress('x', invite.id)) };
   }
 
   private async confirmed(claim: Position, position: Position, link: PositionLink | null): Promise<string> {
@@ -595,7 +596,7 @@ export class PositionService {
     if (claim === null || request === null || messageId === null) return;
     let text: string;
     let keys: InlineKeyboard | undefined;
-    let drawn = 0;
+    let drawn: number | null = 0;
     let open: PositionInvite | null = null;
     if (claim.state === 'claimed') {
       const may = await this.may(pass, recipient, await this.holder(claim.userId), claim);
@@ -618,7 +619,9 @@ export class PositionService {
       const invite = await this.confirming(claimId, request);
       if (invite?.inviter === recipient) {
         if (this.mayAct(invite)) open = invite;
-        ({ text, keys } = await this.joined(claim, request, invite));
+        const notice = await this.joined(claim, request, invite);
+        ({ text, keys } = notice);
+        if (notice.due) drawn = null;
       } else {
         text = closedCard(await this.closed(claim, request.link));
         if (request.username !== null && (await resulting(store.positions, claimId))?.state === 'confirmed') keys = new InlineKeyboard().url(positionCopy.message, `https://t.me/${request.username}`);

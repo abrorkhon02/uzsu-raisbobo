@@ -6,7 +6,7 @@ import type { PositionCountry, PositionTeam } from './types';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-const toInvite = ({ inviter, takenBy, country, team, linkMade, groupChat, groupLink, groupUntil, ...row }: InviteRow): PositionInvite => ({
+const toInvite = ({ inviter, takenBy, country, team, linkMade, formBefore: _private, groupChat, groupLink, groupUntil, ...row }: InviteRow): PositionInvite => ({
   ...row,
   inviter: Number(inviter),
   takenBy: takenBy === null ? null : Number(takenBy),
@@ -32,6 +32,14 @@ const readsOf = (db: Db): InviteReads => ({
   },
 });
 
+/** The form of the taker before the taking, as it is kept with the invite. */
+interface FormBefore extends Prisma.InputJsonObject {
+  fullName: string;
+  email: string;
+  position: string;
+  updatedAt: string;
+}
+
 const NAMELESS = { firstName: null, email: null };
 
 export const inviteWritesOf = (tx: Prisma.TransactionClient): InviteWrites => {
@@ -45,6 +53,11 @@ export const inviteWritesOf = (tx: Prisma.TransactionClient): InviteWrites => {
     end: (id, state) => changed({ id, state: 'open' }, { state, ...NAMELESS }),
     take: (id, { takenBy, takenAt, claimId }) => changed({ id, state: 'open', endsAt: { gt: takenAt } }, { state: 'taken', takenBy: BigInt(takenBy), takenAt, claimId, email: null }),
     async form(userId, claimId, { fullName, position, ...claimant }, { link, next, until }, now) {
+      const before = await tx.memberDetails.findUnique({ where: { telegramId: BigInt(userId) }, select: { fullName: true, email: true, position: true, updatedAt: true } });
+      if (before !== null) {
+        const formBefore: FormBefore = { ...before, updatedAt: before.updatedAt.toISOString() };
+        await withoutAddress(() => tx.positionInvite.updateMany({ where: { claimId }, data: { formBefore } }));
+      }
       await withoutAddress(() => tx.memberDetails.upsert(detailsWrite({ telegramId: userId, fullName, position, email: claimant.email, now })));
       await withoutAddress(() => tx.positionRequest.create({ data: { claimId, ...typed(claimant), link, linkNext: next, linkUntil: until } }));
     },
@@ -53,9 +66,21 @@ export const inviteWritesOf = (tx: Prisma.TransactionClient): InviteWrites => {
       return count === 1;
     },
     async disown(id, now, takenAfter) {
-      if (!(await changed({ id, state: 'taken', disownedAt: null, takenAt: { gt: takenAfter } }, { disownedAt: now }))) return false;
-      const { takenBy, takenAt } = await tx.positionInvite.findUniqueOrThrow({ where: { id }, select: { takenBy: true, takenAt: true } });
-      await tx.memberDetails.deleteMany({ where: { telegramId: takenBy!, updatedAt: takenAt! } });
+      const row = await tx.positionInvite.findUnique({ where: { id } });
+      if (row === null || !(await changed({ id, state: 'taken', disownedAt: null, takenAt: { gt: takenAfter } }, { disownedAt: now, formBefore: Prisma.DbNull }))) return false;
+      const { inviter, takenBy, takenAt, claimId } = row;
+      await tx.positionNotice.updateMany({ where: { claimId: claimId!, recipient: inviter, state: 'sent' }, data: { drawn: null } });
+      const before = row.formBefore as FormBefore | null;
+      const written = { telegramId: takenBy!, updatedAt: takenAt! };
+      await withoutAddress(async () => {
+        if (before === null) await tx.memberDetails.deleteMany({ where: written });
+        else await tx.memberDetails.updateMany({ where: written, data: { ...before, updatedAt: new Date(before.updatedAt) } });
+        // A later taking kept the form of this one, which must not come back by it.
+        await tx.positionInvite.updateMany({
+          where: { takenBy: takenBy!, formBefore: { path: ['updatedAt'], equals: takenAt!.toISOString() } },
+          data: { formBefore: before ?? Prisma.DbNull },
+        });
+      });
       return true;
     },
   };
@@ -100,6 +125,7 @@ export class PrismaPositionInviteStore implements PositionInviteStore {
     await this.prisma.positionInvite.updateMany({ where: { state: 'open', endsAt: { lte: now }, firstName: { not: null } }, data: NAMELESS });
     await this.prisma.positionInvite.updateMany({ where: { takenAt: { lte: takenBefore }, firstName: { not: null } }, data: { firstName: null } });
     await this.prisma.positionInvite.updateMany({ where: { takenAt: { lte: undoBefore }, disownedAt: null, linkMade: { not: Prisma.DbNull } }, data: { linkMade: Prisma.DbNull } });
+    await this.prisma.positionInvite.updateMany({ where: { takenAt: { lte: undoBefore }, formBefore: { not: Prisma.DbNull } }, data: { formBefore: Prisma.DbNull } });
   }
 
   async owing(): Promise<PositionInvite[]> {
@@ -113,6 +139,10 @@ export class PrismaPositionInviteStore implements PositionInviteStore {
   async holdGroup(id: string, group: GroupLink | null): Promise<void> {
     const data = { groupChat: group === null ? null : BigInt(group.chatId), groupLink: group?.url ?? null, groupUntil: group?.until ?? null };
     await withoutAddress(() => this.prisma.positionInvite.updateMany({ where: { id, state: 'taken' }, data }));
+  }
+
+  async disowned(takenBy: number): Promise<PositionInvite[]> {
+    return (await this.prisma.positionInvite.findMany({ where: { takenBy: BigInt(takenBy), disownedAt: { not: null } }, orderBy: { disownedAt: 'asc' } })).map(toInvite);
   }
 
   async grouped(): Promise<PositionInvite[]> {

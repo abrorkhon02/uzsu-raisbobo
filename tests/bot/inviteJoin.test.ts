@@ -164,12 +164,12 @@ describe('/start with an invite', () => {
     expect(h.logs.join('')).not.toContain(code);
   });
 
-  it('keeps a whole code after /start out of memory and the model also in the middle of a text and on a later line', async () => {
+  it('keeps a whole code after /start out of memory and the model also in the middle of a text, on a later line and right before a mark', async () => {
     const { h } = await start();
     await submitDetails(h.rawStore, LENA.id);
     const { code } = await invited(h);
     h.model.script(text('A start word.'));
-    await h.send(privateText(LENA, `send him /start ${code} please\n/start ${code}`));
+    await h.send(privateText(LENA, `send him /start ${code} please\n/start ${code}\n/start ${code}- or _https://t.me/${BOT_INFO.username}?start=${code}_`));
     h.app.flushBursts();
     await h.app.idle();
     const kept = await h.rawStore.searchChatMessages({ chatIds: [LENA.id], privateRows: 'all', terms: ['send'], match: 'any', since: new Date(0), limit: 50, includeExecRows: true });
@@ -490,6 +490,115 @@ describe('the group of the team', () => {
     expect(h.logs.join('')).not.toContain('+group');
   });
 
+  it('is left out of the notice while Telegram does not say who is in it or what Rais may do there, and the notice is written again until it does', async () => {
+    const started = await start();
+    const { h } = started;
+    const { code } = await invited(h);
+    h.tg.silent.add(`${IT_GROUP}:${BOT_INFO.id}`);
+    await call(started, 'save', UMID, { invite: code, ...FORM });
+    await tick(h);
+    expect(first(h, LENA).text).toContain('Joined as IT officer');
+    expect(first(h, LENA).text).not.toContain('Group:');
+    h.tg.silent.clear();
+    await tick(h);
+    expect(first(h, LENA).text).toContain('Group: Add to IT Germany');
+    expect(await h.rawStore.positionRequests.staleNotices()).toEqual([]);
+
+    h.tg.setStatus(IT_GROUP, UMID.id, 'member');
+    h.tg.silent.add(`${IT_GROUP}:${UMID.id}`);
+    await press(h, LENA, first(h, LENA), 'Not them');
+    await tick(h);
+    expect(first(h, LENA).text).toBe('Umid R\nJoined as IT officer · Germany\n\nTelegram: @umid_r\nStatus: Not them');
+    h.tg.silent.clear();
+    await tick(h);
+    expect(first(h, LENA).text).toContain('Status: Not them\nGroup: Remove from IT Germany');
+    expect(await h.rawStore.positionRequests.staleNotices()).toEqual([]);
+
+    // A refusal is an answer: nothing is asked again without an end.
+    h.tg.failNext('getChatMember', 403, 'Forbidden: bot is not a member of the supergroup chat', IT_GROUP);
+    const [claim] = await h.rawStore.positions.of(UMID.id);
+    await h.rawStore.positionRequests.drew(claim!.id, LENA.id, null);
+    await tick(h);
+    expect(await h.rawStore.positionRequests.staleNotices()).toEqual([]);
+  });
+
+  it('is ended by "Not them" together with every earlier link of the person into the group, by the tick where that failed, and no other is', async () => {
+    const INFOCOM = IT_GROUP - 100;
+    const started = await start([...register.groups, { key: 'de-infocom', chatId: INFOCOM, country: 'DE', kind: 'members', branch: 'DE', team: 'infocom' }]);
+    const { h } = started;
+    for (const chat of [IT_GROUP, INFOCOM]) {
+      h.tg.setStatus(chat, BOT_INFO.id, 'administrator');
+      h.tg.mayInvite.add(chat);
+    }
+    const taken = async (place: TitledPlace, by: number): Promise<string> => {
+      later(h, MINUTE);
+      const { code, id } = await invited(h, { place, by });
+      await call(started, 'save', UMID, { invite: code, country: 'DE', team: place.team, position: place.rank, ...FORM });
+      await tick(h);
+      return id;
+    };
+    const earlier = await taken({ ...OFFICER, rank: 'member' }, LENA.id);
+    const elsewhere = await taken({ ...OFFICER, team: 'infocom' }, LENA.id);
+    const wrong = await taken(OFFICER, TIMUR.id);
+    const held = async (): Promise<boolean[]> => Promise.all([earlier, elsewhere, wrong].map(async (id) => (await heldGroup(h, id)) !== null));
+    expect(await held()).toEqual([true, true, true]);
+
+    later(h, MINUTE);
+    h.tg.failNext('revokeChatInviteLink', 500, 'Internal Server Error');
+    await press(h, TIMUR, first(h, TIMUR), 'Not them');
+    expect([await held(), revoked(h)]).toEqual([[true, true, false], [[IT_GROUP, LINK, true], [IT_GROUP, LINK, false]]]);
+    // The earlier one still let them in.
+    h.tg.setStatus(IT_GROUP, UMID.id, 'member');
+    await tick(h);
+    expect([await held(), revoked(h).length]).toEqual([[false, true, false], 3]);
+    expect(first(h, TIMUR).text).toContain('Status: Not them\nGroup: Remove from IT Germany');
+
+    h.tg.setStatus(IT_GROUP, UMID.id, 'left');
+    const again = await taken(OFFICER, LENA.id);
+    expect([(await heldGroup(h, again))?.url, revoked(h).length]).toEqual([LINK, 3]);
+  });
+
+  it('is emptied by the tick without losing one made at the same time', async () => {
+    const { h, code, id } = await shown();
+    later(h, DAY);
+    const yours = await h.app.inviteDesk.open(UMID.id, code);
+    if (yours.outcome !== 'yours') throw new Error(yours.outcome);
+    let release: (() => void) | undefined;
+    const hold = h.rawStore.positionInvites.holdGroup.bind(h.rawStore.positionInvites);
+    vi.spyOn(h.rawStore.positionInvites, 'holdGroup').mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      await hold(...args);
+    });
+
+    const ticking = h.app.invites.tick();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    const opening = h.app.invites.standing(UMID.id, yours);
+    // Time for the opening to run to its end, if nothing held it up.
+    await new Promise((resolve) => setImmediate(resolve));
+    release!();
+    await Promise.all([ticking, opening]);
+
+    expect(await opening).toMatchObject({ group: { url: LINK } });
+    expect((await heldGroup(h, id))?.until.getTime()).toBeGreaterThan(h.now.value.getTime());
+  });
+
+  it('is ended by the tick for everybody else when that fails for one person', async () => {
+    const started = await shown();
+    const { h, id } = started;
+    later(h, MINUTE);
+    const other = await invited(h);
+    await call(started, 'save', OTHER, { invite: other.code, name: 'Olim Example', email: 'olim@example.org' });
+    const held = async (): Promise<boolean[]> => [(await heldGroup(h, id)) !== null, (await heldGroup(h, other.id)) !== null];
+    expect(await held()).toEqual([true, true]);
+    later(h, DAY);
+    vi.spyOn(h.rawStore.positionInvites, 'holdGroup').mockRejectedValueOnce(new Error('down'));
+
+    await h.app.invites.tick();
+    expect(await held()).toEqual([true, false]);
+    await h.app.invites.tick();
+    expect(await held()).toEqual([false, false]);
+  });
+
   it('leaves the invite when its day is over or the person is in, and not before', async () => {
     const { h, id } = await shown();
     later(h, DAY - 1000);
@@ -504,7 +613,8 @@ describe('the group of the team', () => {
     again.h.tg.setStatus(IT_GROUP, UMID.id, 'member');
     expect((await call(again, 'get', UMID, { invite: again.code }))[1]).toMatchObject({ state: 'joined', group: null });
     await tick(again.h);
-    expect(await heldGroup(again.h, again.id)).toBeNull();
+    // Somebody else could still come in by it.
+    expect([await heldGroup(again.h, again.id), revoked(again.h)]).toEqual([null, [[IT_GROUP, LINK, false]]]);
     expect(first(again.h, LENA).text).not.toContain('Remove from');
   });
 });
@@ -581,6 +691,25 @@ describe('after joining', () => {
     expect(first(h, LENA).text).toContain(EMAIL);
     await tick(h);
     expect([first(h, LENA).text.includes(EMAIL), labels(first(h, LENA))]).toEqual([false, []]);
+  });
+
+  it('writes the notice again without address and buttons when "Not them" comes while it is written', async () => {
+    const { h } = await joined();
+    const [claim] = await h.rawStore.positions.of(UMID.id);
+    const invite = (await h.rawStore.positionInvites.byClaim(claim!.id))!;
+    const { messageId } = first(h, LENA);
+    let release: (() => void) | undefined;
+    h.tg.onCall = (method) => (method === 'editMessageText' && release === undefined ? new Promise<void>((resolve) => (release = resolve)) : undefined);
+    await h.rawStore.positionRequests.drew(claim!.id, LENA.id, null);
+
+    const writing = h.app.positionService.tick();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    expect(await h.app.invites.press({ userId: LENA.id, messageId }, invite.id, 'notThem')).toBe('done');
+    release!();
+    await writing;
+    await tick(h);
+
+    expect([first(h, LENA).text.includes('Status: Not them'), first(h, LENA).text.includes(EMAIL), labels(first(h, LENA))]).toEqual([true, false, []]);
   });
 
   it('writes the first notice again without address and buttons when its seven days ended before it was noted', async () => {

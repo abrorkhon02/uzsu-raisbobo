@@ -152,6 +152,8 @@ export class TelegramStub {
   readonly cannotDelete = new Set<number>();
   /** The chats where an administrator may make links. */
   readonly mayInvite = new Set<number>();
+  /** The members, by "<chatId>:<userId>", about whom getChatMember fails to answer. */
+  readonly silent = new Set<string>();
   /** What accounts show of themselves, as getChatMember and getChat answer it; anybody else is 'Someone' without a username. */
   readonly accounts = new Map<number, { first_name: string; last_name?: string; username?: string }>();
   /** Membership statuses by "<chatId>:<userId>", as getChatMember answers them. */
@@ -303,6 +305,10 @@ export class TelegramStub {
       this.throws.splice(throwIndex, 1);
       call.failed = true;
       return Promise.reject(new Error('network down'));
+    }
+    if (method === 'getChatMember' && this.silent.has(`${String(plain.chat_id)}:${String(plain.user_id)}`)) {
+      call.failed = true;
+      return Promise.resolve({ ok: false, error_code: 500, description: 'Internal Server Error' } as never);
     }
     const movedTo = this.movedGroups.get(plain.chat_id as number);
     if (movedTo !== undefined && method === 'getChatMemberCount') {

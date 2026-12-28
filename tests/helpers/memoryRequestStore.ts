@@ -82,7 +82,7 @@ export class MemoryPositionRequestStore implements PositionRequestStore {
     return Promise.resolve(true);
   }
 
-  noticeSent(claimId: string, recipient: number, messageId: number, version: number): Promise<void> {
+  noticeSent(claimId: string, recipient: number, messageId: number, version: number | null): Promise<void> {
     return this.notice(claimId, recipient, 'sending', { state: 'sent', messageId, drawn: version });
   }
 

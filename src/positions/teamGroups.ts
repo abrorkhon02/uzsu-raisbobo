@@ -1,4 +1,5 @@
-import type { Api } from 'grammy';
+import { GrammyError, type Api } from 'grammy';
+import type { ChatMember } from 'grammy/types';
 import type { AccessGroup, AccessRegister } from '../accessRegister';
 import type { Clock } from '../clock';
 import { logError, type Logger } from '../logger';
@@ -26,12 +27,15 @@ export interface GroupButton {
 export class TeamGroups {
   constructor(private readonly deps: TeamGroupsDeps) {}
 
-  /** `in`: they are there already. `open`: Rais may invite there. `closed`: somebody else has to add them. */
-  async standing(place: Place, userId: number): Promise<'in' | 'open' | 'closed'> {
+  /** `in`: they are there already. `open`: Rais may invite there. `closed`: somebody else has to add them. `unknown`: Telegram did not answer. */
+  async standing(place: Place, userId: number): Promise<'in' | 'open' | 'closed' | 'unknown'> {
     const group = this.groupOf(place);
     if (group === null) return 'closed';
-    if (await this.isIn(group.chatId, userId)) return 'in';
-    return (await this.mayInvite(group.chatId)) ? 'open' : 'closed';
+    const inside = await this.isIn(group.chatId, userId);
+    if (inside !== false) return inside === null ? 'unknown' : 'in';
+    const self = await this.ask(group.chatId, this.deps.selfId());
+    if (self === 'unknown') return 'unknown';
+    return self?.status === 'administrator' && self.can_invite_users ? 'open' : 'closed';
   }
 
   /** A link into the group for one person and one day, made now; null where Rais may not make one or they are there already. */
@@ -70,17 +74,19 @@ export class TeamGroups {
     return groups.length === 1 ? groups[0]! : null;
   }
 
-  async isIn(chatId: number, userId: number): Promise<boolean> {
+  /** Null while Telegram does not answer. */
+  async isIn(chatId: number, userId: number): Promise<boolean | null> {
     const member = await this.ask(chatId, userId);
+    if (member === 'unknown') return null;
     return member !== null && (member.status === 'restricted' ? member.is_member : member.status !== 'left' && member.status !== 'kicked');
   }
 
-  private async mayInvite(chatId: number): Promise<boolean> {
-    const self = await this.ask(chatId, this.deps.selfId());
-    return self?.status === 'administrator' && self.can_invite_users;
-  }
-
-  private ask(chatId: number, userId: number) {
-    return this.deps.api.getChatMember(chatId, userId).catch(() => null);
+  /** Null where Telegram refuses: it knows no such member, or Rais is not in the group. Every other failure is no answer. */
+  private async ask(chatId: number, userId: number): Promise<ChatMember | 'unknown' | null> {
+    try {
+      return await this.deps.api.getChatMember(chatId, userId);
+    } catch (error) {
+      return error instanceof GrammyError && (error.error_code === 400 || error.error_code === 403) ? null : 'unknown';
+    }
   }
 }

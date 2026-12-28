@@ -7,7 +7,8 @@ import type { Store } from '../store/types';
 import { telegramUser } from '../telegramUser';
 import { HTML_OPTIONS } from '../text';
 import { SETTLE_MS, type InviteDesk, type InviteDisowned, type InviteOpened, type InviteTaken } from './inviteDesk';
-import type { InviteForm } from './invites';
+import type { InviteForm, PositionInvite } from './invites';
+import { resulting } from './link';
 import type { PositionService } from './service';
 import type { GroupButton, TeamGroups } from './teamGroups';
 import type { TitledPlace } from './types';
@@ -18,7 +19,7 @@ const MAX_TRIES = 10;
 const TRIES_WINDOW_MS = 10 * 60 * 1000;
 
 export interface InviteServiceDeps {
-  store: Pick<Store, 'positionInvites' | 'positionRequests' | 'getMemberDetails'>;
+  store: Pick<Store, 'positions' | 'positionInvites' | 'positionRequests' | 'getMemberDetails'>;
   desk: InviteDesk;
   positions: Pick<PositionService, 'own' | 'holding' | 'soon'>;
   groups: Pick<TeamGroups, 'link' | 'button' | 'isIn' | 'revoke'>;
@@ -132,19 +133,33 @@ export class InviteService {
     });
   }
 
-  /** Ends the link into the group of a disowned person, or of one who is in; what Telegram did not revoke is tried again until its day is over. */
+  /** Ends the link of this invite after a "Not them" about the person in that team, or once they are in; what Telegram did not revoke is tried again until its day is over. */
   private async closeGroup(inviteId: string): Promise<void> {
     const { store, groups, clock } = this.deps;
     const invite = await store.positionInvites.find(inviteId);
     if (invite === null || invite.group === null) return;
-    const { group, takenBy, claimId, inviter, disownedAt } = invite;
+    const { group, takenBy } = invite;
+    const disowned = await this.disowning(invite);
     if (clock() < group.until) {
-      const ends = disownedAt !== null || (await groups.isIn(group.chatId, takenBy!));
+      const ends = disowned.length > 0 || (await groups.isIn(group.chatId, takenBy!)) === true;
       if (!ends || !(await groups.revoke(group))) return;
     }
     await store.positionInvites.holdGroup(inviteId, null);
     // They may have come in up to now, which the notice has to say.
-    if (disownedAt !== null) await store.positionRequests.drew(claimId!, inviter, null);
+    for (const { claimId, inviter } of disowned) await store.positionRequests.drew(claimId!, inviter, null);
+  }
+
+  /** The invites whose "Not them" ends the link of this one: of the same person in the same team, and so the same group, said after this one was taken. */
+  private async disowning({ id, takenBy, takenAt, claimId }: PositionInvite): Promise<PositionInvite[]> {
+    const { positions, positionInvites } = this.deps.store;
+    const place = await resulting(positions, claimId!);
+    const found: PositionInvite[] = [];
+    for (const other of await positionInvites.disowned(takenBy!)) {
+      const theirs = await resulting(positions, other.claimId!);
+      const same = theirs?.country === place?.country && theirs?.team === place?.team;
+      if (other.id === id || (same && other.disownedAt! >= takenAt!)) found.push(other);
+    }
+    return found;
   }
 
   /** The inviter of a link that ended, for somebody else to write to. */
@@ -172,7 +187,8 @@ export class InviteService {
       // Together with the way into the group, so that no link is made for them beside it.
       const disown = async (): Promise<InviteDisowned> => {
         const disowned = await desk.notThem(userId, inviteId);
-        if (disowned.outcome === 'ended') await this.closeGroup(inviteId);
+        if (disowned.outcome !== 'ended') return disowned;
+        for (const { id, takenBy } of await store.positionInvites.grouped()) if (takenBy === invite.takenBy) await this.closeGroup(id);
         return disowned;
       };
       const { outcome } = choice === 'link' ? await desk.linkLinear(userId, inviteId) : await positions.holding(invite.takenBy!, disown);

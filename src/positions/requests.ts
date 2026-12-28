@@ -61,7 +61,8 @@ export interface PositionRequestStore {
   unsettled(): Promise<PositionRequest[]>;
   /** True once: the one send to this person about this claim is the caller's. */
   claimNotice(claimId: string, recipient: number): Promise<boolean>;
-  noticeSent(claimId: string, recipient: number, messageId: number, version: number): Promise<void>;
+  /** `version` is what the message shows, null for one that is written again. */
+  noticeSent(claimId: string, recipient: number, messageId: number, version: number | null): Promise<void>;
   noticeFailed(claimId: string, recipient: number): Promise<void>;
   /** What a sent message shows now. */
   drew(claimId: string, recipient: number, drawn: number | null): Promise<void>;

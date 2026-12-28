@@ -131,6 +131,7 @@ describe('invite rows the database refuses', () => {
     ['a claim of an open invite', `"claim_id" = (SELECT "id" FROM "positions" LIMIT 1), "email" = NULL`, 'position_invites_taken_check'],
     ['what was done after a taking that never was', `"disowned_at" = now()`, 'position_invites_after_check'],
     ['a link noted for an open invite', `"link_made" = '{}'`, 'position_invites_after_check'],
+    ['an earlier form kept with an open invite', `"form_before" = '{}'`, 'position_invites_after_check'],
     ['a name of a withdrawn invite', `"state" = 'withdrawn', "email" = NULL`, 'position_invites_private_check'],
     ['an address of a withdrawn invite', `"state" = 'withdrawn', "first_name" = NULL`, 'position_invites_private_check'],
   ])('refuses %s', async (_what, set, rule) => {
@@ -144,6 +145,7 @@ describe('invite rows the database refuses', () => {
     ['the inviter as the taker', `"taken_by" = "inviter"`, 'position_invites_taker_check'],
     ['a taking at the very end', `"taken_at" = "ends_at"`, 'position_invites_in_time_check'],
     ['an address of a taken invite', `"email" = 'umid@example.org'`, 'position_invites_private_check'],
+    ['an earlier form kept after "Not them"', `"disowned_at" = now(), "form_before" = '{}'`, 'position_invites_form_check'],
     ['a claim that does not exist', `"claim_id" = '${randomUUID()}'`, 'position_invites_claim_id_fkey'],
   ])('refuses %s', async (_what, set, rule) => {
     await expect(update(taken, set)).rejects.toThrow(rule);
