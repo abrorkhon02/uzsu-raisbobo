@@ -2,8 +2,9 @@
 // lists hold, then the part of the page that shows it. A pick carries kind and id, or the words of a search. A name the
 // server told is shown and never sent, stored or logged.
 
-import { el, feedbackWords, icon } from './common.js?v=2f7bc57fc039';
-import { openLink, webAddress } from './links.js?v=f77ae4bfa27e';
+import { el, feedbackWords, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { openLink, webAddress } from './links.js?v=32f0c3e17614';
+import { mount } from './markdown.js?v=d7fb17a88e45';
 import { takeOff } from './motion.js?v=ffc0f527e727';
 
 export { feedbackWords };
@@ -403,6 +404,8 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
   let learning = null;
   let drawnPicks = [];
   let drawn = '';
+  /** Ends the turning of the button under a failed list; null while nothing is asked again. */
+  let settle = null;
   // The skills last read, by which the field and the sent messages know a command also while the list is closed.
   let named = null;
   let namesAsked = false;
@@ -547,7 +550,13 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     text.removeAttribute('aria-controls');
     text.removeAttribute('aria-activedescendant');
   };
+  const answered = () => {
+    settle?.();
+    settle = null;
+  };
+
   const closePanel = () => {
+    answered();
     items = [];
     onPencil = false;
     unlink();
@@ -635,6 +644,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       return fit();
     }
     drawn = shows;
+    answered();
     onPencil = false;
     const opt = (row, at) =>
       make(
@@ -657,7 +667,11 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
       return [make('div', { role: 'group', 'aria-labelledby': `at-g${at}` }, make('div', { class: 'glabel', id: `at-g${at}` }, group.name), ...group.rows)];
     });
     let line = null;
-    if (failed) line = make('div', { class: 'fail' }, glyph('alert', 18), make('span', {}, 'Couldn’t search'), make('button', { type: 'button', 'data-retry': true }, 'Try again'));
+    if (failed) {
+      const button = mount(document, reloadButton());
+      button.setAttribute('data-retry', '');
+      line = make('div', { class: 'fail' }, glyph('alert', 18), make('span', {}, 'Couldn’t search'), button);
+    }
     else if (empty === null) line = make('div', { class: 'empty' }, make('i', { class: 'spin', role: 'img', 'aria-label': 'Searching' }));
     else if (list.length === 0) line = make('div', { class: 'empty' }, empty);
     let rows = null;
@@ -709,6 +723,8 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     if (mine !== seq) return;
     pending = false;
     answer = { body: status === 200 && Array.isArray(body?.rows) ? body : null, q: st.q, kind };
+    // A failure like the one before it still draws its list anew, with a button at rest.
+    if (settle !== null) drawn = '';
     update();
   };
 
@@ -725,6 +741,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     if (skills !== mine) return;
     if (list !== null) mine.list = list;
     else mine.failed = true;
+    if (settle !== null) drawn = '';
     update();
   };
 
@@ -739,6 +756,8 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     if (st.type === 'slash') {
       forget();
       if (skills === null) void loadSkills();
+      // Asked again: the failed list stands until the answer.
+      if (settle !== null && skills.list === null && !skills.failed) return;
       if (skills.list === null && !skills.failed && !skills.slow) return closePanel();
       const open = pages();
       const builtIn = skills.list === null ? [] : skillItems(skills.list, st.q);
@@ -779,6 +798,7 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     const want = JSON.stringify([kind, st.q]);
     if (asked !== want) void ask(st, want);
     if (answer === null) {
+      if (settle !== null) return;
       if (!slow) return closePanel();
       return drawPanel({ type: st.type, label, q: st.q, list: [], empty: null });
     }
@@ -810,8 +830,10 @@ export function mentionBox({ root, composer, pill, text, attach, msgs, calls, sa
     changed();
     update();
   };
-  /** Asks for a failed list again. The list stays, with the spinner in it until the answer. */
+  /** Asks for a failed list again. The list stays, its button turning, until the answer. */
   const retry = () => {
+    if (settle !== null) return;
+    void reloading(panel.querySelector('[data-retry]'), () => new Promise((done) => (settle = done)));
     const slash = state()?.type === 'slash';
     text.focus({ preventScroll: true });
     forget();

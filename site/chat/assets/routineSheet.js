@@ -1,7 +1,7 @@
 // The form of a routine, new or one the person has, and the sheet of a reminder. Words typed for a new routine and not
 // saved stay for the visit, in memory only. All days and times are Berlin's.
 
-import { cut, dictation, glyph, make, sheetFrame, stateOf, TEXT_MAX } from './formSheet.js?v=1ad84c877807';
+import { cut, dictation, glyph, make, sheetFrame, stateOf, TEXT_MAX } from './formSheet.js?v=e77db784ea3c';
 
 export const FULL = 'Five routines can run at once';
 export const GONE = 'Already deleted';

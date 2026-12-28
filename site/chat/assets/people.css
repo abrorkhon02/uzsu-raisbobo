@@ -26,7 +26,6 @@
 .ppface.ppbig.ppmine{box-shadow:0 0 0 2px var(--ground),0 0 0 4px var(--accent);color:var(--ink)}
 
 .ppstale{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);margin-top:16px;padding:6px 6px 6px 14px;border-radius:16px;background:var(--card);font:500 15px/20px var(--sans)}
-.ui .ppage .ppstale .mb{flex:none;background:color-mix(in srgb,var(--text) 10%,var(--card))}
 
 .ppprofile{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:4px;padding:24px 0 28px;text-align:center}
 .ui .ppname{max-width:100%;margin-top:12px;overflow-wrap:anywhere;font:700 26px/32px var(--sans);letter-spacing:-.015em}
@@ -122,7 +121,8 @@ html[data-scheme="dark"] .ui .ppseg button[aria-pressed="true"]{background:color
 .ppage.ppmapped:not(.ppsearching) .ppslot{display:flex;flex:1;flex-direction:column;min-height:0}
 .ppage.ppmapped:not(.ppwide):not(.ppsearching) .search{display:none}
 .ppage.ppbranch:not(.ppwide) :is(.tktitle,.tkchips){display:none}
-.ppslot>.ppstale{flex:none;margin:0 16px 12px}
+/* The map has no padding of its own, so the line brings it; in the list it stands as wide as the rows. */
+:where(.ppmapped:not(.ppsearching)) .ppslot>.ppstale{flex:none;margin:0 16px 12px}
 
 .ppmap{position:relative;display:flex;flex:1;flex-direction:column;min-height:0}
 .pmtitle{display:flex;flex:none;align-items:baseline;gap:8px;padding:0 16px 14px}

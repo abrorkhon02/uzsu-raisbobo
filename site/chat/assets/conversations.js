@@ -3,9 +3,9 @@
 // switching shows it again as it was left. Also the calls of the chat, each bound to its conversation. No DOM here, and
 // nothing of it is written to the browser's storage.
 
-import { caller } from './common.js?v=2f7bc57fc039';
-import { uploadRequest } from './files.js?v=bedcff5934eb';
-import { voiceRequest } from './voice.js?v=896e3854de36';
+import { caller } from './common.js?v=4c34d4c7f64a';
+import { uploadRequest } from './files.js?v=cfae48d0ae43';
+import { voiceRequest } from './voice.js?v=8c3e358715f5';
 
 const UNLOAD_LIMIT_MS = 5000;
 const CHECK_LIMIT_MS = 20000;

@@ -2,9 +2,9 @@
 // lies on one layer, which a drag, a pinch, the wheel, two buttons and the keys move. Positions are counted from the
 // numbers of people, nothing is measured to lay it out. A name reaches the page as text only.
 
-import { icon, keepsVertical } from './common.js?v=2f7bc57fc039';
-import { glyph, make } from './formSheet.js?v=1ad84c877807';
-import { mount } from './markdown.js?v=bd8a839c7102';
+import { icon, keepsVertical } from './common.js?v=4c34d4c7f64a';
+import { glyph, make } from './formSheet.js?v=e77db784ea3c';
+import { mount } from './markdown.js?v=d7fb17a88e45';
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2;

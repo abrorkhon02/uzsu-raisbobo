@@ -4,16 +4,16 @@
 // text only.
 // The last answer and the pictures read are held while the page is open and stored nowhere.
 
-import { el, icon } from './common.js?v=2f7bc57fc039';
-import { movement } from './feedbackShared.js?v=c2370396022e';
+import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { movement } from './feedbackShared.js?v=6d6645595df5';
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=1ad84c877807';
-import { invitePage } from './invitePage.js?v=6c4723086d4b';
-import { inviteSheet } from './inviteSheet.js?v=1d79bcffa023';
-import { mount } from './markdown.js?v=bd8a839c7102';
-import { peopleMap } from './peopleMap.js?v=59cb0b5563d3';
-import { faceSrc, pictureSheet } from './pictureSheet.js?v=196a1287a291';
-import { initials } from './taskParts.js?v=b5ba5ef28c1a';
+import { glyph, make } from './formSheet.js?v=e77db784ea3c';
+import { invitePage } from './invitePage.js?v=ed9aa3617283';
+import { inviteSheet } from './inviteSheet.js?v=c61a91d50669';
+import { mount } from './markdown.js?v=d7fb17a88e45';
+import { peopleMap } from './peopleMap.js?v=2dcbdd008b0c';
+import { faceSrc, pictureSheet } from './pictureSheet.js?v=957ac7613684';
+import { initials } from './taskParts.js?v=100ac097b8ad';
 
 /** The branches in the order the page names them. */
 const COUNTRIES = [['Global', 'Global'], ['DE', 'Germany'], ['UK', 'UK']];
@@ -194,9 +194,9 @@ const factsTree = ({ country, team, title, since }, at) =>
     ].map(factTree),
   );
 
-const failure = () => el('div', { class: 'mcenter', role: 'alert' }, el('p', null, 'Couldn’t load'), el('button', { class: 'mb sec', type: 'button', 'data-action': 'pp-retry' }, 'Try again'));
+const failure = () => el('div', { class: 'mcenter', role: 'alert' }, el('p', null, 'Couldn’t load'), reloadButton({ 'data-action': 'pp-retry' }));
 /** Said over an answer that stays on screen. */
-const staleLine = (action) => el('div', { class: 'ppstale', role: 'alert' }, el('p', null, 'Couldn’t load'), el('button', { class: 'mb sec', type: 'button', 'data-action': action }, 'Try again'));
+const staleLine = (action) => el('div', { class: 'ppstale', role: 'alert' }, el('p', null, 'Couldn’t load'), reloadButton({ 'data-action': action }));
 const loading = () => el('div', { class: 'mloading rlist', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2].map(() => el('span', { class: 'msk' })));
 
 /**
@@ -438,12 +438,14 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     foot.hidden = trees.length === 0;
   };
 
-  /** Beside the map the person has no Back to take the focus, so their name does. */
-  const focusName = () => {
+  /** Where the focus starts on a person: their Back, and beside the map, which has none, their name. */
+  const personStart = () => {
+    if (!aside) return personBack;
     const name = sheet.querySelector('.ppname');
     name.setAttribute('tabindex', '-1');
-    name.focus({ preventScroll: true });
+    return name;
   };
+  const toPerson = () => personStart().focus({ preventScroll: true });
 
   const drawPerson = () => {
     const person = personOf(current);
@@ -465,7 +467,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
         ...(removable ? [html(el('button', { class: 'mb del ppremove', type: 'button', 'data-action': 'pp-remove' }, 'Remove picture'))] : []),
       ),
     );
-    if (named) focusName();
+    if (named) toPerson();
     drawFoot();
   };
 
@@ -487,11 +489,14 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
   };
 
   /** The username is read each time, since a released one can come to belong to somebody else. */
-  const readUsername = async () => {
+  /** With `again` the line of the failed read stands until the answer. */
+  const readUsername = async (again = false) => {
     const key = current;
-    asked = null;
-    username = null;
-    drawFoot();
+    if (!again) {
+      asked = null;
+      username = null;
+      drawFoot();
+    }
     if (key === data.me) return;
     const reply = await api.routine('people_person', { person: key });
     if (current !== key) return;
@@ -582,7 +587,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
       draw();
       if (current === key) drawPerson();
       // The button that asked for a removal is gone with the picture.
-      if (current === key && document.activeElement === document.body) personBack.focus({ preventScroll: true });
+      if (current === key && document.activeElement === document.body) toPerson();
     }
     // An answer still on its way may be from before.
     if (listOpen) void read();
@@ -645,8 +650,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
       list.inert = true;
     }
     moved();
-    if (aside) focusName();
-    else personBack.focus({ preventScroll: true });
+    toPerson();
     void readPhoto(key);
     void readUsername();
   };
@@ -731,14 +735,11 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
       field.value = '';
       draw();
       field.focus({ preventScroll: true });
-    } else if (action === 'pp-retry') {
-      failed = false;
-      draw();
-      void read();
-    } else if (action === 'pp-again') void readUsername();
+    } else if (action === 'pp-retry') void reloading(target, read, () => title.focus({ preventScroll: true }));
+    else if (action === 'pp-again') void reloading(target, () => readUsername(true), toPerson);
     else if (action === 'pp-message') message();
     else if (action === 'pp-picture') pictures.open(personOf(current), () => foot.querySelector('[data-action="pp-picture"]'));
-    else if (action === 'pp-remove') pictures.askRemove(personOf(current), () => sheet.querySelector('[data-action="pp-remove"]') ?? personBack);
+    else if (action === 'pp-remove') pictures.askRemove(personOf(current), () => sheet.querySelector('[data-action="pp-remove"]') ?? personStart());
     else if (action === 'pp-photo') {
       const person = personOf(current);
       viewer.open([{ src: sourceOf(person, 'photo'), name: person.name }], 0, () => target);

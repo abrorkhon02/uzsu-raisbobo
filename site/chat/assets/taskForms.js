@@ -1,10 +1,12 @@
 // The forms of the tasks: the title and text of one, a new one, and the question before one is deleted. What was typed is
 // kept while the app is open, so that a sheet closed by mistake loses nothing. Nothing of it is stored or logged.
 
-import { make, sheetFrame } from './formSheet.js?v=1ad84c877807';
+import { reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { make, sheetFrame } from './formSheet.js?v=e77db784ea3c';
+import { mount } from './markdown.js?v=d7fb17a88e45';
 import { outcomeOf } from './taskChanges.js?v=464574f6068e';
-import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=b5ba5ef28c1a';
-import { chipNode } from './taskSurface.js?v=20063a84b72f';
+import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=100ac097b8ad';
+import { chipNode } from './taskSurface.js?v=14d0e8bd12ce';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;
@@ -66,7 +68,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
     const text = make('textarea', { 'aria-label': 'Text', placeholder: 'Text', maxlength: String(TEXT_MAX), rows: '5' });
     const line = make('p', { class: 'sk-line', role: 'status' });
     const theirs = make('button', { type: 'button', class: 'mb sec' }, 'Load theirs');
-    const again = make('button', { type: 'button', class: 'mb sec' }, 'Try again');
+    const again = mount(document, reloadButton());
     const save = make('button', { type: 'submit', class: 'sk-save' }, 'Save');
     const form = make(
       'form',
@@ -128,7 +130,8 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
     };
 
     const load = async () => {
-      tell('');
+      // While a failed read is asked again, its line stands.
+      if (again.hidden) tell('');
       paint();
       const changed = await read();
       if (changed === null) return paint();
@@ -193,7 +196,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
       offerTheirs(false);
       paint();
     });
-    again.addEventListener('click', () => void load());
+    again.addEventListener('click', () => void reloading(again, load, () => mine.frame.sheet.focus({ preventScroll: true })));
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       void submit();
@@ -228,10 +231,10 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
       choices: () => ({ teams: labelled, ...choicesOf() }),
       extras: () => [],
       late: () => false,
-      load: () => {
+      load: ({ again = false } = {}) => {
         const at = mineDraft.team;
-        read.set(at, { data: null });
-        void api.routine('task_choices', { team: at }).then((reply) => {
+        if (!again) read.set(at, { data: null });
+        return api.routine('task_choices', { team: at }).then((reply) => {
           const ok = reply.status === 200 && reply.body?.state === 'ok';
           read.set(at, { data: ok ? reply.body : { failed: true, limited: reply.status === 429 } });
           if (!here()) return;
@@ -369,7 +372,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
   const remove = ({ title, under, back, count, parts, load, run }) => {
     const line = make('p', { class: 'ta-too', role: 'status' });
     const cancel = make('button', { type: 'button', class: 'mb sec' }, 'Cancel');
-    const again = make('button', { type: 'button', class: 'mb sec' }, 'Try again');
+    const again = mount(document, reloadButton());
     const yes = make('button', { type: 'button', class: 'mb dang' }, 'Delete');
     const form = make('div', { class: 'ta-form ta-ask' }, line, make('div', { class: 'ta-actions' }, cancel, again, yes));
     const mine = sheet(`Delete “${title}”?`, form, under, back, ' ta-question');
@@ -388,11 +391,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
     };
     mine.paint = paint;
     cancel.addEventListener('click', () => close());
-    again.addEventListener('click', () => {
-      load();
-      paint();
-      cancel.focus({ preventScroll: true });
-    });
+    again.addEventListener('click', () => void reloading(again, () => load({ again: true }), () => cancel.focus({ preventScroll: true })));
     yes.addEventListener('click', (event) => {
       const known = count();
       // A second press reaches a sheet that is on its way out.

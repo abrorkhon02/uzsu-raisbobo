@@ -4,16 +4,16 @@
 // chat is checked (sync.js). A question, an answer and a name are somebody's writing: they reach the page as text only.
 // Nothing of it is stored; a draft is kept while the app is open.
 
-import { el, icon } from './common.js?v=2f7bc57fc039';
-import { movement } from './feedbackShared.js?v=c2370396022e';
-import { glyph, make, sheetFrame } from './formSheet.js?v=1ad84c877807';
-import { attachMenu, trayDrawing } from './attach.js?v=28714cb86122';
-import { goesAlong, paintProgress } from './files.js?v=bedcff5934eb';
-import { mount } from './markdown.js?v=bd8a839c7102';
-import { chosenFiles, storedBytes, storedTree } from './questionFiles.js?v=4e42a4cf2bd0';
-import { watchChanges } from './sync.js?v=7c950db9a152';
-import { finePointer, initials } from './taskParts.js?v=b5ba5ef28c1a';
-import { taskSurface } from './taskSurface.js?v=20063a84b72f';
+import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { movement } from './feedbackShared.js?v=6d6645595df5';
+import { glyph, make, sheetFrame } from './formSheet.js?v=e77db784ea3c';
+import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
+import { goesAlong, paintProgress } from './files.js?v=cfae48d0ae43';
+import { mount } from './markdown.js?v=d7fb17a88e45';
+import { chosenFiles, storedBytes, storedTree } from './questionFiles.js?v=e368cce8557e';
+import { watchChanges } from './sync.js?v=e5c2f525f7e7';
+import { finePointer, initials } from './taskParts.js?v=100ac097b8ad';
+import { taskSurface } from './taskSurface.js?v=14d0e8bd12ce';
 
 const ANSWER_MAX = 4000;
 /** A question longer than this is set smaller, so that its files and the box stay near. */
@@ -108,7 +108,7 @@ const questionTrees = (view, thumbs) => {
   ];
 };
 
-const failure = (words) => el('div', { class: 'mcenter', role: 'alert' }, el('p', null, words), el('button', { class: 'mb sec', type: 'button', 'data-action': 'q-retry' }, 'Try again'));
+const failure = (words) => el('div', { class: 'mcenter', role: 'alert' }, el('p', null, words), reloadButton({ 'data-action': 'q-retry' }));
 const loading = () => el('div', { class: 'mloading rlist', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2].map(() => el('span', { class: 'msk' })));
 const nothing = (words) => el('div', { class: 'rempty' }, el('p', null, words));
 
@@ -599,13 +599,8 @@ export function questionsPage({ root, behind, home, initData, api, upload, viewe
     else if (action === 'q-open') openRow(target.dataset.id);
     else if (action === 'q-more') openMenu(event.detail === 0);
     else if (action === 'q-file') void openFile(target.dataset.id, target);
-    else if (action === 'q-retry') {
-      failed = false;
-      listShape = viewShape = '';
-      if (current === null) drawList();
-      else drawView();
-      void read();
-    } else if (action in picks) picks[action].click();
+    else if (action === 'q-retry') void reloading(target, read, () => (current === null ? listTitle : heading()).focus({ preventScroll: true }));
+    else if (action in picks) picks[action].click();
     else if (action === 'file-remove' || action === 'file-cancel') {
       draftOf(current).line = '';
       draftOf(current).files.remove(target.dataset.id);

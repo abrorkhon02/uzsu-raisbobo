@@ -2,10 +2,10 @@
 // thread. Trees are mounted by the Markdown module and the edit field is created here, so the text of a note reaches
 // the page only as a text node or a field value. Nothing of a note is stored or logged.
 
-import { el, icon } from './common.js?v=2f7bc57fc039';
-import { mount } from './markdown.js?v=bd8a839c7102';
+import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { mount } from './markdown.js?v=d7fb17a88e45';
 import { CALM_MS, CURVE } from './motion.js?v=ffc0f527e727';
-import { NOTE_CHANGED, NOTE_FULL } from './memory.js?v=c4de32aee0e8';
+import { NOTE_CHANGED, NOTE_FULL } from './memory.js?v=f563cedaf268';
 
 const IN_MS = 320;
 const OUT_MS = 240;
@@ -145,7 +145,7 @@ export function memoryPage({ root, behind, home, api, ctx, reduced, toast, sourc
 
   const trees = () => {
     if (state.load === 'loading') return [skeleton()];
-    if (state.load === 'failed') return [el('div', { class: 'mcenter', role: 'alert' }, el('p', null, 'Couldn’t load memory'), button('mb sec', 'mem-retry', ['Try again']))];
+    if (state.load === 'failed') return [el('div', { class: 'mcenter', role: 'alert' }, el('p', null, 'Couldn’t load memory'), reloadButton({ 'data-action': 'mem-retry' }))];
     return [
       button('swrow', 'mem-switch', [el('span', null, 'Use memory'), el('span', { class: 'sw', 'aria-hidden': 'true' })], { role: 'switch', 'aria-checked': String(state.enabled) }),
       state.notes.length === 0 ? el('p', { class: 'mempty' }, 'Nothing remembered') : el('ul', { class: state.enabled ? 'notes' : 'notes off' }, ...state.notes.map(noteTree)),
@@ -589,12 +589,8 @@ export function memoryPage({ root, behind, home, api, ctx, reduced, toast, sourc
     else if (name === 'mem-cancel') stopEdit();
     else if (name === 'mem-save') void save();
     else if (name === 'mem-delete') void remove(keyboard);
-    else if (name === 'mem-retry') {
-      state.load = 'loading';
-      draw();
-      title.focus({ preventScroll: true });
-      void load();
-    } else if (name === 'mem-source') {
+    else if (name === 'mem-retry') void reloading(target, load, () => title.focus({ preventScroll: true }));
+    else if (name === 'mem-source') {
       const from = noteOf(state.edit)?.source;
       close({ refocus: false });
       if (from !== undefined && from !== null) source(from.conversation);

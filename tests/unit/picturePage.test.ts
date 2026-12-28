@@ -186,7 +186,10 @@ describe('the picture sheet', () => {
     expect([sent(page, '/api/chat/picture_remove'), own(page), sheetOpen(page)]).toEqual([[{}], ['MK', 'MK'], false]);
   });
 
-  it('removes another person’s picture by their key, only where the page may and only after the question', async () => {
+  it.each([
+    ['on their own page', false, 'People'],
+    ['beside the map', true, 'Lena Weber'],
+  ])('removes another person’s picture by their key, only where the page may and only after the question, %s', async (_where, beside, keeps) => {
     const world = server();
     const page = await app(
       {
@@ -197,9 +200,14 @@ describe('the picture sheet', () => {
       },
       world,
     );
+    if (beside) {
+      Object.assign(page.find('.ppage'), { clientWidth: 1200 });
+      await page.click(page.find('.ppseg [data-id="map"]'));
+    }
     await openOne(page, 'ra');
     const offeredForRustam = page.doc.body.querySelector('[data-action="pp-remove"]') !== null;
-    await page.click(page.find('.mback', page.find('.ppperson')));
+    if (beside) await page.back();
+    else await page.click(page.find('.mback', page.find('.ppperson')));
     await openOne(page, 'lw');
     const button = (words: string) => page.doc.body.querySelectorAll('.ta-ask .mb').filter((node) => node.textContent === words).at(-1)!;
 
@@ -209,7 +217,9 @@ describe('the picture sheet', () => {
     await page.click(page.find('[data-action="pp-remove"]'));
     await page.click(button('Remove'));
 
-    expect([offeredForRustam, afterKeep, sent(page, '/api/chat/picture_remove'), circle(page.find('.ppbig'))]).toEqual([false, [], [{ person: 'lw' }], 'LW']);
+    // The button that asked is gone with the picture; the focus stays with the person.
+    const focus = page.doc.activeElement.textContent;
+    expect([offeredForRustam, afterKeep, sent(page, '/api/chat/picture_remove'), circle(page.find('.ppbig')), focus]).toEqual([false, [], [{ person: 'lw' }], 'LW', keeps]);
   });
 
   it('sends JPEG where the canvas writes no WebP', async () => {

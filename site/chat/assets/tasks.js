@@ -4,15 +4,15 @@
 // (taskForms.js). What is changed shows at once over the answer (taskActions.js). It also holds the answer of the call
 // `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
 
-import { el, icon } from './common.js?v=2f7bc57fc039';
-import { dayOf, movement } from './feedbackShared.js?v=c2370396022e';
-import { mount } from './markdown.js?v=bd8a839c7102';
-import { taskPage } from './task.js?v=a943230d195d';
-import { taskActions } from './taskActions.js?v=881e937912e8';
-import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bb27ff404cca';
-import { taskForms } from './taskForms.js?v=a054acd6eacb';
-import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=b5ba5ef28c1a';
-import { taskSurface } from './taskSurface.js?v=20063a84b72f';
+import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { dayOf, movement } from './feedbackShared.js?v=6d6645595df5';
+import { mount } from './markdown.js?v=d7fb17a88e45';
+import { taskPage } from './task.js?v=93d5a1b88451';
+import { taskActions } from './taskActions.js?v=758a84793b32';
+import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=d7d5e6e03ab0';
+import { taskForms } from './taskForms.js?v=dcfd07fdd7d7';
+import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=100ac097b8ad';
+import { taskSurface } from './taskSurface.js?v=14d0e8bd12ce';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -114,7 +114,7 @@ const listTrees = (groups, top, limit) => [
   }),
 ];
 
-const failure = (words) => el('div', { class: 'mcenter', role: 'alert' }, el('p', null, words), el('button', { class: 'mb sec', type: 'button', 'data-action': 'tk-retry' }, 'Try again'));
+const failure = (words) => el('div', { class: 'mcenter', role: 'alert' }, el('p', null, words), reloadButton({ 'data-action': 'tk-retry' }));
 const nothing = (words) => el('div', { class: 'rempty' }, el('p', null, words));
 const newTask = () => el('button', { class: 'mb sec', type: 'button', 'data-action': 'tk-new' }, 'New task');
 const noMatch = () => el('div', { class: 'rempty' }, el('p', null, 'Nothing found'), el('button', { class: 'mb sec', type: 'button', 'data-action': 'tk-clear' }, 'Clear'));
@@ -507,7 +507,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       back: () => (over ? detail.focus() : (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true })),
       count: () => actions.subTasks(id),
       parts: () => actions.parts(id),
-      load: () => actions.load(id),
+      load: (options) => actions.load(id, options),
       run: (subTasks, keyboard) => {
         // From the list the row goes at once. Over the chat the task stays until the answer, so that it can ask again.
         if (alone === null) leave(id);
@@ -602,12 +602,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       choice.query = field.value = '';
       draw();
       title.focus({ preventScroll: true });
-    } else if (target?.dataset.action === 'tk-retry') {
-      anew();
-      draw();
-      title.focus({ preventScroll: true });
-      void read();
-    }
+    } else if (target?.dataset.action === 'tk-retry') void reloading(target, read, () => title.focus({ preventScroll: true }));
   });
   body.addEventListener('scroll', () => page.classList.toggle('scrolled', body.scrollTop > 0));
 

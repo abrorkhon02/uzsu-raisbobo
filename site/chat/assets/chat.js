@@ -3,57 +3,57 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import './press.js?v=28a8f0ff262c';
-import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=2f7bc57fc039';
-import { cut, TEXT_MAX } from './formSheet.js?v=1ad84c877807';
-import { skillSheet } from './skillSheet.js?v=5338f200d648';
-import { linkOf, linkQuestion, openLink } from './links.js?v=f77ae4bfa27e';
-import { linkChoice } from './linkChoice.js?v=bf5c4744f776';
-import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=bd8a839c7102';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=267401d57e76';
-import { sourceLayers, sourceRow } from './sources.js?v=03f648bb7bea';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=2dbdaa3ddb73';
+import { applyTheme, centered, el, icon, keepsOpen, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { cut, TEXT_MAX } from './formSheet.js?v=e77db784ea3c';
+import { skillSheet } from './skillSheet.js?v=f4c213e31c41';
+import { linkOf, linkQuestion, openLink } from './links.js?v=32f0c3e17614';
+import { linkChoice } from './linkChoice.js?v=f316173d2d7b';
+import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=d7fb17a88e45';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=7ae64fc6e1f9';
+import { sourceLayers, sourceRow } from './sources.js?v=e6a8c5d3c2f3';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=a357ccb003d7';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
-import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=bedcff5934eb';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=cfae48d0ae43';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=ffc0f527e727';
-import { longTexts } from './fold.js?v=9c9b07427aa1';
+import { longTexts } from './fold.js?v=ce1747597710';
 import { messageJump, startAddress, startQuestion, takePlace, takeSettings, startPosition, takeTarget } from './launchPlace.js?v=93a2f776b621';
-import { positionCards, positionSlot } from './positionCard.js?v=21b10ab70386';
+import { positionCards, positionSlot } from './positionCard.js?v=5d1bb9f9083c';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
-import { attachMenu, trayDrawing } from './attach.js?v=28714cb86122';
-import { pictureViewer } from './viewer.js?v=db16fd3cfab7';
-import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=c4de32aee0e8';
-import { memoryPage } from './notes.js?v=50ec9e3750b7';
-import { settingsPage } from './settings.js?v=7052eb249edb';
-import { pagesPage } from './pages.js?v=c5c829ed5c85';
-import { tasksPage } from './tasks.js?v=4a2643e89bad';
-import { remindersPage, routinesPage } from './routines.js?v=c26191dd7ce6';
-import { examplesPage, skillsPage } from './skills.js?v=04504a157e2b';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=d98965487e0e';
-import { briefBlocks, isBrief } from './brief.js?v=a8d07d4bfaa3';
-import { feedbackForm } from './feedbackForm.js?v=2a1ed264fbda';
-import { feedbackCases } from './feedbackCases.js?v=67bf14743d5a';
-import { questionCards } from './questionCard.js?v=ebfab791ac1b';
-import { questionsPage } from './questions.js?v=e8c834b31f7c';
-import { peoplePage } from './people.js?v=0e07456804a4';
-import { chatCalls, conversationStore } from './conversations.js?v=3e4684da8ba6';
-import { threadViews } from './thread.js?v=07dc30b75a19';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=5fe3298ddbe2';
+import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
+import { pictureViewer } from './viewer.js?v=1ced74015c53';
+import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=f563cedaf268';
+import { memoryPage } from './notes.js?v=59faa834548b';
+import { settingsPage } from './settings.js?v=9a4907c5b0e6';
+import { pagesPage } from './pages.js?v=b0609a52cfbc';
+import { tasksPage } from './tasks.js?v=9ffe57b49c5a';
+import { remindersPage, routinesPage } from './routines.js?v=b4a481aee919';
+import { examplesPage, skillsPage } from './skills.js?v=b7e30d2aae68';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=7d3245ebfbb0';
+import { briefBlocks, isBrief } from './brief.js?v=489be6c0d87b';
+import { feedbackForm } from './feedbackForm.js?v=5b0bd36ab564';
+import { feedbackCases } from './feedbackCases.js?v=0e33f7cbdc89';
+import { questionCards } from './questionCard.js?v=1e60ee3fbcae';
+import { questionsPage } from './questions.js?v=34f62a858f99';
+import { peoplePage } from './people.js?v=d7c0ae6babf2';
+import { chatCalls, conversationStore } from './conversations.js?v=947e6297a1d8';
+import { threadViews } from './thread.js?v=f85b0e1988db';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=c9cfac6c502a';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=1e4c19a11b97';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=7c950db9a152';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=896e3854de36';
+import { DELETE_FAILED, navigation } from './menu.js?v=87f63b3259ec';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=e5c2f525f7e7';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=8c3e358715f5';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=9dcfb3f1a9b9';
+import { cardsView } from './cards.js?v=28360bf064bc';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=ac8f291b155f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=10d0f60776e7';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=e891a301c013';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
-export { icon } from './common.js?v=2f7bc57fc039';
-export { quoteOf } from './quote.js?v=2dbdaa3ddb73';
+export { icon } from './common.js?v=4c34d4c7f64a';
+export { quoteOf } from './quote.js?v=a357ccb003d7';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -438,9 +438,10 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
    * Reads the newest rows and today's limit, when the chat opens or is reloaded. A chat on screen is kept current by
    * `sync`, which leaves today's limit alone: a reload unlocks a new day.
    */
-  const load = async () => {
+  /** With `again` the failed screen stands, its button turning, until the answer. */
+  const load = async ({ again = false } = {}) => {
     mark = null;
-    set({ phase: 'loading', answering: false, busy: false });
+    if (!again) set({ phase: 'loading', answering: false, busy: false });
     const { status, body } = await api.history();
     // A refusal of the answer a thread follows stands, whatever its own history says.
     if (state.phase === 'removed' && state.access !== undefined) return;
@@ -1592,7 +1593,6 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   const retryTargets = async () => {
     if (state.sheet === null) return;
-    set({ sheet: { ...state.sheet, stage: 'loading' } });
     await fetchTargets(state.sheet.answerId);
   };
 
@@ -2286,7 +2286,7 @@ function sheetTree(sheet) {
   } else if (sheet.stage === 'empty') {
     body.push(el('p', { class: 'sh-line' }, 'No groups to post to.'));
   } else if (sheet.stage === 'failed') {
-    body.push(el('p', { class: 'sh-line err' }, icon('alert', 16), 'Couldn’t load your groups.'), el('button', { class: 'act', type: 'button', 'data-action': 'retry-targets' }, icon('retry', 18), 'Try again'));
+    body.push(el('div', { class: 'sh-failed' }, el('p', { class: 'sh-line err' }, icon('alert', 16), 'Couldn’t load your groups.'), reloadButton({ 'data-action': 'retry-targets' })));
   } else {
     body.push(
       el(
@@ -2334,7 +2334,7 @@ export function view(full, ctx, { thread = false, started = () => false, positio
     nodes = centered(icon(state.access === true ? 'lock' : 'clock', 28), state.access === true ? 'This thread isn’t available to you' : 'This thread was removed');
   } else if (state.phase === 'failed') {
     className = 'msgs center';
-    nodes = centered(icon('alert', 28), 'Couldn’t load the chat', [el('button', { class: 'act', type: 'button', 'data-action': 'reload' }, icon('retry', 18), 'Try again')]);
+    nodes = centered(icon('alert', 28), 'Couldn’t load the chat', [reloadButton({ 'data-action': 'reload' })]);
   } else if (state.phase === 'loading') {
     className = 'msgs load';
     nodes = [
@@ -3445,8 +3445,8 @@ function boot() {
     thread.followUp = { pageId: waiting.pageId, text: waiting.text, ...(waiting.quote === undefined ? {} : { reply: { ...quoting(''), at: waiting.quote } }) };
     await deliver(thread);
   };
-  const loadChat = async () => {
-    await store.main.chat.load();
+  const loadChat = async (options) => {
+    await store.main.chat.load(options);
     watch.start();
     if (followUp === null || store.main.chat.state.phase !== 'ready') return;
     const waiting = followUp;
@@ -5551,10 +5551,8 @@ function boot() {
       plusMenu.close();
       cases.open({ from: document.getElementById('add') });
     }
-    else if (action === 'thread-retry') {
-      delete entry.source;
-      redraw();
-    } else if (action === 'attach') {
+    else if (action === 'thread-retry') void reloading(target, () => threads.reread(entry), () => msgs.querySelector('[data-action="thread-retry"]')?.focus({ preventScroll: true }));
+    else if (action === 'attach') {
       if (plusMenu.isOpen()) plusMenu.close();
       else plusMenu.open();
     } else if (action === 'attach-photo' || action === 'attach-file' || action === 'attach-camera') {
@@ -5660,10 +5658,11 @@ function boot() {
       focusField();
       text.setSelectionRange?.(text.value.length, text.value.length);
     }
-    else if (action === 'retry-targets') void chat.retryTargets();
+    // A list that failed again may be drawn anew: its new button takes the focus the old one had.
+    else if (action === 'retry-targets') void reloading(target, () => chat.retryTargets(), () => root.querySelector('[data-action="retry-targets"], .sheet .gr, .sheet .sh-x')?.focus({ preventScroll: true }));
     else if (action === 'reload') {
-      const load = () => (entry.main ? loadChat() : chat.load());
-      void (left.length === 0 ? load() : finishDeletes().then(load));
+      const load = () => (entry.main ? loadChat({ again: true }) : chat.load({ again: true }));
+      void reloading(target, () => (left.length === 0 ? load() : finishDeletes().then(load)));
     }
     else if (action === 'suggest') void chat.send(SUGGESTIONS[Number(id)] ?? '', null);
   };

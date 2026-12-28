@@ -3,11 +3,12 @@
 // confirms. The server says what may be done: its places are the only ones offered, and what it answers to a press is
 // what the card shows next. Names, titles and group names reach the page as text only; nothing of a claim is stored.
 
-import { el } from './common.js?v=2f7bc57fc039';
-import { movement } from './feedbackShared.js?v=c2370396022e';
+import { el, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { movement } from './feedbackShared.js?v=6d6645595df5';
 import { countryWord, fitted, LEADERSHIP, LEADERSHIP_TITLES, OTHER, positionWord, teamWord, TITLE_MAX, titleProblem } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=1ad84c877807';
-import { initials } from './taskParts.js?v=b5ba5ef28c1a';
+import { glyph, make } from './formSheet.js?v=e77db784ea3c';
+import { initials } from './taskParts.js?v=100ac097b8ad';
+import { mount } from './markdown.js?v=d7fb17a88e45';
 
 /** How long the claimant sees that their place was confirmed: the card is news, not a standing badge. */
 const NEWS_MS = 24 * 60 * 60 * 1000;
@@ -385,12 +386,8 @@ export function positionCards({ root, behind, api, reduced, webApp, toast, say, 
       body.replaceChildren(make('div', { class: 'mloading rlist', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2].map(() => make('span', { class: 'msk' }))));
       return;
     }
-    const retry = make('button', { type: 'button', class: 'mb sec' }, 'Try again');
-    retry.addEventListener('click', () => {
-      awaiting = true;
-      drawPage();
-      void read();
-    });
+    const retry = mount(document, reloadButton());
+    retry.addEventListener('click', () => void reloading(retry, read, () => page.focus({ preventScroll: true })));
     body.replaceChildren(make('div', { class: 'mcenter', role: 'alert' }, make('p', {}, 'Couldn’t load the position'), retry));
   };
 

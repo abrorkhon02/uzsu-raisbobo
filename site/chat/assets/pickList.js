@@ -1,8 +1,8 @@
 // The list of a choice field: it floats over its form, under the field or above it where there is more room, and is
 // used by press or by keys. One is open at a time.
 
-import { el, icon } from './common.js?v=2f7bc57fc039';
-import { mount } from './markdown.js?v=bd8a839c7102';
+import { el, icon } from './common.js?v=4c34d4c7f64a';
+import { mount } from './markdown.js?v=d7fb17a88e45';
 
 /**
  * `box` is what the list floats in, `menu` the element of the list and `fields` the button of each choice by its name,
