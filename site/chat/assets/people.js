@@ -1,11 +1,13 @@
-// The People page, opened from Settings: everybody with a confirmed position by branch and team, a search over all of
-// UzSU, and one person on top of the list. A name and a title are somebody's writing: they reach the page as text only.
+// The People page, opened from Settings: everybody with a confirmed position by branch and team, as a list and as a map,
+// a search over all of UzSU, and one person on top of either. A name and a title are somebody's writing: they reach the
+// page as text only.
 // The last answer and the pictures read are held while the page is open and stored nowhere.
 
 import { el, icon } from './common.js?v=2f7bc57fc039';
 import { movement } from './feedbackShared.js?v=c2370396022e';
 import { glyph, make } from './formSheet.js?v=1ad84c877807';
 import { mount } from './markdown.js?v=bd8a839c7102';
+import { peopleMap } from './peopleMap.js?v=c0616d5c7fc7';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=196a1287a291';
 import { initials } from './taskParts.js?v=b5ba5ef28c1a';
 
@@ -18,6 +20,8 @@ const RANKS = ['leadership', 'executive', 'officer', 'member'];
 const FACE_BATCH = 50;
 const AVATAR_KEY = /^[a-z0-9-]{1,32}$/;
 const USERNAME = /^[A-Za-z0-9_]{4,32}$/;
+/** From this width of the page the map is the computer's: the tree with its names and the person beside it. */
+const WIDE_PX = 872;
 
 /** A name as the search compares it: without case, accents and any kind of apostrophe. */
 const folded = (text) =>
@@ -38,25 +42,42 @@ const placed = ({ people }, country, team) =>
     return place === undefined ? [] : [{ person, place }];
   });
 
-/** A branch: its leadership, then each of its teams. */
-function branchSections(data, country) {
+/** A branch as the list and the map both draw it: its leaders, and its teams with their people and empty places. */
+function branchOf(data, country) {
   const vacant = (team) => data.vacancies.some((each) => each.country === country && each.team === team);
-  const leaders = placed(data, country, null);
-  const leadership = {
-    head: 'Leadership',
-    count: leaders.length,
-    rows: [...(vacant(null) ? [{ line: '' }] : []), ...leaders.map(({ person, place }) => ({ person, line: place.title }))],
-  };
   const teams = data.teams
     .filter((each) => each.country === country)
-    .map(({ team }) => {
-      const members = placed(data, country, team).sort((a, b) => RANKS.indexOf(a.place.rank) - RANKS.indexOf(b.place.rank) || a.person.name.localeCompare(b.person.name, 'en'));
-      return {
-        head: TEAM_NAMES[team],
-        count: members.length,
-        rows: [...(vacant(team) ? [{ line: 'Executive' }] : []), ...members.map(({ person, place }) => ({ person, line: inTeam(place) }))],
-      };
-    });
+    .map(({ team }) => ({
+      team,
+      name: TEAM_NAMES[team],
+      vacant: vacant(team),
+      people: placed(data, country, team)
+        .sort((a, b) => RANKS.indexOf(a.place.rank) - RANKS.indexOf(b.place.rank) || a.person.name.localeCompare(b.person.name, 'en'))
+        .map(({ person, place }) => ({ person, rank: place.rank, title: inTeam(place) })),
+    }));
+  return {
+    country,
+    name: COUNTRY_NAMES[country],
+    count: data.people.filter((person) => person.places.some((place) => place.country === country)).length,
+    leaders: placed(data, country, null).map(({ person, place }) => ({ person, title: place.title })),
+    vacant: vacant(null),
+    teams,
+  };
+}
+
+/** A branch of the list: its leadership, then each of its teams. */
+function branchSections(data, country) {
+  const branch = branchOf(data, country);
+  const leadership = {
+    head: 'Leadership',
+    count: branch.leaders.length,
+    rows: [...(branch.vacant ? [{ line: '' }] : []), ...branch.leaders.map(({ person, title }) => ({ person, line: title }))],
+  };
+  const teams = branch.teams.map((team) => ({
+    head: team.name,
+    count: team.people.length,
+    rows: [...(team.vacant ? [{ line: 'Executive' }] : []), ...team.people.map(({ person, title }) => ({ person, line: title }))],
+  }));
   return [leadership, ...teams].filter((section) => section.rows.length > 0);
 }
 
@@ -138,8 +159,15 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
   const list = make('section', { class: 'rtpage tkpage ppage', 'aria-labelledby': 'pptitle' });
   list.hidden = true;
   const back = backButton('Settings');
-  // The head's end is free for Invite and for the switch between list and map.
-  const head = make('header', { class: 'mhead' }, back, make('div', { class: 'ppend' }));
+  const views = html(
+    el(
+      'div',
+      { class: 'ppseg', role: 'group', 'aria-label': 'View' },
+      ...[['list', 'List'], ['map', 'Map']].map(([id, name]) => el('button', { type: 'button', 'data-action': 'pp-view', 'data-id': id, 'aria-pressed': String(id === 'list') }, name)),
+    ),
+  );
+  // The head's end holds the switch between list and map; it is free for Invite beside it.
+  const head = make('header', { class: 'mhead' }, back, make('div', { class: 'ppend' }, views));
   const title = make('h1', { class: 'tktitle', id: 'pptitle', tabindex: '-1' }, 'People');
   const chips = html(
     el(
@@ -151,7 +179,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
   const field = make('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search people', autocomplete: 'off', enterkeyhint: 'search' });
   const wipe = make('button', { class: 'sx', type: 'button', 'data-action': 'pp-clear', 'aria-label': 'Clear search' }, glyph('close', 14, '2.5'));
   const search = make('label', { class: 'search' }, glyph('search', 20), field, wipe);
-  const slot = make('div', {});
+  const slot = make('div', { class: 'ppslot' });
   const listBody = make('div', { class: 'mbody' }, title, chips, search, slot);
   list.append(head, listBody);
 
@@ -167,8 +195,14 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
   const personMotion = movement({ behind: [list], reduced });
 
   let listOpen = false;
-  /** The key of the person on top of the list. */
+  /** `list` or `map`; the list is what the page opens with. */
+  let view = 'list';
+  /** The key of the person on top of the list, or beside the map. */
   let current = null;
+  /** Whether that person stands beside the map and takes nothing over. */
+  let aside = false;
+  /** The control that opened them, which gets the focus back. */
+  let opener = null;
   /** The last answer of `people`; it stays when a later read fails. */
   let data = null;
   let failed = false;
@@ -190,6 +224,8 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
   /** Counts the times everything was forgotten, so that a read from before adds nothing. */
   let forgotten = 0;
 
+  const map = peopleMap({ webApp, reduced, busy: () => (current !== null && !aside) || viewer.isOpen?.() === true });
+  const wide = () => list.clientWidth >= WIDE_PX;
   const personOf = (key) => data?.people.find((person) => person.key === key);
   const keyOf = (kind, { key, face }) => `${kind}:${key}:${face.photo}`;
   const hasPhoto = (person) => Number.isInteger(person.face?.photo);
@@ -249,43 +285,77 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     }
   };
 
+  /** A branch of the map shown alone, on a phone: Back leads from it to the whole of UzSU. */
+  const inBranch = () => view === 'map' && data !== null && branch !== 'all' && !wide();
+
   const draw = () => {
     if (!listOpen) return;
     const words = folded(field.value).split(/\s+/).filter((word) => word !== '');
     const searching = words.length > 0;
     const bare = gone || (data === null && failed);
+    const onMap = view === 'map' && data !== null && !gone;
+    const mapped = onMap && !searching;
+    const broad = wide();
+    // A person stands beside the computer's map only as long as that map does.
+    if (current !== null && aside !== (broad && onMap)) {
+      leaveOne();
+      list.inert = false;
+      moved();
+    }
     chips.hidden = bare;
     search.hidden = bare;
+    views.hidden = data === null || gone;
     wipe.hidden = field.value === '';
+    for (const node of views.querySelectorAll('button')) node.setAttribute('aria-pressed', String(node.dataset.id === view));
+    list.classList.toggle('ppmapped', onMap);
+    list.classList.toggle('ppwide', onMap && broad);
+    list.classList.toggle('ppbranch', inBranch() && !searching);
+    list.classList.toggle('ppsearching', searching);
+    back.querySelector('span').textContent = inBranch() && !searching ? 'UzSU' : home();
     // A search looks through all of UzSU, and the chips say so.
     const pressedChip = searching ? 'all' : branch;
     for (const chip of chips.querySelectorAll('.tkopt')) chip.setAttribute('aria-pressed', String(chip.dataset.id === pressedChip));
-    const next = JSON.stringify([data, failed, gone, branch, words]);
-    if (next === shape) return;
-    shape = next;
-    const held = slot.contains(document.activeElement) ? document.activeElement.dataset.id : null;
-    const top = listBody.scrollTop;
-    let trees;
-    if (gone) trees = [el('div', { class: 'rempty' }, el('p', null, 'Not available'))];
-    else if (data === null) trees = [failed ? failure() : loading()];
-    else {
-      const results = searching ? found(data, words) : null;
-      trees = [
-        ...(failed ? [staleLine('pp-retry')] : []),
-        ...(results === null
-          ? (branch === 'all' ? allSections(data) : branchSections(data, branch)).flatMap((section) => sectionTrees(section, data.me))
-          : results.length === 0
-            ? [el('div', { class: 'rempty' }, el('p', null, 'Nobody found'), el('button', { class: 'mb sec', type: 'button', 'data-action': 'pp-clear' }, 'Clear search'))]
-            : [el('div', { class: 'ppfound' }, groupTree(results, data.me))]),
-      ];
+    const next = JSON.stringify([data, failed, gone, branch, words, view, onMap && broad, map.version()]);
+    if (next !== shape) {
+      shape = next;
+      const held = slot.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
+      const top = listBody.scrollTop;
+      let trees;
+      if (gone) trees = [html(el('div', { class: 'rempty' }, el('p', null, 'Not available')))];
+      else if (data === null) trees = [html(failed ? failure() : loading())];
+      else {
+        const stale = failed ? [html(staleLine('pp-retry'))] : [];
+        if (mapped) {
+          map.draw({ me: data.me, branches: COUNTRIES.map(([country]) => branchOf(data, country)), of: branch, wide: broad });
+          trees = [...stale, map.node];
+        } else {
+          const results = searching ? found(data, words) : null;
+          trees = [
+            ...stale,
+            ...(results === null
+              ? (branch === 'all' ? allSections(data) : branchSections(data, branch)).flatMap((section) => sectionTrees(section, data.me))
+              : results.length === 0
+                ? [el('div', { class: 'rempty' }, el('p', null, 'Nobody found'), el('button', { class: 'mb sec', type: 'button', 'data-action': 'pp-clear' }, 'Clear search'))]
+                : [el('div', { class: 'ppfound' }, groupTree(results, data.me))]).map(html),
+          ];
+        }
+      }
+      slot.replaceChildren(...trees);
+      fillList();
+      mark();
+      listBody.scrollTop = top;
+      if (held !== null) (controlOf(held.action, held.id) ?? (list.classList.contains('ppbranch') ? back : title)).focus({ preventScroll: true });
     }
-    slot.replaceChildren(...trees.map(html));
-    fillList();
-    listBody.scrollTop = top;
-    if (held !== null) (rowOf(held) ?? title).focus({ preventScroll: true });
+    map.show(mapped);
+    if (mapped) map.settle();
   };
 
-  const rowOf = (key) => [...slot.querySelectorAll('[data-action="pp-open"]')].find((node) => node.dataset.id === key);
+  const controlOf = (action, id) => [...slot.querySelectorAll('[data-action]')].find((node) => node.dataset.action === action && node.dataset.id === id);
+  const rowOf = (key) => controlOf('pp-open', key);
+  /** On the computer's map, shows whose facts stand beside it. */
+  const mark = () => {
+    for (const node of slot.querySelectorAll('[data-action="pp-open"]')) node.classList.toggle('pmpicked', aside && node.dataset.id === current);
+  };
 
   /** Draws a part of the person anew; a control of it that had the focus keeps it. */
   const redrawing = (within, draw) => {
@@ -305,9 +375,17 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     foot.hidden = trees.length === 0;
   };
 
+  /** Beside the map the person has no Back to take the focus, so their name does. */
+  const focusName = () => {
+    const name = sheet.querySelector('.ppname');
+    name.setAttribute('tabindex', '-1');
+    name.focus({ preventScroll: true });
+  };
+
   const drawPerson = () => {
     const person = personOf(current);
     if (person === undefined) return;
+    const named = aside && sheet.contains(document.activeElement) && document.activeElement.classList.contains('ppname');
     const face = make('span', { class: current === data.me ? 'ppface ppbig ppmine' : 'ppface ppbig', 'aria-hidden': 'true' });
     let picture = face;
     if (hasPhoto(person)) {
@@ -324,6 +402,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
         ...(removable ? [html(el('button', { class: 'mb del ppremove', type: 'button', 'data-action': 'pp-remove' }, 'Remove picture'))] : []),
       ),
     );
+    if (named) focusName();
     drawFoot();
   };
 
@@ -402,14 +481,19 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     if (listOpen) return;
     opened();
     // Added at the first opening: until then the page holds nothing of it, for anybody without the row.
-    if (!list.isConnected) root.append(list, page);
+    if (!list.isConnected) {
+      root.append(list, page);
+      // The side menu and the window change how wide the page is, and with it which map it has.
+      if (globalThis.ResizeObserver !== undefined) new globalThis.ResizeObserver(draw).observe(list);
+    }
     listOpen = true;
+    view = 'list';
+    map.forget();
     failed = false;
     gone = false;
     shape = '';
     field.value = '';
     broken.clear();
-    back.querySelector('span').textContent = home();
     draw();
     listBody.scrollTop = 0;
     slide(list, true);
@@ -454,41 +538,63 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     },
   });
 
-  const openOne = (key) => {
+  const openOne = (key, from = null) => {
     current = key;
+    opener = from;
+    aside = list.classList.contains('ppwide');
+    page.classList.toggle('ppaside', aside);
+    // The computer's map has the whole width until somebody stands beside it.
+    list.classList.toggle('ppbeside', aside);
     drawPerson();
     personBody.scrollTop = 0;
-    personMotion.slide(page, true);
-    list.inert = true;
+    if (aside) {
+      Object.assign(page, { hidden: false, inert: false });
+      mark();
+      map.resized();
+    } else {
+      personMotion.slide(page, true);
+      list.inert = true;
+    }
     moved();
-    personBack.focus({ preventScroll: true });
+    if (aside) focusName();
+    else personBack.focus({ preventScroll: true });
     void readPhoto(key);
     void readUsername();
   };
 
   const leaveOne = () => {
     pictures.close();
-    personMotion.slide(page, false);
+    if (aside) Object.assign(page, { hidden: true, inert: true });
+    else personMotion.slide(page, false);
     current = null;
+    aside = false;
+    list.classList.remove('ppbeside');
   };
 
   const closeOne = () => {
     if (current === null) return;
     const key = current;
+    const beside = aside;
     leaveOne();
     list.inert = false;
+    mark();
     moved();
-    (rowOf(key) ?? title).focus({ preventScroll: true });
+    (opener !== null && slot.contains(opener) ? opener : (rowOf(key) ?? title)).focus({ preventScroll: true });
+    if (beside) map.resized();
   };
 
   const close = ({ refocus = true } = {}) => {
     if (!listOpen) return true;
     // Left from the person, their page slides away and the list under it goes at once.
-    if (current !== null) {
+    if (current !== null && !aside) {
       leaveOne();
       Object.assign(list, { hidden: true, inert: true });
-    } else slide(list, false);
+    } else {
+      if (current !== null) leaveOne();
+      slide(list, false);
+    }
     listOpen = false;
+    map.show(false);
     moved();
     if (refocus) focusElse();
     return true;
@@ -496,6 +602,13 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
 
   const choose = (id) => {
     branch = id;
+    field.value = '';
+    draw();
+    listBody.scrollTop = 0;
+  };
+
+  const show = (which) => {
+    view = which;
     field.value = '';
     draw();
     listBody.scrollTop = 0;
@@ -512,10 +625,16 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     const target = event.target.closest('[data-action]');
     const action = target?.dataset.action;
     if (action === 'pp-back') {
-      if (current !== null) closeOne();
+      if (target === personBack) closeOne();
+      else if (inBranch() && field.value === '') choose('all');
       else close();
-    } else if (action === 'pp-open') openOne(target.dataset.id);
+    } else if (action === 'pp-open') openOne(target.dataset.id, target);
     else if (action === 'pp-branch') choose(target.dataset.id);
+    else if (action === 'pp-view') show(target.dataset.id);
+    else if (action === 'pp-team' || action === 'pp-unfold') {
+      map[action === 'pp-team' ? 'toggle' : 'unfold'](target.dataset.id);
+      draw();
+    } else if (action === 'pp-zoom') map.zoom(target.dataset.id);
     else if (action === 'pp-clear') {
       // Its own default would hand the press on to the label.
       event.preventDefault();
@@ -551,10 +670,11 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     isOpen: () => listOpen,
     /** The controls Tab goes round while a sheet of a picture is open. */
     stops: () => pictures.stops(),
-    /** For Telegram's Back and Escape: what lies over the person, the person, then the list. */
+    /** For Telegram's Back and Escape: what lies over the person, the person, a branch of the map, then the page. */
     layers: [
       ...pictures.layers,
       { open: () => current !== null, close: closeOne },
+      { open: () => listOpen && inBranch() && field.value === '', close: () => choose('all') },
       { open: () => listOpen, close: () => close() },
     ],
   };
