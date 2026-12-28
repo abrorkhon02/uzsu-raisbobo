@@ -7,6 +7,8 @@ export const DETAILS_NOTES = [
   "Small confession. I'm answering someone I barely know. Tell me who you are and I'll be even more useful.",
   "You know everything about me. I'm missing a few things about you.",
 ] as const;
+export const ADD_POSITION_TEXT = 'Add your position so it can be confirmed.';
+export const ADD_POSITION_BUTTON = 'Add your position';
 export const OWN_DETAILS_TEXT = 'Here are your details.';
 export const OWN_DETAILS_BUTTON = 'Your details';
 export const EXISTING_MEMBERS_POST = 'Add your details so meeting invites reach you.';

@@ -27,16 +27,18 @@ export const positionCopy = {
   toastFailed: 'Try again',
 } as const;
 
-/** A place in words. The rank always stands beside a title somebody typed, so that no title hides what is confirmed. */
-export function placeWords({ country, team, rank, title }: TitledPlace): string {
+/** A place without its country. The rank always stands beside a title somebody typed, so that no title hides what is confirmed. */
+export function roleWords({ team, rank, title }: TitledPlace): string {
   const place = team === null ? RANK_NAMES[rank] : `${TEAM_NAMES[team]} ${RANK_NAMES[rank]}`;
-  const own = title === null ? place : rank === 'leadership' && LEADERSHIP_TITLES.includes(title) ? title : `${place}, ${title}`;
-  return `${own} · ${COUNTRY_NAMES[country]}`;
+  return title === null ? place : rank === 'leadership' && LEADERSHIP_TITLES.includes(title) ? title : `${place}, ${title}`;
 }
 
-const FOUND: Record<AddressFound['state'], string> = { found: 'Found', none: 'Not found', two: 'Two accounts', held: 'Used by someone else', pending: 'Not checked' };
+/** A place in words. */
+export const placeWords = (place: TitledPlace): string => `${roleWords(place)} · ${COUNTRY_NAMES[place.country]}`;
 
-const linkedWords = (link: PositionLink | null): string =>
+export const FOUND: Record<AddressFound['state'], string> = { found: 'Found', none: 'Not found', two: 'Two accounts', held: 'Used by someone else', pending: 'Not checked' };
+
+export const linkedWords = (link: PositionLink | null): string =>
   link === 'linked' ? 'Linked' : link === 'country' ? 'Other country' : link === null || link === 'pending' ? 'Linked later' : 'Not linked';
 
 export interface CardPerson {
@@ -64,13 +66,20 @@ export interface OpenCard extends CardPerson {
   found: AddressFound;
 }
 
+/** The groups of the person, and what a leading place still lacks. */
+export function groupWords({ place, groups, inExecGroup }: OpenCard): string[] {
+  const leading = place.rank === 'executive' || place.rank === 'leadership';
+  return [...groups.map(singleLine), ...(leading && !inExecGroup ? ['Not in an exec group'] : [])];
+}
+
+/** The name Linear has for the address, where it is another one; null otherwise. */
+export const otherName = ({ name, found }: OpenCard): string | null =>
+  found.name !== null && singleLine(found.name).toLowerCase() !== singleLine(name).toLowerCase() ? singleLine(found.name) : null;
+
 /** The card of an open claim: the only text that holds the address. */
 export function openCard(card: OpenCard, again = false): string {
-  const leading = card.place.rank === 'executive' || card.place.rank === 'leadership';
-  const groups = [...card.groups.map((title) => escapeHtml(singleLine(title))), ...(leading && !card.inExecGroup ? ['Not in an exec group'] : [])];
-  const { state, name } = card.found;
-  const other = name !== null && singleLine(name).toLowerCase() !== singleLine(card.name).toLowerCase() ? [escapeHtml(singleLine(name))] : [];
-  const rows = [telegramRow(card), row('Groups', groups.join(', ') || 'None'), row('Linear', FOUND[state]), escapeHtml(card.email), ...other];
+  const other = otherName(card);
+  const rows = [telegramRow(card), row('Groups', groupWords(card).map(escapeHtml).join(', ') || 'None'), row('Linear', FOUND[card.found.state]), escapeHtml(card.email), ...(other === null ? [] : [escapeHtml(other)])];
   return `${again ? `${positionCopy.stillWaiting}\n\n` : ''}${head(card)}\n\n${rows.join('\n')}`;
 }
 
@@ -104,3 +113,15 @@ export function confirmedText({ place, adjusted, link, decider }: { place: Title
 export const declinedText = 'Not confirmed';
 
 const firstName = (name: string): string => singleLine(name).split(' ')[0] ?? name;
+
+// What the app shows a person about their own claim, as plain text.
+
+/** Who a claim waits for: "Lena confirms", "Lena or Timur confirms". */
+export function waitingText(names: readonly string[]): string {
+  const first = names.map(firstName);
+  if (first.length === 0) return positionCopy.stillWaiting;
+  return `${first.length === 1 ? first[0] : `${first.slice(0, -1).join(', ')} or ${first.at(-1)}`} confirms`;
+}
+export const heldText = 'Already your position';
+export const oftenText = 'Too many changes. Try again later.';
+export const refusedText = (decider: string): string => `${firstName(decider)} said no to this. Message ${firstName(decider)}.`;

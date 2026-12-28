@@ -141,8 +141,10 @@ export async function makeStore(): Promise<Store> {
 }
 
 /** Stores the submitted details form of an invented person. */
-export function submitDetails(store: Store, telegramId: number): Promise<void> {
-  return store.saveMemberDetails({ telegramId, fullName: `Person ${telegramId}`, email: `person${telegramId}@example.org`, position: 'Helper', now: START_TIME });
+export async function submitDetails(store: Store, telegramId: number): Promise<void> {
+  await store.saveMemberDetails({ telegramId, fullName: `Person ${telegramId}`, email: `person${telegramId}@example.org`, position: 'Helper', now: START_TIME });
+  // Asked for a position already, so that no answer is followed by the request for one.
+  await store.positionRequests.claimPositionAsk(telegramId, START_TIME);
 }
 
 export interface Harness {

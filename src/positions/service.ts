@@ -13,10 +13,10 @@ import { decidersOf } from './deciders';
 import type { PositionAsked, PositionDesk } from './desk';
 import { findAddress, linkClaim, resulting, type LinkDeps } from './link';
 import type { PositionLink, PositionNotice, PositionRequest } from './requests';
-import { covers, mayDecide, type FileRanks, type PositionDecider, type PositionHolder } from './rules';
+import { covers, highestOf, mayDecide, placesFor, samePlace, standing, type FileRanks, type PositionDecider, type PositionHolder } from './rules';
 import { pressData } from './telegram';
-import type { Position, PositionCountry, TitledPlace } from './types';
-import { closedCard, confirmedText, COUNTRY_NAMES, declinedText, openCard, positionCopy, refusedCard, reminderText, type CardPerson, type ClosedCard } from './words';
+import { POSITION_COUNTRIES, type Place, type Position, type PositionCountry, type TitledPlace } from './types';
+import { closedCard, confirmedText, COUNTRY_NAMES, declinedText, openCard, positionCopy, refusedCard, reminderText, roleWords, type CardPerson, type ClosedCard, type OpenCard } from './words';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -74,8 +74,23 @@ export type PositionDecision = 'confirmed' | 'declined' | 'refused' | 'changed' 
 /** An open claim as its card shows it. */
 interface Shown {
   version: number;
-  text: (again: boolean) => string;
+  card: OpenCard;
 }
+
+/** Somebody who decides, as the app shows them to the claimant: their role in words, null where they hold none. */
+export interface NamedDecider {
+  name: string;
+  role: string | null;
+}
+
+/** Where a person stands with their own position. It never says what the check of the address found. */
+export type OwnPosition =
+  | { state: 'claimed'; place: TitledPlace; by: NamedDecider[] }
+  | { state: 'confirmed'; place: TitledPlace; adjusted: boolean; by: NamedDecider | null; at: Date | null }
+  | { state: 'declined'; place: TitledPlace; by: NamedDecider | null; at: Date | null; username: string | null };
+
+/** The card of a claim in the app: an open one with what its reader may confirm instead, or a closed one, which has no address. */
+export type AppCard = { claimId: string } & (({ state: 'open'; places: Place[] } & Shown) | { state: 'closed'; card: ClosedCard });
 
 interface Chats {
   countries: PositionCountry[];
@@ -150,6 +165,98 @@ export class PositionService {
     logger.info({ event: 'position_press', claimId, decision }, 'position decision');
     this.soon();
     return decision;
+  }
+
+  /** The place the form opens with: the one that waits, else the highest one the person holds. */
+  async placeOf(userId: number): Promise<TitledPlace | null> {
+    return (await this.openOf(userId)) ?? highestOf(standing(await this.holder(userId)));
+  }
+
+  /** The claim that waits, else what was decided last; null for a person without either. */
+  async own(userId: number): Promise<OwnPosition | null> {
+    const open = await this.openOf(userId);
+    if (open !== null) return { state: 'claimed', place: open, by: await this.confirmers(open) };
+    const person = await this.holder(userId);
+    // A claim that was adjusted is declined beside the position confirmed for it, which is the answer to it.
+    const adjusted = new Set(person.positions.map(({ adjusts }) => adjusts));
+    const decided = [...standing(person), ...person.positions.filter(({ id, state }) => state === 'declined' && !adjusted.has(id))];
+    const time = ({ decidedAt }: Position): number => decidedAt?.getTime() ?? 0;
+    const last = decided.sort((a, b) => time(b) - time(a))[0];
+    if (last === undefined) return null;
+    const about = { place: last, by: last.decidedBy === null ? null : await this.named(last.decidedBy, last.country), at: last.decidedAt };
+    if (last.state === 'confirmed') return { ...about, state: 'confirmed', adjusted: last.adjusts !== null };
+    return { ...about, state: 'declined', username: await this.deciderUsername(last.id) };
+  }
+
+  /** Who said no to this place last, and the username they said it under. */
+  async refuser(userId: number, by: number, place: Place): Promise<{ name: string; username: string | null }> {
+    const said = (await this.deps.store.positions.of(userId))
+      .filter((position) => position.state === 'declined' && position.decidedBy === by && samePlace(position, place))
+      .sort((a, b) => b.decidedAt!.getTime() - a.decidedAt!.getTime())[0];
+    return { name: await this.deps.nameOf(by), username: said === undefined ? null : await this.deciderUsername(said.id) };
+  }
+
+  /** The open claims this person was told of and may decide now. */
+  async cards(userId: number): Promise<AppCard[]> {
+    const { positions, positionRequests } = this.deps.store;
+    const pass: Pass = { chats: new Map(), shown: new Map() };
+    const cards: AppCard[] = [];
+    for (const { claimId } of await positionRequests.unsettled()) {
+      const claim = await positions.find(claimId);
+      if (claim?.state !== 'claimed' || !(await this.told(userId, claim))) continue;
+      const card = await this.openFor(pass, userId, claim);
+      if (card !== null) cards.push(card);
+    }
+    return cards;
+  }
+
+  /** One claim this person was told of, open only while they may decide it; null for everything else. */
+  async card(userId: number, claimId: string): Promise<AppCard | null> {
+    const claim = await this.deps.store.positions.find(claimId);
+    if (claim === null || !(await this.told(userId, claim))) return null;
+    if (claim.state === 'claimed') return this.openFor({ chats: new Map(), shown: new Map() }, userId, claim);
+    const request = await this.deps.store.positionRequests.find(claimId);
+    return { claimId, state: 'closed', card: await this.closed(claim, request?.link ?? null) };
+  }
+
+  private async told(userId: number, { id, userId: claimant }: Position): Promise<boolean> {
+    return userId !== claimant && (await this.deps.store.positionRequests.notices(id)).some(({ recipient }) => recipient === userId);
+  }
+
+  private async openFor(pass: Pass, userId: number, claim: Position): Promise<AppCard | null> {
+    const person = await this.holder(claim.userId);
+    if ((await this.may(pass, userId, person, claim)) !== true) return null;
+    const shown = await this.shown(pass, claim);
+    if (shown === null) return null;
+    const decider = { ...(await this.holder(userId)), inExecGroupsOf: (await this.chatsOf(pass, userId)).countries };
+    return { claimId: claim.id, state: 'open', ...shown, places: placesFor(decider, person, claim) };
+  }
+
+  /** Who decides an open claim: those who have its card and still may, else those it goes to next. */
+  private async confirmers(claim: Position): Promise<NamedDecider[]> {
+    const pass: Pass = { chats: new Map(), shown: new Map() };
+    const person = await this.holder(claim.userId);
+    const notices = await this.deps.store.positionRequests.notices(claim.id);
+    const ids: number[] = [];
+    for (const { recipient, state } of notices) {
+      if (state !== 'failed' && (await this.may(pass, recipient, person, claim)) === true) ids.push(recipient);
+    }
+    if (ids.length === 0) {
+      const failed = new Set(notices.filter(({ state }) => state === 'failed').map(({ recipient }) => recipient));
+      const { people } = await this.candidates(pass, claim, person);
+      ids.push(...(decidersOf(claim, person, people.filter(({ userId }) => !failed.has(userId)))[0] ?? []));
+    }
+    return Promise.all(ids.map((userId) => this.named(userId, claim.country)));
+  }
+
+  private async named(userId: number, country: PositionCountry): Promise<NamedDecider> {
+    const places = standing(await this.holder(userId));
+    const near = highestOf(places.filter((place) => place.country === country)) ?? highestOf(places);
+    return { name: await this.deps.nameOf(userId), role: near === null ? null : roleWords(near) };
+  }
+
+  private async deciderUsername(claimId: string): Promise<string | null> {
+    return (await this.deps.store.positionRequests.find(claimId))?.deciderUsername ?? null;
   }
 
   /** Sends, links, tells and redraws whatever is owed. One run at a time. */
@@ -252,14 +359,8 @@ export class PositionService {
 
   /** Sends the card to the first ones who may decide, and to the next when none of them can be reached. */
   private async tell(pass: Pass, claim: Position, person: PositionHolder, notices: readonly PositionNotice[], sure: boolean): Promise<void> {
-    const { register } = this.deps;
-    const people: PositionDecider[] = [];
-    for (const userId of new Set([...register.exec, ...(register.owner === undefined ? [] : [register.owner])])) {
-      if (userId === claim.userId) continue;
-      const chats = await this.chatsOf(pass, userId);
-      sure &&= chats.sure;
-      people.push({ ...(await this.holder(userId)), inExecGroupsOf: chats.countries });
-    }
+    const { people, sure: seen } = await this.candidates(pass, claim, person);
+    sure &&= seen;
     // Somebody nearer may be missing from the list: they are waited for, but not for ever.
     const now = this.deps.clock().getTime();
     if (sure) this.doubts.delete(claim.id);
@@ -278,13 +379,28 @@ export class PositionService {
     }
   }
 
+  /** Everybody who could decide the claim, with the exec groups they are in now. Telegram is asked only about those who could. */
+  private async candidates(pass: Pass, claim: Position, person: PositionHolder): Promise<{ people: PositionDecider[]; sure: boolean }> {
+    const { register } = this.deps;
+    const people: PositionDecider[] = [];
+    let sure = true;
+    for (const userId of new Set([...register.exec, ...(register.owner === undefined ? [] : [register.owner])])) {
+      const holder = await this.holder(userId);
+      if (!mayDecide({ ...holder, inExecGroupsOf: POSITION_COUNTRIES }, person, [claim])) continue;
+      const chats = await this.chatsOf(pass, userId);
+      sure &&= chats.sure;
+      people.push({ ...holder, inExecGroupsOf: chats.countries });
+    }
+    return { people, sure };
+  }
+
   /** The one card to this person about this claim. False when it certainly did not arrive. */
   private async send(pass: Pass, claim: Position, userId: number): Promise<boolean> {
     const { store, logger } = this.deps;
     const { positionRequests: requests } = store;
-    const card = await this.shown(pass, claim);
+    const shown = await this.shown(pass, claim);
     // Decided meanwhile: nobody else has to be told.
-    if (card === null || !(await requests.claimNotice(claim.id, userId))) return true;
+    if (shown === null || !(await requests.claimNotice(claim.id, userId))) return true;
     const old = await this.replacedCard(claim, userId);
     if (old !== null) {
       // The card they have shows the new claim from now on, without a new message.
@@ -292,10 +408,10 @@ export class PositionService {
       await requests.noticeSent(claim.id, userId, old.messageId!, 0);
       return true;
     }
-    const outcome = await this.message(userId, card.text(false), this.keys(claim.id, card.version));
+    const outcome = await this.message(userId, openCard(shown.card), this.keys(claim.id, shown.version));
     logger.info({ event: 'position_card', claimId: claim.id, outcome: typeof outcome === 'number' ? 'sent' : outcome }, 'position card');
     if (outcome === 'uncertain') return true;
-    if (typeof outcome === 'number') await requests.noticeSent(claim.id, userId, outcome, card.version);
+    if (typeof outcome === 'number') await requests.noticeSent(claim.id, userId, outcome, shown.version);
     else await requests.noticeFailed(claim.id, userId);
     return typeof outcome === 'number';
   }
@@ -317,10 +433,10 @@ export class PositionService {
       await this.message(recipient, reminderText(await this.person(claim, claim)), undefined, messageId!);
       return;
     }
-    const card = await this.shown(pass, claim);
-    if (card === null) return;
-    const outcome = await this.message(recipient, card.text(true), this.keys(claim.id, card.version));
-    if (typeof outcome === 'number') await this.deps.store.positionRequests.noticeSent(claim.id, recipient, outcome, card.version);
+    const shown = await this.shown(pass, claim);
+    if (shown === null) return;
+    const outcome = await this.message(recipient, openCard(shown.card, true), this.keys(claim.id, shown.version));
+    if (typeof outcome === 'number') await this.deps.store.positionRequests.noticeSent(claim.id, recipient, outcome, shown.version);
   }
 
   /** A claim that is not open any more: the link to Linear, and the one message to its person. */
@@ -341,7 +457,7 @@ export class PositionService {
     const heard = await this.hear(claim, { text: await this.confirmed(claim, position, link) });
     const { owner } = register;
     if (link === 'failed' && owner !== undefined && owner !== claim.userId && (await requests.claimNotice(claim.id, owner))) {
-      const outcome = await this.message(owner, await this.closed(claim, link));
+      const outcome = await this.message(owner, closedCard(await this.closed(claim, link)));
       if (typeof outcome === 'number') await requests.noticeSent(claim.id, owner, outcome, 0);
       else if (outcome !== 'uncertain') await requests.noticeFailed(claim.id, owner);
     }
@@ -388,23 +504,23 @@ export class PositionService {
     let drawn = 0;
     if (claim.state === 'claimed') {
       const may = await this.may(pass, recipient, await this.holder(claim.userId), claim);
-      const card = may === true ? await this.shown(pass, claim) : null;
-      if (may === null || (may && card === null)) return;
-      if (card === null) {
+      const shown = may === true ? await this.shown(pass, claim) : null;
+      if (may === null || (may && shown === null)) return;
+      if (shown === null) {
         // Closed already, and still not theirs.
         if (notice.drawn === 0) return;
         text = refusedCard(await this.person(claim, claim));
       } else {
-        text = card.text(false);
-        keys = this.keys(claimId, card.version);
-        drawn = card.version;
+        text = openCard(shown.card);
+        keys = this.keys(claimId, shown.version);
+        drawn = shown.version;
       }
     } else if (recipient === claim.userId) {
       const position = await resulting(store.positions, claimId);
       if (position === null) ({ text, keys } = await this.declined(claim, request));
       else text = await this.confirmed(claim, position, request.link);
     } else {
-      text = await this.closed(claim, request.link);
+      text = closedCard(await this.closed(claim, request.link));
       if (request.username !== null && (await resulting(store.positions, claimId))?.state === 'confirmed') keys = new InlineKeyboard().url(positionCopy.message, `https://t.me/${request.username}`);
     }
     try {
@@ -419,7 +535,7 @@ export class PositionService {
   }
 
   /** The card of a claim that is not open any more, without the address. */
-  private async closed(claim: Position, link: PositionLink | null): Promise<string> {
+  private async closed(claim: Position, link: PositionLink | null): Promise<ClosedCard> {
     const { store, nameOf } = this.deps;
     const position = await resulting(store.positions, claim.id);
     const place = position ?? claim;
@@ -433,7 +549,7 @@ export class PositionService {
     }
     const person = await this.person(claim, place);
     const name = by === null ? null : by === claim.userId ? person.name : await nameOf(by);
-    return closedCard({ ...person, status, by: name, at, ...(status === 'Confirmed' ? { link } : {}) });
+    return { ...person, status, by: name, at, ...(status === 'Confirmed' ? { link } : {}) };
   }
 
   private async person({ id, userId }: Position, place: TitledPlace): Promise<CardPerson> {
@@ -465,7 +581,7 @@ export class PositionService {
     const { titles, countries } = await this.chatsOf(pass, userId);
     const found = await findAddress({ linear, people, access: register, store, clock, logger }, userId, email);
     const inExecGroup = claim.country === 'Global' ? countries.length > 0 : countries.includes(claim.country);
-    return { version, text: (again) => openCard({ ...person, email, groups: titles, inExecGroup, found }, again) };
+    return { version, card: { ...person, email, groups: titles, inExecGroup, found } };
   }
 
   private keys(claimId: string, version: number): InlineKeyboard {

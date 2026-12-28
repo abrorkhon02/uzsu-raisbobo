@@ -17,7 +17,8 @@ const hasCardButtons = (message: Message): boolean =>
 const isForwardedCard = ({ forward_origin: origin, text }: Message, botId: number): boolean =>
   origin?.type === 'user' && origin.sender_user.id === botId && holdsOpenCard(text ?? '');
 
-const TOASTS: Partial<Record<PositionDecision, string>> = {
+/** What a press says beyond the card it changes; the app says the same. */
+export const TOASTS: Partial<Record<PositionDecision, string>> = {
   refused: positionCopy.toastRefused,
   changed: positionCopy.toastChanged,
   gone: positionCopy.toastGone,
