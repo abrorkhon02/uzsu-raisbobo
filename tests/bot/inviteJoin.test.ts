@@ -5,8 +5,8 @@ import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import { send } from '../helpers/answerPageWeb';
 import { signed, startChatServer, TOKEN, type Started } from '../helpers/chatWeb';
 import { FakeLinear } from '../helpers/fakeLinear';
-import { text } from '../helpers/fakeModel';
-import { createHarness, GROUP_ID, MINUTE, submitDetails, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { text, tool } from '../helpers/fakeModel';
+import { createHarness, everythingStored, GROUP_ID, MINUTE, submitDetails, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
 import { BOT_INFO, callback, edited, groupText, privateText, user, type ShownMessage } from '../helpers/telegram';
 
 // An invite by link from `/start` to the notice of its inviter, over the bot and the form. Invented people.
@@ -184,20 +184,24 @@ describe('/start with an invite', () => {
     const link = `https://t.me/${BOT_INFO.username}?start=${code}`;
     const initData = signed(h, LENA.id, TOKEN, LENA.username);
     const ask = (body: Record<string, unknown>) => send(port, 'POST', '/api/chat/send', JSON.stringify({ initData, ...body }), { 'content-type': 'application/json' });
-    h.model.script(text('It is a link.'), text('A question.'));
+    h.model.script(text('It is a link.'), text('A question.'), tool('invite_person', { first_name: 'Olim', country: 'DE', team: 'it', position: 'officer' }), text('Here it is.'), text('Which one?'));
 
     const fileId = '00000000-0000-4000-8000-000000000001';
     const uploaded = await send(port, 'POST', '/api/chat/upload', 'plan', { 'content-type': 'application/octet-stream', 'content-length': '4', 'x-init-data': initData, 'x-file-id': fileId, 'x-file-name': encodeURIComponent(`invite?start=${code}.txt`) });
     const asked = await ask({ text: `is it good ${link}\n/start ${code}`, clientId: 'client-0001', files: [fileId] });
     const { messageId } = (await h.rawStore.searchChatMessages({ chatIds: [LENA.id], privateRows: 'all', terms: ['good'], match: 'any', since: new Date(0), limit: 5, includeExecRows: true }))[0]!;
     const quoted = await ask({ text: 'and this good one', clientId: 'client-0002', reply: { messageId, quote: `see ${link}` } });
+    await ask({ text: 'invite Olim as a good IT officer', clientId: 'client-0003' });
+    const listed = await send(port, 'POST', '/api/chat/changes', JSON.stringify({ initData }), { 'content-type': 'application/json' });
+    const card = (JSON.parse(listed.body) as { cards: { id: string; messageId: number }[] }).cards.at(-1)!;
+    const changed = await ask({ text: `good, as in ${link}`, clientId: 'client-0004', change: card.id, reply: { messageId: card.messageId } });
     await h.app.idle();
 
-    expect([uploaded.status, asked.status, quoted.status]).toEqual([200, 200, 200]);
+    expect([uploaded.status, asked.status, quoted.status, changed.status]).toEqual([200, 200, 200, 200]);
     const kept = await h.rawStore.searchChatMessages({ chatIds: [LENA.id], privateRows: 'all', terms: ['good'], match: 'any', since: new Date(0), limit: 50, includeExecRows: true });
-    const [, second] = h.model.requests;
-    expect([JSON.stringify(h.model.requests[0]).includes('invite?start='), JSON.stringify(second).includes('see https://t.me/')]).toEqual([true, true]);
-    expect([kept.length, ...[kept, h.model.requests, uploaded.body, asked.body, quoted.body].map((held) => JSON.stringify(held).includes(code))]).toEqual([2, false, false, false, false, false]);
+    const [first, second] = h.model.requests;
+    expect([JSON.stringify(first).includes('invite?start='), JSON.stringify(second).includes('see https://t.me/'), JSON.stringify(h.model.requests.at(-1)).includes('good, as in https://t.me/')]).toEqual([true, true, true]);
+    expect([kept.length, ...[kept, h.model.requests, uploaded.body, asked.body, quoted.body, changed.body].map((held) => JSON.stringify(held).includes(code))]).toEqual([4, false, false, false, false, false, false]);
   });
 
   it('keeps the code from whatever reads an edited message or a quoted one', async () => {
@@ -208,16 +212,19 @@ describe('/start with an invite', () => {
     await h.send(later);
     await h.send(edited({ ...later, message: { ...later.message!, text: `invitation ${link}` } }));
     await submitDetails(h.rawStore, TG.amina.id);
-    h.model.script(text('A link.'));
-    const reply = privateText(TG.amina, 'what is this');
-    Object.assign(reply.message!, { reply_to_message: { message_id: 900, date: 1, chat: reply.message!.chat, from: TG.amina, text: `invitation ${link}` } });
-    await h.send(reply);
-    h.app.flushBursts();
-    await h.app.idle();
+    h.model.script(text('A link.'), text('The same link.'));
+    for (const [words, extra] of [['what is this', {}], ['and this part', { quote: { text: `see ${link}`, position: 0, is_manual: true } }]] as const) {
+      const reply = privateText(TG.amina, words);
+      Object.assign(reply.message!, { reply_to_message: { message_id: 900, date: 1, chat: reply.message!.chat, from: TG.amina, text: `invitation ${link}` }, ...extra });
+      await h.send(reply);
+      h.app.flushBursts();
+      await h.app.idle();
+    }
     const kept = await h.rawStore.searchChatMessages({ chatIds: [GROUP_ID, TG.amina.id], privateRows: 'all', terms: ['invitation', 'what'], match: 'any', since: new Date(0), limit: 50, includeExecRows: true });
     const asked = JSON.stringify(h.model.requests);
     expect(asked).toContain('what is this');
-    expect(asked).toContain('invitation');
+    expect(JSON.stringify(h.model.requests[0])).toContain('invitation https://t.me/');
+    expect(JSON.stringify(h.model.requests[1])).toContain('see https://t.me/');
     expect(JSON.stringify(kept)).toContain('invitation https://t.me/');
     expect(asked).not.toContain(code);
     expect(JSON.stringify(kept)).not.toContain(code);
@@ -293,8 +300,8 @@ describe('the form of an invite', () => {
     const started = await start();
     const { h } = started;
     const { code } = await invited(h);
+    // Within the minute an answer of Telegram is kept for.
     h.tg.setStatus(GROUP_ID, LENA.id, 'left');
-    later(h, 60 * MINUTE);
     expect((await call(started, 'save', UMID, { invite: code, ...FORM }))[1]).toMatchObject({ state: 'waiting' });
     expect(await states(h)).toEqual(['claimed it officer']);
   });
@@ -424,12 +431,38 @@ describe('the group of the team', () => {
     await h.app.invites.tick();
     later(h, DAY);
     expect([await url(), made(h)]).toEqual([null, 3]);
-    expect(h.logs.join('')).not.toContain('+group');
+    const elsewhere = await everythingStored(h, { invites: false });
+    expect([h.logs.join(''), elsewhere, JSON.stringify(h.tg.textsTo(LENA.id)), JSON.stringify(h.model.requests)].map((held) => held.includes('+group'))).toEqual([false, false, false, false]);
+  });
+
+  it('is revoked also when "Not them" is pressed while it is being made', async () => {
+    const started = await start();
+    const { h } = started;
+    const { code, id } = await invited(h);
+    await call(started, 'save', UMID, { invite: code, ...FORM });
+    await tick(h);
+    h.tg.setStatus(IT_GROUP, BOT_INFO.id, 'administrator');
+    h.tg.mayInvite.add(IT_GROUP);
+    let release: (() => void) | undefined;
+    h.tg.onCall = (method) => (method === 'createChatInviteLink' ? new Promise<void>((resolve) => (release = resolve)) : undefined);
+
+    const opening = call(started, 'get', UMID, { invite: code });
+    await vi.waitFor(() => expect(release).toBeDefined());
+    const holding = vi.spyOn(h.app.positionService, 'holding');
+    const pressed = press(h, LENA, first(h, LENA), 'Not them');
+    // Until the press is done, or waits for the opening.
+    await Promise.race([pressed, vi.waitFor(() => expect(holding).toHaveBeenCalled())]);
+    release!();
+    await Promise.all([opening, pressed]);
+
+    expect([revoked(h), await heldGroup(h, id)]).toEqual([[[IT_GROUP, LINK, false]], null]);
   });
 
   it('is closed by "Not them" before the notice is written again, and opens nowhere after it', async () => {
     const started = await shown();
     const { h, code, id } = started;
+    const before = await h.app.inviteDesk.open(UMID.id, code);
+    if (before.outcome !== 'yours') throw new Error(before.outcome);
     await press(h, LENA, first(h, LENA), 'Not them');
     await tick(h);
     expect([revoked(h), await heldGroup(h, id)]).toEqual([[[IT_GROUP, LINK, false]], null]);
@@ -437,6 +470,8 @@ describe('the group of the team', () => {
     expect(order[0]).toBe('revokeChatInviteLink');
     expect(first(h, LENA).text).toBe('Umid R\nJoined as IT officer · Germany\n\nTelegram: @umid_r\nStatus: Not them');
     expect((await call(started, 'get', UMID, { invite: code }))[1]).toMatchObject({ state: 'gone' });
+    // Also for an opening that began while the position still stood.
+    expect(await h.app.invites.standing(UMID.id, before)).toMatchObject({ group: null });
     expect(made(h)).toBe(1);
   });
 
@@ -444,7 +479,8 @@ describe('the group of the team', () => {
     const { h, id } = await shown();
     h.tg.failNext('revokeChatInviteLink', 500, 'Internal Server Error');
     await press(h, LENA, first(h, LENA), 'Not them');
-    expect(first(h, LENA).text).not.toContain('Group:');
+    // While the link is still kept with the invite.
+    expect([first(h, LENA).text.includes('Group:'), first(h, LENA).text.includes('+group')]).toEqual([false, false]);
     expect((await heldGroup(h, id))?.url).toBe(LINK);
     h.tg.setStatus(IT_GROUP, UMID.id, 'member');
     await tick(h);
@@ -466,6 +502,7 @@ describe('the group of the team', () => {
 
     const again = await shown();
     again.h.tg.setStatus(IT_GROUP, UMID.id, 'member');
+    expect((await call(again, 'get', UMID, { invite: again.code }))[1]).toMatchObject({ state: 'joined', group: null });
     await tick(again.h);
     expect(await heldGroup(again.h, again.id)).toBeNull();
     expect(first(again.h, LENA).text).not.toContain('Remove from');
@@ -567,7 +604,6 @@ describe('after joining', () => {
   it('refuses a press of an inviter who lost the right', async () => {
     const { h } = await joined();
     h.tg.setStatus(GROUP_ID, LENA.id, 'left');
-    later(h, 60 * MINUTE);
     expect(await press(h, LENA, first(h, LENA), 'Not them')).toBe('You can’t confirm this');
     expect(await states(h)).toEqual(['confirmed it officer']);
   });

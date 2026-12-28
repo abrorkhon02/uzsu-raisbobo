@@ -87,6 +87,23 @@ export async function truncateAll(prisma: PrismaClient): Promise<void> {
   );
 }
 
+/** Everything the store of a harness holds, as text, whatever the shape of its parts; the invites are left out on request. */
+export async function everythingStored(h: { rawStore: Store }, { invites = true } = {}): Promise<string> {
+  if (!usingPrisma()) {
+    const readable = (key: string, value: unknown): unknown =>
+      !invites && key === 'positionInvites' ? undefined : value instanceof Map || value instanceof Set ? [...value] : typeof value === 'bigint' ? String(value) : value;
+    return JSON.stringify(h.rawStore, readable);
+  }
+  const prisma = testPrisma();
+  const tables = await prisma.$queryRaw<{ name: string }[]>`SELECT table_name::text AS "name" FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`;
+  const rows: unknown[] = [];
+  for (const { name } of tables) {
+    if (!invites && name === 'position_invites') continue;
+    rows.push(name, await prisma.$queryRawUnsafe(`SELECT row_to_json(t)::text AS "row" FROM "${name}" t`));
+  }
+  return JSON.stringify(rows);
+}
+
 /**
  * Wraps a store so a test can make its next call of one method fail, as a
  * database outage would. Every other call goes to the store unchanged.

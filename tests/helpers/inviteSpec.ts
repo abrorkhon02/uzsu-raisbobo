@@ -680,6 +680,18 @@ export function describeInvites(openStore: () => Promise<Store>): void {
       expect(await store.positionInvites.find(id)).toMatchObject({ disownedAt: null });
     });
 
+    it('starts no link either where the seven days end while the rights are asked', async () => {
+      const { id, positionId } = await world.joined();
+      world.time += 7 * DAY - 1;
+      vi.spyOn(world.groups, 'get').mockImplementation(() => {
+        world.time += 1;
+        return ['DE'];
+      });
+
+      expect(await world.invites.linkLinear(LEADER_DE, id)).toEqual({ outcome: 'gone' });
+      expect(await store.positionRequests.find(positionId)).toMatchObject({ link: 'waiting' });
+    });
+
     it('deletes the form of the taking, so that the right account is linked with the address', async () => {
       const wrong = await world.joined({ email: EMAIL });
       await world.service.tick();

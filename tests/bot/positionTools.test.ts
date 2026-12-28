@@ -2,7 +2,7 @@ import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { send } from '../helpers/answerPageWeb';
 import { signed, TOKEN, type Started } from '../helpers/chatWeb';
 import { text, tool } from '../helpers/fakeModel';
-import { GROUP_ID, START_TIME, submitDetails, testPrisma, usingPrisma, type Harness } from '../helpers/harness';
+import { everythingStored, GROUP_ID, START_TIME, submitDetails, testPrisma, usingPrisma, type Harness } from '../helpers/harness';
 import { call, confirmed, ends, FARIDA, LENA, MALIKA, NODIR, RUSTAM, SABINA, startPeople } from '../helpers/peopleWorld';
 import { BOT_INFO, BOT_MENTION, groupText, privateText, type ShownMessage } from '../helpers/telegram';
 
@@ -57,9 +57,6 @@ const codeIn = (share: string): string => new URL(new URL(share).searchParams.ge
 /** What chat memory holds of a message of Rais. */
 const kept = async (h: Harness, { id }: Who, messageId: number) => (await h.rawStore.getChatMessage(id, null, messageId))!;
 
-/** Everything the store holds, whatever the shape of its parts. */
-const stored = (h: Harness): string => JSON.stringify(h.rawStore, (_key, value: unknown) => (value instanceof Map || value instanceof Set ? [...value] : typeof value === 'bigint' ? String(value) : value));
-
 describe('positions asked in the chat', () => {
   it('gives names, places, counts and vacancies, and an open invite to whoever sent it alone', async () => {
     const started = await start();
@@ -88,7 +85,7 @@ describe('positions asked in the chat', () => {
     const { h } = await start();
     await asks(h, LENA, 'list_positions', {});
     const answer = await kept(h, LENA, h.tg.messagesTo(LENA.id).at(-1)!.messageId!);
-    expect([answer.text, answer.sourceChatIds]).toEqual(['Here it is.', [LENA.id]]);
+    expect([answer.text, answer.answerSourceChatIds]).toEqual(['Here it is.', [LENA.id]]);
   });
 
   it('answers in no group, and nobody who may not read the page', async () => {
@@ -151,7 +148,7 @@ describe('an invite asked for in the chat', () => {
 
     expect(proposed.buttons.map(({ text: label }) => label)).toEqual(['Create link', 'Cancel']);
     expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect([done.text, stored(h), h.logs.join(''), JSON.stringify(h.model.requests), JSON.stringify(texts), JSON.stringify(history), JSON.stringify(changes)].map((held) => held.includes(code))).toEqual([false, false, false, false, false, false, false]);
+    expect([done.text, await everythingStored(h), h.logs.join(''), JSON.stringify(h.model.requests), JSON.stringify(texts), JSON.stringify(history), JSON.stringify(changes)].map((held) => held.includes(code))).toEqual([false, false, false, false, false, false, false]);
   });
 
   it('shows the typed address on the open card alone, and keeps it nowhere once the invite is over', async () => {
@@ -166,24 +163,40 @@ describe('an invite asked for in the chat', () => {
     const [made] = await h.app.inviteDesk.list(FARIDA.id);
     expect([made!.email, shownNow(h, FARIDA).text]).toEqual([email, 'Umid\nFinance officer · Germany\n\nShare the link. It works once, until 15 Nov.']);
     await h.app.inviteDesk.withdraw(FARIDA.id, made!.id);
-    expect(stored(h).includes(email)).toBe(false);
+    expect((await everythingStored(h)).includes(email)).toBe(false);
   });
 
   it('starts from words typed on the card of an invite, but not beside a file, a quote or a mention', async () => {
     const started = await start();
     const { h, port } = started;
+    h.model.script(text('Hello.'));
+    await h.send(privateText(FARIDA, 'hello'));
+    await h.app.idle();
+    const elsewhere = { messageId: h.tg.messagesTo(FARIDA.id).at(-1)!.messageId! };
     await asks(h, FARIDA, 'invite_person', UMID);
-    const reply = { messageId: cardOf(h, FARIDA).messageId };
-    const fileId = '00000000-0000-4000-8000-000000000001';
-    await send(port, 'POST', '/api/chat/upload', 'plan', { 'content-type': 'application/octet-stream', 'content-length': '4', 'x-init-data': signed(h, FARIDA.id, TOKEN, FARIDA.username), 'x-file-id': fileId, 'x-file-name': 'plan.txt' });
-    const said: boolean[] = [];
-    for (const [at, extra] of [{ reply: { ...reply, quote: 'Umid' } }, { reply, mentions: [{ search: 'ladders' }] }, { reply, files: [fileId] }, { files: [fileId] }, { reply }].entries()) {
+    const [, listed] = await call(started, FARIDA, 'changes', {});
+    const card = (listed as { cards: { id: string; messageId: number }[] }).cards.at(-1)!;
+    const reply = { messageId: card.messageId };
+    const upload = async (fileId: string): Promise<string[]> => {
+      await send(port, 'POST', '/api/chat/upload', 'plan', { 'content-type': 'application/octet-stream', 'content-length': '4', 'x-init-data': signed(h, FARIDA.id, TOKEN, FARIDA.username), 'x-file-id': fileId, 'x-file-name': 'plan.txt' });
+      return [fileId];
+    };
+    const tries = [
+      { reply: { ...reply, quote: 'Umid' } },
+      { reply, mentions: [{ search: 'ladders' }] },
+      { reply, files: await upload('00000000-0000-4000-8000-000000000001') },
+      { files: await upload('00000000-0000-4000-8000-000000000002') },
+      // The card under change, with a reply that goes to another message.
+      { change: card.id, reply: elsewhere },
+      { change: card.id, reply },
+    ];
+    const said: [number, boolean][] = [];
+    for (const [at, extra] of tries.entries()) {
       h.model.script(tool('invite_person', { ...UMID, first_name: `Olim ${at}` }), text('Here it is.'));
-      const [status, body] = await call(started, FARIDA, 'send', { text: 'invite another one', clientId: `client-000${at}`, ...extra });
-      console.log(at, status, JSON.stringify(body).slice(0, 200), resultOf(h).slice(0, 200));
-      said.push(resultOf(h).startsWith('{"error":'));
+      const [status] = await call(started, FARIDA, 'send', { text: 'invite another one', clientId: `client-000${at}`, ...extra });
+      said.push([status, resultOf(h).startsWith('{"error":')]);
     }
-    expect(said).toEqual([true, true, true, true, false]);
+    expect(said).toEqual([[200, true], [200, true], [200, true], [200, true], [200, true], [200, false]]);
   });
 
   it('makes nothing for a press by somebody else, or once the right is gone', async () => {
@@ -253,6 +266,6 @@ describe('an invite asked for in the chat', () => {
     const { invite } = (pressed as { cards: { invite: { link: string; share: string } }[] }).cards[0]!;
     const code = codeIn(invite.share);
     expect(invite.link).toBe(`https://t.me/${BOT_INFO.username}?start=${code}`);
-    expect([JSON.stringify(history).includes(code), stored(h).includes(code), signed(h, FARIDA.id).includes(code)]).toEqual([false, false, false]);
+    expect([JSON.stringify(history).includes(code), (await everythingStored(h)).includes(code), signed(h, FARIDA.id).includes(code)]).toEqual([false, false, false]);
   });
 });
