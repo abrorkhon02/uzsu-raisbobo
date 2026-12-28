@@ -5,6 +5,7 @@ import type { TokenCounts } from '../model/cost';
 import type { NoteStore } from '../notes/types';
 import type { RoutineStore, SkillStore } from '../skills/types';
 import type { ReminderStore } from '../reminders/storeTypes';
+import type { QuestionStore } from '../questions/types';
 
 /** The last Verify application already handled by the alert job. */
 export interface ApplicationCursor {
@@ -45,7 +46,7 @@ export interface ApplicationScanResult {
   firstDelivered: string[];
 }
 
-export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'linear_invite' | 'linear_remove' | 'linear_suspend' | 'linear_reactivate' | 'linear_cancel_invite' | 'update_issue' | 'update_issues' | 'linear_batch' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder' | 'save_routine' | 'send_idea' | 'meeting_create' | 'meeting_update' | 'meeting_cancel';
+export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'linear_invite' | 'linear_remove' | 'linear_suspend' | 'linear_reactivate' | 'linear_cancel_invite' | 'update_issue' | 'update_issues' | 'linear_batch' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder' | 'save_routine' | 'ask_people' | 'withdraw_question' | 'send_idea' | 'meeting_create' | 'meeting_update' | 'meeting_cancel';
 
 /** What the action log counts and records: the kinds of cards, and a task the app deletes without a card. */
 export type LoggedKind = PendingKind | 'delete_issue';
@@ -1020,6 +1021,8 @@ export interface Store extends ReminderStore {
   readonly skills: SkillStore;
   /** The work Rais does at a set time. */
   readonly routines: RoutineStore;
+  /** The questions people send through Rais, and their answers. */
+  readonly questions: QuestionStore;
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
   /** Removes an action whose card could not be posted. */

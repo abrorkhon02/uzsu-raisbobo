@@ -1,9 +1,9 @@
 // Asking Rais from a Notion page without leaving it: the button at selected words, the one field, and the note that says
 // where the question stands. The question goes to the main chat. Nothing typed here is stored or logged.
 
-import { el, icon } from './common.js?v=98a0073fd3a5';
+import { el, icon } from './common.js?v=2f7bc57fc039';
 import { farewell } from './motion.js?v=ffc0f527e727';
-import { quotedIn, quoteOf, selectionPop } from './quote.js?v=5ca4893cb3c4';
+import { quotedIn, quoteOf, selectionPop } from './quote.js?v=2dbdaa3ddb73';
 
 /** How long "Sent to Rais" stands before Ask Rais returns. */
 const SENT_MS = 4000;

@@ -17,6 +17,7 @@ import {
   type ImageType,
 } from '../model/files';
 import { logError, type Logger } from '../logger';
+import type { QuestionFile, TurnQuestionFile } from '../questions/types';
 import { VOICE_MARKER } from '../memory/constants';
 import { truncate, truncateMiddle, type Pick as PickLine } from '../text';
 
@@ -135,6 +136,45 @@ function fileOf(message: FileBearer): Candidate | null {
   const reason = documentRefusal(document);
   if (reason !== null) return { kind: 'unsupported', reason };
   return { kind: 'text', fileId: document.file_id, size: document.file_size, name: document.file_name ?? '' };
+}
+
+/**
+ * The files of a turn's messages as a question may take them along, by the id Telegram keeps them under. A GIF, a
+ * sticker and a file that is never read are none. Photos have no name of their own and are told apart by number.
+ */
+export function questionFilesOf(candidates: readonly Candidate[]): QuestionFile[] {
+  let photos = 0;
+  return candidates.flatMap((candidate) => {
+    if (isStill(candidate) || candidate.kind === 'unsupported' || candidate.origin === undefined) return [];
+    const { name } = candidate.origin;
+    const shownName = name === 'photo' ? `Photo${(photos += 1) === 1 ? '' : ` ${photos}`}.jpg` : name;
+    return [{ fileId: candidate.fileId, name: shownName, kind: candidate.kind, size: candidate.size ?? 0 }];
+  });
+}
+
+/** The file of a message as an answer takes it. Rais never reads it, so a PDF is known by its type or by its name. */
+export function answerCandidate(message: Message): Candidate | null {
+  const candidate = candidateOf(message);
+  const { document } = message;
+  if (candidate === null || document === undefined || isStill(candidate) || candidate.kind === 'image' || !/\.pdf\s*$/i.test(document.file_name ?? '')) return candidate;
+  return { kind: 'pdf', fileId: document.file_id, size: document.file_size, origin: candidate.origin };
+}
+
+/**
+ * Whether a file is of a kind Rais takes, told without its bytes: an image or a PDF by its declared type, any other
+ * document by the ending of its name. For a file Rais keeps and never reads.
+ */
+export function takenByName(message: Message, candidate: Candidate): boolean {
+  return candidate.kind === 'image' || candidate.kind === 'pdf' || (candidate.kind === 'text' && (readFormatOf(candidate.name) !== null || isHeicDocument(message.document!)));
+}
+
+/** An uploaded file as a question may take it along, with its bytes until Telegram holds it; none when they were not kept. */
+export function questionUpload(file: UploadedFile): TurnQuestionFile[] {
+  if (file.bytes === undefined) return [];
+  // A picture converted to JPEG goes out as one.
+  const converted = file.kind === 'image' && file.source !== undefined;
+  const name = converted ? `${file.name.replace(/\.[^.]*$/, '')}.jpg` : file.name;
+  return [{ name: name === '' ? 'File' : name, kind: file.kind, size: file.bytes.byteLength, bytes: file.bytes }];
 }
 
 /** Whether a message carries a photo, a document, a GIF or a sticker, so its caption (none for a sticker) is the question. */
@@ -438,11 +478,16 @@ export async function checkFile(claim: FileClaim, bytes: Uint8Array, tier: 'exec
   return refused === null ? { kind: 'pdf', pages } : { ...refused, bytes: size };
 }
 
-/** A file uploaded in the web chat, checked. `name` is cleaned and cut, '' when the page sent none. Of a file read into text only the text is kept. */
-export type UploadedFile = { name: string } & (CheckedImage | (Extract<CheckedFile, { kind: 'pdf' }> & { bytes: Uint8Array }) | Extract<CheckedFile, { kind: 'text' }>);
+/**
+ * A file uploaded in the web chat, checked. `name` is cleaned and cut, '' when the page sent none. Of a file read into
+ * text only the text is kept, and the file itself for somebody who may send it with a question.
+ */
+export type UploadedFile = { name: string } & (CheckedImage | (Extract<CheckedFile, { kind: 'pdf' }> & { bytes: Uint8Array }) | (Extract<CheckedFile, { kind: 'text' }> & { bytes?: Uint8Array }));
 
-export function uploadedFile(checked: CheckedFile, name: string, bytes: Buffer): UploadedFile {
-  return checked.kind === 'pdf' ? { ...checked, name, bytes } : { ...checked, name };
+export function uploadedFile(checked: CheckedFile, name: string, bytes: Buffer | null): UploadedFile {
+  if (checked.kind === 'image') return { ...checked, name };
+  if (checked.kind === 'pdf') return { ...checked, name, bytes: bytes! };
+  return { ...checked, name, ...(bytes === null ? {} : { bytes }) };
 }
 
 /** Base64 of bytes, read where they are. */

@@ -86,7 +86,7 @@ export class WaitingFiles {
     upload.file = file;
     upload.bytes = file.kind === 'image' ? Math.max(sent, file.bytes.byteLength) : sent;
     // A character of a string takes up to two bytes.
-    upload.room = file.kind === 'text' ? file.text.length * 2 : file.bytes.byteLength;
+    upload.room = (file.bytes?.byteLength ?? 0) + (file.kind === 'text' ? file.text.length * 2 : 0);
     upload.until = this.now() + WAIT_MS;
     // The timer frees the memory when no later call does; the clock alone decides whether a file is gone.
     setTimeout(() => this.prune(), WAIT_MS + 1000).unref();
@@ -257,11 +257,14 @@ async function admitUpload(deps: UploadDeps, userId: number, input: UploadInput,
   const noRoomToGrow = claim.kind === 'heic' ? deps.waiting.reserve(upload, Math.max(length, MAX_JPEG_BYTES)) : null;
   if (noRoomToGrow === 'busy') return { kind: 'busy' };
   if (noRoomToGrow !== null) return { kind: 'file_refused', refusal: noRoomToGrow };
+  // The reader takes the buffer of a file it reads into text, so the file itself is kept in a copy, and only for
+  // somebody who may send it with a question: members ask none.
+  const kept = claim.kind !== 'text' ? bytes : tier === 'member' ? null : Buffer.from(bytes);
   const checked = await checkFile(claim, bytes, tier === 'exec' ? 'exec' : 'member', { person: userId, logger: deps.logger, signal });
   if (signal.aborted) return { kind: 'files_gone' };
   if ('reason' in checked) return { kind: 'file_refused', refusal: checked };
   const name = fileLabel(sentName);
-  deps.waiting.fill(upload, uploadedFile(checked, name, bytes), length);
+  deps.waiting.fill(upload, uploadedFile(checked, name, kept), length);
   const file: FileFacts = {
     kind: checked.kind,
     bytes: length,

@@ -47,7 +47,9 @@ export function caller(initData) {
   return async (path, fields, signal, keepalive) => {
     try {
       // `keepalive` lets the call go out while the page is closing.
-      const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ initData, ...fields }), signal, ...(keepalive ? { keepalive: true } : {}) });
+      // This page draws the line about waiting questions under an answer, so a send may take the day's one.
+      const headers = { 'content-type': 'application/json', ...(path === '/api/chat/send' ? { 'x-mention-line': '1' } : {}) };
+      const response = await fetch(path, { method: 'POST', headers, body: JSON.stringify({ initData, ...fields }), signal, ...(keepalive ? { keepalive: true } : {}) });
       let body = null;
       try {
         body = await response.json();

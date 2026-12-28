@@ -2,8 +2,8 @@
 // lists hold, then the part of the page that shows it. A pick carries kind and id, or the words of a search. A name the
 // server told is shown and never sent, stored or logged.
 
-import { el, feedbackWords, icon } from './common.js?v=98a0073fd3a5';
-import { openLink, webAddress } from './links.js?v=1d2b670e0d79';
+import { el, feedbackWords, icon } from './common.js?v=2f7bc57fc039';
+import { openLink, webAddress } from './links.js?v=f77ae4bfa27e';
 import { takeOff } from './motion.js?v=ffc0f527e727';
 
 export { feedbackWords };

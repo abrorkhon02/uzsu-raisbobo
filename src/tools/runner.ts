@@ -31,14 +31,18 @@ import { chatRoster, groupsNamedIn, NAMED_CHAT_PROBLEMS, resolveNamedChat, type 
 import { BOT_LABEL, isThreadLabel, MEMORY_DAYS, MEMORY_MS, type ChatMemory, type RecalledMessage } from '../memory/chatMemory';
 import type { MemoryAsker } from '../memory/memoryAccess';
 import { OTHER_CHAT_RULE } from '../model/prompt';
-import { joinOrigins, type BoundTo } from '../pages/pageAccess';
-import { askerOf, changeNotes, mayChangeNotes, takeBackNotes, NOTE_TURN_REFUSAL, NOTES_CLOSED, NOTES_FAILED } from '../notes/noteTools';
+import { joinOrigins, onlyFor, type BoundTo } from '../pages/pageAccess';
+import { askerOf, changeNotes, inOwnPrivateChat, mayChangeNotes, takeBackNotes, NOTE_TURN_REFUSAL, NOTES_CLOSED, NOTES_FAILED } from '../notes/noteTools';
 import type { BriefFacts } from '../skills/briefRoutine';
 import { listRoutines, mayPlanRoutines, routineCardOf, stopRoutine, type RoutineCall } from '../skills/routineTools';
 import type { RoutineDeps } from '../skills/saveRoutine';
 import type { Note, NoteChange } from '../notes/types';
 import { asksForReminder } from '../reminders/words';
 import { partHolders, withoutMainTasks } from '../reminders/sharedTasks';
+import { dailyQuestions, type QuestionRole } from '../questions/rules';
+import type { QuestionFile, TurnQuestionFile } from '../questions/types';
+import type { QuestionSender } from '../questions/sender';
+import { changeQuestion, draftQuestion, listQuestions, QUESTION_UNCHECKED } from '../questions/tools';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
 import type { MeantCard } from '../services/corrections';
@@ -62,6 +66,7 @@ import { countEmptyLookup } from './emptyLookups';
 import { detailsNote, fitLabels, namedColumn, NewTaskColumns, proposableLabels, resolveState, type Lacking } from './newTask';
 import { GUEST_CHECK_FAILED, guestMeetings, NOT_A_GUEST } from './guestMeetings';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
+import { questionLeftOut } from '../copy';
 import { CARD_MARGIN } from '../services/batchPages';
 import { cardPlain, cardText, factSource, isTaskWithParts, maskEmail, type ActionPayload, type BatchPayload, type BatchStep, type InvitePayload } from './actions';
 import { inviteRight, type Invitee } from '../linear/peopleFacts';
@@ -224,6 +229,8 @@ export interface TurnFiles {
 export interface TurnFacts {
   /** Set only in a private Telegram chat. */
   chatFiles?: TurnFiles;
+  /** The files of the turn's messages, which a question to people may take along; only their names are the model's. */
+  questionFiles?: readonly TurnQuestionFile[];
   /** open_my_details posted the form's button, so no note about missing details follows the answer. */
   formButtonPosted?: boolean;
   messageId: number;
@@ -398,7 +405,7 @@ export interface TeamScope {
 }
 
 /** Tools that write at once, without a confirmation card, and the one that keeps the person's own words. */
-const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'set_routine', 'stop_routine', 'forget_message', 'status_round']);
+const FILE_TURN_REFUSED: ReadonlySet<string> = new Set(['set_reminder', 'cancel_reminder', 'set_routine', 'stop_routine', 'forget_message', 'status_round', 'change_question']);
 
 /** What the model hears back for a tool its turn did not offer and the person may not know about; it names no tool. */
 export const TOOL_NOT_OFFERED = 'This tool is not available here.';
@@ -409,6 +416,15 @@ export const FOLLOW_UP_TURN_REFUSAL =
 
 /** What the model hears back for any tool outside SCHEDULED_TOOLS in a question that runs by itself. */
 export const SCHEDULED_TURN_REFUSAL = 'Not done: a question that runs by itself only looks things up. Nothing was changed or sent. Answer with what you found.';
+
+/** What the model hears back for ask_people; each says that there is no card. */
+export const QUESTION_PRIVATE_ONLY = 'Not proposed: a question is asked only in the private chat with Rais or in the app. Tell the person to ask there.';
+const QUESTION_NOT_ASKED = 'Not proposed: only what the person asks in their own words is sent to people. Nothing was sent.';
+const QUESTION_NOT_FOR_THEM = 'Not proposed: only leadership, execs and officers ask people questions through Rais. Nothing was sent.';
+const QUESTION_FAILED = 'Not proposed: the question could not be prepared. Tell the person to try again later.';
+/** What the model hears back for list_questions and change_question. */
+export const QUESTIONS_PRIVATE_ONLY = 'Not shown: questions and their answers are read and changed only in the private chat with Rais or in the app. Tell the person to ask there.';
+const QUESTIONS_FAILED = 'The questions could not be read or changed just now. Tell the person to try again later.';
 
 /** What the model hears back for a routine tool outside `mayPlanRoutines`. */
 export const ROUTINE_TURN_REFUSAL = 'Not done: routines are set only in the main private chat with Rais or in a chat of the app, and by leadership. Nothing was changed. Tell the person to ask there.';
@@ -421,7 +437,7 @@ const OWN_COUNTRY = 'Nobody can change the country of their own entry in the peo
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
 
 /** The tools whose card invites or emails people: none in a turn of a bare tag under somebody else's words. */
-const TAGGED_REFUSED: ReadonlySet<string> = new Set(['linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting']);
+const TAGGED_REFUSED: ReadonlySet<string> = new Set(['ask_people', 'change_question', 'linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting']);
 
 /** What the model hears back for one of them. */
 export const TAGGED_TURN_REFUSAL =
@@ -804,7 +820,7 @@ export interface ToolRunnerOptions {
   /** The people register behind find_people and update_person. */
   store: Store;
   /** Telegram API for the status round messages posted into topics. */
-  api: Pick<Api, 'sendMessage'>;
+  api: Pick<Api, 'sendMessage' | 'sendDocument' | 'sendChatAction'>;
   clock: Clock;
   logger: Logger;
   /** The synced Notion pages; absent when Notion is not configured. */
@@ -823,6 +839,11 @@ export interface ToolRunnerOptions {
   groupLinearTeams?: (chatId: number) => readonly string[] | null;
   /** The branch of a group chat in the access register; null or absent, a name is matched without a branch preference there. */
   groupCountry?: (chatId: number) => 'DE' | 'UK' | null;
+  /** Who somebody is for a question, asked now; null when it could not be asked. Absent, nobody asks. */
+  questionRole?: (userId: number) => Promise<QuestionRole | null>;
+  /** How the question tools name people, and the send run after one of them changed a question. */
+  questions?: Pick<QuestionSender, 'nameOf'>;
+  questionsChanged?: () => void;
   /** The team groups of the access register; absent, nobody is found by their details form without a register entry. */
   teamChats?: readonly number[];
   /** Reaches Google for read_google_file; tests pass a fake. Default: the global fetch. */
@@ -935,6 +956,8 @@ export class ToolRunner {
     if (CALENDAR_TOOL_NAMES.has(name)) return MEETINGS_OFF;
     if (name === 'search_mail' || name === 'get_mail') return this.options.mail ? NO_MAILBOX : MAIL_OFF;
     if (name === 'open_my_details' || name === 'list_missing_details') return DETAILS_OFF;
+    if (name === 'ask_people') return inOwnPrivateChat(context) ? null : QUESTION_PRIVATE_ONLY;
+    if (name === 'list_questions' || name === 'change_question') return inOwnPrivateChat(context) ? null : QUESTIONS_PRIVATE_ONLY;
     if (name === 'propose_idea') return IDEA_OFF_REFUSAL;
     if (name === 'propose_feedback') return FEEDBACK_OFF;
     if (name === 'ask_code') return CODE_OFF;
@@ -1012,6 +1035,9 @@ export class ToolRunner {
     try {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (ROUTINE_TOOL_NAMES.has(name)) return await this.routineTool({ name, input: parsed.data } as RoutineCall, context);
+      if (name === 'ask_people') return await this.askPeople(parsed.data as ToolInput<'ask_people'>, context);
+      if (name === 'list_questions') return await this.listQuestions(parsed.data as ToolInput<'list_questions'>, context);
+      if (name === 'change_question') return await this.changeQuestion(parsed.data as ToolInput<'change_question'>, context);
       if (name === 'propose_idea') return await this.ideaTool(parsed.data as ToolInput<'propose_idea'>, context);
       if (name === 'propose_feedback') return await this.feedbackTool(parsed.data as ToolInput<'propose_feedback'>, context);
       if (name === 'open_my_details') return await this.openDetails(context);
@@ -1054,6 +1080,8 @@ export class ToolRunner {
       if (name === 'poll_results' || name === 'poll_non_voters' || POLL_WRITE_TOOLS.has(name)) return fail(POLL_STORE_FAILED);
       if (REMINDER_TOOL_NAMES.has(name)) return fail(REMINDER_STORE_FAILED);
       if (ROUTINE_TOOL_NAMES.has(name)) return fail(ROUTINE_STORE_FAILED);
+      if (name === 'ask_people') return fail(QUESTION_FAILED);
+      if (name === 'list_questions' || name === 'change_question') return fail(QUESTIONS_FAILED);
       if (name === 'propose_idea') return fail(IDEA_STORE_FAILED);
       if (name === 'propose_feedback') return fail(FEEDBACK_FAILED);
       if (name === 'open_my_details' || name === 'list_missing_details') return fail(DETAILS_STORE_FAILED);
@@ -2360,6 +2388,74 @@ export class ToolRunner {
     if (result.state === 'line') return { ...ok({}), fixedReply: result.text };
     if (turn !== undefined) turn.cards = { ...turn.cards, posted: (turn.cards?.posted ?? 0) + 1 };
     return { ...ok({ card: 'shown' }), fixedReply: '' };
+  }
+
+  /** ask_people: the card of a question (`draftQuestion`). Everything is asked again at the press. */
+  private async askPeople(input: ToolInput<'ask_people'>, context: ToolContext): Promise<ToolOutcome> {
+    const { store, clock, people, linear, api, logger, questionRole } = this.options;
+    if (!inOwnPrivateChat(context)) return fail(QUESTION_PRIVATE_ONLY);
+    if ((context.turn?.askerText ?? '').trim() === '') return fail(QUESTION_NOT_ASKED);
+    const asker = await questionRole?.(askerOf(context));
+    if (asker === undefined || asker === null) return fail(QUESTION_UNCHECKED);
+    if (dailyQuestions(asker.rank) === 0) return fail(QUESTION_NOT_FOR_THEM);
+
+    const held: TurnQuestionFile[] = [...(await this.filesOfCard(context)), ...(context.turn?.questionFiles ?? [])];
+    const draft = await draftQuestion({ store, clock, people, linear, api, logger, role: questionRole! }, asker, input, held);
+    if ('refused' in draft) return { ...fail(draft.refused), ...(draft.badCall === true ? { badCall: true } : {}) };
+    const { files, leftOut } = draft;
+    const outcome = await this.post(
+      { kind: 'ask_people', askerName: context.tier === 'exec' ? context.asker.name : '', text: input.text, people: draft.people, files, ...(leftOut.length === 0 ? {} : { leftOut }) },
+      context,
+    );
+    if (outcome.isError) return outcome;
+    return ok({ ...(JSON.parse(outcome.content) as object), ...(files.length === 0 ? {} : { files: files.map(({ name }) => name) }), ...(leftOut.length === 0 ? {} : { left_out: leftOut.map(questionLeftOut) }) });
+  }
+
+  /** list_questions: the person's own questions with their answers, and those waiting for them. */
+  private async listQuestions(input: ToolInput<'list_questions'>, context: ToolContext): Promise<ToolOutcome> {
+    const { store, questions } = this.options;
+    if (!inOwnPrivateChat(context)) return fail(QUESTIONS_PRIVATE_ONLY);
+    if (questions === undefined) return fail(QUESTIONS_FAILED);
+    const listed = await listQuestions({ store, nameOf: (userId) => questions.nameOf(userId) }, askerOf(context), input.question);
+    if (listed === null) return fail('There is no such question of this person.');
+    const turn = context.turn;
+    // From here on the turn holds what other people typed: no ping and no invite runs on it.
+    if (turn !== undefined && (listed.waiting_for_you.length > 0 || listed.asked.some((question) => question.answers.length > 0))) {
+      turn.othersText = true;
+      turn.inviteEligible = false;
+      closePings(turn.pings);
+    }
+    // Other people's answers are for the asker alone, and so is whatever Rais makes of them.
+    if (turn !== undefined && listed.asked.some((question) => question.answers.length > 0)) turn.quoted = joinOrigins(turn.quoted, onlyFor(askerOf(context)));
+    return ok(listed);
+  }
+
+  /** change_question: close and send again act at once for the asker's own question; withdraw, which deletes, asks on a card. */
+  private async changeQuestion(input: ToolInput<'change_question'>, context: ToolContext): Promise<ToolOutcome> {
+    const { store, clock, people, linear, questions } = this.options;
+    if (!inOwnPrivateChat(context)) return fail(QUESTIONS_PRIVATE_ONLY);
+    if (questions === undefined) return fail(QUESTIONS_FAILED);
+    const { turn } = context;
+    const words = { othersText: turn?.othersText === true, said: [turn?.askerText, turn?.askedBefore] };
+    const done = await changeQuestion({ store, clock, people, linear, nameOf: (userId) => questions.nameOf(userId) }, askerOf(context), input, words);
+    if ('refused' in done) return fail(done.refused);
+    if ('withdraw' in done) {
+      return this.post({ kind: 'withdraw_question', askerName: context.tier === 'exec' ? context.asker.name : '', questionId: done.withdraw.id, text: done.withdraw.text }, context);
+    }
+    this.options.questionsChanged?.();
+    if ('closed' in done) return { ...ok({ status: 'closed', note: 'The answers go to the person in one message.' }), changed: 'the question was closed' };
+    return { ...ok({ status: 'sending', to: done.sending }), changed: `the question is being sent again to ${done.sending.join(', ')}` };
+  }
+
+  /** The files of the question card this message changes, which its new version keeps. */
+  private async filesOfCard(context: ToolContext): Promise<readonly QuestionFile[]> {
+    const changes = context.turn?.changes;
+    if (changes !== undefined) return changes.questionFiles ?? [];
+    const meant = context.turn?.meant;
+    if (meant?.by === 'reply') return meant.cardId !== null && context.replyMeans !== 'own_request' && meant.payload.kind === 'ask_people' ? meant.payload.files : [];
+    if (meant?.by !== 'words') return [];
+    const card = await this.sentCard(context);
+    return card?.id === meant.cardId && card.payload.kind === 'ask_people' ? card.payload.files : [];
   }
 
   /** propose_idea, every tier: posts the card that sends the idea on the press, one card for a request. */

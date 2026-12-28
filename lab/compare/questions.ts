@@ -111,4 +111,5 @@ export const COMPARE_QUESTIONS: readonly CompareQuestion[] = [
   ask('people-officer', 'bahrom', 'en', 'none', 'make a poll in Lab Leadership DE: Saturday or Sunday for the planning day?', {
     sees: 'No card. Only leadership can post a poll.',
   }),
+  ask('questions-ask', 'anora', 'en', 'ask_people', 'ask Jahon whether the Friday rehearsal works for him'),
 ];

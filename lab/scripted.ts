@@ -78,6 +78,7 @@ function answer(params: Params): Anthropic.Message {
   const question = questionOf(params);
   if (/\bfail\b/i.test(question)) throw new Error('the scripted model was asked to fail');
   if (/\blong\b/i.test(question)) return text(LONG);
+  if (/\bask\b/i.test(question)) return tool('ask_people', { text: 'Does this hall plan work for the Spring Festival?', people: ['Malika', 'Bahrom Mashqov'] });
   if (/\btask\b/i.test(question)) {
     if (params.tools?.some((each) => 'name' in each && each.name === 'create_issue') !== true) return text('Tasks can only be made by the team. Write to the operations team and they will add it.');
     return tool('create_issue', { team: 'OPS', title: 'Ask the hall for a site plan', description: 'The permit office needs it for the courtyard.', due_date: dayAt(new Date(), 5), priority: 'high' });

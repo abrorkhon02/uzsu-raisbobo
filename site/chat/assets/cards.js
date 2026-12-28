@@ -1,10 +1,10 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=908f04a7ad34';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=ac8f291b155f';
 import { kit, rehome } from './draw.js?v=69b85c810ad8';
-import { ACCESS_DONE, iconOf, itemNodes, measure, metaOf, placeResults, sayOf, shortOf, yesOf } from './items.js?v=89d82a2c5eaa';
-import { linkAttributes, webAddress } from './links.js?v=1d2b670e0d79';
-import { berlin, whenOf } from './routines.js?v=932970d1be45';
+import { ACCESS_DONE, iconOf, itemNodes, measure, metaOf, placeResults, sayOf, shortOf, yesOf } from './items.js?v=1a31bbb42a1e';
+import { linkAttributes, webAddress } from './links.js?v=f77ae4bfa27e';
+import { berlin, whenOf } from './routines.js?v=c26191dd7ce6';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
 
 /** Taps are ignored while a card is on its way, so a double tap never answers the next one. */
@@ -47,7 +47,7 @@ const DONE = {
   add_comment: 'Comment added in Linear', linear_invite: 'Person added in Linear', save_fact: 'Saved to the knowledge base', forget_message: 'Message forgotten',
   update_person: 'People register updated', notion_create_page: 'Page saved in Notion', notion_append: 'Added to a Notion page', notion_remove_text: 'Removed from a Notion page', notion_change_text: 'Text changed on a Notion page', notion_update_property: 'Notion page changed',
   create_poll: 'Poll posted', close_poll: 'Poll closed', pin_message: 'Message pinned', unpin_message: 'Message unpinned', chat_reminder: 'Reminder set',
-  save_routine: 'Routine saved', send_idea: 'Idea sent to the developer', meeting_create: 'Meeting added to Google Calendar', meeting_update: 'Meeting changed in Google Calendar', meeting_cancel: 'Meeting cancelled',
+  save_routine: 'Routine saved', ask_people: 'Question sent', withdraw_question: 'Question withdrawn', send_idea: 'Idea sent to the developer', meeting_create: 'Meeting added to Google Calendar', meeting_update: 'Meeting changed in Google Calendar', meeting_cancel: 'Meeting cancelled',
 };
 const TRIED = new Set(['done', 'failed', 'unconfirmed']);
 const PLACES = [[/Linear/, ' in Linear'], [/Notion/, ' in Notion'], [/meeting/i, ' in Google Calendar']];
@@ -69,6 +69,8 @@ const idle = (item) => item.results?.[0]?.did === 'nothing';
 const wordOf = (item) => {
   const did = item.results?.[0]?.did;
   if (did !== undefined) return DID[did];
+  // A question says to how many it was sent.
+  if (item.kind === 'ask_people' && item.results?.[0]?.state === 'done') return item.results[0].sentence?.replace(/\.$/, '') ?? DONE.ask_people;
   const part = item.parts?.[0];
   const acts = [part, ...(part?.facts ?? [])].map((said) => said?.act).filter((act) => act !== undefined);
   if (item.kind === 'linear_invite' && acts.length > 0) return acts.includes('invite') ? 'Invited' : 'Added';
@@ -310,15 +312,19 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   const carousel = (record, fresh) => {
     const entries = slideItems(record);
     const many = entries.length > 1;
-    const frame = `${record.shown} ${[...record.full].join()} ${JSON.stringify(entries.map(({ key, part }) => [key, part.what, part.title, part.text, part.facts]))} ${JSON.stringify(entries.map(({ card }) => noteText(card)))}`;
+    const frame = `${record.shown} ${[...record.full].join()} ${JSON.stringify(entries.map(({ key, part, card }) => [key, part.what, part.title, part.text, part.facts, card.question !== undefined]))} ${JSON.stringify(entries.map(({ card }) => noteText(card)))}`;
     if (fresh || record.frame !== frame) {
       record.frame = frame;
       record.slides = entries.map(({ card, part, key }) => {
         const box = make('div', { class: 'answer' });
         const routine = card.kind === 'save_routine';
         // A routine card says when it runs under its words, in place of the facts of other cards.
-        const head = [...(routine && !part.what.startsWith('Change') ? [] : [words('p', { class: 'where' }, part.what)]), titled('h3', {}, card.kind, part.title)];
-        const told = detail(card.kind, routine ? { ...part, facts: [] } : part, key, record.full.has(key));
+        // A question card can still be changed in whom it asks and its files, in place of its facts.
+        const question = card.question !== undefined && act.questionBody !== undefined;
+        const head = question
+          ? [act.questionKind(), titled('h3', { class: part.title.length > 140 ? 'qcardtitle long' : 'qcardtitle' }, card.kind, part.title)]
+          : [...(routine && !part.what.startsWith('Change') ? [] : [words('p', { class: 'where' }, part.what)]), titled('h3', {}, card.kind, part.title)];
+        const told = question ? [act.questionBody(card)] : detail(card.kind, routine ? { ...part, facts: [] } : part, key, record.full.has(key));
         const node = make('div', { class: routine ? 'slide routine' : 'slide', role: 'group', tabindex: '-1' }, ...head, ...told, ...(routine ? whenOfCard(card, part) : []), ...noteOf(card), box);
         return { node, box, sig: '', placed: '' };
       });
@@ -334,6 +340,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     entries.forEach((entry, at) => {
       const slide = record.slides[at];
       const { state } = entry.card;
+      if (entry.card.question !== undefined) act.questionBody?.(entry.card, state !== 'waiting' || busyOf(entry.card));
       // Only the facts are drawn anew, so that a field in use on another card stays.
       const results = placeResults(entry.card, entry.part);
       const placed = results === null ? '' : JSON.stringify(results);
@@ -354,7 +361,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       slide.sig = sig;
       slide.box.replaceChildren(...answer(record, entry));
       slide.box.classList.toggle('told', slide.box.querySelector('.unskipped') !== null);
-      const input = slide.box.querySelector('input');
+      const input = slide.box.querySelector('input[data-part]');
       if (input !== null) input.value = record.drafts.get(entry.key) ?? '';
       if (changed) fade(slide.box.firstElementChild, 200);
     });
@@ -378,7 +385,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   };
   /** What a field's words and its card's change allow, set on the nodes that are there: the field may be in use. */
   const sync = (record, root, item) => {
-    const input = root.querySelector('input');
+    const input = root.querySelector('input[data-part]');
     if (input === null) return;
     const typed = input.value.trim() !== '';
     root.querySelector('.snd').hidden = !typed;
@@ -473,7 +480,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       const fresh = row.sig === '';
       row.sig = sig;
       row.body.replaceChildren(...(opened ? [...detail(item.kind, part, key, record.full.has(key)), field(key, false)] : []));
-      const input = row.body.querySelector('input');
+      const input = row.body.querySelector('input[data-part]');
       if (input !== null) input.value = record.drafts.get(key) ?? '';
       if (opened && fresh) fade(row.body, 200);
     }

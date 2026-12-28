@@ -1650,8 +1650,8 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 @media (hover:hover) and (pointer:fine){.merow:hover{background:var(--hover)}}
 .merow.on{background:var(--mark)}
 /* Settings, Notion pages or My tasks is what is on screen, so no chat is marked beside it. */
-.drawer:has(>:is(.merow,.pagesrow,.tasksrow).on) :is(.mainrow.on,.trow.on){--fill:var(--card)}
-.drawer:has(>:is(.merow,.pagesrow,.tasksrow).on) .trow.on{--fill:transparent}
+.drawer:has(>:is(.merow,.pagesrow,.tasksrow,.questionsrow).on) :is(.mainrow.on,.trow.on){--fill:var(--card)}
+.drawer:has(>:is(.merow,.pagesrow,.tasksrow,.questionsrow).on) .trow.on{--fill:transparent}
 @media (prefers-reduced-motion:reduce){
   .mempop .popm,.dlg{animation:fadeIn .12s linear both}
   .sw,.sw::after{transition:none}
@@ -1893,11 +1893,11 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 }
 
 /* The rows of Notion pages and My tasks in the side menu, then Notion pages: the front with its search and tiles, and the groups */
-.ui :is(.pagesrow,.tasksrow){display:flex;align-items:center;gap:10px;flex:none;width:100%;height:48px;margin-bottom:var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);font:500 17px/22px var(--sans);text-align:left;cursor:pointer}
-:is(.pagesrow,.tasksrow) .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;margin-right:0;color:var(--muted)}
-@media (hover:hover) and (pointer:fine){.ui :is(.pagesrow,.tasksrow):hover{background:var(--hover)}}
-.ui :is(.pagesrow,.tasksrow).on{background:var(--mark)}
-.ui .pagesrow:has(+.tasksrow){margin-bottom:0}
+.ui :is(.pagesrow,.tasksrow,.questionsrow){display:flex;align-items:center;gap:10px;flex:none;width:100%;height:48px;margin-bottom:var(--s2);padding:0 var(--s3) 0 10px;border:0;border-radius:16px;background:none;color:var(--text);font:500 17px/22px var(--sans);text-align:left;cursor:pointer}
+:is(.pagesrow,.tasksrow,.questionsrow) .pic{display:grid;place-items:center;flex:none;width:36px;height:36px;margin-right:0;color:var(--muted)}
+@media (hover:hover) and (pointer:fine){.ui :is(.pagesrow,.tasksrow,.questionsrow):hover{background:var(--hover)}}
+.ui :is(.pagesrow,.tasksrow,.questionsrow).on{background:var(--mark)}
+.ui :is(.pagesrow,.tasksrow):has(+:is(.tasksrow,.questionsrow)){margin-bottom:0}
 .tasksrow .count{margin-left:auto;color:var(--muted);font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
 .pgpage{--tile-ink:#1a1a1a;--tile-muted:#4a4a4a;--tile-box:#ffffff}
 .pgpage .t1{--tone:#ffe3d3}
@@ -2104,3 +2104,68 @@ button.pgtogarrow::after{content:"";position:absolute;inset:-8px}
 /* The line over the composer stands above every page; here it would lie on the field or the note. */
 #root:has(>.pgpage:is(.asking,.noted):not([hidden])) .composer .note{visibility:hidden}
 @media (hover:hover) and (pointer:fine){.ui .pghero:hover{background:color-mix(in srgb,var(--tile-ink) 4%,var(--card))}.ui .pgtile:hover{background:color-mix(in srgb,var(--tile-ink) 6%,var(--tone))}.ui .pgrow:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}}
+
+/* Questions: the list, one question and what a question card can still be changed in. */
+.ui .tktitle.qlisttitle{display:flex;align-items:center;gap:10px}
+.tktitle.qlisttitle svg{flex:none}
+.qpage .qslot{display:flex;flex-direction:column;min-height:0;padding-bottom:var(--s2)}
+.qpage .qslot:has(>.rempty,>.mcenter){flex:1}
+.qpage .qslot>.mloading{margin-top:var(--s4)}
+.qpage .qslot>.tkgroup{flex:none;margin:0;list-style:none}
+.qcard{display:flex;gap:12px;margin-top:12px;padding:16px 14px;border-radius:18px;background:var(--card)}
+.qsign{flex:none;margin-top:1px}
+.qbody{min-width:0;flex:1}
+.ui .qfrom{display:block;color:var(--muted);font:400 14px/20px var(--sans);overflow-wrap:anywhere}
+.qfrom b{color:var(--text);font-weight:700}
+.ui .qrowtext{display:block;margin-top:4px;font:700 21px/27px var(--sans);letter-spacing:-.018em;overflow-wrap:anywhere;text-wrap:balance}
+.ui .answerbtn{height:44px;margin-top:14px;padding:0 28px;border:0;border-radius:22px;background:var(--accent);color:var(--on-accent);font:600 15px/20px var(--sans);cursor:pointer}
+.ui .mb.answerbtn{background:color-mix(in srgb,var(--text) 10%,var(--card));color:var(--text);border-radius:22px}
+.ui .qmine{display:block;width:100%;padding:12px 0;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
+.qmine+.qmine{border-top:1px solid var(--line)}
+.ui .qmine .qrowtext{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin:0 0 2px;overflow:hidden;font:600 16px/22px var(--sans);letter-spacing:0}
+.qkind{display:flex;align-items:center;flex-wrap:wrap;column-gap:8px;font:400 14px/20px var(--sans);overflow-wrap:anywhere}
+.qkind svg{flex:none}
+.qkind b{font-weight:700}
+.qkind span{margin-left:-4px;color:var(--muted);min-width:0}
+.qdetail .qkind{margin-top:var(--s2)}
+.ui .qtitle{margin-top:10px;font:700 32px/37px var(--sans);letter-spacing:-.018em;overflow-wrap:anywhere;text-wrap:balance;white-space:pre-line}
+.ui .qtitle.long{font-size:21px;line-height:28px;letter-spacing:-.01em;text-wrap:pretty}
+.qfiles{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:var(--s2);margin:6px 0 2px}
+.qfiles.own{margin-top:16px}
+.ui .pend.qfile{max-width:100%;border:0;background:var(--card);color:var(--text);text-align:left;cursor:pointer}
+.ui .tkgroup .pend.qfile{background:var(--ground)}
+.qpeople{padding-block:4px}
+.qperson{display:flex;align-items:flex-start;gap:var(--s3);padding:12px 0}
+.qperson+.qperson{border-top:1px solid var(--line)}
+.qperson .tdav{margin-top:4px}
+.qname{display:block;font:700 15px/20px var(--sans);overflow-wrap:anywhere}
+.qwords{font:400 15px/21px var(--sans);white-space:pre-wrap;overflow-wrap:anywhere}
+.qowes{color:var(--muted);font:400 15px/20px var(--sans)}
+.ui .qpage .qslot>.tkgroup.qown{padding:12px 14px}
+.ui .qclosed{margin-top:var(--s4);color:var(--muted);font:400 15px/20px var(--sans)}
+.composer.qcompose{padding-inline:max(12px,calc((100% - 640px) / 2))}
+.qcompose .trayslot:not(.on)~.pill{margin-top:0}
+.ui .qcompose .go.on:disabled{cursor:default;transform:none}
+.ui .qcompose .go[aria-busy="true"]{color:transparent}
+.qcompose .go[aria-busy="true"]::before{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;border:2px solid var(--on-accent);border-right-color:transparent;animation:turn .8s linear infinite}
+.ui .turn .qkind{margin:var(--s2) 0 0}
+.ui .turn .kard.multi .qkind{padding-inline-end:124px}
+.ui .turn .slide h3.qcardtitle{margin-top:10px;font:700 28px/33px var(--sans);overflow-wrap:anywhere}
+.ui .turn .slide h3.qcardtitle.long{font-size:20px;line-height:26px}
+.qedit{min-width:0}
+.turn .facts.to{grid-template-columns:max-content minmax(0,1fr);column-gap:10px;align-items:baseline}
+.turn .facts.to dd{min-width:0}
+.ui .qto{position:relative;display:block;max-width:100%;padding:0;border:0;background:none;color:var(--text);font:400 15px/20px var(--sans);text-align:left;cursor:pointer}
+.qto::after{content:"";position:absolute;inset:-12px -6px}
+.qnames>span{display:inline-block;max-width:100%;overflow-wrap:anywhere}
+.qleft:empty{display:none}
+.cardfiles{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s3);margin-top:var(--s4)}
+.qcardfiles{display:flex;flex-wrap:wrap;gap:var(--s3);min-width:0;max-width:100%}
+.qcardfiles:empty{display:none}
+.qcardfiles .pend{max-width:100%;background:var(--ground)}
+.ui .turn .kard .qedit button:disabled{opacity:.4}
+.ui .turn .qedit>.qline{margin-top:var(--s2);color:var(--text);font:400 14px/20px var(--sans)}
+.qmention{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 14px;border-radius:18px;background:var(--card);font-family:var(--sans)}
+.qmention>svg{flex:none}
+.ui .qmention p{flex:1;min-width:0;font:400 14px/20px var(--sans);overflow-wrap:anywhere}
+.ui .qmention .mb{flex:none}

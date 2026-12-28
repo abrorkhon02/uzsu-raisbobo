@@ -409,6 +409,62 @@ model SharedTask {
   @@map("shared_tasks")
 }
 
+enum QuestionCloseReason {
+  answered
+  asker
+  time
+}
+
+enum QuestionSendState {
+  waiting
+  claimed
+  sent
+  not_reached
+}
+
+/** A question somebody sends through Rais. Its checks are in the migration. Files are names of Telegram files, never bytes. */
+model Question {
+  id           String               @id @db.Uuid
+  askerId      BigInt               @map("asker_id")
+  text         String               @db.VarChar(1000)
+  files        Json
+  createdAt    DateTime             @map("created_at") @db.Timestamptz(3)
+  closedAt     DateTime?            @map("closed_at") @db.Timestamptz(3)
+  closedWhy    QuestionCloseReason? @map("closed_why")
+  // Set before the message with the answers is sent to the asker, so that it is sent at most once.
+  endClaimedAt DateTime?            @map("end_claimed_at") @db.Timestamptz(3)
+  endSentAt    DateTime?            @map("end_sent_at") @db.Timestamptz(3)
+  // Set when the asker deleted the question: its text, files and answers are gone, and it is shown to nobody.
+  withdrawnAt  DateTime?            @map("withdrawn_at") @db.Timestamptz(3)
+  people       QuestionPerson[]
+
+  @@index([askerId, createdAt])
+  @@index([closedAt, endClaimedAt])
+  @@index([createdAt])
+  @@map("questions")
+}
+
+model QuestionPerson {
+  questionId  String            @map("question_id") @db.Uuid
+  userId      BigInt            @map("user_id")
+  state       QuestionSendState @default(waiting)
+  // The message with the question in the person's private chat.
+  messageId   Int?              @map("message_id")
+  answer      String?           @db.VarChar(4000)
+  answerFiles Json              @default("[]") @map("answer_files")
+  answeredAt  DateTime?         @map("answered_at") @db.Timestamptz(3)
+  // The Berlin day Rais last mentioned the open question to the person.
+  mentionedOn DateTime?         @map("mentioned_on") @db.Date
+  // The messages with the question's files, and the person's message that holds the answer.
+  fileMessageIds  Int[]         @default([]) @map("file_message_ids")
+  answerMessageId Int?          @map("answer_message_id")
+  question    Question          @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@id([questionId, userId])
+  @@unique([userId, messageId])
+  @@map("question_people")
+}
+
 model Ping {
   // The group message the ping belongs to.
   groupChatId    BigInt   @map("group_chat_id")

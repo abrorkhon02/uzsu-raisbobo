@@ -3,7 +3,7 @@ import { conversationTitle, writtenTitle } from '../conversationTitle';
 import { inOwnPrivateChat, mayChangeNotes } from '../notes/noteTools';
 import { restsOn } from '../notes/said';
 import type { RoutinePayload } from '../tools/actions';
-import { FOLLOW_UP_TOOLS, ROUTINE_DAYS, ROUTINE_TOOL_NAMES, SCHEDULED_TOOLS, type ToolInput } from '../tools/definitions';
+import { FOLLOW_UP_TOOLS, QUESTION_TOOL_NAMES, ROUTINE_DAYS, ROUTINE_TOOL_NAMES, SCHEDULED_TOOLS, type ToolInput } from '../tools/definitions';
 import type { ToolContext } from '../tools/runner';
 import { briefState } from './briefRoutine';
 import { clockTime, dayAndTime, EVERY_DAY, everyDays, minuteOf, shortTimes } from './due';
@@ -24,7 +24,9 @@ export function toolsOfTurn<T extends { name: string }>(context: ToolContext, to
   const { turn } = context;
   if (turn?.followUpContext !== undefined) return tools.filter(({ name }) => (FOLLOW_UP_TOOLS as ReadonlySet<string>).has(name));
   if (turn?.scheduled === true) return tools.filter(({ name }) => SCHEDULED_TOOLS.has(name));
-  return mayPlanRoutines(context) ? [...tools] : tools.filter(({ name }) => !ROUTINE_TOOL_NAMES.has(name));
+  // A question is asked in the private chat or the app, never in a group.
+  const here = inOwnPrivateChat(context) ? tools : tools.filter(({ name }) => !QUESTION_TOOL_NAMES.has(name));
+  return mayPlanRoutines(context) ? [...here] : here.filter(({ name }) => !ROUTINE_TOOL_NAMES.has(name));
 }
 
 export type RoutineCall =

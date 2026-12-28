@@ -24,14 +24,16 @@ import { placementOptions, type CardUnderChange, type Placement } from '../servi
 import type { LinearClient } from '../linear/types';
 import type { OfficerScopes } from '../linear/officerScope';
 import { pageLink, raisUrl } from '../pages/answerPages';
-import { drawnFromChats, joinOrigins } from '../pages/pageAccess';
+import { drawnFromChats, joinOrigins, onlyFor, staysWith } from '../pages/pageAccess';
+import { quotesOthers } from '../questions/words';
 import { normalizeThreadId } from '../statusRoundRules';
 import { resolveStatusReply, type StatusAudience, type StatusReply } from '../statusRound';
 import type { AnswerRank, MemberRequestOutcome, Store } from '../store/types';
 import type { SpendLedger } from '../model/spend';
 import type { Transcriber } from '../model/transcribe';
 import { isForwardedSummary, SUMMARY_FORWARD_MARKER } from '../summaries/summaryPage';
-import { truncate, type Pick, type Sleep, safeFirstName } from '../text';
+import { truncate, visibleLength, type Pick, type Sleep, safeFirstName } from '../text';
+import type { NoteTail } from './noteLines';
 import { closePings, newTurnPings, noteMeetLinks, type TurnFacts } from '../tools/runner';
 import type { KeyedLock } from '../keyedLock';
 import { createLiveStatus, type LiveStatusHandle } from './liveStatus';
@@ -49,12 +51,14 @@ import { summaryReply } from './summaryReply';
 import { changedNotes, tellNotes, type ChangedNotes } from './turnNotes';
 import { ChatFiles } from './chatFiles';
 import { fitLoaded, fitTurn, type TurnLimit } from './fitFiles';
-import { candidateOf, isForwardedCopy, carriesFile, cutNotes, declaredBytes, isStill, leftOutLine, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
+import { candidateOf, questionFilesOf, isForwardedCopy, carriesFile, cutNotes, declaredBytes, isStill, leftOutLine, precheck, prepareFile, prepareStill, requestCandidate, stillNote, totalBytesRefusal, memoryText, forwardLabel, isForwarded, isUploadedVideo, type Candidate, type FileFetcher } from './attachments';
 import { Strangers } from './strangers';
 import { carriesVoice, hearVoice, memberVoiceGate, requestVoice, voiceOf, type VoiceCandidate, type VoiceGate } from './voice';
 import { BURST_MAX_FILES, BurstCollector, type Burst, type BurstPart } from './bursts';
 import type { BotContext } from './context';
 import { messageRecorded } from './recorder';
+import { QuestionReplies, type MessageQuestions } from './questionReplies';
+import type { QuestionMention } from '../questions/sender';
 
 export interface MessageHandlerOptions {
   access: Access;
@@ -107,6 +111,8 @@ export interface MessageHandlerOptions {
   feedback: boolean;
   /** The running answers the Mini App shows. */
   work: LiveWork;
+  /** The questions people send through Rais: a reply answers one, and an open one is mentioned under an answer. */
+  questions: MessageQuestions;
 }
 
 /** The bot's own mentions in a text: whether there is one, and the handles to cut from the text. */
@@ -286,6 +292,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
   const exchanges = new Map<string, Exchange>();
   /** The files of each private conversation that can be opened again. */
   const chatFiles = new ChatFiles(options);
+  /** Replies that answer a question, taken before anything else reads them. */
+  const replies = new QuestionReplies(options);
   /** The follow-up turn of each conversation that waits for the running turn, and takes the follow-ups that pile up behind it. */
   const queued = new Map<string, QueuedFollowUp>();
   composer.on('message', async (ctx) => {
@@ -297,6 +305,7 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     // A forward is somebody else's words: in a group it never addresses the bot, it only joins a burst that is pending.
     const addressed = unaddressedByDoor.has(ctx) || (forwarded && !isPrivate) ? null : addressedText(message, ctx.me, isPrivate);
     const part: BurstPart = { ctx, message, addressed, words: wordsWithoutMention(message, ctx.me) };
+    if (isPrivate && (await replies.take(part, splitCommand(part.words).command !== null))) return;
     // /whatsnew answers anyone, so it is left to its own path below.
     const asksWhatsNew = !forwarded && addressed !== null && whatsNewArgument(addressed, ctx.me) !== null;
     // Nobody else without access in a private chat gets further; a burst already pending keeps its parts.
@@ -358,6 +367,14 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       // Nobody without access opens a burst. One already pending is joined at once: a lookup here would let its quiet time run out first.
       if (bursts.has(owner) || (await tierOf(message)) !== null) bursts.add(owner, part);
     } else await answerBurst({ parts: [part], followUp: false });
+  });
+
+  composer.on('edited_message', (ctx) => {
+    const message = ctx.editedMessage;
+    if (isIgnoredMessage(message)) return;
+    const words = wordsWithoutMention(message, ctx.me);
+    // Outside the update loop: an edited file is downloaded to be checked.
+    options.background(() => replies.edited({ ctx, message, addressed: null, words }, splitCommand(words).command !== null));
   });
 
   /**
@@ -442,6 +459,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
     const facts: TurnFacts = { ...turnFacts(message), ...(launch.siblingIds.length > 0 ? { siblingIds: launch.siblingIds } : {}), stored, cards: { posted: 0 }, pings: newTurnPings(), inviteEligible: launch.inviteEligible };
     const files = isPrivate ? chatFiles.turn({ api: ctx.api, key, personId: from.id, rank: asker.rank }, candidates) : undefined;
     if (files !== undefined) facts.chatFiles = files;
+    const sendable = isPrivate ? questionFilesOf(candidates) : [];
+    if (sendable.length > 0) facts.questionFiles = sendable;
     const replied = message.reply_to_message;
     // The asker's words, what they forwarded and what they replied to; a reply to Rais itself holds no link a person gave.
     noteMeetLinks(facts, [text, ...forwarded, ...(replied === undefined || replied.from?.id === ctx.me.id ? [] : [replied.text ?? replied.caption ?? ''])]);
@@ -597,7 +616,8 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       for (const link of under.links) askerLinks.add(link);
     }
     // A reply to a recording or a file stands in for the one the sender did not send.
-    if (candidates.length === 0 && voices.length === 0) {
+    // Nothing of a question is given to the model, so a command under one takes neither its file nor a recording.
+    if (candidates.length === 0 && voices.length === 0 && !replies.isCommandUnderQuestion(anchor.message)) {
       const replied = requestVoice(anchor.message, false);
       if (replied !== null) voices.push({ candidate: replied, message: anchor.message, ctx: anchor.ctx, words: anchor.words });
       else {
@@ -629,7 +649,11 @@ export function messageComposer(options: MessageHandlerOptions): { composer: Com
       ...(under === null ? {} : { pointed: under.own ? ('own' as const) : ('others' as const) }),
     });
   }
-  return { composer, flushBursts: () => bursts.flushAll() };
+  const flushBursts = (): void => {
+    bursts.flushAll();
+    replies.flush();
+  };
+  return { composer, flushBursts };
 }
 
 /** Words keep their arrival order; a /deep command anywhere opens the question once and leaves the place it was typed in. */
@@ -916,6 +940,19 @@ async function applyCardReply({ options, facts, asker, ctx }: Turn): Promise<voi
 }
 
 /**
+ * A private reply to a message of Rais with other people's words about a question: the turn holds them, and what it
+ * makes of answers stays with its asker.
+ */
+function applyQuestionReply({ ctx, facts, asker, isPrivate }: Turn): void {
+  const replied = ctx.message?.reply_to_message;
+  if (!isPrivate || replied === undefined || replied.from?.id !== ctx.me.id) return;
+  const quoted = quotesOthers(replied.text ?? replied.caption ?? '');
+  if (quoted === null) return;
+  facts.othersText = true;
+  if (quoted === 'answers') facts.quoted = joinOrigins(facts.quoted, onlyFor(asker.id));
+}
+
+/**
  * Turns a private reply to a chat summary into a follow-up of the summary's page, with the trust of a file: no pings, no
  * invites and no earlier exchange. A summary with no page that opens, and one beside files or forwards, which a follow-up
  * cannot take, leaves an ordinary turn without the summary's text. A reply to an answer drawn from other chats stays an
@@ -924,10 +961,12 @@ async function applyCardReply({ options, facts, asker, ctx }: Turn): Promise<voi
 async function applySummaryReply(turn: Turn): Promise<void> {
   const { ctx, options, facts, asker } = turn;
   if (ctx.message === undefined) return;
+  applyQuestionReply(turn);
   const reply = await summaryReply(options, ctx.message, ctx.me.id, asker.id);
   if (reply.kind === 'none') return;
   if (reply.kind === 'quotes') {
-    facts.quoted = joinOrigins(reply.quoted);
+    facts.quoted = joinOrigins(facts.quoted, reply.quoted);
+    if (staysWith(asker.id, reply.quoted.sourceChatIds)) facts.othersText = true;
     return;
   }
   const wordsOnly = turn.candidates.length === 0 && turn.forwarded.length === 0 && !turn.voices.some(untrustedVoice(asker.id));
@@ -1050,6 +1089,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
       ...(register ? { register } : {}),
     };
     if (turn.followed !== undefined) return sendSummaryAnswer(turn, turn.followed, reply.text, links);
+    const tail = await underAnswer(turn, reply, notes?.tail);
     const sources = placedMarks(chosenSources(reply.sources, links), reply.text, links, tier);
     const { pages } = options;
     // A long answer becomes a page, except a code answer, which is screened and never stored.
@@ -1087,7 +1127,7 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
         // A group page whose button message is known not to have gone out is deleted by the delivery.
         ...(kept.page?.button === undefined ? {} : { paged: { summary: kept.page.telegramSummary, button: kept.page.button, ...(turn.isPrivate ? {} : { newGroupPage: kept.page.id }) } }),
         links,
-        ...(notes === undefined ? {} : { notes: notes.tail }),
+        ...(tail === undefined ? {} : { notes: tail }),
       },
       placement: placementOf(turn),
     });
@@ -1117,6 +1157,26 @@ function replySender(turn: Turn, tier: 'exec' | 'member'): (reply: Reply | null)
     // A fixed line of a code question, or a withheld code answer, is not the model's answer.
     return result.state === 'complete' && reply.fixed !== true && !(reply.code === true && withholdAnswer(reply.text));
   }
+}
+
+/**
+ * What stands under a model answer: the lines about the asker's notes and, in the private chat, the day's one mention of
+ * the questions waiting for them. An answer that posted a card or the form is a flow of its own and gets no mention.
+ */
+async function underAnswer({ options, asker, isPrivate, facts }: Turn, reply: Extract<Reply, { kind: 'model' }>, notes: NoteTail | undefined): Promise<NoteTail | undefined> {
+  if (!isPrivate || reply.fixed === true || reply.card === true || (facts.cards?.posted ?? 0) > 0 || facts.formButtonPosted === true) return notes;
+  let mention: QuestionMention | null = null;
+  try {
+    mention = await options.questions.claimMention(asker.id);
+  } catch (error) {
+    logError(options.logger, error, 'question_mention_failed');
+  }
+  if (mention === null) return notes;
+  const keyboard = options.questions.mentionKeyboard(mention);
+  const rows = keyboard === null ? [] : keyboard.inline_keyboard;
+  const widest = visibleLength(mention.html);
+  if (notes === undefined) return { html: mention.html, widest, rows };
+  return { html: `${notes.html}\n${mention.html}`, widest: notes.widest + 1 + widest, rows: [...notes.rows, ...rows] };
 }
 
 /** The brief's parts go out through the delivery authority; false when it stopped the brief before a part went out. */

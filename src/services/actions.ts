@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import { higherRank, rankReaches, TIER_RANK, type Access, type LookupLog, type Tier } from '../access';
-import { berlinDate, type Clock } from '../clock';
-import { CANCEL_BUTTON, EDIT_QUESTION, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast } from '../copy';
+import { berlinDate, berlinDayStart, type Clock } from '../clock';
+import { CANCEL_BUTTON, EDIT_QUESTION, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, QUESTION_SEND_BUTTON, QUESTION_SKIP_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast, withdrawCard } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { HELD_WRITTEN, redactAddresses, withHeldTitles } from '../format/cardAddresses';
 import { filterLinks, filterPlainLinks, linkAllowed, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
@@ -10,6 +10,9 @@ import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import { LinearError, refusedByLinear, type Authorize, type LinearClient, type LinearIssue } from '../linear/types';
 import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerChange, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
+import { questionRole } from '../questions/roles';
+import { dailyQuestions, mayAsk } from '../questions/rules';
+import type { QuestionFile } from '../questions/types';
 import { logError, type Logger } from '../logger';
 import { applyInvitees, MeetingError, mayManage, startProblem, titleProblem, type Meetings } from '../calendar/meetings';
 import type { AccessRegister } from '../accessRegister';
@@ -33,6 +36,8 @@ import {
   cardText,
   cardPlain,
   cardItems,
+  questionCardData,
+  type QuestionCardData,
   cardResults,
   cardLines,
   cardResultText,
@@ -79,6 +84,7 @@ import {
   type NotionActionPayload,
   type NotionNote,
   type PollNote,
+  type QuestionNote,
   type ReminderNote,
   routineCard,
   type RoutineCard,
@@ -145,6 +151,13 @@ class RoutineRejection extends Error {
 class MeetingRejection extends Error {
   constructor(readonly note: Exclude<MeetingNote, 'not_open' | 'late'>) {
     super(`meeting card rejected: ${note}`);
+  }
+}
+
+/** A question card the press sends nothing for, with the reason its card shows. */
+class QuestionRejection extends Error {
+  constructor(readonly note: QuestionNote) {
+    super(`question card rejected: ${note}`);
   }
 }
 
@@ -459,6 +472,8 @@ export interface CardUnderChange {
   messageId: number;
   /** Whom a card about somebody's Linear access or an invite is for, as it is stored. */
   person?: CardPerson;
+  /** The files of a question card: its new version keeps them. */
+  questionFiles?: readonly QuestionFile[];
 }
 
 /** The toast for a press, and the work that follows once the press is answered: for "Do it", with how the card ended. */
@@ -502,6 +517,8 @@ export interface OpenCard {
   doAll: boolean;
   /** What the form of a routine opens with, on a routine card. */
   routine?: RoutineCard;
+  /** Whom a question card goes to and its files, which the page changes on the card. */
+  question?: QuestionCardData;
 }
 
 /** A card that runs while the chats it was drawn from are closed to its asker: that it runs, and nothing it says. */
@@ -519,6 +536,10 @@ export interface LeftCard extends Pick<OpenCard, 'id' | 'messageId' | 'kind'> {
   /** One per action that was not left out; only for someone who may see an open card of this kind now and to whom the chats the card was drawn from are open, and absent when the run told none. */
   results?: CardResult[];
 }
+
+type AskPayload = Extract<ActionPayload, { kind: 'ask_people' }>;
+
+const questionKeyboard = (id: string): InlineKeyboard => new InlineKeyboard().text(QUESTION_SEND_BUTTON, callbackData('do', id)).text(QUESTION_SKIP_BUTTON, callbackData('no', id));
 
 export interface ActionServiceOptions {
   store: Store;
@@ -556,6 +577,10 @@ export interface ActionServiceOptions {
   register?: Pick<AccessRegister, 'owner' | 'leaders' | 'exec'>;
   /** Told of a task a card changed. Never rejects. */
   taskChanged?: (issueId: string) => Promise<void>;
+  /** Told that a press stored a question, so that it is sent at once. */
+  questionStored?: () => void;
+  /** `QuestionSender.withdraw`, for the press on the card that deletes a question; false when the asker has no such one. */
+  withdrawQuestion?: (questionId: string, askerId: number) => Promise<boolean>;
 }
 
 /** A new task as a create card holds it. */
@@ -697,7 +722,11 @@ export class ActionService {
     const { officers } = this.options;
     lookups.failed = false;
     const access = this.options.access.watched(lookups);
+    // A question is asked and sent in the private chat alone.
+    const question = kind === 'ask_people' || kind === 'withdraw_question';
+    if (question && chatId <= 0) return null;
     if ((await access.execIn(telegramUserId, chatId, { fresh })) !== null) return 'exec';
+    if (question) return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
     if (MEETING_KINDS.includes(kind)) return (await this.meetingMember(access, telegramUserId, chatId, fresh)) ? 'member' : null;
     if (IDEA_KINDS.includes(kind)) return (await this.memberHere(access, telegramUserId, chatId, fresh)) ? 'member' : null;
     if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(kind)) return null;
@@ -709,6 +738,7 @@ export class ActionService {
     if (tier === 'exec') return 'exec';
     if (MEETING_KINDS.includes(kind)) return this.options.meetings === undefined ? null : 'member';
     if (IDEA_KINDS.includes(kind)) return 'member';
+    if (kind === 'ask_people' || kind === 'withdraw_question') return tier === 'officer' ? 'officer' : null;
     return tier === 'officer' && this.options.officers !== undefined && OFFICER_CHANGE_KINDS.includes(kind) ? 'officer' : null;
   }
 
@@ -800,6 +830,10 @@ export class ActionService {
             .text(CANCEL_BUTTON, callbackData('no', id))
         : payload.kind === 'send_idea'
           ? new InlineKeyboard().text(IDEA_SEND_BUTTON, callbackData('do', id)).text(IDEA_LATER_BUTTON, callbackData('no', id))
+          : payload.kind === 'ask_people'
+          ? questionKeyboard(id)
+          : payload.kind === 'withdraw_question'
+          ? new InlineKeyboard().text(withdrawCard.yes, callbackData('do', id)).text(withdrawCard.no, callbackData('no', id))
           : pendingKeyboard(id, payload, 0, starts?.length ?? 1);
     const issueLink = singleIssueLink(payload);
     if (issueLink !== null) keyboard.row().url(issueLink.label, issueLink.url);
@@ -939,6 +973,7 @@ export class ActionService {
       ...(payload.kind === 'save_routine' ? { routine: payload } : {}),
       messageId: row.cardMessageId,
       ...(isPeopleAction(payload) || payload.kind === 'linear_invite' ? { person: cardPerson(payload) } : {}),
+      ...(payload.kind === 'ask_people' ? { questionFiles: payload.files } : {}),
     };
   }
 
@@ -1175,7 +1210,7 @@ export class ActionService {
         continue;
       }
       const [title = '', ...lines] = cardLines(payload, today).map((line) => filterPlainLinks(line, this.cardLinkPolicy()));
-      cards.push({ id: row.id, messageId: row.cardMessageId, kind: row.kind, title, lines, items: this.shownItems(payload, today), ...this.shownNote(payload), state: row.state === 'running' ? 'running' : 'waiting', doAll: runsWithOthers(payload), ...(payload.kind === 'save_routine' ? { routine: routineCard(payload) } : {}) });
+      cards.push({ id: row.id, messageId: row.cardMessageId, kind: row.kind, title, lines, items: this.shownItems(payload, today), ...this.shownNote(payload), state: row.state === 'running' ? 'running' : 'waiting', doAll: runsWithOthers(payload), ...(payload.kind === 'save_routine' ? { routine: routineCard(payload) } : {}), ...(payload.kind === 'ask_people' ? { question: this.shownQuestion(payload) } : {}) });
     }
     return { cards, mark };
   }
@@ -1202,6 +1237,49 @@ export class ActionService {
         };
       }),
     };
+  }
+
+  /** The people and files of a question card, with the link rule applied to the names of people and what was left out. */
+  private shownQuestion(payload: AskPayload): QuestionCardData {
+    const ruled = (text: string): string => filterPlainLinks(text, this.cardLinkPolicy());
+    const { people, files, leftOut } = questionCardData(payload);
+    // A file keeps its name: the app sets it as text, where nothing becomes a link, and the page of the question shows it so.
+    return { people: people.map(({ id, name }) => ({ id, name: ruled(name) })), files, ...(leftOut === undefined ? {} : { leftOut: leftOut.map(ruled) }) };
+  }
+
+  /** The question card of this person that waits for their press, in their private chat; null for any other card. */
+  async waitingQuestion(telegramUserId: number, cardId: string): Promise<{ payload: AskPayload; row: PendingAction } | null> {
+    const row = await this.options.store.getPending(cardId);
+    if (row === null || row.telegramUserId !== telegramUserId || row.chatId !== telegramUserId || row.kind !== 'ask_people') return null;
+    if (row.state !== 'pending' || row.expiresAt <= this.options.clock() || row.cardMessageId === null) return null;
+    const payload = parsePayload(row.payload);
+    return payload?.kind === 'ask_people' ? { payload, row } : null;
+  }
+
+  /**
+   * Puts `next` on a waiting question card, the same card, so that its press runs what stands on it now. The claim keeps a
+   * press away while the two are exchanged. False when the card was pressed meanwhile.
+   */
+  async rewriteQuestion(telegramUserId: number, cardId: string, next: AskPayload): Promise<boolean> {
+    const { store, api, clock, logger } = this.options;
+    const waiting = await this.waitingQuestion(telegramUserId, cardId);
+    if (waiting === null) return false;
+    const { row } = waiting;
+    const now = clock();
+    if (!(await store.claimPending(row.id, now, next))) return false;
+    if (!(await store.releasePending(row.id))) return false;
+    for (const cards of this.waiting.values()) for (const card of cards) if (card.id === row.id) card.payload = next;
+    const card = this.shownCard(next, 'pending', berlinDate(now));
+    try {
+      const shown = await editHtmlMessage(api, logger, row.chatId, row.cardMessageId!, card.html, card.plain, { reply_markup: questionKeyboard(row.id) });
+      const memoryText = memoryCardText(next, shown);
+      await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId!, memoryText, cardShownText(next, memoryText, shown));
+    } catch (error) {
+      // The press runs the new version whatever the message still shows.
+      if (!notModified(error)) logError(logger, error, 'card_edit_failed');
+    }
+    logger.info({ event: 'question_card_changed', id: row.id }, 'question card changed');
+    return true;
   }
 
   private shownTitles(payload: ActionPayload): string[] {
@@ -1440,7 +1518,7 @@ export class ActionService {
         } else if (error instanceof InviteRejection) {
           note = error.note;
           if (error.targets !== undefined) targets = error.targets;
-        } else if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof RoutineRejection || error instanceof LinearRejection || error instanceof MeetingRejection) note = error.note;
+        } else if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof RoutineRejection || error instanceof LinearRejection || error instanceof MeetingRejection || error instanceof QuestionRejection) note = error.note;
         else logError(logger, error, 'action_failed');
       }
       // Access ended right before the card's first Linear write: nothing was written, and it ends like any other lapsed press.
@@ -1457,7 +1535,8 @@ export class ActionService {
         : targets === undefined || targets.length === 0
         ? await this.log(row.telegramUserId, row, payload, outcome, identifier, ids)
         : await this.logTargets(row, payload, targets);
-      if (role === 'officer' && outcome !== 'failed' && !logged) {
+      // The daily cap of an officer counts Linear changes alone.
+      if (role === 'officer' && outcome !== 'failed' && !logged && OFFICER_CHANGE_KINDS.includes(row.kind)) {
         recordUnloggedOfficerChange(this.options.store, clock, row.telegramUserId);
       }
       await this.editCard(row, payload, outcome, created, note, undefined, targets);
@@ -1480,6 +1559,12 @@ export class ActionService {
     if (payload.kind === 'chat_reminder') return this.storeReminder(row, payload);
     if (payload.kind === 'save_routine') return this.storeRoutine(row, payload);
     if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
+    if (payload.kind === 'ask_people') return this.storeQuestion(row, payload);
+    if (payload.kind === 'withdraw_question') {
+      // The store takes it from its asker alone.
+      if ((await this.options.withdrawQuestion?.(payload.questionId, row.telegramUserId)) !== true) throw new QuestionRejection('question_gone');
+      return { identifier: null };
+    }
     if (isMeetingAction(payload)) return this.runMeeting(row, payload, role);
     if (payload.kind === 'linear_invite') return payload.further === undefined ? this.runOneInvite(row, payload, role, lookups) : this.runInvites(row, payload, role, lookups);
     if (isPeopleAction(payload)) return this.runPeople(row, payload, role, lookups);
@@ -1636,6 +1721,33 @@ export class ActionService {
       if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') throw new AccessLapsed();
       throw error;
     }
+  }
+
+  /**
+   * Stores the question of a card under the id of the card, so that it is made once, with everything asked again: who
+   * may ask whom as both stand now, the asker's day and each person's open questions. Sending is the sender's.
+   */
+  private async storeQuestion(row: PendingAction, payload: Extract<ActionPayload, { kind: 'ask_people' }>): Promise<ExecutionResult> {
+    const { store, access, clock, logger } = this.options;
+    const roleOf = async (userId: number) => {
+      const role = await questionRole(access, userId);
+      if (role === null) throw new QuestionRejection('question_unchecked');
+      return role;
+    };
+    const asker = await roleOf(row.telegramUserId);
+    for (const { userId } of payload.people) {
+      if (!mayAsk(asker, await roleOf(userId))) throw new QuestionRejection('question_not_allowed');
+    }
+    const now = clock();
+    const made = await store.questions.create(
+      { id: row.id, askerId: row.telegramUserId, text: payload.text, files: payload.files, createdAt: now },
+      payload.people.map(({ userId }) => userId),
+      { since: berlinDayStart(berlinDate(now)), limit: dailyQuestions(asker.rank) },
+    );
+    if (made.outcome !== 'created') throw new QuestionRejection(made.outcome === 'daily' ? 'question_daily' : made.outcome === 'full' ? 'question_full' : 'question_not_allowed');
+    logger.info({ event: 'question_stored', id: row.id, count: payload.people.length }, 'question stored');
+    this.options.questionStored?.();
+    return { identifier: null };
   }
 
   /** Stores the idea of a card for the developer, as sent from the chat of the card. */

@@ -33,6 +33,7 @@ describe('where every tool stands', () => {
       details: ['update_person', 'open_my_details', 'list_missing_details'],
       mail: ['search_mail', 'get_mail'],
       google_files: ['read_google_file'],
+      questions: ['ask_people', 'list_questions', 'change_question'],
       code: ['ask_code'],
       about: ['whats_new'],
     };

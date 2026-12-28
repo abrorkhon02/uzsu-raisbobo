@@ -1,4 +1,4 @@
-import type { Transformer } from 'grammy';
+import { InputFile, type Transformer } from 'grammy';
 import type { ChatMember, MessageEntity, Update, User, UserFromGetMe } from 'grammy/types';
 import { TELEGRAM_MAX_TEXT } from '../../src/text';
 
@@ -199,6 +199,9 @@ export class TelegramStub {
     return file ? Promise.resolve(file.bytes) : Promise.reject(new Error('no such file'));
   };
 
+  /** Files the bot sent as bytes, in order. */
+  readonly uploads: { chatId: number; name: string; bytes: Buffer }[] = [];
+
   /** People who never pressed Start or blocked the bot: every private message to them is refused with 403. */
   readonly notStarted = new Set<number>();
 
@@ -280,7 +283,15 @@ export class TelegramStub {
   };
 
   private answer(method: string, payload: unknown): Promise<never> {
-    const plain = JSON.parse(JSON.stringify(payload ?? {})) as Record<string, unknown>;
+    // An upload cannot be written as JSON: it is kept aside, and the call names the file.
+    const sent = { ...(payload as Record<string, unknown> | undefined) };
+    for (const [field, value] of Object.entries(sent)) {
+      if (!(value instanceof InputFile)) continue;
+      const { fileData } = value as unknown as { fileData: Uint8Array };
+      this.uploads.push({ chatId: sent.chat_id as number, name: value.filename ?? '', bytes: Buffer.from(fileData) });
+      sent[field] = { upload: value.filename };
+    }
+    const plain = JSON.parse(JSON.stringify(sent)) as Record<string, unknown>;
     const call: ApiCall = { method, payload: plain, failed: false };
     this.calls.push(call);
     const throwIndex = this.throws.indexOf(method);
@@ -306,7 +317,7 @@ export class TelegramStub {
     for (const button of inlineButtons(plain.reply_markup)) {
       if (button.data !== undefined && Buffer.byteLength(button.data) > 64) this.payloadErrors.push(`callback data too long: ${button.data}`);
     }
-    if (method === 'sendMessage' && this.notStarted.has(plain.chat_id as number)) {
+    if (['sendMessage', 'sendDocument', 'sendPhoto', 'sendChatAction'].includes(method) && this.notStarted.has(plain.chat_id as number)) {
       return this.fail(call, 403, "Forbidden: bot can't initiate conversation with a user");
     }
     if ((method === 'sendMessage' || method === 'editMessageText') && typeof plain.text === 'string') {
@@ -358,7 +369,7 @@ export class TelegramStub {
       } as never);
     }
     const result = this.result(method, plain);
-    if (method === 'sendMessage' || method === 'sendPoll' || method === 'forwardMessage') {
+    if (['sendMessage', 'sendPoll', 'forwardMessage', 'sendDocument', 'sendPhoto'].includes(method)) {
       call.messageId = (result as { message_id: number }).message_id;
       if (this.clock !== null) this.sentAt.set(`${plain.chat_id as number}:${call.messageId}`, this.clock().getTime());
     }
@@ -416,6 +427,13 @@ export class TelegramStub {
       case 'sendMessage':
         this.world.nextMessageId += 1;
         return { message_id: this.world.nextMessageId, date: 0, chat, from: BOT_INFO, text: payload.text };
+      case 'sendDocument':
+      case 'sendPhoto': {
+        this.world.nextMessageId += 1;
+        const held = payload.document ?? payload.photo;
+        const fileId = typeof held === 'string' ? held : `held-${this.world.nextMessageId}`;
+        return { message_id: this.world.nextMessageId, date: 0, chat, from: BOT_INFO, document: { file_id: fileId, file_unique_id: fileId } };
+      }
       case 'editMessageText':
         return { message_id: payload.message_id, date: 0, chat, from: BOT_INFO, text: payload.text };
       case 'sendPoll': {

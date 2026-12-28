@@ -3,12 +3,15 @@
 // switching shows it again as it was left. Also the calls of the chat, each bound to its conversation. No DOM here, and
 // nothing of it is written to the browser's storage.
 
-import { caller } from './common.js?v=98a0073fd3a5';
-import { uploadRequest } from './files.js?v=91b9aa0c88b3';
-import { voiceRequest } from './voice.js?v=46fc2a981469';
+import { caller } from './common.js?v=2f7bc57fc039';
+import { uploadRequest } from './files.js?v=bedcff5934eb';
+import { voiceRequest } from './voice.js?v=896e3854de36';
 
 const UNLOAD_LIMIT_MS = 5000;
 const CHECK_LIMIT_MS = 20000;
+/** An answer or a question card with files waits for Telegram to take them. */
+const FILES_LIMIT_MS = 120000;
+const WITH_FILES = new Set(['question_answer', 'question_card']);
 const TITLE_CUT = 40;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** How many of the newest conversations are looked through for a send whose reply was lost. */
@@ -236,7 +239,7 @@ export function chatCalls(initData, told = () => {}) {
     /** One call of the Memory page, such as `notes` or `noteedit`. */
     note: (action, body) => within(CHECK_LIMIT_MS, `/api/chat/${action}`, body),
     /** One call of the Routines or Reminders page. With `keepalive` it also gets out of a page that is closing. */
-    routine: (action, body, keepalive) => (keepalive === true ? call(`/api/chat/${action}`, body, undefined, true) : within(CHECK_LIMIT_MS, `/api/chat/${action}`, body)),
+    routine: (action, body, keepalive) => (keepalive === true ? call(`/api/chat/${action}`, body, undefined, true) : within(WITH_FILES.has(action) ? FILES_LIMIT_MS : CHECK_LIMIT_MS, `/api/chat/${action}`, body)),
     /** One call of the feedback pages; `op` names it. */
     feedback: (op, fields) => within(CHECK_LIMIT_MS, '/api/chat/feedback', { op, ...fields }),
     rename: (id, title) => call('/api/chat/rename', { conversation: id, title }),
@@ -258,6 +261,7 @@ export function conversationStore(calls, dropped = () => {}) {
   let feedback = null;
   let pages = false;
   let tasks = false;
+  let questions = false;
 
   /** The threads under a conversation, and theirs. */
   const under = (entry) => (entry.id === null ? [] : entries.filter((item) => item.kind === 'thread' && item.parent === entry.id && !item.removed).flatMap((item) => [item, ...under(item)]));
@@ -283,6 +287,7 @@ export function conversationStore(calls, dropped = () => {}) {
     // Once said they stand, so a row never goes away under a hand.
     pages ||= body.pages === true;
     tasks ||= body.tasks === true;
+    questions ||= body.questions === true;
     const listedIds = new Set();
     for (const told of body.conversations.filter(isConversation)) {
       listedIds.add(told.id);
@@ -320,6 +325,7 @@ export function conversationStore(calls, dropped = () => {}) {
     feedback: () => feedback,
     hasPages: () => pages,
     hasTasks: () => tasks,
+    hasQuestions: () => questions,
     listed,
     count: () => listed('chat').length + listed('thread').length,
     find: (id) => byId(id),

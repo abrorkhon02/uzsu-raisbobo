@@ -7,14 +7,14 @@
 // A task for several people shows who asked and, above the text, its people with who is done. Its main task, which only
 // whoever asked can open, is read only.
 
-import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf, movement } from './feedbackShared.js?v=90e878d11005';
-import { glyph, make } from './formSheet.js?v=1016fe2b5df2';
-import { linkOf, openLink } from './links.js?v=1d2b670e0d79';
-import { mount, parseInline, readBlocks } from './markdown.js?v=178380f820f3';
+import { el, icon } from './common.js?v=2f7bc57fc039';
+import { dayOf, movement } from './feedbackShared.js?v=c2370396022e';
+import { glyph, make } from './formSheet.js?v=1ad84c877807';
+import { linkOf, openLink } from './links.js?v=f77ae4bfa27e';
+import { mount, parseInline, readBlocks } from './markdown.js?v=bd8a839c7102';
 import { outcomeOf } from './taskChanges.js?v=464574f6068e';
-import { finePointer, initials, isFinished } from './taskParts.js?v=d29b9c7131c0';
-import { chipNode, presentOf } from './taskSurface.js?v=ff9687c03796';
+import { finePointer, initials, isFinished } from './taskParts.js?v=b5ba5ef28c1a';
+import { chipNode, presentOf } from './taskSurface.js?v=20063a84b72f';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;

@@ -12,6 +12,7 @@ import type { LabTelegram } from '../telegram';
 import { ago, dated } from './dates';
 import { labTalks } from './messages';
 import { CHATS, lab, LAB_ALLOWLIST, LAB_GROUPS, LAB_PEOPLE } from './people';
+import { seedQuestions } from './questions';
 
 export interface SeedDeps {
   store: Store;
@@ -28,6 +29,7 @@ export async function seedWorld(deps: SeedDeps): Promise<void> {
   await seedPeople(deps);
   await seedChats(deps);
   await seedMeetings(deps);
+  await seedQuestions(deps);
 }
 
 /** The register as it grows live: people.json first, then everyone else, who gains a Linear link from the sync. */

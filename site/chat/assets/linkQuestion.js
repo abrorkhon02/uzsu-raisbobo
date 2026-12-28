@@ -2,9 +2,9 @@
 // Telegram on a phone and a dialog on a desktop client, and where a task or a page the app can show opens, a sheet or a
 // small window at the link. Nothing is loaded from the site, and an address only ever goes into the page as text.
 
-import { icon, keepsVertical } from './common.js?v=98a0073fd3a5';
+import { icon, keepsVertical } from './common.js?v=2f7bc57fc039';
 import { CALM_MS, spendTap, wayOut } from './motion.js?v=ffc0f527e727';
-import { sheetPull } from './sheet.js?v=7b35ae68c35e';
+import { sheetPull } from './sheet.js?v=267401d57e76';
 
 const SHEET_OUT_MS = 180;
 const BOX_OUT_MS = 120;

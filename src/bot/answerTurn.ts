@@ -1,4 +1,5 @@
 import { higherRank, MembershipUnknown, rankReaches, TIER_RANK, type Tier } from '../access';
+import type { QuestionMention } from '../questions/sender';
 import { endTurn, isFixedLine, leftBehind, type Question, type MemberQuestion, type Reply } from '../assistant';
 import { afterChange } from '../copy';
 import { CODE_WITHHELD_NOTICE, withholdAnswer } from '../code/agent';
@@ -12,7 +13,7 @@ import { indentLaterLines, messageOrigins } from '../memory/chatMemory';
 import { RECENT_MAX_CHARS, RECENT_MESSAGES, VOICE_MARKER } from '../memory/constants';
 import { FILE_QUESTION, fitTexts } from '../model/files';
 import { pageExpired } from '../pages/answerPages';
-import { drawnFromChats, joinOrigins, newDecision, openAnswerPage, oneGroup, originGroupOf, originsJudge, type BoundTo, type Decision, type PageOpening, type PageVerdict } from '../pages/pageAccess';
+import { drawnFromChats, joinOrigins, newDecision, openAnswerPage, oneGroup, originGroupOf, originsJudge, staysWith, type BoundTo, type Decision, type PageOpening, type PageVerdict } from '../pages/pageAccess';
 import type { ShownNoteChange } from '../notes/types';
 import type { Mentions, ReadPicks, ShownPick } from '../mentions/mentions';
 import { samePicks } from '../mentions/picks';
@@ -24,7 +25,8 @@ import { closePings, newTurnPings, type TurnFacts } from '../tools/runner';
 import type { NotionView } from '../notion/view';
 import type { TaskReads } from '../reminders/ownTask';
 import { sendScheduledAnswer, type ScheduledRun } from './scheduledAnswer';
-import { attachUpload, cutNotes, leftOutLine, pagesRefusal, uploadMarker, uploadNotes, type FileRefusal, type UploadedFile } from './attachments';
+import type { QuestionDesk } from '../web/questionCalls';
+import { attachUpload, cutNotes, leftOutLine, pagesRefusal, questionUpload, uploadMarker, uploadNotes, type FileRefusal, type UploadedFile } from './attachments';
 import { keepAnswer, type KeepInput, type KeepSummary, type KeptAnswer } from './keepAnswer';
 import type { LiveStatusHandle } from './liveStatus';
 import { SUMMARY_FOLLOW_UP_LINE, summaryLine } from '../summaries/summaryPage';
@@ -80,6 +82,10 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 
   routineCard: (userId: number, cardId: string) => Promise<RoutinePayload | null>;
   /** `ActionService.endSavedCard`. The chat is told after the call has its answer; shutdown waits for that. */
   endSavedCard: (userId: number, cardId: string, saved: SavedRoutine) => Promise<void>;
+  /** What the pages of the questions need; absent, their calls refuse. */
+  questionDesk?: QuestionDesk;
+  /** `QuestionSender.claimMention`, for the line under an answer in the app; absent, an answer carries none. */
+  questionMention?: (userId: number) => Promise<QuestionMention | null>;
 };
 
 /**
@@ -201,6 +207,8 @@ export interface AnswerTurnInput {
   text: string;
   /** `text` was spoken: it is stored behind the marker of a voice message, as in the private chat, and is otherwise treated as typed. */
   voice?: true;
+  /** The page that asked draws the line about waiting questions; without it the day's one mention is not taken. */
+  drawsMention?: true;
   /** The files of the question, in order, already checked one by one; never together with a follow-up. */
   files?: readonly UploadedFile[];
   live?: LiveStatusHandle;
@@ -264,6 +272,8 @@ export type AnswerTurnResult =
       summary?: { askerId: number; targetIds: readonly number[]; rank: AnswerRank };
       /** `card_in_chat`: the answer is a card posted in the private chat. */
       notice?: 'card_in_chat';
+      /** The day's one mention of the questions waiting for the asker, under a model answer that is no card flow. */
+      mention?: Pick<QuestionMention, 'text' | 'label' | 'target'>;
       /** What the turn did to Rais's notes about the asker, in order, also when no answer was stored; absent when nothing. */
       memory?: ShownNoteChange[];
       /** The answer is a fixed line (busy, a limit, a failed model call, a summary refused or not made) and the turn changed nothing: the same question may be asked again. */
@@ -555,12 +565,13 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     cards: { posted: 0 },
     pings: newTurnPings(),
     askerText: text,
+    ...(files.length === 0 ? {} : { questionFiles: files.flatMap(questionUpload) }),
     ...(keepsPerson !== undefined || (typedAlone && input.reply === undefined) ? { typedInApp: true } : {}),
     ...(keepsPerson === undefined ? {} : { keepsPerson }),
     ...(input.reply?.messageId === undefined ? {} : { appReplyTo: input.reply.messageId }),
     ...(input.thread === true ? { thread: true as const } : {}),
     ...(input.scheduled === undefined ? {} : { scheduled: true as const, ...(input.scheduled.quiet ? { quiet: true as const } : {}) }),
-    ...(input.othersText === true || picks.othersText === true ? { othersText: true as const } : {}),
+    ...(input.othersText === true || picks.othersText === true || staysWith(userId, input.quoted?.sourceChatIds) ? { othersText: true as const } : {}),
     ...(changes === undefined ? {} : { changes }),
     ...(input.quoted === undefined && changes === undefined ? {} : { quoted: joinOrigins(input.quoted, changes?.origins) }),
     // A follow-up carries the page's question and Markdown as quoted context; the runner allows only the follow-up reads.
@@ -752,7 +763,20 @@ async function concludeTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: 
   const askedQuestion = { ...question, ...(reaction === undefined ? {} : { reaction }) };
   // A failed code answer is one all the same: its question goes on from there.
   const unanswered = fixedLine && reply.kind !== 'model';
-  return { kind: 'answered', question: askedQuestion, ...dropped, ...told, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary, ...(records && kept.rowKept ? {} : { unsaved: true as const }) }, rank, ...cardsRead, ...summary, ...(unanswered ? { unanswered: true as const } : {}) };
+  const mention = input.drawsMention === true ? await mentionUnder(deps, userId, reply, facts) : {};
+  return { kind: 'answered', question: askedQuestion, ...dropped, ...told, ...mention, answer: { id: answerId, at: answeredAt, ...shown, ...ofSummary, ...(records && kept.rowKept ? {} : { unsaved: true as const }) }, rank, ...cardsRead, ...summary, ...(unanswered ? { unanswered: true as const } : {}) };
+}
+
+/** The mention of the questions waiting for the asker, for a model answer that posted no card and no form. */
+async function mentionUnder({ questionMention, logger }: AnswerTurnDeps, userId: number, reply: Reply, facts: TurnFacts): Promise<{ mention?: Pick<QuestionMention, 'text' | 'label' | 'target'> }> {
+  if (questionMention === undefined || reply.kind !== 'model' || reply.fixed === true || reply.card === true || (facts.cards?.posted ?? 0) > 0 || facts.formButtonPosted === true) return {};
+  try {
+    const mention = await questionMention(userId);
+    return mention === null ? {} : { mention: { text: mention.text, label: mention.label, target: mention.target } };
+  } catch (error) {
+    logError(logger, error, 'question_mention_failed');
+    return {};
+  }
 }
 
 /** The picks of a question as this rank may name them now, `busy` when Telegram cannot tell; the log says how many of which kind and whether a page's quote stands, never which. */

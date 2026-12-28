@@ -2,12 +2,12 @@
 // own list and composer. Here: which thread an answer has, the way in and back, the answer block, the line under an
 // answer and the motion between the two views. chat.js holds the conversations; nothing of an answer is stored.
 
-import { centered, el, icon } from './common.js?v=98a0073fd3a5';
-import { cutTitle } from './conversations.js?v=de2af5542cc9';
-import { byAge } from './sync.js?v=8e579a0b582b';
-import { cards, keyLinks, withCopy } from './markdown.js?v=178380f820f3';
-import { sourceRow } from './sources.js?v=d6f0bc3e8c82';
-import { answerText } from './quote.js?v=5ca4893cb3c4';
+import { centered, el, icon } from './common.js?v=2f7bc57fc039';
+import { cutTitle } from './conversations.js?v=3e4684da8ba6';
+import { byAge } from './sync.js?v=7c950db9a152';
+import { cards, keyLinks, withCopy } from './markdown.js?v=bd8a839c7102';
+import { sourceRow } from './sources.js?v=03f648bb7bea';
+import { answerText } from './quote.js?v=2dbdaa3ddb73';
 import { appear, CALM_MS, CURVE, farewell } from './motion.js?v=ffc0f527e727';
 
 const IN_MS = 320;
