@@ -14,6 +14,9 @@ const IT_DE_TOO = 6;
 const OPERATIONS_DE = 7;
 const IT_UK = 8;
 const OFFICER_DE = 9;
+const CHAIRPERSON = 10;
+const IT_GLOBAL = 11;
+const OPERATIONS_GLOBAL = 12;
 
 const place = (country: PositionCountry, rank: PositionRank, team: PositionTeam = 'it'): Place => ({ country, rank, team: rank === 'leadership' ? null : team });
 
@@ -39,26 +42,32 @@ const EVERYBODY: PositionDecider[] = [
   one(OPERATIONS_DE, place('DE', 'executive', 'operations')),
   one(IT_UK, place('UK', 'executive')),
   one(OFFICER_DE, place('DE', 'officer')),
+  one(CHAIRPERSON, place('Global', 'leadership')),
+  one(IT_GLOBAL, place('Global', 'executive')),
+  one(OPERATIONS_GLOBAL, place('Global', 'executive', 'operations')),
 ];
+const without = (...gone: number[]): PositionDecider[] => EVERYBODY.filter(({ userId }) => !gone.includes(userId));
 const newcomer: PositionHolder = { userId: PERSON, files: NO_FILES, positions: [] };
 
 describe('who is told about a claim', () => {
-  it.each<PositionRank>(['officer', 'member'])('is for a %s the executives of the team, then the leadership of the country, then the owner', (rank) => {
-    expect(decidersOf(place('DE', rank), newcomer, EVERYBODY)).toEqual([[IT_DE, IT_DE_TOO], [LEADER_DE], [OWNER]]);
+  it.each<PositionRank>(['officer', 'member'])('is for a %s the executives of the team, then the leadership of the branch, then the Global chairperson, then the owner', (rank) => {
+    expect(decidersOf(place('DE', rank), newcomer, EVERYBODY)).toEqual([[IT_DE, IT_DE_TOO], [LEADER_DE], [CHAIRPERSON], [OWNER]]);
   });
 
-  it('is for an executive the leadership of the country and the owner at once', () => {
-    expect(decidersOf(place('UK', 'executive'), newcomer, EVERYBODY)).toEqual([[LEADER_UK, OWNER]]);
+  it('is for an executive of a branch its leadership and the owner at once, and without a leadership the chairperson before the owner', () => {
+    expect(decidersOf(place('UK', 'executive'), newcomer, EVERYBODY)).toEqual([[LEADER_UK, OWNER], [CHAIRPERSON]]);
+    expect(decidersOf(place('UK', 'executive'), newcomer, without(LEADER_UK))).toEqual([[CHAIRPERSON], [OWNER]]);
   });
 
-  it.each<Place>([place('DE', 'leadership'), place('Global', 'leadership'), place('Global', 'executive'), place('Global', 'officer'), place('Global', 'member')])(
-    'is for $country $rank the owner alone',
-    (claim) => {
-      const global = one(10, place('Global', 'leadership'), place('Global', 'executive'));
-
-      expect(decidersOf(claim, newcomer, [...EVERYBODY, global])).toEqual([[OWNER]]);
-    },
-  );
+  it.each<[Place, number[][]]>([
+    [place('DE', 'leadership'), [[CHAIRPERSON], [OWNER]]],
+    [place('Global', 'officer'), [[IT_GLOBAL], [CHAIRPERSON], [OWNER]]],
+    [place('Global', 'member', 'operations'), [[OPERATIONS_GLOBAL], [CHAIRPERSON], [OWNER]]],
+    [place('Global', 'executive'), [[CHAIRPERSON], [OWNER]]],
+    [place('Global', 'leadership'), [[OWNER]]],
+  ])('is for %o in turns %j', (claim, turns) => {
+    expect(decidersOf(claim, newcomer, EVERYBODY)).toEqual(turns);
+  });
 
   it('is never the person, so nobody for a claim of the owner', () => {
     expect(decidersOf(place('DE', 'member'), owner, EVERYBODY)).toEqual([]);
@@ -67,11 +76,11 @@ describe('who is told about a claim', () => {
   it('is no peer of the person', () => {
     const executive: PositionHolder = { userId: PERSON, files: NO_FILES, positions: [position(PERSON, place('UK', 'executive'))] };
 
-    expect(decidersOf(place('DE', 'officer'), executive, EVERYBODY)).toEqual([[LEADER_DE], [OWNER]]);
+    expect(decidersOf(place('DE', 'officer'), executive, EVERYBODY)).toEqual([[LEADER_DE], [CHAIRPERSON], [OWNER]]);
   });
 
   it('is nobody of another country or team', () => {
-    const elsewhere = EVERYBODY.filter(({ userId }) => [OWNER, LEADER_UK, IT_UK, OPERATIONS_DE, OFFICER_DE].includes(userId));
+    const elsewhere = EVERYBODY.filter(({ userId }) => [OWNER, LEADER_UK, IT_UK, OPERATIONS_DE, OFFICER_DE, IT_GLOBAL].includes(userId));
 
     expect(decidersOf(place('DE', 'member'), newcomer, elsewhere)).toEqual([[OWNER]]);
   });

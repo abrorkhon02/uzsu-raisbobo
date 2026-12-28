@@ -34,6 +34,12 @@ export interface PositionDecider extends PositionHolder {
 }
 
 const LEVEL: Readonly<Record<PositionRank, number>> = { member: 1, officer: 2, executive: 3, leadership: 4 };
+
+export const isChairperson = ({ country, rank }: Pick<Place, 'country' | 'rank'>): boolean => country === 'Global' && rank === 'leadership';
+/** How high a place stands, compared across the countries: the Global chairperson above the leadership of every branch. */
+const heightOf = ({ country, rank }: Pick<Place, 'country' | 'rank'>): number => LEVEL[rank] + (isChairperson({ country, rank }) ? 1 : 0);
+/** Above every place. */
+const OWNER_HEIGHT = 6;
 const leading = ({ rank }: Pick<Place, 'rank'>): boolean => LEVEL[rank] >= LEVEL.executive;
 
 /** Whether the parts of a place fit together: a known team for everybody but the leadership, which has none. */
@@ -209,21 +215,29 @@ export function heldNow(rights: PositionRights, inExecGroupsOf: readonly Positio
   };
 }
 
-/** The places somebody decides from: what they hold now, and an executive position from the files. None through a group shut to them. */
+/**
+ * The places somebody decides from: what they hold now, an executive position from the files, and the Global teams the
+ * files name them for. None through a group shut to them.
+ */
 function decidesFrom(decider: PositionDecider): Place[] {
   const rights = rightsOf(decider, { claims: true });
   const open = decider.inExecGroupsOf.filter((country) => country === 'Global' || !rights.shut.includes(country));
   if (open.length === 0) return [];
   const { claimed, leads } = heldNow(rights, open);
-  const byFiles = rights.execByFiles ? standing(decider).filter(({ source, rank }) => source === 'files' && rank === 'executive') : [];
+  const byFiles = rights.execByFiles
+    ? [
+        ...standing(decider).filter(({ source, country, rank }) => source === 'files' && rank === 'executive' && country !== 'Global'),
+        ...POSITION_TEAMS.filter((team) => rights.globalTeams.includes(team)).map((team): Place => ({ country: 'Global', team, rank: 'executive' })),
+      ]
+    : [];
   return [...claimed, ...byFiles, ...leads.map((country): Place => ({ country, team: null, rank: 'leadership' }))];
 }
 
-/** The level of the highest rank somebody has anywhere, 0 for none. An open claim is none. */
-function highestLevel(holder: PositionHolder): number {
+/** The height of the highest place somebody has anywhere, 0 for none. An open claim is none. */
+function highestHeight(holder: PositionHolder): number {
   const { exec, leads, holds } = filesNow(holder);
-  const places = [...standing(holder), ...holds.filter(leading)].map(({ rank }) => LEVEL[rank]);
-  return Math.max(0, ...places, exec ? LEVEL.executive : 0, holder.files.owner || leads.length > 0 ? LEVEL.leadership : 0);
+  const places = [...standing(holder), ...holds.filter(leading), ...leads.map((country) => ({ country, rank: 'leadership' }) as const)].map(heightOf);
+  return Math.max(0, ...places, exec ? LEVEL.executive : 0, holder.files.owner ? OWNER_HEIGHT : 0);
 }
 
 /** The confirmed positions this place takes the place of: lower ones in the same country and team. */
@@ -247,21 +261,25 @@ const PLACES: readonly Place[] = POSITION_COUNTRIES.flatMap((country): Place[] =
 export const placesFor = (decider: PositionDecider, person: PositionHolder, claim: Place): Place[] =>
   PLACES.filter((place) => mayDecide(decider, person, [claim, place]) && !standing(person).some((position) => covers(position, place)));
 
-/** Whether a place reaches another: the own country and a lower rank, and for an executive the own team. Everything Global is the owner's. */
+/**
+ * Whether a place reaches another, always a lower one: the Global chairperson everything, the leadership of a branch
+ * everything in that branch, an executive the own team of the own country, which for a Global one is no branch.
+ */
 function reaches(from: Place, to: Place): boolean {
-  if (to.country === 'Global' || from.country !== to.country || LEVEL[from.rank] <= LEVEL[to.rank]) return false;
-  return from.rank === 'leadership' || (from.rank === 'executive' && from.team === to.team);
+  if (heightOf(from) <= heightOf(to)) return false;
+  if (isChairperson(from)) return true;
+  return from.country === to.country && (from.rank === 'leadership' || (from.rank === 'executive' && from.team === to.team));
 }
 
 /** Never oneself, the owner included, and never anybody who is in no exec group now. */
 const decidesAbout = (decider: PositionDecider, person: PositionHolder): boolean => decider.userId !== person.userId && decider.inExecGroupsOf.length > 0;
 
 /** The places of the decider that stand above whatever the person already is. */
-const above = (decider: PositionDecider, person: PositionHolder): Place[] => decidesFrom(decider).filter(({ rank }) => LEVEL[rank] > highestLevel(person));
+const above = (decider: PositionDecider, person: PositionHolder): Place[] => decidesFrom(decider).filter((from) => heightOf(from) > highestHeight(person));
 
-/** The ranks from which a place of the decider reaches this one; being the owner is none of them. */
-export const reachedFrom = (decider: PositionDecider, person: PositionHolder, place: Place): PositionRank[] =>
-  decidesAbout(decider, person) ? above(decider, person).flatMap((from) => (reaches(from, place) ? [from.rank] : [])) : [];
+/** The places of the decider that reach this one; being the owner is none of them. */
+export const reachedFrom = (decider: PositionDecider, person: PositionHolder, place: Place): Place[] =>
+  decidesAbout(decider, person) ? above(decider, person).filter((from) => reaches(from, place)) : [];
 
 /**
  * Whether the decider may give or take every one of these places: never for oneself, the owner included, and otherwise
