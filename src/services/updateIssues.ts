@@ -459,14 +459,14 @@ type IssuesOutcome = 'done' | 'failed' | 'interrupted' | 'cancelled' | 'dropped'
  *
  * A card of one task for several people (`hasMainTask`) makes the main task first and each step as a part of it, all
  * refused before anything is written when one of them is. A main task or a part that could not be made leaves the card
- * waiting again ('again'), holding what was made: the next press makes the rest only.
+ * waiting again ('told', since the card says so itself), holding what was made: the next press makes the rest only.
  */
 export async function runIssues(
   deps: UpdateIssuesDeps,
   row: PendingAction,
   payload: BatchPayload,
   role: AskerRole,
-): Promise<CardEnd | 'again'> {
+): Promise<CardEnd | 'told'> {
   deps.dispatched.add(row.id);
   let outcome: StepsOutcome = { state: 'done', end: 'done', done: 0, failed: 0, unconfirmed: 0 };
   try {
@@ -481,7 +481,7 @@ export async function runIssues(
       `action ${outcome.state}`,
     );
   }
-  return outcome.state === 'again' ? 'again' : outcome.end;
+  return outcome.state === 'again' ? 'told' : outcome.end;
 }
 
 /** How a card run ended, with the counts its log line carries. */

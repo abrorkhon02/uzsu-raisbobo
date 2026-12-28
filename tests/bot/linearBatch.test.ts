@@ -458,10 +458,14 @@ describe('one task for several people', () => {
       return create(input, authorize);
     };
 
+    const messages = h.tg.callsOf('sendMessage').length;
     await h.press(TG.amina, card, '✅ Do it');
+    await h.app.idle();
 
     const waiting = h.tg.message(TG.amina.id, card.messageId);
     expect(waiting.text).toBe('Not everyone has OPS-101\nPrepare the hall\nOperations · due Tue 22 Dec\nMissing: Nodira');
+    // The card says it all: no message beside it.
+    expect(h.tg.callsOf('sendMessage')).toHaveLength(messages);
     expect(waiting.buttons.map((button) => button.text)).toEqual(['Try again', 'Cancel']);
     expect(sent()).toHaveLength(3);
     // The main task is noted as one for several people, and this card still owes it a part.

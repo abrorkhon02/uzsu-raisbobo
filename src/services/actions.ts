@@ -464,8 +464,11 @@ export interface CardUnderChange {
 /** The toast for a press, and the work that follows once the press is answered: for "Do it", with how the card ended. */
 export interface PressResult {
   toast?: string;
-  /** `again`: the run started nothing and gave the card back, which waits for another press. */
-  after?: () => Promise<CardEnd | 'again' | void>;
+  /**
+   * `again`: the run started nothing and gave the card back, which waits for another press. `told`: the card waits too,
+   * and says itself what is missing.
+   */
+  after?: () => Promise<CardEnd | 'again' | 'told' | void>;
   /** The press did nothing because Telegram could not be asked whether the person may press the card. */
   unproven?: true;
   /** The press did nothing because another one had taken the card. */
@@ -1308,7 +1311,7 @@ export class ActionService {
    * again, unless a newer card corrected it meanwhile: then it ends as
    * replaced. Every check here asks Telegram past the membership cache.
    */
-  private async run(row: PendingAction, payload: ActionPayload): Promise<CardEnd | 'again'> {
+  private async run(row: PendingAction, payload: ActionPayload): Promise<CardEnd | 'again' | 'told'> {
     if (payload.kind !== 'save_fact' && payload.kind !== 'forget_message') return this.runClaimed(row, payload);
     this.returnable.set(row.id, { replacedBy: null });
     try {
@@ -1318,7 +1321,7 @@ export class ActionService {
     }
   }
 
-  private async runClaimed(row: PendingAction, claimed: ActionPayload): Promise<CardEnd | 'again'> {
+  private async runClaimed(row: PendingAction, claimed: ActionPayload): Promise<CardEnd | 'again' | 'told'> {
     let payload = claimed;
     const { store, clock, logger } = this.options;
     const lookups: LookupLog = { failed: false };
@@ -1365,7 +1368,7 @@ export class ActionService {
       if (stopped !== false) {
         logger.info({ event: 'action_interrupted_before_dispatch', kind: payload.kind }, 'claim too old, action interrupted');
       }
-      return stopped === 'waiting' ? 'again' : cardEnd({ state: 'interrupted' });
+      return stopped === 'waiting' ? 'told' : cardEnd({ state: 'interrupted' });
     }
     if (payload.kind === 'save_fact') {
       return this.runSave(row, payload);

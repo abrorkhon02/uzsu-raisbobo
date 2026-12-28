@@ -133,7 +133,7 @@ async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps
       if (shut !== null) return shut;
       const { after, unproven, taken } = await pressOnce(row, row.cardMessageId);
       const end = after === undefined ? undefined : await lock.run(`action:${id}`, after);
-      if (end) return end === 'again' ? { state: 'failed', again: true, ...halfOf(await store.getPending(id)) } : { state: end };
+      if (end) return end === 'again' || end === 'told' ? { state: 'failed', again: true, ...halfOf(await store.getPending(id)) } : { state: end };
       beside = taken === true;
       refused = !beside && unproven !== true;
     }
