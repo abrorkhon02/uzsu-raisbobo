@@ -24,7 +24,7 @@ import { attachMenu, trayDrawing } from './attach.js?v=28714cb86122';
 import { pictureViewer } from './viewer.js?v=db16fd3cfab7';
 import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=c4de32aee0e8';
 import { memoryPage } from './notes.js?v=50ec9e3750b7';
-import { settingsPage } from './settings.js?v=3ba9ad253494';
+import { settingsPage } from './settings.js?v=7052eb249edb';
 import { pagesPage } from './pages.js?v=c5c829ed5c85';
 import { tasksPage } from './tasks.js?v=4a2643e89bad';
 import { remindersPage, routinesPage } from './routines.js?v=c26191dd7ce6';
@@ -35,6 +35,7 @@ import { feedbackForm } from './feedbackForm.js?v=2a1ed264fbda';
 import { feedbackCases } from './feedbackCases.js?v=67bf14743d5a';
 import { questionCards } from './questionCard.js?v=ebfab791ac1b';
 import { questionsPage } from './questions.js?v=e8c834b31f7c';
+import { peoplePage } from './people.js?v=36d926b8b846';
 import { chatCalls, conversationStore } from './conversations.js?v=3e4684da8ba6';
 import { threadViews } from './thread.js?v=07dc30b75a19';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=5fe3298ddbe2';
@@ -4686,6 +4687,7 @@ function boot() {
     go: (name, row) => {
       if (name === 'memory') return notes.open(row);
       if (name === 'details') return toDetails({ fromSettings: true });
+      if (name === 'people') return people.open();
       if (name === 'skills') return ownSkills.open();
       if (name === 'cando') return canDo.open();
       if (name === 'cases') return cases.open({ from: row });
@@ -4781,6 +4783,23 @@ function boot() {
     },
     focusElse: toMenuButton,
     changed: () => watch.check(),
+  });
+
+  const people = peoplePage({
+    root,
+    behind: underPages,
+    home,
+    initData: webApp?.initData ?? '',
+    api: calls,
+    viewer,
+    reduced,
+    webApp,
+    opened: () => {
+      closeSmall();
+      clear(people);
+    },
+    moved: () => pageMoved(),
+    focusElse: elseTo(toMenuButton),
   });
 
   /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */
@@ -4931,7 +4950,7 @@ function boot() {
     if (globalThis.matchMedia?.('(pointer:fine)').matches === true) text.focus({ preventScroll: true });
   };
   /** The full pages over the chat, the upper first: Escape and Telegram's Back go through them in this order. */
-  const fullPages = [feedback, cases, notes, routines, reminders, questions, myTasks, ownSkills, canDo, notionPages, settings];
+  const fullPages = [feedback, cases, notes, routines, reminders, questions, myTasks, ownSkills, canDo, notionPages, people, settings];
   const pageOpen = () => fullPages.some((page) => page.isOpen());
   /**
    * Opening one page closes the others, but for Settings, which stays underneath until the way leads out of it. False

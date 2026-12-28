@@ -9,7 +9,7 @@ import { whenOf } from './routines.js?v=c26191dd7ce6';
 /** Each group with its rows as [name, glyph, label]. */
 const GROUPS = [
   ['Runs by itself', [['brief', 'sun', 'Morning brief'], ['routines', 'clock', 'Routines'], ['reminders', 'bell', 'Reminders']]],
-  ['About you', [['memory', 'page', 'Memory'], ['details', 'person', 'My details']]],
+  ['About you', [['memory', 'page', 'Memory'], ['details', 'person', 'My details'], ['people', 'team', 'People']]],
   ['More', [['skills', 'bolt', 'Skills'], ['cando', 'spark', 'What Rais can do'], ['cases', 'inbox', 'My feedback'], ['feedback', 'flag', 'Give feedback']]],
 ];
 
@@ -64,6 +64,8 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
   /** 'row', 'wait' while it is not known whether this person has it, or null. */
   const standing = (name) => {
     if (name === 'cases' || name === 'feedback') return feedback() ? 'row' : null;
+    // Shown only once the server says so, without a placeholder: most have no such row.
+    if (name === 'people') return kept?.people === true ? 'row' : null;
     if (name !== 'brief' && name !== 'routines') return 'row';
     if (kept !== null) return kept[name] === undefined ? null : 'row';
     if (state.failed) return name === 'routines' && plans() === true ? 'row' : null;

@@ -1,0 +1,42 @@
+/* The People page and one person, over the rows, chips, search and cards of the other pages. */
+.rtpage.ppage .mhead{height:64px}
+.ppage .tktitle{margin-bottom:12px}
+.ppage .tkchips{margin-bottom:12px}
+.ppage .search{margin-bottom:0}
+.ppage :is(.search,.sx)[hidden]{display:none}
+.ui .ppage .mloading{margin-top:var(--s4)}
+.ui .ppage .tkhead{margin-top:16px}
+
+.ui .ppage .tkrow{position:relative;padding:8px 28px 8px 0}
+.ui .ppage .tkrow:focus-visible{outline-offset:-2px}
+.ui .ppage .ppvacant{cursor:default}
+.ui .ppvacant .tkname{color:var(--muted)}
+.ui .ppmine .tkname{color:var(--ink)}
+.ppyou{flex:none}
+.ui .ppage .ppyou{background:var(--ground)}
+.ppgo{position:absolute;right:0;display:flex;color:var(--muted)}
+.ppfound{margin-top:16px}
+.ui .ppnobody{padding:14px;color:var(--muted);font:400 15px/22px var(--sans)}
+
+.ppface{display:grid;place-items:center;flex:none;overflow:hidden;width:36px;height:36px;border-radius:50%;background:color-mix(in srgb,var(--text) 10%,var(--card));font:600 13px/18px var(--sans)}
+.ppface img{width:100%;height:100%;object-fit:cover}
+.ppmine .ppface{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--accent);color:var(--ink)}
+.ppface.ppempty{border:1.5px dashed var(--edge);background:none;color:var(--muted)}
+.ppface.ppbig{width:96px;height:96px;background:color-mix(in srgb,var(--text) 10%,var(--ground));font-size:30px}
+.ppface.ppbig.ppmine{box-shadow:0 0 0 2px var(--ground),0 0 0 4px var(--accent);color:var(--ink)}
+
+.ppstale{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);margin-top:16px;padding:6px 6px 6px 14px;border-radius:16px;background:var(--card);font:500 15px/20px var(--sans)}
+.ui .ppage .ppstale .mb{flex:none;background:color-mix(in srgb,var(--text) 10%,var(--card))}
+
+.ppprofile{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:4px;padding:24px 0 28px;text-align:center}
+.ui .ppname{max-width:100%;margin-top:12px;overflow-wrap:anywhere;font:700 26px/32px var(--sans);letter-spacing:-.015em}
+.ui .ppprofile p{max-width:100%;overflow-wrap:anywhere;color:var(--muted);font:400 17px/24px var(--sans)}
+.ui .ppzoom{padding:0;border:0;border-radius:50%;background:none;cursor:zoom-in}
+.ui .ppzoom:disabled{cursor:default}
+.ppfacts+.ppfacts{margin-top:12px}
+.ppfacts .strow{justify-content:space-between;font:400 17px/24px var(--sans)}
+.ppfacts .strow+.strow::before{left:12px}
+.ppfacts span{flex:none;color:var(--muted)}
+.ppfacts b{min-width:0;overflow-wrap:anywhere;font-weight:400;text-align:right}
+.ppfoot{flex:none;padding:0 max(16px,calc((100% - 640px) / 2)) calc(20px + var(--safe));background:var(--ground)}
+.ppfoot .ppstale{margin:0}
