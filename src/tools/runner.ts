@@ -1603,8 +1603,10 @@ export class ToolRunner {
       else if (scope !== null) query.assigneeId = await this.officerAssigneeFilter(input.assignee, scope);
       else {
         const own = wanted === 'me' ? this.options.people.byTelegramId(askerId) : undefined;
-        if (wanted === 'me' && !own) throw new ToolInputError('No person for you in the people register; give a person name, "unassigned", or leave assignee out.');
-        query.assigneeId = (await this.execAssignee(own?.name ?? input.assignee, null, this.newReads())).id;
+        // Whoever is not in people.json is known by the Linear account their register entry is linked to.
+        const linked = wanted === 'me' && !own ? ((await this.options.officers?.forTelegram(askerId)) ?? null) : null;
+        if (wanted === 'me' && !own && linked === null) throw new ToolInputError('No person for you in the people register; give a person name, "unassigned", or leave assignee out.');
+        query.assigneeId = linked !== null ? await this.officerAssigneeFilter('me', linked) : (await this.execAssignee(own?.name ?? input.assignee, null, this.newReads())).id;
       }
     }
     if (input.team !== undefined) query.teamId = (await this.findTeam(input.team, scope)).team.id;

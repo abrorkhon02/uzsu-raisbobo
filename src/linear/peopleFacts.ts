@@ -3,6 +3,7 @@ import type { People } from '../people';
 import type { Country } from '../register/country';
 import { ownEntries } from '../register/ownCountry';
 import { workspaceCountry } from './country';
+import { linkOf } from './officerScope';
 import { EMAIL_WRITER_UNKNOWN, type RegisterPerson, type Store } from '../store/types';
 import { peopleRight, TARGET_RANKS, type AccountAction, type PeopleAsker, type PeopleRight, type TargetRank } from './peopleRights';
 import { LinearError, type LinearAccount, type LinearClient } from './types';
@@ -26,10 +27,9 @@ export interface AccountRight {
 /** Whether the asker may do this to the account `<LABEL>:<id>` now. */
 export async function accountRight(deps: PeopleFactsDeps, askerId: number, action: AccountAction, accountId: string): Promise<AccountRight> {
   const workspace = labelOf(accountId);
-  const askerEmail = deps.people.byTelegramId(askerId)?.linearEmail;
   const [account, own, { viewerId, active }, free] = await Promise.all([
     deps.linear.account(accountId),
-    askerEmail === undefined ? null : deps.linear.accountByEmail(askerEmail, workspace),
+    ownAccount(deps, askerId, workspace),
     deps.linear.workspacePeople(workspace),
     deps.linear.onFreePlan({ workspace }),
   ]);
@@ -51,6 +51,21 @@ export async function accountRight(deps: PeopleFactsDeps, askerId: number, actio
           memberships: account.memberships.map(({ id, team }) => ({ id, teamId: team.id })),
         };
   return { right: peopleRight({ asker: asker(), workspace, action, target, place }), account };
+}
+
+/**
+ * The asker's own account in this workspace: by the address in people.json, else by the address Linear has for the
+ * account their register entry is linked to. The address of the entry is never asked, since an exec can edit it. A
+ * linked account that is suspended leaves none of the others active.
+ */
+async function ownAccount({ linear, people, store }: PeopleFactsDeps, askerId: number, workspace: string): Promise<LinearAccount | null> {
+  const listed = people.byTelegramId(askerId)?.linearEmail;
+  if (listed !== undefined) return linear.accountByEmail(listed, workspace);
+  const linearId = linkOf(await store.findRegisterPersonByContact({ telegramId: askerId }), askerId);
+  const linked = linearId === null ? null : await linear.account(linearId);
+  if (linked === null || labelOf(linked.id) === workspace) return linked;
+  const here = await linear.accountByEmail(linked.email, workspace);
+  return here && { ...here, active: here.active && linked.active };
 }
 
 /** Whether the asker may cancel this invite `<LABEL>:<id>` to this address now. */

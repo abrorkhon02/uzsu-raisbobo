@@ -9,8 +9,10 @@ import type { BatchResult } from '../services/batchPages';
 import type { EndedRow } from '../services/cardEnd';
 import { profileName, profileUsername } from '../membership/profile';
 import { PrismaNoteStore, purgeNotesOf } from '../notes/prismaNoteStore';
+import { planRegisterLink } from '../positions/link';
 import { PrismaPositionStore } from '../positions/prismaPositionStore';
 import { PrismaPositionRequestStore } from '../positions/prismaRequestStore';
+import type { Place } from '../positions/types';
 import { PrismaQuestionStore } from '../questions/prismaQuestionStore';
 import { PrismaRoutineStore } from '../skills/prismaRoutineStore';
 import { PrismaSkillStore } from '../skills/prismaSkillStore';
@@ -105,6 +107,8 @@ import type {
   RegisterChange,
   RegisterFill,
   RegisterChangeOutcome,
+  RegisterLink,
+  RegisterLinkOutcome,
   RegisterCountry,
   RegisterFields,
   RegisterPerson,
@@ -180,6 +184,20 @@ function registerData(fields: Partial<RegisterFields>): Partial<RegisterFields> 
     ...(fields.country === undefined ? {} : { country: fields.country }),
     ...(fields.team === undefined ? {} : { team: fields.team }),
     ...(fields.role === undefined ? {} : { role: fields.role }),
+  };
+}
+
+/** What the entry of a Telegram profile leaves to the one it is merged into. */
+function mergedFields(into: RegisterRow, from: RegisterRow): Prisma.RegisterPersonUncheckedUpdateInput {
+  const later = [into.detailsNoteAt, from.detailsNoteAt].filter((at) => at !== null).sort((a, b) => b.getTime() - a.getTime());
+  return {
+    telegramUsername: into.telegramUsername ?? from.telegramUsername,
+    country: into.country ?? from.country,
+    team: into.team ?? from.team,
+    updatedBy: into.updatedBy ?? from.updatedBy,
+    beforeDetails: into.beforeDetails || from.beforeDetails,
+    detailsNoteAt: later[0] ?? null,
+    createdAt: into.createdAt < from.createdAt ? into.createdAt : from.createdAt,
   };
 }
 
@@ -1511,6 +1529,41 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       await tx.registerPerson.update({ where: { id }, data: { ...data, updatedAt: now } });
       return true;
     });
+  }
+
+  async linkRegisterLinear(link: RegisterLink): Promise<RegisterLinkOutcome> {
+    const telegramId = BigInt(link.telegramId);
+    const email = normalizeEmail(link.email);
+    const linearIds = [...link.linearIds];
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
+        const position = await tx.position.findFirst({ where: { id: link.positionId, telegramId, state: 'confirmed' } });
+        if (position === null) return 'skipped';
+        await tx.$queryRaw`SELECT 1 FROM "register_people" WHERE "telegram_id" = ${telegramId} OR "email" = ${email} OR "linear_id" = ANY(${linearIds}::text[]) FOR UPDATE`;
+        const rows = await tx.registerPerson.findMany({ where: { OR: [{ telegramId }, { email }, { linearId: { in: linearIds } }] } });
+        const roles = (await tx.structureRole.findMany()).map(toStructureRole);
+        const plan = planRegisterLink({ link: { ...link, email }, place: position as Place, entries: rows.map(toRegisterPerson), roles });
+        const proven = { telegramId, telegramIdByUsername: false, email, emailBy: telegramId, updatedAt: link.now };
+        if (plan.outcome === 'insert') {
+          if (!fieldsAllowed({ name: link.name })) return 'two';
+          // Its name is the person's own word, so its source keeps it from ever matching a Structure role.
+          await tx.registerPerson.create({ data: { ...proven, id: randomUUID(), name: link.name, linearId: linearIds[0]!, source: 'telegram', createdAt: link.now } });
+          return 'linked';
+        }
+        if (plan.outcome !== 'write') return plan.outcome;
+        const { target, merge, linearId } = plan;
+        const into = rows.find(({ id }) => id === target.id)!;
+        const from = rows.find(({ id }) => id === merge?.id);
+        if (from !== undefined) await tx.registerPerson.delete({ where: { id: from.id } });
+        await tx.registerPerson.update({ where: { id: into.id }, data: { ...proven, linearId, ...(from === undefined ? {} : mergedFields(into, from)) } });
+        return 'linked';
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) return 'two';
+      // A database error can quote the row, the address too.
+      throw new Error('register link not written');
+    }
   }
 
   async applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome> {

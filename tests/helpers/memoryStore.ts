@@ -10,6 +10,7 @@ import { MemoryReminderStore } from './memoryReminderStore';
 import { profileName, profileUsername } from '../../src/membership/profile';
 import { normalizeName } from '../../src/people';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../../src/register/fields';
+import { planRegisterLink } from '../../src/positions/link';
 import { planRegisterSync, type RegisterSyncPerson } from '../../src/register/sync';
 import { tokenize } from '../../src/knowledge/index';
 import { FILE_MARKER_PATTERN } from '../../src/memory/constants';
@@ -89,6 +90,8 @@ import type {
   RegisterChange,
   RegisterFill,
   RegisterChangeOutcome,
+  RegisterLink,
+  RegisterLinkOutcome,
   RegisterFields,
   RegisterPerson,
   RegisterQuery,
@@ -1463,6 +1466,33 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     }
     if (changed) row.updatedAt = now;
     return Promise.resolve(changed);
+  }
+
+  async linkRegisterLinear(link: RegisterLink): Promise<RegisterLinkOutcome> {
+    const position = await this.positions.find(link.positionId);
+    if (position?.state !== 'confirmed' || position.userId !== link.telegramId) return 'skipped';
+    const email = normalizeEmail(link.email);
+    const entries = [...this.register.values()].filter((p) => p.telegramId === link.telegramId || p.email === email || (p.linearId !== null && link.linearIds.includes(p.linearId)));
+    const plan = planRegisterLink({ link: { ...link, email }, place: position, entries, roles: this.structureRoles });
+    const proven = { telegramId: link.telegramId, telegramIdByUsername: false, email, emailBy: link.telegramId, updatedAt: link.now };
+    if (plan.outcome === 'insert') {
+      if (!fieldsAllowed({ name: link.name }) || this.registerClash(null, { name: link.name })) return 'two';
+      const id = randomUUID();
+      this.register.set(id, { ...proven, id, name: link.name, linearId: link.linearIds[0]!, telegramUsername: null, country: null, team: null, role: null, source: 'telegram', updatedBy: null, createdAt: link.now });
+      return 'linked';
+    }
+    if (plan.outcome !== 'write') return plan.outcome;
+    const { target, merge, linearId } = plan;
+    if (merge !== null) {
+      this.register.delete(merge.id);
+      if (this.beforeDetails.has(merge.id)) this.beforeDetails.add(target.id);
+      const asked = [target.id, merge.id].flatMap((id) => this.detailsNoteAt.get(id) ?? []).sort((a, b) => b.getTime() - a.getTime())[0];
+      if (asked !== undefined) this.detailsNoteAt.set(target.id, asked);
+      for (const field of ['telegramUsername', 'country', 'team', 'updatedBy'] as const) Object.assign(target, { [field]: target[field] ?? merge[field] });
+      if (merge.createdAt < target.createdAt) target.createdAt = merge.createdAt;
+    }
+    Object.assign(target, proven, { linearId });
+    return 'linked';
   }
 
   applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome> {

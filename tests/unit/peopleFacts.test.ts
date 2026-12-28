@@ -140,6 +140,37 @@ describe('accountRight', () => {
     expect(await removal(EXEC)).toEqual(ALLOWED);
   });
 
+  it('finds the account of an exec outside people.json by the Linear link of their own entry, never by its address', async () => {
+    const outside = async (over: Partial<RegisterPerson>) => {
+      const { linear, store, deps } = await world();
+      // The asker's address in the register is that of an account in the team; their own account is in no team.
+      linear.users.push({ id: 'mine', name: 'Mine', email: 'mine@uzsu.example' });
+      const own = (await store.findRegisterPersonByContact({ telegramId: EXEC }))!;
+      store.register.set(own.id, { ...own, email: 'exec@uzsu.example', linearId: 'DE_OPS:mine', ...over });
+      const facts: PeopleFactsDeps = { ...deps, people: new People(deps.people.all.filter(({ telegramId }) => telegramId !== EXEC)) };
+      const removal = async () => (await accountRight(facts, EXEC, { kind: 'remove', membershipId: 'DE_OPS:ev/bek' }, 'DE_OPS:bek')).right;
+      return { linear, facts, removal };
+    };
+
+    const linked = await outside({});
+    expect(await linked.removal()).toEqual(refused('foreign_team'));
+    linked.linear.members.ev = ['mine', 'bek'];
+    expect(await linked.removal()).toEqual(ALLOWED);
+
+    // A link to another workspace leads here by the address that account has in Linear, while it is active there.
+    const home = new FakeLinear({ teams: [], users: [{ id: 'home', name: 'Mine', email: 'mine@uzsu.example' }], members: {}, inactive: [] });
+    const abroad = await outside({ linearId: 'DE_IT:home' });
+    abroad.linear.members.ev = ['mine', 'bek'];
+    abroad.facts.linear = new WorkspaceLinearClient([{ label: 'DE_IT', client: home }, { label: 'DE_OPS', client: abroad.linear }]);
+    expect(await abroad.removal()).toEqual(ALLOWED);
+    home.inactive.push('home');
+    expect(await abroad.removal()).toEqual(refused('foreign_team'));
+
+    const unlinked = await outside({ linearId: null });
+    unlinked.linear.members.ev = ['mine', 'exec', 'bek'];
+    expect(await unlinked.removal()).toEqual(refused('foreign_team'));
+  });
+
   it("knows the asker's own account by its Linear id and by the Telegram id of the register", async () => {
     const byAccount = await world();
     byAccount.linear.members.tl = ['exec'];

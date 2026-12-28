@@ -367,7 +367,7 @@ export interface LinearClient {
    * out is an error, never a shorter list: who may act on the person hangs on it. Ids are `<LABEL>:<id>` in a composite.
    */
   account(userId: string): Promise<LinearAccount | null>;
-  /** The account with this address in one workspace, as `account` reads it. The workspace label is for a composite client. */
+  /** The account with this address in one workspace, as `account` reads it. The workspace label is for a composite client. Two accounts with it are the error TWO_ACCOUNTS. */
   accountByEmail(email: string, workspace?: string): Promise<LinearAccount | null>;
   /** The active accounts of one workspace and Rais's own id there, read fresh. */
   workspacePeople(workspace?: string): Promise<WorkspacePeople>;
@@ -444,4 +444,4 @@ export function refusedByLinear(error: unknown): error is LinearError {
   return error instanceof LinearError && !error.mayHaveWritten && !NO_ANSWER.test(error.code);
 }
 /** The codes of a missing or unreadable answer, of a wait, and of this program's own checks, which are in small letters. */
-const NO_ANSWER = /^(NETWORK|HTTP_5\d\d|BAD_RESPONSE|RATE_LIMITED|INTERNAL_SERVER_ERROR|ACCESS_LAPSED|[a-z_]+)$/;
+const NO_ANSWER = /^(NETWORK|HTTP_5\d\d|BAD_RESPONSE|TWO_ACCOUNTS|RATE_LIMITED|INTERNAL_SERVER_ERROR|ACCESS_LAPSED|[a-z_]+)$/;

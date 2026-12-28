@@ -734,7 +734,8 @@ export class HttpLinearClient implements LinearClient {
     const ids = nodes.flatMap((node) => (str(asObject(node)?.email)?.toLowerCase() === wanted ? [str(asObject(node)?.id)] : []));
     if (ids.length === 0) return null;
     // Two accounts with one address name nobody.
-    if (ids.length > 1 || ids[0] == null) throw unreadable('users');
+    if (ids.length > 1) throw new LinearError('two accounts with one address', 'TWO_ACCOUNTS');
+    if (ids[0] == null) throw unreadable('users');
     return this.account(ids[0]);
   }
 

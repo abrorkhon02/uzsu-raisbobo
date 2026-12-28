@@ -10,7 +10,7 @@ import { questionRole } from '../../src/questions/roles';
 import { parseDepartments, type DepartmentsConfig } from '../../src/reminders/departments';
 import { loadSummaryRoles } from '../../src/summaries/chatSummaries';
 import { post, signed, startChatServer, type Started } from '../helpers/chatWeb';
-import { text } from '../helpers/fakeModel';
+import { text, tool } from '../helpers/fakeModel';
 import { FakeNotion, notionPage } from '../helpers/fakeNotion';
 import { createHarness, GROUP_ID, MINUTE, PEOPLE, TG, type Harness, type HarnessOptions } from '../helpers/harness';
 import { MemoryStore } from '../helpers/memoryStore';
@@ -659,6 +659,34 @@ describe('an executive who is not in people.json', () => {
 
     expect(await called(NODIRA)).toEqual({ telegramId: NODIRA, name: 'Nodira Testova' });
     expect(await called(STRANGER)).toEqual({ telegramId: STRANGER, name: 'UzSU executive' });
+  });
+
+  it('lists the tasks of the linked Linear account for "me", whatever address the register has, and none without a link', async () => {
+    const h = await start();
+    h.tg.setStatus(UK_GROUP, NODIRA, 'member');
+    await confirmed(h, UMA, NODIRA, place('UK', 'executive', 'operations'));
+    h.linear.users.push({ id: 'lu-nodira', name: 'Nodira T.', email: 'nodira@linear.example' });
+    Object.assign(h.linear.issues.find(({ identifier }) => identifier === 'IT-7')!, { assigneeId: 'lu-nodira', assigneeName: 'Nodira T.', assigneeEmail: 'nodira@linear.example' });
+    const own = (await h.rawStore.findRegisterPersonByContact({ telegramId: NODIRA }))!;
+    const mine = async (): Promise<unknown> => {
+      const asked = h.model.requests.length;
+      h.model.script(tool('list_issues', { assignee: 'me' }), text('Done.'));
+      await h.send(privateText({ id: NODIRA, is_bot: false, first_name: 'Nodira' }, 'my tasks'));
+      const answer = JSON.parse(h.model.toolResults(asked + 1)[0]!.content as string) as { issues?: { identifier: string }[]; error?: string };
+      return answer.issues?.map(({ identifier }) => identifier) ?? answer.error;
+    };
+
+    await h.rawStore.fillRegisterPerson(own.id, { email: 'nodira@linear.example' }, h.now.value);
+    expect(await mine()).toBe('No person for you in the people register; give a person name, "unassigned", or leave assignee out.');
+    await h.rawStore.fillRegisterPerson(own.id, { linearId: 'lu-nodira' }, h.now.value);
+    expect(await mine()).toEqual(['IT-7']);
+
+    // Bek has tasks of his own; an exec writes his address on the entry.
+    const actionId = '3f1c2b4a-5d6e-4f70-8a91-b2c3d4e5f601';
+    await h.rawStore.createPending({ id: actionId, telegramUserId: UMA, chatId: UK_GROUP, kind: 'update_person', payload: {}, createdAt: h.now.value, expiresAt: new Date(h.now.value.getTime() + MINUTE) });
+    await h.rawStore.claimPending(actionId, h.now.value);
+    expect(await h.rawStore.applyRegisterChange({ actionId, personId: own.id, before: {}, after: { email: 'bek@uzsu.example' }, updatedBy: UMA, now: h.now.value })).toBe('done');
+    expect(await mine()).toEqual(['IT-7']);
   });
 });
 

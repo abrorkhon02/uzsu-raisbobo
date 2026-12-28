@@ -169,6 +169,9 @@ export interface NamedPlace {
   level: StructureRoleLevel;
 }
 
+/** Whether a role of a Structure page is more than this place: a higher rank, or anything in another country. */
+export const outside = ({ branch, level }: Pick<NamedPlace, 'branch' | 'level'>, { country, rank }: Place): boolean => branch !== country || LEVEL[RANK_OF_LEVEL[level]] > LEVEL[rank];
+
 /** What somebody has at this moment, once it is known which exec groups they are in. */
 export interface HeldNow {
   leads: readonly PositionCountry[];

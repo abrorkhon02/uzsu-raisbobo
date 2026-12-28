@@ -844,6 +844,26 @@ export interface RegisterChange {
 /** The values a fill may set on an entry; `expectEmail` guards an identity attach against a concurrent email edit. */
 export type RegisterFill = Partial<RegisterFields> & { telegramId?: number; linearId?: string; expectEmail?: string };
 
+/** The holder of a confirmed position and the Linear account whose address they typed. */
+export interface RegisterLink {
+  telegramId: number;
+  /** The confirmed position the link follows from. */
+  positionId: string;
+  email: string;
+  /** Every account with the address, the one to store first. */
+  linearIds: readonly string[];
+  /** For a new entry alone. */
+  name: string;
+  now: Date;
+}
+
+/**
+ * linked: one entry holds the Telegram id, the address and the Linear id. held: the address or the account belongs to
+ * somebody else, or the entry has another one. two: more than one entry could be meant. skipped: the position is no
+ * longer confirmed. Nothing changed for the last three.
+ */
+export type RegisterLinkOutcome = 'linked' | 'held' | 'two' | 'skipped';
+
 /**
  * done: applied and the card's action ended done in the same transaction. not_running: the action was no longer
  * running, nothing changed. conflict: the email, username or name belongs to another entry, or a value breaks the
@@ -1437,6 +1457,11 @@ export interface Store extends ReminderStore {
    * only while the entry still holds that email (the one it was matched on). Returns whether anything was written.
    */
   fillRegisterPerson(id: string, fill: RegisterFill, now: Date): Promise<boolean>;
+  /**
+   * Links a person to their Linear account in one transaction, merging the entry of their Telegram profile into the one
+   * that holds the address or the account. The position is read again in it.
+   */
+  linkRegisterLinear(link: RegisterLink): Promise<RegisterLinkOutcome>;
   /**
    * Applies a confirmed card in one transaction with the action's running -> done, under a lock on the entry (a
    * change) after the register lock. A change applies only while every before-value still holds; a name already

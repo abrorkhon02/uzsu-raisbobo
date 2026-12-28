@@ -474,9 +474,11 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve({ id: user.id, name: user.name, email: user.email, active, invited, inviteOpen, app: user.app === true, memberships });
   }
 
-  accountByEmail(email: string): Promise<LinearAccount | null> {
-    const user = this.users.find((entry) => entry.email.toLowerCase() === email.toLowerCase());
-    return user === undefined ? Promise.resolve(null) : this.account(user.id);
+  async accountByEmail(email: string): Promise<LinearAccount | null> {
+    this.check();
+    const users = this.users.filter((entry) => entry.email.toLowerCase() === email.toLowerCase());
+    if (users.length > 1) throw new LinearError('two accounts with one address', 'TWO_ACCOUNTS');
+    return users[0] === undefined ? null : this.account(users[0].id);
   }
 
   /** The account of the key; a test changes it to protect another one. */
