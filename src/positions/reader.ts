@@ -11,7 +11,7 @@ import { mayDecide, standing, wasRemoved, type PositionHolder } from './rules';
 import type { Position } from './types';
 
 export interface PeopleReaderDeps extends Pick<DirectorySources, 'people' | 'departments' | 'botToken'> {
-  store: DirectorySources['store'] & Pick<Store, 'pictures'>;
+  store: DirectorySources['store'] & Pick<Store, 'pictures' | 'listMembershipsOf'>;
   positions: Pick<LivePositions, 'confirmed' | 'byFiles' | 'of' | 'all'>;
   groups: readonly AccessGroup[];
   owner: number | null | undefined;
@@ -104,8 +104,10 @@ export class PeopleReader {
     return { userId, files: this.deps.positions.byFiles(userId), positions };
   }
 
-  private telegram(userId: number): Promise<TelegramUser | null> {
-    const { api, groups } = this.deps;
-    return telegramUser(api, groups.filter(({ kind }) => kind === 'exec').map(({ chatId }) => chatId), userId);
+  /** Asks only the groups this person was last seen in: the others do not know them. */
+  private async telegram(userId: number): Promise<TelegramUser | null> {
+    const { api, store } = this.deps;
+    const seen = await store.listMembershipsOf(userId);
+    return telegramUser(api, seen.filter(({ status }) => status === 'member').map(({ chatId }) => chatId), userId);
   }
 }

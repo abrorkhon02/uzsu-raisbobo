@@ -25,18 +25,18 @@ describe('the rows of the Settings page', () => {
     const server = await start({ ...withBrief, linearClient });
     await fill(server, AMINA);
 
-    expect(await settings(server)).toEqual([200, { brief: { on: true, days: [1, 2, 3, 4, 5, 6, 7], time: '09:00' }, routines: 1, reminders: 1, notes: { enabled: true, count: 0 }, skills: 2 }]);
+    expect(await settings(server)).toEqual([200, { brief: { on: true, days: [1, 2, 3, 4, 5, 6, 7], time: '09:00' }, routines: 1, reminders: 1, notes: { enabled: true, count: 0 }, skills: 2, people: true }]);
     expect([...de.reads, ...uk.reads]).toEqual([]);
 
     await server.h.rawStore.routines.setBriefOn(AMINA, false);
     expect(await settings(server)).toMatchObject([200, { brief: { on: false } }]);
   });
 
-  it('are those a person has: no brief for an exec who gets none, and neither brief nor routines for a member', async () => {
+  it('are those a person has: no brief for an exec who gets none, and no brief, routines or People for a member', async () => {
     const server = await start({ ...withBrief, register: { ...register, brief: [AMINA, TG.stranger.id] } });
     await fill(server, MEMBER);
 
-    expect(await settings(server, BEK)).toEqual([200, { routines: 0, reminders: 0, notes: { enabled: true, count: 0 }, skills: 0 }]);
+    expect(await settings(server, BEK)).toEqual([200, { routines: 0, reminders: 0, notes: { enabled: true, count: 0 }, skills: 0, people: true }]);
     expect(await settings(server, MEMBER)).toEqual([200, { reminders: 1, notes: { enabled: true, count: 0 }, skills: 2 }]);
   });
 });

@@ -1,8 +1,8 @@
 import { request as httpRequest } from 'node:http';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { signed, type Started } from '../helpers/chatWeb';
-import { testPrisma, usingPrisma } from '../helpers/harness';
-import { address, BUSY, call, confirmed, ends, FARIDA, KAMILA, LENA, LIMITED, listed, MALIKA, NODIR, OWNER, OYBEK, REFUSED, RUSTAM, SABINA, startPeople, STRANGER } from '../helpers/peopleWorld';
+import { GROUP_ID, testPrisma, usingPrisma } from '../helpers/harness';
+import { address, BUSY, call, confirmed, ends, FARIDA, KAMILA, LENA, LIMITED, listed, MALIKA, MEMBERS, NODIR, OWNER, OYBEK, REFUSED, RUSTAM, SABINA, startPeople, STRANGER } from '../helpers/peopleWorld';
 import { exif, jpeg, lossyWebp, withSegments } from '../helpers/pictures';
 
 let close: (() => Promise<void>) | null = null;
@@ -116,10 +116,21 @@ describe('who sets a picture', () => {
 
   it('takes a key of the list, one of Mosh included, and no other', async () => {
     const started = await start();
-    for (const avatar of ['tea-bowl', 'mosh-8']) expect(await call(started, NODIR, 'picture_avatar', { avatar })).toEqual([200, { state: 'saved', face: { avatar } }]);
-    for (const avatar of ['mosh-9', '../melon', '', 7, undefined]) expect([avatar, await call(started, NODIR, 'picture_avatar', { avatar })]).toEqual([avatar, BAD]);
+    const animals = ['alabay', 'tazy', 'corgi', 'dachshund', 'husky', 'puppy'].map((dog) => `dog-${dog}`).concat(['ginger', 'tuxedo', 'black', 'siamese', 'calico', 'white'].map((cat) => `cat-${cat}`));
+    for (const avatar of ['tea-bowl', 'cotton', 'stork', ...animals, 'mosh-8']) expect(await call(started, NODIR, 'picture_avatar', { avatar })).toEqual([200, { state: 'saved', face: { avatar } }]);
+    for (const avatar of ['cotton-branch', 'storks', 'mosh-9', '../melon', '', 7, undefined]) expect([avatar, await call(started, NODIR, 'picture_avatar', { avatar })]).toEqual([avatar, BAD]);
     expect((await listed(started, NODIR)).Nodir!.face).toEqual({ avatar: 'mosh-8' });
   });
+});
+
+it.each([
+  ['picture_avatar', { avatar: 'melon' }],
+  ['picture_remove', {}],
+])('takes %s sixty times in ten minutes and not once more', async (action, body) => {
+  const started = await start();
+  for (let at = 0; at < 60; at += 1) expect((await call(started, NODIR, action, body))[0]).toBe(200);
+  expect(await call(started, NODIR, action, body)).toEqual(LIMITED);
+  expect((await call(started, MALIKA, action, body))[0]).toBe(200);
 });
 
 describe('who removes a picture', () => {
@@ -149,6 +160,10 @@ describe('who removes a picture', () => {
       expect([who.first_name, await removes(started, who, 'Malika')]).toEqual([who.first_name, DONE]);
       expect(await pictured(started)).toEqual([]);
     }
+    // The owner keeps the right outside every exec group.
+    started.h.tg.setStatus(GROUP_ID, OWNER.id, 'left');
+    started.h.tg.setStatus(MEMBERS, OWNER.id, 'member');
+    expect(await removes(started, OWNER, 'Malika')).toEqual(DONE);
   });
 
   it('refuses a peer, a lower rank and another country, and the picture stays', async () => {
@@ -176,6 +191,12 @@ describe('who removes a picture', () => {
     const own = (await h.rawStore.positions.of(FARIDA.id)).find(({ country, state }) => country === 'DE' && state === 'confirmed')!;
     await h.app.positionDesk.end(OWNER.id, own.id);
     expect(await call(started, FARIDA, 'picture_remove', { person: key })).toEqual(REFUSED);
+
+    // Lena leads Germany and still reads the page, but has left its exec group.
+    expect((await listed(started, LENA)).Malika!.mayRemove).toBe(true);
+    h.tg.setStatus(GROUP_ID, LENA.id, 'left');
+    h.tg.setStatus(MEMBERS, LENA.id, 'member');
+    expect(await call(started, LENA, 'picture_remove', { person: key })).toEqual(REFUSED);
     expect(await pictured(started)).toEqual([MALIKA.id]);
   });
 

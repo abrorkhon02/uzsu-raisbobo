@@ -3,7 +3,7 @@ import { checkPicture } from '../../src/pictures/check';
 import type { CheckedPhoto } from '../../src/pictures/types';
 import type { Started } from '../helpers/chatWeb';
 import { GROUP_ID, testPrisma, usingPrisma } from '../helpers/harness';
-import { ask, BUSY, call, confirmed, ends, FARIDA, KAMILA, LENA, LIMITED, listed, MALIKA, MEMBERS, NODIR, OWNER, OYBEK, REFUSED, RUSTAM, SABINA, startPeople, STRANGER } from '../helpers/peopleWorld';
+import { ask, BUSY, call, confirmed, ends, FARIDA, KAMILA, LENA, listed, MALIKA, MEMBERS, NODIR, OWNER, OYBEK, REFUSED, RUSTAM, SABINA, startPeople, STRANGER, UK_GROUP } from '../helpers/peopleWorld';
 import { jpeg, lossyWebp } from '../helpers/pictures';
 
 let close: (() => Promise<void>) | null = null;
@@ -56,7 +56,9 @@ describe('who reads the People page', () => {
     await ends(started.h, FARIDA);
     await ends(started.h, NODIR);
 
-    for (const who of [STRANGER, SABINA, FARIDA, NODIR]) expect([who.first_name, await everyCall(started, who, key)]).toEqual([who.first_name, refused]);
+    for (const who of [STRANGER, SABINA, FARIDA, NODIR]) {
+      expect([who.first_name, await everyCall(started, who, key), await call(started, who, 'picture_remove')]).toEqual([who.first_name, refused, REFUSED]);
+    }
     // Nor do the settings of those who still have the app show the row.
     for (const who of [SABINA, NODIR]) {
       const [status, body] = await call(started, who, 'settings');
@@ -66,19 +68,21 @@ describe('who reads the People page', () => {
 
   it('refuses somebody without a position who was taken out of one while still in another exec group', async () => {
     const started = await start();
-    started.h.tg.setStatus(-1001000000500, FARIDA.id, 'member');
+    started.h.tg.setStatus(UK_GROUP, FARIDA.id, 'member');
     await ends(started.h, FARIDA);
     expect(await call(started, FARIDA, 'people')).toEqual(REFUSED);
   });
 
-  it('asks Telegram at every call: somebody who has left the groups reads nothing from that moment', async () => {
+  it('checks at every call: somebody who has left the groups or lost the position reads nothing from that moment', async () => {
     const started = await start();
-    expect((await call(started, NODIR, 'people'))[0]).toBe(200);
-    started.h.tg.setStatus(MEMBERS, NODIR.id, 'left');
-    expect(await call(started, NODIR, 'people')).toEqual(REFUSED);
+    for (const who of [KAMILA, NODIR]) expect((await call(started, who, 'people'))[0]).toBe(200);
+    started.h.tg.setStatus(GROUP_ID, KAMILA.id, 'left');
+    // Nodir stays in the member group: only the position is gone.
+    await ends(started.h, NODIR);
+    for (const who of [KAMILA, NODIR]) expect(await call(started, who, 'people')).toEqual(REFUSED);
   });
 
-  it('answers busy, never the list, while Telegram or the positions do not answer', async () => {
+  it('answers busy, never the list, while Telegram or the positions do not answer, and the settings stand without the row', async () => {
     const started = await start();
     started.h.tg.failNext('getChatMember', 500, 'Internal Server Error', MEMBERS);
     expect(await call(started, NODIR, 'people')).toEqual(BUSY);
@@ -88,18 +92,27 @@ describe('who reads the People page', () => {
     positions.of = () => Promise.reject(new Error('no database'));
     try {
       expect(await call(started, NODIR, 'people')).toEqual(BUSY);
+      expect(await call(started, NODIR, 'settings')).toEqual([200, { reminders: 0, notes: { enabled: true, count: 0 }, skills: 0 }]);
     } finally {
       positions.of = of;
     }
     expect((await call(started, NODIR, 'people'))[0]).toBe(200);
   });
 
-  it('stops a person at 60 lists in ten minutes, and nobody else', async () => {
+  it.each([
+    ['people', 60],
+    ['people_person', 60],
+    ['people_faces', 200],
+    ['people_photo', 200],
+  ])('stops a person at the limit of %s, %i in ten minutes, and nobody else', async (action, limit) => {
     const started = await start();
-    for (let at = 0; at < 60; at += 1) expect((await call(started, NODIR, 'people'))[0]).toBe(200);
-    expect(await call(started, NODIR, 'people')).toEqual(LIMITED);
-    expect((await call(started, MALIKA, 'people'))[0]).toBe(200);
-  });
+    await started.h.rawStore.pictures.put(MALIKA.id, photo, started.h.now.value);
+    const { key } = (await listed(started, OWNER)).Malika!;
+    const asks = async (who: { id: number }): Promise<number> => (await ask(started, who, action, action === 'people_faces' ? { people: [key] } : { person: key })).status;
+    for (let at = 0; at < limit; at += 1) expect(await asks(NODIR)).toBe(200);
+    expect(await asks(NODIR)).toBe(429);
+    expect(await asks(MALIKA)).toBe(200);
+  }, 30_000);
 });
 
 describe('what the calls give away', () => {
@@ -151,11 +164,28 @@ describe('what the calls give away', () => {
     expect(await username()).toEqual([200, { username: null }]);
 
     h.tg.accounts.set(NODIR.id, { first_name: 'Nodir', username: 'nodir_new' });
-    // The person asking needs these groups too: only what comes after the check fails.
-    h.tg.failNext('getChatMember', 500, 'Internal Server Error', GROUP_ID, 1);
-    h.tg.failNext('getChatMember', 500, 'Internal Server Error', -1001000000500);
     h.tg.failNext('getChat', 500, 'Internal Server Error');
     expect(await username()).toEqual(BUSY);
+  });
+
+  it('asks Telegram about the opened person only in the groups they were seen in, then by itself', async () => {
+    const started = await start();
+    const { h } = started;
+    const seen = (chatId: number, status: 'member' | 'left') => h.rawStore.recordGroupMembership({ chatId, telegramId: NODIR.id, status, source: 'import', at: h.now.value, allowNewPerson: false });
+    await seen(GROUP_ID, 'left');
+    await seen(MEMBERS, 'member');
+    const { key } = (await listed(started, OWNER)).Nodir!;
+    h.tg.accounts.set(NODIR.id, { first_name: 'Nodir', username: 'nodir' });
+    const asked = async (): Promise<unknown[]> => {
+      h.tg.calls.length = 0;
+      expect(await call(started, OWNER, 'people_person', { person: key })).toEqual([200, { username: 'nodir' }]);
+      return h.tg.calls.filter(({ method, payload }) => method === 'getChat' || (method === 'getChatMember' && payload.user_id === NODIR.id)).map(({ method, payload }) => [method, payload.chat_id]);
+    };
+
+    expect(await asked()).toEqual([['getChatMember', MEMBERS]]);
+    // The group does not answer: the account is asked itself.
+    h.tg.failNext('getChatMember', 500, 'Internal Server Error', MEMBERS);
+    expect(await asked()).toEqual([['getChatMember', MEMBERS], ['getChat', NODIR.id]]);
   });
 
   it('answers the key of somebody who is not listed like a key that never was', async () => {
