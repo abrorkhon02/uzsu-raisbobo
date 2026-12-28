@@ -7,7 +7,7 @@ import { el, icon } from './common.js?v=2f7bc57fc039';
 import { movement } from './feedbackShared.js?v=c2370396022e';
 import { glyph, make } from './formSheet.js?v=1ad84c877807';
 import { mount } from './markdown.js?v=bd8a839c7102';
-import { peopleMap } from './peopleMap.js?v=c0616d5c7fc7';
+import { peopleMap } from './peopleMap.js?v=bb77b1d536ce';
 import { faceSrc, pictureSheet } from './pictureSheet.js?v=196a1287a291';
 import { initials } from './taskParts.js?v=b5ba5ef28c1a';
 
