@@ -1375,3 +1375,17 @@ model Routine {
   @@index([enabled, dueAt])
   @@map("routines")
 }
+
+// The picture somebody chose for the People page: an avatar, or an own photo without hidden data. No row means initials.
+model PersonPicture {
+  telegramId BigInt   @id @map("telegram_id")
+  avatar     String?  @db.VarChar(32)
+  photo      Bytes?
+  thumb      Bytes?
+  type       String?  @db.VarChar(16)
+  // One sequence for everybody, so that no version is used again.
+  version    Int      @default(autoincrement())
+  updatedAt  DateTime @map("updated_at") @db.Timestamptz(3)
+
+  @@map("person_pictures")
+}

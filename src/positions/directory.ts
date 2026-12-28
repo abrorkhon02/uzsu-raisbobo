@@ -1,0 +1,189 @@
+import { createHmac } from 'node:crypto';
+import type { AccessGroup } from '../accessRegister';
+import type { Clock, IsoDate } from '../clock';
+import { formsOf } from '../details/people';
+import { workspaceCountry } from '../linear/country';
+import type { People } from '../people';
+import type { Face } from '../pictures/types';
+import type { DepartmentsConfig } from '../reminders/departments';
+import type { RegisterPerson, Store, StructureRole } from '../store/types';
+import { teamOf } from './files';
+import type { LivePositions } from './live';
+import { POSITION_COUNTRIES, POSITION_TEAMS, type Position, type PositionCountry, type PositionRank, type PositionTeam } from './types';
+
+// Who the People page shows. The payload holds no Telegram id, address, number or username: a person is a key that
+// only the bot token can make.
+
+/** The name of somebody no source names. */
+export const UNNAMED_PERSON = 'UzSU member';
+/** For how long a name Telegram gave is kept. */
+export const TELEGRAM_NAME_MS = 60 * 60 * 1000;
+
+export interface DirectoryPlace {
+  country: PositionCountry;
+  team: PositionTeam | null;
+  rank: PositionRank;
+  /** The role line. */
+  title: string;
+  since: IsoDate | null;
+}
+
+export interface DirectoryPerson {
+  key: string;
+  name: string;
+  /** The highest rank first. */
+  places: DirectoryPlace[];
+  face: Face | null;
+  mayRemove: boolean;
+}
+
+export interface DirectoryTeam {
+  country: PositionCountry;
+  team: PositionTeam;
+}
+
+/** A team without an executive, or a branch without any leadership. */
+export type Vacancy = (DirectoryTeam & { rank: 'executive' }) | { country: PositionCountry; team: null; rank: 'leadership' };
+
+export interface PeopleDirectory {
+  /** The key of the person who reads, null when they are not listed. */
+  me: string | null;
+  /** Leaders first, in the order the page shows them; everybody else by name. */
+  people: DirectoryPerson[];
+  teams: DirectoryTeam[];
+  vacancies: Vacancy[];
+  may: { invite: PositionCountry[] };
+}
+
+export interface DirectorySources {
+  positions: Pick<LivePositions, 'confirmed'>;
+  store: Pick<Store, 'listMemberDetails' | 'findRegisterPeople' | 'listGroupMemberships' | 'listStructureRoles'>;
+  people: People;
+  groups: readonly Pick<AccessGroup, 'kind' | 'branch' | 'team'>[];
+  departments: DepartmentsConfig | null;
+  /** The first and last name Telegram shows; null when there is none. */
+  telegramName: (userId: number) => Promise<string | null>;
+  botToken: string;
+}
+
+export interface DirectoryRequest {
+  viewer: number;
+  faces?: ReadonlyMap<number, Face>;
+  /** Whether the reader may remove this person's picture. */
+  mayRemove?: (userId: number) => boolean;
+}
+
+export interface BuiltDirectory {
+  payload: PeopleDirectory;
+  /** Who a key of this directory stands for; never part of the payload. */
+  idOf: (key: string) => number | undefined;
+}
+
+export const personKey = (botToken: string, userId: number): string => createHmac('sha256', botToken).update(`people:${userId}`).digest('base64url').slice(0, 22);
+
+/** Keeps what Telegram answered for an hour; a failed lookup is asked again. */
+export function cachedNames(ask: DirectorySources['telegramName'], clock: Clock): DirectorySources['telegramName'] {
+  const held = new Map<number, { name: string | null; until: number }>();
+  return async (userId) => {
+    const known = held.get(userId);
+    if (known !== undefined && clock().getTime() < known.until) return known.name;
+    const name = await ask(userId);
+    held.set(userId, { name, until: clock().getTime() + TELEGRAM_NAME_MS });
+    return name;
+  };
+}
+
+const TEAM_NAMES: Readonly<Record<PositionTeam, string>> = { operations: 'Operations', infocom: 'InfoCom', 'finance-coop': 'Finance', it: 'IT', strategy: 'Strategy' };
+const LEVEL: Readonly<Record<PositionRank, number>> = { leadership: 0, executive: 1, officer: 2, member: 3 };
+
+/** Secretary General or chairperson, then the deputy, then the Head of Strategy, then any other leader; 4 for no leader. */
+function leaderOrder({ rank, title }: DirectoryPlace): number {
+  if (rank !== 'leadership') return 4;
+  const words = title.toLowerCase();
+  if (words.includes('deputy')) return 1;
+  if (/secretary|chair/.test(words)) return 0;
+  return words.includes('strategy') ? 2 : 3;
+}
+
+const clean = (name: string | null | undefined): string | null => name?.replace(/\s+/g, ' ').trim() || null;
+
+/** The teams the files and the Structure pages name in a branch. */
+function namedTeams({ groups, departments }: DirectorySources, roles: readonly StructureRole[]): { country: PositionCountry; team: string | null | undefined }[] {
+  return [
+    ...groups.flatMap(({ kind, branch, team }) => (kind === 'exec' && branch !== undefined ? [{ country: branch, team }] : [])),
+    ...(departments?.groups ?? []).flatMap(({ boards, departments: listed }) => {
+      const countries = [...new Set(boards.map(({ workspace }) => workspaceCountry(workspace)))];
+      const country = countries.length === 1 ? countries[0] : null;
+      return country ? listed.map((department) => ({ country, team: teamOf(department) })) : [];
+    }),
+    ...roles.map(({ branch, team }) => ({ country: branch, team })),
+  ];
+}
+
+/** The places of one person: in each team the highest one. */
+function placesOf(positions: readonly Position[], entry: RegisterPerson | undefined, roles: readonly StructureRole[]): DirectoryPlace[] {
+  const sorted = [...positions].sort(
+    (a, b) => LEVEL[a.rank] - LEVEL[b.rank] || POSITION_COUNTRIES.indexOf(a.country) - POSITION_COUNTRIES.indexOf(b.country) || POSITION_TEAMS.indexOf(a.team!) - POSITION_TEAMS.indexOf(b.team!),
+  );
+  const highest = sorted.filter((position, at) => sorted.findIndex((other) => other.country === position.country && other.team === position.team) === at);
+  return highest.map(({ country, team, rank, title, since }) => {
+    const linked = (): string | undefined =>
+      roles.find((role) => entry !== undefined && role.registerPersonId === entry.id && role.branch === country && !role.toConfirm && (role.level === 'chairperson' || role.level === 'branch-leadership'))?.role;
+    const line = title ?? (team === null ? (linked() ?? 'Leadership') : `${TEAM_NAMES[team]} ${rank}`);
+    return { country, team, rank, title: line, since };
+  });
+}
+
+/**
+ * Everybody with a confirmed position that counts, but for those who left every group they were seen in. It fails when
+ * the database does not answer, rather than list somebody who left.
+ */
+export async function peopleDirectory(sources: DirectorySources, { viewer, faces, mayRemove }: DirectoryRequest): Promise<BuiltDirectory> {
+  const { store, people, botToken, telegramName } = sources;
+  const memberships = await store.listGroupMemberships();
+  const inSome = new Set(memberships.filter(({ status }) => status === 'member').map(({ telegramId }) => telegramId));
+  const gone = new Set(memberships.map(({ telegramId }) => telegramId).filter((userId) => !inSome.has(userId)));
+  const held = new Map<number, Position[]>();
+  for (const position of sources.positions.confirmed()) {
+    if (!gone.has(position.userId)) held.set(position.userId, [...(held.get(position.userId) ?? []), position]);
+  }
+
+  const ids = [...held.keys()];
+  const forms = await formsOf(store, ids);
+  const entries = ids.length === 0 ? [] : await store.findRegisterPeople({ telegramIds: ids, limit: ids.length });
+  // An entry tied to the account by a username alone may be somebody else's: it names nobody.
+  const proven = new Map(entries.flatMap((entry) => (entry.telegramId === null || entry.telegramIdByUsername ? [] : [[entry.telegramId, entry] as const])));
+  const roles = await store.listStructureRoles();
+  const nameOf = async (userId: number): Promise<string> =>
+    clean(forms.get(userId)?.fullName) ??
+    clean(proven.get(userId)?.name) ??
+    clean(people.byTelegramId(userId)?.name) ??
+    clean(await telegramName(userId).catch(() => null)) ??
+    UNNAMED_PERSON;
+
+  const byKey = new Map<string, number>();
+  const listed = await Promise.all(
+    [...held].map(async ([userId, positions]): Promise<DirectoryPerson> => {
+      const key = personKey(botToken, userId);
+      byKey.set(key, userId);
+      const places = placesOf(positions, proven.get(userId), roles);
+      return { key, name: await nameOf(userId), places, face: faces?.get(userId) ?? null, mayRemove: mayRemove?.(userId) ?? false };
+    }),
+  );
+  const order = (person: DirectoryPerson): number => Math.min(...person.places.map(leaderOrder));
+  listed.sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name, 'en') || a.key.localeCompare(b.key, 'en'));
+
+  const places = listed.flatMap((person) => person.places);
+  const named = [...places, ...namedTeams(sources, roles)];
+  const teams = POSITION_COUNTRIES.flatMap((country) =>
+    POSITION_TEAMS.filter((team) => named.some((at) => at.country === country && at.team === team)).map((team) => ({ country, team })),
+  );
+  const holds = (country: PositionCountry, team: PositionTeam | null, rank: PositionRank): boolean => places.some((at) => at.country === country && at.team === team && at.rank === rank);
+  const vacancies = POSITION_COUNTRIES.flatMap((country): Vacancy[] => [
+    ...(holds(country, null, 'leadership') ? [] : [{ country, team: null, rank: 'leadership' } as const]),
+    ...teams.filter((at) => at.country === country && !holds(country, at.team, 'executive')).map(({ team }) => ({ country, team, rank: 'executive' }) as const),
+  ]);
+
+  const me = personKey(botToken, viewer);
+  return { payload: { me: byKey.has(me) ? me : null, people: listed, teams, vacancies, may: { invite: [] } }, idOf: (key) => byKey.get(key) };
+}

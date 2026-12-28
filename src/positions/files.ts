@@ -42,7 +42,7 @@ const TEAM_WORDS: Readonly<Record<PositionTeam, readonly string[]>> = {
 };
 
 /** The one team the words of a department name, null for none or two. */
-function teamOf({ key, name }: { key: string; name: string }): PositionTeam | null {
+export function teamOf({ key, name }: { key: string; name: string }): PositionTeam | null {
   const words = `${key} ${name}`.toLowerCase().split(/[^a-z]+/);
   const teams = POSITION_TEAMS.filter((team) => TEAM_WORDS[team].some((word) => words.includes(word)));
   return teams.length === 1 ? teams[0]! : null;

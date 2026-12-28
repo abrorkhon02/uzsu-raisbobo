@@ -7,6 +7,7 @@ import type { RoutineStore, SkillStore } from '../skills/types';
 import type { ReminderStore } from '../reminders/storeTypes';
 import type { PositionRequestStore } from '../positions/requests';
 import type { PositionStore } from '../positions/types';
+import type { PictureStore } from '../pictures/types';
 import type { QuestionStore } from '../questions/types';
 
 /** The last Verify application already handled by the alert job. */
@@ -1049,6 +1050,8 @@ export interface Store extends ReminderStore {
   readonly positions: PositionStore;
   /** What claimed positions need beside themselves: addresses, who was told, the link to Linear. */
   readonly positionRequests: PositionRequestStore;
+  /** The picture each person chose for the People page. */
+  readonly pictures: PictureStore;
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
   /** Removes an action whose card could not be posted. */

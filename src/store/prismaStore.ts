@@ -13,6 +13,7 @@ import { planRegisterLink } from '../positions/link';
 import { PrismaPositionStore } from '../positions/prismaPositionStore';
 import { PrismaPositionRequestStore } from '../positions/prismaRequestStore';
 import type { Place } from '../positions/types';
+import { PrismaPictureStore } from '../pictures/prismaPictureStore';
 import { PrismaQuestionStore } from '../questions/prismaQuestionStore';
 import { PrismaRoutineStore } from '../skills/prismaRoutineStore';
 import { PrismaSkillStore } from '../skills/prismaSkillStore';
@@ -278,6 +279,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   readonly questions: PrismaQuestionStore;
   readonly positions: PrismaPositionStore;
   readonly positionRequests: PrismaPositionRequestStore;
+  readonly pictures: PrismaPictureStore;
 
   constructor(prisma: PrismaClient) {
     super(prisma);
@@ -287,6 +289,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     this.questions = new PrismaQuestionStore(prisma);
     this.positions = new PrismaPositionStore(prisma);
     this.positionRequests = new PrismaPositionRequestStore(prisma);
+    this.pictures = new PrismaPictureStore(prisma);
   }
 
   async createPending(action: NewPendingAction): Promise<void> {

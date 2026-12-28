@@ -6,7 +6,7 @@ import { isPersonName } from '../people';
 import type { Store } from '../store/types';
 import { readFileNames, type FileNames, type FileSources, type NamedRole } from './files';
 import { countFill, fillPositions, planFill, type FillCounts } from './fill';
-import { execThrough, heldNow, rightsOf, UNSURE, type FileRanks, type PositionRights } from './rules';
+import { execThrough, heldNow, rightsOf, standing, UNSURE, type FileRanks, type PositionRights } from './rules';
 import type { Position, PositionStore, PositionWrites } from './types';
 
 /** How often the table is read again. */
@@ -323,5 +323,13 @@ export class LivePositions implements PositionStore {
     for (const userId of touched) this.doubts.set(userId, [...(this.doubts.get(userId) ?? []), stored.filter((position) => position.userId === userId)]);
     this.taken += 1;
     this.judgeAll();
+  }
+
+  /** The confirmed positions that count, from memory. One that a write of unknown end may have ended is left out. */
+  confirmed(): Position[] {
+    return [...this.rows].flatMap(([userId, positions]) => {
+      const doubted = new Set((this.doubts.get(userId) ?? []).flat().flatMap(({ id, state }) => (state === 'confirmed' ? [] : [id])));
+      return standing({ userId, files: this.byFiles(userId), positions }).filter(({ id }) => !doubted.has(id));
+    });
   }
 }

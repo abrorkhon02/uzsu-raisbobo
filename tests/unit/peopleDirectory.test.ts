@@ -1,0 +1,385 @@
+import { randomUUID } from 'node:crypto';
+import { pino } from 'pino';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { AccessGroup, AccessRegister } from '../../src/accessRegister';
+import { People } from '../../src/people';
+import { cachedNames, peopleDirectory, type DirectoryRequest, type DirectorySources } from '../../src/positions/directory';
+import { LivePositions } from '../../src/positions/live';
+import type { Position, PositionCountry, PositionRank, PositionTeam } from '../../src/positions/types';
+import type { DepartmentsConfig } from '../../src/reminders/departments';
+import type { StructureRoleInput } from '../../src/store/types';
+import { MemoryStore } from '../helpers/memoryStore';
+
+const NOW = new Date('2026-12-28T10:00:00.000Z');
+const TOKEN = 'test-bot-token';
+const OWNER = 5_000_000_001;
+const MALIKA = 6_000_000_001;
+const AZIZ = 6_000_000_002;
+const NODIRA = 6_000_000_003;
+const SARDOR = 6_000_000_004;
+const LOLA = 6_000_000_005;
+
+let store: MemoryStore;
+let people: People;
+let exec: number[];
+let groups: AccessGroup[];
+let departments: DepartmentsConfig | null;
+let telegram: Map<number, string>;
+
+beforeEach(() => {
+  store = new MemoryStore();
+  people = new People([{ name: 'Owner Person', telegramId: OWNER, linearEmail: 'owner@example.org' }]);
+  exec = [];
+  groups = [];
+  departments = null;
+  telegram = new Map();
+});
+
+type At = [country: PositionCountry, rank: PositionRank, team: PositionTeam | null];
+
+async function position(userId: number, [country, rank, team]: At, extra: Partial<Position> = {}): Promise<string> {
+  const row: Position = {
+    id: randomUUID(),
+    userId,
+    country,
+    rank,
+    team,
+    title: null,
+    state: 'confirmed',
+    source: 'claim',
+    claimedBy: userId,
+    claimedAt: NOW,
+    decidedBy: OWNER,
+    decidedAt: NOW,
+    since: '2026-12-01',
+    endedBy: null,
+    endedAt: null,
+    endedWhy: null,
+    adjusts: null,
+    ...extra,
+  };
+  await store.positions.locked([userId], (positions) => positions.add(row));
+  return row.id;
+}
+
+async function live(): Promise<LivePositions> {
+  const files: AccessRegister = { on: true, groups, exec, brief: [], mail: new Map(), members: null, owner: OWNER };
+  const positions = new LivePositions({ files, people, departments, store, clock: () => NOW, logger: pino({ level: 'silent' }), execGroupsOf: () => Promise.resolve([]) });
+  await positions.load();
+  return positions;
+}
+
+const sources = (positions: LivePositions): DirectorySources => ({
+  positions,
+  store,
+  people,
+  groups,
+  departments,
+  telegramName: (userId) => Promise.resolve(telegram.get(userId) ?? null),
+  botToken: TOKEN,
+});
+
+const build = async (request: Partial<DirectoryRequest> = {}) => peopleDirectory(sources(await live()), { viewer: OWNER, ...request });
+const names = async (): Promise<string[]> => (await build()).payload.people.map(({ name }) => name);
+
+async function form(telegramId: number, fullName: string): Promise<void> {
+  await store.saveMemberDetails({ telegramId, fullName, email: `${telegramId}@example.org`, position: 'Typed position', now: NOW });
+}
+
+async function entry(telegramId: number, name: string, { byUsername = false } = {}): Promise<void> {
+  const added = (await store.insertRegisterPerson({ name, telegramId, source: 'card', now: NOW }))!;
+  store.register.get(added.id)!.telegramIdByUsername = byUsername;
+}
+
+const membership = (telegramId: number, chatId: number, status: 'member' | 'left') =>
+  store.recordGroupMembership({ chatId, telegramId, status, source: status === 'member' ? 'join' : 'leave', at: NOW, allowNewPerson: false });
+
+const role = (input: Pick<StructureRoleInput, 'name' | 'branch' | 'team' | 'level' | 'role'>): StructureRoleInput => ({ toConfirm: false, ...input });
+const roles = (...inputs: StructureRoleInput[]) => store.replaceStructureRoles('DE', inputs, NOW, NOW);
+
+describe('who the directory lists', () => {
+  it('lists somebody with a confirmed position under a key of the bot token', async () => {
+    await form(MALIKA, 'Malika Yusupova');
+    await position(MALIKA, ['DE', 'officer', 'it']);
+
+    expect((await build()).payload.people).toEqual([
+      { key: '5krPx2ljj1sYfObwn4zvbs', name: 'Malika Yusupova', places: [{ country: 'DE', team: 'it', rank: 'officer', title: 'IT officer', since: '2026-12-01' }], face: null, mayRemove: false },
+    ]);
+  });
+
+  it('never lists an open claim', async () => {
+    await position(MALIKA, ['DE', 'officer', 'it'], { state: 'claimed', decidedBy: null, decidedAt: null, since: null });
+
+    expect((await build()).payload.people).toEqual([]);
+  });
+
+  it('never lists a declined position', async () => {
+    await position(MALIKA, ['DE', 'officer', 'it'], { state: 'declined', since: null });
+
+    expect((await build()).payload.people).toEqual([]);
+  });
+
+  it('never lists an ended position', async () => {
+    await position(MALIKA, ['DE', 'officer', 'it'], { state: 'ended', endedBy: OWNER, endedAt: NOW, endedWhy: 'removed' });
+
+    expect((await build()).payload.people).toEqual([]);
+  });
+
+  it('never lists a position of the files whose holder the files no longer name', async () => {
+    await position(MALIKA, ['DE', 'executive', 'it'], { source: 'files', claimedBy: null, claimedAt: null, decidedBy: null, since: null });
+
+    expect((await build()).payload.people).toEqual([]);
+  });
+
+  it('never lists somebody who left every group', async () => {
+    await position(MALIKA, ['DE', 'officer', 'it']);
+    await membership(MALIKA, -1001, 'left');
+    await membership(MALIKA, -1002, 'left');
+
+    const { payload } = await build();
+
+    expect(payload.people).toEqual([]);
+    expect(payload.teams).toEqual([]);
+  });
+
+  it('lists somebody who is still in one of their groups', async () => {
+    await form(MALIKA, 'Malika Yusupova');
+    await position(MALIKA, ['DE', 'officer', 'it']);
+    await membership(MALIKA, -1001, 'left');
+    await membership(MALIKA, -1002, 'member');
+
+    expect(await names()).toEqual(['Malika Yusupova']);
+  });
+
+  it('leaves out a position that a write of unknown end may have ended', async () => {
+    const id = await position(MALIKA, ['DE', 'officer', 'it']);
+    const positions = await live();
+    const locked = store.positions.locked.bind(store.positions);
+    store.positions.locked = async (userIds, work) => {
+      await locked(userIds, work);
+      store.positions.all = () => Promise.reject(new Error('the database is gone'));
+      throw new Error('the answer was lost');
+    };
+
+    await expect(positions.locked([MALIKA], (writes) => writes.change(id, { state: 'ended', endedBy: OWNER, endedAt: NOW, endedWhy: 'removed' }))).rejects.toThrow('the answer was lost');
+
+    expect((await peopleDirectory(sources(positions), { viewer: OWNER })).payload.people).toEqual([]);
+  });
+});
+
+describe('the names in the directory', () => {
+  it('takes the first of the form, the register, people.json and Telegram', async () => {
+    people = new People([
+      { name: 'Aziz Listed', telegramId: AZIZ, linearEmail: 'aziz@example.org' },
+      { name: 'Nodira Listed', telegramId: NODIRA, linearEmail: 'nodira@example.org' },
+      { name: 'Malika Listed', telegramId: MALIKA, linearEmail: 'malika@example.org' },
+    ]);
+    await form(MALIKA, 'Malika Form');
+    await entry(MALIKA, 'Malika Register');
+    await entry(AZIZ, 'Aziz Register');
+    for (const userId of [MALIKA, AZIZ, NODIRA, SARDOR]) telegram.set(userId, `Telegram ${userId}`);
+    for (const userId of [MALIKA, AZIZ, NODIRA, SARDOR, LOLA]) await position(userId, ['DE', 'member', 'it']);
+
+    expect(await names()).toEqual(['Aziz Register', 'Malika Form', 'Nodira Listed', 'Telegram 6000000004', 'UzSU member']);
+  });
+
+  it('names nobody from an entry tied to the account by a username alone', async () => {
+    await entry(MALIKA, 'Somebody Else', { byUsername: true });
+    await roles(role({ name: 'Somebody Else', branch: 'DE', team: 'leadership', level: 'branch-leadership', role: 'Secretary General' }));
+    store.structureRoles[0]!.registerPersonId = [...store.register.keys()][0]!;
+    telegram.set(MALIKA, 'Malika Telegram');
+    await position(MALIKA, ['DE', 'leadership', null]);
+
+    const [person] = (await build()).payload.people;
+
+    expect(person).toMatchObject({ name: 'Malika Telegram', places: [{ title: 'Leadership' }] });
+  });
+
+  it('keeps what Telegram answered for one hour', async () => {
+    let at = NOW.getTime();
+    let answer = 'First';
+    const name = cachedNames(
+      () => Promise.resolve(answer),
+      () => new Date(at),
+    );
+    expect(await name(MALIKA)).toBe('First');
+    answer = 'Second';
+
+    at = NOW.getTime() + 60 * 60 * 1000 - 1;
+    expect(await name(MALIKA)).toBe('First');
+    at += 1;
+    expect(await name(MALIKA)).toBe('Second');
+  });
+
+  it('asks Telegram again after a lookup that failed', async () => {
+    let fails = true;
+    const name = cachedNames(
+      () => (fails ? Promise.reject(new Error('no answer')) : Promise.resolve('Malika')),
+      () => NOW,
+    );
+    await position(MALIKA, ['DE', 'member', 'it']);
+    const positions = await live();
+    const read = async () => (await peopleDirectory({ ...sources(positions), telegramName: name }, { viewer: OWNER })).payload.people[0]!.name;
+
+    expect(await read()).toBe('UzSU member');
+    fails = false;
+    expect(await read()).toBe('Malika');
+  });
+});
+
+describe('the places in the directory', () => {
+  it('names a place by the own words, else by team and rank, with the date only where one is known', async () => {
+    exec = [AZIZ];
+    await position(AZIZ, ['DE', 'executive', 'finance-coop'], { source: 'files', claimedBy: null, claimedAt: null, decidedBy: null, since: null });
+    await position(MALIKA, ['UK', 'member', 'infocom'], { title: 'Designer' });
+    await form(AZIZ, 'Aziz');
+    await form(MALIKA, 'Malika');
+
+    expect((await build()).payload.people.map(({ places }) => places)).toEqual([
+      [{ country: 'DE', team: 'finance-coop', rank: 'executive', title: 'Finance executive', since: null }],
+      [{ country: 'UK', team: 'infocom', rank: 'member', title: 'Designer', since: '2026-12-01' }],
+    ]);
+  });
+
+  it('names a leader by the own words, else by the linked Structure role of that branch, else Leadership', async () => {
+    const leaders: [number, string, PositionCountry, string | null][] = [
+      [MALIKA, 'Malika', 'DE', null],
+      [AZIZ, 'Aziz', 'DE', 'Head of Strategy'],
+      [NODIRA, 'Nodira', 'Global', null],
+      [SARDOR, 'Sardor', 'DE', null],
+      [LOLA, 'Lola', 'Global', null],
+    ];
+    for (const [userId, name, country, title] of leaders) {
+      await entry(userId, name);
+      await position(userId, [country, 'leadership', null], { title });
+    }
+    await roles(
+      role({ name: 'Malika', branch: 'DE', team: 'leadership', level: 'branch-leadership', role: 'Secretary General' }),
+      role({ name: 'Aziz', branch: 'DE', team: 'leadership', level: 'branch-leadership', role: 'Deputy from Notion' }),
+      role({ name: 'Nodira', branch: 'DE', team: 'leadership', level: 'branch-leadership', role: 'Role of another branch' }),
+      role({ name: 'Nodira', branch: 'Global', team: 'it', level: 'officer', role: 'Role of another level' }),
+      { ...role({ name: 'Sardor', branch: 'DE', team: 'leadership', level: 'branch-leadership', role: 'Role to confirm' }), toConfirm: true },
+      role({ name: 'Lola', branch: 'Global', team: 'leadership', level: 'chairperson', role: 'Global Chairperson' }),
+    );
+
+    expect(Object.fromEntries((await build()).payload.people.map(({ name, places }) => [name, places[0]!.title]))).toEqual({
+      Malika: 'Secretary General',
+      Aziz: 'Head of Strategy',
+      Nodira: 'Leadership',
+      Sardor: 'Leadership',
+      Lola: 'Global Chairperson',
+    });
+  });
+
+  it('puts leaders first: Secretary General, deputy, Head of Strategy, then by name', async () => {
+    const leaders: [number, string, string][] = [
+      [MALIKA, 'Anna', 'Head of Strategy and Development'],
+      [AZIZ, 'Bella', 'Deputy Secretary General'],
+      [NODIRA, 'Zarina', 'Secretary General'],
+      [SARDOR, 'Aaron', 'Head of Strategy and Development'],
+    ];
+    for (const [userId, name, title] of leaders) {
+      await form(userId, name);
+      await position(userId, ['DE', 'leadership', null], { title });
+    }
+    await form(LOLA, 'Aaa Member');
+    await position(LOLA, ['DE', 'member', 'it']);
+
+    expect(await names()).toEqual(['Zarina', 'Bella', 'Aaron', 'Anna', 'Aaa Member']);
+  });
+
+  it('lists somebody of two teams once, with both places and the highest first', async () => {
+    await position(MALIKA, ['DE', 'officer', 'it']);
+    await position(MALIKA, ['UK', 'executive', 'strategy']);
+
+    const { people: listed } = (await build()).payload;
+
+    expect(listed).toHaveLength(1);
+    expect(listed[0]!.places.map(({ country, team, rank }) => `${country} ${team} ${rank}`)).toEqual(['UK strategy executive', 'DE it officer']);
+  });
+
+  it('keeps the highest rank of somebody in one team', async () => {
+    await position(MALIKA, ['DE', 'member', 'it']);
+    await position(MALIKA, ['DE', 'executive', 'it']);
+
+    expect((await build()).payload.people[0]!.places.map(({ rank }) => rank)).toEqual(['executive']);
+  });
+});
+
+describe('teams and vacancies in the directory', () => {
+  it('has a team that a position, an exec group, a department or a Structure role names', async () => {
+    await position(MALIKA, ['DE', 'officer', 'it']);
+    groups = [
+      { key: 'uk-ops', chatId: -1, country: 'UK', kind: 'exec', branch: 'UK', team: 'operations' },
+      { key: 'uk-members', chatId: -2, country: 'UK', kind: 'members', branch: 'UK', team: 'strategy' },
+      { key: 'de-other', chatId: -3, country: 'DE', kind: 'exec', branch: 'DE', team: 'other' },
+    ];
+    departments = { leadership: {}, groups: [{ chatId: -4, boards: [{ workspace: 'DE_OPS' }], departments: [{ key: 'infocom', name: 'InfoCom', emoji: '📣', topicId: 2, members: [] }], leadershipFor: [] }] };
+    await roles(role({ name: 'Nobody', branch: 'Global', team: 'finance-coop', level: 'officer', role: 'Treasurer' }));
+
+    expect((await build()).payload.teams).toEqual([
+      { country: 'DE', team: 'infocom' },
+      { country: 'DE', team: 'it' },
+      { country: 'UK', team: 'operations' },
+      { country: 'Global', team: 'finance-coop' },
+    ]);
+  });
+
+  it('shows as vacant a team without an executive and a branch without leadership, nothing else', async () => {
+    await position(MALIKA, ['DE', 'leadership', null]);
+    await position(AZIZ, ['DE', 'executive', 'it']);
+    await position(NODIRA, ['DE', 'officer', 'strategy']);
+
+    expect((await build()).payload.vacancies).toEqual([
+      { country: 'DE', team: 'strategy', rank: 'executive' },
+      { country: 'UK', team: null, rank: 'leadership' },
+      { country: 'Global', team: null, rank: 'leadership' },
+    ]);
+  });
+});
+
+describe('what the directory says about people', () => {
+  it('holds no Telegram id, address, number or username', async () => {
+    people = new People([{ name: 'Aziz', telegramId: AZIZ, telegramUsername: 'aziz_secret', linearEmail: 'aziz@example.org' }]);
+    await form(MALIKA, 'Malika');
+    const added = (await store.insertRegisterPerson({ name: 'Malika R', telegramId: MALIKA, telegramUsername: 'malika_secret', email: 'malika@uzsu.example', source: 'card', now: NOW }))!;
+    expect(added.telegramId).toBe(MALIKA);
+    await position(MALIKA, ['DE', 'officer', 'it']);
+    await position(AZIZ, ['UK', 'member', 'it']);
+
+    const sent = JSON.stringify(await build({ viewer: MALIKA }));
+
+    for (const secret of [String(MALIKA), String(AZIZ), String(OWNER), '@', 'secret', 'Typed position']) expect(sent).not.toContain(secret);
+    expect(sent).toContain('Malika');
+  });
+
+  it('tells which account a key of the directory stands for, and no other', async () => {
+    await position(MALIKA, ['DE', 'officer', 'it']);
+
+    const { idOf } = await build();
+
+    expect(idOf('5krPx2ljj1sYfObwn4zvbs')).toBe(MALIKA);
+    expect(idOf('unknown')).toBeUndefined();
+  });
+
+  it('marks the reader only when they are listed', async () => {
+    await position(MALIKA, ['DE', 'officer', 'it']);
+
+    expect((await build({ viewer: MALIKA })).payload.me).toBe('5krPx2ljj1sYfObwn4zvbs');
+    expect((await build({ viewer: AZIZ })).payload.me).toBeNull();
+  });
+
+  it('gives each person their own face and remove right', async () => {
+    await form(MALIKA, 'Malika');
+    await form(AZIZ, 'Aziz');
+    await position(MALIKA, ['DE', 'officer', 'it']);
+    await position(AZIZ, ['DE', 'officer', 'it']);
+
+    const { payload } = await build({ faces: new Map([[MALIKA, { photo: 3 }]]), mayRemove: (userId) => userId === MALIKA });
+
+    expect(payload.people.map(({ name, face, mayRemove }) => ({ name, face, mayRemove }))).toEqual([
+      { name: 'Aziz', face: null, mayRemove: false },
+      { name: 'Malika', face: { photo: 3 }, mayRemove: true },
+    ]);
+  });
+});
