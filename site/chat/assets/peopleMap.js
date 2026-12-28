@@ -25,6 +25,9 @@ const COL = 98;
 const STEP = 37;
 const LEADER = 112;
 const FOLDED_BRANCH = 130;
+/** Where its highest face stands, and how far it keeps from every edge of the view when it is first shown. */
+const TREE_TOP = 28;
+const TREE_MARGIN = 24;
 
 const spot = (node, left, top, width, height) => {
   node.style.left = `${left}px`;
@@ -58,6 +61,36 @@ const named = (className, parts) => make('span', { class: className === '' ? 'pm
 const face = (person, size) => make('span', { class: `ppface pm${size}`, 'data-id': person.key, 'aria-hidden': 'true' });
 const emptyFace = (size) => make('span', { class: `ppface ppempty pm${size}`, 'aria-hidden': 'true' }, glyph('plus', 16));
 const svg = (name, size) => mount(document, icon(name, size, '2'));
+
+/** How far a span has to move to stand inside another; one too long for it shows its start. */
+const short = (from, to, low, high) => (from < low + EDGE_PX ? low + EDGE_PX - from : to > high - EDGE_PX ? Math.max(low + EDGE_PX - from, high - EDGE_PX - to) : 0);
+
+/**
+ * A first name cut short ends right before the initial. The ellipsis of CSS leaves the room of the letters it took out
+ * between the two, so the name is shortened in its text.
+ */
+function cutNames(layer) {
+  const range = document.createRange?.();
+  if (range === undefined) return;
+  // By parts of a pixel: CSS takes letters out for less than the whole pixels of `scrollWidth` can tell.
+  const over = (name) => {
+    range.selectNodeContents(name);
+    return range.getBoundingClientRect().width > name.getBoundingClientRect().width + 0.01;
+  };
+  const names = [...layer.querySelectorAll('.pmlabel i')].map((initial) => initial.previousElementSibling);
+  // All are written whole before any is measured, so that the page is laid out once for those that fit.
+  for (const name of names) {
+    name.dataset.full ??= name.textContent;
+    if (name.textContent !== name.dataset.full) name.textContent = name.dataset.full;
+  }
+  for (const name of names.filter(over)) {
+    const letters = [...name.dataset.full];
+    do {
+      letters.pop();
+      name.textContent = `${letters.join('')}…`;
+    } while (letters.length > 1 && over(name));
+  }
+}
 
 /** A person as a button, which opens their page as a row of the list does. */
 const personButton = (person, me, className, ...children) =>
@@ -200,7 +233,7 @@ function wideTree(branches, { me, view, open }) {
   const all = view === 'all';
   const shown = all ? branches.filter(({ country }) => country !== 'Global') : branches.filter(({ country }) => country === view);
   const main = all ? (shown.find(({ country }) => country === open) ?? shown[0]) : shown[0];
-  const top = all ? 126 : 28;
+  const top = all ? 126 : TREE_TOP;
 
   // The centres, with the open branch at 0; everything is moved right to start at 0 afterwards.
   const columns = main.count === 0 ? [] : main.teams;
@@ -295,7 +328,7 @@ function wideTree(branches, { me, view, open }) {
     const at = x(above);
     const picture = first === undefined ? emptyFace(52) : personButton(first.person, me, 'pmnode', face(first.person, 52));
     const name = make('button', { class: 'pmrootname', type: 'button', 'data-action': 'pp-branch', 'data-id': 'Global' }, make('b', {}, global.name), make('span', {}, leaderLine(global)));
-    items.push(make('li', {}, spot(name, at + 36, 34, 150), spot(picture, at - 26, 28, 52, 52)));
+    items.push(make('li', {}, spot(name, at + 36, 34, 150), spot(picture, at - 26, TREE_TOP, 52, 52)));
     const stops = [above, ...centres.values()].map(x);
     line(at, 80, at, 104);
     line(Math.min(...stops), 104, Math.max(...stops), 104);
@@ -303,7 +336,8 @@ function wideTree(branches, { me, view, open }) {
   }
   items.push(...shown.map(branchItem));
   const tree = make('div', { class: 'pmtree' }, ...lines, make('ul', { 'aria-label': 'Branches' }, ...items));
-  const height = columns.length === 0 ? top + 130 : top + 244 + deepest * STEP + 16;
+  // Under the last row there is the margin too.
+  const height = columns.length === 0 ? top + 130 : top + 237 + deepest * STEP + TREE_MARGIN;
   return { tree, width: left + right, height };
 }
 
@@ -333,15 +367,22 @@ export function peopleMap({ webApp, reduced, busy }) {
   const fitted = () => {
     const width = view.clientWidth || 0;
     if (size === null || width === 0) return { x: 0, y: 0, scale: 1 };
-    const scale = Math.min(1, Math.max(MIN_ZOOM, width / size.width));
-    return { x: (width - size.width * scale) / 2, y: 0, scale };
+    const scale = Math.min(1, Math.max(MIN_ZOOM, (width - 2 * TREE_MARGIN) / size.width));
+    return { x: (width - size.width * scale) / 2, y: Math.max(0, TREE_MARGIN - TREE_TOP * scale), scale };
   };
 
-  /** Writes where the layer stands; it never leaves the view, nor a gap a smaller map could not fill. */
+  /**
+   * Writes where the layer stands; it never leaves the view, nor a gap a smaller map could not fill. Past the end of a
+   * larger tree of the computer there is its margin.
+   */
   const place = ({ ease = false } = {}) => {
     const width = view.clientWidth || 0;
     if (width > 0) {
-      const inside = (value, content, space) => Math.min(Math.max(0, space - content), Math.max(Math.min(0, space - content), value));
+      const margin = size === null ? 0 : TREE_MARGIN;
+      const inside = (value, content, space) => {
+        const spare = space - content;
+        return spare >= 0 ? Math.min(spare, Math.max(0, value)) : Math.min(margin, Math.max(spare - margin, value));
+      };
       at.x = inside(at.x, (size?.width ?? width) * at.scale, width);
       at.y = inside(at.y, (layer.offsetHeight || 0) * at.scale, view.clientHeight || 0);
     }
@@ -439,11 +480,42 @@ export function peopleMap({ webApp, reduced, busy }) {
     if (!event.target.matches(':focus-visible')) return;
     const box = view.getBoundingClientRect();
     const own = event.target.getBoundingClientRect();
-    const short = (from, to, low, high) => (from < low + EDGE_PX ? low + EDGE_PX - from : to > high - EDGE_PX ? Math.max(low + EDGE_PX - from, high - EDGE_PX - to) : 0);
     const x = short(own.left, own.right, box.left, box.right);
     const y = short(own.top, own.bottom, box.top, box.bottom);
     if (x !== 0 || y !== 0) moveTo({ ...at, x: at.x + x, y: at.y + y });
   });
+
+  /** `next`, moved so that `node` of the layer stands in the view with the map there. */
+  const showing = (next, node) => {
+    const box = view.getBoundingClientRect();
+    const base = layer.getBoundingClientRect();
+    const own = node.getBoundingClientRect();
+    // The layer can still be on its way, so the node is measured against it, not against the view.
+    const now = base.width / size.width;
+    if (!(now > 0)) return next;
+    // How far to move for a side of the node, `from` and `to` of the layer as it is drawn now.
+    const along = (low, high, start, from, to) => short(low + start + (from / now) * next.scale, low + start + (to / now) * next.scale, low, high);
+    return {
+      ...next,
+      x: next.x + along(box.left, box.right, next.x, own.left - base.left, own.right - base.left),
+      y: next.y + along(box.top, box.bottom, next.y, own.top - base.top, own.bottom - base.top),
+    };
+  };
+
+  /**
+   * Puts the layer where it was left, or fitted, with the person who is open in the view; called once the map stands in
+   * the page and has its size. `ease` slides it there from where it stands.
+   */
+  const settle = ({ ease = false } = {}) => {
+    cutNames(layer);
+    const saved = places.get(key);
+    at = { ...(saved ?? fitted()) };
+    const picked = size !== null && (ease || saved === undefined) ? layer.querySelector('.pmpicked') : null;
+    if (picked !== null) at = showing(at, picked);
+    place({ ease });
+    // A map the user had moved stays where the open person could be seen.
+    if (picked !== null && saved !== undefined) places.set(key, { ...at });
+  };
 
   const keyed = (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey || busy() || event.target.closest?.('input, textarea') != null) return;
@@ -478,10 +550,10 @@ export function peopleMap({ webApp, reduced, busy }) {
       layer.style.height = size === null ? '' : `${size.height}px`;
       layer.replaceChildren(tree);
     },
-    /** Puts the layer where it was left, or fitted; called once the map stands in the page and has its size. */
-    settle() {
-      at = { ...(places.get(key) ?? fitted()) };
-      place();
+    settle,
+    /** The view became narrower or wider under a map on the screen: it glides to its place. */
+    resized() {
+      if (shown) settle({ ease: true });
     },
     toggle(id) {
       if (!openTeams.delete(id)) openTeams.add(id);

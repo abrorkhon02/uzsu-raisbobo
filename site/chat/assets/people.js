@@ -7,7 +7,7 @@ import { el, icon } from './common.js?v=2f7bc57fc039';
 import { movement } from './feedbackShared.js?v=c2370396022e';
 import { glyph, make } from './formSheet.js?v=1ad84c877807';
 import { mount } from './markdown.js?v=bd8a839c7102';
-import { peopleMap } from './peopleMap.js?v=e2bc2dc31460';
+import { peopleMap } from './peopleMap.js?v=c0616d5c7fc7';
 import { initials } from './taskParts.js?v=b5ba5ef28c1a';
 
 /** The branches in the order the page names them. */
@@ -495,11 +495,14 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     opener = from;
     aside = list.classList.contains('ppwide');
     page.classList.toggle('ppaside', aside);
+    // The computer's map has the whole width until somebody stands beside it.
+    list.classList.toggle('ppbeside', aside);
     drawPerson();
     personBody.scrollTop = 0;
     if (aside) {
       Object.assign(page, { hidden: false, inert: false });
       mark();
+      map.resized();
     } else {
       personMotion.slide(page, true);
       list.inert = true;
@@ -516,16 +519,19 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     else personMotion.slide(page, false);
     current = null;
     aside = false;
+    list.classList.remove('ppbeside');
   };
 
   const closeOne = () => {
     if (current === null) return;
     const key = current;
+    const beside = aside;
     leaveOne();
     list.inert = false;
     mark();
     moved();
     (opener !== null && slot.contains(opener) ? opener : (rowOf(key) ?? title)).focus({ preventScroll: true });
+    if (beside) map.resized();
   };
 
   const close = ({ refocus = true } = {}) => {

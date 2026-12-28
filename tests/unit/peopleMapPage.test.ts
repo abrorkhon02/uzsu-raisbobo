@@ -303,24 +303,46 @@ describe('the map of the People page', () => {
     expect(slides).toEqual([true, false]);
   });
 
-  it('on a wide page shows every name of the branch and a person beside the map', async () => {
+  it('on a wide page shows every name of the branch and gives the map the whole width until a person stands beside it', async () => {
     const page = await app();
     Object.assign(list(page), { clientWidth: 1200 });
+    // The style sheet takes the person's room off the map only while the list says somebody stands beside it.
+    const view = () => page.find('.pmview');
+    await to(page, 'map');
+    const room = () => (list(page).classList.contains('ppbeside') ? 284 : 600);
+    Object.defineProperty(view(), 'clientWidth', { get: room });
+    await to(page, 'list');
     await to(page, 'map');
     const names = mapNames(page);
-    const row = () => page.find('.pmrow[data-id="sn"]', layer(page));
+    const row = (id: string) => page.find(`.pmrow[data-id="${id}"]`, layer(page));
+    const alone = stands(page);
 
-    await page.click(row());
-    const beside = [isOpen(page, '.ppperson'), page.find('.ppperson').classList.contains('ppaside'), list(page).inert, page.find('h1', page.find('.ppperson')).textContent, row().classList.contains('pmpicked')];
+    await page.click(row('sn'));
+    const beside = [isOpen(page, '.ppperson'), page.find('.ppperson').classList.contains('ppaside'), list(page).inert, page.find('h1', page.find('.ppperson')).textContent, row('sn').classList.contains('pmpicked'), stands(page)];
     await page.back();
+    const closed = [isOpen(page, '.ppperson'), isOpen(page, '.ppage'), page.doc.activeElement.getAttribute('data-id'), stands(page)];
 
-    expect([names, beside, isOpen(page, '.ppperson'), isOpen(page, '.ppage'), page.doc.activeElement.getAttribute('data-id')]).toEqual([
+    // Zoomed in, the last column stands where the person's room comes. The tree of this branch is 196 wide.
+    for (let at = 0; at < 4; at += 1) await page.click(page.find('.pmzoom [data-id="in"]'));
+    const zoomed = stands(page);
+    const drawn = () => stands(page).match(/-?[\d.]+/g)!.map(Number) as [number, number, number];
+    const across = (from: number, width: number) => ({ left: from, right: from + width, top: 100, bottom: 164, width, height: 64 });
+    view().getBoundingClientRect = () => ({ ...across(0, room()), top: 0, bottom: 700 });
+    layer(page).getBoundingClientRect = () => across(drawn()[0], 196 * drawn()[2]);
+    const last = row('ra');
+    last.getBoundingClientRect = () => across(drawn()[0] + 101 * drawn()[2], 95 * drawn()[2]);
+    await page.click(last);
+
+    expect({ names, alone, beside, closed, zoomed, kept: stands(page) }).toEqual({
       // The head of a team is one button under the team's name.
-      ['Timur Rakhimov', 'Finance, Lena Weber', 'Malika Karimova', 'Sara Nazarova', 'Rustam Aliev'],
-      [true, true, false, 'Sara Nazarova', true],
-      false,
-      true,
-      'sn',
-    ]);
+      names: ['Timur Rakhimov', 'Finance, Lena Weber', 'Malika Karimova', 'Sara Nazarova', 'Rustam Aliev'],
+      // In the middle of the whole width, then of what the person leaves.
+      alone: 'translate(202px, 0px) scale(1)',
+      beside: [true, true, false, 'Sara Nazarova', true, 'translate(44px, 0px) scale(1)'],
+      closed: [false, true, 'sn', 'translate(202px, 0px) scale(1)'],
+      zoomed: 'translate(104px, 0px) scale(2)',
+      // Moved until the one picked ends 8 before the edge of the 284 left.
+      kept: 'translate(-116px, 0px) scale(2)',
+    });
   });
 });
