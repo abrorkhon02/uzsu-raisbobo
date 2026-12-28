@@ -14,7 +14,7 @@ const ENDS = new Set([...ANSWERS].filter((state) => state !== 'running'));
 function readResults(card) {
   const results = (Array.isArray(card.results) ? card.results : [])
     .filter((result) => typeof result?.title === 'string' && typeof result.state === 'string')
-    .map(({ what, title, url, state, sentence, next, did }) => ({
+    .map(({ what, title, url, state, sentence, next, did, person }) => ({
       what: typeof what === 'string' ? what : '',
       title,
       state: state === 'done' || state === 'unconfirmed' ? state : 'failed',
@@ -22,6 +22,7 @@ function readResults(card) {
       ...(typeof sentence === 'string' ? { sentence } : {}),
       ...(typeof next === 'string' ? { next } : {}),
       ...(typeof did === 'string' ? { did } : {}),
+      ...(typeof person === 'string' ? { person } : {}),
     }));
   return results.length > 0 ? { results } : {};
 }
@@ -176,7 +177,7 @@ export function changeCards(decks, ids, change) {
 export function answeredCards(decks, ids, results, lost = false) {
   const byId = new Map((Array.isArray(results) ? results : []).map((result) => [result?.id, result]));
   return changeCards(decks, ids, (item) => {
-    const rest = without(item, 'pending', 'again', 'ask', 'lost', 'notSkipped');
+    const rest = without(item, 'pending', 'again', 'ask', 'lost', 'notSkipped', 'half');
     const result = byId.get(item.id);
     const none = result === undefined || !ANSWERS.has(result.state);
     if (item.pending === 'skip' && OPEN.has(item.state) && (none || result.state === 'refused' || (result.state === 'failed' && result.again === true))) {
@@ -185,7 +186,7 @@ export function answeredCards(decks, ids, results, lost = false) {
     // A check said how it ended while it was pressed: that stands where the call brought nothing.
     if (none) return !OPEN.has(item.state) ? rest : lost ? { ...rest, state: 'unconfirmed', lost: true } : { ...rest, state: 'failed', again: true };
     if (result.state === 'running') return { ...rest, state: 'running', ask: item.pending ?? 'own' };
-    return { ...rest, state: result.state, ...(result.state === 'failed' && result.again === true ? { again: true } : {}) };
+    return { ...rest, state: result.state, ...(result.state === 'failed' && result.again === true ? { again: true, ...(result.half === undefined ? {} : { half: result.half }) } : {}) };
   });
 }
 

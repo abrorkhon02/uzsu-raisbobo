@@ -19,6 +19,7 @@ import { HonkService } from './honks';
 import { createMemberCommands } from './memberCommands';
 import type { ExecGate } from './members';
 import { NewTaskService } from './newTasks';
+import { SharedTasks } from './sharedTasks';
 import { TaskPosts } from './posts';
 import { privateComposer } from './private';
 import { syncCommands } from './profile';
@@ -63,6 +64,8 @@ export interface RemindersDeps extends RemindersOptions {
   inChat: (telegramId: number, chatId: number) => Promise<AccessStatus>;
   /** Where "Open Rais" leads, once the bot knows its own name. */
   raisUrl: () => string | undefined;
+  /** The address that opens the app at a task from a private message; undefined while the app is not set up. */
+  inApp: (taskUrl: string) => string | undefined;
   people: People;
   logger: Logger;
   clock: Clock;
@@ -90,6 +93,8 @@ export interface Reminders {
   newTasks: NewTaskService;
   /** Removes the group messages that are handled, replaced or closed. */
   honks: HonkService;
+  /** The tasks for several people, told of a change made through the bot so that their parts and post follow at once. */
+  shared: SharedTasks;
   /** One poll: the department boards, then the new-task messages, and the honk sweep. Joins a queue, so polls never overlap. */
   poll: () => Promise<void>;
   /** Sets the command menus where they differ from copy.ts. Returns whether one was written. */
@@ -101,7 +106,7 @@ export interface Reminders {
 }
 
 export function createReminders(deps: RemindersDeps): Reminders {
-  const { store, linear, people, logger, clock, api, mode, owner, groupChatId, doneStateName, reminderHour, details, execGate, raisUrl, mayUse } = deps;
+  const { store, linear, people, logger, clock, api, mode, owner, groupChatId, doneStateName, reminderHour, details, execGate, raisUrl, inApp, mayUse } = deps;
   // Without topics nothing is ever posted in the group, which is what owner mode promises.
   const labels = deps.workspaces.flatMap((workspace) => workspace.workspaceLabels?.() ?? []);
   const configured = mode === 'all' ? (deps.departments ?? NO_GROUPS) : NO_GROUPS;
@@ -117,21 +122,27 @@ export function createReminders(deps: RemindersDeps): Reminders {
 
   const users = new LinearUsers(deps.workspaces, clock);
   const honks = new HonkService({ store, linear, api, logger, clock, doneStateName, config: departments, people, users });
-  const posts = new TaskPosts({ store, api, logger, clock, config: departments, honks, inChat: deps.inChat, raisUrl, ...gate });
+  const posts = new TaskPosts({ store, api, logger, clock, config: departments, honks, inChat: deps.inChat, postStands: (mainId): Promise<boolean> => sharedTasks.postStands(mainId), raisUrl, inApp, ...gate });
 
-  const boards = new BoardService({ store, linear, api, config: departments, people, doneStateName, logger, clock });
+  // In owner mode nobody else is served; without an owner that is nobody at all, since no Telegram id is 0.
+  const only = mode === 'owner' ? (owner ?? 0) : undefined;
+  const sharedTasks = new SharedTasks({
+    store, linear, api, logger, clock, doneStateName, config: departments, people, users, posts, honks, raisUrl, mayUse,
+    ...(only === undefined ? {} : { only }),
+  });
+
+  const boards = new BoardService({ store, linear, api, config: departments, people, doneStateName, logger, clock, passOn: (watched) => sharedTasks.passOnAll(watched) });
   const members = createMemberCommands({ ...shared, clock, reminderHour, departments });
 
   const composer = new Composer<BotContext>();
-  // In owner mode nobody else is served; without an owner that is nobody at all, since no Telegram id is 0.
-  const only = mode === 'owner' ? (owner ?? 0) : undefined;
   const served = only === undefined ? composer : composer.filter((ctx) => ctx.from?.id === only);
-  served.use(actionsComposer({ ...shared, clock, departments, users, posts, ...(execGate ? { mayUse } : {}) }));
+  served.use(actionsComposer({ ...shared, clock, departments, users, posts, shared: sharedTasks, ...(execGate ? { mayUse } : {}) }));
   if (inGroup) served.use(groupCommands({ config: departments, boards, members, logger, details, mayUse, ...gate }));
   served.use(privateComposer({ ...shared, clock, reminderHour, departments, details, mayUse, ...gate }));
 
   const service = new ReminderService({
     ...shared, posts, api, clock, reminderHour, departments, mode,
+    shared: sharedTasks,
     ...(owner === undefined ? {} : { owner }),
     workspaces: deps.workspaces,
     briefRecipients: deps.briefRecipients,
@@ -141,13 +152,20 @@ export function createReminders(deps: RemindersDeps): Reminders {
   const newTasks = new NewTaskService({
     ...shared, posts, api, clock, departments, groupChatId, ...gate,
     users,
+    shared: sharedTasks,
     ...(only === undefined ? {} : { only }),
   });
 
   let polling: Promise<unknown> = Promise.resolve();
   const poll = (): Promise<void> => {
     const run = async (): Promise<void> => {
-      if (inGroup) await boards.refreshAll().catch((error: unknown) => logError(logger, error, 'board_poll_failed'));
+      // One read of every task for several people, shared by the boards and by their posts.
+      const watched = await sharedTasks.watch().catch((error: unknown) => {
+        logError(logger, error, 'shared_task_poll_failed');
+        return undefined;
+      });
+      if (inGroup) await boards.refreshAll(watched).catch((error: unknown) => logError(logger, error, 'board_poll_failed'));
+      await sharedTasks.sync(watched).catch((error: unknown) => logError(logger, error, 'shared_task_poll_failed'));
       await newTasks.run().catch((error: unknown) => logError(logger, error, 'new_task_poll_failed'));
       if (inGroup) await honks.sweep().catch((error: unknown) => logError(logger, error, 'honk_sweep_failed'));
     };
@@ -163,6 +181,7 @@ export function createReminders(deps: RemindersDeps): Reminders {
     boards,
     newTasks,
     honks,
+    shared: sharedTasks,
     poll,
     syncCommands: () => syncCommands(api, chats),
     syncProfile: async () => {

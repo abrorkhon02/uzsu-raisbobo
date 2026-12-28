@@ -376,6 +376,39 @@ model Honk {
   @@map("honks")
 }
 
+/**
+ * One task for several people: the main Linear issue the press made, and its post in the group. Who has a part, and
+ * whether it is done, is read from Linear, so no name and no e-mail address is stored.
+ */
+model SharedTask {
+  issueId     String    @id @map("issue_id") @db.VarChar(128)
+  askerId     BigInt    @map("asker_id")
+  identifier  String    @db.VarChar(32)
+  title       String    @db.VarChar(512)
+  url         String    @db.VarChar(1024)
+  // The title, due date and label ids of the main issue as its parts were last given them: what differs in Linear is passed on.
+  passedTitle  String    @map("passed_title")
+  passedDue    DateTime? @map("passed_due") @db.Date
+  passedLabels String[]  @map("passed_labels")
+  // Set before the post is sent, so that it is sent once; without a message id it may or may not have arrived.
+  chatId      BigInt?   @map("chat_id")
+  messageId   Int?      @map("message_id")
+  // Set when the post is a reminder: what kind, sent on which Berlin day, about which due date. Null: the new-task post.
+  postKind    ReminderKind? @map("post_kind")
+  postDay     DateTime?     @map("post_day") @db.Date
+  postDue     DateTime?     @map("post_due") @db.Date
+  // The post a reminder replaced, kept until it is removed.
+  oldChatId    BigInt? @map("old_chat_id")
+  oldMessageId Int?    @map("old_message_id")
+  createdAt   DateTime  @map("created_at") @db.Timestamptz(3)
+  closedAt    DateTime? @map("closed_at") @db.Timestamptz(3)
+  askerToldAt DateTime? @map("asker_told_at") @db.Timestamptz(3)
+
+  @@index([askerToldAt])
+  @@index([closedAt])
+  @@map("shared_tasks")
+}
+
 model Ping {
   // The group message the ping belongs to.
   groupChatId    BigInt   @map("group_chat_id")

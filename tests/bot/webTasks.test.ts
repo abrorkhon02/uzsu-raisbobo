@@ -3,7 +3,9 @@ import { LinearError, type LinearIssue, type LinearState, type LinearUser } from
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import type { Started } from '../helpers/chatWeb';
 import { FakeLinear, STATES, type FakeLinearOptions } from '../helpers/fakeLinear';
-import { GROUP_ID } from '../helpers/harness';
+import { text, tool } from '../helpers/fakeModel';
+import { GROUP_ID, TG } from '../helpers/harness';
+import { privateText } from '../helpers/telegram';
 import { AMINA, BEK, call, MEMBER, MEMBERS, outcome, REFUSED, register, start } from '../helpers/webConversations';
 import { OPERATIONS, IT, amina, bek, lola, urlOf, task, workspaces } from '../helpers/webTasks';
 
@@ -1120,6 +1122,22 @@ function family(): { de: FakeLinear; linearClient: WorkspaceLinearClient } {
   return made;
 }
 
+/** A main task Amina asked for, nobody's, with a part each for Bek and Lola. */
+async function several(leaders = LED.leaders, extra: { text?: string; lolaState?: number } = {}): Promise<{ server: Started; de: FakeLinear }> {
+  const part = { parentId: 'issue-1' };
+  const { de, linearClient } = german([
+    { ...task(1, 'Hall', amina, null), assigneeId: null, assigneeName: null, assigneeEmail: null, description: extra.text ?? null },
+    task(2, 'Hall', bek, null, OPERATIONS, 1, part),
+    task(3, 'Hall', lola, null, OPERATIONS, extra.lolaState ?? 1, part),
+  ]);
+  Object.assign(de.parents, { 'issue-2': 'issue-1', 'issue-3': 'issue-1' });
+  const server = await start({ linearClient, register: { ...LED, leaders } });
+  await server.h.rawStore.addSharedTask({ issueId: 'DE_OPS:issue-1', askerId: AMINA, identifier: 'T-1', title: 'Hall', url: urlOf(1), passed: { title: 'Hall', dueDate: null, labelIds: [] }, createdAt: server.h.now.value });
+  return { server, de };
+}
+
+const MAIN = 'DE_OPS:issue-1';
+
 describe('deleting a task', () => {
   it('is offered to a leader on their own tasks, with the sub-tasks of all levels counted, and to no other exec', async () => {
     const { linearClient } = family();
@@ -1461,5 +1479,176 @@ describe('deleting a task', () => {
     expect(await takeBack(server, again)).toEqual([200, { state: 'unsure' }]);
     expect(await takeBack(server, again)).toEqual(DONE);
     expect(trashedIn(de)).toEqual(['issue-2']);
+  });
+});
+
+describe('deleting a task for several people', () => {
+  const both = { telegramId: BEK, country: 'DE' as const };
+
+  const lost = (): LinearError => new LinearError('Linear answered HTTP 502', 'HTTP_502');
+  it('names the parts that go with it, names one that did not go or come back, and does only the rest at the next press', async () => {
+    const { server, de } = await several();
+    expect(await choices(server, { id: MAIN })).toEqual([200, { state: 'ok', subTasks: 2, parts: ['Bek', 'Lola'] }]);
+    const third = de.issues[2]!;
+    // Linear leaves Lola's part where it is, and refuses it once on its own.
+    const remover = de.deleteIssue.bind(de);
+    let refusals = 1;
+    de.deleteIssue = async (id, authorize) => {
+      if (id === 'issue-3' && refusals-- > 0) throw lost();
+      await remover(id, authorize);
+      if (id === 'issue-1') Object.assign(third, { trashed: false, archivedAt: null });
+    };
+
+    const first = await remove(server, MAIN, 2);
+
+    expect(first).toEqual([200, { state: 'parts', failed: ['Lola'], undo: ANY_UNDO }]);
+    expect(trashedIn(de)).toEqual(['issue-1', 'issue-2']);
+    de.mutations.length = 0;
+    const undo = undoOf(first);
+    expect(await remove(server, MAIN, 2)).toEqual(removed(undo));
+    expect(de.mutations).toEqual([{ method: 'deleteIssue', args: ['issue-3'] }]);
+    expect(await counted(server)).toBe(1);
+
+    // The same on the way back.
+    const restorer = de.restoreIssue.bind(de);
+    let refused = 1;
+    de.restoreIssue = async (id, authorize) => {
+      if (id === 'issue-3' && refused-- > 0) throw lost();
+      await restorer(id, authorize);
+      if (id === 'issue-1') Object.assign(third, { trashed: true, archivedAt: '2026-11-08T12:00:00.000Z' });
+    };
+    de.mutations.length = 0;
+    const began = server.h.now.value.getTime();
+    server.h.now.value = new Date(began + 59_000);
+    expect(await takeBack(server, undo)).toEqual([200, { state: 'parts', failed: ['Lola'] }]);
+    // The minute runs from the press that failed.
+    server.h.now.value = new Date(began + 119_000);
+    expect(await takeBack(server, undo)).toEqual(DONE);
+
+    expect(trashedIn(de)).toEqual([]);
+    expect(writes(de)).toEqual(['issue-1', 'Restored by Amina through Rais', 'issue-3']);
+    expect(await counted(server)).toBe(0);
+  });
+
+  it('takes one part alone with its own right, and leaves the main task to whoever asked for it and may delete it', async () => {
+    const { server, de } = await several([both]);
+    // A leader with a part, who did not ask for it.
+    expect(await choices(server, { id: MAIN }, BEK)).toEqual(REFUSED);
+    expect(await remove(server, MAIN, 2, BEK)).toEqual(REFUSED);
+    // Who asked, without being a leader.
+    expect(await choices(server, { id: MAIN })).toEqual(REFUSED);
+    expect(await remove(server, MAIN, 2)).toEqual(REFUSED);
+    expect(de.mutations).toEqual([]);
+
+    const undo = undoOf(await remove(server, 'DE_OPS:issue-2', 0, BEK));
+
+    expect(trashedIn(de)).toEqual(['issue-2']);
+    expect(await takeBack(server, undo, BEK)).toEqual(DONE);
+    expect(trashedIn(de)).toEqual([]);
+  });
+});
+
+describe('a task for several people on the page', () => {
+  it('lists each part once with how many are done, and reads all parts at once in each workspace', async () => {
+    const nobody = { assigneeId: null, assigneeName: null, assigneeEmail: null };
+    const workspace = (first: number, parts: number, others: number) => {
+      const issues: LinearIssue[] = [];
+      for (let at = 0; at < parts; at += 1) {
+        const main = first + at * 3;
+        issues.push(task(main, 'Hall', amina, null, OPERATIONS, 1, nobody));
+        issues.push(task(main + 1, 'Hall', amina, null, OPERATIONS, 1, { parentId: `issue-${main}` }));
+        issues.push(task(main + 2, 'Hall', bek, null, OPERATIONS, 3, { parentId: `issue-${main}` }));
+      }
+      for (let at = 0; at < others; at += 1) issues.push(task(first + 100 + at, 'Plain', amina, null));
+      return issues;
+    };
+    const { linearClient, de, uk } = workspaces(workspace(1, 9, 30), workspace(501, 1, 0));
+    for (const fake of [de, uk]) for (const issue of fake.issues) if (issue.parentId != null) fake.parents[issue.id] = issue.parentId;
+    const server = await start({ linearClient });
+    for (const [label, fake] of [['DE', de], ['UK', uk]] as const) {
+      for (const main of fake.issues.filter((issue) => issue.assigneeId === null)) {
+        await server.h.rawStore.addSharedTask({ issueId: `${label}:${main.id}`, askerId: BEK, identifier: main.identifier, title: 'Hall', url: main.url, passed: { title: 'Hall', dueDate: null, labelIds: [] }, createdAt: server.h.now.value });
+      }
+    }
+    // The first read also learns who is who in Linear.
+    await tasks(server);
+    de.reads.length = 0;
+    uk.reads.length = 0;
+
+    const [, { groups }] = (await tasks(server)) as [number, { groups: { tasks: { id: string; shared?: object }[] }[] }];
+    const rows = groups.flatMap((group) => group.tasks);
+
+    expect(rows.length).toBe(40);
+    expect(rows.filter((row) => row.shared !== undefined).length).toBe(10);
+    expect(rows.find((row) => row.id === 'DE:issue-2')?.shared).toEqual({ others: 1, total: 2, rest: true });
+    expect(rows.find((row) => row.id === 'DE:issue-101')).not.toHaveProperty('shared');
+    for (const fake of [de, uk]) expect([...fake.reads].sort()).toEqual(['listIssues', 'listIssues', 'listPartsOf']);
+  });
+
+  it('opens a part made by the card with its people, who asked and the text of the task until somebody writes on the part, and no address', async () => {
+    const { de, linearClient } = german([]);
+    // Holds what each create of the card sent, as Linear would.
+    const make = de.createIssue.bind(de);
+    de.createIssue = async (input, authorize) => {
+      const made = await make(input, authorize);
+      const to = [bek, lola].find((user) => user.id === input.assigneeId);
+      de.issues.push({ ...task(1, input.title, bek, null), ...made, assigneeId: to?.id ?? null, assigneeName: to?.name ?? null, assigneeEmail: to?.email ?? null, description: input.description ?? null, ...(input.parentId === undefined ? {} : { parentId: input.parentId }) });
+      return made;
+    };
+    const server = await start({ linearClient, register: LED });
+    const step = (assignee: string) => ({ action: 'create', team: 'OPS', title: 'Hall', description: 'Chairs and sound.', due_date: '2026-11-30', assignee });
+    server.h.model.script(tool('linear_batch', { steps: [step('Bek'), step('Lola')] }), text('Card is waiting.'));
+    await server.h.send(privateText(TG.amina, 'Bek and Lola, prepare the hall.'));
+    await server.h.press(TG.amina, server.h.tg.cardsIn(AMINA)[0]!, '✅ Do it');
+    const part = de.issues.find((issue) => issue.assigneeId === 'bek')!;
+    const opened = async () => ((await taskOf(server, `DE_OPS:${part.id}`, BEK)) as [number, { task: { sharedText?: string; text: string; askedBy: string; people: unknown } }])[1].task;
+
+    const made = await opened();
+
+    expect(made).toMatchObject({ askedBy: 'Amina', sharedText: 'Chairs and sound.\n\nRequested by Amina through RaisBobo.', text: 'Requested by Amina through RaisBobo.' });
+    expect(made.people).toEqual([
+      { name: 'Bek', done: false, mine: true, rest: true },
+      { name: 'Lola', done: false },
+    ]);
+    expect(JSON.stringify(made)).not.toContain('@');
+
+    part.description = 'Bring your own tape.\n\nRequested by Amina through RaisBobo.';
+    const written = await opened();
+
+    expect([written.text, 'sharedText' in written]).toEqual(['Bring your own tape.\n\nRequested by Amina through RaisBobo.', false]);
+  });
+
+  it('gives an asker who is an officer the main task only while its team is theirs', async () => {
+    const nobody = { assigneeId: null, assigneeName: null, assigneeEmail: null };
+    const { de, linearClient } = edited([task(1, 'Hall', amina, null, IT, 1, nobody)], { members: { 'team-it': ['lola'] } });
+    const server = await start({ linearClient });
+    server.h.tg.setStatus(GROUP_ID, MEMBER, 'member');
+    await server.h.rawStore.insertRegisterPerson({ name: 'Lola', telegramId: MEMBER, email: lola.email, linearId: 'DE:lola', source: 'card', now: server.h.now.value });
+    await server.h.rawStore.addSharedTask({ issueId: 'DE:issue-1', askerId: MEMBER, identifier: 'T-1', title: 'Hall', url: urlOf(1), passed: { title: 'Hall', dueDate: null, labelIds: [] }, createdAt: server.h.now.value });
+    const opened = async (): Promise<unknown[]> => [await taskOf(server, 'DE:issue-1', MEMBER), outcome(await call(server, 'link_target', { url: urlOf(1) }, MEMBER))];
+
+    expect(await opened()).toMatchObject([[200, { state: 'ok', task: { title: 'Hall', askedBy: 'you', readOnly: true } }], [200, { kind: 'task', id: 'DE:issue-1' }]]);
+
+    de.members['team-it'] = ['bek'];
+
+    expect(await opened()).toEqual([REFUSED, REFUSED]);
+  });
+
+  it('gives whoever asked the main task to read, by its link too, and nobody else', async () => {
+    const { server, de } = await several(LED.leaders, { text: 'Chairs and sound.' });
+    const link = async (userId: number): Promise<unknown> => outcome(await call(server, 'link_target', { url: urlOf(1) }, userId));
+
+    expect(await taskOf(server, MAIN)).toMatchObject([
+      200,
+      { state: 'ok', task: { title: 'Hall', readOnly: true, askedBy: 'you', text: 'Chairs and sound.', mayDelete: true, people: [{ name: 'Bek', done: false }, { name: 'Lola', done: false }] } },
+    ]);
+    expect(await link(AMINA)).toMatchObject([200, { kind: 'task', id: MAIN }]);
+    expect(await setState(server, MAIN, 'DE_OPS:ops-done')).toEqual(REFUSED);
+    // Somebody with a part who did not ask, and somebody with neither.
+    for (const userId of [BEK, MEMBER]) {
+      expect(await taskOf(server, MAIN, userId)).toEqual(REFUSED);
+      expect(await link(userId)).toEqual(REFUSED);
+    }
+    expect(de.mutations).toEqual([]);
   });
 });

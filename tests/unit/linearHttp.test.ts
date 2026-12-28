@@ -65,6 +65,22 @@ describe('HttpLinearClient', () => {
     expect(issue).toMatchObject({ identifier: 'OPS-12', team: { key: 'OPS' }, assigneeId: null, description: 'Ask first.' });
   });
 
+  it('sends the parent of a new issue and reads it back, null for an issue that is part of none', async () => {
+    const { linear, sent } = client([
+      json({ data: { issueCreate: { success: true, issue: { id: 'uuid-2', identifier: 'OPS-13', url: 'https://linear.app/x/issue/OPS-13' } } } }),
+      json({ data: { issue: { ...ISSUE, parent: { id: 'uuid-1' } } } }),
+      json({ data: { issue: { ...ISSUE, parent: null } } }),
+    ]);
+
+    await linear.createIssue({ teamId: 't1', title: 'New', parentId: 'uuid-1' });
+    const part = await linear.getIssue('OPS-13');
+    const alone = await linear.getIssue('OPS-12');
+
+    expect(sent[0]!.variables).toEqual({ input: { teamId: 't1', title: 'New', parentId: 'uuid-1' } });
+    expect(sent[1]!.query).toContain('parent { id }');
+    expect([part?.parentId, alone?.parentId]).toEqual(['uuid-1', null]);
+  });
+
   it('answers null for a missing, trashed or archived issue', async () => {
     const { linear } = client([
       json({ data: null, errors: [{ message: 'Entity not found: Issue', extensions: { code: 'INPUT_ERROR' } }] }),
@@ -320,6 +336,39 @@ describe('HttpLinearClient', () => {
       ['issue(id: $id)', { id: 'uuid-1' }],
       ['issueUnarchive(id: $id)', { id: 'uuid-1' }],
     ]);
+  });
+
+  it('lists the parts of an issue over every page, removed ones included, and never a list it could not read whole', async () => {
+    const page = (nodes: object[], next: string | null = null) => json({ data: { issues: { nodes, pageInfo: { hasNextPage: next !== null, endCursor: next } } } });
+    const removed = { ...ISSUE, id: 'uuid-2', trashed: true, archivedAt: '2026-11-18T10:00:00.000Z' };
+    const { linear, sent } = client([page([ISSUE], 'more'), page([removed]), json({ data: { issues: { nodes: [] } } })]);
+
+    expect((await linear.listParts('main')).map(({ id, trashed }) => [id, trashed ?? false])).toEqual([['uuid-1', false], ['uuid-2', true]]);
+    expect(sent.map(({ variables }) => [variables.id, variables.after])).toEqual([['main', null], ['main', 'more']]);
+    // Linear leaves out what was removed unless it is asked for.
+    expect(sent[0]!.query).toContain('includeArchived: true');
+    await expect(linear.listParts('main')).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+  });
+
+  it('reads the parts of several main issues in one request, and asks nothing for none', async () => {
+    const { linear, sent } = client([json({ data: { issues: { nodes: [{ ...ISSUE, parent: { id: 'b' } }], pageInfo: { hasNextPage: false, endCursor: null } } } })]);
+
+    expect(await linear.listPartsOf([])).toEqual([]);
+    expect((await linear.listPartsOf(['a', 'b'])).map(({ id, parentId }) => [id, parentId])).toEqual([['uuid-1', 'b']]);
+    expect(sent.map(({ variables }) => variables.ids)).toEqual([['a', 'b']]);
+    expect(sent[0]!.query).toContain('includeArchived: true');
+  });
+
+  it('reads several issues by their ids in one request, removed ones included, with when each was canceled', async () => {
+    const canceled = { ...ISSUE, canceledAt: '2026-11-18T10:00:00.000Z' };
+    const { linear, sent } = client([json({ data: { issues: { nodes: [canceled], pageInfo: { hasNextPage: false, endCursor: null } } } })]);
+
+    expect(await linear.listIssuesOrRemoved([])).toEqual([]);
+    expect((await linear.listIssuesOrRemoved(['uuid-1', 'gone'])).map(({ id, canceledAt }) => [id, canceledAt])).toEqual([['uuid-1', '2026-11-18T10:00:00.000Z']]);
+    expect(sent.map(({ variables }) => variables.ids)).toEqual([['uuid-1', 'gone']]);
+    expect(sent[0]!.query).toContain('issues(filter: { id: { in: $ids } }');
+    expect(sent[0]!.query).toContain('includeArchived: true');
+    expect(sent[0]!.query).toContain('canceledAt');
   });
 
   it('counts the sub-issues of every level and page without the removed ones, names those in the trash, and never gives a count it could not read whole', async () => {

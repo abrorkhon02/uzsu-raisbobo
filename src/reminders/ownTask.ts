@@ -1,7 +1,8 @@
 import type { Access } from '../access';
+import type { OfficerScopes } from '../linear/officerScope';
 import type { Authorize, LinearClient, LinearIssue } from '../linear/types';
 import type { People } from '../people';
-import type { Store } from '../store/types';
+import type { AnswerRank, Store } from '../store/types';
 import { findRecipient, type Recipient } from './directory';
 import type { LinearUsers } from './dueReads';
 import { isAssignedTo, isRemoved } from './issues';
@@ -43,6 +44,25 @@ export async function ownTask(
   const issue = await deps.tasks.linear.getIssue(issueId);
   if (issue === null || isRemoved(issue)) return null;
   return isAssignedTo(issue, owner.assigneeEmail) ? { issue, owner } : null;
+}
+
+/**
+ * The main task of a task for several people when the signed-in person asked for it, to read only, and could read it by
+ * today's rules: an exec by the rank they hold now, an officer while its team is theirs. It is nobody's, so one that
+ * somebody took by hand is theirs alone. Null for every other task alike.
+ */
+export async function askedTask(
+  { store, tasks, officers }: { store: Pick<Store, 'getSharedTask'>; tasks: Pick<TaskReads, 'linear'>; officers?: Pick<OfficerScopes, 'forTelegram'> | undefined },
+  userId: number,
+  rank: AnswerRank,
+  issueId: string,
+): Promise<LinearIssue | null> {
+  if (rank === 'member') return null;
+  const issue = await tasks.linear.getIssue(issueId);
+  if (issue === null || isRemoved(issue) || issue.assigneeId !== null) return null;
+  if ((await store.getSharedTask(issue.id))?.askerId !== userId) return null;
+  if (rank === 'exec') return issue;
+  return (await officers?.forTelegram(userId, { fresh: true }))?.teamIds.has(issue.team.id) === true ? issue : null;
 }
 
 /**

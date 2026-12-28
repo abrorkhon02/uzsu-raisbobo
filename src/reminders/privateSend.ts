@@ -79,7 +79,7 @@ export async function sendInGroup(
 }
 
 /** The buttons of a group post: the usual ones and the way to Rais. */
-function groupKeyboard(issueId: string, url: string, raisUrl: string | undefined): InlineKeyboard {
+export function groupKeyboard(issueId: string, url: string, raisUrl: string | undefined): InlineKeyboard {
   const keyboard = reminderKeyboard(issueId, url);
   return raisUrl === undefined ? keyboard : keyboard.row().url(button.openRais, raisUrl);
 }

@@ -75,11 +75,11 @@ function join(h: Harness): void {
   h.tg.setStatus(UK_EXEC, TG.dilnoza.id, 'member');
 }
 
-async function world(): Promise<World> {
+async function world(departments: unknown = SETTINGS): Promise<World> {
   const de = seedLinear(new FakeLinear());
   const uk = seedLinear(new FakeLinear());
   uk.teamStates.set(EXEC_CIRCLE.id, Object.values(STATES));
-  const h = await createHarness({ register: REGISTER, departments: SETTINGS, workspaces: { DE_IT: de, UK_EXEC: uk }, started: [TG.amina, TG.bek, TG.dilnoza] });
+  const h = await createHarness({ register: REGISTER, departments, workspaces: { DE_IT: de, UK_EXEC: uk }, started: [TG.amina, TG.bek, TG.dilnoza] });
   join(h);
   return { h, de, uk };
 }
@@ -321,5 +321,68 @@ describe('the team of a new task set in a leadership group', () => {
 
     expect(await told(STAR_CHAMBER)).toEqual(['goes to the team UK_EXEC:UZC']);
     expect(await told(UK_EXEC)).toEqual([]);
+  });
+});
+
+describe('the one post of a task for several people', () => {
+  const [german, british] = SETTINGS.groups;
+  // A leadership person is in no department of the group.
+  const departments = german!.departments.map((department) => ({ ...department, members: department.members.filter((email) => email !== 'bekzod@example.org') }));
+  const BEK_IS_LEADERSHIP = { ...SETTINGS, groups: [{ ...german!, departments, leadershipFor: ['bekzod@example.org'] }, british!] };
+
+  it.each([
+    ['the main task has the label "leadership", which its parts lack', SETTINGS, ['leadership']],
+    ['one of its people belongs to the leadership group', BEK_IS_LEADERSHIP, []],
+  ])('goes to the leadership group and to no department topic when %s', async (_when, settings, labels) => {
+    const { h, de } = await world(settings);
+    de.setIssue({ ...makeIssue({ id: 'm1', identifier: 'UZSP-1', title: 'Book the hall', team: SUPERHEROES }), labels });
+    await h.store.addSharedTask({ issueId: 'DE_IT:m1', askerId: TG.dilnoza.id, identifier: 'UZSP-1', title: 'Book the hall', url: 'https://linear.app/example/issue/UZSP-1', passed: { title: 'Book the hall', dueDate: null, labelIds: [] }, createdAt: h.now.value });
+    [LINEAR_IDS.amina, LINEAR_IDS.bek].forEach((assigneeId, index) => de.setIssue(makeIssue({ id: `p${index}`, assigneeId, team: SUPERHEROES, parentId: 'm1' })));
+
+    await h.app.poll();
+
+    const about = (chatId: number): string[] => h.tg.textsTo(chatId).filter((said) => said.includes('UZSP-1 Book the hall'));
+    expect(about(DE_EXEC)).toEqual([]);
+    expect(about(SUPREME_COUNCIL).map((said) => said.split('\n')[1])).toEqual(['Amina, Bekzod']);
+  });
+
+  const oneTopic = { chatId: DE_EXEC, boards: german!.boards, topic: { key: 'de-team', name: 'Germany', topicId: OPS_TOPIC } };
+
+  it.each([
+    ['a department topic', SETTINGS.groups],
+    ['the one topic of a board', [oneTopic, british!]],
+  ])('puts no post and no names into %s when a part is for leadership and the country has no leadership chat', async (_where, groups) => {
+    const { h, de } = await world({ groups, leadership: { UK: SETTINGS.leadership.UK } });
+    de.setIssue(makeIssue({ id: 'm1', identifier: 'UZSP-1', title: 'Book the hall', dueDate: TODAY, team: SUPERHEROES }));
+    await h.store.addSharedTask({ issueId: 'DE_IT:m1', askerId: TG.dilnoza.id, identifier: 'UZSP-1', title: 'Book the hall', url: 'https://linear.app/example/issue/UZSP-1', passed: { title: 'Book the hall', dueDate: TODAY, labelIds: [] }, createdAt: h.now.value });
+    de.setIssue(makeIssue({ id: 'p0', identifier: 'UZSP-2', title: 'Book the hall', dueDate: TODAY, assigneeId: LINEAR_IDS.amina, team: SUPERHEROES, parentId: 'm1' }));
+    de.setIssue({ ...makeIssue({ id: 'p1', identifier: 'UZSP-3', title: 'Book the hall', dueDate: TODAY, assigneeId: LINEAR_IDS.bek, team: SUPERHEROES, parentId: 'm1' }), labels: ['leadership'] });
+
+    await h.app.poll();
+    await h.app.reminders.run();
+
+    // The pinned board lists the part without the label under its own assignee; no post of the task names them all.
+    expect(h.tg.textsTo(DE_EXEC).filter((said) => said.includes('UZSP-1 Book the hall'))).toEqual([]);
+  });
+
+  it('puts nothing of a leadership task for two people into a department topic: no post, reminder, board or link', async () => {
+    const { h, de } = await world();
+    const labels = ['leadership'];
+    de.setIssue({ ...makeIssue({ id: 'm1', identifier: 'UZSP-1', title: 'Book the hall', dueDate: TODAY, team: SUPERHEROES }), labels });
+    await h.store.addSharedTask({ issueId: 'DE_IT:m1', askerId: TG.dilnoza.id, identifier: 'UZSP-1', title: 'Book the hall', url: 'https://linear.app/example/issue/UZSP-1', passed: { title: 'Book the hall', dueDate: TODAY, labelIds: [] }, createdAt: h.now.value });
+    [LINEAR_IDS.amina, LINEAR_IDS.bek].forEach((assigneeId, index) => de.setIssue({ ...makeIssue({ id: `p${index}`, identifier: `UZSP-${index + 2}`, title: 'Book the hall', dueDate: TODAY, assigneeId, team: SUPERHEROES, parentId: 'm1' }), labels }));
+
+    await h.app.poll();
+    await h.app.reminders.run();
+    await h.app.poll();
+
+    const about = (chatId: number): string[] => h.tg.textsTo(chatId).filter((said) => said.includes('Book the hall'));
+    expect(about(DE_EXEC)).toEqual([]);
+    // The new-task post, the board and the reminder, all in the leadership group.
+    expect(about(SUPREME_COUNCIL).some((said) => said.includes('Psst. Due today'))).toBe(true);
+    for (const who of [TG.amina, TG.bek]) {
+      const links = h.tg.messagesTo(who.id).map((call) => String(call.payload.text)).join('\n').match(/t\.me\/c\/\d+/g);
+      expect([...new Set(links)]).toEqual(['t.me/c/1000000700']);
+    }
   });
 });

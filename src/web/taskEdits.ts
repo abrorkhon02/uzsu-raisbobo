@@ -7,6 +7,7 @@ import { LinearError, type Authorize, type IssueUpdate, type LinearIssue, type L
 import { logError } from '../logger';
 import { addressName, isAssignedTo, isRemoved } from '../reminders/issues';
 import { ownTask, stillOwnTask, taskOwner } from '../reminders/ownTask';
+import { UNDO_MS } from '../reminders/sharedTasks';
 import { singleLine, truncate } from '../text';
 import { logChange, newIssueDescription, type ChangePayload } from '../tools/actions';
 import { MAX_LABELS, MAX_TITLE_CHARS } from '../tools/definitions';
@@ -19,8 +20,6 @@ import { taskDeletion, type HeldDeletion } from './taskDelete';
 // The changes of one task and a new task. Everything a change names is checked against what Linear says at that moment,
 // never against what the page was shown before.
 
-/** How long a task given away or canceled can be taken back. */
-const UNDO_MS = 60_000;
 /** Most changes held for taking back, all people together; the oldest goes first. */
 const UNDO_MAX = 500;
 /** Most labels one change adds, and most it removes. */
@@ -252,6 +251,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     if (found === null || !unchanged(found.issue)) return REFUSED;
     if (!(await linear.listTeamStates(teamId)).some((state) => state.id === former)) return REFUSED;
     await linear.updateIssue(issueId, { stateId: former }, stillOwnTask(answer, userId, issueId, unchanged));
+    await answer.taskChanged?.(found.issue.parentId ?? issueId);
     return ok();
   };
 
@@ -265,6 +265,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     const admittedNow = stillAdmitted(userId);
     await linear.updateIssue(issueId, { assigneeId: former }, async () => (await admittedNow()) && unchanged(await linear.getIssue(issueId)));
     await logChange(linear, { kind: 'assign', askerName: owner.entry.name, issueId, identifier: issue.identifier, title: issue.title, assigneeId: former, assigneeName: owner.entry.name }, issue, admittedNow, people);
+    await answer.taskChanged?.(issue.parentId ?? issueId);
     return ok();
   };
 
@@ -275,6 +276,12 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     undos.delete(undo);
     try {
       const outcome = held.kind === 'state' ? await restoreState(userId, held) : held.kind === 'assignee' ? await restoreAssignee(userId, held) : await deletion.restore(userId, held);
+      // A part that did not come back: the same undo asks for the rest, for a minute from this press.
+      if (held.kind === 'deleted' && outcome.kind === 'ok' && (outcome.body as { state?: unknown }).state === 'parts' && !newerThan(held)) {
+        held.at = clock().getTime();
+        undos.set(undo, held);
+        return outcome;
+      }
       if (outcome.kind === 'ok') logger.info({ event: 'task_change_undone', change: held.kind }, 'task change undone');
       return outcome;
     } catch (error) {
@@ -291,10 +298,14 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     const [states, labels, members] = await Promise.all([linear.listTeamStates(teamId), linear.listTeamLabels(teamId), membersOf(teamId)]);
     return { states: choosableStates(states, doneStateName), labels: liveLabels(labels), members };
   };
-  /** How many sub-tasks a delete would take along; undefined when that cannot be read, which holds up no other choice. */
-  const countedSubTasks = async (issueId: string): Promise<number | undefined> => {
+  /**
+   * How many sub-tasks a delete would take along, and for a task of several people whose parts; nothing when that cannot
+   * be read, which holds up no other choice.
+   */
+  const countedSubTasks = async (issueId: string): Promise<{ subTasks: number; parts?: string[] } | undefined> => {
     try {
-      return (await linear.subIssues(issueId)).count;
+      const [{ count }, parts] = await Promise.all([linear.subIssues(issueId), deletion.partNames(issueId)]);
+      return { subTasks: count, ...(parts === null ? {} : { parts }) };
     } catch (error) {
       logError(logger, error, 'sub_tasks_failed');
       return undefined;
@@ -372,11 +383,15 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
           }
           if (!isTaskId(id)) return REFUSED;
           const found = await ownTask(answer, userId, id);
-          if (found === null) return REFUSED;
+          if (found === null) {
+            // The main task of a task for several people is nobody's: whoever asked for it may delete it, and nothing else.
+            const asked = deletesTask(access, userId, rank, id) ? await deletion.question(userId, id) : null;
+            return asked === null ? REFUSED : ok(asked);
+          }
           const { issue } = found;
-          const [{ states, labels, members }, subTasks] = await Promise.all([choicesOf(issue.team.id), deletesTask(access, userId, rank, issue.id) ? countedSubTasks(issue.id) : undefined]);
+          const [{ states, labels, members }, below] = await Promise.all([choicesOf(issue.team.id), deletesTask(access, userId, rank, issue.id) ? countedSubTasks(issue.id) : undefined]);
           return ok({
-            ...(subTasks === undefined ? {} : { subTasks }),
+            ...below,
             states,
             labels: labels.map(shownLabel),
             members: shownMembers(members),
@@ -416,6 +431,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
           };
           await linear.updateIssue(issue.id, planned.update, stillOwnTask(answer, userId, issue.id, holds));
           logger.info({ event: 'task_changed', change: kind, ...planned.counts }, 'task changed');
+          await answer.taskChanged?.(issue.parentId ?? issue.id);
           if (kind === 'state' || kind === 'assignee') forget(userId, issue.id, kind);
           const undo = planned.given === undefined ? undefined : keep({ ...planned.given, userId, issueId: issue.id, teamId: issue.team.id, at: clock().getTime() });
           if (planned.log !== undefined) await logChange(linear, planned.log, issue, stillAdmitted(userId), people);

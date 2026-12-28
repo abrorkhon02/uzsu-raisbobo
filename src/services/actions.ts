@@ -7,7 +7,7 @@ import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { HELD_WRITTEN, redactAddresses, withHeldTitles } from '../format/cardAddresses';
 import { filterLinks, filterPlainLinks, linkAllowed, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
 import { truncate, TELEGRAM_MAX_TEXT } from '../text';
-import { LinearError, refusedByLinear, type LinearClient, type LinearIssue } from '../linear/types';
+import { LinearError, refusedByLinear, type Authorize, type LinearClient, type LinearIssue } from '../linear/types';
 import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerChange, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
 import { logError, type Logger } from '../logger';
@@ -51,6 +51,9 @@ import {
   parsePayload,
   runsWithOthers,
   payloadIdentifier,
+  hasMainTask,
+  mainTaskPayload,
+  partPayload,
   singleIssueLink,
   stepPayload,
   stepsToRun,
@@ -81,6 +84,7 @@ import {
   type RoutineCard,
   type RoutineNote,
   type RoutinePayload,
+  missingNames,
 } from '../tools/actions';
 import { MAX_CHAT_REMINDERS, MAX_MEETING_INVITEES, MAX_MEMBER_MEETINGS_PER_DAY } from '../tools/definitions';
 import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboard, resultsWithinTier, withinTier, type BatchPage } from './batchPages';
@@ -241,12 +245,18 @@ interface UnloggedChange {
   step?: number;
   linearIdentifier: string | null;
   ids: WriteIds;
+  /** The run holds it as made: only its row is missing. */
+  made?: true;
 }
 
 /** The audit row recovery writes for one of them. */
-function interruptedEntry(row: PendingAction, at: Date, { step, linearIdentifier, ids }: UnloggedChange, outcome: 'interrupted' | 'unconfirmed'): ActionLogEntry {
+function interruptedEntry(row: PendingAction, at: Date, { step, linearIdentifier, ids }: UnloggedChange, outcome: 'interrupted' | 'unconfirmed' | 'done'): ActionLogEntry {
   return { at, telegramUserId: row.telegramUserId, kind: row.kind, actionId: row.id, ...(step === undefined ? {} : { step }), linearIdentifier, outcome, ...ids };
 }
+
+/** Whether a card of one task for several people has its main task and still lacks somebody's part. */
+const halfMade = (payload: ActionPayload): payload is BatchPayload =>
+  payload.kind === 'linear_batch' && payload.main?.made !== undefined && payload.steps.some((step, index) => step.action === 'create' && step.made === undefined && !isLeftOut(payload, index));
 
 /** action_log.linear_identifier is VarChar(32). */
 const MAX_LOGGED_IDENTIFIER_CHARS = 32;
@@ -401,8 +411,28 @@ export interface CardQuestion {
   replyMeans?: ReplyMeans | undefined;
   /** Gets each waiting card the posted card took the place of. */
   replaced?: ReplacedCard[];
+  /** Set when no card stands because the waiting card the message changes has its main task already: its name, and who has no part yet. */
+  halfMade?: HalfMade;
   /** Set when no card stands because the card the message changes or replies to was pressed meanwhile: that it runs, or how it ended. */
   pressed?: CardEnd | 'running';
+}
+
+/** A waiting card whose main task exists while some of its parts do not. */
+export interface HalfMade {
+  identifier: string;
+  missing: string[];
+}
+
+/**
+ * The card as pressed with these steps left out. Those left out at an earlier press stay left out, so pressing again
+ * never brings one back, and a step already made cannot be left out.
+ */
+function withLeftOut(payload: BatchPayload, leaveOut: readonly number[]): BatchPayload {
+  const added = leaveOut.filter((number) => {
+    const step = payload.steps[number - 1]!;
+    return step.action !== 'create' || step.made === undefined;
+  });
+  return added.length === 0 ? payload : { ...payload, leftOut: [...new Set([...(payload.leftOut ?? []), ...added])].sort((a, b) => a - b) };
 }
 
 /** A waiting card a new one took the place of, for the turn that posted the new one. */
@@ -434,8 +464,11 @@ export interface CardUnderChange {
 /** The toast for a press, and the work that follows once the press is answered: for "Do it", with how the card ended. */
 export interface PressResult {
   toast?: string;
-  /** `again`: the run started nothing and gave the card back, which waits for another press. */
-  after?: () => Promise<CardEnd | 'again' | void>;
+  /**
+   * `again`: the run started nothing and gave the card back, which waits for another press. `told`: the card waits too,
+   * and says itself what is missing.
+   */
+  after?: () => Promise<CardEnd | 'again' | 'told' | void>;
   /** The press did nothing because Telegram could not be asked whether the person may press the card. */
   unproven?: true;
   /** The press did nothing because another one had taken the card. */
@@ -521,6 +554,8 @@ export interface ActionServiceOptions {
   people?: People;
   /** Who is the owner, a leader or an exec; absent, nobody's Linear access is changed. */
   register?: Pick<AccessRegister, 'owner' | 'leaders' | 'exec'>;
+  /** Told of a task a card changed. Never rejects. */
+  taskChanged?: (issueId: string) => Promise<void>;
 }
 
 /** A new task as a create card holds it. */
@@ -734,6 +769,16 @@ export class ActionService {
       } else changed = meantNow.waiting;
     }
     const corrected = question === undefined ? [] : await this.cardsToReplace(next, own, telegramUserId, placement, question, changed);
+    if (question !== undefined) {
+      // A card with its main task made is not replaced, and no second main task is offered: Try again makes the rest.
+      const asked = meant?.by === 'change' && changed !== null ? [changed] : [];
+      const half = await this.halfMadeOf([...asked, ...corrected.map(({ card }) => card)]);
+      if (half !== null) {
+        this.options.logger.info({ event: 'action_held_back', changed: 'half_made' }, 'no new card, the changed one is half made');
+        question.halfMade = half;
+        return false;
+      }
+    }
     const origins = boundWith(own, corrected.flatMap(({ card, open }) => (open ? [card] : [])));
     await store.createPending({
       id,
@@ -985,6 +1030,19 @@ export class ActionService {
     }
   }
 
+  /** The first of these cards that still waits, or runs, with its main task made; its row holds that, not the card as posted. */
+  private async halfMadeOf(cards: readonly PostedCard[]): Promise<HalfMade | null> {
+    const { store, clock } = this.options;
+    for (const { id } of cards) {
+      const row = await store.getPending(id);
+      if (row === null || !(row.state === 'running' || (row.state === 'pending' && row.expiresAt > clock()))) continue;
+      const payload = parsePayload(row.payload);
+      // A first run holds its main task too, and may yet make every part.
+      if (payload?.kind === 'linear_batch' && payload.main?.tried === true && payload.main.made !== undefined) return { identifier: payload.main.made.identifier, missing: missingNames(payload) };
+    }
+    return null;
+  }
+
   /**
    * Ends the `corrected` cards, which the card just posted takes the place of, so a press on one is refused from here on.
    * One that was pressed or replaced since they were chosen stays as it is; when it is the card the message changes or
@@ -1129,7 +1187,7 @@ export class ActionService {
     if (kept === null || role === null || !resultsWithinTier(row.kind, kept, role === 'exec')) return {};
     const ruled = (text: string): string => filterPlainLinks(text, this.cardLinkPolicy());
     return {
-      results: kept.results.map(({ what, title, identifier, url, state, sentence, next, did }) => {
+      results: kept.results.map(({ what, title, identifier, url, state, sentence, next, did, person }) => {
         const link = url === undefined ? null : safeUrl(url);
         return {
           what,
@@ -1140,6 +1198,7 @@ export class ActionService {
           ...(sentence === undefined ? {} : { sentence: ruled(sentence) }),
           ...(next === undefined ? {} : { next }),
           ...(did === undefined ? {} : { did }),
+          ...(person === undefined ? {} : { person: ruled(person) }),
         };
       }),
     };
@@ -1204,7 +1263,7 @@ export class ActionService {
     const leaveOut = input.choice === 'no' ? [] : (input.leaveOut ?? []);
     if (input.choice === 'ed') return payload.kind === 'save_routine' && row.expiresAt > now ? { after: () => this.askChange(row.id, input) } : { toast: toast.stale };
     if (leaveOut.length > 0 && !namesSteps(payload, leaveOut)) return { toast: toast.stale };
-    const chosen = payload.kind === 'linear_batch' && leaveOut.length > 0 ? { ...payload, leftOut: [...leaveOut].sort((a, b) => a - b) } : payload;
+    const chosen = payload.kind === 'linear_batch' && leaveOut.length > 0 ? withLeftOut(payload, leaveOut) : payload;
     if (input.choice === 'no' || (chosen.kind === 'linear_batch' && stepsToRun(chosen).length === 0)) {
       if (!(await store.cancelPending(row.id, now))) return this.notPending(row.id, payload);
       return { after: () => this.closeCancelled(row, payload) };
@@ -1252,7 +1311,7 @@ export class ActionService {
    * again, unless a newer card corrected it meanwhile: then it ends as
    * replaced. Every check here asks Telegram past the membership cache.
    */
-  private async run(row: PendingAction, payload: ActionPayload): Promise<CardEnd | 'again'> {
+  private async run(row: PendingAction, payload: ActionPayload): Promise<CardEnd | 'again' | 'told'> {
     if (payload.kind !== 'save_fact' && payload.kind !== 'forget_message') return this.runClaimed(row, payload);
     this.returnable.set(row.id, { replacedBy: null });
     try {
@@ -1262,7 +1321,7 @@ export class ActionService {
     }
   }
 
-  private async runClaimed(row: PendingAction, claimed: ActionPayload): Promise<CardEnd | 'again'> {
+  private async runClaimed(row: PendingAction, claimed: ActionPayload): Promise<CardEnd | 'again' | 'told'> {
     let payload = claimed;
     const { store, clock, logger } = this.options;
     const lookups: LookupLog = { failed: false };
@@ -1305,10 +1364,11 @@ export class ActionService {
     // Recovery takes a claim this old for stranded, so its Linear call must never start.
     if (current.claimedAt === null || clock().getTime() - current.claimedAt.getTime() >= STRANDED_AFTER_MS) {
       this.unsent.add(row.id);
-      if (await this.interrupt(current, clock())) {
+      const stopped = await this.interrupt(current, clock());
+      if (stopped !== false) {
         logger.info({ event: 'action_interrupted_before_dispatch', kind: payload.kind }, 'claim too old, action interrupted');
       }
-      return cardEnd({ state: 'interrupted' });
+      return stopped === 'waiting' ? 'told' : cardEnd({ state: 'interrupted' });
     }
     if (payload.kind === 'save_fact') {
       return this.runSave(row, payload);
@@ -1323,9 +1383,10 @@ export class ActionService {
           ...this.cancelDeps(),
           dispatched: this.dispatched,
           currentRun: (id) => this.currentRun(id),
-          execute: (linear, toldPayload, authorize) => executeAction(linear, toldPayload, authorize, this.options.people),
+          execute: (linear, toldPayload, authorize) => this.executeChange(linear, toldPayload, authorize),
           told: (toldPayload, results) => cardResults(toldPayload, { steps: results }, berlinDate(clock())),
           resultPages: (pagesRow, pagesPayload, state, results) => this.pages.resultPages(pagesRow, pagesPayload, state, results),
+          waitAgain: (waitingRow, waitingPayload) => this.showWaiting(waitingRow, waitingPayload),
           editCard: (actionRow, actionPayload, state, results, shown) =>
             shown === null
               ? this.editCard(actionRow, actionPayload, state, undefined, undefined, results)
@@ -1425,11 +1486,33 @@ export class ActionService {
     const authorize = writeGate(this.gateDeps(row, lookups), row, payload, role);
     try {
       if (!(await authorize())) throw new AccessLapsed();
-      return await executeAction(this.options.linear, payload, authorize, this.options.people);
+      return await this.executeChange(this.options.linear, payload, authorize);
     } catch (error) {
       if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') throw new AccessLapsed();
       throw error;
     }
+  }
+
+  /** One change of Linear; a changed task is told on, so that a task for several people follows at once. */
+  private async executeChange(linear: LinearClient, payload: ActionPayload, authorize: Authorize): Promise<ExecutionResult> {
+    const result = await executeAction(linear, payload, authorize, this.options.people);
+    const { taskChanged, logger } = this.options;
+    if (taskChanged !== undefined && (payload.kind === 'set_due_date' || payload.kind === 'set_state' || payload.kind === 'assign' || payload.kind === 'update_issue')) {
+      // A part of a task for several people is told on as its main task, whose post stands for it. The change has read
+      // the issue already; it is read again only when that read failed.
+      let { parentId } = result;
+      if (parentId === undefined) {
+        parentId = await linear.getIssue(payload.issueId).then(
+          (issue) => issue?.parentId,
+          (error: unknown) => {
+            logError(logger, error, 'changed_task_read_failed');
+            return null;
+          },
+        );
+      }
+      await taskChanged(parentId ?? payload.issueId);
+    }
+    return result;
   }
 
   /** What a silent cancel of a run that sent nothing needs. */
@@ -2291,9 +2374,10 @@ export class ActionService {
    * running -> interrupted, with the card edit and the audit rows the run did not get to write; false when the row was
    * no longer running, or when the store could not tell what is logged already, so that the next sweep tries again.
    * Unless the run is known to have sent nothing, the change it stopped at was possibly sent, so it is logged
-   * unconfirmed and counts toward an officer's daily limit.
+   * unconfirmed and counts toward an officer's daily limit. A half-made task for several people is not over: its card
+   * goes back to waiting, within its hour, and the next press makes what is missing under the same ids.
    */
-  private async interrupt(row: PendingAction, now: Date): Promise<boolean> {
+  private async interrupt(row: PendingAction, now: Date): Promise<'interrupted' | 'waiting' | false> {
     const { store, logger } = this.options;
     // A cleared payload means the run got as far as editing the card with its real outcome.
     const payload = parsePayload(row.payload);
@@ -2308,11 +2392,16 @@ export class ActionService {
     }
     // The run may have started its Linear call while the store was read.
     if (this.dispatched.has(row.id)) return false;
-    const [stoppedAt, ...later] = missing;
+    const [stoppedAt, ...later] = missing.filter((change) => change.made !== true);
     const stoppedOutcome = OFFICER_CHANGE_KINDS.includes(row.kind) && !this.unsent.has(row.id) ? 'unconfirmed' : 'interrupted';
+    const made = missing.filter((change) => change.made === true).map((change) => interruptedEntry(row, now, change, 'done'));
+    if (payload !== null && halfMade(payload) && row.expiresAt > now) {
+      const sent = stoppedAt === undefined || this.unsent.has(row.id) ? [] : [interruptedEntry(row, now, stoppedAt, stoppedOutcome)];
+      return this.waitForRest(row, payload, [...made, ...sent]);
+    }
     // The change that was possibly sent is logged last: `Store.openWriteId` takes the latest open id, and among steps
     // of equal content that must be the id Linear may hold.
-    const audit = later.map((change) => interruptedEntry(row, now, change, 'interrupted'));
+    const audit = [...made, ...later.map((change) => interruptedEntry(row, now, change, 'interrupted'))];
     if (stoppedAt !== undefined) audit.push(interruptedEntry(row, now, stoppedAt, stoppedOutcome));
     let ended: boolean;
     try {
@@ -2324,7 +2413,23 @@ export class ActionService {
     this.unsent.delete(row.id);
     if (!ended) return false;
     if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'interrupted', undefined, undefined, undefined, placesAfterStop(payload, logged));
-    return true;
+    return 'interrupted';
+  }
+
+  /** running -> pending for a half-made task: the card offers Try again, and what may have been sent is logged. */
+  private async waitForRest(row: PendingAction, payload: BatchPayload, audit: readonly ActionLogEntry[]): Promise<'waiting' | false> {
+    const { store, logger } = this.options;
+    const waiting: BatchPayload = { ...payload, main: { ...payload.main, tried: true } };
+    try {
+      if (!(await store.releasePending(row.id, waiting))) return false;
+    } catch (error) {
+      logError(logger, error, 'interrupt_write_failed');
+      return false;
+    }
+    this.unsent.delete(row.id);
+    for (const entry of audit) await this.quietly('action_log_failed', () => store.logAction(entry));
+    if (await this.ownerAllowed(row)) await this.showWaiting(row, waiting);
+    return 'waiting';
   }
 
   /**
@@ -2342,10 +2447,18 @@ export class ActionService {
     // A row without a step is about the whole card: it was cancelled before its first step.
     if (logged.includes(null)) return [];
     const missing: UnloggedChange[] = [];
+    if (hasMainTask(payload) && !logged.includes(0)) {
+      const main = payload.main?.made;
+      const ids = await writeIdsFor(this.options, row, mainTaskPayload(payload));
+      missing.push({ step: 0, linearIdentifier: main?.identifier ?? null, ids, ...(main === undefined ? {} : { made: true as const }) });
+    }
     for (const [index, step] of payload.steps.entries()) {
       if (logged.includes(index + 1) || isLeftOut(payload, index)) continue;
-      const ids = await writeIdsFor(this.options, row, stepPayload(payload.askerName, step));
-      missing.push({ step: index + 1, linearIdentifier: step.action === 'create' ? null : step.identifier, ids });
+      // As the run sends it: a part's write is found only by the payload of a part.
+      const own = hasMainTask(payload) && step.action === 'create' ? partPayload(payload.askerName, step, payload.main?.made?.id) : stepPayload(payload.askerName, step);
+      const ids = await writeIdsFor(this.options, row, own);
+      const made = step.action === 'create' ? step.made : undefined;
+      missing.push({ step: index + 1, linearIdentifier: step.action === 'create' ? (made?.identifier ?? null) : step.identifier, ids, ...(made === undefined ? {} : { made: true as const }) });
     }
     return missing;
   }
@@ -2399,6 +2512,19 @@ export class ActionService {
       html: filterLinks(cardResultText(payload, state, created, today, note, results, targets, page), links),
       plain: filterPlainLinks(truncate(cardResultPlain(payload, state, created, today, note, results, targets, page), TELEGRAM_MAX_TEXT), links),
     };
+  }
+
+  /** A card back to waiting, with its buttons, showing what is still to be made. */
+  private async showWaiting(row: PendingAction, payload: BatchPayload): Promise<void> {
+    if (row.cardMessageId === null) return;
+    const card = this.shownCard(payload, 'pending', berlinDate(this.options.clock()));
+    const pages = this.pages.startsOf(payload)?.length ?? 1;
+    try {
+      const shown = await editHtmlMessage(this.options.api, this.options.logger, row.chatId, row.cardMessageId, card.html, card.plain, { reply_markup: pendingKeyboard(row.id, payload, 0, pages) });
+      await this.options.memory?.recordEdit(row.chatId, null, row.cardMessageId, shown);
+    } catch (error) {
+      logError(this.options.logger, error, 'card_edit_failed');
+    }
   }
 
   /** The step numbers each page of a linear_batch card starts at; null when a single step does not fit a page. */

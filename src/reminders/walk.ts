@@ -6,8 +6,9 @@ import * as copy from './copy';
 import { addDays } from './dates';
 import type { Recipient } from './directory';
 import { firstName, isAssignedTo, isOpen, isRemoved } from './issues';
-import { listKeyboard, reminderKeyboard, walkKeyboard } from './keyboards';
+import { listKeyboard, reminderKeyboard, walkKeyboard, withApp } from './keyboards';
 import type { TaskPosts } from './posts';
+import type { SharedTasks } from './sharedTasks';
 import type { IsoDate, PersonRecord, ReminderKind, ReminderRecord } from './types';
 
 export interface WalkDeps {
@@ -15,7 +16,9 @@ export interface WalkDeps {
   linear: LinearClient;
   logger: Logger;
   doneStateName: string;
-  posts: Pick<TaskPosts, 'links'>;
+  posts: Pick<TaskPosts, 'links' | 'appLinks'>;
+  /** Says who else has a part of a task for several people. */
+  shared: Pick<SharedTasks, 'others'>;
 }
 
 /** The person whose list it is, with the email of their tasks in Linear. */
@@ -71,9 +74,11 @@ export class Walk {
         continue;
       }
       const { issue } = looked;
+      const others = await this.deps.shared.others(issue);
+      const links = await this.deps.posts.links(walker, [issue]);
       return {
-        text: copy.walkText(place + 1, tasks.length, { issue, kind: kindNow(task, issue, today) }, today, lines, await this.deps.posts.links(walker, [issue])),
-        keyboard: walkKeyboard(place + 1 < tasks.length ? place + 1 : null, { issueId: issue.id, url: issue.url }),
+        text: copy.walkText(place + 1, tasks.length, { issue, kind: kindNow(task, issue, today), ...(others === undefined ? {} : { others }) }, today, lines, links),
+        keyboard: withApp(walkKeyboard(place + 1 < tasks.length ? place + 1 : null, { issueId: issue.id, url: issue.url }), await this.deps.posts.appLinks([issue], links))!,
       };
     }
     return { text: copy.walkEndText(lines), keyboard: walkKeyboard(null) };
@@ -93,10 +98,18 @@ export class Walk {
   async list(walker: Walker, tasks: readonly ReminderRecord[], today: IsoDate): Promise<Screen> {
     const handled = await this.handled(walker, today);
     const looked = await Promise.all(tasks.map(async (task) => ({ task, issue: (await this.look(walker, task, handled)).issue })));
-    const open = looked.flatMap(({ task, issue }) => (issue === null ? [] : [{ kind: kindNow(task, issue, today), issue }]));
+    const open = await Promise.all(
+      looked.flatMap(({ task, issue }) => {
+        if (issue === null) return [];
+        return [this.deps.shared.others(issue).then((others) => ({ kind: kindNow(task, issue, today), issue, ...(others === undefined ? {} : { others }) }))];
+      }),
+    );
     if (open.length === 0) return { text: copy.listEmptyText };
     const [first] = open;
-    return { text: copy.privateReminderText(open, today, [], await this.deps.posts.links(walker, open.map(({ issue }) => issue))), keyboard: open.length === 1 ? reminderKeyboard(first!.issue.id, first!.issue.url) : listKeyboard() };
+    const issues = open.map(({ issue }) => issue);
+    const links = await this.deps.posts.links(walker, issues);
+    const keyboard = open.length === 1 ? reminderKeyboard(first!.issue.id, first!.issue.url) : listKeyboard();
+    return { text: copy.privateReminderText(open, today, [], links), keyboard: withApp(keyboard, await this.deps.posts.appLinks(issues, links))! };
   }
 
   /** The person's own earlier presses: mutes by reason, and the tasks put off until after today. */

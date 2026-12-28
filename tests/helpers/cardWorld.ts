@@ -48,6 +48,7 @@ export interface Outcome {
   state: string;
   url?: string;
   sentence?: string;
+  person?: string;
 }
 /** A card that ended, as the server tells it for a while. */
 type Listed = Card | (Pick<Card, 'id' | 'messageId' | 'kind'> & { state: string; replaced?: true; results?: Outcome[] });

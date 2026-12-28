@@ -1039,8 +1039,18 @@ export interface Store extends ReminderStore {
    * takes the place of the stored one in the same write, so only the press that won decides what runs.
    */
   claimPending(id: string, now: Date, payload?: unknown): Promise<boolean>;
-  /** running -> pending, giving back the claim of a run that started nothing; true when the card waits again. */
-  releasePending(id: string): Promise<boolean>;
+  /**
+   * running -> pending, giving back the claim of a run that started nothing, or that could not make all of its card; with
+   * `payload` in place of the stored one when given. True when the card waits again.
+   */
+  releasePending(id: string, payload?: unknown): Promise<boolean>;
+  /** Stores what a running card has made so far in place of its payload, so that a run cut off later is read by it. True when the card still runs. */
+  keepPayload(id: string, payload: unknown): Promise<boolean>;
+  /**
+   * Whether a card of this person may still make a part of this main task: one that waits, unexpired, and holds it as
+   * made, or one with a main task that runs now.
+   */
+  partsCardOpen(telegramUserId: number, mainIssueId: string, now: Date): Promise<boolean>;
   /** running -> done | failed | cancelled. The payload is cleared by `clearPayload`, in its own step. */
   finishPending(id: string, outcome: 'done' | 'failed' | 'cancelled', now: Date): Promise<void>;
   /**

@@ -320,7 +320,10 @@ export function createApp(options: AppOptions): App {
       ? new Meetings({ google, store: options.store, clock, logger, accountEmail: calendarOptions.settings.accountEmail, ...(calendarOptions.sleep ? { sleep: calendarOptions.sleep } : {}) })
       : null;
   const briefFacts: BriefFacts | null = options.brief === undefined || options.briefHour === undefined ? null : { gets: (userId) => register.brief.includes(userId), hour: options.briefHour };
+  // The reminders, which keep tasks for several people, are built further down; nothing is changed before that.
+  const taskChanged = async (issueId: string): Promise<void> => reminders?.shared.update(issueId);
   const actions = new ActionService({
+    taskChanged,
     store: options.store,
     linear: options.linear,
     officers,
@@ -387,6 +390,7 @@ export function createApp(options: AppOptions): App {
     ...(detailsOn ? { details: { open: (target) => details.open(target) } } : {}),
     linear: options.linear,
     people: options.people,
+    doneStateName: options.doneStateName,
     actions,
     register,
     store: options.store,
@@ -541,6 +545,7 @@ export function createApp(options: AppOptions): App {
         groupChatId: options.groupChatId,
         briefRecipients: register.brief,
         raisUrl: () => raisUrl(botUsername(), options.pages?.shortName),
+        inApp: (taskUrl: string) => appButton(taskUrl, true)?.url,
         // Without config/access.json only the people of people.json are written to.
         mayUse: (userId: number) =>
           register.on
@@ -715,6 +720,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, actions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
-    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

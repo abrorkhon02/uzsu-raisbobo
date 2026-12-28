@@ -31,6 +31,7 @@ import { SUMMARY_FOLLOW_UP_LINE, summaryLine } from '../summaries/summaryPage';
 import { openSummaryPages } from '../summaries/summaryRows';
 import type { ActionService, SavedRoutine } from '../services/actions';
 import type { ConfirmOutcome, PressedCards } from '../services/confirmCards';
+import type { OfficerScopes } from '../linear/officerScope';
 import type { MessageHandlerOptions } from './messages';
 
 /** A live status that shows nothing, for a follow-up that may end without a word. */
@@ -57,6 +58,10 @@ export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 
   tasks: TaskReads;
   /** `ActionService.createRights`. */
   createRights: ActionService['createRights'];
+  /** Told of a task changed in the app, so that a task for several people follows at once. Never rejects. */
+  taskChanged?: (issueId: string) => Promise<void>;
+  /** The Linear teams of an officer, which decide what of Linear they may still read. */
+  officers?: Pick<OfficerScopes, 'forTelegram'>;
   /** `ActionService.createByPerson`. */
   createByPerson: ActionService['createByPerson'];
   /** The Notion pages of the app; absent while Notion is not configured. */

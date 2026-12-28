@@ -15,6 +15,8 @@ import { MAX_VIDEO_BYTES, MAX_VOICE_BYTES } from './model/transcribe';
 // several variants is an array; the caller picks one through the injected
 // `Pick`. Jokes land on situations and on RaisBobo himself, never on a person.
 
+/** On a card that waits again after a press that could not make all of it. */
+export const TRY_AGAIN_BUTTON = 'Try again';
 export const DO_IT_BUTTON = '✅ Do it';
 /** The confirm button of a list of new tasks, and of a list that also changes or comments: the number of steps the press runs. */
 export const createButton = (steps: number): string => `✅ Create ${steps}`;

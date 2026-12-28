@@ -6,7 +6,8 @@ import { logError } from '../logger';
 import type { PageReader } from '../notion/view';
 import { formatDueDate } from '../reminders/dates';
 import { snapshotOf } from '../reminders/issues';
-import { ownTask, taskOwner } from '../reminders/ownTask';
+import { askedTask, ownTask, taskOwner } from '../reminders/ownTask';
+import type { AnswerRank } from '../store/types';
 import type { ChatOutcome } from './chat';
 import { admitted } from './noteCalls';
 import { REFUSED, statusOfState } from './taskCalls';
@@ -24,7 +25,7 @@ function dueWords(due: IsoDate | null, today: IsoDate): string[] {
 }
 
 export interface LinkCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'notionView'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'notionView' | 'officers'>;
   /** Counts one call by this person; false over the limit. */
   mayCall: (userId: number) => boolean;
 }
@@ -36,14 +37,16 @@ export interface LinkCallDeps {
 export function linkCalls({ answer, mayCall }: LinkCallDeps): Record<LinkAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
   const { access, logger, clock, notionView } = answer;
 
-  const task = async (userId: number, { workspace, identifier }: AppAddress & { kind: 'task' }): Promise<ChatOutcome> => {
+  const task = async (userId: number, rank: AnswerRank, { workspace, identifier }: AppAddress & { kind: 'task' }): Promise<ChatOutcome> => {
     const owner = await taskOwner(answer, userId);
     // Two workspaces may share a team key, so each is asked by its name and the task's own address picks the one meant.
     const labels = answer.tasks.linear.workspaceLabels?.() ?? [];
     const ids = labels.length === 0 ? [identifier] : labels.map((label) => `${label}:${identifier}`);
     const found = await Promise.all(ids.map((id) => ownTask(answer, userId, id, () => Promise.resolve(owner))));
-    const issue = found.find((each) => each !== null && workspaceOf(each.issue) === workspace)?.issue;
-    if (issue === undefined) return REFUSED;
+    let issue = found.find((each) => each !== null && workspaceOf(each.issue) === workspace)?.issue ?? null;
+    // Whoever asked for a task of several people reads its main task, which is nobody's.
+    if (issue === null) issue = (await Promise.all(ids.map((id) => askedTask(answer, userId, rank, id)))).find((each) => each !== null && workspaceOf(each) === workspace) ?? null;
+    if (issue === null) return REFUSED;
     const status = statusOfState(issue.state, answer.tasks.doneStateName);
     // The page of a task shows no canceled one.
     if (status === null) return REFUSED;
@@ -65,7 +68,7 @@ export function linkCalls({ answer, mayCall }: LinkCallDeps): Record<LinkAction,
         const address = appAddress(url);
         if (address === null) return REFUSED;
         try {
-          return address.kind === 'task' ? await task(userId, address) : await page({ userId, rank }, address.id);
+          return address.kind === 'task' ? await task(userId, rank, address) : await page({ userId, rank }, address.id);
         } catch (error) {
           logError(logger, error, 'link_target_failed');
           return { kind: 'ok', body: { state: 'down' } };

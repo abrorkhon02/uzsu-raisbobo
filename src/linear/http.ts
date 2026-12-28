@@ -109,9 +109,11 @@ const ISSUE_FIELDS = `
   team { id key name }
   state { id name type position }
   assignee { id name email }
+  parent { id }
   labels(first: 50) { nodes { id name } pageInfo { hasNextPage } }
   trashed
   archivedAt
+  canceledAt
 `;
 
 const PROJECT_FIELDS = `
@@ -260,6 +262,47 @@ export class HttpLinearClient implements LinearClient {
     }
     this.logger.warn({ event: 'linear_issue_list_capped', limit: query.limit }, 'issue list capped');
     return issues;
+  }
+
+  listParts(issueId: string): Promise<LinearIssue[]> {
+    return this.allIssuesWhere('$id: ID!', '{ parent: { id: { eq: $id } } }', { id: issueId });
+  }
+
+  listPartsOf(issueIds: readonly string[]): Promise<LinearIssue[]> {
+    return issueIds.length === 0 ? Promise.resolve([]) : this.allIssuesWhere('$ids: [ID!]!', '{ parent: { id: { in: $ids } } }', { ids: [...issueIds] });
+  }
+
+  listIssuesOrRemoved(issueIds: readonly string[]): Promise<LinearIssue[]> {
+    return issueIds.length === 0 ? Promise.resolve([]) : this.allIssuesWhere('$ids: [ID!]!', '{ id: { in: $ids } }', { ids: [...issueIds] });
+  }
+
+  /** Every issue the filter matches, archived and deleted ones included; a list that may be incomplete is refused. */
+  private async allIssuesWhere(declared: string, filter: string, variables: Record<string, unknown>): Promise<LinearIssue[]> {
+    const parts: LinearIssue[] = [];
+    let after: string | null = null;
+    do {
+      const data: { issues?: unknown } = await this.request(
+        `query Parts(${declared}, $first: Int!, $after: String) {
+           issues(filter: ${filter}, first: $first, after: $after, includeArchived: true) {
+             nodes { ${ISSUE_FIELDS} }
+             pageInfo { hasNextPage endCursor }
+           }
+         }`,
+        { ...variables, first: PAGE_SIZE, after },
+      );
+      const page = asObject(data.issues);
+      const info = asObject(page?.pageInfo);
+      const next = str(info?.endCursor);
+      // A list that may lack a part would close a task that is not done.
+      if (!Array.isArray(page?.nodes) || typeof info?.hasNextPage !== 'boolean' || (info.hasNextPage && next === null)) throw new LinearError('unexpected sub-issue answer', 'BAD_RESPONSE');
+      for (const node of page.nodes) {
+        const part = parseIssue(node);
+        if (part === null) throw new LinearError('unexpected sub-issue answer', 'BAD_RESPONSE');
+        parts.push(part);
+      }
+      after = info.hasNextPage ? next : null;
+    } while (after !== null);
+    return parts;
   }
 
   async listTeams(): Promise<LinearTeam[]> {
@@ -847,6 +890,7 @@ export class HttpLinearClient implements LinearClient {
 
   async createIssue(issue: NewIssue, authorize?: Authorize): Promise<CreatedIssue> {
     const input: Record<string, unknown> = { ...(issue.id === undefined ? {} : { id: issue.id }), teamId: issue.teamId, title: issue.title };
+    if (issue.parentId !== undefined) input.parentId = issue.parentId;
     if (issue.description !== undefined) input.description = issue.description;
     if (issue.labelIds !== undefined) input.labelIds = issue.labelIds;
     if (issue.assigneeId !== undefined) input.assigneeId = issue.assigneeId;
@@ -1299,11 +1343,13 @@ function parseIssue(value: unknown): LinearIssue | null {
     assigneeId: str(assignee?.id),
     assigneeName: str(assignee?.name),
     assigneeEmail: str(assignee?.email),
+    parentId: str(asObject(node.parent)?.id),
     ...parseLabels(node.labels),
     description: typeof node.description === 'string' ? node.description : null,
     ...(typeof node.priority === 'number' && Number.isInteger(node.priority) && node.priority >= 0 && node.priority <= 4 ? { priority: node.priority } : {}),
     ...(node.trashed === true ? { trashed: true } : {}),
     ...(str(node.archivedAt) ? { archivedAt: str(node.archivedAt) } : {}),
+    ...(str(node.canceledAt) ? { canceledAt: str(node.canceledAt) } : {}),
   };
 }
 

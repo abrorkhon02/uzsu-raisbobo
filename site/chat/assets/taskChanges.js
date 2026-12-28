@@ -6,10 +6,11 @@
 /**
  * What became of a write: `ok`, `failed` when nothing was changed, `limited` when the server's limit refused it,
  * `unsure` when it may have been written, or `changed` and `long` as the server says of a text. A delete may also find the
- * task `gone`, another number of `subtasks` under it, or the `day_limit` reached.
+ * task `gone`, another number of `subtasks` under it, or the `day_limit` reached. A task of several people may leave
+ * `parts` behind, which the same press asks for again.
  */
 export const outcomeOf = ({ status, body }) => {
-  if (status === 200) return ({ ok: 'ok', down: 'failed', changed: 'changed', long: 'long', gone: 'gone', subtasks: 'subtasks', limit: 'day_limit' })[body?.state] ?? 'unsure';
+  if (status === 200) return ({ ok: 'ok', down: 'failed', changed: 'changed', long: 'long', gone: 'gone', subtasks: 'subtasks', limit: 'day_limit', parts: 'parts' })[body?.state] ?? 'unsure';
   if (status === 429) return 'limited';
   return status >= 400 && status < 500 ? 'failed' : 'unsure';
 };
@@ -149,7 +150,7 @@ export function taskChanges({ api, changed, told }) {
       const outcome = outcomeOf(reply);
       // Refused at the limit before it was looked at, or nothing was written. A deletion may be taken back twice, so
       // one that could not be confirmed is still held too.
-      const held = reply.status === 429 || (reply.status === 200 && reply.body?.state === 'down') || (kind === 'deleted' && outcome === 'unsure');
+      const held = reply.status === 429 || (reply.status === 200 && reply.body?.state === 'down') || (kind === 'deleted' && (outcome === 'unsure' || outcome === 'parts'));
       clock += 1;
       if (outcome === 'ok') {
         record.back = { at: clock };
@@ -161,7 +162,7 @@ export function taskChanges({ api, changed, told }) {
         if (done !== undefined && outcome !== 'unsure') record.done.set(kind, { ...done, at: clock });
       }
       changed();
-      return { outcome, held, shown: outcome === 'ok' && done?.former !== undefined };
+      return { outcome, held, shown: outcome === 'ok' && done?.former !== undefined, ...(outcome === 'parts' ? { failed: reply.body.failed } : {}) };
     },
   };
 }

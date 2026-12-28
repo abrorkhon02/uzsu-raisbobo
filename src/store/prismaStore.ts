@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { holdsParts } from './partsCard';
 import { Prisma, type Conversation as PrismaConversation, type PrismaClient } from '@prisma/client';
 import { parseStoredSources } from '../format/sources';
 import { parseStoredPicks } from '../mentions/picks';
@@ -316,8 +317,22 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return result.count === 1;
   }
 
-  async releasePending(id: string): Promise<boolean> {
-    const result = await this.prisma.pendingAction.updateMany({ where: { id, state: 'running' }, data: { state: 'pending', claimedAt: null } });
+  async partsCardOpen(telegramUserId: number, mainIssueId: string, now: Date): Promise<boolean> {
+    const rows = await this.prisma.pendingAction.findMany({
+      where: { telegramUserId: BigInt(telegramUserId), kind: 'linear_batch', state: { in: ['pending', 'running'] } },
+      select: { state: true, payload: true, expiresAt: true },
+    });
+    return rows.some((row) => holdsParts(row, mainIssueId, now));
+  }
+
+  async keepPayload(id: string, payload: unknown): Promise<boolean> {
+    const result = await this.prisma.pendingAction.updateMany({ where: { id, state: 'running' }, data: { payload: payload as Prisma.InputJsonValue } });
+    return result.count === 1;
+  }
+
+  async releasePending(id: string, payload?: unknown): Promise<boolean> {
+    const data = { state: 'pending' as const, claimedAt: null, ...(payload === undefined ? {} : { payload: payload as Prisma.InputJsonValue }) };
+    const result = await this.prisma.pendingAction.updateMany({ where: { id, state: 'running' }, data });
     return result.count === 1;
   }
 

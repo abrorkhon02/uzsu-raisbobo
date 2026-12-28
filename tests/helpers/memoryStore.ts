@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { holdsParts } from '../../src/store/partsCard';
 import { noNotes } from './memoryNoteStore';
 import { MemoryRoutineStore } from './memoryRoutineStore';
 import { MemorySkillStore } from './memorySkillStore';
@@ -234,8 +235,16 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return this.transition(id, (r) => r.state === 'pending' && r.expiresAt > now, { state: 'running', claimedAt: now, ...(payload === undefined ? {} : { payload: structuredClone(payload) }) });
   }
 
-  async releasePending(id: string): Promise<boolean> {
-    return this.transition(id, (r) => r.state === 'running', { state: 'pending', claimedAt: null });
+  partsCardOpen(telegramUserId: number, mainIssueId: string, now: Date): Promise<boolean> {
+    return Promise.resolve([...this.pending.values()].some((row) => row.telegramUserId === telegramUserId && row.kind === 'linear_batch' && holdsParts(row, mainIssueId, now)));
+  }
+
+  async keepPayload(id: string, payload: unknown): Promise<boolean> {
+    return this.transition(id, (r) => r.state === 'running', { payload: structuredClone(payload) });
+  }
+
+  async releasePending(id: string, payload?: unknown): Promise<boolean> {
+    return this.transition(id, (r) => r.state === 'running', { state: 'pending', claimedAt: null, ...(payload === undefined ? {} : { payload: structuredClone(payload) }) });
   }
 
   async interruptPending(id: string, now: Date, audit: readonly ActionLogEntry[] = []): Promise<boolean> {

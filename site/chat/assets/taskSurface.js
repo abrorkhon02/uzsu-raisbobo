@@ -6,9 +6,9 @@ import { dayOf } from './feedbackShared.js?v=90e878d11005';
 import { glyph, make, sheetFrame } from './formSheet.js?v=1016fe2b5df2';
 import { mount } from './markdown.js?v=178380f820f3';
 import { appear, spendTap, takeOff } from './motion.js?v=ffc0f527e727';
-import { plain } from './taskFilter.js?v=d50e7ff11cd4';
+import { plain } from './taskFilter.js?v=1f70ad8c09c7';
 import { glide, menuAim } from './taskMotion.js?v=f3947cf0610c';
-import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=6c36a33b1c28';
+import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=d29b9c7131c0';
 
 export const KINDS = ['state', 'priority', 'assignee', 'due', 'labels'];
 export const KIND_NAMES = { state: 'Status', priority: 'Priority', assignee: 'Assignee', due: 'Deadline', labels: 'Labels', team: 'Team' };
@@ -252,7 +252,10 @@ export function taskSurface({ root, reduced, webApp, moved }) {
   const extra = ({ icon, name, danger }, at) => make('button', { type: 'button', class: danger ? 'ta-item del' : 'ta-item', role: 'menuitem', 'data-run': String(at), 'data-shows': `${icon} ${name}` }, span('ta-ico', glyph(icon, 17)), span('ta-grow', name));
 
   // What cannot be taken for granted stands apart, behind a line of its own.
-  const menuNodes = () => [...KINDS.map(entry), separator(), ...open.subject.extras().flatMap((one, at) => (one.danger ? [separator(), extra(one, at)] : [extra(one, at)]))];
+  const menuNodes = () => {
+    const facts = open.subject.readOnly?.() === true ? [] : [...KINDS.map(entry), separator()];
+    return [...facts, ...open.subject.extras().flatMap((one, at) => (one.danger && facts.length + at > 0 ? [separator(), extra(one, at)] : [extra(one, at)]))];
+  };
 
   /** The menu beside a window keeps its entries: only one that shows something new takes the place of its old self. */
   const drawMenu = () => {

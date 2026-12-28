@@ -101,7 +101,11 @@ export function withWriteIds(payload: ActionPayload): ActionPayload {
     case 'add_comment':
       return { ...payload, writeId: randomUUID() };
     case 'linear_batch':
-      return { ...payload, steps: payload.steps.map((step): BatchStep => (step.action === 'update' ? step : { ...step, writeId: randomUUID() })) } satisfies BatchPayload;
+      return {
+        ...payload,
+        ...(payload.main === undefined ? {} : { main: { ...payload.main, writeId: randomUUID() } }),
+        steps: payload.steps.map((step): BatchStep => (step.action === 'update' ? step : { ...step, writeId: randomUUID() })),
+      } satisfies BatchPayload;
     default:
       return payload;
   }
@@ -111,7 +115,7 @@ export function withWriteIds(payload: ActionPayload): ActionPayload {
 function writeKeyOf(change: ActionPayload): string | null {
   const content =
     change.kind === 'create_issue'
-      ? ['issue', change.teamId, change.title, change.description, change.sourceUrl ?? null, change.assigneeId, change.dueDate, change.priority ?? 0, change.labelIds ?? []]
+      ? ['issue', change.teamId, change.title, change.description, change.sourceUrl ?? null, change.assigneeId, change.dueDate, change.priority ?? 0, change.labelIds ?? [], ...(change.parentId === undefined ? [] : [change.parentId])]
       : change.kind === 'add_comment'
         ? ['comment', change.issueId, change.body]
         : null;

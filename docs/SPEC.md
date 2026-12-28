@@ -2149,6 +2149,12 @@ the progress line: `total` is every open task and the listed finished ones. `ope
 name of the task's workspace (`workspaceName` in `src/linear/country.ts`), `priority` Linear's number 0 to 4 and `identifier` the
 issue's, such as DEIT-12.
 
+**Tasks for several people on the page.** A part's row also carries `shared: { others, total, rest }`: how many of the other
+people are done, how many people there are, and whether every other part the reader holds of the task is done. The page adds
+the reader to `others` while the row is in review or done and `rest` is true, and shows "1 of 3 done" at the end of the
+second line. The parts of all main issues in the list are read with one `listPartsOf` for each workspace that has any; when
+that fails the list stands without the counts. The main task is never a row.
+
 **The rows of the side menu.** The app's menu has "Notion pages" and below it "My tasks" with the number of open tasks. The
 answer of `conversations` carries `pages: true` for a person who reads Notion pages and `tasks: true` for one `taskOwner`
 finds in Linear, from the cached list of Linear users; either is left out otherwise, also when Linear is silent. Settings has
@@ -2207,6 +2213,19 @@ of the signed-in person's entry, under the page's `key` as its Linear id, so a r
 Linear failure answers `{ state: "down" }`, and when the write may have landed (`mayHaveWritten`) `{ state: "unsure" }`. Logs
 carry `task_state_set`, `task_comment_added`, and `task_failed` with the error code; never a title, text, name or e-mail
 address. `task` answers `assignee` as the person's name and `version` as a hash of the issue's title and description.
+
+For a part of a task for several people `task` also answers `askedBy` (the asker's first name, `you` for the asker, left out
+for somebody unknown), `people: [{ name, done, mine?, rest? }]` by first name in the order of the group post, and, while the
+part has no text of its own, `sharedText`, the main task's text, to read. The page shows the block "People"; the reader's
+open row has the button "Done", which picks the team's completed state as the status chip would (the `DONE_STATE_NAME` state
+in a team without one).
+
+The main task is nobody's. For whoever asked for it (`askedTask`), while they could read it by today's rules (an exec by the
+rank held now, an officer while its team is theirs, a member never), `task` answers it with `readOnly: true`, `askedBy: "you"`,
+`people` without `mine`, its current state as the only entry of `states`, no `url`, `version` or `assignee`, and `mayDelete`
+under the rule of an own task. `link_target` leads to it for that person too. The page shows it without the comment field,
+with `Delete` as the whole menu, or no menu without that right. It takes no `task_state`, `task_comment` or `task_change`.
+Anybody else gets the refusal of a task that is not theirs.
 
 **Changing a task.** Every change is of the person's own task, checked fresh before it and again right before the write
 (`stillOwnTask`), and every value is judged by what Linear says at that moment, never by what the page was shown.

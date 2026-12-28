@@ -83,6 +83,14 @@ describe('the items of a waiting card', () => {
     expect(shown).toContain('2. Change OPS-12 Book the hall for the winter meetup\nMove to Done (was Todo) · Move due date to 30 Nov (was 20 Nov) · Assign to Bek (was Amina)');
   });
 
+  it('are one for a task for several people, with its title once and all their names', async () => {
+    const steps = ['Amina', 'Bek'].map((assignee) => ({ action: 'create', team: 'OPS', title: 'Prepare the hall', assignee, due_date: '2026-12-04' }));
+
+    const card = await proposed(await start(), { name: 'linear_batch', input: { steps } });
+
+    expect(card.items).toEqual([{ what: 'New task in Linear', title: 'Prepare the hall', facts: [{ label: 'People', value: 'Amina, Bek' }, { label: 'Due', value: 'Fri 4 Dec' }, { label: 'Team', value: 'Operations' }] }]);
+  });
+
   it.each([
     ['set_due_date', { identifier: 'OPS-12', due_date: null }, { label: 'Due', value: 'None', before: '20 Nov' }],
     ['set_state', { identifier: 'OPS-12', state: 'done' }, { label: 'Status', value: 'Done', before: 'Todo' }],

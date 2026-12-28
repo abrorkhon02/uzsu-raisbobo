@@ -9,6 +9,7 @@ import { parsePeople } from '../../../src/people';
 import { findRecipient } from '../../../src/reminders/directory';
 import { snoozedForToday, unreachedNames } from '../../../src/reminders/morningBrief';
 import { RETRY_DELAY_MS } from '../../../src/reminders/reminders';
+import { withoutMainTasks } from '../../../src/reminders/sharedTasks';
 import {
   createHarness,
   DEPARTMENTS_CONFIG,
@@ -75,6 +76,7 @@ function briefTick(
     clock: () => h.now.value,
     pick: (variants) => variants[0]!,
     snoozed: (reader, now) => snoozedForToday({ store, linear }, reader, now),
+    listed: (issues) => withoutMainTasks({ store, linear, doneStateName: 'In Review' }, issues),
     unreached: { owner: TG.amina.id, names: (now) => unreachedNames(store, people, now) },
   });
   return runBriefTick({
@@ -103,6 +105,19 @@ describe('the brief', () => {
     expect(await h.app.reminders.runIfDue()).toMatchObject({ briefed: 1, sent: 0, failures: 0 });
 
     expect(toAmina(h).map(body)).toEqual(['Linear 1 due in 3 days\n\nHealth: all quiet\n\nOperations\nDue in 3 days\n• OPS-1 Book the hall']);
+  });
+
+  it('names a task for several people once, by the own part, and never its main task', async () => {
+    const h = await morning();
+    // The main task taken by hand, so that it is among the tasks of the reader.
+    assign(h, { id: 'm', identifier: 'OPS-20', title: 'Prepare the hall', dueDate: '2026-10-31' });
+    await h.store.addSharedTask({ issueId: qid('m'), askerId: TG.bek.id, identifier: 'OPS-20', title: 'Prepare the hall', url: 'https://linear.app/example/issue/OPS-20', passed: { title: 'Prepare the hall', dueDate: '2026-10-31', labelIds: [] }, createdAt: h.now.value });
+    assign(h, { id: 'p1', identifier: 'OPS-21', title: 'Prepare the hall', dueDate: '2026-10-31', parentId: 'm' });
+    assign(h, { id: 'p2', identifier: 'OPS-22', title: 'Prepare the hall', dueDate: '2026-10-31', parentId: 'm' }, LINEAR_IDS.bek);
+
+    await briefTick(h);
+
+    expect(toAmina(h).map(body)).toEqual(['Linear 2 due in 3 days\n\nHealth: all quiet\n\nOperations\nDue in 3 days\n• OPS-1 Book the hall\n• OPS-21 Prepare the hall']);
   });
 
   it('shows neither a task due in two days nor one due in four as due in three', async () => {

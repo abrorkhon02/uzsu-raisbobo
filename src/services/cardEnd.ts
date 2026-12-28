@@ -69,6 +69,8 @@ const cardResultSchema = z.object({
   sentence: z.string().optional(),
   /** Of an invite: what it did, so that the app words its closing line. `nothing`: all was so already, whatever `state` says. */
   did: z.enum(['invited', 'added', 'nothing']).optional(),
+  /** Of one person's part of a task for several people: who that is, so that the app words its closing line. */
+  person: z.string().optional(),
 });
 
 /** What became of one action of a card that ended. Plain text without an e-mail address. */

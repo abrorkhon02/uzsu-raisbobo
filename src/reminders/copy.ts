@@ -51,6 +51,7 @@ export const button = {
   openRais: 'Open Rais',
   openInLinear: 'Open in Linear',
   openInGroup: 'Open in group',
+  openInRais: 'Open in Rais',
 };
 
 export const notForYou = 'This bot is for UzSU executives only.';
@@ -126,12 +127,13 @@ export function mention(name: string, telegramId: number): string {
   return `<a href="tg://user?id=${telegramId}">${escapeHtml(oneLine(name).split(' ')[0] ?? '')}</a>`;
 }
 
-export function reminderText(kind: ReminderKind, issue: IssueSnapshot, dueDate: IsoDate | null, mentionHtml: string, today: IsoDate): string {
+export function reminderText(kind: ReminderKind, issue: IssueSnapshot, dueDate: IsoDate | null, mentionHtml: string, today: IsoDate, after: readonly string[] = []): string {
   return [
     `🕵️ ${bold(`Psst. ${kind === 'BEFORE' ? `Due ${inDays(dueDate, today)}` : KIND_LINE[kind]}`)}`,
     mentionHtml,
     groupTaskLink(issue),
     `Team: ${escapeHtml(oneLine(issue.teamName))} · ${dueDate ? `Due: ${formatDayMonth(dueDate)}` : 'No deadline'}`,
+    ...after,
     ...(kind === 'OVERDUE' ? ['', OVERDUE_HINT] : []),
   ].join('\n');
 }
@@ -153,6 +155,8 @@ export const movedHonkText = '↪️ This task has moved.';
 export interface DueTask {
   issue: LinearIssue;
   kind: ReminderKind;
+  /** The first names of the others, on a part of a task for several people. */
+  others?: string[];
 }
 
 const PRIVATE_LINE: Record<Exclude<ReminderKind, 'BEFORE'>, string> = {
@@ -210,7 +214,7 @@ export function privateReminderText(tasks: readonly DueTask[], today: IsoDate, u
   for (const task of inMessageOrder(tasks).slice(0, MAX_TASKS_LISTED)) {
     const { issue } = task;
     const heading = headingOf(task, today);
-    sections.set(heading, [...(sections.get(heading) ?? []), `• ${groupTaskLink(issue)} · ${issue.dueDate ? formatDayMonth(issue.dueDate) : 'no deadline'}`, ...postLine(issue, posts)]);
+    sections.set(heading, [...(sections.get(heading) ?? []), `• ${groupTaskLink(issue)} · ${issue.dueDate ? formatDayMonth(issue.dueDate) : 'no deadline'}`, ...withLine(task.others), ...postLine(issue, posts)]);
   }
   const blocks = [...sections].map(([heading, lines]) => [bold(heading), ...lines].join('\n'));
   const more = tasks.length - MAX_TASKS_LISTED;
@@ -218,11 +222,12 @@ export function privateReminderText(tasks: readonly DueTask[], today: IsoDate, u
 }
 
 /** One task under its headline. */
-function taskCard(headline: string, { issue, kind }: DueTask, posts: PostLinks): string {
+function taskCard(headline: string, { issue, kind, others }: DueTask, posts: PostLinks): string {
   return [
     `🕵️ ${bold(headline)}`,
     groupTaskLink(issue),
     `${escapeHtml(oneLine(issue.team.name))} · ${issue.dueDate ? formatDueDate(issue.dueDate) : 'No deadline'}`,
+    ...withLine(others),
     ...postLine(issue, posts),
     ...(kind === 'OVERDUE' ? ['', OVERDUE_HINT] : []),
   ].join('\n');
@@ -296,20 +301,60 @@ export function newTaskText(issue: IssueSnapshot, dueDate: IsoDate | null, menti
   ].join('\n');
 }
 
-export function privateNewTaskText(issue: IssueSnapshot, dueDate: IsoDate | null): string {
+/** "Bek", "Bek and Dilnoza", "Bek, Dilnoza and Aziz". */
+export const joinNames = (names: readonly string[]): string => (names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
+/** The line under a part of a task for several people: who else has one. */
+const withLine = (others: readonly string[] = []): string[] => (others.length === 0 ? [] : [`With ${escapeHtml(joinNames(others))}`]);
+
+/** A person on the post of a task for several people, as markup: their mention or their first name. */
+export interface SharedName {
+  html: string;
+  done: boolean;
+}
+
+/** The one post of a task for several people: the new-task post with all of them on the mention line, ticked as they finish. */
+export function sharedTaskText(issue: IssueSnapshot, dueDate: IsoDate | null, people: readonly SharedName[]): string {
+  const { names, count } = sharedLines(people);
+  return [newTaskText(issue, dueDate, names), ...count].join('\n');
+}
+
+/** The one reminder post of a day for such a task: the reminder with all of them on the mention line. */
+export function sharedReminderText(kind: ReminderKind, issue: IssueSnapshot, dueDate: IsoDate, people: readonly SharedName[], day: IsoDate): string {
+  const { names, count } = sharedLines(people);
+  return reminderText(kind, issue, dueDate, names, day, count);
+}
+
+/** The people of such a post, the done ones ticked, and how many are done once one is. */
+function sharedLines(people: readonly SharedName[]): { names: string; count: string[] } {
+  const done = people.filter((person) => person.done).length;
+  const names = people.map((person) => (person.done ? `✅ ${person.html}` : person.html)).join(', ');
+  return { names, count: done === 0 ? [] : [`${done} of ${people.length} done`] };
+}
+
+/** The line to whoever asked, once the last part is done. */
+export function sharedDoneText(task: Pick<IssueSnapshot, 'identifier' | 'title' | 'url'>, people: number): string {
+  const all = people === 2 ? 'both' : `all ${COUNT_WORDS[people - 2]?.toLowerCase() ?? people}`;
+  return `✅ ${groupTaskLink(task)}, done${people < 2 ? '' : ` by ${all}`}`;
+}
+
+export function privateNewTaskText(issue: IssueSnapshot, dueDate: IsoDate | null, others?: readonly string[]): string {
   return [
     `🕵️ ${bold('PSST. New task for you.')}`,
     groupTaskLink(issue),
     `${escapeHtml(oneLine(issue.teamName))} · ${dueDate ? formatDueDate(dueDate) : 'No deadline'}`,
+    ...withLine(others),
   ].join('\n');
 }
 
 /** New tasks that are posted in their groups: one line per task, linked to its post. */
-export function privateNewTaskPostsText(tasks: readonly { issue: IssueSnapshot; dueDate: IsoDate | null; postUrl: string }[]): string {
+export function privateNewTaskPostsText(tasks: readonly { issue: IssueSnapshot; dueDate: IsoDate | null; postUrl: string; others?: readonly string[] | undefined }[]): string {
   const more = tasks.length - MAX_TASKS_LISTED;
   return [
     `🕵️ ${bold(tasks.length === 1 ? 'PSST. New task for you.' : `PSST. ${tasks.length} new tasks for you.`)}`,
-    ...tasks.slice(0, MAX_TASKS_LISTED).map(({ issue, dueDate, postUrl }) => `${groupTaskLink({ ...issue, url: postUrl })} · ${dueDate ? formatDueDate(dueDate) : 'No deadline'}`),
+    ...tasks
+      .slice(0, MAX_TASKS_LISTED)
+      .flatMap(({ issue, dueDate, postUrl, others }) => [`${groupTaskLink({ ...issue, url: postUrl })} · ${dueDate ? formatDueDate(dueDate) : 'No deadline'}`, ...withLine(others)]),
     ...(more > 0 ? [`and ${more} more in Linear`] : []),
   ].join('\n');
 }

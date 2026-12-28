@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import { berlinDate, type Clock } from '../clock';
-import { CANCEL_BUTTON, DO_IT_BUTTON, EDIT_BUTTON, SAVE_BUTTON, createButton, doButton, toast, updateIssuesStatus } from '../copy';
+import { CANCEL_BUTTON, DO_IT_BUTTON, EDIT_BUTTON, SAVE_BUTTON, TRY_AGAIN_BUTTON, createButton, doButton, toast, updateIssuesStatus } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { htmlToPlain } from '../format/html';
 import { filterLinks, filterPlainLinks, type LinkPolicy } from '../format/links';
@@ -15,6 +15,7 @@ import type { PressResult } from './actions';
 import { endedFields, type EndedRow } from './cardEnd';
 import { batchProblemLines } from './updateIssues';
 import {
+  hasMainTask,
   parsePayload,
   stepsToRun,
   cardPlain,
@@ -114,6 +115,8 @@ function pageRow(keyboard: InlineKeyboard, id: string, index: number, pages: num
 function confirmLabel(payload: ActionPayload): string {
   if (payload.kind === 'save_routine') return SAVE_BUTTON;
   if (payload.kind !== 'linear_batch') return DO_IT_BUTTON;
+  if (payload.main?.tried === true) return TRY_AGAIN_BUTTON;
+  if (hasMainTask(payload)) return DO_IT_BUTTON;
   const { steps } = payload;
   return steps.every((step) => step.action === 'create') ? createButton(steps.length) : doButton(steps.length);
 }

@@ -10,8 +10,12 @@ import type {
   MuteReason,
   MuteRecord,
   NewReminder,
+  NewSharedTask,
   PersonRecord,
   ReminderRecord,
+  SharedReminderPost,
+  SharedTaskRecord,
+  SharedValues,
   SnoozeRecord,
 } from './types';
 
@@ -55,6 +59,33 @@ function toHonk(row: Prisma.HonkGetPayload<object>): HonkRecord {
     removeAfter: row.removeAfter,
   };
 }
+
+function toSharedTask(row: Prisma.SharedTaskGetPayload<object>): SharedTaskRecord {
+  return {
+    issueId: row.issueId,
+    askerId: Number(row.askerId),
+    identifier: row.identifier,
+    title: row.title,
+    url: row.url,
+    passed: { title: row.passedTitle, dueDate: row.passedDue === null ? null : row.passedDue.toISOString().slice(0, 10), labelIds: row.passedLabels },
+    chatId: row.chatId === null ? null : Number(row.chatId),
+    messageId: row.messageId,
+    postKind: row.postKind,
+    postDay: row.postDay === null ? null : row.postDay.toISOString().slice(0, 10),
+    postDue: row.postDue === null ? null : row.postDue.toISOString().slice(0, 10),
+    oldChatId: row.oldChatId === null ? null : Number(row.oldChatId),
+    oldMessageId: row.oldMessageId,
+    createdAt: row.createdAt,
+    closedAt: row.closedAt,
+    askerToldAt: row.askerToldAt,
+  };
+}
+
+const passedColumns = ({ title, dueDate, labelIds }: SharedValues) => ({
+  passedTitle: title,
+  passedDue: dueDate === null ? null : new Date(`${dueDate}T00:00:00.000Z`),
+  passedLabels: labelIds,
+});
 
 function laterOf(a: Date | null, b: Date | null): Date | null {
   if (a === null || b === null) return a ?? b;
@@ -198,6 +229,81 @@ export abstract class PrismaReminderStore implements ReminderStore {
 
   async purgeGoneHonks(before: Date): Promise<void> {
     await this.prisma.honk.deleteMany({ where: { state: 'gone', postedAt: { lt: before } } });
+  }
+
+  async addSharedTask({ passed, ...task }: NewSharedTask): Promise<void> {
+    await this.prisma.sharedTask.createMany({ data: [{ ...task, ...passedColumns(passed), askerId: BigInt(task.askerId) }], skipDuplicates: true });
+  }
+
+  async setSharedPassed(issueId: string, passed: SharedValues): Promise<void> {
+    await this.prisma.sharedTask.updateMany({ where: { issueId }, data: passedColumns(passed) });
+  }
+
+  async getSharedTask(issueId: string): Promise<SharedTaskRecord | null> {
+    const row = await this.prisma.sharedTask.findUnique({ where: { issueId } });
+    return row ? toSharedTask(row) : null;
+  }
+
+  async findSharedTasks(issueIds: readonly string[]): Promise<SharedTaskRecord[]> {
+    if (issueIds.length === 0) return [];
+    const rows = await this.prisma.sharedTask.findMany({ where: { issueId: { in: [...issueIds] } } });
+    return rows.map(toSharedTask);
+  }
+
+  async setSharedReminder(issueId: string, post: SharedReminderPost, replaced: { chatId: number; messageId: number } | null): Promise<void> {
+    await this.prisma.sharedTask.updateMany({
+      where: { issueId },
+      data: {
+        chatId: BigInt(post.chatId),
+        messageId: post.messageId,
+        postKind: post.kind,
+        postDay: new Date(`${post.day}T00:00:00.000Z`),
+        postDue: new Date(`${post.dueDate}T00:00:00.000Z`),
+        oldChatId: replaced === null ? null : BigInt(replaced.chatId),
+        oldMessageId: replaced?.messageId ?? null,
+      },
+    });
+  }
+
+  async clearSharedReplaced(issueId: string): Promise<void> {
+    await this.prisma.sharedTask.updateMany({ where: { issueId }, data: { oldChatId: null, oldMessageId: null } });
+  }
+
+  async listOpenSharedTasks(): Promise<SharedTaskRecord[]> {
+    const rows = await this.prisma.sharedTask.findMany({ where: { askerToldAt: null }, orderBy: { createdAt: 'asc' } });
+    return rows.map(toSharedTask);
+  }
+
+  async claimSharedPost(issueId: string, chatId: number): Promise<boolean> {
+    const result = await this.prisma.sharedTask.updateMany({ where: { issueId, chatId: null }, data: { chatId: BigInt(chatId) } });
+    return result.count === 1;
+  }
+
+  async releaseSharedPost(issueId: string): Promise<void> {
+    await this.prisma.sharedTask.updateMany({ where: { issueId, messageId: null }, data: { chatId: null } });
+  }
+
+  async setSharedPostMessage(issueId: string, messageId: number): Promise<void> {
+    await this.prisma.sharedTask.updateMany({ where: { issueId }, data: { messageId } });
+  }
+
+  async closeSharedTask(issueId: string, at: Date): Promise<void> {
+    await this.prisma.sharedTask.updateMany({ where: { issueId, closedAt: null }, data: { closedAt: at } });
+  }
+
+  async claimSharedTold(issueId: string, at: Date): Promise<boolean> {
+    const result = await this.prisma.sharedTask.updateMany({ where: { issueId, askerToldAt: null }, data: { askerToldAt: at } });
+    return result.count === 1;
+  }
+
+  async releaseSharedTold(issueId: string): Promise<void> {
+    await this.prisma.sharedTask.updateMany({ where: { issueId }, data: { askerToldAt: null } });
+  }
+
+  async purgeSharedTasks(closedBefore: Date): Promise<number> {
+    // A main task set to done by hand may be closed while its parts are not: those are kept until the asker was told.
+    const result = await this.prisma.sharedTask.deleteMany({ where: { closedAt: { lt: closedBefore }, askerToldAt: { not: null } } });
+    return result.count;
   }
 
   async scheduleSnooze(personId: string, issueId: string, sendOn: IsoDate): Promise<void> {

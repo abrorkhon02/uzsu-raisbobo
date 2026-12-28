@@ -3,7 +3,7 @@
 
 import { make, sheetFrame } from './formSheet.js?v=1016fe2b5df2';
 import { takeOff } from './motion.js?v=ffc0f527e727';
-import { PRIORITY_NAMES, STATUS_NAMES } from './taskParts.js?v=6c36a33b1c28';
+import { PRIORITY_NAMES, STATUS_NAMES } from './taskParts.js?v=d29b9c7131c0';
 
 const DUE_NAMES = { late: 'Late', today: 'Today', week: 'This week', later: 'Later', none: 'No date' };
 const SORT_NAMES = { due: 'Due date', priority: 'Priority', changed: 'Last changed' };

@@ -6,8 +6,12 @@ import type {
   MuteReason,
   MuteRecord,
   NewReminder,
+  NewSharedTask,
   PersonRecord,
   ReminderRecord,
+  SharedReminderPost,
+  SharedTaskRecord,
+  SharedValues,
   SnoozeRecord,
 } from './types';
 
@@ -62,6 +66,31 @@ export interface ReminderStore {
   markHonkGone(chatId: number, messageId: number): Promise<boolean>;
   /** Forgets gone honks posted before an instant. */
   purgeGoneHonks(before: Date): Promise<void>;
+  /** Stores a task for several people; a row that is there already stays as it is. */
+  addSharedTask(task: NewSharedTask): Promise<void>;
+  /** Notes what the parts have been given of the main task. */
+  setSharedPassed(issueId: string, passed: SharedValues): Promise<void>;
+  getSharedTask(issueId: string): Promise<SharedTaskRecord | null>;
+  /** The rows of those of these issues that are main tasks of a task for several people. */
+  findSharedTasks(issueIds: readonly string[]): Promise<SharedTaskRecord[]>;
+  /** Makes a reminder the post of the task; `replaced` is the message to remove. */
+  setSharedReminder(issueId: string, post: SharedReminderPost, replaced: { chatId: number; messageId: number } | null): Promise<void>;
+  /** Forgets the replaced post once it is off the chat, or cannot be taken off it. */
+  clearSharedReplaced(issueId: string): Promise<void>;
+  /** The tasks whose asker has not been told of their end yet, oldest first. */
+  listOpenSharedTasks(): Promise<SharedTaskRecord[]>;
+  /** Takes the one post of a task before it is sent; false when it was taken already. */
+  claimSharedPost(issueId: string, chatId: number): Promise<boolean>;
+  /** Gives the post back after it was certainly not delivered. */
+  releaseSharedPost(issueId: string): Promise<void>;
+  setSharedPostMessage(issueId: string, messageId: number): Promise<void>;
+  /** Notes when the main task was first seen closed; a later call changes nothing. */
+  closeSharedTask(issueId: string, at: Date): Promise<void>;
+  /** Takes the one line to the asker before it is sent; false when it was taken already. */
+  claimSharedTold(issueId: string, at: Date): Promise<boolean>;
+  releaseSharedTold(issueId: string): Promise<void>;
+  /** Forgets the tasks whose main task was closed before this and that are over; returns how many. */
+  purgeSharedTasks(closedBefore: Date): Promise<number>;
 
   /** Schedules a one-off reminder for a Berlin date; a second one for the same issue replaces the first. */
   scheduleSnooze(personId: string, issueId: string, sendOn: IsoDate): Promise<void>;

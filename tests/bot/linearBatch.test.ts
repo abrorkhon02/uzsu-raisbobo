@@ -394,6 +394,267 @@ describe('linear_batch for an officer', () => {
   });
 });
 
+describe('one task for several people', () => {
+  const PEOPLE = ['Nodira', 'Farrux'];
+  const step = (assignee: string) => ({ action: 'create', team: 'OPS', title: 'Prepare the hall', description: 'Chairs and sound.', due_date: '2026-12-22', priority: 'high', assignee });
+
+  /** Puts the two people into Linear, asks for the task for these names and returns the card, when one was posted. */
+  async function asked(names: readonly string[] = PEOPLE, extra: Record<string, unknown> = {}) {
+    for (const [index, name] of PEOPLE.entries()) h.linear.users.push({ id: `lu-part-${index}`, name, email: `part${index}@uzsu.example` });
+    h.model.script(tool('linear_batch', { steps: names.map((name) => ({ ...step(name), ...extra })) }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'Nodira and Farrux, prepare the hall by 22 December.'));
+    return h.tg.cardsIn(TG.amina.id)[0]!;
+  }
+
+  /** What each create sent: title, assignee, parent and whether it held a priority. */
+  const sent = () =>
+    h.linear.mutations.flatMap((mutation) => {
+      if (mutation.method !== 'createIssue') return [];
+      const { title, assigneeId, parentId, dueDate, priority } = mutation.args[0] as { title: string; assigneeId?: string; parentId?: string; dueDate?: string; priority?: number };
+      return [{ title, assigneeId: assigneeId ?? null, parentId: parentId ?? null, dueDate, priority: priority ?? null }];
+    });
+  const main = { title: 'Prepare the hall', assigneeId: null, parentId: null, dueDate: '2026-12-22', priority: 2 };
+  const part = (index: number) => ({ title: 'Prepare the hall', assigneeId: `lu-part-${index}`, parentId: 'issue-OPS-101', dueDate: '2026-12-22', priority: null });
+
+  it('makes a main task for nobody first, then one part per person below it', async () => {
+    const card = await asked();
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(sent()).toEqual([main, part(0), part(1)]);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Task created for Nodira and Farrux.\nOPS-101: Prepare the hall.');
+  });
+
+  it.each([
+    [['Nodira', 'Farrux', 'Sevara'], 'Task created for Nodira, Farrux and Sevara.'],
+    [['Nodira', 'Farrux', 'Sevara', 'Jasur'], 'Task created for Nodira, Farrux and 2 more.'],
+  ])('names everyone on the result up to three people, and above that the first two and how many more: %j', async (names, said) => {
+    names.forEach((name, index) => h.linear.users.push({ id: `lu-many-${index}`, name, email: `many${index}@uzsu.example` }));
+    h.model.script(tool('linear_batch', { steps: names.map(step) }), text('Card is waiting.'));
+    await h.send(privateText(TG.amina, 'Prepare the hall by 22 December.'));
+    const card = h.tg.cardsIn(TG.amina.id)[0]!;
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe(`${said}\nOPS-101: Prepare the hall.`);
+  });
+
+  it('gives every part the labels of the main task, so that a task for leadership stays one on each', async () => {
+    const labelled = new FakeLinear({ labels: { 'team-ops': [{ id: 'label-leadership', name: 'Leadership' }] } });
+    h = { ...(await createHarness({ linearClient: labelled })), linear: labelled };
+    const card = await asked(PEOPLE, { labels: ['Leadership'] });
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(h.linear.mutations.flatMap((mutation) => (mutation.method === 'createIssue' ? [(mutation.args[0] as { labelIds?: string[] }).labelIds] : []))).toEqual([['label-leadership'], ['label-leadership'], ['label-leadership']]);
+  });
+
+  it('keeps the card waiting when a part fails, and Try again makes only that one below the same main task', async () => {
+    const card = await asked();
+    const create = h.linear.createIssue.bind(h.linear);
+    let refuse = true;
+    h.linear.createIssue = (input, authorize) => {
+      if (refuse && input.assigneeId === 'lu-part-0') h.linear.failNext = new LinearError('issueCreate was not successful', 'REJECTED', { notLanded: true });
+      return create(input, authorize);
+    };
+
+    const messages = h.tg.callsOf('sendMessage').length;
+    await h.press(TG.amina, card, '✅ Do it');
+    await h.app.idle();
+
+    const waiting = h.tg.message(TG.amina.id, card.messageId);
+    expect(waiting.text).toBe('Not everyone has OPS-101\nPrepare the hall\nOperations · due Tue 22 Dec\nMissing: Nodira');
+    // The card says it all: no message beside it.
+    expect(h.tg.callsOf('sendMessage')).toHaveLength(messages);
+    expect(waiting.buttons.map((button) => button.text)).toEqual(['Try again', 'Cancel']);
+    expect(sent()).toHaveLength(3);
+    // The main task is noted as one for several people, and this card still owes it a part.
+    expect(await h.rawStore.getSharedTask('issue-OPS-101')).toMatchObject({ askerId: TG.amina.id, identifier: 'OPS-101', title: 'Prepare the hall', chatId: null });
+    expect(await h.rawStore.partsCardOpen(TG.amina.id, 'issue-OPS-101', h.now.value)).toBe(true);
+
+    refuse = false;
+    const before = h.linear.sentIds.length;
+    await h.press(TG.amina, waiting, 'Try again');
+
+    // One create is sent, not the ones already made under their old ids.
+    expect(h.linear.sentIds.slice(before)).toHaveLength(1);
+    expect(sent().slice(3)).toEqual([part(0)]);
+    expect(h.tg.message(TG.amina.id, card.messageId).text).toBe('Task created for Nodira and Farrux.\nOPS-101: Prepare the hall.');
+    expect(await h.rawStore.partsCardOpen(TG.amina.id, 'issue-OPS-101', h.now.value)).toBe(false);
+  });
+
+  it('finds the write of a part again after a card was cut off while the part was on its way', async () => {
+    const card = await asked();
+    const keys: string[] = [];
+    const openWriteId = h.rawStore.openWriteId.bind(h.rawStore);
+    h.rawStore.openWriteId = (query) => {
+      keys.push(query.writeKey);
+      return openWriteId(query);
+    };
+    const create = h.linear.createIssue.bind(h.linear);
+    let partId: string | undefined;
+    let landed!: () => void;
+    const sent = new Promise<void>((resolve) => (landed = resolve));
+    h.linear.createIssue = async (input, authorize) => {
+      const made = await create(input, authorize);
+      if (input.assigneeId !== 'lu-part-0') return made;
+      partId = input.id;
+      landed();
+      // The process stops here: no answer ever comes.
+      return new Promise(() => undefined);
+    };
+    void h.press(TG.amina, card, '✅ Do it');
+    await sent;
+    // What the run asked the store for: the main task, then the first part.
+    const [, partKey] = keys;
+
+    const restarted = await createHarness({ store: h.rawStore, linearClient: h.linear, clock: h.now });
+    await restarted.app.recover();
+
+    expect(await h.rawStore.openWriteId({ telegramUserId: TG.amina.id, writeKey: partKey!, since: new Date(0) })).toBe(partId);
+  });
+
+  it.each([
+    ['on the way to the second part', 'Farrux', 'Task created for Nodira and Farrux.\nOPS-101: Prepare the hall.'],
+    ['before the row of the task was written', 'Nodira, Farrux', 'Task created for Nodira and Farrux.\nOPS-101: Prepare the hall.'],
+  ])('waits again when the process died below the main task %s, and Try again makes only what is missing', async (where, missing, done) => {
+    const card = await asked();
+    const create = h.linear.createIssue.bind(h.linear);
+    const note = h.rawStore.addSharedTask.bind(h.rawStore);
+    let reached!: () => void;
+    const stopped = new Promise<void>((resolve) => (reached = resolve));
+    // The process stops here: no answer ever comes.
+    const never = (): Promise<never> => {
+      reached();
+      return new Promise(() => undefined);
+    };
+    if (where === 'before the row of the task was written') h.rawStore.addSharedTask = never;
+    else h.linear.createIssue = (input, authorize) => (input.assigneeId === 'lu-part-1' ? never() : create(input, authorize));
+    void h.press(TG.amina, card, '✅ Do it');
+    await stopped;
+    h.linear.createIssue = create;
+    h.rawStore.addSharedTask = note;
+
+    const restarted = await createHarness({ store: h.rawStore, linearClient: h.linear, clock: h.now, world: h.tg.world });
+    await restarted.app.recover();
+
+    const waiting = restarted.tg.message(TG.amina.id, card.messageId);
+    expect(waiting.text).toBe(`Not everyone has OPS-101\nPrepare the hall\nOperations · due Tue 22 Dec\nMissing: ${missing}`);
+    expect(waiting.buttons.map((button) => button.text)).toEqual(['Try again', 'Cancel']);
+
+    await restarted.press(TG.amina, waiting, 'Try again');
+
+    expect(sent()).toEqual([main, part(0), part(1)]);
+    expect(restarted.tg.message(TG.amina.id, card.messageId).text).toBe(done);
+    expect(await h.rawStore.getSharedTask('issue-OPS-101')).toMatchObject({ askerId: TG.amina.id, identifier: 'OPS-101', title: 'Prepare the hall' });
+  });
+
+  it('does not replace a half-made card for a typed change, and says that Try again makes the rest', async () => {
+    const card = await asked();
+    const create = h.linear.createIssue.bind(h.linear);
+    let refuse = true;
+    h.linear.createIssue = (input, authorize) => {
+      if (refuse && input.assigneeId === 'lu-part-0') h.linear.failNext = new LinearError('issueCreate was not successful', 'REJECTED', { notLanded: true });
+      return create(input, authorize);
+    };
+    await h.press(TG.amina, card, '✅ Do it');
+    refuse = false;
+    h.model.script(tool('linear_batch', { steps: PEOPLE.map((name) => ({ ...step(name), due_date: '2026-12-23' })) }), text('OPS-101 exists, Try again makes the rest.'));
+
+    await h.send(privateText(TG.amina, 'No, make it 23 December.'));
+
+    expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
+    expect(h.model.toolResults(h.model.requests.length - 1).at(-1)!.content).toContain('No new card was made. OPS-101 exists in Linear');
+    const waiting = h.tg.message(TG.amina.id, card.messageId);
+    expect(waiting.buttons.map((button) => button.text)).toEqual(['Try again', 'Cancel']);
+
+    await h.press(TG.amina, waiting, 'Try again');
+
+    expect(sent().filter(({ assigneeId }) => assigneeId === null)).toEqual([main]);
+  });
+
+  it('makes no part when the main task fails, and all of it at Try again', async () => {
+    const card = await asked();
+    const create = h.linear.createIssue.bind(h.linear);
+    let refuse = true;
+    h.linear.createIssue = (input, authorize) => {
+      if (refuse) h.linear.failNext = new LinearError('issueCreate was not successful', 'REJECTED', { notLanded: true });
+      return create(input, authorize);
+    };
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(sent()).toEqual([main]);
+    const waiting = h.tg.message(TG.amina.id, card.messageId);
+    expect(waiting.text).toBe('The task was not made\nPrepare the hall\nOperations · due Tue 22 Dec\nMissing: Nodira, Farrux');
+
+    refuse = false;
+    await h.press(TG.amina, waiting, 'Try again');
+
+    expect(sent().slice(1)).toEqual([main, part(0), part(1)]);
+  });
+
+  it('makes the main task once when its answer was lost and the card is pressed again', async () => {
+    const card = await asked();
+    h.linear.loseNextAnswer = true;
+
+    await h.press(TG.amina, card, '✅ Do it');
+    await h.press(TG.amina, h.tg.message(TG.amina.id, card.messageId), 'Try again');
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(sent()).toEqual([main, part(0), part(1)]);
+    expect(new Set(h.linear.sentIds).size).toBe(3);
+  });
+
+  it('names somebody without a Linear account on the card and gives them no part', async () => {
+    h = await createHarness({ people: [{ name: 'Temur', telegramId: 4242, linearEmail: 'temur@uzsu.example' }] });
+
+    const card = await asked([...PEOPLE, 'Temur']);
+
+    expect(card.text.split('\n').at(-1)).toBe('Not included: Temur has no Linear account here');
+    await h.press(TG.amina, card, '✅ Do it');
+    expect(sent()).toEqual([main, part(0), part(1)]);
+  });
+
+  it('refuses the whole task of an officer when one person is outside their team, and writes nothing', async () => {
+    const { target, linear, officer } = await officerHarness();
+    target.model.script(tool('linear_batch', { steps: ['Olim Linear', 'Amina', 'Bek'].map(step) }), text('Bek is not in your team.'));
+
+    await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} prepare the hall`));
+
+    expect(target.model.toolResults(1)[0]!.content).toContain('Bek is not a member of team Operations');
+    expect(target.tg.cardsIn(GROUP_ID)).toEqual([]);
+    expect(linear.mutations).toEqual([]);
+  });
+
+  it('writes nothing for an officer when one person left their team before the press', async () => {
+    const { target, linear, officer } = await officerHarness();
+    target.model.script(tool('linear_batch', { steps: ['Olim Linear', 'Amina'].map(step) }), text('Card is waiting.'));
+    await target.send(groupText(officer, GROUP_ID, `${BOT_MENTION} prepare the hall`));
+    const card = target.tg.cardsIn(GROUP_ID)[0]!;
+    linear.members['team-ops'] = ['lu-olim'];
+
+    await target.press(officer, card, '✅ Do it');
+
+    expect(linear.mutations).toEqual([]);
+  });
+
+  it('runs a card stored without a main task as separate tasks', async () => {
+    const card = await asked();
+    const row = (await h.rawStore.getPendingByCardMessage(TG.amina.id, card.messageId))!;
+    const { main: _main, ...stored } = row.payload as Record<string, unknown>;
+    await h.rawStore.claimPending(row.id, h.now.value, stored);
+    await h.rawStore.releasePending(row.id);
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(sent().map(({ assigneeId, parentId }) => ({ assigneeId, parentId }))).toEqual([
+      { assigneeId: 'lu-part-0', parentId: null },
+      { assigneeId: 'lu-part-1', parentId: null },
+    ]);
+  });
+});
+
 /** A line every paged step carries, so a few dozen steps fill more than one Telegram message. */
 const DETAIL = 'Collect the signed forms from every circle member and file them in the shared folder before the meeting starts.';
 
@@ -1117,7 +1378,7 @@ describe('the Telegram card of several new tasks', () => {
     return h.tg.cardsIn(TG.amina.id)[0]!;
   }
 
-  it('shows the same new task for five people once, with their names, and counts five on the button', async () => {
+  it('shows the same new task for five people once, with their names, under one button', async () => {
     const people = ['Nodira', 'Farrux', 'Laylo', 'Sardor', 'Kamila'];
 
     const card = await proposed(people, people.map((assignee) => ({ ...task, assignee })));
@@ -1131,11 +1392,12 @@ describe('the Telegram card of several new tasks', () => {
         '<blockquote expandable>Open the page and write two lines.</blockquote>',
       ].join('\n'),
     );
-    expect(card.buttons.map((button) => button.text)).toEqual(['✅ Create 5', 'Cancel']);
+    expect(card.buttons.map((button) => button.text)).toEqual(['✅ Do it', 'Cancel']);
 
-    await h.press(TG.amina, card, '✅ Create 5');
+    await h.press(TG.amina, card, '✅ Do it');
 
-    expect(createdTitles(h)).toHaveLength(5);
+    // The main task and five parts.
+    expect(createdTitles(h)).toHaveLength(6);
   });
 
   it('counts the named people in the heading, says how many tasks have nobody, and counts every task on the button', async () => {
@@ -1236,8 +1498,8 @@ describe('the Telegram card of several new tasks', () => {
     expect(first.slice(0, 3)).toEqual(['New task for 40 people · page 1 of 2', title, 'Operations · no date · column Todo']);
     expect(last.slice(0, 3)).toEqual(['New task for 40 people · page 2 of 2', title, 'Operations · no date · column Todo']);
     expect(`${first[3]!}, ${last[3]!}`).toBe(people.join(', '));
-    expect(card.buttons.map((button) => button.text)).toEqual(['Next ›', '✅ Create 40', 'Cancel']);
-    expect(second.buttons.map((button) => button.text)).toEqual(['‹ Previous', '✅ Create 40', 'Cancel']);
+    expect(card.buttons.map((button) => button.text)).toEqual(['Next ›', '✅ Do it', 'Cancel']);
+    expect(second.buttons.map((button) => button.text)).toEqual(['‹ Previous', '✅ Do it', 'Cancel']);
   });
 });
 

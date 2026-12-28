@@ -2,8 +2,8 @@
 // `task_choices`), what a pick does, the line for what did not go through and the note with Undo.
 
 import { openLink } from './links.js?v=1d2b670e0d79';
-import { taskChanges } from './taskChanges.js?v=d688b17d87a3';
-import { isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=6c36a33b1c28';
+import { taskChanges } from './taskChanges.js?v=464574f6068e';
+import { isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=d29b9c7131c0';
 
 /** How long the note after a task left the list stays; a pointer or the focus on it holds it longer. */
 const UNDO_NOTE_MS = 10_000;
@@ -14,6 +14,8 @@ const CHANGE_LINES = { failed: 'Couldn’t change the task', unsure: 'Couldn’t
 const UNDO_LINES = { failed: 'Couldn’t undo', unsure: 'Couldn’t confirm the undo', limited: LIMIT_LINE };
 const DELETE_LINES = { failed: 'Couldn’t delete the task', unsure: 'Couldn’t confirm the delete', limited: LIMIT_LINE, day_limit: 'That was the 10th today. More tomorrow.', gone: 'Somebody already deleted it.' };
 const LINES = [MOVE_LINES, CHANGE_LINES, UNDO_LINES, DELETE_LINES].flatMap(Object.values);
+/** A part of a task for several people that did not go, or did not come back, named by its person. */
+const partsLine = (verb, names) => `Couldn’t ${verb} the part of ${names.join(', ')}`;
 
 /**
  * `changed()` follows every change of what lies over the data, `reread(id)` asks for the list and the data of a task
@@ -45,6 +47,15 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
       // Its sub-tasks may be rows of the list too.
       if (value.subTasks > 0) reread();
       if (typeof body?.undo === 'string') offer({ id, kind: 'deleted', token: body.undo, until: pressed + UNDO_HELD_MS }, 'Deleted', { keyboard: value.keyboard });
+      return;
+    }
+    if (outcome === 'parts') {
+      // The main task is gone all the same.
+      deleted(id);
+      const line = partsLine('delete', body.failed);
+      if (typeof body.undo === 'string') offer({ id, kind: 'deleted', token: body.undo, until: pressed + UNDO_HELD_MS }, line, { failed: true, keyboard: value.keyboard });
+      else toast.tell(line);
+      reread();
       return;
     }
     if (outcome === 'subtasks') {
@@ -111,7 +122,7 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
               return;
             }
           }
-          const line = UNDO_LINES[result.outcome] ?? UNDO_LINES.failed;
+          const line = result.outcome === 'parts' ? partsLine('restore', result.failed) : (UNDO_LINES[result.outcome] ?? UNDO_LINES.failed);
           if (result.outcome === 'ok') say('Restored');
           else if (result.held && Date.now() < until) offer(held, line, { failed: true, keyboard });
           else toast.tell(line);
@@ -154,6 +165,9 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
     return entry === undefined || entry.reading ? null : { limited: entry.limited };
   };
 
+  /** Whose parts go with a delete of a task for several people, once read. */
+  const parts = (id) => read.get(id)?.data?.parts;
+
   const copy = async (url) => {
     try {
       await navigator.clipboard.writeText(url);
@@ -168,7 +182,11 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
    * read; what was changed since lies over it.
    */
   const subject = (id, data) => {
-    const choices = () => read.get(id)?.data ?? null;
+    // The answer about a main task that is not the person's own says only what a delete takes: it holds no choices.
+    const choices = () => {
+      const data = read.get(id)?.data;
+      return data?.failed || data?.present ? data : null;
+    };
     const ready = () => (choices()?.failed ? null : choices());
     const merged = () => mergedTask(data(), engine.overrides(id, data().mark), today());
     const value = (kind) => {
@@ -201,7 +219,8 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
         const from = value(kind);
         const next =
           kind === 'state'
-            ? known.states.find((one) => one.id === picked)
+            ? // The page of a task knows its states before the choices are read.
+              (known?.states ?? data().states).find((one) => one.id === picked)
             : kind === 'assignee'
               ? { ...known.members.find((one) => one.id === picked), me: picked === known.present.assigneeId }
               : picked;
@@ -209,10 +228,14 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
         // These two can be taken back, from a note that the keyboard is led to.
         engine.pick(id, kind, keyboard && (kind === 'state' || kind === 'assignee') ? { ...next, keyboard: true } : next, from);
       },
+      /** A main task of several people that the person asked for: nothing of it is changed here. */
+      readOnly: () => data().readOnly === true,
       extras: () => {
-        const { url, mayDelete } = data();
+        const { url, mayDelete, readOnly } = data();
         // Not offered again while one is on its way.
         const removable = mayDelete === true && !('deleted' in engine.overrides(id, data().mark));
+        const deleting = removable ? [{ icon: 'trash', name: 'Delete', returns: false, danger: true, run: () => remove(id, merged().title) }] : [];
+        if (readOnly === true) return deleting;
         return [
           { icon: 'edit', name: 'Edit', returns: false, run: () => edit(id) },
           ...(ask === undefined ? [] : [{ icon: 'chat', name: 'Ask Rais', returns: false, run: () => ask({ id, title: data().title, url }) }]),
@@ -222,11 +245,11 @@ export function taskActions({ api, webApp, toast, say, ask, me, changed, reread,
                 { icon: 'link', name: 'Copy link', run: () => void copy(url) },
                 { icon: 'external', name: 'Open in Linear', run: () => void openLink(webApp, url) },
               ]),
-          ...(removable ? [{ icon: 'trash', name: 'Delete', returns: false, danger: true, run: () => remove(id, merged().title) }] : []),
+          ...deleting,
         ];
       },
     };
   };
 
-  return { engine, subject, load, subTasks };
+  return { engine, subject, load, subTasks, parts };
 }

@@ -411,6 +411,7 @@ export class WorkspaceLinearClient implements LinearClient {
       scoped.assigneeId = resolved;
     }
     if (issue.labelIds !== undefined) scoped.labelIds = issue.labelIds.map((id) => this.inWorkspace(target.workspace, id, 'label'));
+    if (issue.parentId !== undefined) scoped.parentId = this.inWorkspace(target.workspace, issue.parentId, 'parent issue');
     if (issue.stateId !== undefined) scoped.stateId = this.inWorkspace(target.workspace, issue.stateId, 'state');
     const created = await target.workspace.client.createIssue(scoped, authorize);
     return { ...created, id: prefixId(target.workspace.label, created.id) };
@@ -438,6 +439,30 @@ export class WorkspaceLinearClient implements LinearClient {
     const { workspace, rawId } = this.decode(issueId);
     const { count, trashed } = await workspace.client.subIssues(rawId);
     return { count, trashed: trashed.map((id) => prefixId(workspace.label, id)) };
+  }
+
+  async listParts(issueId: string): Promise<LinearIssue[]> {
+    const { workspace, rawId } = this.decode(issueId);
+    return (await workspace.client.listParts(rawId)).map((part) => prefixIssue(workspace.label, part));
+  }
+
+  listPartsOf(issueIds: readonly string[]): Promise<LinearIssue[]> {
+    return this.perWorkspace(issueIds, (client, ids) => client.listPartsOf(ids));
+  }
+
+  listIssuesOrRemoved(issueIds: readonly string[]): Promise<LinearIssue[]> {
+    return this.perWorkspace(issueIds, (client, ids) => client.listIssuesOrRemoved(ids));
+  }
+
+  /** One read in each workspace that holds some of these issues. */
+  private async perWorkspace(issueIds: readonly string[], read: (client: LinearClient, ids: string[]) => Promise<LinearIssue[]>): Promise<LinearIssue[]> {
+    const rawIds = new Map<WorkspaceEntry, string[]>();
+    for (const issueId of issueIds) {
+      const { workspace, rawId } = this.decode(issueId);
+      rawIds.set(workspace, [...(rawIds.get(workspace) ?? []), rawId]);
+    }
+    const found = await Promise.all([...rawIds].map(async ([workspace, ids]) => (await read(workspace.client, ids)).map((issue) => prefixIssue(workspace.label, issue))));
+    return found.flat();
   }
 
   /** Splits a prefixed id and rejects a prefix that names no configured workspace. */
@@ -523,6 +548,7 @@ function prefixIssue(label: string, issue: LinearIssue): LinearIssue {
     state: { ...issue.state, id: prefixId(label, issue.state.id) },
     ...(issue.labelIds === undefined ? {} : { labelIds: issue.labelIds.map((id) => prefixId(label, id)) }),
     assigneeId,
+    ...(issue.parentId == null ? {} : { parentId: prefixId(label, issue.parentId) }),
   };
 }
 

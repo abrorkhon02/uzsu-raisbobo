@@ -7,8 +7,12 @@ import type {
   MuteReason,
   MuteRecord,
   NewReminder,
+  NewSharedTask,
   PersonRecord,
   ReminderRecord,
+  SharedReminderPost,
+  SharedTaskRecord,
+  SharedValues,
   SnoozeRecord,
 } from '../../src/reminders/types';
 
@@ -139,6 +143,91 @@ export class MemoryReminderStore implements ReminderStore {
   purgeGoneHonks(before: Date): Promise<void> {
     for (const [key, honk] of this.honks) if (honk.state === 'gone' && honk.postedAt < before) this.honks.delete(key);
     return Promise.resolve();
+  }
+
+  /** Tasks for several people, by main issue id. */
+  readonly sharedTasks = new Map<string, SharedTaskRecord>();
+
+  setSharedPassed(issueId: string, passed: SharedValues): Promise<void> {
+    const row = this.sharedTasks.get(issueId);
+    if (row) row.passed = structuredClone(passed);
+    return Promise.resolve();
+  }
+
+  addSharedTask(task: NewSharedTask): Promise<void> {
+    if (!this.sharedTasks.has(task.issueId)) this.sharedTasks.set(task.issueId, { ...structuredClone(task), chatId: null, messageId: null, postKind: null, postDay: null, postDue: null, oldChatId: null, oldMessageId: null, closedAt: null, askerToldAt: null });
+    return Promise.resolve();
+  }
+
+  getSharedTask(issueId: string): Promise<SharedTaskRecord | null> {
+    const row = this.sharedTasks.get(issueId);
+    return Promise.resolve(row ? { ...row } : null);
+  }
+
+  findSharedTasks(issueIds: readonly string[]): Promise<SharedTaskRecord[]> {
+    return Promise.resolve([...this.sharedTasks.values()].filter((row) => issueIds.includes(row.issueId)).map((row) => ({ ...row })));
+  }
+
+  setSharedReminder(issueId: string, post: SharedReminderPost, replaced: { chatId: number; messageId: number } | null): Promise<void> {
+    const row = this.sharedTasks.get(issueId);
+    if (row) Object.assign(row, { chatId: post.chatId, messageId: post.messageId, postKind: post.kind, postDay: post.day, postDue: post.dueDate, oldChatId: replaced?.chatId ?? null, oldMessageId: replaced?.messageId ?? null });
+    return Promise.resolve();
+  }
+
+  clearSharedReplaced(issueId: string): Promise<void> {
+    const row = this.sharedTasks.get(issueId);
+    if (row) Object.assign(row, { oldChatId: null, oldMessageId: null });
+    return Promise.resolve();
+  }
+
+  listOpenSharedTasks(): Promise<SharedTaskRecord[]> {
+    return Promise.resolve([...this.sharedTasks.values()].filter((row) => row.askerToldAt === null).map((row) => ({ ...row })));
+  }
+
+  claimSharedPost(issueId: string, chatId: number): Promise<boolean> {
+    const row = this.sharedTasks.get(issueId);
+    if (!row || row.chatId !== null) return Promise.resolve(false);
+    row.chatId = chatId;
+    return Promise.resolve(true);
+  }
+
+  releaseSharedPost(issueId: string): Promise<void> {
+    const row = this.sharedTasks.get(issueId);
+    if (row && row.messageId === null) row.chatId = null;
+    return Promise.resolve();
+  }
+
+  setSharedPostMessage(issueId: string, messageId: number): Promise<void> {
+    const row = this.sharedTasks.get(issueId);
+    if (row) row.messageId = messageId;
+    return Promise.resolve();
+  }
+
+  closeSharedTask(issueId: string, at: Date): Promise<void> {
+    const row = this.sharedTasks.get(issueId);
+    if (row) row.closedAt ??= at;
+    return Promise.resolve();
+  }
+
+  claimSharedTold(issueId: string, at: Date): Promise<boolean> {
+    const row = this.sharedTasks.get(issueId);
+    if (!row || row.askerToldAt !== null) return Promise.resolve(false);
+    row.askerToldAt = at;
+    return Promise.resolve(true);
+  }
+
+  releaseSharedTold(issueId: string): Promise<void> {
+    const row = this.sharedTasks.get(issueId);
+    if (row) row.askerToldAt = null;
+    return Promise.resolve();
+  }
+
+  purgeSharedTasks(closedBefore: Date): Promise<number> {
+    let count = 0;
+    for (const [id, row] of this.sharedTasks) {
+      if (row.closedAt !== null && row.closedAt < closedBefore && row.askerToldAt !== null && this.sharedTasks.delete(id)) count += 1;
+    }
+    return Promise.resolve(count);
   }
 
   scheduleSnooze(personId: string, issueId: string, sendOn: string): Promise<void> {

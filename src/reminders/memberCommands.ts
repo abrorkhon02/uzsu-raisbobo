@@ -13,6 +13,7 @@ import { personByTelegramId } from './directory';
 import { tasksKeyboard } from './keyboards';
 import { memberOf, type Member } from './members';
 import { mentionOf, postInHomes, type PostedLine } from './pauses';
+import { withoutMainTasks } from './sharedTasks';
 
 export const MIN_PAUSE_DAYS = 1;
 export const MAX_PAUSE_DAYS = 14;
@@ -82,7 +83,7 @@ export function createMemberCommands(options: MemberCommandOptions) {
   async function tasks(member: Member, shownIn?: number): Promise<{ text: string; keyboard?: InlineKeyboard }> {
     let issues: LinearIssue[];
     try {
-      issues = await listAssigned(linear, member.person.email);
+      issues = await withoutMainTasks(options, await listAssigned(linear, member.person.email));
     } catch (error) {
       logError(logger, error, 'tasks_fetch_failed');
       return { text: copy.tasksLinearDown };

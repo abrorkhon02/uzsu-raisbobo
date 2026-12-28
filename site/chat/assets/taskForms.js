@@ -2,9 +2,9 @@
 // kept while the app is open, so that a sheet closed by mistake loses nothing. Nothing of it is stored or logged.
 
 import { make, sheetFrame } from './formSheet.js?v=1016fe2b5df2';
-import { outcomeOf } from './taskChanges.js?v=d688b17d87a3';
-import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=6c36a33b1c28';
-import { chipNode } from './taskSurface.js?v=c4eb0c566bc6';
+import { outcomeOf } from './taskChanges.js?v=464574f6068e';
+import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=d29b9c7131c0';
+import { chipNode } from './taskSurface.js?v=ff9687c03796';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;
@@ -12,6 +12,9 @@ const CREATE_LINES = { down: 'Linear did not answer', unsure: 'Couldn’t confir
 const SAVE_LINES = { failed: 'Couldn’t save the task', unsure: 'Couldn’t confirm the change', changed: 'Changed in Linear meanwhile', long: 'This text is too long to change here', limited: LIMIT_LINE };
 const MADE_BEFORE = 'Already created';
 const subTaskLine = (count) => (count === 0 ? '' : count === 1 ? 'Its sub-task goes too.' : `Its ${count} sub-tasks go too.`);
+/** What goes with a task: the parts of one for several people by their people, then any other sub-task. */
+const goesLine = (count, parts = []) =>
+  parts.length === 0 ? subTaskLine(count) : [`${parts.length} ${parts.length === 1 ? 'part' : 'parts'}: ${parts.join(', ')}.`, subTaskLine(Math.max(0, count - parts.length))].filter(Boolean).join(' ');
 
 const nameBox = (field) => make('label', { class: 'sk-box sk-name' }, field);
 const titleField = () => make('input', { type: 'text', 'aria-label': 'Title', placeholder: 'Title', maxlength: String(TITLE_MAX), autocomplete: 'off', enterkeyhint: 'done' });
@@ -360,10 +363,10 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
 
   /**
    * The one question before a task is deleted. `count()` is how many sub-tasks go with it, null while that is read,
-   * `{ limited }` when it could not be and `{ gone }` when the task is not there; `load()` reads it anew, and
-   * `run(count, keyboard)` deletes.
+   * `{ limited }` when it could not be and `{ gone }` when the task is not there; `parts()` names whose parts they are
+   * for a task of several people, `load()` reads it anew, and `run(count, keyboard)` deletes.
    */
-  const remove = ({ title, under, back, count, load, run }) => {
+  const remove = ({ title, under, back, count, parts, load, run }) => {
     const line = make('p', { class: 'ta-too', role: 'status' });
     const cancel = make('button', { type: 'button', class: 'mb sec' }, 'Cancel');
     const again = make('button', { type: 'button', class: 'mb sec' }, 'Try again');
@@ -376,7 +379,7 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
       const failed = typeof known === 'object' && known !== null;
       const gone = known?.gone === true;
       line.classList.toggle('warn', failed);
-      line.textContent = gone ? GONE_LINE : failed ? (known.limited ? LIMIT_LINE : CREATE_LINES.down) : known === null ? '' : subTaskLine(known);
+      line.textContent = gone ? GONE_LINE : failed ? (known.limited ? LIMIT_LINE : CREATE_LINES.down) : known === null ? '' : goesLine(known, parts?.());
       cancel.textContent = gone ? 'Close' : 'Cancel';
       // Hidden and disabled, so that Tab does not stop on it.
       again.hidden = again.disabled = !failed || gone;

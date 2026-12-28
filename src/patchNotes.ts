@@ -549,6 +549,17 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Leaders can remove somebody from a Linear team, suspend them or let them back in with one card, as far as their role allows.',
     ],
   },
+  {
+    id: '2026-12-28-1',
+    version: '0.47',
+    date: '2026-12-28',
+    title: 'One task for several people',
+    items: [
+      'Name several people for one task and Rais makes a part for each of them, with one post in the group that shows who is done.',
+      'Everybody presses Done for their own part; with the last one the task closes and whoever asked hears about it.',
+      'Ideas, faults and reports for the developer all go through Rais with one card.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

@@ -1,6 +1,6 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=a1485ee1d267';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=908f04a7ad34';
 import { kit, rehome } from './draw.js?v=69b85c810ad8';
 import { ACCESS_DONE, iconOf, itemNodes, measure, metaOf, placeResults, sayOf, shortOf, yesOf } from './items.js?v=89d82a2c5eaa';
 import { linkAttributes, webAddress } from './links.js?v=1d2b670e0d79';
@@ -30,7 +30,9 @@ const TALLY = ['done', 'skipped', 'left', 'partly', 'unconfirmed', 'changed', 'f
 
 export const sentenceOf = (item) => {
   if (item.state === 'refused' && item.kind === 'save_fact') return SAVE_REFUSED;
-  return item.state === 'failed' && item.again === true ? SENTENCES.again : SENTENCES[item.state];
+  if (item.state !== 'failed' || item.again !== true) return SENTENCES[item.state];
+  // A task for several people that not everyone has: what exists. Whose part is missing is a row of the card.
+  return item.half === undefined ? SENTENCES.again : [`Not everyone has ${item.half.identifier}`, ''];
 };
 
 /** Ended without a run: drawn with the lighter mark. */
@@ -72,11 +74,23 @@ const wordOf = (item) => {
   if (item.kind === 'linear_invite' && acts.length > 0) return acts.includes('invite') ? 'Invited' : 'Added';
   return SENT_TO_DEVELOPER[part?.what] ?? DONE[item.kind] ?? '1 action done';
 };
+/** "Malika, Rustam and Timur"; of more than three, the first two and how many more. */
+const namesOf = (names) => {
+  const said = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
+  return said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said.at(-1)}`;
+};
+/** The line of new tasks that were all made. The parts of one task for several people are one task; alone, it says whom it is for. */
+const tasksMade = (made) => {
+  const parts = made.filter((entry) => entry.person !== undefined);
+  const tasks = made.length - parts.length + new Set(parts.map((entry) => entry.card)).size;
+  if (tasks === 1 && parts.length > 0) return `Task created for ${namesOf(parts.map((entry) => entry.person))}`;
+  return `${tasks} task${tasks === 1 ? '' : 's'} created in Linear`;
+};
 /** The actions of an ended card: as the server tells them, else the steps it was to run, under the state of the card. */
 const outcomesOf = (item) => {
   const state = item.state === 'done' ? 'done' : item.state === 'skipped' || item.state === 'left' ? 'skipped' : item.state === 'unconfirmed' ? 'unconfirmed' : UNTOUCHED.has(item.state) ? item.state : 'failed';
   const done = wordOf(item);
-  if (item.results !== undefined && state !== 'skipped') return item.results.map((result) => ({ ...result, kind: item.kind, done }));
+  if (item.results !== undefined && state !== 'skipped') return item.results.map((result) => ({ ...result, kind: item.kind, done, card: item.id }));
   return item.parts.filter((part) => part.leftOut !== true && item.out?.includes(part.step) !== true).map((part) => ({ what: part.what, title: part.title, state, kind: item.kind, done }));
 };
 
@@ -115,7 +129,7 @@ export function doneLine(items) {
   let text;
   if (unsure && made.length === 0) text = `Not confirmed${placeOf(bad)}`;
   else if (tried.length === 1 && bad.length > 0) text = `${items.some((item) => item.state === 'partly') ? 'Partly done' : 'Not done'}${placeOf(bad)}`;
-  else if (tried.every((entry) => entry.what === 'New task in Linear')) text = count('task', 'created in Linear');
+  else if (tried.every((entry) => entry.what === 'New task in Linear')) text = bad.length > 0 ? count('task', 'created in Linear') : tasksMade(made);
   else if (tried.length === 1) text = [tried[0].done, ...nextOf(results)].join(', ');
   else text = count('action', 'done');
   return line(unsure ? 'alert' : bad.length > 0 ? 'failed' : 'done', untouched.length > 0 ? `${text}, ${tallyOf(untouched)}` : text);
@@ -411,7 +425,9 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   const reasonRow = (record, item, key, prefix) => {
     const shown = record.why.has(key);
     const [word, small] = sentenceOf(item);
-    const part = make('div', { class: 'whyt' }, words('p', {}, `${word}. ${small}.`));
+    // The rows of the card, whose part is missing among them, are not shown in the list.
+    const more = item.again === true && item.half !== undefined ? `Missing: ${item.half.missing.join(', ')}` : small;
+    const part = make('div', { class: 'whyt' }, words('p', {}, more === '' ? `${word}.` : `${word}. ${more}.`));
     if (item.state === 'failed' && item.again !== true && item.asked !== true) part.firstElementChild.appendChild(button('ask-again link', `${prefix}ask-${key}`, { 'data-id': item.id }, doc.createTextNode('Ask Rais again')));
     const results = placeResults(item, item.parts[0]);
     // As on the card itself: each workspace first, then what became of the whole and the way to ask again.

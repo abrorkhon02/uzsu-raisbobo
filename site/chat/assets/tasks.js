@@ -7,12 +7,12 @@
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=90e878d11005';
 import { mount } from './markdown.js?v=178380f820f3';
-import { taskPage } from './task.js?v=71855521561a';
-import { taskActions } from './taskActions.js?v=00adf664dba2';
-import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=d50e7ff11cd4';
-import { taskForms } from './taskForms.js?v=088bbea3de6b';
-import { isClosed, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=6c36a33b1c28';
-import { taskSurface } from './taskSurface.js?v=c4eb0c566bc6';
+import { taskPage } from './task.js?v=3d64c31ccd81';
+import { taskActions } from './taskActions.js?v=3ac17e104765';
+import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=1f70ad8c09c7';
+import { taskForms } from './taskForms.js?v=9088e86b42d9';
+import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=d29b9c7131c0';
+import { taskSurface } from './taskSurface.js?v=ff9687c03796';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);
@@ -45,6 +45,10 @@ const opens = (cls, task, ...children) =>
 /** A small grey mark, for Urgent and High only. */
 const priorityTrees = ({ priority }) => (priority === 1 || priority === 2 ? [el('span', { class: 'tkprio', role: 'img', 'aria-label': PRIORITY_NAMES[priority] }, priorityMark(priority, 14))] : []);
 
+/** For a part of a task for several people, how many of them are done: the others as read, the reader as the row stands. */
+const sharedTrees = ({ shared, status }) =>
+  shared === undefined ? [] : [el('span', { class: 'tkparts' }, `${shared.others + (shared.rest && isFinished(status) ? 1 : 0)} of ${shared.total} done`)];
+
 const firstTree = (task) => {
   const pill = pillTrees(task);
   // A card that says Urgent needs no mark for it too.
@@ -54,7 +58,7 @@ const firstTree = (task) => {
     task,
     el('span', { class: 'tktop' }, el('span', { class: 'tklabel' }, 'First today'), ...pill),
     el('span', { class: 'tkbig' }, task.title),
-    el('span', { class: 'tkmeta' }, statusMark(task.status, 18), el('span', { class: 'tkstatus' }, STATUS_NAMES[task.status]), ...marks, el('span', { class: 'tkteam' }, task.team)),
+    el('span', { class: 'tkmeta' }, statusMark(task.status, 18), el('span', { class: 'tkstatus' }, STATUS_NAMES[task.status]), ...marks, el('span', { class: 'tkteam' }, task.team), ...sharedTrees(task)),
   );
 };
 
@@ -68,7 +72,7 @@ const rowTree = (task) =>
       { class: 'tktext' },
       el('span', { class: 'tkname' }, task.title),
       // A long team name gives way, so that the day stays.
-      el('span', { class: 'tkline' }, ...priorityTrees(task), el('span', { class: 'tkteam' }, task.team), ...(task.due === null ? [] : [el('span', { class: task.late > 0 ? 'tkdue warn' : 'tkdue' }, dayOf(task.due))])),
+      el('span', { class: 'tkline' }, ...priorityTrees(task), el('span', { class: 'tkteam' }, task.team), ...(task.due === null ? [] : [el('span', { class: task.late > 0 ? 'tkdue warn' : 'tkdue' }, dayOf(task.due))]), ...sharedTrees(task)),
     ),
   );
 
@@ -502,6 +506,7 @@ export function tasksPage({ root, behind, home, api, reduced, webApp, changed, o
       under: detail.isOpen() ? detail.node : page,
       back: () => (over ? detail.focus() : (rowOf(tokenOf({ id })) ?? title).focus({ preventScroll: true })),
       count: () => actions.subTasks(id),
+      parts: () => actions.parts(id),
       load: () => actions.load(id),
       run: (subTasks, keyboard) => {
         // From the list the row goes at once. Over the chat the task stays until the answer, so that it can ask again.
