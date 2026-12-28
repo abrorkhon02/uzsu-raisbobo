@@ -4,15 +4,15 @@
 // (taskForms.js). What is changed shows at once over the answer (taskActions.js). It also holds the answer of the call
 // `tasks` for the count on its row in the menu. Nothing of it is stored or logged.
 
-import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf, movement } from './feedbackShared.js?v=90e878d11005';
-import { mount } from './markdown.js?v=178380f820f3';
-import { taskPage } from './task.js?v=3d64c31ccd81';
-import { taskActions } from './taskActions.js?v=3ac17e104765';
-import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=1f70ad8c09c7';
-import { taskForms } from './taskForms.js?v=9088e86b42d9';
-import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=d29b9c7131c0';
-import { taskSurface } from './taskSurface.js?v=ff9687c03796';
+import { el, icon } from './common.js?v=2f7bc57fc039';
+import { dayOf, movement } from './feedbackShared.js?v=c2370396022e';
+import { mount } from './markdown.js?v=bd8a839c7102';
+import { taskPage } from './task.js?v=a943230d195d';
+import { taskActions } from './taskActions.js?v=881e937912e8';
+import { chosenOf, clearFilters, filterSheet, hasFilter, isNarrowed, narrowed, newChoice, press } from './taskFilter.js?v=bb27ff404cca';
+import { taskForms } from './taskForms.js?v=a054acd6eacb';
+import { isClosed, isFinished, lateDays, mergedTask, PRIORITY_NAMES, priorityMark, STATUS_NAMES, statusMark, today } from './taskParts.js?v=b5ba5ef28c1a';
+import { taskSurface } from './taskSurface.js?v=20063a84b72f';
 
 /** What the call answers about tasks; anything else, such as the answer over the limit, is a failed read. */
 const STATES = new Set(['ok', 'none', 'down']);

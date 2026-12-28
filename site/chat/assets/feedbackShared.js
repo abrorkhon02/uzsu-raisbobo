@@ -2,8 +2,8 @@
 // the lines of errors and the question before something is lost. Trees are mounted by the Markdown module and fields are
 // created here, so what a person writes reaches a page only as a field value or a text node.
 
-import { el, icon } from './common.js?v=98a0073fd3a5';
-import { mount } from './markdown.js?v=178380f820f3';
+import { el, icon } from './common.js?v=2f7bc57fc039';
+import { mount } from './markdown.js?v=bd8a839c7102';
 import { CALM_MS, CURVE } from './motion.js?v=ffc0f527e727';
 
 const IN_MS = 280;

@@ -2,9 +2,9 @@
 // lie on top of Settings and read the call `skills`. Names and sentences reach them only as text nodes and labels, and
 // nothing of them is stored or logged.
 
-import { el, icon } from './common.js?v=98a0073fd3a5';
-import { movement } from './feedbackShared.js?v=90e878d11005';
-import { mount } from './markdown.js?v=178380f820f3';
+import { el, icon } from './common.js?v=2f7bc57fc039';
+import { movement } from './feedbackShared.js?v=c2370396022e';
+import { mount } from './markdown.js?v=bd8a839c7102';
 
 /** Each heading of What Rais can do with its glyph and the server's groups that stand under it. */
 const HEADINGS = [

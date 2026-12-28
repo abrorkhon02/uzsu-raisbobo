@@ -1,6 +1,6 @@
 // What the page keeps of the cards that wait for the person's own yes: how a check or a read of them is taken in, which
 // cards stand together in a deck and what a press or a change makes of them. Pure: decks come in and decks go out.
-import { readParts } from './items.js?v=89d82a2c5eaa';
+import { readParts } from './items.js?v=1a31bbb42a1e';
 import { keepOut } from './steps.js?v=e169a2903f80';
 
 export const OPEN = new Set(['waiting', 'running', 'left']);
@@ -48,6 +48,7 @@ export function readCards(body) {
         ...(typeof card.notIncluded === 'string' && card.notIncluded !== '' ? { notIncluded: card.notIncluded } : {}),
         state,
         doAll: card.doAll === true,
+        ...(card.kind === 'ask_people' && Array.isArray(card.question?.people) && Array.isArray(card.question.files) ? { question: card.question } : {}),
         ...(card.kind === 'save_routine' && Array.isArray(card.routine?.days) && typeof card.routine.time === 'string' ? { routine: card.routine } : {}),
       };
     });

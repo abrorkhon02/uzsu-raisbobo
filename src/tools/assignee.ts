@@ -52,6 +52,36 @@ export class AssigneeFinder {
     },
   ) {}
 
+  /**
+   * The people of people.json and the register whom `asked` may mean, matched as `find` matches them but without looking
+   * for a Linear account: one, several to ask back about, or none. Telegram is how each is reached.
+   */
+  async meant(asked: string): Promise<{ person: { name: string; telegramId: number | null } } | { several: string[] } | { unknown: true }> {
+    const written = truncate(asked.trim(), 64);
+    const handle = handleOf(written);
+    let fitting: Known[];
+    if (handle !== null) {
+      const listed = personWithHandle(this.deps.people, handle);
+      if (listed !== undefined) return { person: { name: listed.name, telegramId: listed.telegramId } };
+      const entry = handle === '' ? null : await this.deps.store.findRegisterPersonByContact({ telegramUsername: handle });
+      fitting = entry === null ? [] : (await this.everyone()).filter(({ id }) => id === entry.id);
+    } else {
+      // An address holds words that could pass for a name.
+      if (written.includes('@')) return { unknown: true };
+      const everyone = await this.everyone();
+      const carrying = everyone.filter((person) => carries(person, written));
+      const exact = carrying.filter((person) => isCalled(person, written));
+      fitting = exact.length === 1 ? exact : carrying.length > 0 ? carrying : everyone.filter((person) => mayBe(person, written));
+    }
+    // One person may be held twice.
+    const distinct = fitting.filter((person, index) => !fitting.slice(0, index).some((other) => (person.telegramId !== null && other.telegramId === person.telegramId) || samePerson(other, person)));
+    const [first] = distinct;
+    if (first === undefined) return { unknown: true };
+    if (distinct.length === 1) return { person: { name: first.shown, telegramId: first.telegramId ?? fitting.find((other) => other.telegramId !== null)?.telegramId ?? null } };
+    const told = several(written, distinct);
+    return { several: 'miss' in told && told.miss.reason === 'several' ? told.miss.candidates : [] };
+  }
+
   /** The person `asked` names, with their active account in the workspace of `team`, or in any workspace without one. */
   async find(asked: string, team: LinearTeam | null): Promise<AssigneeResult> {
     const { linear } = this.deps;
@@ -181,7 +211,7 @@ function ofEntry(entry: RegisterPerson, person: Person | undefined): Known {
     shown: person?.name ?? entry.name,
     registerName: entry.name,
     telegramUsername: entry.telegramUsername ?? person?.telegramUsername?.replace(/^@/, '') ?? null,
-    telegramId: entry.telegramId,
+    telegramId: entry.telegramId ?? person?.telegramId ?? null,
     linearId: entry.linearId,
     emails: [...new Set([person?.linearEmail, entry.email].flatMap((email) => email?.toLowerCase() ?? []))],
     listed: person !== undefined,

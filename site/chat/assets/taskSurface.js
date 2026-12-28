@@ -2,20 +2,20 @@
 // choice beside it; else a sheet holds the menu, and a choice takes its place with a way back. The same choices open
 // alone from a chip. It asks its `subject` what may be chosen and what stands now, and tells it what was picked.
 
-import { dayOf } from './feedbackShared.js?v=90e878d11005';
-import { glyph, make, sheetFrame } from './formSheet.js?v=1016fe2b5df2';
-import { mount } from './markdown.js?v=178380f820f3';
+import { dayOf } from './feedbackShared.js?v=c2370396022e';
+import { glyph, make, sheetFrame } from './formSheet.js?v=1ad84c877807';
+import { mount } from './markdown.js?v=bd8a839c7102';
 import { appear, spendTap, takeOff } from './motion.js?v=ffc0f527e727';
-import { plain } from './taskFilter.js?v=1f70ad8c09c7';
+import { plain } from './taskFilter.js?v=bb27ff404cca';
 import { glide, menuAim } from './taskMotion.js?v=f3947cf0610c';
-import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=d29b9c7131c0';
+import { addDays, finePointer, GONE_LINE, initials, LIMIT_LINE, nextMonday, PRIORITY_NAMES, priorityMark, statusMark, today, weekday } from './taskParts.js?v=b5ba5ef28c1a';
 
 export const KINDS = ['state', 'priority', 'assignee', 'due', 'labels'];
-export const KIND_NAMES = { state: 'Status', priority: 'Priority', assignee: 'Assignee', due: 'Deadline', labels: 'Labels', team: 'Team' };
+export const KIND_NAMES = { state: 'Status', priority: 'Priority', assignee: 'Assignee', due: 'Deadline', labels: 'Labels', team: 'Team', people: 'People' };
 /** A list of people or labels has a search field from this many on. */
 const FIND_FROM = 8;
 /** What of the choices each kind lists. */
-const LISTED = { state: 'states', assignee: 'members', labels: 'labels', team: 'teams' };
+const LISTED = { state: 'states', assignee: 'members', labels: 'labels', team: 'teams', people: 'people' };
 /** With less room than this for the menu and a choice beside it, a sheet takes them. */
 const POP_ROOM = 560;
 /** How long the window beside the menu and the sheet take to their new place or size, and a new list to show. */
@@ -57,11 +57,11 @@ export function chipNode(kind, subject, { label, cls = '' } = {}) {
 
 const wait = (rows) => [make('div', { class: 'mloading rlist ta-wait', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...Array.from({ length: rows }, () => span('msk')))];
 /** What stands in place of a choice: a read that failed can be asked again, a task that is gone only closed. */
-const failure = ({ gone, limited }) => [
+const failure = ({ gone, limited, line }) => [
   make(
     'div',
     { class: 'ta-fail', role: 'alert' },
-    make('p', {}, gone ? GONE_LINE : limited ? LIMIT_LINE : 'Linear did not answer'),
+    make('p', {}, gone ? GONE_LINE : limited ? LIMIT_LINE : (line ?? 'Linear did not answer')),
     make('button', { type: 'button', class: 'mb sec', [gone ? 'data-close' : 'data-retry']: '' }, gone ? 'Close' : 'Try again'),
   ),
 ];
@@ -149,6 +149,10 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     const choices = subject.choices();
     const words = plain(query.trim()).split(/\s+/);
     const found = (name) => words.every((word) => plain(name).includes(word));
+    if (kind === 'people') {
+      const chosen = new Set(subject.value('people'));
+      return choices.people.filter(({ name }) => found(name)).map((person) => option(person.id, { name: person.name, on: chosen.has(person.id), box: 'check' }));
+    }
     if (kind === 'team') {
       const now = subject.value('team')?.id;
       return choices.teams.map((team) => option(team.id, { mark: glyph('team', 17), name: team.label, on: team.id === now }));
@@ -173,7 +177,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
   };
 
   /** How many a search would go through; only people and labels are searched. */
-  const size = (kind, subject) => (kind === 'assignee' ? (subject.choices()?.members?.length ?? 0) : kind === 'labels' ? (subject.choices()?.labels?.length ?? 0) : 0);
+  const size = (kind, subject) => (['assignee', 'labels', 'people'].includes(kind) ? (subject.choices()?.[LISTED[kind]]?.length ?? 0) : 0);
 
   /** Draws one choice into `into`. The search field stays through a new drawing, so that typing goes on. */
   const fill = (into, kind) => {
@@ -190,7 +194,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     if (list === null || into.dataset.kind !== kind || (find !== null) !== searched) {
       find = null;
       if (searched) {
-        const field = make('input', { type: 'search', 'aria-label': kind === 'assignee' ? 'Search people' : 'Search labels', placeholder: 'Search', maxlength: '100', autocomplete: 'off' });
+        const field = make('input', { type: 'search', 'aria-label': kind === 'labels' ? 'Search labels' : 'Search people', placeholder: 'Search', maxlength: '100', autocomplete: 'off' });
         field.value = open.query;
         field.addEventListener('input', (event) => {
           event.stopPropagation();
@@ -405,10 +409,15 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     if (back) was.back();
   };
 
-  /** Takes what was picked; labels stay open for the next tick, everything else is done with it. */
+  /** Takes what was picked; labels and people stay open for the next tick, everything else is done with it. */
   function choose(kind, value, keyboard) {
     if (open === null) return;
     const { subject } = open;
+    if (kind === 'people') {
+      subject.pick('people', value);
+      redraw();
+      return;
+    }
     if (kind === 'labels') {
       const available = subject.choices().labels;
       const label = available.find((one) => one.id === value);
@@ -572,7 +581,7 @@ export function taskSurface({ root, reduced, webApp, moved }) {
     layer.addEventListener('pointermove', aim.move);
     open.holder = layer;
     if (kind === null) {
-      open.menu = make('div', { class: 'ta-menu', role: 'menu', 'aria-label': 'Task', tabindex: '-1' });
+      open.menu = make('div', { class: 'ta-menu', role: 'menu', 'aria-label': subject.label?.() ?? 'Task', tabindex: '-1' });
       layer.append(open.menu);
     } else {
       open.sub = kind;

@@ -1478,7 +1478,7 @@ Decided by: owner. Status: done on 2026-12-27 in `config/departments.json` on th
 Decision: two separate features. A) Anybody allowed can have Rais remind the assignee of a task, at most once a day per task. B) Somebody sends concrete questions to concrete people through Rais, who collects the answers in one list and shows who still owes one; people can also be picked in a list with several choices. Work that is a task belongs on a task.
 Who may ask whom: downwards and on the same level only. Leadership asks leadership and executives, executives ask executives and officers, officers ask officers, nobody asks upwards. Assumed and told to the owner: reminders follow the same ranks, a pending question is mentioned at most once a day.
 Decided by: owner ("good"; "sounds good, make sure to allow opening up a multi selector for ppl if needed").
-Status: not started. After D-192 and the routines, with a plan review and a drawing first.
+Status: B built with D-208, 2026-12-28; A not started.
 
 ### D-204 2026-12-27 Arms and legs in the film work like real ones
 Decision: the limbs of people, Rais and Mosh keep their length, bend as joints do, and the body follows a reach. A check runs over every scene, and no full render is made before it passes by eye. Mosh gets a new body of one skin.
@@ -1506,7 +1506,10 @@ Status: built, 2026-12-28. Status of the decision: active.
 ### D-208 2026-12-28 Questions through Rais can carry files
 Decision: extends D-203 B. A question can be sent with files, as drawn; it is told apart from a task by its word, its sign and its page.
 Decided by: owner ("it's not really allowing to send us files", then "that's good. I like it").
-Status: not started. Status of the decision: active.
+Rulings of the orchestrator: officers ask officers of an own country only; at most 10 people and 5 files a question; 3 questions a day for officers, 10 for execs and leaders; 10 open ones per person. An answer is read by the asker and its writer alone, by nobody else, the owner of Rais included. A question ends with the last answer, by the asker or after 14 days, and is kept for 180 days. Files stay with Telegram: the server keeps an id, a name, a kind and a size. A pending question is mentioned at most once a day, under an answer the person asked for anyway. What Rais makes of other people's answers is never posted to a group. Somebody not reached can still be sent a question that closed with its last answer, for 14 days from its making, which opens it again.
+Limits: The one-time address of a file works for whoever holds it, once and within 60 seconds, by design. The asker's own file on the message that asks reaches the model like any file sent to Rais. Pressing Send in Telegram after a change in the app sends the changed card. A file not sent when the process stops stays on the question's page. A send with an uncertain outcome counts as not reached. Copies in the private chats stay after a withdrawal. A later answer that draws on the conversation without replying to an answer bound to its asker carries no binding, and "Post to chat" on it is the asker's own press on a text they see, like copying it.
+Rules out: anonymous answers, answers in groups, choices to tap (a poll does that), reminders sent on their own.
+Status: built, 2026-12-28. Status of the decision: active.
 
 ### D-209 2026-12-28 Positions are confirmed in Rais, and leaving ends access
 Decision: a new person names country, team and position in the form. Whoever is above in the own country confirms, from a notice that links the Telegram account; the owner confirms everywhere. A claimed position gives nothing until then. When somebody leaves, the position, Rais's features and the Linear accounts of the country end. A page shows the whole structure with a way to write to each person.

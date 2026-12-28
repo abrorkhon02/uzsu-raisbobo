@@ -38,6 +38,8 @@ import { messageComposer } from './bot/messages';
 import type { AnswerTurnDeps } from './bot/answerTurn';
 import type { MemberPage } from './format/sources';
 import { raisUrl, targetLink } from './pages/answerPages';
+import { questionRole } from './questions/roles';
+import { QuestionSender } from './questions/sender';
 import { startValue } from './format/appLinks';
 import { filterPlainLinks, telegramTargets, unaskedPolicy, withBotUsername, type TelegramTargets } from './format/links';
 import { pollComposer } from './bot/polls';
@@ -197,6 +199,8 @@ export interface App {
   actions: ActionService;
   /** At startup: ends actions a stopped process left running. Run before polling starts. */
   recover: () => Promise<void>;
+  /** The questions people send through Rais; main.ts schedules its tick. */
+  questions: QuestionSender;
   /** One sweep: expire unanswered cards, end stranded actions, delete old actions and old member usage. */
   sweep: () => Promise<void>;
   /** Resolves when every answer in progress has finished. */
@@ -282,12 +286,24 @@ export function createApp(options: AppOptions): App {
     const value = startValue(address);
     return value === null ? null : targetLink({ origin: options.pages?.origin, shortName: options.pages?.shortName, botUsername: botUsername(), value, isPrivate });
   };
-  const delivery = new AnswerDelivery({ api: bot.api, access, reads: memory, store: options.store, clock, logger, sleep: options.sleep ?? realSleep, appButton });
+  const questionLink = (value: string, isPrivate: boolean) => targetLink({ origin: options.pages?.origin, shortName: options.pages?.shortName, botUsername: botUsername(), value, isPrivate });
   // Our own chats for the link rule: every configured chat id and the configured t.me links.
   const linkTargets = telegramTargets(
     [options.groupChatId, ...register.groups.map((group) => group.chatId), ...(options.door ? [options.door.memberChatId] : [])],
     options.door ? Object.values(options.door.links) : [],
   );
+  const questions = new QuestionSender({
+    store: options.store,
+    api: bot.api,
+    access,
+    people: options.people,
+    clock,
+    logger,
+    links: () => unaskedPolicy(withBotUsername(linkTargets, botUsername())),
+    button: (target) => questionLink(target, true),
+    link: (target) => questionLink(target, false)?.url ?? null,
+  });
+  const delivery = new AnswerDelivery({ api: bot.api, access, reads: memory, store: options.store, clock, logger, sleep: options.sleep ?? realSleep, appButton });
   const officers = new OfficerScopes({ store: options.store, linear: options.linear, clock });
   const calendarOptions = options.calendar;
   const google = calendarOptions
@@ -324,6 +340,8 @@ export function createApp(options: AppOptions): App {
   const taskChanged = async (issueId: string): Promise<void> => reminders?.shared.update(issueId);
   const actions = new ActionService({
     taskChanged,
+    questionStored: () => background(() => questions.tick()),
+    withdrawQuestion: (questionId, askerId) => questions.withdraw(questionId, askerId),
     store: options.store,
     linear: options.linear,
     officers,
@@ -385,6 +403,9 @@ export function createApp(options: AppOptions): App {
   const detailsOn = detailsEnabled && formConfigured(options.pages);
   const tools = new ToolRunner({
     ideasInbox: ideasOn,
+    questionRole: (userId) => questionRole(access, userId),
+    questions,
+    questionsChanged: () => background(() => questions.tick()),
     ...(feedback === null ? {} : { feedback: feedback.chat }),
     ...(briefFacts === null ? {} : { brief: briefFacts }),
     ...(detailsOn ? { details: { open: (target) => details.open(target) } } : {}),
@@ -675,6 +696,7 @@ export function createApp(options: AppOptions): App {
     ...(options.pages ? { pages: options.pages } : {}),
     feedback: feedback !== null,
     work,
+    questions,
   });
   bot.use(messages.composer);
 
@@ -693,6 +715,7 @@ export function createApp(options: AppOptions): App {
         options.store.pruneDevMessages(new Date(clock().getTime() - DEV_MESSAGE_READ_DAYS * 24 * 60 * 60 * 1000)),
         calendar?.sweep(),
         meetings?.sweep(),
+        questions.purge(),
       ]);
       for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
     });
@@ -716,10 +739,11 @@ export function createApp(options: AppOptions): App {
   const recover = async (): Promise<void> => {
     const interrupted = await actions.interruptStranded(clock());
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
+    await questions.recover();
   };
 
   return {
-    bot, actions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
-    answerDeps: { access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    bot, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
+    answerDeps: { questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

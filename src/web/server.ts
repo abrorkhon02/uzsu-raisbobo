@@ -16,6 +16,7 @@ import { ROUTINE_ACTIONS } from './routineCalls';
 import { SETTINGS_ACTIONS } from './settingsCalls';
 import { LINK_ACTIONS } from './linkCalls';
 import { PAGE_ACTIONS } from './pageCalls';
+import { QUESTION_ACTIONS } from './questionCalls';
 import { TASK_ACTIONS } from './taskCalls';
 import { createChatApi, LIMIT_BODY, type ChatAction, type ChatApi, type ChatDeps, type ChatOutcome } from './chat';
 import { detailsCall, type DetailsAction } from './details';
@@ -45,7 +46,7 @@ const PERMISSION_NAMES: Readonly<Record<string, string>> = {
   [SCOPE_MEET_SETTINGS]: 'Edit and view settings for Google Meet calls Rais creates',
 };
 
-type Route = 'home' | 'privacy' | 'start' | 'callback' | 'page' | 'pageApi' | 'pageAsset' | 'chatApi' | 'detailsApi' | 'chatShell' | 'chatAsset';
+type Route = 'home' | 'privacy' | 'start' | 'callback' | 'page' | 'pageApi' | 'pageAsset' | 'chatApi' | 'detailsApi' | 'chatShell' | 'chatAsset' | 'questionFile';
 
 /** What the answer page routes need; without it they answer 404. */
 export interface PagesDeps {
@@ -273,7 +274,7 @@ type RawAction = 'upload' | 'voice';
 
 const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', ...ROUTINE_ACTIONS, ...SETTINGS_ACTIONS, ...TASK_ACTIONS, ...PAGE_ACTIONS, ...LINK_ACTIONS, 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', ...ROUTINE_ACTIONS, ...SETTINGS_ACTIONS, ...TASK_ACTIONS, ...PAGE_ACTIONS, ...LINK_ACTIONS, ...QUESTION_ACTIONS, 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | RawAction | 'feedback' | null {
@@ -338,12 +339,18 @@ async function signIn(request: IncomingMessage, chat: ChatDeps, maxBytes?: numbe
   return { userId: user.userId, fields };
 }
 
+/** An open question is read again as often as an open chat is checked, so these are counted by person and logged only when refused. */
+const POLLED: ReadonlySet<string> = new Set<ChatAction>(['changes', 'mentions', 'questions', 'question']);
+
 /** One web chat call. */
 async function chatApiReply(action: ChatAction, request: IncomingMessage, chat: ChatDeps, api: ChatApi, limits: ChatLimits): Promise<CallReply> {
-  const call = await (action === 'changes' || action === 'mentions' ? signedByPerson(request, chat, limits[action], limits.strangers) : signedCall(request, chat, limits.calls, TASK_TEXT_ACTIONS.has(action) ? TASK_TEXT_MAX_BODY_BYTES : undefined));
+  const counted = action === 'mentions' ? limits.mentions : limits.changes;
+  const call = await (POLLED.has(action) ? signedByPerson(request, chat, counted, limits.strangers) : signedCall(request, chat, limits.calls, TASK_TEXT_ACTIONS.has(action) ? TASK_TEXT_MAX_BODY_BYTES : undefined));
   if ('reply' in call) return call;
   const { userId } = call;
-  return outcomeReply(await api.handle(action, userId, call.fields), userId);
+  // A header, so that the body of a send stays what every page version sends.
+  const fields = action === 'send' && request.headers['x-mention-line'] === '1' ? { ...call.fields, mentionLine: true } : call.fields;
+  return outcomeReply(await api.handle(action, userId, fields), userId);
 }
 
 /**
@@ -356,6 +363,18 @@ async function feedbackApiReply(request: IncomingMessage, chat: ChatDeps, api: C
   const { userId, fields } = call;
   const { reply } = outcomeReply(await api.feedback({ telegramId: userId, ...namesIn(fields.initData as string) }, fields), userId);
   return { reply };
+}
+
+/** A browser shows a picture or a PDF of its own; a page's script or frame stays out. */
+const DOWNLOAD_CSP = "default-src 'none'; img-src 'self'; object-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'";
+
+/** The file behind a one-time address, for a browser outside the app: whoever holds the address once is let in. */
+async function fileLinkReply(key: string, request: IncomingMessage, chat: ChatDeps | undefined, api: ChatApi | null, limiter: RateLimiter): Promise<Reply> {
+  if (chat === undefined || api === null) return { status: 404, body: PAGES.notFound() };
+  if (request.method !== 'GET') return { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
+  if (!limiter.allow(clientKey(request), timeOf(chat))) return jsonReply(429, { state: 'rate_limited' });
+  const outcome = await api.file(key);
+  return outcome.kind === 'download' ? outcomeReply(outcome, 0).reply : { status: 404, body: PAGES.notFound(), headers: { 'cache-control': 'no-store' } };
 }
 
 /** The one mapping from what a chat call, an upload or a recording came to, to its answer. */
@@ -389,6 +408,11 @@ function outcomeReply(outcome: ChatOutcome | UploadOutcome | VoiceOutcome, userI
     case 'voice_refused': {
       const body = { state: 'voice_refused', reason: outcome.reason };
       return { reply: jsonReply(422, body), userId, file: { ...body, bytes: outcome.bytes } };
+    }
+    case 'download': {
+      const { bytes, type, disposition } = outcome.download;
+      const headers = { 'cache-control': 'no-store', 'content-disposition': disposition, 'content-security-policy': DOWNLOAD_CSP };
+      return { reply: { status: 200, body: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), contentType: type, headers }, userId };
     }
     case 'limit':
       return { reply: jsonReply(200, LIMIT_BODY), userId };
@@ -440,6 +464,11 @@ const CHAT_ASSET_TYPES: Readonly<Record<string, string>> = {
   webp: 'image/webp',
   woff2: 'font/woff2',
 };
+
+/** The key of a question file's one-time address, or null for any other path. It is never logged. */
+function matchFileKey(pathname: string): string | null {
+  return /^\/app\/file\/([A-Za-z0-9_-]{43})$/.exec(pathname)?.[1] ?? null;
+}
 
 /** The Mini App's pages by path, a trailing slash aside, and the file of site/chat each one is. */
 const CHAT_PAGES: Readonly<Record<string, string>> = { '/app': 'index.html', '/app/details': 'details.html' };
@@ -602,7 +631,11 @@ export function createWebHandler(
       const chatAction = matchChat(url.pathname);
       const detailsAction = matchDetails(url.pathname);
       const chatShell = matchChatShell(url.pathname);
-      if (chatShell !== null) {
+      const fileKey = matchFileKey(url.pathname);
+      if (fileKey !== null) {
+        route = 'questionFile';
+        reply = await fileLinkReply(fileKey, request, options.chat, chatApi, limiter);
+      } else if (chatShell !== null) {
         route = chatShell.route;
         reply = options.chat === undefined ? { status: 404, body: PAGES.notFound() } : await chatShellReply(chatShell, request.method, options.siteDir);
       } else if (chatAction !== null || detailsAction !== null) {
@@ -664,7 +697,7 @@ export function createWebHandler(
     if (route === 'chatApi' && chatCall !== undefined) {
       const { file, ...call } = chatCall;
       // An open chat checks for news every few seconds, and the "@" list asks at each pause in typing: a call of either is logged only when it is not answered.
-      if ((call.action !== 'changes' && call.action !== 'mentions') || reply.status !== 200) logger.info({ event: 'chat_request', ...call, ...file, status: reply.status }, 'chat request');
+      if (!POLLED.has(call.action) || reply.status !== 200) logger.info({ event: 'chat_request', ...call, ...file, status: reply.status }, 'chat request');
     } else if (route === 'detailsApi' && chatCall !== undefined) {
       logger.info({ event: 'details_request', ...chatCall, status: reply.status }, 'details request');
     } else if (route === 'page' || route === 'pageApi') {

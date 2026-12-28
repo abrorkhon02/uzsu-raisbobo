@@ -12,7 +12,7 @@ export const LOAD_TOOLS = 'load_tools';
 /** Loads the model may ask for in one turn; none of them costs a round of the step limit. */
 export const MAX_LOADS_PER_TURN = 3;
 
-export const TOOL_GROUPS = ['linear_lists', 'linear_changes', 'status', 'meetings', 'reminders', 'routines', 'polls', 'notion_edit', 'memory', 'details', 'mail', 'google_files', 'code', 'about'] as const;
+export const TOOL_GROUPS = ['linear_lists', 'linear_changes', 'status', 'meetings', 'reminders', 'routines', 'polls', 'notion_edit', 'memory', 'details', 'mail', 'google_files', 'questions', 'code', 'about'] as const;
 export type ToolGroup = (typeof TOOL_GROUPS)[number];
 
 /** The rules of each group for one tier; they travel with the group's tools. */
@@ -102,6 +102,10 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
   search_mail: inGroup('mail', 'search mail'),
   get_mail: inGroup('mail', 'read a mail'),
 
+  ask_people: inGroup('questions', 'ask named people a question and collect their answers'),
+  list_questions: inGroup('questions', 'read the questions asked through Rais and their answers'),
+  change_question: inGroup('questions', 'close, send again or withdraw a question'),
+
   read_google_file: inGroup('google_files', 'read a public Google Docs, Sheets or Slides link'),
   ask_code: inGroup('code', 'answer a question about source code'),
   whats_new: inGroup('about', 'tell what is new in Rais'),
@@ -182,6 +186,8 @@ export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup | null>> = {
   unpin_message: 'polls',
   chat_reminder: 'reminders',
   save_routine: 'routines',
+  ask_people: 'questions',
+  withdraw_question: 'questions',
   send_idea: null,
   meeting_create: 'meetings',
   meeting_update: 'meetings',

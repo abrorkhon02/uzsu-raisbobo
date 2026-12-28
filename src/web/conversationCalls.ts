@@ -8,7 +8,7 @@ import type { ChatOutcome } from './chat';
 import { isMessageId, LIST_MAX, parseConversation, type Conversations } from './conversations';
 
 export interface ConversationCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'memory' | 'notionView' | 'logger' | 'tasks'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'memory' | 'notionView' | 'logger' | 'tasks' | 'questionDesk'>;
   conversations: Conversations;
   now: () => Date;
   /** Whether feedback is on, for the menu of the page. */
@@ -99,6 +99,8 @@ export function conversationCalls({ answer, conversations, now, feedback, holdsK
         return false;
       });
       const tasks = await hasTasks(userId);
+      // The Questions row: for everybody who may ask or be asked, and for anybody else who has a question.
+      const questions = answer.questionDesk !== undefined && (tier.kind !== 'member' || (await store.questions.countAsked(userId, new Date(0))) > 0 || (await store.questions.listOpenFor(userId)).length > 0);
       const threads = rows.filter((row) => row.kind === 'thread').map((row) => row.id);
       const messages = threads.length === 0 ? new Map<string, number>() : await store.countConversationMessages(userId, threads);
       return {
@@ -108,6 +110,7 @@ export function conversationCalls({ answer, conversations, now, feedback, holdsK
           ...(feedback ? { feedback } : {}),
           ...(pages ? { pages } : {}),
           ...(tasks ? { tasks } : {}),
+          ...(questions ? { questions } : {}),
           conversations: rows.map((row) => ({
             ...conversationName(row),
             at: row.lastMessageAt.toISOString(),

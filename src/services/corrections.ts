@@ -92,6 +92,11 @@ function writesOf(payload: ActionPayload): { writes: Write[]; named: boolean } |
       if (payload.of === 'brief') return one('brief');
       if (payload.skill !== null) return one(`routine-of:${payload.skill.id}`);
       return payload.routineId === null ? one(`new-routine:${plain(payload.title)}`, [], true) : one(`routine:${payload.routineId}`);
+    // Each person is a part, so a card for somebody else never takes the place of one by itself.
+    case 'ask_people':
+      return one(`new-question:${plain(payload.text)}`, payload.people.map(({ userId }) => String(userId)), true);
+    case 'withdraw_question':
+      return one(`withdraw-question:${payload.questionId}`);
     case 'send_idea':
       return one(`new-idea:${plain(payload.title)}`, [], true);
     case 'meeting_create':
@@ -186,6 +191,8 @@ function subjectsOf(payload: ActionPayload): string[] {
       return [payload.body];
     case 'chat_reminder':
     case 'notion_append':
+    case 'ask_people':
+    case 'withdraw_question':
       return [payload.text];
     case 'notion_remove_text':
       return payload.blocks.map((block) => block.text);
@@ -364,6 +371,8 @@ function thingOf(step: Step): string | null {
     case 'notion_create_page':
     case 'create_poll':
     case 'chat_reminder':
+    case 'ask_people':
+    case 'withdraw_question':
     case 'send_idea':
     case 'meeting_create':
       return null;

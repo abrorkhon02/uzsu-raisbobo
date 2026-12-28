@@ -376,6 +376,30 @@ describe('uploading a file', () => {
   });
 });
 
+describe('a question with a file of the app', () => {
+  it('hands the file to Telegram with the asker and keeps its id, name, kind and size alone', async () => {
+    const started = await start();
+    const { h } = started;
+    const AMINA = TG.amina.id;
+    const notes = Buffer.from('The stage is on the left.');
+    const fileId = await uploaded(started, AMINA, notes, 'notes.txt');
+    h.model.script(tool('ask_people', { text: 'Do these notes work for you?', people: ['Bek'] }), text('Here is the card.'));
+    await send(started, AMINA, 'ask Bek about these notes', [fileId]);
+
+    expect(h.tg.uploads).toEqual([{ chatId: AMINA, name: 'notes.txt', bytes: notes }]);
+    const [uploadCall] = h.tg.callsOf('sendDocument');
+    expect(uploadCall!.payload).toMatchObject({ caption: 'File for your question', disable_notification: true });
+
+    const card = h.tg.cardsIn(AMINA).at(-1)!;
+    const held = { fileId: expect.stringMatching(/^held-\d+$/) as string, name: 'notes.txt', kind: 'text', size: 25 };
+    const pending = await h.rawStore.getPending(card.buttons[0]!.data!.split(':')[2]!);
+    expect((pending!.payload as { files: unknown[] }).files).toStrictEqual([held]);
+    await h.press(TG.amina, card, 'Send');
+    const [question] = await h.rawStore.questions.listAsked(AMINA);
+    expect(question!.files).toStrictEqual([held]);
+  });
+});
+
 describe('who may upload', () => {
   it('refuses a bad sign-in with the common 403', async () => {
     const started = await start();

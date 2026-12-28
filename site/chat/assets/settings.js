@@ -1,10 +1,10 @@
 // The Settings page: a row for each thing Rais keeps or does for the person, with its state at the end. The page a row
 // opens lies on top of this one, which stays underneath. It holds counts and states only, stored and logged nowhere.
 
-import { el, icon } from './common.js?v=98a0073fd3a5';
-import { movement } from './feedbackShared.js?v=90e878d11005';
-import { mount } from './markdown.js?v=178380f820f3';
-import { whenOf } from './routines.js?v=932970d1be45';
+import { el, icon } from './common.js?v=2f7bc57fc039';
+import { movement } from './feedbackShared.js?v=c2370396022e';
+import { mount } from './markdown.js?v=bd8a839c7102';
+import { whenOf } from './routines.js?v=c26191dd7ce6';
 
 /** Each group with its rows as [name, glyph, label]. */
 const GROUPS = [

@@ -560,6 +560,16 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Ideas, faults and reports for the developer all go through Rais with one card.',
     ],
   },
+  {
+    id: '2026-12-28-2',
+    version: '0.48',
+    date: '2026-12-28',
+    title: 'Questions through Rais',
+    items: [
+      'Leaders, execs and officers can ask several people something through Rais, with files, and get all answers in one list.',
+      'Whoever is asked replies in Telegram or taps Answer; only the person who asked reads the answer.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

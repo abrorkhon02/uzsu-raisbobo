@@ -1,7 +1,7 @@
 // Voice messages in the chat: the recording of the microphone, the pill it runs in, the bubble it becomes, its player
 // and the one upload request. The chat only wires these together.
 
-import { el, icon } from './common.js?v=98a0073fd3a5';
+import { el, icon } from './common.js?v=2f7bc57fc039';
 import { pillMotion } from './motion.js?v=ffc0f527e727';
 
 /** The types asked for, in this order; the first one the browser records is used. */

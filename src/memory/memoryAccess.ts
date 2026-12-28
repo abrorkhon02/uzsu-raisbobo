@@ -125,7 +125,8 @@ export class MemoryAccess {
   async readsAll(personId: number, rank: AnswerRank, chatIds: readonly number[], log?: LookupLog): Promise<boolean> {
     if (chatIds.length === 0) return true;
     const { chats } = await this.scope(askerAt(personId, rank), personId, { fresh: true, only: chatIds, ...(log === undefined ? {} : { log }) });
-    return chatIds.every((id) => chats.includes(id));
+    // A person's own chat stays theirs to read also while memory stores nothing of it.
+    return chatIds.every((id) => chats.includes(id) || (id === personId && this.excluded(id)));
   }
 
   /**

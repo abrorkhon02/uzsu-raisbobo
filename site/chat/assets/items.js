@@ -3,9 +3,9 @@
 import { numbered } from './steps.js?v=e169a2903f80';
 
 /** The asker's own words that go out as they stand: never cut. */
-const SENT = new Set(['add_comment', 'chat_reminder', 'send_idea']);
+const SENT = new Set(['add_comment', 'chat_reminder', 'ask_people', 'send_idea']);
 /** What takes something away names its act on the button, which is red. */
-const TAKES = { meeting_cancel: 'Cancel meeting', forget_message: 'Delete', unpin_message: 'Remove', close_poll: 'Close poll', linear_remove: 'Remove', linear_suspend: 'Suspend', linear_cancel_invite: 'Cancel invite' };
+const TAKES = { meeting_cancel: 'Cancel meeting', forget_message: 'Delete', unpin_message: 'Remove', close_poll: 'Close poll', linear_remove: 'Remove', linear_suspend: 'Suspend', linear_cancel_invite: 'Cancel invite', withdraw_question: 'Withdraw' };
 /** What a card about somebody's Linear access did, in the word of its button. */
 export const ACCESS_DONE = { linear_remove: 'Removed', linear_suspend: 'Suspended', linear_reactivate: 'Back in', linear_cancel_invite: 'Invite canceled' };
 
@@ -41,12 +41,12 @@ export const metaOf = (part) => {
 };
 export const yesOf = (kind) => TAKES[kind];
 /** What the button that runs a card says. */
-export const sayOf = (kind) => TAKES[kind] ?? (kind === 'send_idea' ? 'Send' : kind === 'linear_reactivate' ? 'Let back in' : 'Do it');
+export const sayOf = (kind) => TAKES[kind] ?? (kind === 'send_idea' || kind === 'ask_people' ? 'Send' : kind === 'linear_reactivate' ? 'Let back in' : 'Do it');
 /** A press on these takes words off a page or changes them, so every one of them stands on the card. */
 const EDITS = new Set(['notion_remove_text', 'notion_change_text']);
 export const uncut = (kind, part) => SENT.has(kind) || EDITS.has(kind) || part.what.startsWith('Comment');
 export const iconOf = (kind, part) => {
-  if (kind === 'chat_reminder') return 'msg';
+  if (kind === 'chat_reminder' || kind === 'ask_people') return 'msg';
   if (ACCESS_DONE[kind] !== undefined) return 'person';
   if (kind.startsWith('meeting') || kind === 'set_due_date' || (kind === 'linear_batch' && part.facts.some((fact) => fact.label === 'Due') && !part.what.startsWith('New'))) return 'date';
   return kind.startsWith('notion') || kind === 'add_comment' || kind === 'save_fact' || kind === 'forget_message' || part.what.startsWith('Comment') ? 'note' : 'create';

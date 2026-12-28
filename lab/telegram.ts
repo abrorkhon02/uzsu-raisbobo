@@ -274,6 +274,11 @@ export class LabTelegram {
     return Promise.resolve(bytes);
   };
 
+  /** Holds a file of the invented past under this id, as one somebody once sent. */
+  keep(id: string, bytes: Uint8Array): void {
+    this.files.set(`files/${id}`, bytes);
+  }
+
   file(id: string): Uint8Array | undefined {
     return this.files.get(`files/${id}`);
   }
@@ -399,10 +404,21 @@ export class LabTelegram {
     const body = Buffer.concat(chunks);
     const type = request.headers['content-type'] ?? '';
     if (!type.startsWith('multipart/')) return body.byteLength === 0 ? {} : (JSON.parse(body.toString('utf8')) as Payload);
-    const form = await new Response(body, { headers: { 'content-type': type } }).formData();
+    // The parser wants a space after each ";" of a part's header and a quoted file name; the bot's library writes neither.
+    const spaced = body
+      .toString('latin1')
+      .replace(/^content-disposition:form-data;name=("[^"\r\n]*")(?:;filename=([^\r\n]*))?$/gim, (_line, name: string, file?: string) => `content-disposition: form-data; name=${name}${file === undefined ? '' : `; filename="${file.replace(/^"|"$/g, '')}"`}`);
+    const form = await new Response(Buffer.from(spaced, 'latin1'), { headers: { 'content-type': type } }).formData();
     const fields: Payload = {};
     for (const [name, value] of form) {
       fields[name] = typeof value === 'string' ? value : { name: value.name, type: value.type, bytes: new Uint8Array(await value.arrayBuffer()) };
+    }
+    // And it sends a file as a part of its own, which the field names.
+    for (const [name, value] of Object.entries(fields)) {
+      if (typeof value !== 'string' || !value.startsWith('attach://')) continue;
+      const part = value.slice('attach://'.length);
+      fields[name] = fields[part];
+      delete fields[part];
     }
     return fields;
   }

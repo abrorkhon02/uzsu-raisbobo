@@ -367,6 +367,7 @@ async function main(): Promise<void> {
   // No tick at the start: a word written while the bot was down must first be read, or a recap above it would be edited.
   const stopRecaps = recaps === null ? null : scheduleEvery(logger, 'app_recaps', RECAP_TICK_MS, () => recaps.tick());
   const stopFeedback = feedback === null ? null : scheduleEvery(logger, 'feedback', FEEDBACK_TICK_MS, () => feedback.tick(), { runNow: true });
+  const stopQuestions = scheduleEvery(logger, 'questions', 60_000, () => app.questions.tick(), { runNow: true });
   const stopIdeasDigest =
     ideasOwner === null
       ? (): void => {}
@@ -436,6 +437,7 @@ async function main(): Promise<void> {
     stopFeedback?.();
     stopRecaps?.();
     stopIdeasDigest();
+    stopQuestions();
     stopConversationSweep();
     stopPagesPurge();
     void web?.close().catch((error: unknown) => logError(logger, error, 'http_close_failed'));

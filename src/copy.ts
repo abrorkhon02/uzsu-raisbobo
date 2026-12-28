@@ -4,6 +4,7 @@ import { formatNoteDate, noteByVersion, PATCH_NOTES, type PatchNote } from './pa
 import { ROUTINES_KEPT_MAX, ROUTINES_MAX } from './skills/types';
 import type { ToolName } from './tools/definitions';
 import type { PlaceReason } from './tools/peopleCards';
+import type { LeftOut } from './questions/types';
 import { priorityLabel } from './linear/types';
 import { escapeHtml, TELEGRAM_MAX_TEXT, truncate, visibleLength, type Pick } from './text';
 import { MAX_IMAGE_BYTES, MAX_PDF_BYTES, MAX_TEXT_FILE_BYTES } from './model/files';
@@ -723,6 +724,9 @@ export function statusToolVerbs(tool: string): readonly string[] {
     case 'get_mail':
       return mailVerbs;
     case 'find_people':
+    case 'ask_people':
+    case 'list_questions':
+    case 'change_question':
       return peopleVerbs;
     default:
       return tool.startsWith('notion_') ? notionVerbs : statusVerbs;
@@ -773,6 +777,9 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   mention_people: 'Mention people',
   open_my_details: 'Open the details form',
   list_missing_details: 'Look up missing details',
+  ask_people: 'Prepare a question',
+  list_questions: 'Read the questions and their answers',
+  change_question: 'Change a question',
   propose_idea: 'Prepare a message for the developer',
   propose_feedback: 'Prepare the feedback card',
   set_reminder: 'Prepare a reminder',
@@ -1020,6 +1027,83 @@ export function whatsNewPageFromCallback(data: string, notes: readonly PatchNote
 /** The buttons of a card that offers to send an idea to the developer. */
 export const IDEA_SEND_BUTTON = 'Send';
 export const IDEA_LATER_BUTTON = 'Not now';
+
+/** The buttons of the card of a question to people. */
+export const QUESTION_SEND_BUTTON = 'Send';
+export const QUESTION_SKIP_BUTTON = 'Skip';
+
+/** The status line of a question card that has ended. */
+export const questionStatus = {
+  done: (people: number): string => `Question sent to ${people} ${people === 1 ? 'person' : 'people'}.`,
+  failed: '⚠️ Not sent. Ask again.',
+  interrupted: '⚠️ Interrupted, it may have been sent. Check before asking again.',
+  /** Why a press sent nothing. */
+  rejected: {
+    question_not_allowed: '⚠️ Not sent. You can no longer ask everyone on this card. Ask again.',
+    question_unchecked: '⚠️ Not sent. Who you may ask could not be checked. Ask again.',
+    question_daily: '⚠️ Not sent. You have sent all your questions for today.',
+    question_full: '⚠️ Not sent. Somebody on this card has too many open questions. Ask again without them.',
+    question_gone: '⚠️ Nothing to withdraw, the question is gone already.',
+  },
+  /** The card that withdraws a question. */
+  withdraw: {
+    done: 'Question withdrawn.',
+    failed: '⚠️ Not withdrawn. Ask again.',
+    interrupted: '⚠️ Interrupted, it may be withdrawn already. Check before asking again.',
+  },
+} as const;
+
+/** The card that withdraws a question, and its buttons. */
+export const withdrawCard = {
+  header: 'Withdraw this question?',
+  what: 'Withdraw a question',
+  note: 'Its answers are deleted and the messages taken back.',
+  yes: 'Withdraw',
+  no: 'Keep',
+} as const;
+
+/** A line for each person or file a question card leaves out. */
+export function questionLeftOut(one: LeftOut): string {
+  switch (one.why) {
+    case 'self':
+      return 'You cannot ask yourself';
+    case 'unreachable':
+      return `Not reachable: ${one.name}`;
+    case 'not_allowed':
+      return `You cannot ask ${one.name}`;
+    case 'full':
+      return `${one.name} has ${one.open} open questions`;
+    case 'file_too_big':
+      return `Larger than 20 MB: ${one.name}`;
+    case 'file_refused':
+      return `Telegram refused the file: ${one.name}`;
+  }
+}
+
+/** The messages of a question in Telegram. */
+export const questionCopy = {
+  sign: '💬',
+  label: 'Question',
+  from: 'from',
+  fromYou: 'from you',
+  answer: 'Answer',
+  open: 'Open',
+  fileCaption: 'File for your question',
+  answerFileCaption: 'File for your answer',
+  withdrawn: 'Question withdrawn',
+  /** What somebody who replied with an answer reads back. */
+  answerSent: (asker: string): string => `Answer sent to ${asker}`,
+  answerChanged: 'Answer changed',
+  closed: 'This question is closed',
+  notAnAnswer: 'That is not an answer. Reply with text, a photo, a document or a voice message.',
+  notSaved: 'Not saved. Send it again.',
+  filesLeftOut: (kept: number): string => `Only the first ${kept} files were taken.`,
+  waiting: (count: number): string => `${count} questions wait for you`,
+  someone: 'Somebody',
+  noAnswer: (names: string): string => `No answer: ${names}`,
+  notReached: (names: string): string => `Not reached: ${names}`,
+  files: (count: number): string => `${count} ${count === 1 ? 'file' : 'files'}`,
+} as const;
 
 /** The message in the private chat about what was asked in the Mini App. */
 export const recapCopy = {

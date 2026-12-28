@@ -96,6 +96,13 @@ export const drawnFromChats = ({ sourceChatIds = [], originChatId }: Pick<Answer
 /** The chats and the group an answer is bound to, as its row and its page name them. */
 export type BoundTo = Pick<AnswerOrigins, 'sourceChatIds' | 'originChatId'>;
 
+/**
+ * What an answer drawn from what only its asker reads is bound to: the asker's own private chat with Rais, which no
+ * other binding names. Such an answer is theirs alone, as is whatever is made of it: it is never posted.
+ */
+export const onlyFor = (userId: number): BoundTo => ({ sourceChatIds: [userId] });
+export const staysWith = (userId: number, sourceChatIds: readonly number[] | undefined): boolean => sourceChatIds?.includes(userId) === true;
+
 /** What an answer drawn from all of these is bound to. A row and a page name one group: callers join no two different ones. */
 export function joinOrigins(...all: readonly (BoundTo | undefined)[]): BoundTo {
   const sourceChatIds = [...new Set(all.flatMap((each) => each?.sourceChatIds ?? []))];

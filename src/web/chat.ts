@@ -18,7 +18,7 @@ import { shownSources, type ShownSources } from '../format/sources';
 import { logError } from '../logger';
 import { parsePicks } from '../mentions/picks';
 import { isPageId, pageEnd, pageExpired, pageLink } from '../pages/answerPages';
-import { CLOSED_ANSWER_LINE, drawnFromChats, judgeOrigins, newDecision, originsJudge, type Decision } from '../pages/pageAccess';
+import { CLOSED_ANSWER_LINE, drawnFromChats, judgeOrigins, newDecision, originsJudge, staysWith, type Decision } from '../pages/pageAccess';
 import { messageOrigins, rowOrigins } from '../memory/chatMemory';
 import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, MentionPick, PageOrigin, PageQuote, StoredSource } from '../store/types';
 import { isLong } from '../pages/wholeAnswers';
@@ -43,6 +43,7 @@ import { noteCalls, type NoteAction } from './noteCalls';
 import { isSettingsAction, settingsCalls, type SettingsAction } from './settingsCalls';
 import { isLinkAction, linkCalls, type LinkAction } from './linkCalls';
 import { isPageAction, pageCalls, type PageAction } from './pageCalls';
+import { isQuestionAction, questionCalls, type Download, type QuestionAction } from './questionCalls';
 import { isTaskAction, taskCalls, type TaskAction } from './taskCalls';
 import { taskEdits } from './taskEdits';
 import { shownAnswers, type ShownAnswer } from './shownAnswers';
@@ -61,17 +62,19 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | SettingsAction | TaskAction | PageAction | LinkAction | ConversationAction | NoteAction;
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | SettingsAction | TaskAction | PageAction | LinkAction | ConversationAction | NoteAction | QuestionAction;
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, a note whose text breaks a rule, or a malformed request. */
 /** Nothing can be decided or run now. `crowded`: the person has RUNNING_MAX turns running already. */
 export type Busy = { kind: 'busy'; crowded?: true };
-export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | Busy | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'note_refused'; reason: NoteTextProblem } | { kind: 'bad_request' };
+export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | Busy | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'note_refused'; reason: NoteTextProblem } | { kind: 'bad_request' } | { kind: 'download'; download: Download };
 
 export interface ChatApi {
   handle(action: ChatAction, userId: number, body: Record<string, unknown>): Promise<ChatOutcome>;
   /** The call of the feedback pages. Apart from the others, since nothing may be logged of it but its status. */
   feedback(sender: Sender, body: Record<string, unknown>): Promise<ChatOutcome>;
+  /** The file behind the one-time address of a question's file. */
+  file(key: string): Promise<ChatOutcome>;
   /** Takes one file for a later send of the same person. */
   upload(userId: number, input: UploadInput): Promise<UploadOutcome>;
   /** Transcribes one recording for a later send of the same person and client id. */
@@ -112,6 +115,10 @@ export const TASK_WRITE_HOUR_LIMIT = 100;
 const HOUR_MS = 60 * 60 * 1000;
 /** Searches for a person, looks with an access key and changes of cases one person may make on the feedback pages within LIMIT_WINDOW_MS. */
 export const FEEDBACK_LIMIT = 60;
+/** Answers, ends, resends and card changes of questions one person may make within LIMIT_WINDOW_MS. */
+export const QUESTION_LIMIT = 60;
+/** Files of questions one person may read or open within LIMIT_WINDOW_MS. */
+export const QUESTION_FILE_LIMIT = 200;
 /** Conversations of one person, the main chat included, in which a turn may run at once. */
 export const RUNNING_MAX = 3;
 const LIMIT_WINDOW_MS = 10 * 60 * 1000;
@@ -153,6 +160,8 @@ interface ReplayEntry {
 
 /** One turn to start: its question, and what the replay entry keeps of the send. */
 interface Turn {
+  /** The page of this send draws the line about waiting questions. */
+  drawsMention: boolean;
   key: string;
   userId: number;
   clientId: string;
@@ -311,6 +320,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const mayFeedback = perPerson(FEEDBACK_LIMIT);
   const conversations = new Conversations(answer, now);
   const waiting = new WaitingFiles(() => now().getTime());
+  const mayQuestion = perPerson(QUESTION_LIMIT);
+  const mayQuestionFile = perPerson(QUESTION_FILE_LIMIT);
+  const questions = questionCalls({ answer, waiting, now, mayChange: (userId) => mayQuestion(userId, now().getTime()), mayRead: (userId) => mayQuestionFile(userId, now().getTime()) });
   const voices = new HeldVoices(() => now().getTime());
 
   /** The client id of the send each row came from, by "<user>:<row>", oldest first: a page that lost the reply finds its send again. */
@@ -426,10 +438,10 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     return page?.kind === 'summary' ? { reply: kept, summary: page } : { reply: kept, ...quoted };
   };
 
-  const runSend = ({ key, userId, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, quoted, othersText, reply, change, carried, picks, voice }: Turn): Promise<SentTurn> => {
+  const runSend = ({ key, userId, drawsMention, clientId, text, claim, held, conversationId, start, thread, pageId, followed, followUp, quoted, othersText, reply, change, carried, picks, voice }: Turn): Promise<SentTurn> => {
     // The work of the turn leaves the board when it ends, so the steps are taken from its own status for the response.
     const live = answer.work.open(userId, conversationId);
-    const sent = answerTurn(answer, { live, userId, conversationId, ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, picks, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }), ...(reply !== undefined && 'page' in reply ? { pageQuote: reply } : {}), ...(quoted === undefined ? {} : { quoted }), ...(othersText ? { othersText: true as const } : {}), ...(change === undefined ? {} : { change }) }).then((result): SentTurn => {
+    const sent = answerTurn(answer, { live, userId, conversationId, ...(drawsMention ? { drawsMention: true as const } : {}), ...(start === undefined ? {} : { start }), ...(thread ? { thread: true as const } : {}), senderName: '', text, claim, files: held.files, picks, onRow: (messageId) => cameFrom(userId, clientId, messageId), ...(voice ? { voice: true as const } : {}), ...(followUp === undefined ? {} : { followUp }), ...(carried === undefined ? {} : { reply: carried }), ...(reply !== undefined && 'page' in reply ? { pageQuote: reply } : {}), ...(quoted === undefined ? {} : { quoted }), ...(othersText ? { othersText: true as const } : {}), ...(change === undefined ? {} : { change }) }).then((result): SentTurn => {
       const steps = live.steps();
       return steps === undefined ? result : { ...result, steps };
     });
@@ -586,7 +598,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const start = asked.replayed !== undefined ? asked.start : 'start' in target ? { ...target.start, title: target.title ?? conversationTitle(asked.text) } : undefined;
     let result: SentTurn;
     try {
-      result = await (asked.replayed ?? runSend({ key, userId, clientId, text: asked.text, claim: asked.claim, held: asked.held, conversationId, start, thread: origin !== undefined, pageId: followedPage, followed, followUp, quoted, othersText: named?.othersText === true && carried?.quote !== undefined, reply, change, carried, picks, voice }));
+      result = await (asked.replayed ?? runSend({ key, userId, drawsMention: body.mentionLine === true, clientId, text: asked.text, claim: asked.claim, held: asked.held, conversationId, start, thread: origin !== undefined, pageId: followedPage, followed, followUp, quoted, othersText: named?.othersText === true && carried?.quote !== undefined, reply, change, carried, picks, voice }));
     } catch (error) {
       // A caller who lost access gets the refusal, not the server error of the turn that failed on the way.
       if ((await answer.access.tier(userId, { fresh: true })).kind === 'none') return { kind: 'refused' };
@@ -662,6 +674,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
               },
         // No answer to stand under: the notes were changed all the same.
         ...(answerRow === null ? memory : {}),
+        ...(answerRow === null || result.mention === undefined ? {} : { mention: result.mention }),
         ...(result.dropped === undefined ? {} : { dropped: result.dropped }),
         ...(result.notice === undefined ? {} : { notice: result.notice }),
         ...(result.steps === undefined ? {} : { steps: result.steps }),
@@ -1006,6 +1019,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
     const sourceChats = [...new Set([...(row.sourceChatIds ?? []), ...(page?.sourceChatIds ?? []), ...(conversation.origin?.sourceChatIds ?? [])])];
     // It goes out only while its poster may read all of those chats and is in the group whose page it was drawn from.
     const originChatId = record.answerOriginChatId ?? page?.originChatId ?? conversation.origin?.originChatId;
+    // Drawn from what only its asker reads, such as other people's answers: it goes to nobody else.
+    if (staysWith(userId, sourceChats)) return { kind: 'refused' };
     const verdict = await judgeOrigins(access, userId, { rank, sourceChatIds: sourceChats, originChatId }, reads);
     if (verdict !== 'open') return { kind: verdict === 'unknown' ? 'busy' : 'refused' };
     /** Whether a poster holding `kind` may post this answer into the target group. */
@@ -1109,7 +1124,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         userId,
         input,
       ),
+    file: (key) => questions.openLink(key),
     async handle(action, userId, body) {
+      if (isQuestionAction(action)) return questions.calls[action](userId, body);
       if (action === 'unload') return unload(userId, body);
       if (action === 'send') return send(userId, body);
       if (action === 'history') return history(userId, body);

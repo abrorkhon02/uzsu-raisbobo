@@ -1,8 +1,8 @@
 // Quoting an answer, shared by the chat and the answer page: the pop-up over selected words, the bar above the field, and
 // the plain text of a full answer, in which a quote is a place (start and end) wherever its words may not be stored.
 
-import { el, icon } from './common.js?v=98a0073fd3a5';
-import { cards } from './markdown.js?v=178380f820f3';
+import { el, icon } from './common.js?v=2f7bc57fc039';
+import { cards } from './markdown.js?v=bd8a839c7102';
 import { MAX_QUOTE_CHARS } from './handoff.js?v=a2e088128397';
 
 const EDGE = 8;

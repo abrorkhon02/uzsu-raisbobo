@@ -1,12 +1,12 @@
 // The Pages part: the Notion pages of the person's branches. The front with its search, and on top of it the groups,
 // and the pages, each over the one it was opened from. Nothing of it is stored or logged.
 
-import { el, icon } from './common.js?v=98a0073fd3a5';
-import { dayOf, movement } from './feedbackShared.js?v=90e878d11005';
-import { linkOf, openLink } from './links.js?v=1d2b670e0d79';
-import { mount } from './markdown.js?v=178380f820f3';
-import { pageAsk } from './pageAsk.js?v=5ff2f5a2cc0b';
-import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=855a6d1d701b';
+import { el, icon } from './common.js?v=2f7bc57fc039';
+import { dayOf, movement } from './feedbackShared.js?v=c2370396022e';
+import { linkOf, openLink } from './links.js?v=f77ae4bfa27e';
+import { mount } from './markdown.js?v=bd8a839c7102';
+import { pageAsk } from './pageAsk.js?v=4b99fb4e5357';
+import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=a23ba26f933a';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;

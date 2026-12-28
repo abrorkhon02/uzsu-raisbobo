@@ -46,6 +46,15 @@ const PAGE_START = /^n_([0-9a-f]{32})$/;
 const TASK_START = /^t_([a-z0-9-]+)_([A-Z0-9]+-\d+)$/;
 const START_MAX = 64;
 
+const QUESTION_START = /^question-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+
+/** What a start value of the questions names: the list, or one question by its `id`; null for any other value. */
+export function startQuestion(value) {
+  if (value === 'questions') return {};
+  const found = typeof value === 'string' ? QUESTION_START.exec(value) : null;
+  return found === null ? null : { id: found[1] };
+}
+
 /** The address of what a start value names, made of the value alone; null for any other value. */
 export function startAddress(value) {
   if (typeof value !== 'string' || value.length > START_MAX) return null;

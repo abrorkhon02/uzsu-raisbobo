@@ -3,53 +3,55 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import './press.js?v=28a8f0ff262c';
-import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=98a0073fd3a5';
-import { cut, TEXT_MAX } from './formSheet.js?v=1016fe2b5df2';
-import { skillSheet } from './skillSheet.js?v=6375fbf455f6';
-import { linkOf, linkQuestion, openLink } from './links.js?v=1d2b670e0d79';
-import { linkChoice } from './linkChoice.js?v=9d62de6df891';
-import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=178380f820f3';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=7b35ae68c35e';
-import { sourceLayers, sourceRow } from './sources.js?v=d6f0bc3e8c82';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=5ca4893cb3c4';
+import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=2f7bc57fc039';
+import { cut, TEXT_MAX } from './formSheet.js?v=1ad84c877807';
+import { skillSheet } from './skillSheet.js?v=5338f200d648';
+import { linkOf, linkQuestion, openLink } from './links.js?v=f77ae4bfa27e';
+import { linkChoice } from './linkChoice.js?v=bf5c4744f776';
+import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=bd8a839c7102';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=267401d57e76';
+import { sourceLayers, sourceRow } from './sources.js?v=03f648bb7bea';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=2dbdaa3ddb73';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
-import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uuid } from './files.js?v=91b9aa0c88b3';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=bedcff5934eb';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=ffc0f527e727';
-import { longTexts } from './fold.js?v=f8da5f9f7788';
-import { messageJump, startAddress, takePlace, takeSettings, takeTarget } from './launchPlace.js?v=6506f625a2e2';
+import { longTexts } from './fold.js?v=9c9b07427aa1';
+import { messageJump, startAddress, startQuestion, takePlace, takeSettings, takeTarget } from './launchPlace.js?v=751a980178f8';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
-import { attachMenu, trayDrawing } from './attach.js?v=b5fae60f509d';
-import { pictureViewer } from './viewer.js?v=9b3ad380afe5';
-import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=1b0e19f225c3';
-import { memoryPage } from './notes.js?v=85d39fd7c265';
-import { settingsPage } from './settings.js?v=e76c6ce0a5b9';
-import { pagesPage } from './pages.js?v=3ebc5cfdf470';
-import { tasksPage } from './tasks.js?v=6c9ee928c915';
-import { remindersPage, routinesPage } from './routines.js?v=932970d1be45';
-import { examplesPage, skillsPage } from './skills.js?v=3c2ecb852ff7';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=0629ba0dbd78';
-import { briefBlocks, isBrief } from './brief.js?v=88a3fc850497';
-import { feedbackForm } from './feedbackForm.js?v=4b0b383b04fb';
-import { feedbackCases } from './feedbackCases.js?v=0e4b2e089bfd';
-import { chatCalls, conversationStore } from './conversations.js?v=de2af5542cc9';
-import { threadViews } from './thread.js?v=e5ba516d4de8';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=b1abdcc7d6b9';
+import { attachMenu, trayDrawing } from './attach.js?v=28714cb86122';
+import { pictureViewer } from './viewer.js?v=db16fd3cfab7';
+import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=c4de32aee0e8';
+import { memoryPage } from './notes.js?v=50ec9e3750b7';
+import { settingsPage } from './settings.js?v=3ba9ad253494';
+import { pagesPage } from './pages.js?v=c5c829ed5c85';
+import { tasksPage } from './tasks.js?v=4a2643e89bad';
+import { remindersPage, routinesPage } from './routines.js?v=c26191dd7ce6';
+import { examplesPage, skillsPage } from './skills.js?v=04504a157e2b';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=d98965487e0e';
+import { briefBlocks, isBrief } from './brief.js?v=a8d07d4bfaa3';
+import { feedbackForm } from './feedbackForm.js?v=2a1ed264fbda';
+import { feedbackCases } from './feedbackCases.js?v=67bf14743d5a';
+import { questionCards } from './questionCard.js?v=ebfab791ac1b';
+import { questionsPage } from './questions.js?v=e8c834b31f7c';
+import { chatCalls, conversationStore } from './conversations.js?v=3e4684da8ba6';
+import { threadViews } from './thread.js?v=07dc30b75a19';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=5fe3298ddbe2';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=5e37c90b516a';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=8e579a0b582b';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=46fc2a981469';
+import { DELETE_FAILED, navigation } from './menu.js?v=1e4c19a11b97';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=7c950db9a152';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=896e3854de36';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=b0f90fbff778';
-import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=908f04a7ad34';
+import { cardsView } from './cards.js?v=9dcfb3f1a9b9';
+import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=ac8f291b155f';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=b8e30dd3280d';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=10d0f60776e7';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
-export { icon } from './common.js?v=98a0073fd3a5';
-export { quoteOf } from './quote.js?v=5ca4893cb3c4';
+export { icon } from './common.js?v=2f7bc57fc039';
+export { quoteOf } from './quote.js?v=2dbdaa3ddb73';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -140,6 +142,19 @@ function isRow(value) {
     typeof value.markdown === 'string'
   );
 }
+
+/** The line about waiting questions a send's answer may bring, for under that answer; null for none. */
+function mentionOf(value) {
+  if (typeof value?.text !== 'string' || typeof value.label !== 'string' || startQuestion(value.target) === null) return null;
+  // The sign of Telegram gives way to the app's own.
+  return { text: value.text.replace(/^💬\s*/u, ''), label: value.label, target: value.target };
+}
+
+/** It stands for this visit only, as the day's one mention was taken with it. */
+const mentionLine = ({ mention }) =>
+  mention === undefined
+    ? []
+    : [el('div', { class: 'qmention' }, icon('chat', 18, '2'), el('p', null, mention.text), el('button', { class: 'mb sec', type: 'button', 'data-action': 'q-mention', 'data-id': mention.target }, mention.label))];
 
 function rowFrom(value) {
   const row = { id: value.id, role: value.role, at: value.at, markdown: value.markdown };
@@ -1060,12 +1075,14 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const answered = isRow({ ...body.answer, role: 'rais' });
     // What the turn did before its answer is a row of its own above it, as in the history.
     const replies = [body.told, body.answer].map((row) => ({ ...row, role: 'rais' })).filter(isRow);
+    const mentioned = mentionOf(body.mention);
+    const answerRow = (value) => (mentioned !== null && value.id === body.answer?.id ? { ...rowFrom(value), mention: mentioned } : rowFrom(value));
     // A check may have read this send already, after a lost reply or on a retry: its rows never show twice.
     const known = answered && state.rows.some((row) => row.id === body.answer.id);
     const stored = new Set([body.question.id, ...replies.map((row) => row.id)]);
-    const drawn = state.rows.filter((row) => !stored.has(row.id)).flatMap((row) => (row.id === localId ? [answeredPicks({ id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...(row.skill === undefined ? {} : { skill: row.skill }), ...reaction }, mentions, body.question.mentions, body.dropped), ...replies.map(rowFrom)] : [row]));
+    const drawn = state.rows.filter((row) => !stored.has(row.id)).flatMap((row) => (row.id === localId ? [answeredPicks({ id: body.question.id, localId, role: 'user', at: body.question.at, markdown: voice?.words ?? text, ...(voice === undefined ? {} : { voice }), ...(row.files?.length > 0 ? { files: row.files } : {}), ...(row.reply === undefined ? {} : { reply: row.reply }), ...(row.skill === undefined ? {} : { skill: row.skill }), ...reaction }, mentions, body.question.mentions, body.dropped), ...replies.map(answerRow)] : [row]));
     // A reload of the chat meanwhile may have taken the bubble; its answer shows all the same.
-    if (rowOf(localId) === undefined) drawn.push(...replies.map(rowFrom));
+    if (rowOf(localId) === undefined) drawn.push(...replies.map(answerRow));
     // With no answer, what was noted is shown at the question.
     const noted = body.answer === null ? memoryOf(body.memory) : [];
     const held = noted.length === 0 ? drawn : drawn.map((row) => (row.id === body.question.id ? { ...row, noted } : row));
@@ -2217,7 +2234,7 @@ function messageNodes(state, ctx, options) {
       place(spots.after.get(row.id));
     } else {
       const actions = actsBar(row, state, options);
-      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, { ...options, question: asked }), ...chip, ...memoryLines(row), ...(actions === null ? [] : [actions]));
+      nodes.push(...(state.plans ?? []).filter((plan) => plan.before === row.id).map(PLAN), answerBubble(row, state, { ...options, question: asked }), ...mentionLine(row), ...chip, ...memoryLines(row), ...(actions === null ? [] : [actions]));
       place(spots.after.get(row.id));
     }
   }
@@ -2678,8 +2695,9 @@ function boot() {
   const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, skills: mention.skillList() });
   /** The images a mounted tree may load: the avatar and the pictures the chat holds. */
   const sources = () => [AVATAR_SRC, ...(chat === null ? [] : allFiles(chat.state)).flatMap((file) => (file.url === undefined ? [] : [file.url]))];
-  const build = (nodes) => {
-    const allowed = sources();
+  /** `more` are pictures another page holds, as the viewer is given them. */
+  const build = (nodes, more = []) => {
+    const allowed = [...sources(), ...more];
     return nodes.map((node) => mountTree(document, node, allowed));
   };
   const reduced = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
@@ -3118,6 +3136,22 @@ function boot() {
     }
     return view;
   };
+  /** An upload for a question belongs to no conversation. */
+  const questionUpload = uploadRequest(webApp?.initData ?? '');
+  /** What a waiting question card can be changed in. */
+  const cardQuestions = questionCards({
+    root,
+    api: calls,
+    upload: questionUpload,
+    reduced,
+    webApp,
+    say,
+    changed: () => watch.check(),
+    moved: () => {
+      holdPage?.();
+      syncBack?.();
+    },
+  });
   /** The action cards of each conversation, kept the same way: a chat never shows those of another. */
   const actions = new WeakMap();
   const actionsOf = () => {
@@ -3133,6 +3167,8 @@ function boot() {
         // An answered card gives way by a timer, also once another chat is on screen.
         moved: (change) => (own === chat ? rearrange(change) : change()),
         act: {
+          questionBody: (card, off) => cardQuestions.node(card, off, own.typeOnCard),
+          questionKind: () => cardQuestions.kind(),
           press: (ids, how) => {
             void own.press(ids, how);
             watch.hurry();
@@ -4722,6 +4758,31 @@ function boot() {
     focusElse: toMenuButton,
   });
 
+  const questions = questionsPage({
+    root,
+    behind: underPages,
+    home,
+    initData: webApp?.initData ?? '',
+    api: calls,
+    upload: questionUpload,
+    viewer,
+    reduced,
+    webApp,
+    toast: { tell: (words, options) => menu?.tell(words, options) },
+    say,
+    opened: () => {
+      closeSmall();
+      clear(questions);
+    },
+    // The row in the menu shows whether Questions is open.
+    moved: () => {
+      menu?.draw();
+      pageMoved();
+    },
+    focusElse: toMenuButton,
+    changed: () => watch.check(),
+  });
+
   /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */
   const notes = memoryPage({
     root,
@@ -4870,7 +4931,7 @@ function boot() {
     if (globalThis.matchMedia?.('(pointer:fine)').matches === true) text.focus({ preventScroll: true });
   };
   /** The full pages over the chat, the upper first: Escape and Telegram's Back go through them in this order. */
-  const fullPages = [feedback, cases, notes, routines, reminders, myTasks, ownSkills, canDo, notionPages, settings];
+  const fullPages = [feedback, cases, notes, routines, reminders, questions, myTasks, ownSkills, canDo, notionPages, settings];
   const pageOpen = () => fullPages.some((page) => page.isOpen());
   /**
    * Opening one page closes the others, but for Settings, which stays underneath until the way leads out of it. False
@@ -4899,6 +4960,19 @@ function boot() {
       if (clear(null, () => taskList.open())) myTasks.open();
     },
     count: () => (myTasks.answer()?.state === 'ok' ? myTasks.answer().open : null),
+  };
+  /** The Questions row of the side menu. */
+  const questionList = {
+    isOpen: () => questions.isOpen(),
+    open: () => {
+      if (clear(null, () => questionList.open())) questions.open();
+    },
+  };
+  /** A question or the list, as a link of Telegram or the line under an answer names it; `from` gets the focus back. */
+  const openQuestion = (target, from) => {
+    if (!clear(null, () => openQuestion(target, from))) return;
+    if (target.id === undefined) questions.open();
+    else questions.openOne(target.id, from);
   };
   /** The page a question quoted, over the chat at those words. */
   const openQuoted = (from) => {
@@ -5021,7 +5095,7 @@ function boot() {
       if (store.hasTasks()) void myTasks.read();
       // The person's row in the menu leads to Settings.
       if (personOf(webApp) !== null) settings.ahead();
-    }, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, library, taskList, keepingPlace: reading.across });
+    }, reread: refreshList, listChanged: redrawLines, say, holdPage: () => holdPage?.(), syncBack: () => syncBack?.(), person: personOf(webApp), settings: pages, library, taskList, questionList, keepingPlace: reading.across });
 
   linksInApp = linkChoice({ api: calls, webApp, open: openTarget });
   const sourcesLayer = sourceLayers({
@@ -5039,7 +5113,7 @@ function boot() {
   });
 
   holdPage = pageHold({
-    sheet: () => viewer.stops() ?? linkQuestion.stops() ?? sourcesLayer.stops() ?? fullPages.reduce((stops, page) => stops ?? page.stops?.() ?? null, null) ?? skill.stops() ?? routineForm.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
+    sheet: () => viewer.stops() ?? linkQuestion.stops() ?? sourcesLayer.stops() ?? cardQuestions.stops() ?? fullPages.reduce((stops, page) => stops ?? page.stops?.() ?? null, null) ?? skill.stops() ?? routineForm.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
     page: pageOpen,
     behindBoth: [root.querySelector('.hdr'), stage, composer],
@@ -5076,6 +5150,7 @@ function boot() {
       { open: sourcesLayer.isOpen, close: () => sourcesLayer.close() },
       { open: skill.isOpen, close: skill.close },
       { open: routineForm.isOpen, close: routineForm.close },
+      { open: cardQuestions.isOpen, close: () => cardQuestions.back() },
       { open: mention.isOpen, close: mention.close },
       { open: plusMenu.isOpen, close: () => plusMenu.back() },
       ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename]),
@@ -5493,6 +5568,7 @@ function boot() {
     else if (action === 'close-sheet') chat.closeSheet();
     else if (action === 'pick') chat.pick(id);
     else if (action === 'post') void chat.post();
+    else if (action === 'q-mention') openQuestion(startQuestion(target.dataset.id), target);
     else if (action === 'retry' || action === 'ask-again') {
       void (action === 'retry' ? chat.retry(id) : chat.askAnswerAgain(id));
       // The button is gone with the send.
@@ -5681,6 +5757,14 @@ function boot() {
       launchOpen = null;
       // Not within the draw that calls it. Left again, the focus goes to the menu button, which brings up no keyboard.
       globalThis.queueMicrotask(() => void linksInApp.arrive(address, stays, document.getElementById('menubtn') ?? text));
+    };
+  }
+  // A question or the list opens over the chat the same way; it needs nothing of the chat.
+  const question = startQuestion(wanted);
+  if (question !== null && firstOfLaunch(wanted, webApp, storage)) {
+    launchOpen = () => {
+      launchOpen = null;
+      globalThis.queueMicrotask(() => openQuestion(question, document.getElementById('menubtn') ?? text));
     };
   }
   if (toForm) feedback.open({ from: text });

@@ -97,6 +97,8 @@ describe('the list of conversations', () => {
           { id: TRIP, kind: 'chat', title: 'Harbour trip', at: ago(s.h, DAY).toISOString(), unread: true },
         ],
         tasks: true,
+        // The menu's Questions row, which an exec always has.
+        questions: true,
       },
     ]);
     expect(await listed(s, BEK)).toEqual([BEKS]);

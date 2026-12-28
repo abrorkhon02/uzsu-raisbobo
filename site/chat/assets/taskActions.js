@@ -1,9 +1,9 @@
 // What the list and the page of a task share about changing one: what it shows and may be changed to (the call
 // `task_choices`), what a pick does, the line for what did not go through and the note with Undo.
 
-import { openLink } from './links.js?v=1d2b670e0d79';
+import { openLink } from './links.js?v=f77ae4bfa27e';
 import { taskChanges } from './taskChanges.js?v=464574f6068e';
-import { isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=d29b9c7131c0';
+import { isClosed, LIMIT_LINE, mergedTask, STATUS_NAMES, today } from './taskParts.js?v=b5ba5ef28c1a';
 
 /** How long the note after a task left the list stays; a pointer or the focus on it holds it longer. */
 const UNDO_NOTE_MS = 10_000;
