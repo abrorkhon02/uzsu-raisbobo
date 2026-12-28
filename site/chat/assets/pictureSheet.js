@@ -7,7 +7,7 @@ import { glyph, make, sheetFrame } from './formSheet.js?v=e77db784ea3c';
 import { spendTap } from './motion.js?v=ffc0f527e727';
 
 /** Written by site/stamp.mjs from the avatar files, so that a repainted one is read anew. */
-const FACES = '529a5eaa73d9';
+const FACES = '3c7c9f6b613d';
 export const faceSrc = (key) => `/app/assets/face-${key}.webp?v=${FACES}`;
 
 /** The avatars in the order of the sheet; the server's list is src/pictures/avatars.ts. */

@@ -1566,7 +1566,7 @@ Decision: a person uploads an own photo or chooses an avatar. The avatars are pa
 Decided by: owner ("I like the drawings", with several different pictures of Mosh, a better tea bowl and teapot and more avatars; on the 26 drawn ones "really good"; then "definitely taking astra" for the painted set, and Mosh stays the 3D renders, "great because we're using the 3D object").
 Overrules: Rais keeps no pictures, for these small pictures only; and the drawn set of 26 vector avatars.
 Rules out: generated images of Mosh.
-Status: partial, 2026-12-28, not released. 21 painted pictures and 8 of Mosh are in the app; dogs and cats are not. Status of the decision: active.
+Status: built, 2026-12-28, not released. 38 painted pictures, with dogs and cats, and 8 of Mosh are in the app. Status of the decision: active.
 
 ### D-213 2026-12-28 Invites by a link that carries the position
 Decision: whoever stands above a place makes a link with a first name and that place, on the People page or by asking Rais in words. The person who opens it gives the rest in the form and holds the position without a further confirmation when the place is unchanged.
