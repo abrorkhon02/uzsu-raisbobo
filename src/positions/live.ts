@@ -46,7 +46,10 @@ export async function dryFill(sources: FileSources, store: LivePositionsOptions[
 export class LivePositions implements PositionStore {
   readonly register: AccessRegister;
   private rows = new Map<number, Position[]>();
-  private names: FileNames;
+  private names!: FileNames;
+  private roles: readonly NamedRole[] = [];
+  /** The lists of the files that the rights were last judged from. */
+  private seen: readonly unknown[] = [];
   private rights = new Map<number, PositionRights>();
   /** What the rows give when claims count, whether or not they do now. */
   private known = new Map<number, PositionRights>();
@@ -63,19 +66,21 @@ export class LivePositions implements PositionStore {
 
   constructor(private readonly options: LivePositionsOptions) {
     const { files } = options;
-    this.names = readFileNames(this.sources, []);
     // The object is handed around whole, so the lists that change are read anew at each use.
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const live = this;
     this.register = {
       ...files,
       get exec() {
+        live.current();
         return live.exec;
       },
       get leaders() {
+        live.current();
         return live.leaders;
       },
       get globalRoles() {
+        live.current();
         return live.globalRoles;
       },
       positions: {
@@ -84,11 +89,14 @@ export class LivePositions implements PositionStore {
         claimedIn: (userId) => live.rightsNow(userId).claimedIn,
         lapsed: (userId) => live.rightsNow(userId).lapsed,
         taken: (userId) => live.former.includes(userId),
-        suspended: (userId) => !live.readable && JSON.stringify(live.known.get(userId)) !== JSON.stringify(live.rights.get(userId)),
+        suspended: (userId) => {
+          live.current();
+          return !live.readable && JSON.stringify(live.known.get(userId)) !== JSON.stringify(live.rights.get(userId));
+        },
         name: (userId) => live.called.get(userId) ?? UNNAMED_EXEC,
       },
     };
-    this.judgeAll();
+    this.current();
   }
 
   private get sources(): FileSources {
@@ -96,13 +104,25 @@ export class LivePositions implements PositionStore {
     return { register: files, people, departments };
   }
 
+  /** The lists of the files are read where they stand, so that one put in their place counts at the next check. */
+  private current(): void {
+    const { exec, leaders, globalRoles } = this.options.files;
+    const lists = [exec, leaders, globalRoles];
+    if (this.seen.length === lists.length && lists.every((list, at) => list === this.seen[at])) return;
+    this.seen = lists;
+    this.names = readFileNames(this.sources, this.roles);
+    this.judgeAll();
+  }
+
   /** What the files alone name somebody. */
   byFiles(userId: number): FileRanks {
+    this.current();
     return this.names.ranks(userId);
   }
 
   /** Execs of the files or of a position who are none now. */
   get former(): number[] {
+    this.current();
     const once = [...this.options.files.exec, ...[...this.rows].filter(([, own]) => own.some(({ endedWhy, rank }) => endedWhy === 'removed' && (rank === 'executive' || rank === 'leadership'))).map(([userId]) => userId)];
     return [...new Set(once)].filter((userId) => !this.exec.includes(userId));
   }
@@ -115,13 +135,16 @@ export class LivePositions implements PositionStore {
   /** The first read. It fails with the database, because nobody would know whose rights have ended. */
   async load(): Promise<void> {
     await this.read();
-    this.names = readFileNames(this.sources, await namedRoles(this.options.store));
+    this.roles = await namedRoles(this.options.store);
+    this.seen = [];
+    this.current();
     await this.settle();
   }
 
   /** Writes the positions of the files that the table lacks. */
   async fill(): Promise<FillCounts> {
     const { clock, logger } = this.options;
+    this.current();
     const counts = await fillPositions(this, this.names, clock);
     logger.info({ event: 'positions_filled', ...counts.added, ended: counts.ended, unplaced: counts.unplaced }, 'positions filled from the files');
     return counts;
@@ -160,6 +183,7 @@ export class LivePositions implements PositionStore {
   /** Counts what is in memory at once, then looks up the names it needs. */
   private async settle(): Promise<void> {
     const before = [...this.exec].sort().join();
+    this.current();
     this.judgeAll();
     if ([...this.exec].sort().join() !== before) this.changed();
     const { people, store, logger } = this.options;
@@ -180,6 +204,7 @@ export class LivePositions implements PositionStore {
   }
 
   private rightsNow(userId: number): PositionRights {
+    this.current();
     return this.rights.get(userId) ?? this.judge(userId);
   }
 
@@ -195,10 +220,14 @@ export class LivePositions implements PositionStore {
     this.known = this.readable ? this.rights : new Map([...everybody].map((userId) => [userId, this.judge(userId, true)]));
     const of = (userId: number): PositionRights => this.rights.get(userId)!;
     this.exec = [...everybody].filter((userId) => of(userId).execIn?.length !== 0);
-    // In the order of the files, whose lists come first.
-    this.leaders = [...everybody].flatMap((telegramId) =>
-      of(telegramId).leads.flatMap((country): Leader[] => (country === 'Global' ? [] : [{ telegramId, country: country satisfies GroupCountry }])),
+    // The leaders of the files first, in their order.
+    const listed = (files.leaders ?? []).filter(({ telegramId, country }) => of(telegramId).leads.includes(country));
+    const claimed = [...everybody].flatMap((telegramId) =>
+      of(telegramId).leads.flatMap((country): Leader[] =>
+        country === 'Global' || listed.some((leader) => leader.telegramId === telegramId && leader.country === country) ? [] : [{ telegramId, country: country satisfies GroupCountry }],
+      ),
     );
+    this.leaders = [...listed, ...claimed];
     this.globalRoles = [
       ...roles.filter(({ telegramId, level }) => (level === 'chairperson' ? of(telegramId).leads.includes('Global') : of(telegramId).globalByFiles)),
       ...[...everybody].flatMap((telegramId) =>

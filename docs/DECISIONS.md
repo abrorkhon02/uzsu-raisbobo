@@ -1514,7 +1514,17 @@ Status: built, 2026-12-28. Status of the decision: active.
 ### D-209 2026-12-28 Positions are confirmed in Rais, and leaving ends access
 Decision: a new person names country, team and position in the form. Whoever is above in the own country confirms, from a notice that links the Telegram account; the owner confirms everywhere. A claimed position gives nothing until then. When somebody leaves, the position, Rais's features and the Linear accounts of the country end. A page shows the whole structure with a way to write to each person.
 Decided by: owner ("I can't be backfilling all the data all the time myself"), after a new executive filled in the form and Rais did not connect the Linear account.
-Status: drawing made, build not started. Status of the decision: active; who sees the page is open.
+Added by the owner on 2026-12-28 on the drawings:
+- The page is open to everybody with a confirmed position.
+- The notice has Adjust: whoever confirms corrects team and position, then confirms.
+- A drawn map of each branch and of all of UzSU stands beside the list.
+- A person's page shows team, country, since when and Message, and nothing more.
+- A person may have a picture, an uploaded photo or one of a set of avatars; without one the initials stay. A photo is made small (512 px square, WebP) in the page before it is sent, its place data and other hidden data are gone, and the server takes only a real picture. The same people see it as the page, never by a public address. The person changes or removes it at any time, it is gone at once when the position ends, and the owner and those who confirm can remove a picture that does not belong there. The pictures are kept in the database of Rais (about 40 KB each), which for this one use overrules that Rais keeps no pictures.
+Rights as built in stage 1:
+- The database holds who has which position; `access.json`, `people.json` and `departments.json` stay as the first filling and the fallback. Today's people keep the rights they have. A claim gives nothing.
+- An ended position wins over the files, except for the owner. An executive by a claimed position is one only through an exec group of that country.
+- While the table cannot be read, what ended stays ended and what a claim alone gave rests. A start without the table fails.
+Status: stage 1 of 4 built (positions and the rights that come from them; no screen, no message). Form and notice, leaving, and the page follow. Status of the decision: active.
 
 ### D-210 2026-12-28 Pace in the film and in the stickers
 Decision: movement of Mosh is slowed by about half in every scene, with steps, weight and rests, and touches what it is said to touch. Detail and a calm speed count before the message. For the scene with the parcels two moving versions are compared.

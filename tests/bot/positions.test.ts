@@ -1,0 +1,464 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AccessRegister } from '../../src/accessRegister';
+import { createBriefTick } from '../../src/brief/schedule';
+import { formatFillCounts } from '../../src/cli/positionsDryRun';
+import { inviteRight } from '../../src/linear/peopleFacts';
+import { People, type Person } from '../../src/people';
+import { dryFill } from '../../src/positions/live';
+import type { Position, PositionCountry, PositionRank, PositionTeam, TitledPlace } from '../../src/positions/types';
+import { questionRole } from '../../src/questions/roles';
+import { parseDepartments, type DepartmentsConfig } from '../../src/reminders/departments';
+import { loadSummaryRoles } from '../../src/summaries/chatSummaries';
+import { post, signed, startChatServer, type Started } from '../helpers/chatWeb';
+import { text } from '../helpers/fakeModel';
+import { FakeNotion } from '../helpers/fakeNotion';
+import { createHarness, GROUP_ID, MINUTE, PEOPLE, TG, type Harness, type HarnessOptions } from '../helpers/harness';
+import { MemoryStore } from '../helpers/memoryStore';
+import { privateText } from '../helpers/telegram';
+
+// Who has which rights, on an invented register with every kind of entry, asked the way the bot asks.
+
+const UK_GROUP = -1001000000778;
+const DE_MEMBERS = -1001000000400;
+
+const AMINA = TG.amina.id; // the owner and Global chairperson
+const BEK = TG.bek.id; // an executive with a department
+const DILNOZA = TG.dilnoza.id; // an executive with a department, in no group
+const UMA = 7101; // leads the UK
+const NURA = 7102; // an executive without a department
+const GIO = 7103; // a Global executive
+const OLIM = 7104; // an officer by departments.json
+const NODIRA = 7105; // an officer by the Structure page
+const RUSTAM = 7106; // a Global role without being an executive
+const LENA = 7107; // leads Germany
+const TWIN = 7108; // an officer of two teams of one country
+const MEMBER = TG.member.id;
+const STRANGER = TG.stranger.id;
+
+const MORE: Person[] = [
+  { name: 'Uma', telegramId: UMA, linearEmail: 'uma@uzsu.example' },
+  { name: 'Nura', telegramId: NURA, linearEmail: 'nura@uzsu.example' },
+  { name: 'Gio', telegramId: GIO, linearEmail: 'gio@uzsu.example' },
+  { name: 'Olim', telegramId: OLIM, linearEmail: 'olim@uzsu.example' },
+  { name: 'Lena', telegramId: LENA, linearEmail: 'lena@uzsu.example' },
+];
+const EVERYBODY = new People([...PEOPLE.all, ...MORE]);
+
+const REGISTER: AccessRegister = {
+  on: true,
+  groups: [
+    { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },
+    { key: 'uk-exec', chatId: UK_GROUP, country: 'UK', kind: 'exec' },
+    { key: 'de-members', chatId: DE_MEMBERS, country: 'DE', kind: 'members' },
+  ],
+  // The exec list names the leaders in the other order than the list of leaders.
+  exec: [AMINA, BEK, DILNOZA, NURA, GIO, LENA, UMA],
+  brief: [AMINA, BEK],
+  mail: new Map(),
+  owner: AMINA,
+  members: { dailyRequests: 200, maxAnswerTokens: 400 },
+  leaders: [
+    { telegramId: UMA, country: 'UK' },
+    { telegramId: LENA, country: 'DE' },
+  ],
+  globalRoles: [
+    { telegramId: AMINA, level: 'chairperson', team: 'leadership' },
+    { telegramId: GIO, level: 'executive', team: 'strategy' },
+    { telegramId: RUSTAM, level: 'executive', team: 'infocom' },
+  ],
+};
+
+const DEPARTMENTS: DepartmentsConfig = parseDepartments(
+  {
+    groups: [
+      {
+        chatId: GROUP_ID,
+        boards: [{ workspace: 'DE_OPS', team: 'OPS' }],
+        departments: [
+          { key: 'de_it', name: 'IT', emoji: 'x', topicId: 11, members: ['bek@uzsu.example'] },
+          { key: 'de_infocom', name: 'InfoCom', emoji: 'x', topicId: 12, members: ['dilnoza@uzsu.example'] },
+          { key: 'de_operations', name: 'Operations', emoji: 'x', topicId: 13, members: ['olim@uzsu.example'] },
+        ],
+      },
+    ],
+  },
+  GROUP_ID,
+  [GROUP_ID, UK_GROUP],
+);
+
+/** The group each person writes in, if any. */
+const HOME: ReadonlyMap<number, number> = new Map([
+  ...[AMINA, BEK, NURA, GIO, LENA, OLIM, RUSTAM].map((userId) => [userId, GROUP_ID] as const),
+  ...[UMA, NODIRA, TWIN].map((userId) => [userId, UK_GROUP] as const),
+  [MEMBER, DE_MEMBERS],
+]);
+
+const NAMES: ReadonlyMap<string, number> = new Map(Object.entries({ AMINA, BEK, DILNOZA, UMA, NURA, GIO, OLIM, NODIRA, RUSTAM, LENA, TWIN, MEMBER, STRANGER }));
+
+function join(h: Harness): void {
+  h.tg.setStatus(GROUP_ID, MEMBER, 'left');
+  for (const [userId, chatId] of HOME) h.tg.setStatus(chatId, userId, 'member');
+}
+
+/** The people register and the Structure pages, as the bot holds them before its first start with positions. */
+async function known(h: Harness): Promise<void> {
+  for (const [name, telegramId] of [['Bek', BEK], ['Nodira Testova', NODIRA], ['Twin Testov', TWIN]] as const) {
+    await h.rawStore.insertRegisterPerson({ name, telegramId, source: 'card', now: h.now.value, ...(telegramId === BEK ? { country: 'DE' as const } : {}) });
+  }
+  const officer = (name: string, team: 'operations' | 'it' | 'infocom') => ({ name, branch: 'UK' as const, team, role: 'Officer', level: 'officer' as const, toConfirm: false });
+  await h.rawStore.replaceStructureRoles('DE', [{ name: 'Bek', branch: 'DE', team: 'it', role: 'IT Executive', level: 'executive', toConfirm: false }], h.now.value, h.now.value);
+  await h.rawStore.replaceStructureRoles('UK', [officer('Nodira Testova', 'operations'), officer('Twin Testov', 'it'), officer('Twin Testov', 'infocom')], h.now.value, h.now.value);
+}
+
+const OPTIONS: HarnessOptions = { register: REGISTER, departments: DEPARTMENTS, people: MORE };
+
+/** A bot before its first load of the positions. */
+async function bot(options: Partial<HarnessOptions> = {}): Promise<Harness> {
+  const h = await createHarness({ ...OPTIONS, ...options });
+  join(h);
+  if (options.store === undefined) await known(h);
+  return h;
+}
+
+/** The start as main.ts runs it. */
+async function start(options: Partial<HarnessOptions> = {}): Promise<Harness> {
+  const h = await bot(options);
+  await h.app.positions.load();
+  await h.app.positions.fill();
+  return h;
+}
+
+/** The same bot after a restart, on the same database and chats. */
+const restart = (h: Harness, options: Partial<HarnessOptions> = {}): Promise<Harness> => start({ store: h.rawStore, clock: h.now, world: h.tg.world, ...options });
+
+/** Everything somebody may do, in words. */
+async function may(h: Harness, userId: number): Promise<string> {
+  const { access, register } = h.app;
+  const home = HOME.get(userId);
+  const leads = (register.leaders ?? []).filter(({ telegramId }) => telegramId === userId).map(({ country }) => country);
+  const global = (register.globalRoles ?? []).filter(({ telegramId }) => telegramId === userId).map(({ level }) => level);
+  const linear: string[] = [];
+  for (const workspace of ['DE_OPS', 'UK_OPS']) {
+    const right = await inviteRight({ access: register, people: EVERYBODY, store: h.rawStore }, userId, workspace, null);
+    if (right.allowed) linear.push(workspace.slice(0, 2));
+  }
+  return [
+    (await access.tier(userId, { fresh: true })).kind,
+    ...(home === undefined ? [] : [`in group ${(await access.tier(userId, { chatId: home, fresh: true })).kind}`]),
+    ...((await access.officerIn(userId, userId, { fresh: true })) ? ['reads Linear'] : []),
+    `asks as ${(await questionRole(access, userId))?.rank ?? 'nobody'}`,
+    ...(register.exec.includes(userId) ? ['on the exec list'] : []),
+    ...(leads.length === 0 ? [] : [`leads ${leads.join()}`]),
+    ...(global.length === 0 ? [] : [`Global ${global.join()}`]),
+    ...(linear.length === 0 ? [] : [`invites in ${linear.join()}`]),
+  ].join(', ');
+}
+
+async function mayAll(h: Harness): Promise<Record<string, string>> {
+  const rows: Record<string, string> = {};
+  for (const [name, userId] of NAMES) rows[name] = await may(h, userId);
+  return rows;
+}
+
+const EXEC = 'exec, in group exec, asks as exec, on the exec list';
+const OFFICER = 'officer, in group officer, reads Linear, asks as officer';
+
+/** The rights of the files, which the positions must leave as they are. */
+const TODAY: Record<string, string> = {
+  // The owner leads everywhere.
+  AMINA: 'exec, in group exec, asks as leadership, on the exec list, Global chairperson, invites in DE,UK',
+  BEK: `${EXEC}, invites in DE`,
+  DILNOZA: 'none, asks as member, on the exec list',
+  UMA: 'exec, in group exec, asks as leadership, on the exec list, leads UK, invites in UK',
+  NURA: EXEC,
+  GIO: `${EXEC}, Global executive`,
+  OLIM: OFFICER,
+  NODIRA: OFFICER,
+  RUSTAM: `${OFFICER}, Global executive`,
+  LENA: 'exec, in group exec, asks as leadership, on the exec list, leads DE, invites in DE',
+  TWIN: OFFICER,
+  MEMBER: 'member, in group member, asks as member',
+  STRANGER: 'none, asks as member',
+};
+
+/** The one row of somebody whose last position was taken, in the DE exec group and no member group. */
+const NOTHING = 'none, in group none, asks as member';
+
+const place = (country: PositionCountry, rank: PositionRank, team: PositionTeam | null = 'it'): TitledPlace => ({ country, rank, team, title: null });
+
+async function claim(h: Harness, userId: number, wish: TitledPlace): Promise<string> {
+  const claimed = await h.app.positionDesk.claim(userId, wish);
+  if (claimed.outcome !== 'claimed') throw new Error(`not claimed: ${claimed.outcome}`);
+  return claimed.position.id;
+}
+
+async function confirmed(h: Harness, deciderId: number, userId: number, wish: TitledPlace): Promise<void> {
+  expect(await h.app.positionDesk.confirm(deciderId, await claim(h, userId, wish))).toMatchObject({ outcome: 'confirmed' });
+}
+
+async function positionOf(h: Harness, userId: number, rank: PositionRank, country: PositionCountry): Promise<Position> {
+  const found = (await h.rawStore.positions.of(userId)).find((position) => position.rank === rank && position.country === country && position.state === 'confirmed');
+  if (found === undefined) throw new Error('no such position');
+  return found;
+}
+
+async function end(h: Harness, deciderId: number, userId: number, rank: PositionRank, country: PositionCountry): Promise<void> {
+  expect(await h.app.positionDesk.end(deciderId, (await positionOf(h, userId, rank, country)).id)).toEqual({ outcome: 'ended' });
+}
+
+const rows = async (h: Harness): Promise<Position[]> => (await h.rawStore.positions.all()).sort((a, b) => a.id.localeCompare(b.id));
+
+/** The recipients the brief job of main.ts sends today's brief to. */
+async function briefed(h: Harness, recipients: number[], on = true): Promise<number[]> {
+  const sent: number[] = [];
+  const tick = createBriefTick({
+    // Job rows of its own, so that every call is the first of its day.
+    store: new MemoryStore(),
+    clock: () => h.now.value,
+    logger: h.logger,
+    hour: 8,
+    recipients,
+    build: () => Promise.resolve({ message: { summary: 'brief', details: [], linearUrl: null }, card: { markdown: 'brief' }, counts: { overdue: 0, dueToday: 0, dueSoon: 0, stuck: 0, pulls: 0, failingCi: 0, healthDown: 0 }, tasksRead: true }),
+    send: (recipientId) => {
+      sent.push(recipientId);
+      return Promise.resolve();
+    },
+    register: on ? h.app.register : { on: false, positions: h.app.register.positions },
+    access: h.app.access,
+  });
+  await tick();
+  return sent;
+}
+
+const commands = (h: Harness, userId: number): string[] => (h.tg.commands[`chat:${userId}`] ?? []).map(({ command }) => command);
+
+let server: Started | null = null;
+afterEach(async () => {
+  await server?.close();
+  server = null;
+  vi.restoreAllMocks();
+});
+
+describe('the first filling', () => {
+  it('leaves every person the rights of the files, person by person, before it, after it and after a second one', async () => {
+    const h = await bot();
+    expect(await mayAll(h)).toEqual(TODAY);
+
+    await h.app.positions.load();
+    expect(await mayAll(h)).toEqual(TODAY);
+
+    expect(await h.app.positions.fill()).toEqual({ added: { leadership: 3, executive: 4, officer: 2, member: 0 }, ended: 0, unplaced: 2 });
+    expect(await mayAll(h)).toEqual(TODAY);
+
+    expect(await h.app.positions.fill()).toEqual({ added: { leadership: 0, executive: 0, officer: 0, member: 0 }, ended: 0, unplaced: 2 });
+    expect(await mayAll(h)).toEqual(TODAY);
+    expect(h.app.register.leaders).toEqual([
+      { telegramId: UMA, country: 'UK' },
+      { telegramId: LENA, country: 'DE' },
+    ]);
+  });
+
+  it('is counted by the dry run, officers of two teams as unplaced, and nothing is written', async () => {
+    const h = await bot();
+
+    const counts = await dryFill({ register: REGISTER, people: EVERYBODY, departments: DEPARTMENTS }, h.rawStore);
+
+    expect(formatFillCounts(counts)).toBe(
+      'dry run (nothing written; the start writes these)\n' +
+        'positions to add: leadership 3, executive 4, officer 2, member 0\n' +
+        'positions to end, no longer in the files: 0\n' +
+        'without a clear country or team, rights unchanged: 2\n',
+    );
+    expect(await h.rawStore.positions.all()).toEqual([]);
+  });
+
+  it('changes nothing at a second start, and brings back nobody whose position was ended or replaced by a higher one', async () => {
+    const h = await start();
+    await confirmed(h, LENA, OLIM, place('DE', 'executive', 'operations'));
+    await end(h, AMINA, BEK, 'executive', 'DE');
+    const before = await rows(h);
+    expect(before.filter(({ userId }) => userId === OLIM).map(({ rank, state, endedWhy }) => `${rank} ${state} ${endedWhy}`).sort()).toEqual(['executive confirmed null', 'officer ended promoted']);
+
+    const again = await restart(h);
+
+    expect(await rows(again)).toEqual(before);
+    expect(await may(again, BEK)).toBe(NOTHING);
+  });
+
+  it('ends the positions of people the files no longer name, which before that give nothing and answer no claim', async () => {
+    const h = await start();
+    const without: AccessRegister = { ...REGISTER, exec: REGISTER.exec.filter((userId) => userId !== BEK), leaders: [{ telegramId: UMA, country: 'UK' }] };
+
+    const later = await bot({ store: h.rawStore, clock: h.now, world: h.tg.world, register: without });
+    await later.app.positions.load();
+
+    expect(await may(later, LENA)).toBe(EXEC);
+    expect(await may(later, BEK)).toBe(OFFICER);
+    expect(await later.app.positionDesk.claim(LENA, place('DE', 'leadership', null))).toMatchObject({ outcome: 'claimed' });
+    expect(await later.app.positions.fill()).toMatchObject({ ended: 2 });
+    const unlisted = (await rows(later)).filter(({ endedWhy }) => endedWhy === 'unlisted');
+    expect(unlisted.map(({ userId, rank, endedBy }) => [userId, rank, endedBy]).sort()).toEqual([
+      [BEK, 'executive', null],
+      [LENA, 'leadership', null],
+    ]);
+  });
+});
+
+describe('a claimed position', () => {
+  it('gives nothing to anybody, whatever it claims, also after a restart', async () => {
+    const h = await start();
+    for (const [userId, wish] of [
+      [STRANGER, place('Global', 'leadership', null)],
+      [MEMBER, place('DE', 'executive')],
+      [OLIM, place('DE', 'executive', 'operations')],
+      [NODIRA, place('UK', 'leadership', null)],
+      [BEK, place('DE', 'leadership', null)],
+      [NURA, place('Global', 'executive')],
+    ] as const) {
+      await claim(h, userId, wish);
+    }
+
+    expect(await mayAll(h)).toEqual(TODAY);
+    expect(await mayAll(await restart(h))).toEqual(TODAY);
+  });
+});
+
+describe('an ended position, while the files still name the person', () => {
+  it('takes the rights at once in Telegram, the app, the brief, the summaries, the menus and Linear', async () => {
+    server = await startChatServer({ register: REGISTER, departments: DEPARTMENTS, people: MORE });
+    const { h, port } = server;
+    join(h);
+    await known(h);
+    await h.app.positions.load();
+    await h.app.positions.fill();
+    await h.app.syncMenus();
+    const ask = async (clientId: string) => (await post(port, 'send', { initData: signed(h, BEK), text: 'hello', clientId })).status;
+    h.model.script(text('Hello.'), text('Hello.'));
+    expect(await ask('client-0001')).toBe(200);
+    expect(await briefed(h, [AMINA, BEK])).toEqual([AMINA, BEK]);
+    expect(await loadSummaryRoles(h.rawStore, h.app.register, BEK)).toEqual([{ branch: 'DE', team: 'it', level: 'executive', role: 'IT Executive', toConfirm: false }]);
+    expect(commands(h, BEK)).toContain('help');
+    const asked = h.model.requests.length;
+
+    await end(h, AMINA, BEK, 'executive', 'DE');
+    await h.app.idle();
+
+    expect(REGISTER.exec).toContain(BEK);
+    expect(await may(h, BEK)).toBe(NOTHING);
+    await h.send(privateText(TG.bek, 'hello'));
+    expect(await ask('client-0002')).toBe(403);
+    expect(h.model.requests).toHaveLength(asked);
+    expect(await briefed(h, [AMINA, BEK])).toEqual([AMINA]);
+    expect(await loadSummaryRoles(h.rawStore, h.app.register, BEK)).toEqual([]);
+    expect(commands(h, BEK)).toEqual(['start', 'skills', 'whatsnew']);
+  });
+
+  it('takes the Global role and the Notion pages of every branch from a Global executive', async () => {
+    const h = await start({ notionSources: [{ workspace: 'UK', notion: new FakeNotion() }] });
+    expect(await h.app.answerDeps.notionView!.reads(GIO)).toBe(true);
+
+    await end(h, AMINA, GIO, 'executive', 'Global');
+
+    expect(await may(h, GIO)).toBe(NOTHING);
+    expect(await h.app.answerDeps.notionView!.reads(GIO)).toBe(false);
+  });
+
+  it('takes the brief from an exec also without config/access.json', async () => {
+    const h = await createHarness();
+    await h.app.positions.load();
+    await h.app.positions.fill();
+    const desk = h.app.positionDesk;
+    const id = await claim(h, BEK, place('DE', 'executive'));
+    // Without access.json nobody is the owner or a leader, so the position is written as the desk would write it.
+    expect(await desk.confirm(AMINA, id)).toEqual({ outcome: 'refused' });
+    await h.app.positions.locked([BEK], async (positions) => {
+      await positions.change(id, { state: 'confirmed', decidedBy: AMINA, decidedAt: h.now.value, since: '2026-11-08' });
+      await positions.change(id, { state: 'ended', endedBy: AMINA, endedAt: h.now.value, endedWhy: 'removed' });
+    });
+
+    expect(await briefed(h, [AMINA, BEK], false)).toEqual([AMINA]);
+  });
+
+  it('never takes anything from the owner', async () => {
+    const h = await start();
+    const id = (await positionOf(h, AMINA, 'leadership', 'Global')).id;
+    await h.app.positions.locked([AMINA], (positions) => positions.change(id, { state: 'ended', endedBy: LENA, endedAt: h.now.value, endedWhy: 'removed' }));
+
+    expect(await may(h, AMINA)).toBe(TODAY.AMINA);
+    expect(await may(await restart(h), AMINA)).toBe(TODAY.AMINA);
+  });
+});
+
+describe('a database that cannot be read', () => {
+  it('gives nobody more: ended stays ended, what a claim gave rests, the files stand, and a start fails', async () => {
+    const h = await start();
+    await end(h, AMINA, BEK, 'executive', 'DE');
+    await confirmed(h, LENA, OLIM, place('DE', 'executive', 'operations'));
+    const promoted = `${EXEC}, invites in DE`;
+    await h.rawStore.insertRegisterPerson({ name: 'Olim', telegramId: OLIM, country: 'DE', source: 'card', now: h.now.value });
+    expect(await may(h, OLIM)).toBe(promoted);
+
+    const reads = vi.spyOn(h.rawStore.positions, 'all').mockRejectedValue(new Error('database unavailable'));
+    await h.app.positions.refresh();
+
+    expect(await may(h, BEK)).toBe(NOTHING);
+    expect(await may(h, OLIM)).toBe('officer, in group officer, reads Linear, asks as nobody');
+    expect(await may(h, LENA)).toBe(TODAY.LENA);
+    const next = await bot({ store: h.rawStore, clock: h.now, world: h.tg.world });
+    await expect(next.app.positions.load()).rejects.toThrow('database unavailable');
+
+    reads.mockRestore();
+    await h.app.positions.refresh();
+    expect(await may(h, OLIM)).toBe(promoted);
+    expect(await may(h, BEK)).toBe(NOTHING);
+  });
+});
+
+describe('an executive by a claim', () => {
+  it('is one, and decides, only through an exec group of the own country', async () => {
+    const h = await start();
+    await confirmed(h, UMA, OLIM, place('UK', 'executive'));
+    const theirs = await claim(h, STRANGER, place('UK', 'officer'));
+
+    // The Linear right reads the lists alone; the bot asks it only in a turn of an exec.
+    expect(await may(h, OLIM)).toBe(`${OFFICER}, on the exec list, invites in UK`);
+    expect(await h.app.positionDesk.confirm(OLIM, theirs)).toEqual({ outcome: 'refused' });
+
+    h.tg.setStatus(UK_GROUP, OLIM, 'member');
+    h.now.value = new Date(h.now.value.getTime() + MINUTE);
+
+    expect((await h.app.access.tier(OLIM, { fresh: true })).kind).toBe('exec');
+    expect(await h.app.positionDesk.confirm(OLIM, theirs)).toMatchObject({ outcome: 'confirmed', position: { userId: STRANGER, state: 'confirmed', decidedBy: OLIM } });
+  });
+});
+
+describe('an executive who is not in people.json', () => {
+  it('is called what the people register calls them, and never what people.json calls somebody else', async () => {
+    const h = await start();
+    await h.rawStore.insertRegisterPerson({ name: 'Amina', telegramId: STRANGER, source: 'card', now: h.now.value });
+    for (const userId of [NODIRA, STRANGER]) {
+      h.tg.setStatus(UK_GROUP, userId, 'member');
+      await confirmed(h, UMA, userId, place('UK', 'executive', 'operations'));
+    }
+
+    const called = async (userId: number) => h.app.access.allowedPerson(userId);
+
+    expect(await called(NODIRA)).toEqual({ telegramId: NODIRA, name: 'Nodira Testova' });
+    expect(await called(STRANGER)).toEqual({ telegramId: STRANGER, name: 'UzSU executive' });
+  });
+});
+
+describe('an executive the files could not place', () => {
+  it('gets the country the leadership places them in, and loses everything when that position ends', async () => {
+    const h = await start();
+
+    await confirmed(h, LENA, NURA, place('DE', 'executive', 'strategy'));
+    // Placing them says which country is theirs.
+    expect(await may(h, NURA)).toBe(`${EXEC}, invites in DE`);
+    expect((await h.rawStore.positions.of(NURA)).map(({ country, team, state }) => `${country} ${team} ${state}`)).toEqual(['DE strategy confirmed']);
+
+    await end(h, LENA, NURA, 'executive', 'DE');
+    expect(await may(h, NURA)).toBe(NOTHING);
+  });
+});
+

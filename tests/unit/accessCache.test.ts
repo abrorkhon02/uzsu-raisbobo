@@ -9,6 +9,22 @@ const GROUP = -1001234567890;
 const people = parsePeople(JSON.stringify([{ name: 'Amina', telegramId: 7001, linearEmail: 'amina@uzsu.example' }]));
 
 describe('the membership cache', () => {
+  it('asks the exec groups alone whether somebody in a private chat is an officer', async () => {
+    const asked: number[] = [];
+    const api = {
+      getChatMember: (chatId: number) => {
+        asked.push(chatId);
+        return Promise.resolve({ status: chatId === GROUP ? 'left' : 'member' });
+      },
+    } as unknown as Api;
+    const fallback = fallbackRegister({ people, groupChatId: GROUP });
+    const register = { ...fallback, on: true, members: { dailyRequests: 100, maxAnswerTokens: 600 }, groups: [...fallback.groups, { key: 'de-members', chatId: GROUP - 1, country: 'DE' as const, kind: 'members' as const }] };
+    const access = new Access({ api, people, register, clock: () => new Date('2026-12-28T10:00:00.000Z'), logger: createLogger('silent') });
+
+    expect(await access.officerIn(8001, 8001)).toBe(false);
+    expect(asked).toEqual([GROUP]);
+  });
+
   it('drops answers past their expiry on the sweep and keeps the live ones', async () => {
     let now = Date.UTC(2026, 11, 15, 12, 0, 0);
     const api = { getChatMember: () => Promise.resolve({ status: 'member' }) } as unknown as Api;

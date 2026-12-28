@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { berlinDate, isIsoDate, type Clock, type IsoDate } from '../clock';
 import { singleLine } from '../text';
-import { belowOf, isPlace, mayDecide, samePlace, standing, type FileRanks, type PositionHolder } from './rules';
+import { belowOf, covers, isPlace, mayDecide, samePlace, standing, type FileRanks, type PositionHolder } from './rules';
 import { MAX_POSITION_TITLE_CHARS, type Place, type Position, type PositionCountry, type PositionState, type PositionStore, type PositionWrites, type TitledPlace } from './types';
 
 /** What a decision needs to know from outside the table. */
@@ -14,7 +14,7 @@ export interface PositionFacts {
 
 /** The place does not fit together, or the title is too long. */
 type Unfit = { outcome: 'place' | 'title' };
-/** The person already holds this place. */
+/** The person already holds this place, or a higher one in the same country and team. */
 type Held = { outcome: 'held' };
 /** `gone`: no longer in the state the decision is about. */
 type NotDecided = { outcome: 'gone' | 'refused' };
@@ -38,7 +38,7 @@ function fitted(wish: TitledPlace): TitledPlace | Unfit {
   return { country: wish.country, team: wish.team, rank: wish.rank, title: title === '' ? null : title };
 }
 
-const holds = (person: PositionHolder, place: Place): boolean => standing(person).some((position) => samePlace(position, place));
+const holds = (person: PositionHolder, place: Place): boolean => standing(person).some((position) => covers(position, place));
 
 /**
  * Where a position is claimed, decided and ended. A claim gives nothing. A decision looks its decider up first and then,

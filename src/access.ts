@@ -224,7 +224,12 @@ export class Access {
     if (this.options.register.members === null) return false;
     const groups = this.officerGroupsOf(userId);
     const fresh = options.fresh === true;
-    if (chatId > 0) return groups.length > 0 && (await this.tier(userId, { fresh })).kind === 'officer';
+    if (chatId > 0) {
+      if (groups.length === 0) return false;
+      // An exec through the groups of their country is no officer through the others; nobody else is asked about twice.
+      if (this.execPerson(userId) !== undefined && (await this.membershipStatus(this.execGroupsOf(userId), userId, fresh)) === 'allowed') return false;
+      return (await this.membershipStatus(groups, userId, fresh)) === 'allowed';
+    }
     if (!groups.some((group) => group.chatId === chatId)) return false;
     return (await this.memberOf(chatId, userId, fresh)) === 'allowed';
   }

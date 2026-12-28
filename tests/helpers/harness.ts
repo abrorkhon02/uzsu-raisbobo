@@ -13,6 +13,7 @@ import type { KnowledgeSource } from '../../src/notion/sync';
 import type { LinearClient } from '../../src/linear/types';
 import type { CodeSource } from '../../src/github/code';
 import { createLogger, type Logger } from '../../src/logger';
+import type { DepartmentsConfig } from '../../src/reminders/departments';
 import type { Mailbox } from '../../src/mail/config';
 import type { MailClient } from '../../src/mail/types';
 import type { Transcriber } from '../../src/model/transcribe';
@@ -224,6 +225,8 @@ export interface HarnessOptions {
   door?: DoorOptions;
   /** The access register; absent means the fallback without config/access.json. */
   register?: AccessRegister;
+  /** departments.json; absent means no file. */
+  departments?: DepartmentsConfig;
   /** The speech-to-text of voice messages; absent means no ElevenLabs key. */
   transcribe?: Transcriber;
   /** Turns the Google Calendar connection on, with a fake Google. */
@@ -313,6 +316,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.door ? { door: options.door } : {}),
     ...(options.feedback ? { feedback: options.feedback } : {}),
     ...(options.register ? { register: options.register } : {}),
+    ...(options.departments ? { departments: options.departments } : {}),
     ...(options.calendar ? { calendar: options.calendar } : {}),
     ...(options.code ? { code: options.code } : {}),
     ideasOwner: options.ideasOwner === undefined ? TG.amina.id : options.ideasOwner,

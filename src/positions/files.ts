@@ -28,7 +28,7 @@ export interface FileNames {
   ranks(userId: number): FileRanks;
   /** Every place the files name in full. */
   places: readonly FilePlace[];
-  /** The execs whose country or team the files do not say. */
+  /** The execs whose country or team the files do not say, and the officers with two teams in one country. */
   unplaced: readonly number[];
 }
 
@@ -106,7 +106,9 @@ export function readFileNames(sources: FileSources, roles: readonly NamedRole[])
     if (role.level === 'officer' || role.level === 'head-of-office') officer(person.telegramId, { country: role.branch, team: role.team });
   }
   // One place a country: two teams of one country leave open which it is.
-  places.push(...officers.filter(({ userId, place }) => officers.filter((other) => other.userId === userId && other.place.country === place.country).length === 1));
+  const open = ({ userId, place }: FilePlace): boolean => officers.filter((other) => other.userId === userId && other.place.country === place.country).length > 1;
+  places.push(...officers.filter((named) => !open(named)));
+  unplaced.push(...new Set(officers.filter(open).map(({ userId }) => userId)));
 
   return {
     places,

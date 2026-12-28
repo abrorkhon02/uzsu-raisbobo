@@ -130,6 +130,10 @@ function highestLevel(holder: PositionHolder): number {
 export const belowOf = (place: Place, positions: readonly Position[]): Position[] =>
   positions.filter((position) => position.state === 'confirmed' && position.country === place.country && position.team === place.team && LEVEL[position.rank] < LEVEL[place.rank]);
 
+/** Whether the position is this place already, or a higher one in the same country and team. */
+export const covers = (position: Position, place: Place): boolean =>
+  position.country === place.country && position.team === place.team && LEVEL[position.rank] >= LEVEL[place.rank];
+
 /** Whether a place reaches another: the own country and a lower rank, and for an executive the own team. Everything Global is the owner's. */
 function reaches(from: Place, to: Place): boolean {
   if (to.country === 'Global' || from.country !== to.country || LEVEL[from.rank] <= LEVEL[to.rank]) return false;

@@ -115,6 +115,43 @@ export function describePositionStore(openStore: () => Promise<PositionStore>): 
       expect((await store.of(MALIKA)).map(({ country, state }) => `${country} ${state}`).sort()).toEqual(['DE confirmed', 'Global confirmed']);
     });
 
+    const states = async (userId: number) => (await store.of(userId)).map(({ country, team, rank, state, endedWhy }) => `${country} ${team} ${rank} ${state} ${endedWhy}`).sort();
+
+    it('ends the lower position in the same country and team as promoted when a higher one is confirmed, and no other', async () => {
+      const lower = await given(desk, MALIKA, DE_OFFICER);
+      await given(desk, MALIKA, place('DE', 'member', 'operations'));
+      await given(desk, MALIKA, place('UK', 'officer'));
+
+      await given(desk, MALIKA, place('DE', 'executive'));
+
+      expect(await states(MALIKA)).toEqual(['DE it executive confirmed null', 'DE it officer ended promoted', 'DE operations member confirmed null', 'UK it officer confirmed null']);
+      expect(await store.find(lower)).toMatchObject({ endedBy: OWNER, endedAt: NOW, since: '2026-12-28' });
+    });
+
+    it('answers held for a lower place while a higher one in the same country and team stands', async () => {
+      const waiting = await claimed(desk, MALIKA, DE_OFFICER);
+      await store.locked([MALIKA], (positions) =>
+        positions.add(openClaim('00000000-0000-4000-8000-000000000001', { ...place('DE', 'executive'), state: 'confirmed', decidedBy: OWNER, decidedAt: NOW, since: '2026-12-28' })),
+      );
+
+      expect(await desk.confirm(OWNER, waiting)).toEqual({ outcome: 'held' });
+      expect(await desk.claim(MALIKA, place('DE', 'member'))).toEqual({ outcome: 'held' });
+      const elsewhere = await claimed(desk, MALIKA, place('UK', 'member'));
+      expect(await desk.adjust(OWNER, elsewhere, place('DE', 'member'))).toEqual({ outcome: 'held' });
+      expect(await states(MALIKA)).toEqual(['DE it executive confirmed null', 'DE it officer ended replaced', 'UK it member claimed null']);
+    });
+
+    it('takes a claim for a place of the files that no longer name its holder, and ends that one as unlisted', async () => {
+      const old = '00000000-0000-4000-8000-000000000002';
+      const fromFiles = openClaim(old, { ...place('DE', 'officer'), state: 'confirmed', source: 'files', claimedBy: null, claimedAt: null, decidedAt: NOW });
+      await store.locked([MALIKA], (positions) => positions.add(fromFiles));
+
+      await given(desk, MALIKA, place('DE', 'officer'));
+
+      expect(await store.find(old)).toMatchObject({ state: 'ended', endedBy: null, endedAt: NOW, endedWhy: 'unlisted' });
+      expect(await states(MALIKA)).toEqual(['DE it officer confirmed null', 'DE it officer ended unlisted']);
+    });
+
     it('confirms a claim for the executive of its team, and changes nothing for one of another', async () => {
       await given(desk, EXEC_IT, place('DE', 'executive', 'it'));
       const other = 5_000_000_005;
