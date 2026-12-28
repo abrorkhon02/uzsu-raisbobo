@@ -183,6 +183,24 @@ describe('the People page', () => {
     ]);
   });
 
+  it('uses only the answer to the newest question for a username', async () => {
+    const answers: Array<(username: string) => void> = [];
+    const page = await app({ '/api/chat/people_person': () => new Promise<Reply>((resolve) => answers.push((username) => resolve(ok({ username })))) });
+    const opened: string[] = [];
+    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { openTelegramLink: (url: string) => opened.push(url) });
+    await openOne(page, 'lw');
+    await page.back();
+    await openOne(page, 'lw');
+
+    answers[1]!('lena_w');
+    await flush();
+    answers[0]!('somebody_else');
+    await flush();
+    await page.click(page.find('[data-action="pp-message"]'));
+
+    expect(opened).toEqual(['https://t.me/lena_w']);
+  });
+
   it('takes every name off the page, and keeps none for the next opening, once the server refuses the reader', async () => {
     let reads = 0;
     // The first read answers, the second refuses, and the third never comes.

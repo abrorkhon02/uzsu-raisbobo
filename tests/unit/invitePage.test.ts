@@ -240,6 +240,23 @@ describe('inviting: an open invite', () => {
     ]);
   });
 
+  it('leaves another invite open when the withdrawal of the first is refused late', async () => {
+    let answer = (_reply: Reply): void => {};
+    const { page } = await app({ invites: [BEKZOD, invite('i2', 'Dilnoza')] }, { '/api/chat/invite_withdraw': () => new Promise<Reply>((resolve) => (answer = resolve)) });
+    const press = async (selector: string) => page.click(page.find(selector));
+    await press('[data-action="pp-invited"][data-id="i1"]');
+    await press('.ivp-del');
+    await page.click(page.find('.mb.dang', up(page, '.ta-question')[0]));
+    await page.back();
+    await page.back();
+    await press('[data-action="pp-invited"][data-id="i2"]');
+
+    answer({ status: 403, body: null });
+    await flush();
+
+    expect([page.find('.ppinvite').inert, page.find('.ppname', page.find('.ppinvite')).textContent]).toEqual([false, 'Dilnoza']);
+  });
+
   it('makes a new link once per press and puts the new invite in the old one’s place', async () => {
     let answer = (_reply: Reply): void => {};
     const { page, telegram, world } = await app({ invites: [BEKZOD] }, { '/api/chat/invite_share': () => new Promise<Reply>((resolve) => (answer = resolve)) });

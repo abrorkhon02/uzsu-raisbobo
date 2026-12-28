@@ -12,7 +12,7 @@ import type { Position } from './types';
 
 export interface PeopleReaderDeps extends Pick<DirectorySources, 'people' | 'departments' | 'botToken'> {
   store: DirectorySources['store'] & Pick<Store, 'pictures' | 'listMembershipsOf'>;
-  positions: Pick<LivePositions, 'confirmed' | 'byFiles' | 'of' | 'all'>;
+  positions: Pick<LivePositions, 'confirmed' | 'byFiles' | 'of' | 'all' | 'locked'>;
   groups: readonly AccessGroup[];
   owner: number | null | undefined;
   access: Pick<Access, 'execGroupCountries'>;
@@ -84,20 +84,24 @@ export class PeopleReader {
 
   /**
    * Deletes the picture of everybody whose last position has ended. Only rows that were read say so: a read that fails
-   * ends the run, and somebody without any row keeps theirs. The pictures are read first, so that one stored meanwhile
-   * is never judged by older rows.
+   * ends the run, and somebody without any row keeps theirs. Each picture goes under the lock of its person, where the
+   * rows are asked again: who was confirmed meanwhile keeps theirs, also one stored since.
    */
   async deleteEndedPictures(): Promise<void> {
     const { store, positions, logger } = this.deps;
     const pictured = [...(await store.pictures.faces()).keys()];
     if (pictured.length === 0) return;
+    const ended = (rows: readonly Position[]): boolean => rows.some(({ state }) => state === 'ended') && !rows.some(({ state }) => state === 'confirmed');
     const rows = await positions.all();
-    const gone = pictured.filter((userId) => {
-      const states = rows.filter((position) => position.userId === userId).map(({ state }) => state);
-      return states.includes('ended') && !states.includes('confirmed');
-    });
-    for (const userId of gone) await store.pictures.remove(userId);
-    if (gone.length > 0) logger.info({ event: 'pictures_deleted', count: gone.length }, 'pictures deleted after the last position ended');
+    let count = 0;
+    for (const userId of pictured.filter((id) => ended(rows.filter((position) => position.userId === id)))) {
+      await positions.locked([userId], async (writes) => {
+        if (!ended(await writes.of(userId))) return;
+        await store.pictures.remove(userId);
+        count += 1;
+      });
+    }
+    if (count > 0) logger.info({ event: 'pictures_deleted', count }, 'pictures deleted after the last position ended');
   }
 
   private holder(userId: number, positions: readonly Position[]): PositionHolder {

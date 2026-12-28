@@ -149,7 +149,7 @@ describe('answer page parse: structure', () => {
           {
             tag: 'div',
             attrs: { class: 'who' },
-            children: [{ tag: 'img', attrs: { class: 'av', src: '/a/assets/rais.png', alt: '', width: '28', height: '28' } }, { tag: 'b', children: ['Rais'] }],
+            children: [{ tag: 'img', attrs: { class: 'av', src: expect.stringMatching(/^\/a\/assets\/rais\.png\?v=[0-9a-f]{12}$/) as string, alt: '', width: '28', height: '28' } }, { tag: 'b', children: ['Rais'] }],
           },
           { tag: 'p', attrs: { class: 'lead' }, children: ['Lead text'] },
         ],

@@ -551,7 +551,8 @@ describe('details page: an invite', () => {
 
   it('takes the code out of the address and out of what Telegram stored, and sends it with its calls alone', async () => {
     const storage = new Map([['__telegram__initParams', JSON.stringify({ invite: CODE, tgWebAppData: 'TEST' })]]);
-    const page = await invited([met()], [JOINED], { storage });
+    // The address can hold the code twice: as the link had it and as Telegram added it.
+    const page = await invited([met()], [JOINED], { storage, hash: `#invite=${CODE}&tgWebAppData=TEST&invite=${CODE}` });
 
     await join(page);
 

@@ -97,14 +97,13 @@ function camera(page: Page, { writes = ['image/webp', 'image/jpeg'], weighs, wid
 }
 
 /** The upload of an own photo, which goes out as bytes and not as a call with fields. */
-function uploads(reply: () => Reply) {
+function uploads(reply: () => Reply | Promise<Reply>) {
   const taken: { headers: Record<string, string>; body: Blob }[] = [];
   const answered = globalThis.fetch;
   vi.stubGlobal('fetch', (url: string, init: { headers: Record<string, string>; body: unknown }) => {
     if (url !== '/api/chat/picture') return answered(url, init as RequestInit);
     taken.push({ headers: init.headers, body: init.body as Blob });
-    const { status, body } = reply();
-    return Promise.resolve({ status, json: () => Promise.resolve(body) });
+    return Promise.resolve(reply()).then(({ status, body }) => ({ status, json: () => Promise.resolve(body) }));
   });
   return taken;
 }
@@ -153,6 +152,35 @@ describe('the picture sheet', () => {
     await page.click(save(page));
 
     expect([failed, sent(page, '/api/chat/picture_avatar'), sheetOpen(page)]).toEqual([[true, ['Teapot'], 'Couldn’t save. Try again'], [{ avatar: 'teapot' }, { avatar: 'teapot' }], false]);
+  });
+
+  it.each([
+    ['an avatar', 'Couldn’t save. Try again'],
+    ['a photo', 'Couldn’t save. Try again'],
+    ['a removal', 'Couldn’t remove. Try again'],
+  ])('says the late failure of %s on the page, not in the sheet opened since', async (what, words) => {
+    let fail = (): void => {};
+    const late = () => new Promise<Reply>((resolve) => (fail = () => resolve({ status: 0, body: null })));
+    const page = await app({ '/api/chat/picture_avatar': late, '/api/chat/picture_remove': late }, server({ mk: { avatar: 'bread' } }));
+    camera(page);
+    uploads(late);
+    await openSheet(page);
+    if (what === 'a photo') {
+      await pick(page);
+      await savePhoto(page);
+      await page.back();
+    } else if (what === 'an avatar') {
+      await page.click(option(page, 'teapot'));
+      await page.click(save(page));
+    } else await page.click(page.find('.premove'));
+    await page.back();
+    await page.click(page.find('[data-action="pp-picture"]'));
+
+    fail();
+    await flush();
+
+    const newer = page.doc.body.querySelectorAll('.sheet.pics').find((node) => !node.classList.contains('leaving'))!;
+    expect([page.find('.pline', newer).textContent, page.byId('toastw').textContent]).toEqual(['', words]);
   });
 
   it('sends one save however often Save is pressed while it is on its way', async () => {

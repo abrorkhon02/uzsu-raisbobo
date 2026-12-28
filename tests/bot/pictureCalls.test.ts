@@ -241,6 +241,25 @@ describe('the end of a position', () => {
     expect(await pictured(started)).toEqual([FARIDA.id, NODIR.id]);
   });
 
+  it('keeps the picture of somebody confirmed again after the ended position was read', async () => {
+    const started = await start();
+    const { h } = started;
+    await h.rawStore.pictures.put(MALIKA.id, melon, h.now.value);
+    await ends(h, MALIKA);
+    const { positions } = h.app;
+    const all = positions.all.bind(positions);
+    // Confirmed again between the reading of all rows and the deleting.
+    positions.all = async () => {
+      positions.all = all;
+      const read = await all();
+      await confirmed(h, MALIKA);
+      await h.rawStore.pictures.put(MALIKA.id, melon, h.now.value);
+      return read;
+    };
+    await h.app.positionsTick();
+    expect(await pictured(started)).toEqual([MALIKA.id]);
+  });
+
   it('deletes nothing when the positions cannot be read, or name nobody', async () => {
     const started = await start();
     const { h } = started;
