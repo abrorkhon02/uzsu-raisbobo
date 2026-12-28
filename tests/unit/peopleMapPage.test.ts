@@ -303,13 +303,45 @@ describe('the map of the People page', () => {
     expect(slides).toEqual([true, false]);
   });
 
+  it('stands every picture of a team’s column on the line’s axis and starts every name at one edge', async () => {
+    const page = await app();
+    Object.assign(list(page), { clientWidth: 1200 });
+    await to(page, 'map');
+    const px = (value: string | undefined) => Number.parseFloat(value ?? '');
+    const lines = layer(page)
+      .querySelectorAll('.pmline')
+      .filter((line) => px(line.style.top) === 152);
+
+    const columns = layer(page)
+      .querySelector('[aria-label="Teams"]')!
+      .children.map((column, at) => {
+        const pictures: number[] = [];
+        const names: number[] = [];
+        for (const button of column.querySelectorAll('button')) {
+          for (const node of button.children) {
+            const from = px(button.style.left) + px(node.style.left);
+            if (node.classList.contains('ppface')) pictures.push(from + px((node.style as { width?: string }).width) / 2);
+            else names.push(from);
+          }
+        }
+        return { line: px(lines[at]!.style.left) + 0.75, pictures, names };
+      });
+
+    // Finance has a head and two under them; IT has a vacant head and one.
+    expect(columns).toEqual([
+      { line: 26, pictures: [26, 26, 26], names: [54, 54, 54, 54] },
+      { line: 174, pictures: [174, 174], names: [202, 202, 202] },
+    ]);
+  });
+
   it('on a wide page shows every name of the branch and gives the map the whole width until a person stands beside it', async () => {
     const page = await app();
     Object.assign(list(page), { clientWidth: 1200 });
     // The style sheet takes the person's room off the map only while the list says somebody stands beside it.
     const view = () => page.find('.pmview');
     await to(page, 'map');
-    const room = () => (list(page).classList.contains('ppbeside') ? 284 : 600);
+    let left = 340;
+    const room = () => (list(page).classList.contains('ppbeside') ? left : 600);
     Object.defineProperty(view(), 'clientWidth', { get: room });
     await to(page, 'list');
     await to(page, 'map');
@@ -322,27 +354,36 @@ describe('the map of the People page', () => {
     await page.back();
     const closed = [isOpen(page, '.ppperson'), isOpen(page, '.ppage'), page.doc.activeElement.getAttribute('data-id'), stands(page)];
 
-    // Zoomed in, the last column stands where the person's room comes. The tree of this branch is 196 wide.
+    // Room for less than the whole tree at a readable size: the names of 13 px stay at 11, and the map is panned.
+    left = 220;
+    await page.click(row('sn'));
+    const drawnAt = Number(stands(page).match(/scale\(([\d.]+)\)/)![1]);
+    const namePx = Math.round(13 * drawnAt * 1000) / 1000;
+    await page.back();
+    left = 340;
+
+    // Zoomed in, the last column stands where the person's room comes. The tree of this branch is 292 wide.
     for (let at = 0; at < 4; at += 1) await page.click(page.find('.pmzoom [data-id="in"]'));
     const zoomed = stands(page);
     const drawn = () => stands(page).match(/-?[\d.]+/g)!.map(Number) as [number, number, number];
     const across = (from: number, width: number) => ({ left: from, right: from + width, top: 100, bottom: 164, width, height: 64 });
     view().getBoundingClientRect = () => ({ ...across(0, room()), top: 0, bottom: 700 });
-    layer(page).getBoundingClientRect = () => across(drawn()[0], 196 * drawn()[2]);
+    layer(page).getBoundingClientRect = () => across(drawn()[0], 292 * drawn()[2]);
     const last = row('ra');
-    last.getBoundingClientRect = () => across(drawn()[0] + 101 * drawn()[2], 95 * drawn()[2]);
+    last.getBoundingClientRect = () => across(drawn()[0] + 148 * drawn()[2], 144 * drawn()[2]);
     await page.click(last);
 
-    expect({ names, alone, beside, closed, zoomed, kept: stands(page) }).toEqual({
+    expect({ names, alone, beside, closed, namePx, zoomed, kept: stands(page) }).toEqual({
       // The head of a team is one button under the team's name.
       names: ['Timur Rakhimov', 'Finance, Lena Weber', 'Malika Karimova', 'Sara Nazarova', 'Rustam Aliev'],
       // In the middle of the whole width, then of what the person leaves.
-      alone: 'translate(202px, 0px) scale(1)',
-      beside: [true, true, false, 'Sara Nazarova', true, 'translate(44px, 0px) scale(1)'],
-      closed: [false, true, 'sn', 'translate(202px, 0px) scale(1)'],
-      zoomed: 'translate(104px, 0px) scale(2)',
-      // Moved until the one picked ends 8 before the edge of the 284 left.
-      kept: 'translate(-116px, 0px) scale(2)',
+      alone: 'translate(154px, 0px) scale(1)',
+      beside: [true, true, false, 'Sara Nazarova', true, 'translate(24px, 0px) scale(1)'],
+      closed: [false, true, 'sn', 'translate(154px, 0px) scale(1)'],
+      namePx: 11,
+      zoomed: 'translate(8px, 0px) scale(2)',
+      // Moved until the one picked ends 8 before the edge of the 340 left.
+      kept: 'translate(-252px, 0px) scale(2)',
     });
   });
 });

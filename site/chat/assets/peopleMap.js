@@ -20,9 +20,20 @@ const HEAD_BOX = 64;
 const ROW = 60;
 const ROWS_FROM = 78;
 
-// The computer's tree.
-const COL = 98;
+// The computer's tree. A team is a column: every picture in it has its middle at AXIS, where the line from above comes
+// down, and every name starts at EDGE, both counted from the left of the column's buttons.
+const COL = 148;
+/** How wide a button of a column is; the rest of COL keeps it from the next one. */
+const BOX = 144;
+const AXIS = 26;
+const EDGE = 54;
+/** A longer name is cut. */
+const NAME = BOX - EDGE - 6;
+const HEAD_HEIGHT = 56;
+const ROW_HEIGHT = 32;
 const STEP = 37;
+/** Below this the 13 px of a name are drawn under 11. */
+const READABLE = 11 / 13;
 const LEADER = 112;
 const FOLDED_BRANCH = 130;
 /** Where its highest face stands, and how far it keeps from every edge of the view when it is first shown. */
@@ -61,6 +72,9 @@ const named = (className, parts) => make('span', { class: className === '' ? 'pm
 const face = (person, size) => make('span', { class: `ppface pm${size}`, 'data-id': person.key, 'aria-hidden': 'true' });
 const emptyFace = (size) => make('span', { class: `ppface ppempty pm${size}`, 'aria-hidden': 'true' }, glyph('plus', 16));
 const svg = (name, size) => mount(document, icon(name, size, '2'));
+
+/** Puts a picture of `size` on the axis of a column, in the middle of a button `height` high. */
+const onAxis = (picture, size, height) => spot(picture, AXIS - size / 2, (height - size) / 2, size, size);
 
 /** How far a span has to move to stand inside another; one too long for it shows its start. */
 const short = (from, to, low, high) => (from < low + EDGE_PX ? low + EDGE_PX - from : to > high - EDGE_PX ? Math.max(low + EDGE_PX - from, high - EDGE_PX - to) : 0);
@@ -237,18 +251,21 @@ function wideTree(branches, { me, view, open }) {
 
   // The centres, with the open branch at 0; everything is moved right to start at 0 afterwards.
   const columns = main.count === 0 ? [] : main.teams;
-  const half = (columns.length * COL) / 2;
+  // From the first axis to the last; the branch stands over the middle of that, and the names reach further right.
+  const across = Math.max(0, columns.length - 1) * COL;
+  const before = columns.length === 0 ? 0 : across / 2 + AXIS;
+  const after = columns.length === 0 ? 0 : across / 2 + BOX - AXIS;
   const reach = (side) => side * LEADER + 46;
   const others = Math.max(0, main.leaders.length - 1);
-  let left = Math.max(half, reach(Math.ceil(others / 2)), 75);
-  let right = Math.max(half, reach(Math.floor(others / 2)), 75);
+  let left = Math.max(before, reach(Math.ceil(others / 2)), 75);
+  let right = Math.max(after, reach(Math.floor(others / 2)), 75);
   const centres = new Map([[main.country, 0]]);
   shown.forEach((branch, at) => {
     if (branch === main) return;
-    const before = at < shown.indexOf(main);
-    const centre = before ? -Math.max(half + 35, reach(Math.ceil(others / 2)) + 45) : Math.max(half + 35, reach(Math.floor(others / 2)) + 45);
+    const first = at < shown.indexOf(main);
+    const centre = first ? -Math.max(before + 35, reach(Math.ceil(others / 2)) + 45) : Math.max(after + 35, reach(Math.floor(others / 2)) + 45);
     centres.set(branch.country, centre);
-    if (before) left = Math.max(left, -centre + FOLDED_BRANCH / 2);
+    if (first) left = Math.max(left, -centre + FOLDED_BRANCH / 2);
     else right = Math.max(right, centre + FOLDED_BRANCH / 2);
   });
   const above = all ? [...centres.values()].reduce((sum, centre) => sum + centre, 0) / centres.size : 0;
@@ -295,27 +312,31 @@ function wideTree(branches, { me, view, open }) {
     });
     if (beside.length > 0) item.append(make('ul', { 'aria-label': 'Leadership' }, ...beside));
     if (columns.length === 0) return item;
-    const centreOf = (at) => x(centre) - half + at * COL + COL / 2;
+    const centreOf = (at) => x(centre) - across / 2 + at * COL;
     line(x(centre), top + 98, x(centre), top + 124);
     line(centreOf(0), top + 124, centreOf(columns.length - 1), top + 124);
     const items = columns.map((team, at) => {
-      const start = x(centre) - half + at * COL;
+      const start = centreOf(at) - AXIS;
       const head = headOf(team);
       const below = head === null ? team.people : team.people.slice(1);
       const short = shortNames(team.people);
       deepest = Math.max(deepest, below.length);
       line(centreOf(at), top + 124, centreOf(at), top + (head === null ? 144 : 136));
-      const words = [make('b', {}, team.name), head === null ? make('span', {}, team.vacant ? 'Vacant' : '') : named('', short.get(head.person.key))];
+      const second = head === null ? make('span', {}, team.vacant ? 'Vacant' : '') : named('', short.get(head.person.key));
+      // A team's name with nothing under it stands level with the middle of the picture.
+      const words = [spot(make('b', {}, team.name), EDGE, head === null && !team.vacant ? 17 : 8, NAME), spot(second, EDGE, 30, NAME)];
+      const picture = onAxis(head === null ? emptyFace(40) : face(head.person, 40), 40, HEAD_HEIGHT);
       let headNode;
       if (head === null) {
-        headNode = make('button', { class: 'pmcol', type: 'button' }, emptyFace(40), ...words);
+        headNode = make('button', { class: 'pmcol', type: 'button' }, picture, ...words);
         headNode.disabled = true;
-      } else headNode = personButton(head.person, me, 'pmcol', face(head.person, 40), ...words);
+      } else headNode = personButton(head.person, me, 'pmcol', picture, ...words);
       headNode.setAttribute('aria-label', `${team.name}, ${head === null ? 'Vacant' : head.person.name}`);
-      const rows = below.map(({ person }, row) =>
-        make('li', {}, spot(personButton(person, me, 'pmrow', face(person, 28), named('', short.get(person.key))), start + 3, top + 242 + row * STEP, 95)),
-      );
-      return make('li', {}, make('h3', {}, spot(headNode, start + 3, top + 136, 92, 101)), ...(rows.length === 0 ? [] : [make('ul', {}, ...rows)]));
+      const rows = below.map(({ person }, row) => {
+        const button = personButton(person, me, 'pmrow', onAxis(face(person, 28), 28, ROW_HEIGHT), spot(named('', short.get(person.key)), EDGE, 8, NAME));
+        return make('li', {}, spot(button, start, top + 198 + row * STEP, BOX, ROW_HEIGHT));
+      });
+      return make('li', {}, make('h3', {}, spot(headNode, start, top + 136, BOX, HEAD_HEIGHT)), ...(rows.length === 0 ? [] : [make('ul', {}, ...rows)]));
     });
     item.append(make('ul', { 'aria-label': 'Teams' }, ...items));
     return item;
@@ -337,7 +358,7 @@ function wideTree(branches, { me, view, open }) {
   items.push(...shown.map(branchItem));
   const tree = make('div', { class: 'pmtree' }, ...lines, make('ul', { 'aria-label': 'Branches' }, ...items));
   // Under the last row there is the margin too.
-  const height = columns.length === 0 ? top + 130 : top + 237 + deepest * STEP + TREE_MARGIN;
+  const height = columns.length === 0 ? top + 130 : top + 193 + deepest * STEP + TREE_MARGIN;
   return { tree, width: left + right, height };
 }
 
@@ -367,7 +388,9 @@ export function peopleMap({ webApp, reduced, busy }) {
   const fitted = () => {
     const width = view.clientWidth || 0;
     if (size === null || width === 0) return { x: 0, y: 0, scale: 1 };
-    const scale = Math.min(1, Math.max(MIN_ZOOM, (width - 2 * TREE_MARGIN) / size.width));
+    // Beside a person the room can be too narrow for the whole tree: its names stay readable and the map is panned.
+    const least = layer.querySelector('.pmpicked') === null ? MIN_ZOOM : READABLE;
+    const scale = Math.min(1, Math.max(least, (width - 2 * TREE_MARGIN) / size.width));
     return { x: (width - size.width * scale) / 2, y: Math.max(0, TREE_MARGIN - TREE_TOP * scale), scale };
   };
 
