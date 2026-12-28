@@ -465,6 +465,59 @@ model QuestionPerson {
   @@map("question_people")
 }
 
+enum PositionRank {
+  leadership
+  executive
+  officer
+  member
+}
+
+enum PositionState {
+  claimed
+  confirmed
+  declined
+  ended
+}
+
+enum PositionSource {
+  claim
+  files
+}
+
+enum PositionEnd {
+  replaced
+  removed
+}
+
+/** A position of a Telegram account, claimed, decided or ended; never deleted. Its checks and the unique indexes for one open claim and one confirmed row per place are in the migration. */
+model Position {
+  id         String         @id @db.Uuid
+  telegramId BigInt         @map("telegram_id")
+  // DE, UK or Global
+  country    String         @db.VarChar(8)
+  // Null exactly for the leadership.
+  team       String?        @db.VarChar(16)
+  rank       PositionRank
+  title      String?        @db.VarChar(64)
+  state      PositionState
+  source     PositionSource
+  claimedBy  BigInt?        @map("claimed_by")
+  claimedAt  DateTime?      @map("claimed_at") @db.Timestamptz(3)
+  decidedBy  BigInt?        @map("decided_by")
+  decidedAt  DateTime?      @map("decided_at") @db.Timestamptz(3)
+  since      DateTime?      @db.Date
+  endedBy    BigInt?        @map("ended_by")
+  endedAt    DateTime?      @map("ended_at") @db.Timestamptz(3)
+  endedWhy   PositionEnd?   @map("ended_why")
+  // The declined claim this position was confirmed in place of.
+  adjusts    String?        @unique @db.Uuid
+  claim      Position?      @relation("adjusted", fields: [adjusts], references: [id], onDelete: Restrict)
+  adjusted   Position?      @relation("adjusted")
+
+  @@index([telegramId])
+  @@map("positions")
+}
+
 model Ping {
   // The group message the ping belongs to.
   groupChatId    BigInt   @map("group_chat_id")

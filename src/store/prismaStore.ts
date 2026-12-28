@@ -9,6 +9,7 @@ import type { BatchResult } from '../services/batchPages';
 import type { EndedRow } from '../services/cardEnd';
 import { profileName, profileUsername } from '../membership/profile';
 import { PrismaNoteStore, purgeNotesOf } from '../notes/prismaNoteStore';
+import { PrismaPositionStore } from '../positions/prismaPositionStore';
 import { PrismaQuestionStore } from '../questions/prismaQuestionStore';
 import { PrismaRoutineStore } from '../skills/prismaRoutineStore';
 import { PrismaSkillStore } from '../skills/prismaSkillStore';
@@ -251,6 +252,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   readonly skills: PrismaSkillStore;
   readonly routines: PrismaRoutineStore;
   readonly questions: PrismaQuestionStore;
+  readonly positions: PrismaPositionStore;
 
   constructor(prisma: PrismaClient) {
     super(prisma);
@@ -258,6 +260,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     this.skills = new PrismaSkillStore(prisma);
     this.routines = new PrismaRoutineStore(prisma);
     this.questions = new PrismaQuestionStore(prisma);
+    this.positions = new PrismaPositionStore(prisma);
   }
 
   async createPending(action: NewPendingAction): Promise<void> {

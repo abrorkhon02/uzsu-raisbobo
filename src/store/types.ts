@@ -5,6 +5,7 @@ import type { TokenCounts } from '../model/cost';
 import type { NoteStore } from '../notes/types';
 import type { RoutineStore, SkillStore } from '../skills/types';
 import type { ReminderStore } from '../reminders/storeTypes';
+import type { PositionStore } from '../positions/types';
 import type { QuestionStore } from '../questions/types';
 
 /** The last Verify application already handled by the alert job. */
@@ -1023,6 +1024,8 @@ export interface Store extends ReminderStore {
   readonly routines: RoutineStore;
   /** The questions people send through Rais, and their answers. */
   readonly questions: QuestionStore;
+  /** Who has which position in which country and team. */
+  readonly positions: PositionStore;
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
   /** Removes an action whose card could not be posted. */

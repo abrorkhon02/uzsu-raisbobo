@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { holdsParts } from '../../src/store/partsCard';
 import { noNotes } from './memoryNoteStore';
+import { MemoryPositionStore } from './memoryPositionStore';
 import { MemoryQuestionStore } from './memoryQuestionStore';
 import { MemoryRoutineStore } from './memoryRoutineStore';
 import { MemorySkillStore } from './memorySkillStore';
@@ -136,6 +137,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly skills = new MemorySkillStore();
   readonly routines = new MemoryRoutineStore(this.skills);
   readonly questions = new MemoryQuestionStore();
+  readonly positions = new MemoryPositionStore();
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];
   readonly usage: UsageEntry[] = [];
