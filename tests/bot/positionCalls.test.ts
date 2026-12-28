@@ -144,6 +144,11 @@ describe('what the app shows of positions', () => {
     const waiting = { state: 'claimed', place: 'Finance officer · Germany', by: [{ name: 'Lena Weber', role: 'Leadership' }, { name: 'Timur Weber', role: 'Leadership' }], text: 'Lena or Timur confirms' };
     expect(await shown(started, CLAIMANT)).toEqual({ own: waiting, cards: [], ask: false });
 
+    // Somebody nearer is confirmed now and has no card: the names stay those of the people who have one.
+    started.h.tg.setStatus(GROUP_ID, FARIDA.id, 'member');
+    await leadsFinance(started.h, FARIDA);
+    expect((await shown(started, CLAIMANT)).own).toEqual(waiting);
+
     const at = started.h.now.value.toISOString();
     await decide(started, LENA, { id, version: 1, choice: 'confirm' });
     expect(await shown(started, CLAIMANT)).toEqual({ own: { state: 'confirmed', place: 'Finance officer · Germany', by: { name: 'Lena Weber', role: 'Leadership' }, at, adjusted: false }, cards: [], ask: false });
