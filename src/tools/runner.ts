@@ -74,6 +74,7 @@ import { setsOwnCountry } from '../register/ownCountry';
 import type { PeopleRefusal, PeopleRight } from '../linear/peopleRights';
 import { reasonShown, workspaceShown } from './peopleCards';
 import type { CardPerson } from './peopleSchemas';
+import { draftInvite, draftInviteChange, INVITE_FAILED, INVITE_LINK_PRIVATE_ONLY, INVITE_NOT_OWN_WORDS, POSITIONS_FAILED, POSITIONS_PRIVATE_ONLY, readPositions, type PositionToolDeps } from './positionTools';
 import { draftPeopleCard, isCardPerson, meantPerson, namesAnother, onlyOwnWords, PEOPLE_NOT_OWN_WORDS, PEOPLE_PRIVATE_ONLY, type PeopleCall } from './peopleTools';
 import {
   inputSchemas,
@@ -437,7 +438,7 @@ const OWN_COUNTRY = 'Nobody can change the country of their own entry in the peo
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
 
 /** The tools whose card invites or emails people: none in a turn of a bare tag under somebody else's words. */
-const TAGGED_REFUSED: ReadonlySet<string> = new Set(['ask_people', 'change_question', 'linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting']);
+const TAGGED_REFUSED: ReadonlySet<string> = new Set(['ask_people', 'change_question', 'invite_person', 'change_invite', 'linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting']);
 
 /** What the model hears back for one of them. */
 export const TAGGED_TURN_REFUSAL =
@@ -810,6 +811,8 @@ export interface MailToolOptions {
 }
 
 export interface ToolRunnerOptions {
+  /** The People page and the invite desk; absent, positions are neither read nor offered. */
+  positions?: PositionToolDeps;
   linear: LinearClient;
   /** DONE_STATE_NAME: a part in this state is done. */
   doneStateName: string;
@@ -957,6 +960,8 @@ export class ToolRunner {
     if (name === 'search_mail' || name === 'get_mail') return this.options.mail ? NO_MAILBOX : MAIL_OFF;
     if (name === 'open_my_details' || name === 'list_missing_details') return DETAILS_OFF;
     if (name === 'ask_people') return inOwnPrivateChat(context) ? null : QUESTION_PRIVATE_ONLY;
+    if (name === 'list_positions') return inOwnPrivateChat(context) ? null : POSITIONS_PRIVATE_ONLY;
+    if (name === 'invite_person' || name === 'change_invite') return inOwnPrivateChat(context) ? null : INVITE_LINK_PRIVATE_ONLY;
     if (name === 'list_questions' || name === 'change_question') return inOwnPrivateChat(context) ? null : QUESTIONS_PRIVATE_ONLY;
     if (name === 'propose_idea') return IDEA_OFF_REFUSAL;
     if (name === 'propose_feedback') return FEEDBACK_OFF;
@@ -1036,6 +1041,9 @@ export class ToolRunner {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (ROUTINE_TOOL_NAMES.has(name)) return await this.routineTool({ name, input: parsed.data } as RoutineCall, context);
       if (name === 'ask_people') return await this.askPeople(parsed.data as ToolInput<'ask_people'>, context);
+      if (name === 'list_positions') return await this.listPositions(parsed.data as ToolInput<'list_positions'>, context);
+      if (name === 'invite_person') return await this.proposeInviteLink({ name, input: parsed.data as ToolInput<'invite_person'> }, context, fileTurn);
+      if (name === 'change_invite') return await this.proposeInviteLink({ name, input: parsed.data as ToolInput<'change_invite'> }, context, fileTurn);
       if (name === 'list_questions') return await this.listQuestions(parsed.data as ToolInput<'list_questions'>, context);
       if (name === 'change_question') return await this.changeQuestion(parsed.data as ToolInput<'change_question'>, context);
       if (name === 'propose_idea') return await this.ideaTool(parsed.data as ToolInput<'propose_idea'>, context);
@@ -1081,6 +1089,8 @@ export class ToolRunner {
       if (REMINDER_TOOL_NAMES.has(name)) return fail(REMINDER_STORE_FAILED);
       if (ROUTINE_TOOL_NAMES.has(name)) return fail(ROUTINE_STORE_FAILED);
       if (name === 'ask_people') return fail(QUESTION_FAILED);
+      if (name === 'list_positions') return fail(POSITIONS_FAILED);
+      if (name === 'invite_person' || name === 'change_invite') return fail(INVITE_FAILED);
       if (name === 'list_questions' || name === 'change_question') return fail(QUESTIONS_FAILED);
       if (name === 'propose_idea') return fail(IDEA_STORE_FAILED);
       if (name === 'propose_feedback') return fail(FEEDBACK_FAILED);
@@ -2390,6 +2400,48 @@ export class ToolRunner {
     if (result.state === 'line') return { ...ok({}), fixedReply: result.text };
     if (turn !== undefined) turn.cards = { ...turn.cards, posted: (turn.cards?.posted ?? 0) + 1 };
     return { ...ok({ card: 'shown' }), fixedReply: '' };
+  }
+
+  /**
+   * list_positions: what the People page shows this person, in their own private chat alone. A group gets nothing: the
+   * page's gate asks about one person, and who reads a group cannot be asked whole.
+   */
+  private async listPositions(input: ToolInput<'list_positions'>, context: ToolContext): Promise<ToolOutcome> {
+    const { positions } = this.options;
+    if (!inOwnPrivateChat(context)) return fail(POSITIONS_PRIVATE_ONLY);
+    if (positions === undefined) return fail(POSITIONS_FAILED);
+    const userId = askerOf(context);
+    const rank = context.tier === 'exec' ? 'exec' : context.officer === true ? 'officer' : 'member';
+    const read = await readPositions(positions, userId, rank, input);
+    if ('refused' in read) return fail(read.refused);
+    // Gated names and the person's own invites: whatever is made of them stays with this person.
+    if (context.turn !== undefined) context.turn.quoted = joinOrigins(context.turn.quoted, onlyFor(userId));
+    return ok(read.result);
+  }
+
+  /**
+   * invite_person and change_invite: a card in the private chat, on the person's own words alone. The card holds no code;
+   * the press asks the desk everything again and makes it.
+   */
+  private async proposeInviteLink(
+    call: { name: 'invite_person'; input: ToolInput<'invite_person'> } | { name: 'change_invite'; input: ToolInput<'change_invite'> },
+    context: ToolContext,
+    fileTurn: boolean,
+  ): Promise<ToolOutcome> {
+    const { positions, logger } = this.options;
+    if (!inOwnPrivateChat(context)) return fail(INVITE_LINK_PRIVATE_ONLY);
+    if (positions === undefined) return fail(INVITE_FAILED);
+    if (!onlyOwnWords(context.turn, fileTurn)) {
+      logger.warn({ event: 'invite_link_refused', tool: call.name, reason: 'not_own_words' }, 'invite refused: not the own words of the person');
+      return fail(INVITE_NOT_OWN_WORDS);
+    }
+    const askerName = context.tier === 'exec' ? context.asker.name : '';
+    const drafted = call.name === 'invite_person' ? await draftInvite(positions, askerOf(context), askerName, call.input) : await draftInviteChange(positions, askerOf(context), askerName, call.input);
+    if ('refused' in drafted) {
+      logger.info({ event: 'invite_link_refused', tool: call.name, reason: drafted.reason }, 'no invite card');
+      return fail(drafted.refused);
+    }
+    return this.post(drafted.card, context);
   }
 
   /** ask_people: the card of a question (`draftQuestion`). Everything is asked again at the press. */

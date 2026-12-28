@@ -724,6 +724,9 @@ export function statusToolVerbs(tool: string): readonly string[] {
     case 'get_mail':
       return mailVerbs;
     case 'find_people':
+    case 'list_positions':
+    case 'invite_person':
+    case 'change_invite':
     case 'ask_people':
     case 'list_questions':
     case 'change_question':
@@ -757,6 +760,9 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   ask_chat_history: 'Read through the chat history',
   summarize_chat: 'Summarize a chat',
   find_people: 'Look up people',
+  list_positions: 'Look up positions',
+  invite_person: 'Prepare an invite',
+  change_invite: 'Prepare a change to an invite',
   update_person: 'Prepare a change to the people register',
   save_to_knowledge: 'Prepare a fact to save',
   forget_message: 'Prepare to forget a message',
@@ -1060,6 +1066,29 @@ export const withdrawCard = {
   note: 'Its answers are deleted and the messages taken back.',
   yes: 'Withdraw',
   no: 'Keep',
+} as const;
+
+/** The cards of invites by link, made in the chat. */
+export const inviteCard = {
+  header: 'Invite by link',
+  again: 'New invite link',
+  withdraw: 'Withdraw invite',
+  create: 'Create link',
+  withdrawYes: 'Withdraw',
+  share: 'Share link',
+  oldStops: 'The old link stops working.',
+  stops: 'The link stops working.',
+  ready: (until: string): string => `Share the link. It works once, until ${until}.`,
+  withdrawn: 'Invite withdrawn.',
+  failed: '⚠️ Not done. Ask again.',
+  interrupted: '⚠️ Interrupted. Look at the open invites before asking again.',
+  /** Why a press made nothing. */
+  rejected: {
+    link_refused: '⚠️ Not done. You can’t invite for this position.',
+    link_full: '⚠️ Not done. 20 invites are open. Withdraw one first.',
+    link_gone: '⚠️ Not done. This invite is not open any more.',
+    link_unfit: '⚠️ Not done. Check the name, position and email, and ask again.',
+  },
 } as const;
 
 /** A line for each person or file a question card leaves out. */

@@ -119,6 +119,9 @@ export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'propose_fee
   cancel_meeting: { group: 'meetings', ability: 'Cancel a meeting', example: 'Cancel the planning meeting.' },
   find_people: { group: 'people', ability: 'Look up people by name, team, role or country, or who is in a Telegram group', example: 'Who is in the InfoCom team?' },
   update_person: { group: 'people', ability: 'Add a person or change an entry, on a card you confirm', example: 'Add Malika to InfoCom as Head of InfoCom.' },
+  list_positions: { group: 'people', ability: 'Who holds which position, and what is vacant', example: 'Which positions are vacant?' },
+  invite_person: { group: 'people', ability: 'Invite somebody to a position by a link', example: 'Invite Umid as IT officer in the UK.' },
+  change_invite: { group: 'people', ability: 'Invite somebody to a position by a link', example: "Withdraw Umid's invite." },
 };
 
 export interface GuideConfig {
@@ -172,12 +175,14 @@ function linesOf(tier: GuideTier, names: readonly string[], notion: boolean): Gu
       if (name === 'set_reminder') lines.push(MEMBER_REMINDER_LINE);
       continue;
     }
-    // The member and officer guides leave this line out: the member details cap has no room for it.
-    if (tier !== 'exec' && name === 'read_google_file') continue;
+    // The member and officer guides leave these lines out: the member details cap has no room for them.
+    if (tier !== 'exec' && (name === 'read_google_file' || name === 'list_positions')) continue;
     if (tier !== 'exec' && MEMBER_HISTORY_TOOLS.includes(name)) {
       if (name === 'ask_chat_history') lines.push(MEMBER_HISTORY_LINE);
       continue;
     }
+    // Inviting is for leadership and executives; its two tools share one line.
+    if (name === 'change_invite' || (name === 'invite_person' && tier !== 'exec')) continue;
     if (LINEAR_PEOPLE_TOOLS.includes(name)) {
       if (name === 'list_team_members') lines.push(GUIDE_LINES.list_team_members);
       continue;
@@ -289,7 +294,9 @@ export function guideText(tier: GuideTier, config: GuideConfig): string {
  */
 export function introDetails(tier: GuideTier, config: Pick<GuideConfig, 'notion'>): string {
   const groupConfig: GuideConfig = { notion: config.notion, mail: [] };
-  const abilities = [...baseAbilities(tier), ...guideLines(tier, groupConfig)];
+  // Positions and invites are left out: the posted introduction is one message and has no room for them.
+  const lines = guideLines(tier, groupConfig).filter((line) => line !== GUIDE_LINES.list_positions && line !== GUIDE_LINES.invite_person);
+  const abilities = [...baseAbilities(tier), ...lines];
   const list = sections(tier, abilities)
     .map((section) => `<b>${escapeText(section.title)}</b>\n${section.lines.map((line) => `• ${escapeText(line.ability)}: <i>"${escapeText(line.example)}"</i>`).join('\n')}`)
     .join('\n\n');

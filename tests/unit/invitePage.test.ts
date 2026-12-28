@@ -74,6 +74,10 @@ const offeredBy = async (page: Page, key: string): Promise<string | string[]> =>
   await page.click(field);
   return entries;
 };
+const pick = async (page: Page, key: string, words: string) => {
+  await page.click(inSheet(page, `#iv-${key}`));
+  await page.click(page.doc.body.querySelectorAll('#iv-menu .opt').find((option) => option.textContent === words)!);
+};
 const rows = (page: Page): string[] =>
   list(page)
     .querySelectorAll('.tkhead, .tkrow')
@@ -110,9 +114,25 @@ describe('inviting: who may, and where', () => {
 });
 
 describe('inviting: the sheet', () => {
+  it('leaves Team to be chosen where there is more than one, and says so at the field instead of sending', async () => {
+    const { page } = await app({}, { '/api/chat/invite_make': () => made(BEKZOD) });
+    await page.click(headButton(page));
+    await page.type(firstName(page), 'Bekzod');
+
+    await share(page);
+    const asked = [inSheet(page, '#iv-team span').textContent, inSheet(page, '#iv-position span').textContent, inSheet(page, '#iv-team-e span').textContent, calls(page, 'invite_make').length];
+    await pick(page, 'team', 'IT');
+    await share(page);
+
+    expect([asked, calls(page, 'invite_make')]).toEqual([
+      ['Choose a team', 'Officer', 'Choose a team', 0],
+      [{ initData: 'query_id=TEST', firstName: 'Bekzod', email: '', country: 'DE', team: 'it', position: 'officer' }],
+    ]);
+  });
+
   it('sends once however often the button is pressed, shares the answered address and lists the invite', async () => {
     let answer = (_reply: Reply): void => {};
-    const { page, telegram, world } = await app({}, { '/api/chat/invite_make': () => new Promise<Reply>((resolve) => (answer = resolve)) });
+    const { page, telegram, world } = await app({ may: OWN_TEAM }, { '/api/chat/invite_make': () => new Promise<Reply>((resolve) => (answer = resolve)) });
     await page.click(headButton(page));
     await page.type(firstName(page), ' Bekzod ');
 
@@ -135,7 +155,7 @@ describe('inviting: the sheet', () => {
     ['a refusal', ok({ state: 'refused' }), 'You can’t invite for this position'],
     ['a failure', { status: 500, body: null }, 'Not shared. Try again'],
   ])('keeps what was typed after %s and says it', async (_way, reply, words) => {
-    const { page, telegram } = await app({}, { '/api/chat/invite_make': () => reply });
+    const { page, telegram } = await app({ may: OWN_TEAM }, { '/api/chat/invite_make': () => reply });
     await page.click(headButton(page));
     await page.type(firstName(page), 'Bekzod');
     await page.type(inSheet(page, '#iv-email'), 'bekzod@example.org');
@@ -148,7 +168,7 @@ describe('inviting: the sheet', () => {
   it('asks for a press of its own when the answer came too late for Telegram to open the link', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     let answer = (_reply: Reply): void => {};
-    const { page, telegram } = await app({}, { '/api/chat/invite_make': () => new Promise<Reply>((resolve) => (answer = resolve)) });
+    const { page, telegram } = await app({ may: OWN_TEAM }, { '/api/chat/invite_make': () => new Promise<Reply>((resolve) => (answer = resolve)) });
     await page.click(headButton(page));
     await page.type(firstName(page), 'Bekzod');
     await share(page);
@@ -164,7 +184,7 @@ describe('inviting: the sheet', () => {
 
   it('copies the link and says so outside Telegram without a share sheet', async () => {
     const copied: string[] = [];
-    const { page } = await app({}, { '/api/chat/invite_make': () => made(BEKZOD) }, { navigator: { clipboard: { writeText: (words: string) => Promise.resolve(void copied.push(words)) } } });
+    const { page } = await app({ may: OWN_TEAM }, { '/api/chat/invite_make': () => made(BEKZOD) }, { navigator: { clipboard: { writeText: (words: string) => Promise.resolve(void copied.push(words)) } } });
     (globalThis as unknown as { Telegram: { WebApp: { platform: string } } }).Telegram.WebApp.platform = 'unknown';
     await page.click(headButton(page));
     await page.type(firstName(page), 'Bekzod');

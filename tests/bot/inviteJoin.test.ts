@@ -153,9 +153,10 @@ describe('/start with an invite', () => {
     const { code } = await invited(h);
     await says(h, LENA, `/start ${code}`);
     await h.send(groupText(LENA, GROUP_ID, `invitation https://t.me/${BOT_INFO.username}?start=${code}`));
+    await h.send(groupText(LENA, GROUP_ID, `invitation https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${BOT_INFO.username}?start=${code}`)}`));
     await h.app.idle();
     const kept = await h.rawStore.searchChatMessages({ chatIds: [GROUP_ID, LENA.id], privateRows: 'all', terms: ['invitation', 'start'], match: 'any', since: new Date(0), limit: 50, includeExecRows: true });
-    expect(kept).toHaveLength(1);
+    expect(kept).toHaveLength(2);
     expect(JSON.stringify(kept)).toContain('invitation');
     expect(JSON.stringify(kept)).not.toContain(code);
     expect(h.logs.join('')).not.toContain(code);

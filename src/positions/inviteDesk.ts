@@ -76,6 +76,15 @@ export type InviteDisowned = { outcome: 'ended'; link: 'none' | 'undone' | 'kept
 const CODE = /^[A-Za-z0-9_-]{43}$/;
 
 const placeOf = ({ country, team, rank, title }: TitledPlace): TitledPlace => ({ country, team, rank, title });
+
+/** The first name and the address as an invite stores them, or which of the two cannot be taken. */
+export function inviteWords({ firstName, email }: { firstName: string; email: string | null }): { firstName: string; email: string | null } | { outcome: 'name' | 'email' } {
+  const name = singleLine(firstName);
+  if (name === '' || [...name].length > MAX_NAME || !hasNoAt(name)) return { outcome: 'name' };
+  const address = email === null || email.trim() === '' ? null : normalizeEmail(email);
+  if (address !== null && !checkEmails([address]).ok) return { outcome: 'email' };
+  return { firstName: name, email: address };
+}
 const seen = ({ id, inviter, createdAt, endsAt, email, firstName, ...place }: PositionInvite): InviteSeen => ({ id, inviter, createdAt, endsAt, email, firstName, place: placeOf(place) });
 const bad = (invite: PositionInvite | null): Bad => ({ outcome: 'bad', inviter: invite?.inviter ?? null });
 
@@ -94,10 +103,9 @@ export class InviteDesk {
   async make(userId: number, wish: InviteWish): Promise<InviteMade> {
     const place = fitted(wish.place);
     if ('outcome' in place) return place;
-    const firstName = singleLine(wish.firstName);
-    if (firstName === '' || [...firstName].length > MAX_NAME || !hasNoAt(firstName)) return { outcome: 'name' };
-    const email = wish.email === null || wish.email.trim() === '' ? null : normalizeEmail(wish.email);
-    if (email !== null && !checkEmails([email]).ok) return { outcome: 'email' };
+    const words = inviteWords(wish);
+    if ('outcome' in words) return words;
+    const { firstName, email } = words;
     const inExecGroupsOf = await this.deps.facts.execNow(userId);
     return this.deps.positions.locked([userId], async (positions): Promise<InviteMade> => {
       if (!mayInvite(await this.decider(positions, userId, inExecGroupsOf), place)) return { outcome: 'refused' };

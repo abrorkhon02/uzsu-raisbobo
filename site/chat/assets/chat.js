@@ -36,7 +36,7 @@ import { feedbackForm } from './feedbackForm.js?v=5b0bd36ab564';
 import { feedbackCases } from './feedbackCases.js?v=0e33f7cbdc89';
 import { questionCards } from './questionCard.js?v=1e60ee3fbcae';
 import { questionsPage } from './questions.js?v=34f62a858f99';
-import { peoplePage } from './people.js?v=d7c0ae6babf2';
+import { peoplePage } from './people.js?v=c71e6780a9a5';
 import { chatCalls, conversationStore } from './conversations.js?v=947e6297a1d8';
 import { threadViews } from './thread.js?v=f85b0e1988db';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=c9cfac6c502a';
@@ -45,8 +45,9 @@ import { DELETE_FAILED, navigation } from './menu.js?v=87f63b3259ec';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=e5c2f525f7e7';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=8c3e358715f5';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=28360bf064bc';
-import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=ac8f291b155f';
+import { cardsView } from './cards.js?v=5802534efe90';
+import { passOn as sendInvite } from './inviteSheet.js?v=ac6c3f4fb115';
+import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=a027b730e2be';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
 import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=e891a301c013';
@@ -3187,6 +3188,7 @@ function boot() {
           },
           leave: own.leaveCard,
           choose: own.chooseStep,
+          share: (invite) => void sendInvite(invite, { webApp: globalThis.Telegram?.WebApp ?? null, pressedAt: Date.now(), tell: say }),
           seen: own.seeCard,
           change: own.changeRequest,
           typing: own.typeOnCard,

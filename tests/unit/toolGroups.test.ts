@@ -34,11 +34,12 @@ describe('where every tool stands', () => {
       mail: ['search_mail', 'get_mail'],
       google_files: ['read_google_file'],
       questions: ['ask_people', 'list_questions', 'change_question'],
+      invites: ['invite_person', 'change_invite'],
       code: ['ask_code'],
       about: ['whats_new'],
     };
 
-    expect(always).toEqual(['list_issues', 'get_issue', 'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'find_people', 'propose_idea', 'load_tools']);
+    expect(always).toEqual(['list_issues', 'get_issue', 'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'find_people', 'list_positions', 'propose_idea', 'load_tools']);
     expect(Object.fromEntries(Object.keys(groups).map((group) => [group, references(EVERYTHING, group)]))).toEqual(groups);
     expect([...always.filter((name) => name !== 'load_tools'), ...Object.values(groups).flat()].sort()).toEqual(EVERYTHING.map((tool) => tool.name).sort());
   });
@@ -51,13 +52,14 @@ describe('what a person is not offered', () => {
       '- reminders: set a reminder, list reminders, cancel a reminder',
       '- memory: forget a chat message',
       '- google_files: read a public Google Docs, Sheets or Slides link',
+      '- invites: invite somebody to UzSU in a position by a link',
       '- about: tell what is new in Rais',
     ]);
     expect(references(member, 'memory')).toEqual(['forget_message']);
     expect(new TurnGroups(member, {}).load(call('polls')).result).toEqual({
       type: 'tool_result',
       tool_use_id: 'toolu_1',
-      content: '{"error":"There is no such group. The groups are: reminders, memory, google_files, about."}',
+      content: '{"error":"There is no such group. The groups are: reminders, memory, google_files, invites, about."}',
       is_error: true,
     });
   });
@@ -77,7 +79,7 @@ describe('the cached part of a request', () => {
   it('is the same for a person with mailboxes and one without', () => {
     const sent = (mail: string[]) => groupedTools(toolList({ mail })).filter((tool) => tool.defer_loading !== true);
     expect(sent(['IT', 'Board'])).toEqual(sent([]));
-    expect(sent(['IT'])).toHaveLength(9);
+    expect(sent(['IT'])).toHaveLength(10);
   });
 
   it('names mail in the note of the person who has it', () => {

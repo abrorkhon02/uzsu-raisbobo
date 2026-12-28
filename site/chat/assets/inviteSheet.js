@@ -81,6 +81,7 @@ export function inviteSheet({ root, api, reduced, webApp, tell, moved, made, rer
   };
 
   const problemOf = (v, key) => {
+    if (key === 'team') return v.choice.team === '' ? BAD.team : '';
     const value = v.inputs[key].value.trim();
     if (key === 'name') return value === '' ? 'Enter a first name' : nameFits(value) ? '' : BAD.name;
     if (key === 'email') return value === '' || emailFits(value) ? '' : BAD.email;
@@ -91,13 +92,14 @@ export function inviteSheet({ root, api, reduced, webApp, tell, moved, made, rer
   const fill = (v, wanted) => {
     const { lists, choice } = fitted(v.places, wanted);
     v.lists = lists;
-    v.choice = choice;
+    // Where there is more than one team, none is picked for somebody: nobody is invited into the first one by mistake.
+    v.choice = lists.teams.length > 1 && !lists.teams.includes(wanted.team) ? { ...choice, team: '', position: wanted.position } : choice;
     for (const [key, [plural, , word]] of Object.entries(LISTS)) {
       const { button, shown, fixed } = v.picks[key];
       const one = lists[plural].length === 1;
       button.hidden = one;
       fixed.hidden = !one;
-      shown.textContent = fixed.textContent = word(choice[key]);
+      shown.textContent = fixed.textContent = v.choice[key] === '' ? BAD[key] : word(v.choice[key]);
       mark(v, key, '');
     }
     v.titled.hidden = choice.position !== OTHER;
@@ -149,12 +151,12 @@ export function inviteSheet({ root, api, reduced, webApp, tell, moved, made, rer
     if (v.busy) return;
     const pressedAt = Date.now();
     if (v.answer !== null) return handOn(v, pressedAt);
-    const wrong = ['name', 'title', 'email'].filter((key) => {
+    const wrong = ['name', 'team', 'title', 'email'].filter((key) => {
       const message = problemOf(v, key);
       mark(v, key, message);
       return message !== '';
     });
-    if (wrong.length > 0) return void v.inputs[wrong[0]].focus();
+    if (wrong.length > 0) return void controlOf(v, wrong[0]).focus();
     v.line.textContent = '';
     v.busy = true;
     paint(v);

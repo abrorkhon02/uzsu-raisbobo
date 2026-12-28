@@ -10,7 +10,9 @@ export const MAX_POSITION_TITLE_CHARS = 64;
 
 export type PositionCountry = (typeof POSITION_COUNTRIES)[number];
 export type PositionTeam = (typeof POSITION_TEAMS)[number];
-export type PositionRank = 'leadership' | 'executive' | 'officer' | 'member';
+export type PositionRank = (typeof POSITION_RANKS)[number];
+/** The highest first. */
+export const POSITION_RANKS = ['leadership', 'executive', 'officer', 'member'] as const;
 export type PositionState = 'claimed' | 'confirmed' | 'declined' | 'ended';
 /** Named by the person and decided here, or read in from the files. */
 export type PositionSource = 'claim' | 'files';

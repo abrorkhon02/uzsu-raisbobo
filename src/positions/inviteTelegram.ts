@@ -7,8 +7,8 @@ import type { InviteService } from './inviteService';
 
 /** `/start` with something as long as a code, cut or whole; every other `/start` is not about an invite. */
 const START = /^\/start(?:@(\w+))?\s+([A-Za-z0-9_-]{16,64})\s*$/;
-/** A whole code after `/start`, or in a link to the bot or to the form. */
-const CODES = /((?:^\/start(?:@\w+)?\s+)|[?&]start=|[#&?]invite=)([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/g;
+/** A whole code after `/start`, or in a link to the bot or to the form, also a link written inside the address of the share sheet. */
+const CODES = /((?:^\/start(?:@\w+)?\s+)|[?&]start=|%3[Ff]start%3[Dd]|[#&?]invite=)([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/g;
 
 /** Covers every code in the texts and links of a message, at its length, so that the marks of the text still fit. */
 function cover(value: unknown): unknown {

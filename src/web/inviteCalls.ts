@@ -1,6 +1,5 @@
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import type { InviteSeen, InviteWish } from '../positions/inviteDesk';
-import { joinText } from '../positions/words';
 import type { ChatOutcome } from './chat';
 import { accepted, chosenPlace } from './details';
 import { isId } from './noteCalls';
@@ -42,13 +41,7 @@ export function inviteCalls({ answer, mayCall }: InviteCallDeps): Record<InviteA
   const counted = (action: InviteAction, userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> =>
     mayReadPeople(answer, userId, async () => (mayCall(action, userId) ? work() : { kind: 'limited' }));
   const state = (word: string): ChatOutcome => ({ kind: 'ok', body: { state: word } });
-  /** The link and what goes with it into Telegram's own share sheet: nothing about the person. */
-  const made = (invite: InviteSeen, code: string): ChatOutcome => {
-    const link = invites.linkTo(code);
-    const text = joinText(invite.place);
-    const share = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`;
-    return { kind: 'ok', body: { state: 'made', invite: shownInvite(invite), link, text, share } };
-  };
+  const made = (invite: InviteSeen, code: string): ChatOutcome => ({ kind: 'ok', body: { state: 'made', invite: shownInvite(invite), ...invites.shareOf(invite.place, code) } });
 
   return {
     invite_make: (userId, body) =>

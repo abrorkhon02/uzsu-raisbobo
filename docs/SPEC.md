@@ -2800,9 +2800,9 @@ never the message or the arguments.
 
 ### Tool groups: what a request carries
 
-`src/tools/groups.ts` gives every tool one place. Ten stand in every request: `list_issues`, `get_issue`,
+`src/tools/groups.ts` gives every tool one place. Eleven stand in every request: `list_issues`, `get_issue`,
 `search_knowledge`, `get_knowledge_page`, `search_chat_memory`, `open_chat_file`, `ask_chat_history`,
-`summarize_chat`, `find_people`, `propose_idea`; the web search joins them as before. All others belong to one group and are sent
+`summarize_chat`, `find_people`, `list_positions`, `propose_idea`; the web search joins them as before. All others belong to one group and are sent
 with `defer_loading`, so they stay outside the cached prefix until a `tool_reference` names them.
 
 | Group | Tools |
@@ -2818,6 +2818,7 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
 | `memory` | `forget_message`, `save_to_knowledge` |
 | `details` | `open_my_details`, `update_person`, `list_missing_details` |
 | `mail` | `search_mail`, `get_mail` |
+| `invites` | `invite_person`, `change_invite` |
 | `google_files`, `code` | `read_google_file`; `ask_code` |
 | `about` | `whats_new`, and the guide Rais introduces himself from |
 
@@ -3843,6 +3844,52 @@ claim, not a proof. Two people may give the same email and are never merged.
 and count) and `details_request` (action and status, the
 Telegram id redacted); failures as `details_note_failed` and `details_welcome_failed` with the
 error class. Never a name, email, position or question text.
+
+## Positions, the People page and invites
+
+Who holds which position is kept in Rais (D-209, D-211 to D-213). The code is
+`src/positions/`; the calls of the app are `src/web/positionCalls.ts`,
+`peopleCalls.ts`, `pictureCalls.ts` and `inviteCalls.ts`, and the chat tools
+`src/tools/positionTools.ts`.
+
+**Positions.** A position is a country (DE, UK, Global), one of five teams or the
+leadership, and a rank (leadership, executive, officer, member), with the
+person's own words where they give some. A person names it in Your details; it
+gives nothing until somebody above confirms it, on the notice Rais sends or in
+the app, with Adjust to correct team and position first. Who decides is one rule,
+strictly from top to bottom (D-209). Whoever can confirm is reminded after two
+days, the owner is told after seven, and a claim never expires. A person makes at
+most three claims in seven days.
+
+**People page.** Read by whoever holds a confirmed position, by the exec groups
+unless a position was taken from the person, and by the owner. It lists the
+structure and draws it as a map, with vacancies (a team without an executive, a
+branch without leadership), each person's team, country, date and a button to
+write on Telegram, and a picture: an own photo, made small in the page before it
+is sent, or one of the avatars.
+
+**Invites.** Leadership and executives invite somebody to a place below their own
+with a first name, the place and, where known, an e-mail address. A link works
+once, ends after seven days and can be withdrawn; a new link for the same invite
+ends the old one; at most 20 invites are open per person. The code is random,
+stored as a hash and never logged or kept in chat memory. Whoever opens it and
+finishes the form with the place unchanged holds the position; a changed place is
+an ordinary claim, and so is an invite whose inviter may no longer give the place.
+The inviter is told who joined and may press "Not them" for seven days.
+
+**In the chat.** `list_positions` (every tier) answers in the private chat and the
+app only, since Rais cannot tell who reads a group. It goes through the gate of
+the page and gives what the page shows: names, places, counts and vacancies, no
+id, address, number or username. It adds the open invites the app lists for this
+person and the person's own open claim with whoever confirms it, which is given
+also where the page is closed. `invite_person` and `change_invite` (share again,
+withdraw) post a card in the private chat, only on the person's own words in a
+turn without a file, forward, quote, edit or search. The card holds no code; the
+press asks every right again, and the card then carries one button, "Share link",
+which holds the link and is nowhere else: not in the text, the stored payload,
+chat memory, logs, recaps or anything a model reads. The app gets the link in the
+answer of the press alone and keeps it in memory only. No tool confirms, adjusts
+or ends a position; setting the own position is the form.
 
 ## Morning brief
 

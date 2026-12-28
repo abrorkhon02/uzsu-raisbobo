@@ -4,7 +4,7 @@
 import { icon } from './common.js?v=4c34d4c7f64a';
 import { movement } from './feedbackShared.js?v=6d6645595df5';
 import { glyph, make, sheetFrame } from './formSheet.js?v=e77db784ea3c';
-import { linkField, passOn } from './inviteSheet.js?v=c61a91d50669';
+import { linkField, passOn } from './inviteSheet.js?v=ac6c3f4fb115';
 import { mount } from './markdown.js?v=d7fb17a88e45';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 

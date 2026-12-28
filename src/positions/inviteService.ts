@@ -11,7 +11,7 @@ import type { InviteForm } from './invites';
 import type { PositionService } from './service';
 import type { GroupButton, TeamGroups } from './teamGroups';
 import type { TitledPlace } from './types';
-import { firstName, greetingText, inviteGone, inviteOften, joinedWords, linkStays, positionCopy, waitingText, writeTo } from './words';
+import { firstName, greetingText, inviteGone, inviteOften, joinedWords, joinText, linkStays, positionCopy, waitingText, writeTo } from './words';
 
 /** This many codes one person may try within the window, right ones too. */
 const MAX_TRIES = 10;
@@ -39,6 +39,13 @@ export interface InviterContact {
   username: string;
 }
 
+/** An invite that can be sent on. It holds the code, so it is kept in memory only. */
+export interface InviteShare {
+  link: string;
+  text: string;
+  share: string;
+}
+
 /** Where somebody stands who took an invite. */
 export type InviteStanding = { state: 'joined'; text: string; group: GroupButton | null } | { state: 'waiting'; by: { name: string; role: string | null }[]; text: string };
 
@@ -56,6 +63,13 @@ export class InviteService {
   /** The link that carries a code to whoever it is sent to. */
   linkTo(code: string): string {
     return `https://t.me/${this.deps.botUsername()}?start=${code}`;
+  }
+
+  /** The link, and what goes with it into Telegram's own share sheet: nothing about the person. `share` opens that sheet. */
+  shareOf(place: TitledPlace, code: string): InviteShare {
+    const link = this.linkTo(code);
+    const text = joinText(place);
+    return { link, text, share: `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}` };
   }
 
   /** What `/start` with a code says; null for silence, after the one word about too many tries. */

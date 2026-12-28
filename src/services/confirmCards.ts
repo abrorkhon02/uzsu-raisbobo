@@ -1,5 +1,6 @@
 import type { Access } from '../access';
 import type { KeyedLock } from '../keyedLock';
+import type { InviteShare } from '../positions/inviteService';
 import { logError, type Logger } from '../logger';
 import { messageOrigins, type ChatMemory } from '../memory/chatMemory';
 import { newDecision, originsJudge, type AnswerOrigins, type OriginsJudge, type PageVerdict } from '../pages/pageAccess';
@@ -37,6 +38,8 @@ export interface ConfirmedCard {
   state: CardEnd | 'running';
   /** On a failed card that was never started, because the server is stopping or a check or a source lookup failed: it still waits and can be pressed again. */
   again?: true;
+  /** On a card that made an invite: what the app sends on. It holds the code, so it is told by this answer alone. */
+  invite?: InviteShare;
   /** On a card that waits with a task for several people half made: its main task, and whose part is missing. */
   half?: { identifier: string; missing: string[] };
 }
@@ -119,7 +122,9 @@ async function shutAnswer({ store }: Pick<ConfirmDeps, 'store'>, row: PendingAct
 
 async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps, userId: number, id: string, press: Press, judge: OriginsJudge, leaveOut: readonly number[] = []): Promise<Omit<ConfirmedCard, 'id'>> {
   if (stopping()) return { state: 'failed', again: true };
-  const pressOnce = (row: PendingAction, messageId: number): Promise<PressResult> => actions.press({ fromId: userId, chatId: row.chatId, messageId, choice: press === 'no' ? 'no' : 'do', id, ...(leaveOut.length === 0 ? {} : { leaveOut }) });
+  let invite: InviteShare | undefined;
+  const pressOnce = (row: PendingAction, messageId: number): Promise<PressResult> =>
+    actions.press({ fromId: userId, chatId: row.chatId, messageId, choice: press === 'no' ? 'no' : 'do', id, shared: (made) => (invite = made), ...(leaveOut.length === 0 ? {} : { leaveOut }) });
   try {
     const row = await store.getPending(id);
     // Another person's card, or one in a group, answers like one that does not exist.
@@ -133,7 +138,7 @@ async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps
       if (shut !== null) return shut;
       const { after, unproven, taken } = await pressOnce(row, row.cardMessageId);
       const end = after === undefined ? undefined : await lock.run(`action:${id}`, after);
-      if (end) return end === 'again' || end === 'told' ? { state: 'failed', again: true, ...halfOf(await store.getPending(id)) } : { state: end };
+      if (end) return end === 'again' || end === 'told' ? { state: 'failed', again: true, ...halfOf(await store.getPending(id)) } : { state: end, ...(invite === undefined ? {} : { invite }) };
       beside = taken === true;
       refused = !beside && unproven !== true;
     }

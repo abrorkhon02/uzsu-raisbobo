@@ -371,6 +371,8 @@ export function createApp(options: AppOptions): App {
   const taskChanged = async (issueId: string): Promise<void> => reminders?.shared.update(issueId);
   const actions = new ActionService({
     taskChanged,
+    // Built further down, and asked only at a press.
+    invites: { make: (userId, wish) => inviteDesk.make(userId, wish), share: (userId, id) => inviteDesk.share(userId, id), withdraw: (userId, id) => inviteDesk.withdraw(userId, id), shareOf: (place, code) => invites.shareOf(place, code) },
     questionStored: () => background(() => questions.tick()),
     withdrawQuestion: (questionId, askerId) => questions.withdraw(questionId, askerId),
     store: options.store,
@@ -434,6 +436,8 @@ export function createApp(options: AppOptions): App {
   const detailsOn = detailsEnabled && formConfigured(options.pages);
   const tools = new ToolRunner({
     ideasInbox: ideasOn,
+    // Built further down, and asked only while a turn runs.
+    positions: { standing: (userId, rank) => structure.standing(userId, rank), directory: (userId) => structure.directory(userId), own: (userId) => positionService.own(userId), places: (userId) => inviteDesk.places(userId), invites: (userId) => inviteDesk.list(userId) },
     questionRole: (userId) => questionRole(access, userId),
     questions,
     questionsChanged: () => background(() => questions.tick()),

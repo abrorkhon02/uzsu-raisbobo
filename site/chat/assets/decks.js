@@ -1,6 +1,6 @@
 // What the page keeps of the cards that wait for the person's own yes: how a check or a read of them is taken in, which
 // cards stand together in a deck and what a press or a change makes of them. Pure: decks come in and decks go out.
-import { readParts } from './items.js?v=1a31bbb42a1e';
+import { readParts } from './items.js?v=bef54c6dbdc4';
 import { keepOut } from './steps.js?v=e169a2903f80';
 
 export const OPEN = new Set(['waiting', 'running', 'left']);
@@ -187,7 +187,8 @@ export function answeredCards(decks, ids, results, lost = false) {
     // A check said how it ended while it was pressed: that stands where the call brought nothing.
     if (none) return !OPEN.has(item.state) ? rest : lost ? { ...rest, state: 'unconfirmed', lost: true } : { ...rest, state: 'failed', again: true };
     if (result.state === 'running') return { ...rest, state: 'running', ask: item.pending ?? 'own' };
-    return { ...rest, state: result.state, ...(result.state === 'failed' && result.again === true ? { again: true, ...(result.half === undefined ? {} : { half: result.half }) } : {}) };
+    // An invite holds its code: it is kept with the card in memory and nowhere else.
+    return { ...rest, state: result.state, ...(result.invite === undefined ? {} : { invite: result.invite }), ...(result.state === 'failed' && result.again === true ? { again: true, ...(result.half === undefined ? {} : { half: result.half }) } : {}) };
   });
 }
 

@@ -1,0 +1,98 @@
+import { Prisma } from '@prisma/client';
+import { describe, expect, it } from 'vitest';
+import { toolList } from '../../src/tools/definitions';
+
+// Every column of the tables of positions, invites and pictures is either something a tool takes or answers with, or is
+// left out for a written reason. A new column fails here until it has one or the other.
+
+/** The column, and where the chat has it: `tool.parameter` for one a tool takes, `list_positions answer` for one it says. */
+const COVERED: Record<string, string> = {
+  'Position.telegramId': 'list_positions.name',
+  'Position.country': 'list_positions.country',
+  'Position.team': 'list_positions.team',
+  'Position.rank': 'list_positions.rank',
+  'Position.title': 'invite_person.title',
+  'Position.state': 'list_positions.vacant',
+  'Position.since': 'list_positions answer',
+  'PositionInvite.firstName': 'change_invite.first_name',
+  'PositionInvite.country': 'change_invite.country',
+  'PositionInvite.team': 'change_invite.team',
+  'PositionInvite.rank': 'invite_person.position',
+  'PositionInvite.title': 'invite_person.title',
+  'PositionInvite.email': 'invite_person.email',
+  'PositionInvite.state': 'change_invite.action',
+  'PositionInvite.createdAt': 'list_positions answer',
+  'PositionInvite.endsAt': 'list_positions answer',
+};
+
+const ID = 'an internal id, which no page or answer shows';
+const WHO = 'who did it, which the People page does not show';
+const WHEN = 'the history of a decision, which the People page does not show';
+const CARD = 'the delivery of the claim card: claims are decided on that card or in the app, never by a tool';
+const CONTACT = 'an address or username kept for the linking of accounts, which no answer shows';
+const PICTURE = 'a picture or avatar, chosen and looked at in the app alone';
+
+const EXEMPT: Record<string, string> = {
+  'Position.id': ID,
+  'Position.source': 'where the position came from, which the People page does not show',
+  'Position.claimedBy': WHO,
+  'Position.claimedAt': WHEN,
+  'Position.decidedBy': WHO,
+  'Position.decidedAt': WHEN,
+  'Position.endedBy': WHO,
+  'Position.endedAt': WHEN,
+  'Position.endedWhy': WHEN,
+  'Position.adjusts': ID,
+  'PositionRequest.claimId': ID,
+  'PositionRequest.version': CARD,
+  'PositionRequest.email': CONTACT,
+  'PositionRequest.username': CONTACT,
+  'PositionRequest.deciderUsername': CONTACT,
+  'PositionRequest.remindedAt': CARD,
+  'PositionRequest.ownerToldAt': CARD,
+  'PositionRequest.link': CONTACT,
+  'PositionRequest.linkNext': CONTACT,
+  'PositionRequest.linkUntil': CONTACT,
+  'PositionNotice.claimId': ID,
+  'PositionNotice.recipient': CARD,
+  'PositionNotice.messageId': CARD,
+  'PositionNotice.state': CARD,
+  'PositionNotice.drawn': CARD,
+  'PositionInvite.id': ID,
+  'PositionInvite.codeHash': 'the secret of the link, which nothing a model reads may hold',
+  'PositionInvite.inviter': 'whose invite it is: a tool works only with what the invites of the app give this person',
+  'PositionInvite.takenBy': WHO,
+  'PositionInvite.takenAt': WHEN,
+  'PositionInvite.claimId': ID,
+  'PositionInvite.disownedAt': '"Not them" is pressed on the notice, never by a tool',
+  'PositionInvite.linkMade': CONTACT,
+  'PersonPicture.telegramId': ID,
+  'PersonPicture.avatar': PICTURE,
+  'PersonPicture.photo': PICTURE,
+  'PersonPicture.thumb': PICTURE,
+  'PersonPicture.type': PICTURE,
+  'PersonPicture.version': PICTURE,
+  'PersonPicture.updatedAt': PICTURE,
+};
+
+const TABLES = ['Position', 'PositionRequest', 'PositionNotice', 'PositionInvite', 'PersonPicture'];
+
+describe('what the chat covers of positions, invites and pictures', () => {
+  it('covers or exempts with a reason every column of their tables, and names only parameters the tools have', () => {
+    const columns = Prisma.dmmf.datamodel.models
+      .filter(({ name }) => TABLES.includes(name))
+      .flatMap(({ name, fields }) => fields.filter(({ kind }) => kind !== 'object').map((field) => `${name}.${field.name}`));
+    const tools = new Map(toolList().map((tool) => [tool.name, Object.keys((tool.input_schema as { properties?: object }).properties ?? {})]));
+    const missing = Object.values(COVERED).filter((place) => {
+      const [tool, parameter] = place.split(/[. ]/) as [string, string];
+      return !tools.has(tool) || (parameter !== 'answer' && !tools.get(tool)!.includes(parameter));
+    });
+
+    expect({
+      neither: columns.filter((column) => !(column in COVERED) && !(column in EXEMPT)),
+      gone: [...Object.keys(COVERED), ...Object.keys(EXEMPT)].filter((column) => !columns.includes(column)),
+      both: Object.keys(COVERED).filter((column) => column in EXEMPT),
+      missing,
+    }).toEqual({ neither: [], gone: [], both: [], missing: [] });
+  });
+});

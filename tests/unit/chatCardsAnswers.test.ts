@@ -32,6 +32,21 @@ describe('what a press of a card can answer', () => {
     expect([outcome(page), controls(page)]).toEqual([[word, small], buttons]);
   });
 
+  it('opens the share sheet from a card that made an invite, with the link in no part of the page', async () => {
+    const server = world([card('invite', 3, { kind: 'invite_person', doAll: false })]);
+    const share = 'https://t.me/share/url?url=secret-code';
+    server.confirm = () => ok({ cards: [{ id: 'invite', state: 'done', invite: { link: 'https://t.me/RaisBot?start=secret-code', text: 'Join UzSU Germany', share } }] });
+    const page = await oneByOne(server);
+    const opened: string[] = [];
+    Object.assign((globalThis as unknown as { Telegram: { WebApp: object } }).Telegram.WebApp, { openTelegramLink: (url: string) => opened.push(url) });
+
+    await page.tap('Create link');
+    await page.tap('Share link');
+
+    const written = page.doc.body.querySelectorAll('a, button, input').flatMap((node) => [node.getAttribute('href'), node.getAttribute('data-id'), node.getAttribute('value')]);
+    expect([opened, [page.doc.body.textContent, ...written].filter((held) => held?.includes('secret-code'))]).toEqual([[share], []]);
+  });
+
   it('tells the reader to press in Telegram for a refused saved fact', async () => {
     const { page } = await answered({ state: 'refused' }, [card('fact', 3, { kind: 'save_fact', doAll: false })]);
 
