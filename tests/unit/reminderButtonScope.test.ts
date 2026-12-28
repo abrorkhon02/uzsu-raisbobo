@@ -28,6 +28,7 @@ function build(): Composer<BotContext> {
     departments: { groups: [], leadership: {} },
     posts: {} as never,
     users: {} as never,
+    shared: {} as never,
   });
 }
 

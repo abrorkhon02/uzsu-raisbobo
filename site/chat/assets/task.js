@@ -3,15 +3,18 @@
 // the app's own Markdown, without pictures, and their links follow the app's link rule. A chip opens its choice and the
 // button at the top the whole menu (taskSurface.js); a comment is written with `task_comment`. Nothing of it is stored or
 // logged; a comment not sent yet is kept while the app is open.
+//
+// A task for several people shows who asked and, above the text, its people with who is done. Its main task, which only
+// whoever asked can open, is read only.
 
 import { el, icon } from './common.js?v=98a0073fd3a5';
 import { dayOf, movement } from './feedbackShared.js?v=90e878d11005';
 import { glyph, make } from './formSheet.js?v=1016fe2b5df2';
 import { linkOf, openLink } from './links.js?v=1d2b670e0d79';
 import { mount, parseInline, readBlocks } from './markdown.js?v=178380f820f3';
-import { outcomeOf } from './taskChanges.js?v=d688b17d87a3';
-import { finePointer, initials } from './taskParts.js?v=6c36a33b1c28';
-import { chipNode } from './taskSurface.js?v=c4eb0c566bc6';
+import { outcomeOf } from './taskChanges.js?v=464574f6068e';
+import { finePointer, initials, isFinished } from './taskParts.js?v=d29b9c7131c0';
+import { chipNode, presentOf } from './taskSurface.js?v=ff9687c03796';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;
@@ -48,8 +51,11 @@ const commentTree = ({ name, at, text }) =>
     el('div', { class: 'tdbubble' }, el('div', { class: 'tdwho' }, ...(name === null ? [] : [el('b', null, name)]), el('span', null, momentDay(at))), el('div', { class: 'tdmd' }, ...textTrees(text))),
   );
 
+/** A part of a task for several people with no text of its own comes with the text of the task, which stands in its place. */
+const textOf = (task) => task.sharedText ?? task.text ?? '';
+
 const textAndComments = (task) => [
-  ...((task.text ?? '').trim() === '' ? [] : [el('div', { class: 'tdcard tdmd' }, ...textTrees(task.text))]),
+  ...(textOf(task).trim() === '' ? [] : [el('div', { class: 'tdcard tdmd' }, ...textTrees(textOf(task)))]),
   ...(task.comments.length === 0 ? [] : [el('h2', { class: 'tkhead' }, 'Comments', el('span', null, String(task.comments.length))), el('div', { class: 'tdcomments' }, ...task.comments.map(commentTree))]),
 ];
 
@@ -62,6 +68,47 @@ const chips = (subject) => {
     ...(labels.length === 0 ? [chipNode('labels', subject)] : labels.map((label) => chipNode('labels', subject, { label: label.name }))),
   ];
   return make('div', { class: 'ta-chips' }, ...nodes);
+};
+
+/** The chips of a task that is only read: what it is, with nothing to press and no chip for what it has not. */
+const facts = (subject) => {
+  const fact = (kind, words = presentOf(kind, subject).words) => {
+    const { late, mark } = presentOf(kind, subject);
+    const name = make('span', { class: 'ta-grow' }, words);
+    return make('span', { class: late ? 'ta-chip still late' : 'ta-chip still' }, make('span', { class: 'ta-ico' }, mark()), name);
+  };
+  const nodes = [
+    fact('state'),
+    ...['priority', 'due'].flatMap((kind) => (presentOf(kind, subject).unset ? [] : [fact(kind)])),
+    ...(subject.value('labels') ?? []).map((label) => fact('labels', label.name)),
+  ];
+  return make('div', { class: 'ta-chips' }, ...nodes);
+};
+
+/**
+ * The people of a task for several people and who of them is done. The reader's own row follows `state`, the status the
+ * open part has now, and has the button Done while that part is open.
+ */
+const peopleTrees = (people, state) => {
+  const rows = people.map((one) => (one.mine ? { ...one, done: one.rest && isFinished(state) } : one));
+  const personTree = ({ name, done, mine }) => {
+    const press = mine === true && !isFinished(state);
+    // Without the button the mark says the whole row: the name and whether it is done.
+    const unheard = press ? {} : { 'aria-hidden': 'true' };
+    return el(
+      'li',
+      { class: mine ? 'tdperson mine' : 'tdperson' },
+      el('span', { class: 'tdav', 'aria-hidden': 'true' }, initials(name)),
+      el('span', { class: 'tdpname', ...unheard }, name),
+      press
+        ? el('button', { class: 'tddone', type: 'button', 'data-action': 'td-done', 'aria-label': 'Mark your part done' }, 'Done')
+        : el('span', { class: done ? 'tdmark done' : 'tdmark', role: 'img', 'aria-label': `${name}, ${done ? 'done' : 'open'}` }, ...(done ? [icon('check', 14, '3')] : [])),
+    );
+  };
+  return [
+    el('h2', { class: 'tkhead' }, 'People', el('span', null, `${rows.filter((one) => one.done).length} of ${rows.length} done`)),
+    el('ul', { class: 'tdpeople' }, ...rows.map(personTree)),
+  ];
 };
 
 const FAILURES = { down: 'Linear did not answer', failed: 'Couldn’t load the task' };
@@ -160,19 +207,47 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     return [el('div', { class: 'mloading rlist', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2, 3].map(() => el('span', { class: 'msk' })))].map(html);
   };
 
+  /** Above the text: who asked, the chips and the people of a task for several people, all of them with the read itself. */
+  const factsAndPeople = () => {
+    if (task === null) return [];
+    const subject = subjectOf(id);
+    return [
+      ...(task.askedBy === undefined ? [] : [make('p', { class: 'tdby' }, `Asked by ${task.askedBy}`)]),
+      task.readOnly === true ? facts(subject) : chips(subject),
+      ...(task.people === undefined ? [] : peopleTrees(task.people, subject.value('state').key).map(html)),
+    ];
+  };
+
+  /** The keys go to the reader's own row: its button while it has one. */
+  const focusOwn = () => (body.querySelector('.tddone') ?? body.querySelector('.tdperson.mine'))?.focus({ preventScroll: true });
+
+  /** Done on the reader's own row: the status is changed as by a pick on its chip. */
+  const finish = () => {
+    const state = task.states.find((one) => one.key === 'done') ?? task.states.find((one) => one.key === 'review');
+    if (state === undefined) return;
+    subjectOf(id).pick('state', state.id);
+    focusOwn();
+  };
+
   const draw = () => {
     title.textContent = titled();
     team.textContent = (task ?? row).team;
-    more.hidden = task === null;
+    const readOnly = task?.readOnly === true;
+    more.hidden = task === null || (readOnly && task.mayDelete !== true);
     const top = body.scrollTop;
     const focused = [...body.querySelectorAll('.ta-chip')].indexOf(document.activeElement);
+    const onPerson = body.querySelector('.tdpeople')?.contains(document.activeElement) === true;
     // The title and the team stay where they are, so that the focus on the title stays too.
     while (body.children.length > 2) body.lastElementChild.remove();
-    body.append(...(task === null ? [] : [chips(subjectOf(id))]), ...treesOf());
+    body.append(...factsAndPeople(), ...treesOf());
+    // The reader's row can hold the keys once its button is gone.
+    body.querySelector('.tdperson.mine')?.setAttribute('tabindex', '-1');
     body.scrollTop = top;
     if (focused >= 0) body.querySelectorAll('.ta-chip')[focused]?.focus({ preventScroll: true });
-    const appears = dock.hidden && task !== null;
-    dock.hidden = task === null;
+    if (onPerson) focusOwn();
+    const written = task !== null && !readOnly;
+    const appears = dock.hidden && written;
+    dock.hidden = !written;
     if (appears) size();
     else seat();
   };
@@ -295,11 +370,12 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
       return;
     }
     const chip = event.target.closest('.ta-chip');
-    if (chip !== null) return pick(chip, chip.dataset.kind, event.detail === 0);
+    if (chip !== null) return chip.dataset.kind === undefined ? undefined : pick(chip, chip.dataset.kind, event.detail === 0);
     const action = event.target.closest('[data-action]')?.dataset.action;
     if (action === 'td-back') back();
     else if (action === 'td-more') pick(more, null, event.detail === 0);
     else if (action === 'td-send') void send();
+    else if (action === 'td-done') finish();
     else if (action === 'td-ask') ask(task);
     else if (action === 'td-retry') {
       failed = null;

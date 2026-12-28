@@ -12,12 +12,13 @@ import { lacksDepartment, workspaceOf, type DepartmentsConfig, type Place } from
 import { personByTelegramId, reminderDirectory, type Directory, type Recipient } from './directory';
 import { DueReader, groupByAssignee, type DueRead } from './dueReads';
 import { BOARD_ISSUE_LIMIT, hasSameAssignee, isAssignedTo, isOpen, snapshotOf } from './issues';
-import { listKeyboard, reminderKeyboard } from './keyboards';
+import { listKeyboard, reminderKeyboard, withApp } from './keyboards';
 import type { Member } from './members';
 import { forgetUnreached, morningOf, noteUnreached, runKey, takeOver } from './morningBrief';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
 import type { TaskPosts } from './posts';
 import { sendPrivately } from './privateSend';
+import { quietKey, withoutMainTasks, type SharedTasks } from './sharedTasks';
 
 /** After a run with failures, the next attempt waits at least this long. */
 export const RETRY_DELAY_MS = 10 * 60 * 1000;
@@ -81,7 +82,7 @@ export interface RunSummary {
   waiting: number;
   /** Private messages sent, one per person. */
   sent: number;
-  /** Posts in the groups, one per task. */
+  /** Posts in the groups, one per task; a task for several people has one for all of them. */
   posted: number;
   /** People with a task that reached them neither in private nor in a group. */
   unreached: number;
@@ -116,6 +117,8 @@ export interface ReminderServiceOptions {
   /** The groups that show tasks; without any nothing is posted. */
   departments: DepartmentsConfig;
   posts: TaskPosts;
+  /** The tasks for several people, whose parts are reminded of in one post. */
+  shared: Pick<SharedTasks, 'mainOf' | 'remind' | 'others'>;
   /** Whether a person may use the bot right now, asked past the cache. */
   mayUse: (telegramId: number) => Promise<AccessStatus>;
 }
@@ -394,7 +397,7 @@ export class ReminderService {
   }
 
   private async remindPerson(recipient: Recipient, day: PersonDay, summary: RunSummary): Promise<void> {
-    const { today, now, issues, morning } = day;
+    const { today, now, morning } = day;
     const { store, api, logger, departments, doneStateName, mayUse } = this.options;
     const { entry, assigneeEmail } = recipient;
     const known = await store.findPersonByEmail(entry.linearEmail);
@@ -404,6 +407,9 @@ export class ReminderService {
       return;
     }
     const snoozed = known === null ? [] : await store.listSnoozes(known.id, today);
+    // Noted before a snooze is dropped below, so that a post made for somebody else never calls this one due.
+    await store.finishJobRuns(snoozed.map(({ issueId }) => quietKey(today, issueId)), now);
+    const issues = await withoutMainTasks(this.options, day.issues);
     const missed = day.yesterdayOpen && (await this.missedYesterday(known?.id, today));
     const regular = issues.flatMap((issue): DueTask[] => {
       if (!isOpen(issue, doneStateName) || issue.dueDate === null) return [];
@@ -475,8 +481,8 @@ export class ReminderService {
         await store.failJobRun(key);
         return;
       }
-      claimed = await this.claimTasks({ person, entry }, ordered, today, summary);
-      delivery = await this.deliver({ person, entry }, claimed, posted, day, fresh, summary);
+      claimed = await this.claimTasks({ person, entry }, await this.withOthers(ordered), today, summary);
+      delivery = await this.deliver({ person, entry }, await this.stillOpen(claimed, assigneeEmail), posted, day, fresh, summary);
     } catch (error) {
       await store.failJobRun(key);
       throw error;
@@ -534,9 +540,36 @@ export class ReminderService {
     return claimed;
   }
 
-  private async deliver(member: Member, { claims, tasks, taken, takenToday }: Claimed, { told, withheld, open }: Posted, { today, unread }: PersonDay, fresh: boolean, summary: RunSummary): Promise<Delivery> {
+  /** The claimed tasks without the parts that are over since the run read them: those are not reminded of. */
+  private async stillOpen({ claims, tasks, ...claimed }: Claimed, assigneeEmail: string): Promise<Claimed & { over: number }> {
+    const { store, linear, shared, logger, doneStateName } = this.options;
+    const kept: Claimed & { over: number } = { ...claimed, claims: [], tasks: [], over: 0 };
+    for (const [index, task] of tasks.entries()) {
+      let over = false;
+      try {
+        if ((await shared.mainOf(task.issue)) !== null) {
+          const now = await linear.getIssue(task.issue.id);
+          over = now === null || !isOpen(now, doneStateName) || !isAssignedTo(now, assigneeEmail);
+        }
+      } catch (error) {
+        // Without an answer the task is told as the run read it.
+        logError(logger, error, 'reminder_part_read_failed');
+      }
+      if (over) {
+        await store.releaseReminder(claims[index]!);
+        kept.over += 1;
+        continue;
+      }
+      kept.claims.push(claims[index]!);
+      kept.tasks.push(task);
+    }
+    return kept;
+  }
+
+  private async deliver(member: Member, { claims, tasks, taken, takenToday, over }: Claimed & { over: number }, { told, withheld, open }: Posted, { today, unread }: PersonDay, fresh: boolean, summary: RunSummary): Promise<Delivery> {
     const { store, logger, clock, posts } = this.options;
     const { person, entry } = member;
+    if (tasks.length === 0 && over > 0) return 'done';
     const release = async (): Promise<void> => {
       for (const id of claims) await store.releaseReminder(id);
     };
@@ -559,11 +592,13 @@ export class ReminderService {
     // An earlier try of the day may have noted the person; this one decides anew.
     if (!fresh) await forgetUnreached(store, today, person.id, clock()).catch((error: unknown) => logError(logger, error, 'reminder_unreached_failed'));
     const only = tasks.length === 1 ? tasks[0]!.issue : undefined;
+    const issues = tasks.map(({ issue }) => issue);
+    const links = await posts.links(member, issues);
     const result = await sendPrivately(
       this.options,
       { telegramId: entry.telegramId, personId: person.id },
-      privateReminderText(tasks, today, unread, await posts.links(member, tasks.map(({ issue }) => issue))),
-      only === undefined ? listKeyboard() : reminderKeyboard(only.id, only.url),
+      privateReminderText(tasks, today, unread, links),
+      withApp(only === undefined ? listKeyboard() : reminderKeyboard(only.id, only.url), await posts.appLinks(issues, links)),
     ).catch(async (error: unknown) => {
       await release();
       throw error;
@@ -597,6 +632,48 @@ export class ReminderService {
     return open ? 'retry' : 'done';
   }
 
+  /** The parts of tasks for several people say who else has one. */
+  private withOthers(tasks: readonly DueTask[]): Promise<DueTask[]> {
+    return Promise.all(
+      tasks.map(async (task) => {
+        const others = await this.options.shared.others(task.issue);
+        return others === undefined ? task : { ...task, others };
+      }),
+    );
+  }
+
+  /**
+   * A part of a task for several people: no post of its own, the one post of all of them for this kind and day. False
+   * for any other task.
+   */
+  private async postShared(task: DueTask, today: string, posted: Posted, summary: RunSummary): Promise<boolean> {
+    const { shared, logger } = this.options;
+    try {
+      const mainId = await shared.mainOf(task.issue);
+      if (mainId === null) return false;
+      if (this.isOver(today)) {
+        summary.failures += 1;
+        posted.open = true;
+        return true;
+      }
+      const { outcome, mentioned, withheld } = await shared.remind(mainId, task, today);
+      if (mentioned && (outcome === 'sent' || outcome === 'uncertain' || outcome === 'out')) posted.told.add(task.issue.id);
+      if (withheld) posted.withheld = true;
+      if (outcome === 'sent') summary.posted += 1;
+      if (outcome === 'uncertain') summary.uncertain += 1;
+      if (outcome === 'refused' || outcome === 'unknown') {
+        summary.failures += 1;
+        posted.open = true;
+      }
+      return true;
+    } catch (error) {
+      logError(logger, error, 'reminder_failed');
+      summary.failures += 1;
+      posted.open = true;
+      return true;
+    }
+  }
+
   /**
    * One silent post per task in the place of the task, whatever becomes of the
    * private message. The post of a task is claimed once per person and day,
@@ -622,6 +699,7 @@ export class ReminderService {
     };
     for (const task of tasks) {
       const { issue } = task;
+      if (await this.postShared(task, today, posted, summary)) continue;
       const place = posts.placeOf(issue);
       if (place === null) continue;
       const key = postKey(today, entry.telegramId, issue.id);

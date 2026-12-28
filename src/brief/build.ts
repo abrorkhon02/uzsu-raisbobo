@@ -26,6 +26,8 @@ export interface BriefBuilderOptions {
   today?: (recipientId: number, now: Date) => Promise<BriefToday | undefined>;
   /** The tasks the reader put off until today. */
   snoozed?: (reader: Recipient, now: Date) => Promise<LinearIssue[]>;
+  /** Of the reader's tasks those a list shows: a task for several people by their own part only. */
+  listed?: (issues: readonly LinearIssue[]) => Promise<LinearIssue[]>;
   /** The people the last reminder run could not reach, for the owner's brief only. */
   unreached?: { owner: number; names: (now: Date) => Promise<string[]> };
 }
@@ -41,7 +43,7 @@ export function createBriefBuilder(options: BriefBuilderOptions): BriefProvider 
     async build(recipientId: number): Promise<BriefResult> {
       const now = clock();
       const [linear, github, health, mail, unreached, today] = await Promise.all([
-        readLinear(options.linear, () => options.reader(recipientId), now, options.snoozed),
+        readLinear(options.linear, () => options.reader(recipientId), now, options.snoozed, options.listed),
         readGitHub(options.github, options.repos, now),
         readHealth(options.health, now),
         options.mail ? readMail(options.mail, recipientId) : Promise.resolve(null),

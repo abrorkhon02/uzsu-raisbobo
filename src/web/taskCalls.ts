@@ -8,9 +8,12 @@ import { emailId } from '../linear/workspaces';
 import { logError, type Logger } from '../logger';
 import { workspaceOf } from '../reminders/departments';
 import { PERSON_ISSUE_LIMIT, isAssignedTo, isDoneState, isOpen, isRemoved, orderTasks, snapshotOf } from '../reminders/issues';
-import { ownTask, stillOwnTask, taskOwner } from '../reminders/ownTask';
+import { personByTelegramId } from '../reminders/directory';
+import { askedTask, ownTask, stillOwnTask, taskOwner } from '../reminders/ownTask';
+import { partHolders, shownPeople, withoutMainTasks } from '../reminders/sharedTasks';
 import type { AnswerRank } from '../store/types';
 import { truncate } from '../text';
+import { isRequestLineOnly } from '../tools/actions';
 import type { ChatOutcome } from './chat';
 import { admitted, isId } from './noteCalls';
 
@@ -109,7 +112,7 @@ const DONE_DAYS = 14;
 const DONE_READ_LIMIT = 50;
 
 /** The person's assigned tasks: the open ones and the completed ones read for the done group; null for somebody who is nobody in Linear. Fails when a workspace does not answer. */
-async function assignedTasksOf({ store, tasks }: Pick<AnswerTurnDeps, 'store' | 'tasks'>, userId: number): Promise<{ open: LinearIssue[]; completed: LinearIssue[] } | null> {
+async function assignedTasksOf({ store, tasks }: Pick<AnswerTurnDeps, 'store' | 'tasks'>, userId: number): Promise<{ email: string; open: LinearIssue[]; completed: LinearIssue[] } | null> {
   const { linear, doneStateName } = tasks;
   const owner = await taskOwner({ store, tasks }, userId);
   if (owner === null) return null;
@@ -117,11 +120,43 @@ async function assignedTasksOf({ store, tasks }: Pick<AnswerTurnDeps, 'store' | 
     linear.listIssues({ assigneeId: emailId(owner.assigneeEmail), openOnly: true, limit: PERSON_ISSUE_LIMIT }),
     linear.listIssues({ assigneeId: emailId(owner.assigneeEmail), openOnly: true, stateTypes: ['completed'], limit: DONE_READ_LIMIT }),
   ]);
-  const own = (issues: readonly LinearIssue[]): LinearIssue[] => issues.filter((issue) => !isRemoved(issue) && isAssignedTo(issue, owner.assigneeEmail));
+  const listed = new Set((await withoutMainTasks({ store, linear, doneStateName }, [...openIssues, ...completedIssues])).map((issue) => issue.id));
+  const own = (issues: readonly LinearIssue[]): LinearIssue[] => issues.filter((issue) => listed.has(issue.id) && !isRemoved(issue) && isAssignedTo(issue, owner.assigneeEmail));
   return {
+    email: owner.assigneeEmail.toLowerCase(),
     open: own(openIssues).filter((issue) => isOpen(issue, doneStateName) || isDoneState(issue, doneStateName)),
     completed: own(completedIssues).filter((issue) => statusOfState(issue.state, doneStateName) === 'done'),
   };
+}
+
+/**
+ * For each part of a task for several people among these: how many of the other people are done, how many there are,
+ * and whether everything else the reader holds of it is. All parts are read at once, not one task after another. A read
+ * that fails leaves the list without its counts.
+ */
+async function sharedCounts(
+  { store, tasks, logger }: Pick<AnswerTurnDeps, 'store' | 'tasks' | 'logger'>,
+  email: string,
+  issues: readonly LinearIssue[],
+): Promise<Map<string, { others: number; total: number; rest: boolean }>> {
+  const { linear, doneStateName, people } = tasks;
+  const counts = new Map<string, { others: number; total: number; rest: boolean }>();
+  try {
+    const rows = await store.findSharedTasks([...new Set(issues.flatMap((issue) => issue.parentId ?? []))]);
+    if (rows.length === 0) return counts;
+    const mains = new Set(rows.map((row) => row.issueId));
+    const parts = await linear.listPartsOf([...mains]);
+    for (const { id, parentId } of issues) {
+      if (parentId == null || !mains.has(parentId)) continue;
+      const holders = partHolders(parts.filter((part) => part.parentId === parentId), doneStateName, people);
+      const shown = shownPeople(holders, doneStateName, { email, partId: id });
+      const mine = shown.find((person) => person.mine);
+      counts.set(id, { others: shown.filter((person) => !person.mine && person.done).length, total: shown.length, rest: mine?.rest ?? false });
+    }
+  } catch (error) {
+    logError(logger, error, 'shared_counts_failed');
+  }
+  return counts;
 }
 
 /** The most pressing open task: the longest overdue, an urgent one before the others, else one due today, else an urgent one; null when none is. */
@@ -166,24 +201,80 @@ export function failure(logger: Logger, error: unknown): ChatOutcome {
 }
 
 export interface TaskCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'createRights' | 'createByPerson'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'createRights' | 'createByPerson' | 'taskChanged' | 'officers'>;
   /** Counts one call of this kind by this person; false over the limit. */
   mayCall: (action: TaskAction, userId: number) => boolean;
   /** Told of a status that was moved here, so that no held undo brings an older one back. */
   stateMoved?: (userId: number, issueId: string) => void;
 }
 
-/** The calls of My tasks and of one task: its page, its state and a comment on it. Every one is about the signed-in person's own tasks only. */
+/**
+ * The calls of My tasks and of one task: its page, its state and a comment on it. Every one is about the signed-in person's
+ * own tasks only; `task` also reads the main task of a task for several people to whoever asked for it.
+ */
 export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record<ReadAction, TaskCall> {
   const { access, logger, clock } = answer;
-  const { linear, doneStateName } = answer.tasks;
+  const { linear, doneStateName, people } = answer.tasks;
+
+  /** Whoever asked for a task of several people, by first name, and `you` for the reader; absent where nobody is known. */
+  const askedBy = async (userId: number, askerId: number): Promise<{ askedBy?: string }> => {
+    if (askerId === userId) return { askedBy: 'you' };
+    const name = (await personByTelegramId({ store: answer.store, people }, askerId))?.name.trim().split(/\s+/)[0];
+    return name ? { askedBy: name } : {};
+  };
+
+  /** What the page of a part shows of its task for several people; nothing for any other task. */
+  const sharedView = async (userId: number, { id, parentId, description }: LinearIssue, email: string) => {
+    const row = parentId == null ? null : await answer.store.getSharedTask(parentId);
+    if (row === null) return {};
+    const [parts, main] = await Promise.all([linear.listParts(row.issueId), linear.getIssue(row.issueId)]);
+    // A part carries no text of its own, at most the line on who asked: the text of the task is on the main one, to read.
+    const own = (description ?? '').trim();
+    const text = own === '' || isRequestLineOnly(own) ? (main?.description ?? '') : '';
+    return {
+      ...(await askedBy(userId, row.askerId)),
+      people: shownPeople(partHolders(parts, doneStateName, people), doneStateName, { email: email.toLowerCase(), partId: id }),
+      ...(text.trim() === '' ? {} : { sharedText: truncate(text, TASK_TEXT_MAX) }),
+    };
+  };
+
+  const commentsOf = async (issueId: string) =>
+    shownComments(await linear.listComments(issueId, COMMENTS_SHOWN_MAX)).map((comment) => ({ ...comment, text: truncate(comment.text, TASK_TEXT_MAX) }));
+
+  /** The page of the main task for whoever asked for it: to read, and to delete with the right an own task takes. */
+  const askedPage = async (userId: number, rank: AnswerRank, id: string): Promise<ChatOutcome> => {
+    const issue = await askedTask(answer, userId, rank, id);
+    if (issue === null) return REFUSED;
+    const status = statusOfState(issue.state, doneStateName);
+    if (status === null) return REFUSED;
+    const [comments, parts] = await Promise.all([commentsOf(issue.id), linear.listParts(issue.id)]);
+    return {
+      kind: 'ok',
+      body: {
+        state: 'ok',
+        task: {
+          ...shownTask(issue, berlinDate(clock()), status),
+          readOnly: true,
+          askedBy: 'you',
+          people: shownPeople(partHolders(parts, doneStateName, people), doneStateName),
+          text: issue.description === null ? null : truncate(issue.description, TASK_TEXT_MAX),
+          priority: issue.priority ?? 0,
+          labels: taskLabels(issue),
+          states: [{ id: issue.state.id, name: issue.state.name, key: status }],
+          stateId: issue.state.id,
+          ...(deletesTask(access, userId, rank, issue.id) ? { mayDelete: true } : {}),
+          comments,
+        },
+      },
+    };
+  };
 
   return {
     /** The person's tasks in every workspace: open ones in their groups and what they finished lately. A read that failed anywhere is `down`, never a shorter list. */
     tasks: (userId) =>
       admitted(access, userId, async (rank) => {
         if (!mayCall('tasks', userId)) return { kind: 'limited' };
-        let listed: { open: LinearIssue[]; completed: LinearIssue[] } | null;
+        let listed: Awaited<ReturnType<typeof assignedTasksOf>>;
         try {
           listed = await assignedTasksOf(answer, userId);
         } catch (error) {
@@ -194,23 +285,27 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
         const now = clock();
         const today = berlinDate(now);
         const nowMs = now.getTime();
-        const rowOf = (issue: LinearIssue, status: TaskStatus) => listedTask(issue, today, status, deletesTask(access, userId, rank, issue.id));
-        const { open } = listed;
+        const { email, open } = listed;
         const ordered = orderTasks(open);
         const shownOpen = ordered.slice(0, TASKS_SHOWN_MAX);
-        const groups: { key: TaskStatus; tasks: ReturnType<typeof listedTask>[] }[] = [];
-        for (const key of OPEN_TASK_GROUPS) {
-          const tasks = shownOpen.filter((issue) => statusOfState(issue.state, doneStateName) === key).map((issue) => rowOf(issue, key));
-          if (tasks.length > 0) groups.push({ key, tasks });
-        }
-        const doneTasks = listed.completed
+        const finished = listed.completed
           .filter((issue) => {
             const at = Date.parse(issue.updatedAt);
             return Number.isFinite(at) && at <= nowMs && nowMs - at <= DONE_DAYS * DAY_MS;
           })
           .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.identifier.localeCompare(b.identifier, 'en', { numeric: true }))
-          .slice(0, DONE_SHOWN_MAX)
-          .map((issue) => rowOf(issue, 'done'));
+          .slice(0, DONE_SHOWN_MAX);
+        const counts = await sharedCounts(answer, email, [...shownOpen, ...finished]);
+        const rowOf = (issue: LinearIssue, status: TaskStatus) => {
+          const shared = counts.get(issue.id);
+          return { ...listedTask(issue, today, status, deletesTask(access, userId, rank, issue.id)), ...(shared === undefined ? {} : { shared }) };
+        };
+        const groups: { key: TaskStatus; tasks: ReturnType<typeof rowOf>[] }[] = [];
+        for (const key of OPEN_TASK_GROUPS) {
+          const tasks = shownOpen.filter((issue) => statusOfState(issue.state, doneStateName) === key).map((issue) => rowOf(issue, key));
+          if (tasks.length > 0) groups.push({ key, tasks });
+        }
+        const doneTasks = finished.map((issue) => rowOf(issue, 'done'));
         if (doneTasks.length > 0) groups.push({ key: 'done', tasks: doneTasks });
         const late = open.filter((issue) => issue.dueDate !== null && issue.dueDate < today).length;
         return {
@@ -234,9 +329,9 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
         if (!isTaskId(id)) return REFUSED;
         try {
           const found = await ownTask(answer, userId, id);
-          if (found === null) return REFUSED;
-          const { issue } = found;
-          const [states, comments] = await Promise.all([linear.listTeamStates(issue.team.id), linear.listComments(issue.id, COMMENTS_SHOWN_MAX)]);
+          if (found === null) return await askedPage(userId, rank, id);
+          const { issue, owner } = found;
+          const [states, comments, shared] = await Promise.all([linear.listTeamStates(issue.team.id), commentsOf(issue.id), sharedView(userId, issue, owner.assigneeEmail)]);
           const status = statusOfState(issue.state, doneStateName);
           if (status === null) return REFUSED;
           const today = berlinDate(clock());
@@ -257,7 +352,8 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
                 states: statesForChoice(states, doneStateName),
                 stateId: issue.state.id,
                 ...(deletesTask(access, userId, rank, issue.id) ? { mayDelete: true } : {}),
-                comments: shownComments(comments).map((comment) => ({ ...comment, text: truncate(comment.text, TASK_TEXT_MAX) })),
+                comments,
+                ...shared,
               },
             },
           };
@@ -279,6 +375,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
           if (found.issue.state.id === stateId) return { kind: 'ok', body: { state: 'ok' } };
           await linear.updateIssue(found.issue.id, { stateId }, stillOwnTask(answer, userId, found.issue.id));
           stateMoved?.(userId, found.issue.id);
+          await answer.taskChanged?.(found.issue.parentId ?? found.issue.id);
           logger.info({ event: 'task_state_set' }, 'task state set');
           return { kind: 'ok', body: { state: 'ok' } };
         } catch (error) {

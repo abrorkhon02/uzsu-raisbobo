@@ -25,6 +25,9 @@ export const finePointer = () => globalThis.matchMedia?.('(hover:hover) and (poi
 /** A task in this status is over: it is never late and never the first one. */
 export const isClosed = (status) => status === 'done' || status === 'canceled';
 
+/** The part of a task for several people in this status counts as done: finished, or in review. */
+export const isFinished = (status) => status === 'done' || status === 'review';
+
 /** Priority marks carry no colour. */
 export function priorityMark(priority, size = 16) {
   const mark = icon(`pr-${PRIORITY_MARKS[priority] ?? 'none'}`, size);

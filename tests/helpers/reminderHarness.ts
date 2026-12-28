@@ -155,6 +155,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   const store = options.store ?? (await makeStore());
   const linear = options.linear ?? seedLinear(new FakeLinear());
   const now = { value: options.now ?? NINE_BERLIN };
+  linear.clock = () => now.value;
   const tg = new TelegramStub();
   tg.allowHtml = true;
   tg.startMessageIdsAt(5000 + 1000 * (stubs += 1));

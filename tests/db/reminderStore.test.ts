@@ -437,3 +437,96 @@ describe('the once-per-day reminder run', () => {
     expect((await prisma.jobRun.findUnique({ where: { key } }))?.status).toBe('finished');
   });
 });
+
+describe('tasks for several people', () => {
+  const at = new Date('2026-10-28T08:00:00.000Z');
+  const task = { issueId: 'DE:main', askerId: 7003, identifier: 'OPS-20', title: 'Prepare the hall', url: 'https://linear.app/example/issue/OPS-20', passed: { title: 'Prepare the hall', dueDate: '2026-11-03', labelIds: ['DE:lead'] }, createdAt: at };
+
+  it('gives the post and the line to the asker each to one of two who ask at once, until it is given back', async () => {
+    await store.addSharedTask(task);
+    await store.addSharedTask({ ...task, askerId: 1 });
+
+    expect((await Promise.all([store.claimSharedPost('DE:main', -1001), store.claimSharedPost('DE:main', -1001)])).sort()).toEqual([false, true]);
+    expect((await Promise.all([store.claimSharedTold('DE:main', at), store.claimSharedTold('DE:main', at)])).sort()).toEqual([false, true]);
+    expect(await store.listOpenSharedTasks()).toEqual([]);
+
+    await store.releaseSharedPost('DE:main');
+    await store.releaseSharedTold('DE:main');
+    expect(await store.listOpenSharedTasks()).toEqual([{ ...task, chatId: null, messageId: null, postKind: null, postDay: null, postDue: null, oldChatId: null, oldMessageId: null, closedAt: null, askerToldAt: null }]);
+    expect(await store.claimSharedPost('DE:main', -1001)).toBe(true);
+    await store.setSharedPostMessage('DE:main', 41);
+    // A post that arrived is never given back.
+    await store.releaseSharedPost('DE:main');
+    expect(await store.getSharedTask('DE:main')).toMatchObject({ chatId: -1001, messageId: 41 });
+  });
+
+  it('keeps a reminder as the post of a task, with its days and the message it replaced until that one is gone', async () => {
+    await store.addSharedTask(task);
+    await store.addSharedTask({ ...task, issueId: 'DE:other' });
+    await store.setSharedReminder('DE:main', { chatId: -1001000000300, messageId: 42, kind: 'OVERDUE', day: '2026-11-04', dueDate: '2026-11-03' }, { chatId: -1001000000300, messageId: 41 });
+
+    const post = { chatId: -1001000000300, messageId: 42, postKind: 'OVERDUE', postDay: '2026-11-04', postDue: '2026-11-03' };
+    expect(await store.findSharedTasks(['DE:main', 'DE:none'])).toEqual([{ ...task, ...post, oldChatId: -1001000000300, oldMessageId: 41, closedAt: null, askerToldAt: null }]);
+    expect(await store.findSharedTasks([])).toEqual([]);
+
+    await store.clearSharedReplaced('DE:main');
+
+    expect(await store.getSharedTask('DE:main')).toMatchObject({ ...post, oldChatId: null, oldMessageId: null });
+    expect(await store.getSharedTask('DE:other')).toMatchObject({ messageId: null, postKind: null });
+  });
+
+  it('keeps what the parts were last given of the main task', async () => {
+    await store.addSharedTask(task);
+
+    await store.setSharedPassed('DE:main', { title: 'Prepare the big hall', dueDate: null, labelIds: [] });
+
+    expect((await store.getSharedTask('DE:main'))?.passed).toEqual({ title: 'Prepare the big hall', dueDate: null, labelIds: [] });
+  });
+
+  it('forgets a task only once it is over and its main task was closed before the given time, counted from the first time it was seen closed', async () => {
+    await store.addSharedTask(task);
+    await store.addSharedTask({ ...task, issueId: 'DE:open' });
+    await store.addSharedTask({ ...task, issueId: 'DE:parts-open' });
+    await store.claimSharedTold('DE:main', at);
+    await store.closeSharedTask('DE:main', at);
+    await store.closeSharedTask('DE:main', new Date(at.getTime() + 60_000));
+    // Set to done by hand: the asker was not told, so its parts are still waited for.
+    await store.closeSharedTask('DE:parts-open', at);
+
+    expect(await store.purgeSharedTasks(at)).toBe(0);
+    expect(await store.purgeSharedTasks(new Date(at.getTime() + 1))).toBe(1);
+    expect(await store.getSharedTask('DE:main')).toBeNull();
+    expect(await store.getSharedTask('DE:open')).not.toBeNull();
+    expect(await store.getSharedTask('DE:parts-open')).not.toBeNull();
+  });
+
+  it('stores what a card has made only while it runs', async () => {
+    const id = randomUUID();
+    await store.createPending({ id, telegramUserId: 7003, chatId: 7003, kind: 'linear_batch', payload: { main: {} }, createdAt: at, expiresAt: new Date(at.getTime() + 1000) });
+
+    expect(await store.keepPayload(id, { main: { made: { id: 'DE:main' } } })).toBe(false);
+    await store.claimPending(id, at);
+    expect(await store.keepPayload(id, { main: { made: { id: 'DE:main' } } })).toBe(true);
+
+    expect((await store.getPending(id))?.payload).toEqual({ main: { made: { id: 'DE:main' } } });
+  });
+
+  it('knows a card that may still make a part: one that waits with the main task made until it expires, or runs', async () => {
+    const card = (id: string, payload: unknown, telegramUserId = 7003) =>
+      store.createPending({ id, telegramUserId, chatId: telegramUserId, kind: 'linear_batch', payload, createdAt: at, expiresAt: new Date(at.getTime() + 1000) });
+    const [waits, running, other] = [randomUUID(), randomUUID(), randomUUID()];
+    await card(waits, { main: { made: { id: 'DE:main' } } });
+    await card(other, { main: { made: { id: 'DE:main' } } }, 1);
+
+    expect(await store.partsCardOpen(7003, 'DE:main', new Date(at.getTime() + 999))).toBe(true);
+    expect(await store.partsCardOpen(7003, 'DE:main', new Date(at.getTime() + 1000))).toBe(false);
+    expect(await store.partsCardOpen(7003, 'DE:else', at)).toBe(false);
+
+    // A first press has not noted its main task in the card yet.
+    await card(running, { main: {} });
+    await store.claimPending(running, at);
+    expect(await store.partsCardOpen(7003, 'DE:else', at)).toBe(true);
+    await store.finishPending(running, 'done', at);
+    expect(await store.partsCardOpen(7003, 'DE:else', at)).toBe(false);
+  });
+});

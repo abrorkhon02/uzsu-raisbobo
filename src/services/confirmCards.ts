@@ -5,7 +5,7 @@ import { messageOrigins, type ChatMemory } from '../memory/chatMemory';
 import { newDecision, originsJudge, type AnswerOrigins, type OriginsJudge, type PageVerdict } from '../pages/pageAccess';
 import type { PendingAction, Store } from '../store/types';
 import { MAX_BATCH_CARD_STEPS, MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
-import { asksWhichYes, namesSteps, parsePayload, runsWithOthers } from '../tools/actions';
+import { asksWhichYes, missingNames, namesSteps, parsePayload, runsWithOthers } from '../tools/actions';
 import type { ActionService, PressResult } from './actions';
 import { storedEnd, type CardEnd } from './cardEnd';
 
@@ -37,13 +37,22 @@ export interface ConfirmedCard {
   state: CardEnd | 'running';
   /** On a failed card that was never started, because the server is stopping or a check or a source lookup failed: it still waits and can be pressed again. */
   again?: true;
+  /** On a card that waits with a task for several people half made: its main task, and whose part is missing. */
+  half?: { identifier: string; missing: string[] };
+}
+
+/** What a waiting card has made of a task for several people, once a run could not make all of it. */
+function halfOf(row: PendingAction | null): Pick<ConfirmedCard, 'half'> {
+  const payload = row?.state === 'pending' ? parsePayload(row.payload) : null;
+  if (payload?.kind !== 'linear_batch' || payload.main?.tried !== true || payload.main.made === undefined) return {};
+  return { half: { identifier: payload.main.made.identifier, missing: missingNames(payload) } };
 }
 
 export type ConfirmOutcome = { kind: 'ok'; cards: ConfirmedCard[] } | { kind: 'refused' } | { kind: 'busy' } | { kind: 'too_many' } | { kind: 'no_such_step' };
 
 /** What a card that this call did not press itself has come to. `refused`: whether its press was, by the rule and not for a failed check or another press at work. */
 function standing(row: PendingAction | null, refused: boolean): Omit<ConfirmedCard, 'id'> {
-  if (row?.state === 'pending') return refused ? { state: 'refused' } : { state: 'failed', again: true };
+  if (row?.state === 'pending') return refused ? { state: 'refused' } : { state: 'failed', again: true, ...halfOf(row) };
   if (row === null) return { state: 'refused' };
   return { state: storedEnd(row) ?? 'running' };
 }
@@ -124,7 +133,7 @@ async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps
       if (shut !== null) return shut;
       const { after, unproven, taken } = await pressOnce(row, row.cardMessageId);
       const end = after === undefined ? undefined : await lock.run(`action:${id}`, after);
-      if (end) return end === 'again' ? { state: 'failed', again: true } : { state: end };
+      if (end) return end === 'again' ? { state: 'failed', again: true, ...halfOf(await store.getPending(id)) } : { state: end };
       beside = taken === true;
       refused = !beside && unproven !== true;
     }

@@ -148,6 +148,15 @@ describe('WorkspaceLinearClient', () => {
     });
   });
 
+  it('sends the parent of a new issue to its workspace without the workspace name, and refuses one of another', async () => {
+    const { ops, linear } = setup();
+
+    await linear.createIssue({ teamId: 'OPS:ops-team', title: 'Part', parentId: 'OPS:ops-uuid-12' });
+
+    expect(ops.mutations).toEqual([{ method: 'createIssue', args: [{ teamId: 'ops-team', title: 'Part', parentId: 'ops-uuid-12' }] }]);
+    await expect(linear.createIssue({ teamId: 'OPS:ops-team', title: 'Part', parentId: 'IT:it-uuid-7' })).rejects.toMatchObject({ code: 'workspace_mismatch' });
+  });
+
   it('rejects a write whose email assignee is not in the target workspace', async () => {
     const { ops, linear } = setup();
 

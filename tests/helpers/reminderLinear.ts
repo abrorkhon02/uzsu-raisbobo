@@ -58,6 +58,10 @@ export interface IssueSpec {
   /** A task deleted in Linear: Linear keeps it, with its old state and assignee, trashed and archived. */
   trashed?: boolean;
   archivedAt?: string | null;
+  /** When it was canceled. */
+  canceledAt?: string;
+  /** The main task this is a part of. */
+  parentId?: string;
 }
 
 export function makeIssue(spec: IssueSpec): LinearIssue {
@@ -78,6 +82,8 @@ export function makeIssue(spec: IssueSpec): LinearIssue {
     description: null,
     trashed: spec.trashed ?? false,
     archivedAt: spec.archivedAt ?? null,
+    ...(spec.canceledAt === undefined ? {} : { canceledAt: spec.canceledAt }),
+    ...(spec.parentId === undefined ? {} : { parentId: spec.parentId }),
   };
 }
 
@@ -93,6 +99,10 @@ export type FakeMethod =
   | 'listOpenIssues'
   | 'listDueIssues'
   | 'getIssue'
+  | 'getIssueOrRemoved'
+  | 'listParts'
+  | 'listPartsOf'
+  | 'listIssuesOrRemoved'
   | 'listTeams'
   | 'listUsers'
   | 'listTeamStates'
@@ -108,8 +118,12 @@ export class FakeLinear implements LinearClient {
   ]);
   /** Every call, by method name. */
   readonly calls: { method: FakeMethod; args: unknown[] }[] = [];
-  /** Changes made through the bot: state moves and comments. */
-  readonly writes: { kind: 'state' | 'comment'; issueId: string; value: string }[] = [];
+  /** Changes made through the bot: state moves, comments and, as `fields`, any other change of an issue. */
+  readonly writes: { kind: 'state' | 'comment' | 'fields'; issueId: string; value: string }[] = [];
+  /** The labels every team has. */
+  readonly labels: LinearLabel[] = [];
+  /** What Linear stamps a cancel with; the harness gives it its own clock. */
+  clock: () => Date = () => new Date(0);
   private readonly failures: FakeMethod[] = [];
 
   addUser(user: LinearUser): void {
@@ -154,7 +168,7 @@ export class FakeLinear implements LinearClient {
 
   getIssue(issueId: string): Promise<LinearIssue | null> {
     this.enter('getIssue', [issueId]);
-    const issue = this.issues.get(issueId);
+    const issue = this.issues.get(issueId) ?? [...this.issues.values()].find((each) => each.identifier === issueId);
     return Promise.resolve(issue ? { ...issue } : null);
   }
 
@@ -174,7 +188,9 @@ export class FakeLinear implements LinearClient {
       return Promise.resolve([...this.issues.values()].filter((i) => i.dueDate !== null && i.dueDate <= until).map((i) => ({ ...i })));
     }
     this.enter('listAssignedOpenIssues', [query.assigneeId]);
-    return Promise.resolve([...this.issues.values()].filter((i) => query.assigneeId === undefined || i.assigneeId === query.assigneeId).map((i) => ({ ...i })));
+    const asked = (i: LinearIssue): boolean => (query.unassigned === true ? i.assigneeId === null : query.assigneeId === undefined || i.assigneeId === query.assigneeId);
+    const holds = (i: LinearIssue): boolean => (query.words ?? []).every((word) => `${i.title} ${i.description ?? ''}`.toLowerCase().includes(word.toLowerCase()));
+    return Promise.resolve([...this.issues.values()].filter((i) => asked(i) && holds(i)).map((i) => ({ ...i })));
   }
 
   listTeams(): Promise<LinearTeam[]> {
@@ -197,9 +213,8 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve(null);
   }
 
-  /** Not used by the reminder features. */
   listTeamLabels(): Promise<LinearLabel[]> {
-    return Promise.resolve([]);
+    return Promise.resolve([...this.labels]);
   }
 
   /** Not used by the reminder features: every known user is in every team. */
@@ -282,10 +297,15 @@ export class FakeLinear implements LinearClient {
     if (authorize !== undefined && !(await authorize())) throw new LinearError('the asker is no longer an exec', 'ACCESS_LAPSED');
     this.enter('updateIssue', [issueId, update]);
     const issue = this.issues.get(issueId);
-    const state = [...this.teamStates.values()].flat().find((s) => s.id === update.stateId);
+    const state = update.stateId === undefined ? issue?.state : [...this.teamStates.values()].flat().find((s) => s.id === update.stateId);
     if (!issue || !state) throw new LinearError('unknown issue or state', 'REJECTED');
-    this.issues.set(issueId, { ...issue, state });
-    this.writes.push({ kind: 'state', issueId, value: state.name });
+    const { stateId, addedLabelIds = [], removedLabelIds = [], ...fields } = update;
+    const labelIds = [...(issue.labelIds ?? []).filter((id) => !removedLabelIds.includes(id)), ...addedLabelIds];
+    const labelled = addedLabelIds.length + removedLabelIds.length > 0 ? { labelIds, labels: labelIds.map((id) => this.labels.find((label) => label.id === id)?.name ?? id) } : {};
+    const canceled = stateId === undefined ? {} : { canceledAt: state.type === 'canceled' ? this.clock().toISOString() : null };
+    this.issues.set(issueId, { ...issue, ...fields, ...labelled, ...canceled, state });
+    if (stateId !== undefined) this.writes.push({ kind: 'state', issueId, value: state.name });
+    else this.writes.push({ kind: 'fields', issueId, value: JSON.stringify(update) });
   }
 
   async addComment(issueId: string, body: string, authorize?: Authorize): Promise<'added'> {
@@ -309,9 +329,25 @@ export class FakeLinear implements LinearClient {
     return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
   }
 
-  /** Not used by the reminder features. */
-  getIssueOrRemoved(): Promise<LinearIssue | null> {
-    return Promise.reject(new LinearError('not used by the reminder features', 'UNSUPPORTED'));
+  getIssueOrRemoved(issueId: string): Promise<LinearIssue | null> {
+    this.enter('getIssueOrRemoved', [issueId]);
+    const issue = this.issues.get(issueId);
+    return Promise.resolve(issue ? { ...issue } : null);
+  }
+
+  listParts(issueId: string): Promise<LinearIssue[]> {
+    this.enter('listParts', [issueId]);
+    return Promise.resolve([...this.issues.values()].filter((i) => i.parentId === issueId).map((i) => ({ ...i })));
+  }
+
+  listPartsOf(issueIds: readonly string[]): Promise<LinearIssue[]> {
+    this.enter('listPartsOf', [issueIds]);
+    return Promise.resolve([...this.issues.values()].filter((i) => issueIds.includes(i.parentId!)).map((i) => ({ ...i })));
+  }
+
+  listIssuesOrRemoved(issueIds: readonly string[]): Promise<LinearIssue[]> {
+    this.enter('listIssuesOrRemoved', [issueIds]);
+    return Promise.resolve([...this.issues.values()].filter((i) => issueIds.includes(i.id)).map((i) => ({ ...i })));
   }
 
   /** Not used by the reminder features. */

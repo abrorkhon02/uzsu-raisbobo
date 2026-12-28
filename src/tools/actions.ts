@@ -83,6 +83,8 @@ const issueChangeFields = {
   /** Linear priority number, 0 to 4, and the one the issue had when the card was proposed. */
   priority: z.number().int().min(0).max(4).optional(),
   priorityBefore: z.number().int().min(0).max(4).optional(),
+  /** Set on the main task of a task for several people when the change goes to its open parts. */
+  toParts: z.literal(true).optional(),
 };
 
 /** Checks that the label ids and names of a change, or of a new issue, are paired. */
@@ -154,6 +156,9 @@ const createIssueFields = {
   writeId,
 };
 
+/** An issue a press made, kept on a card that waits again for the rest. */
+const madeIssue = z.object({ identifier: z.string(), url: z.string() });
+
 const routineTimes = {
   /** ISO weekdays, 1 Monday to 7 Sunday, in order. */
   days: z.array(z.number().int().min(1).max(7)).min(1).max(7),
@@ -179,7 +184,7 @@ const routineText = z.string().min(1).max(ROUTINE_TEXT_MAX);
 
 /** One step of a linear_batch card: a new issue, a change to an existing issue, or a comment on one. */
 const batchStepSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('create'), ...createIssueFields }).superRefine(checkLabels),
+  z.object({ action: z.literal('create'), ...createIssueFields, made: madeIssue.optional() }).superRefine(checkLabels),
   z.object({ action: z.literal('update'), ...issueRef, ...issueChangeFields }).superRefine(checkLabels),
   z.object({ action: z.literal('comment'), ...issueRef, body: z.string().min(1), writeId }),
 ]);
@@ -201,8 +206,8 @@ const invitePlaceFields = {
 };
 
 export const payloadSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('set_due_date'), askerName: z.string(), ...issueRef, dueDate: z.string().nullable(), dueDateBefore: z.string().optional() }),
-  z.object({ kind: z.literal('set_state'), askerName: z.string(), ...issueRef, stateId: z.string().min(1), stateName: z.string(), stateNameBefore: z.string().optional() }),
+  z.object({ kind: z.literal('set_due_date'), askerName: z.string(), ...issueRef, dueDate: z.string().nullable(), dueDateBefore: z.string().optional(), toParts: z.literal(true).optional() }),
+  z.object({ kind: z.literal('set_state'), askerName: z.string(), ...issueRef, stateId: z.string().min(1), stateName: z.string(), stateNameBefore: z.string().optional(), toParts: z.literal(true).optional() }),
   z.object({
     kind: z.literal('assign'),
     askerName: z.string(),
@@ -223,13 +228,19 @@ export const payloadSchema = z.discriminatedUnion('kind', [
     kind: z.literal('linear_batch'),
     askerName: z.string(),
     steps: z.array(batchStepSchema).min(1).max(MAX_BATCH_CARD_STEPS),
+    /**
+     * Set when the steps are one task for several people: the press makes a main task without an assignee first, and
+     * each step's task as a part of it. Absent on a card of separate changes, and on one posted before there were parts.
+     * `tried` once a press could not make all of it, so the card waits again; `made` is the main task, once it exists.
+     */
+    main: z.object({ writeId, tried: z.literal(true).optional(), made: madeIssue.extend({ id: z.string().min(1) }).optional() }).optional(),
     /** The step numbers, counted from 1, the asker left out at the press; stored in the write of the claim, absent on a card that waits. */
     leftOut: z.array(z.number().int().min(1).max(MAX_BATCH_CARD_STEPS)).optional(),
     /** What was asked for and is not on the card, with the reason, in the words of the model: read it through `notIncludedNote`. */
     notIncluded: z.string().min(1).max(MAX_NOT_INCLUDED_CHARS).optional(),
   }),
   z.object({ kind: z.literal('add_comment'), askerName: z.string(), ...issueRef, body: z.string().min(1), writeId }),
-  z.object({ kind: z.literal('create_issue'), askerName: z.string(), ...createIssueFields }).superRefine(checkLabels),
+  z.object({ kind: z.literal('create_issue'), askerName: z.string(), ...createIssueFields, parentId: z.string().optional() }).superRefine(checkLabels),
   z.object({
     kind: z.literal('linear_invite'),
     askerName: z.string(),
@@ -464,7 +475,7 @@ const givesOwners = ({ steps }: BatchPayload): boolean => steps.some((step) => s
 export function stepPayload(askerName: string, step: BatchStep): Extract<ActionPayload, { kind: 'create_issue' | 'update_issue' | 'add_comment' }> {
   switch (step.action) {
     case 'create': {
-      const { action: _action, ...fields } = step;
+      const { action: _action, made: _made, ...fields } = step;
       return { kind: 'create_issue', askerName, ...fields };
     }
     case 'update': {
@@ -476,6 +487,27 @@ export function stepPayload(askerName: string, step: BatchStep): Extract<ActionP
       return { kind: 'add_comment', askerName, ...fields };
     }
   }
+}
+
+/** Whether a press of this card makes a main task with parts: one left to make alone, by leaving the others out, is a plain task. */
+export function hasMainTask(payload: BatchPayload): boolean {
+  return payload.main !== undefined && (payload.main.made !== undefined || stepsToRun(payload).length > 1);
+}
+
+/** The names of the people whose part is not made yet, of the steps the press runs. */
+export const missingNames = (payload: BatchPayload): string[] =>
+  payload.steps.flatMap((step, index) => (step.action !== 'create' || step.made !== undefined || isLeftOut(payload, index) || step.assigneeName === null ? [] : [shown(step.assigneeName)]));
+
+/** The main task of a card of one task for several people: what its steps share, for nobody. */
+export function mainTaskPayload({ askerName, steps, main }: BatchPayload): Extract<ActionPayload, { kind: 'create_issue' }> {
+  const { action: _action, made: _made, ...fields } = steps.find((step) => step.action === 'create')!;
+  return { kind: 'create_issue', askerName, ...fields, assigneeId: null, assigneeName: null, writeId: main?.writeId };
+}
+
+/** One person's part of that task: the title, the day, the person and the labels, which say who may see it, below the main task, which holds the rest. */
+export function partPayload(askerName: string, step: Extract<BatchStep, { action: 'create' }>, parentId: string | undefined): Extract<ActionPayload, { kind: 'create_issue' }> {
+  const { action: _action, made: _made, description: _description, sourceUrl: _sourceUrl, priority: _priority, ...fields } = step;
+  return { kind: 'create_issue', askerName, ...fields, description: null, ...(parentId === undefined ? {} : { parentId }) };
 }
 
 /** Whether the asker left out the step at this index (counted from 0) at the press. */
@@ -748,6 +780,10 @@ const dueChange = ({ dueDate = null, dueDateBefore }: IssueChangeFields, today: 
 const assigneeChange = ({ assigneeName, assigneeNameBefore }: IssueChangeFields): string =>
   `${assigneeName == null ? 'Remove assignee' : `Assign to ${shown(assigneeName)}`}${was(assigneeNameBefore && shown(assigneeNameBefore))}`;
 
+/** On a change of the main task of a task for several people. */
+const TO_PARTS = 'Goes to all open parts';
+const withParts = (line: string, { toParts }: { toParts?: true | undefined }): string => (toParts ? `${line}\n${TO_PARTS}` : line);
+
 /** The change rows of one issue update, in the order the card shows them. */
 function updateChangeLines(change: IssueChangeFields, today?: string): string[] {
   const lines: string[] = [];
@@ -758,6 +794,7 @@ function updateChangeLines(change: IssueChangeFields, today?: string): string[] 
   if (change.dueDate !== undefined) lines.push(dueChange(change, today));
   if (change.assigneeId !== undefined) lines.push(assigneeChange(change));
   if (change.priority !== undefined) lines.push(priorityRow(change.priorityBefore, change.priority));
+  if (change.toParts) lines.push(TO_PARTS);
   return lines;
 }
 
@@ -832,6 +869,11 @@ const taskKey = (step: CreateStep): string =>
 
 const onOneBoard = (steps: readonly CreateStep[]): boolean => steps.every((step) => step.teamId === steps[0]!.teamId);
 
+/** Whether these steps are made as one main task with a part for each person: one team, and every step a person's. */
+export function isTaskWithParts(steps: readonly BatchStep[]): boolean {
+  return isOneTaskForPeople(steps) && onOneBoard(steps) && steps.every((step) => step.assigneeId !== null);
+}
+
 /** Whether a list is the same new task for different people: all but the owner equal, somebody named and nobody twice. */
 function isOneTaskForPeople(steps: readonly BatchStep[]): steps is CreateStep[] {
   if (steps.length < 2 || !steps.every(isCreate)) return false;
@@ -884,6 +926,17 @@ function listCardParts(payload: BatchPayload, today: string | undefined, page: B
     list: true,
   });
 
+  if (payload.main?.tried === true && steps.every(isCreate)) {
+    const task = steps[0]!;
+    const made = payload.main.made;
+    const due = task.dueDate === null ? 'no date' : `due ${taskDay(task.dueDate, today)}`;
+    return card(made === undefined ? 'The task was not made' : `Not everyone has ${escapeHtml(shown(made.identifier, 32))}`, [
+      `<b>${escapeHtml(shown(task.title, MAX_TITLE_ON_CARD))}</b>`,
+      escapeHtml([teamOf(task), due].join(' · ')),
+      `Missing: ${escapeHtml(missingNames(payload).join(', '))}`,
+    ]);
+  }
+
   if (isOneTaskForPeople(steps)) {
     const task = steps[0]!;
     const named = steps.filter((step) => step.assigneeName !== null).length;
@@ -903,6 +956,7 @@ function listCardParts(payload: BatchPayload, today: string | undefined, page: B
       `<b>${escapeHtml(shown(task.title, MAX_TITLE_ON_CARD))}</b>`,
       escapeHtml([...(together ? [teamOf(task)] : []), due, ...extraFacts(oneColumn ? task : { ...task, stateName: undefined })].join(' · ')),
       ...people,
+      new Set(steps.map((step) => step.teamWorkspace ?? null)).size > 1 ? 'Different Linear workspaces, so each person gets a task of their own' : null,
       nobody === 0 ? null : `⚠️ ${nobody} ${nobody === 1 ? 'task has' : 'tasks have'} nobody assigned`,
       task.description ? folded(task.description) : null,
     ]);
@@ -934,13 +988,13 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
   switch (payload.kind) {
     case 'set_due_date':
       return {
-        header: dueChange(payload, today),
+        header: withParts(dueChange(payload, today), payload),
         issue: issueLine(payload),
         detail: null,
         block: null,
       };
     case 'set_state':
-      return { header: stateChange(payload), issue: issueLine(payload), detail: null, block: null };
+      return { header: withParts(stateChange(payload), payload), issue: issueLine(payload), detail: null, block: null };
     case 'assign':
       return {
         header: assigneeChange(payload),
@@ -1271,6 +1325,7 @@ function issueChangeItem(ref: { identifier: string; title: string }, change: Iss
       ...(dueDate === undefined ? [] : fact('Due', dueDate === null ? NO_VALUE : dayLabel(dueDate, today), dueDateBefore && dayLabel(dueDateBefore, today))),
       ...(assigneeId === undefined ? [] : fact('Assignee', assigneeName == null ? NO_VALUE : shown(assigneeName), assigneeNameBefore && shown(assigneeNameBefore))),
       ...fact('Priority', priorityName(priority), priorityName(priorityBefore)),
+      ...fact('Parts', change.toParts ? TO_PARTS : null),
     ],
   };
 }
@@ -1322,6 +1377,30 @@ function withoutAddresses(payload: ActionPayload): ActionPayload {
 
 /** One card's action as data, with no e-mail address in a title. A list of Linear changes has one item per step, in the order of the step numbers. */
 export function cardItems(payload: ActionPayload, today: string): CardItem[] {
+  if (payload.kind !== 'linear_batch' || !hasMainTask(payload)) return stepItems(payload, today);
+  const safe = withoutAddresses(payload);
+  const task = safe.steps.find(isCreate)!;
+  const named = safe.steps.flatMap((step, index) => (step.action !== 'create' || isLeftOut(safe, index) || step.assigneeName === null ? [] : [shown(step.assigneeName)]));
+  return [
+    {
+      what: 'New task in Linear',
+      title: singleLine(task.title),
+      ...textOf(task.description),
+      facts: [
+        ...fact('Task', safe.main?.made?.identifier),
+        ...(safe.main?.tried === true ? fact('Missing', missingNames(safe).join(', ')) : fact('People', named.join(', '))),
+        ...fact('Due', task.dueDate === null ? null : taskDay(task.dueDate, today)),
+        ...fact('Team', teamOf(task)),
+        ...fact('Priority', task.priority ? priorityName(task.priority) : null),
+        ...labelsFact('Labels', task.labelNames),
+        ...fact('From', task.sourceUrl === undefined ? null : 'the replied message'),
+      ],
+    },
+  ];
+}
+
+/** One item per action of a card, for a list one per step, in the order of the step numbers. */
+function stepItems(payload: ActionPayload, today: string): CardItem[] {
   if (payload.kind !== 'linear_batch') return [cardItem(withoutAddresses(payload), today)];
   const owned = givesOwners(payload);
   return withoutAddresses(payload).steps.map((step, index) => ({ ...cardItem(stepPayload(payload.askerName, step), today, owned), ...(isLeftOut(payload, index) ? { leftOut: true as const } : {}) }));
@@ -1330,9 +1409,9 @@ export function cardItems(payload: ActionPayload, today: string): CardItem[] {
 function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, owned = false): CardItem {
   switch (payload.kind) {
     case 'set_due_date':
-      return issueChangeItem(payload, { dueDate: payload.dueDate, dueDateBefore: payload.dueDateBefore }, today);
+      return issueChangeItem(payload, { dueDate: payload.dueDate, dueDateBefore: payload.dueDateBefore, toParts: payload.toParts }, today);
     case 'set_state':
-      return issueChangeItem(payload, { stateName: payload.stateName, stateNameBefore: payload.stateNameBefore }, today);
+      return issueChangeItem(payload, { stateName: payload.stateName, stateNameBefore: payload.stateNameBefore, toParts: payload.toParts }, today);
     case 'assign':
       return issueChangeItem(payload, { assigneeId: payload.assigneeId, assigneeName: payload.assigneeName, assigneeNameBefore: payload.assigneeNameBefore }, today);
     case 'update_issue':
@@ -1819,7 +1898,7 @@ export type CardRun =
  */
 export function cardResults(payload: ActionPayload, run: CardRun, today: string): CardResult[] | null {
   if (payload.kind === 'forget_message') return null;
-  const items = cardItems(payload, today);
+  const items = stepItems(payload, today);
   if (payload.kind === 'linear_batch') {
     if (!('steps' in run)) return null;
     return payload.steps
@@ -1828,7 +1907,9 @@ export function cardResults(payload: ActionPayload, run: CardRun, today: string)
         if (result === undefined || result.state === 'left_out') return [];
         const done = result.state === 'done';
         const identifier = step.action === 'create' ? result.identifier : step.identifier;
-        return [toldResult(items[index]!, result.state === 'unknown' ? 'unconfirmed' : result.state, identifier, done ? stepUrl(step, result) : null, done ? null : stepSentence(result))];
+        const told = toldResult(items[index]!, result.state === 'unknown' ? 'unconfirmed' : result.state, identifier, done ? stepUrl(step, result) : null, done ? null : stepSentence(result));
+        const person = hasMainTask(payload) && step.action === 'create' ? step.assigneeName : null;
+        return [person === null ? told : { ...told, person: shown(person) }];
       })
       .slice(0, MAX_BATCH_CARD_STEPS);
   }
@@ -2150,6 +2231,10 @@ export interface ExecutionResult {
   nextAt?: Date;
   /** Link to a created issue. */
   url?: string;
+  /** The id of a created issue, as the client takes it back. */
+  issueId?: string;
+  /** The issue above a changed one, as the read before the change said; left out when that read failed. */
+  parentId?: string | null;
   /** A Notion write that landed in part: the page to check (the created page, or the page that was written to). */
   partial?: { id: string; url: string };
   /** How far a removal that landed in part got. */
@@ -2221,7 +2306,7 @@ async function applyChange(linear: LinearClient, payload: ChangePayload, update:
   const before = await readIssueBefore(linear, payload.issueId);
   await linear.updateIssue(payload.issueId, update, authorize);
   await logChange(linear, payload, before, authorize, people);
-  return { identifier: payload.identifier };
+  return { identifier: payload.identifier, ...(before === null ? {} : { parentId: before.parentId ?? null }) };
 }
 
 /**
@@ -2284,6 +2369,9 @@ export function newIssueDescription({ description, sourceUrl, askerName }: { des
   return [description, sourceUrl ? `Source: ${sourceUrl}` : null, `Requested by ${askerName} through RaisBobo.`].filter(Boolean).join('\n\n');
 }
 
+/** Whether a description holds nothing but the line on who asked, as `newIssueDescription` leaves it on a new part. */
+export const isRequestLineOnly = (description: string): boolean => /^Requested by [^\n]+ through RaisBobo\.$/.test(description.trim());
+
 /**
  * Runs the change in Linear with the ids resolved at validation time. `authorize`, when given, is asked as the last
  * step before every write to Linear (issue changes, comments and creates, invites), so a lapse sends nothing.
@@ -2314,6 +2402,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
     case 'create_issue': {
       const created = await linear.createIssue({
         ...(payload.writeId === undefined ? {} : { id: payload.writeId }),
+        ...(payload.parentId === undefined ? {} : { parentId: payload.parentId }),
         teamId: payload.teamId,
         title: payload.title,
         ...(payload.labelIds && payload.labelIds.length > 0 ? { labelIds: payload.labelIds } : {}),
@@ -2324,13 +2413,13 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
         ...(payload.stateId ? { stateId: payload.stateId } : {}),
       }, authorize);
       // A found issue may have been moved to another team since it was made, so nothing more is written to it.
-      if (created.found) return { identifier: created.identifier, url: created.url, found: created.found };
+      if (created.found) return { identifier: created.identifier, url: created.url, issueId: created.id, found: created.found };
       try {
         await linear.addComment(created.id, createIssueLog(payload.askerName), authorize);
       } catch {
         // The issue exists already, so a failed log must not turn creation into a failure.
       }
-      return { identifier: created.identifier, url: created.url };
+      return { identifier: created.identifier, url: created.url, issueId: created.id };
     }
     case 'linear_remove':
     case 'linear_suspend':

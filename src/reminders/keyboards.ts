@@ -35,8 +35,29 @@ export function reminderKeyboard(issueId: string, issueUrl?: string): InlineKeyb
   return keyboard;
 }
 
-/** The one button of the private message about one new task that is posted in its group. */
-export const postKeyboard = (postUrl: string): InlineKeyboard => new InlineKeyboard().url(button.openInGroup, postUrl);
+/** Done on one's own part of a task for several people, the button that stands left of the way to the task. */
+export const partKeyboard = (partId: string): InlineKeyboard => new InlineKeyboard().text(button.done, doneData(partId));
+
+/** The private message about one new task that is posted in its group: the way to the post, after Done for a part (`partId`). */
+export const postKeyboard = (postUrl: string, partId?: string): InlineKeyboard => (partId === undefined ? new InlineKeyboard() : partKeyboard(partId)).url(button.openInGroup, postUrl);
+
+/** A task the app can show from a private message. */
+export interface AppLink {
+  identifier: string;
+  /** A Mini App address, which only a private chat takes. */
+  url: string;
+}
+
+/** The buttons of a private message with one more for each task that is reached through the app, named when there are several. */
+export function withApp(keyboard: InlineKeyboard | undefined, links: readonly AppLink[]): InlineKeyboard | undefined {
+  if (links.length === 0) return keyboard;
+  const full = keyboard ?? new InlineKeyboard();
+  for (const { identifier, url } of links.slice(0, TASKS_KEYBOARD_LIMIT)) {
+    if (full.inline_keyboard.at(-1)?.length !== 0) full.row();
+    full.webApp(links.length === 1 ? button.openInRais : `Open ${identifier} in Rais`, url);
+  }
+  return full;
+}
 
 export const walkData = (from: number): string => `${WALK_PREFIX}${from}`;
 

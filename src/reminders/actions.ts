@@ -14,11 +14,12 @@ import { personByStateEmail, personByTelegramId, findRecipient, reminderDirector
 import type { LinearUsers } from './dueReads';
 import { HANDLED_LIFETIME_MS } from './honks';
 import { HTML_OPTIONS } from './html';
-import { firstName, isOpen, isRemoved, snapshotOf } from './issues';
+import { firstName, isAssignedTo, isOpen, isRemoved, snapshotOf } from './issues';
 import { DONE_PREFIX, GOT_IT_PREFIX, LIST_DATA, SNOOZE_PREFIX, STOP_PREFIX, WALK_PREFIX } from './keyboards';
 import { memberOf, type Member } from './members';
-import type { IssueSnapshot, ReminderRecord } from './types';
+import type { IssueSnapshot, ReminderRecord, SharedTaskRecord } from './types';
 import type { TaskPosts } from './posts';
+import { partHolders, type SharedTasks } from './sharedTasks';
 import { Walk, type Screen, type Walker } from './walk';
 
 export interface ActionOptions {
@@ -31,9 +32,11 @@ export interface ActionOptions {
   /** The groups where reminders are posted. */
   departments: DepartmentsConfig;
   /** The links to the posts about the tasks of a private message. */
-  posts: Pick<TaskPosts, 'links'>;
+  posts: Pick<TaskPosts, 'links' | 'appLinks'>;
   /** The Linear users, which tie an assignee to a person of the register. */
   users: Pick<LinearUsers, 'read'>;
+  /** The tasks for several people, whose post is edited when a part is done. */
+  shared: Pick<SharedTasks, 'update' | 'others' | 'mayName'>;
   /** With the access register: whether a person may use the bot right now, asked past the cache; anyone else gets an empty answer. */
   mayUse?: (telegramId: number) => Promise<AccessStatus>;
 }
@@ -55,11 +58,11 @@ const REMINDER_BUTTON = new RegExp(`^(?:${[DONE_PREFIX, GOT_IT_PREFIX, SNOOZE_PR
  * use the bot.
  */
 export function actionsComposer(options: ActionOptions): Composer<BotContext> {
-  const { store, linear, people, logger, doneStateName, departments, clock, users, posts, mayUse } = options;
+  const { store, linear, people, logger, doneStateName, departments, clock, users, posts, shared, mayUse } = options;
   const composer = new Composer<BotContext>();
   // Two presses of Done on one issue must not both write to Linear.
   const lock = new KeyedLock();
-  const walk = new Walk({ store, linear, logger, doneStateName, posts });
+  const walk = new Walk({ store, linear, logger, doneStateName, posts, shared });
   /** Done presses this process carried out; a second press on one must not turn the page of a list or take the name off the line. */
   const doneHere = new Set<string>();
 
@@ -187,7 +190,8 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     const where = await target(ctx);
     if (!where) return;
     const issueId = ctx.callbackQuery.data.slice(DONE_PREFIX.length);
-    await lock.run(issueId, () => markDone(ctx, where, issueId));
+    const task = await sharedPost(where, issueId);
+    await lock.run(issueId, () => (task === null ? markDone(ctx, where, issueId) : markPartDone(ctx, where, issueId)));
   });
 
   async function markDone(ctx: BotContext, where: Target, issueId: string): Promise<void> {
@@ -222,49 +226,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
       await ctx.answerCallbackQuery({ text: copy.toast.alreadyDone });
       return;
     }
-    if (!alreadyDone) {
-      let target;
-      try {
-        // The done state is the one of the issue's own team, in its own workspace.
-        const states = await linear.listTeamStates(issue.team.id);
-        target = states.find((s) => s.name.trim().toLowerCase() === doneStateName.trim().toLowerCase());
-      } catch (error) {
-        logError(logger, error, 'done_states_failed');
-        await ctx.answerCallbackQuery({ text: copy.toast.linearFailed });
-        return;
-      }
-      if (!target) {
-        await ctx.answerCallbackQuery({ text: copy.toast.noDoneState(issue.team.name, doneStateName), show_alert: true });
-        return;
-      }
-      // The client asks again whether the person may use the bot right before each send and retry.
-      let access: AccessStatus | undefined;
-      const { telegramId } = owner.entry;
-      const authorize = mayUse
-        ? async (): Promise<boolean> => {
-            access = await mayUse(telegramId);
-            return access === 'allowed';
-          }
-        : undefined;
-      try {
-        await linear.updateIssue(issue.id, { stateId: target.id }, authorize);
-      } catch (error) {
-        if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') {
-          // Someone who lost access is told nothing; a check that could not be made is a failure the presser hears of.
-          await ctx.answerCallbackQuery(access === 'unknown' ? { text: copy.toast.failed } : undefined);
-          return;
-        }
-        logError(logger, error, 'done_update_failed');
-        await ctx.answerCallbackQuery({ text: error instanceof LinearError && error.mayHaveWritten ? copy.toast.linearUnknown : copy.toast.linearFailed });
-        return;
-      }
-      try {
-        await linear.addComment(issue.id, copy.doneComment(owner.entry.name), authorize);
-      } catch (error) {
-        // The task has moved; the missing comment is logged, not undone.
-        logError(logger, error, 'done_comment_failed');
-      }
-    }
+    if (!alreadyDone && !(await moveToDone(ctx, issue, owner))) return;
 
     await store.muteIssue(owner.person.id, issue.id, 'DONE', issue.dueDate).catch((error: unknown) => {
       logError(logger, error, 'done_mute_failed');
@@ -272,6 +234,132 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     if (!alreadyDone) doneHere.add(press);
     await settle(ctx, where, owner, issue.id, alreadyDone && !repeated ? copy.alreadyClosedText(snapshotOf(issue)) : copy.doneText(snapshotOf(issue), owner.entry.name));
     await ctx.answerCallbackQuery({ text: alreadyDone ? copy.toast.alreadyDone : copy.toast.done });
+    // A part of a task for several people: its one post says so at once.
+    if (issue.parentId != null) await shared.update(issue.parentId);
+  }
+
+  /** Moves a task to the done state of its team for its owner, with the comment. False when it did not move; the press is answered then. */
+  async function moveToDone(ctx: BotContext, issue: LinearIssue, owner: Member): Promise<boolean> {
+    let target;
+    try {
+      // The done state is the one of the issue's own team, in its own workspace.
+      const states = await linear.listTeamStates(issue.team.id);
+      target = states.find((s) => s.name.trim().toLowerCase() === doneStateName.trim().toLowerCase());
+    } catch (error) {
+      logError(logger, error, 'done_states_failed');
+      await ctx.answerCallbackQuery({ text: copy.toast.linearFailed });
+      return false;
+    }
+    if (!target) {
+      await ctx.answerCallbackQuery({ text: copy.toast.noDoneState(issue.team.name, doneStateName), show_alert: true });
+      return false;
+    }
+    // The client asks again whether the person may use the bot right before each send and retry.
+    let access: AccessStatus | undefined;
+    const { telegramId } = owner.entry;
+    const authorize = mayUse
+      ? async (): Promise<boolean> => {
+          access = await mayUse(telegramId);
+          return access === 'allowed';
+        }
+      : undefined;
+    try {
+      await linear.updateIssue(issue.id, { stateId: target.id }, authorize);
+    } catch (error) {
+      if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') {
+        // Someone who lost access is told nothing; a check that could not be made is a failure the presser hears of.
+        await ctx.answerCallbackQuery(access === 'unknown' ? { text: copy.toast.failed } : undefined);
+        return false;
+      }
+      logError(logger, error, 'done_update_failed');
+      await ctx.answerCallbackQuery({ text: error instanceof LinearError && error.mayHaveWritten ? copy.toast.linearUnknown : copy.toast.linearFailed });
+      return false;
+    }
+    try {
+      await linear.addComment(issue.id, copy.doneComment(owner.entry.name), authorize);
+    } catch (error) {
+      // The task has moved; the missing comment is logged, not undone.
+      logError(logger, error, 'done_comment_failed');
+    }
+    return true;
+  }
+
+  /** The task for several people a post of which was pressed; null for any other message. */
+  async function sharedPost(where: Target, issueId: string): Promise<SharedTaskRecord | null> {
+    if (where.isPrivate) return null;
+    const task = await store.getSharedTask(issueId);
+    if (task === null) return null;
+    if (task.chatId === where.chatId && task.messageId === where.messageId) return task;
+    // A message about one person, say a reminder about the main task taken by hand, is not a post of all of them.
+    if ((await store.findMessageOwner(where.chatId, where.messageId)) !== null) return null;
+    // The post may or may not have arrived: the press shows where it is, so it can be edited from now on. Any other one
+    // is a reminder whose send had no answer, or a post not yet removed.
+    if (task.chatId === where.chatId && task.messageId === null) await store.setSharedPostMessage(issueId, where.messageId);
+    return task;
+  }
+
+  /** The presser's own part of a task for several people. Anyone without one is refused, and nothing changes. */
+  async function ownPart(ctx: BotContext, where: Target, mainId: string): Promise<{ owner: Member; part: LinearIssue; email: string } | null> {
+    let linearUsers: LinearUser[];
+    let parts: LinearIssue[];
+    try {
+      linearUsers = await users.read();
+      parts = await linear.listParts(mainId);
+    } catch (error) {
+      logError(logger, error, 'shared_part_fetch_failed');
+      await ctx.answerCallbackQuery({ text: copy.toast.linearFailed });
+      return null;
+    }
+    const holders = partHolders(parts, doneStateName, people);
+    const { recipients } = await reminderDirectory({ store, people, users: linearUsers });
+    const mine = recipients.find((recipient) => recipient.entry.telegramId === ctx.from?.id);
+    const holder = holders.find((each) => each.email === mine?.assigneeEmail);
+    if (!mine || !holder) {
+      const named = (await shared.mayName(mainId, parts, where.chatId)) ? copy.joinNames(holders.map((each) => each.firstName)) : '';
+      await ctx.answerCallbackQuery({ text: copy.toast.only(named || firstName(null)) });
+      return null;
+    }
+    return { owner: await memberOf(store, mine.entry), part: holder.parts[0]!, email: holder.email };
+  }
+
+  /** Done under the one post: the presser's own part moves, and the post stays for the others. */
+  async function markPartDone(ctx: BotContext, where: Target, mainId: string): Promise<void> {
+    const found = await ownPart(ctx, where, mainId);
+    if (!found) return;
+    const { owner, part, email } = found;
+    await lock.run(part.id, async () => {
+      let issue: LinearIssue | null;
+      try {
+        issue = await linear.getIssue(part.id);
+      } catch (error) {
+        logError(logger, error, 'done_fetch_failed');
+        await ctx.answerCallbackQuery({ text: copy.toast.linearFailed });
+        return;
+      }
+      if (!issue || isRemoved(issue) || !isAssignedTo(issue, email)) {
+        await ctx.answerCallbackQuery({ text: copy.toast.issueGone });
+        return;
+      }
+      const alreadyDone = !isOpen(issue, doneStateName);
+      if (!alreadyDone && !(await moveToDone(ctx, issue, owner))) return;
+      await store.muteIssue(owner.person.id, issue.id, 'DONE', issue.dueDate).catch((error: unknown) => {
+        logError(logger, error, 'done_mute_failed');
+      });
+      // The press is answered at once; the post follows.
+      await ctx.answerCallbackQuery({ text: alreadyDone ? copy.toast.alreadyDone : copy.toast.done });
+      await shared.update(mainId);
+    });
+  }
+
+  /**
+   * Got it, Tomorrow and Stop under the one post of a task for several people: they act on the presser's own part, and
+   * the post stays as it is for the others. False for any other message.
+   */
+  async function pressedOnShared(ctx: BotContext, where: Target, mainId: string, act: (personId: string, partId: string) => Promise<string>): Promise<boolean> {
+    if ((await sharedPost(where, mainId)) === null) return false;
+    const found = await ownPart(ctx, where, mainId);
+    if (found) await ctx.answerCallbackQuery({ text: await act(found.owner.person.id, found.part.id) });
+    return true;
   }
 
   /** The person a message belongs to: in a private chat its owner, in the group the person it mentions. */
@@ -313,6 +401,11 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     const where = await target(ctx);
     if (!where) return;
     const issueId = ctx.callbackQuery.data.slice(STOP_PREFIX.length);
+    const stop = async (personId: string, partId: string): Promise<string> => {
+      await store.muteIssue(personId, partId, 'STOPPED');
+      return copy.toast.stopped;
+    };
+    if (await pressedOnShared(ctx, where, issueId, stop)) return;
     const found = await ownedMessage(ctx, where, issueId);
     if (!found) return;
     await store.muteIssue(found.owner.person.id, issueId, 'STOPPED');
@@ -325,6 +418,7 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     const where = await target(ctx);
     if (!where) return;
     const issueId = ctx.callbackQuery.data.slice(GOT_IT_PREFIX.length);
+    if (await pressedOnShared(ctx, where, issueId, () => Promise.resolve(copy.toast.acknowledged))) return;
     const found = await ownedMessage(ctx, where, issueId);
     if (!found) return;
     // The due date comes from Linear when it answers; without it the line is shorter.
@@ -344,6 +438,11 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
     const where = await target(ctx);
     if (!where) return;
     const issueId = ctx.callbackQuery.data.slice(SNOOZE_PREFIX.length);
+    const snooze = async (personId: string, partId: string): Promise<string> => {
+      await store.scheduleSnooze(personId, partId, addDays(berlinDate(clock()), 1));
+      return copy.toast.snoozed;
+    };
+    if (await pressedOnShared(ctx, where, issueId, snooze)) return;
     const found = await ownedMessage(ctx, where, issueId);
     if (!found) return;
     await store.scheduleSnooze(found.owner.person.id, issueId, addDays(berlinDate(clock()), 1));

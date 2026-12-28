@@ -277,6 +277,24 @@ export class FakeLinear implements LinearClient {
     return Promise.resolve(found);
   }
 
+  listParts(issueId: string): Promise<LinearIssue[]> {
+    this.reads.push('listParts');
+    this.check();
+    return Promise.resolve(this.issues.filter((i) => this.parents[i.id] === issueId).map((i) => ({ ...i, parentId: issueId })));
+  }
+
+  listIssuesOrRemoved(issueIds: readonly string[]): Promise<LinearIssue[]> {
+    this.reads.push('listIssuesOrRemoved');
+    this.check();
+    return Promise.resolve(this.issues.filter((i) => issueIds.includes(i.id)).map((i) => ({ ...i })));
+  }
+
+  listPartsOf(issueIds: readonly string[]): Promise<LinearIssue[]> {
+    this.reads.push('listPartsOf');
+    this.check();
+    return Promise.resolve(this.issues.filter((i) => issueIds.includes(this.parents[i.id]!)).map((i) => ({ ...i, parentId: this.parents[i.id]! })));
+  }
+
   listComments(issueId: string, limit: number): Promise<LinearComment[]> {
     this.reads.push('listComments');
     this.check();
@@ -578,6 +596,7 @@ export class FakeLinear implements LinearClient {
     const identifier = `${team.key}-${this.nextNumber}`;
     const created = { id: `issue-${identifier}`, identifier, url: `https://linear.app/example/issue/${identifier}` };
     if (id !== undefined) this.landed.set(id, created);
+    if (input.parentId !== undefined) this.parents[created.id] = input.parentId;
     this.lose();
     return created;
   }

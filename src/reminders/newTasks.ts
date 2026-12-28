@@ -6,16 +6,17 @@ import type { LinearClient, LinearIssue } from '../linear/types';
 import { logError, type Logger } from '../logger';
 import { People } from '../people';
 import type { Store } from '../store/types';
-import { newTaskText, privateNewTaskPostsText, privateNewTaskText } from './copy';
+import { button, newTaskText, privateNewTaskPostsText, privateNewTaskText } from './copy';
 import { isQuietHour } from './dates';
 import { workspaceOf, type DepartmentsConfig, type Place } from './departments';
 import { reminderDirectory, type Recipient } from './directory';
 import type { LinearUsers } from './dueReads';
 import { newPostKey } from './honks';
 import { hasSameAssignee, isOpen, listAssigned, snapshotOf } from './issues';
-import { postKeyboard, reminderKeyboard } from './keyboards';
+import { partKeyboard, postKeyboard, reminderKeyboard } from './keyboards';
 import { endExpiredPause, isPaused, mentionOf } from './pauses';
 import type { TaskPosts } from './posts';
+import type { SharedTasks } from './sharedTasks';
 import { sendPrivately } from './privateSend';
 import type { ExecGate, Member } from './members';
 import { liftDoneMutes } from './reminders';
@@ -36,6 +37,8 @@ export interface NewTaskServiceOptions {
   /** The groups, for the line that ends a pause. */
   departments: DepartmentsConfig;
   posts: TaskPosts;
+  /** The tasks for several people, whose one post stands for all their parts. */
+  shared: Pick<SharedTasks, 'refresh'>;
   /** The Superheroes group, whose exec rule decides who is served. */
   groupChatId: number;
   /** With the access register: only execs in the reminders group are read from Linear and written to. */
@@ -73,6 +76,10 @@ interface News {
    * be asked or refused it; or not there.
    */
   post: { url: string } | 'maybe-out' | 'try-again' | 'none';
+  /** The first names of the others, on a part of a task for several people. */
+  others?: string[];
+  /** A part of a task for several people: Done stands on its private message. */
+  part?: true;
 }
 
 type Linked = News & { post: { url: string } };
@@ -224,14 +231,17 @@ export class NewTaskService {
     const linked = news.filter(isLinked);
     if (linked.length > 0) {
       await tell(linked, (claimed) => ({
-        text: privateNewTaskPostsText(claimed.map(({ issue, post }) => ({ issue: snapshotOf(issue), dueDate: issue.dueDate, postUrl: post.url }))),
-        keyboard: claimed.length === 1 ? postKeyboard(claimed[0].post.url) : undefined,
+        text: privateNewTaskPostsText(claimed.map(({ issue, post, others }) => ({ issue: snapshotOf(issue), dueDate: issue.dueDate, postUrl: post.url, others }))),
+        keyboard: claimed.length === 1 ? postKeyboard(claimed[0].post.url, claimed[0].part ? claimed[0].issue.id : undefined) : undefined,
       }));
     }
     for (const one of news.filter((each) => !isLinked(each))) {
-      await tell([one], ([{ issue }]) => {
+      // A part whose post the person is not linked to is reached through the app.
+      const [app] = await posts.appLinks([one.issue]);
+      await tell([one], ([{ issue, others }]) => {
         const snapshot = snapshotOf(issue);
-        return { text: privateNewTaskText(snapshot, issue.dueDate), keyboard: reminderKeyboard(issue.id, snapshot.url) };
+        const keyboard = app === undefined ? reminderKeyboard(issue.id, snapshot.url) : partKeyboard(issue.id).webApp(button.openInRais, app.url);
+        return { text: privateNewTaskText(snapshot, issue.dueDate, others), keyboard };
       });
     }
   }
@@ -246,19 +256,14 @@ export class NewTaskService {
    * message, a restart) finds the post and never makes a second one.
    */
   private async postFirst(member: Member, listed: LinearIssue, inGroup: (place: Place) => Promise<AccessStatus>, summary: NewTaskSummary): Promise<News | null> {
-    const { store, posts, linear, logger, clock, doneStateName } = this.options;
+    const { store, posts, clock } = this.options;
     const { person, entry } = member;
     const unposted = (issue: LinearIssue): News => ({ issue, post: 'none' });
+    const mainId = await this.sharedMain(listed);
+    if (mainId !== null) return this.partNews(listed, mainId, inGroup, summary);
     if (posts.placeOf(listed) === null) return unposted(listed);
-    let issue: LinearIssue | null;
-    try {
-      issue = await linear.getIssue(listed.id);
-    } catch (error) {
-      logError(logger, error, 'new_task_read_failed');
-      summary.failures += 1;
-      return null;
-    }
-    if (issue === null || !isOpen(issue, doneStateName) || !hasSameAssignee(issue, listed)) return null;
+    const issue = await this.readAgain(listed, summary);
+    if (issue === null) return null;
     const place = posts.placeOf(issue);
     if (place === null) return unposted(issue);
     const status = await inGroup(place);
@@ -289,6 +294,52 @@ export class NewTaskService {
     if (result.outcome === 'unreachable') return unposted(issue);
     summary.failures += 1;
     return { issue, post: 'try-again' };
+  }
+
+  /** The list a task came from may be minutes old. Null when it cannot be read, is over or is somebody else's now. */
+  private async readAgain(listed: LinearIssue, summary: NewTaskSummary): Promise<LinearIssue | null> {
+    const { linear, logger, doneStateName } = this.options;
+    let issue: LinearIssue | null;
+    try {
+      issue = await linear.getIssue(listed.id);
+    } catch (error) {
+      logError(logger, error, 'new_task_read_failed');
+      summary.failures += 1;
+      return null;
+    }
+    return issue === null || !isOpen(issue, doneStateName) || !hasSameAssignee(issue, listed) ? null : issue;
+  }
+
+  /** The main issue of the task for several people this one belongs to; null for any other task. */
+  private async sharedMain({ id, parentId }: LinearIssue): Promise<string | null> {
+    const { store } = this.options;
+    if (parentId != null && (await store.getSharedTask(parentId)) !== null) return parentId;
+    return (await store.getSharedTask(id)) === null ? null : id;
+  }
+
+  /** A part of a task for several people: no post of its own, the private message links the one post of all of them. */
+  private async partNews(listed: LinearIssue, mainId: string, inGroup: (place: Place) => Promise<AccessStatus>, summary: NewTaskSummary): Promise<News | null> {
+    // First, so that the part is read with what its main task passed on to it.
+    const state = await this.options.shared.refresh(mainId);
+    const issue = await this.readAgain(listed, summary);
+    if (issue === null) return null;
+    // The main task somebody took by hand is nobody's part.
+    const part = issue.id === mainId ? {} : { part: true as const };
+    if (state === null) return { issue, post: 'none', ...part };
+    const own = issue.assigneeEmail?.toLowerCase();
+    const others = state.holders.filter((holder) => holder.email !== own).map((holder) => holder.firstName);
+    const { post } = state;
+    if (typeof post !== 'object') {
+      if (post === 'try-again') summary.failures += 1;
+      return { issue, post, others, ...part };
+    }
+    const status = await inGroup(post.place);
+    if (status === 'unknown') {
+      summary.failures += 1;
+      return { issue, post: 'try-again', others, ...part };
+    }
+    const url = status === 'denied' ? null : groupMessageUrl(post.place.chatId, post.place.topicId ?? null, post.messageId);
+    return { issue, post: url === null ? 'none' : { url }, others, ...part };
   }
 
   /** One private message, claim-then-send: about several posted tasks, or the card of one task. */

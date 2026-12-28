@@ -54,6 +54,8 @@ export interface LinearIssue {
   assigneeId: string | null;
   assigneeName: string | null;
   assigneeEmail: string | null;
+  /** The id of the issue this one is a part of; null when it is a part of none. */
+  parentId?: string | null;
   /** Names of all labels on the issue; absent when the source gave none or not all of them. */
   labels?: string[];
   /** Ids of the labels on the issue, for an update that adds or removes some. */
@@ -66,6 +68,8 @@ export interface LinearIssue {
   trashed?: boolean;
   /** When the issue was archived (a deleted issue is archived too). Absent or null means it was not. */
   archivedAt?: string | null;
+  /** When the issue was canceled; absent or null means it is not. */
+  canceledAt?: string | null;
 }
 
 /** Filters of an issue list. Every field left out means "any". */
@@ -109,6 +113,8 @@ export interface NewIssue {
   id?: string;
   teamId: string;
   title: string;
+  /** The issue the new one is a part of. */
+  parentId?: string;
   description?: string;
   labelIds?: string[];
   assigneeId?: string;
@@ -398,6 +404,12 @@ export interface LinearClient {
   /** One issue by UUID as `getIssue` gives it, one in the trash or the archive included (`trashed`, `archivedAt`); null when Linear holds none. */
   getIssueOrRemoved(issueId: string): Promise<LinearIssue | null>;
   subIssues(issueId: string): Promise<SubIssues>;
+  /** The issues directly below this one, those in the trash or the archive included. */
+  listParts(issueId: string): Promise<LinearIssue[]>;
+  /** The parts of all these main issues as `listParts` gives them, in one read of each workspace; each names its `parentId`. */
+  listPartsOf(issueIds: readonly string[]): Promise<LinearIssue[]>;
+  /** The issues with these ids, deleted and archived ones included, read at once; one Linear does not have is left out. */
+  listIssuesOrRemoved(issueIds: readonly string[]): Promise<LinearIssue[]>;
 }
 
 /**

@@ -85,6 +85,19 @@ describe('the results of a list of Linear changes', () => {
     });
   });
 
+  it('say whose part each one is on a task for several people', async () => {
+    const s = await start();
+    const names = ['Nodira', 'Farrux'];
+    names.forEach((name, index) => s.h.linear.users.push({ id: `lu-part-${index}`, name, email: `part${index}@uzsu.example` }));
+
+    const { results } = await pressed(s, await batch(s, names.map((assignee) => ({ ...create('Prepare the hall'), assignee, due_date: DATE }))));
+
+    expect(results!.map(({ person, identifier, state }) => [person, identifier, state])).toEqual([
+      ['Nodira', 'OPS-102', 'done'],
+      ['Farrux', 'OPS-103', 'done'],
+    ]);
+  });
+
   it('say of the one that failed why, without the words of the error', async () => {
     const s = await start();
     const id = await batch(s, ['OPS-12', 'OPS-13', 'OPS-14'].map(update));

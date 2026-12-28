@@ -956,9 +956,11 @@ export class ChatMemory {
       const polls = await store.purgePolls(before);
       const reminders = await store.purgeChatReminders(before);
       const ideas = await store.purgeIdeas(before);
+      // Tasks for several people, counted from when their main task was closed.
+      const sharedTasks = await store.purgeSharedTasks(before);
       const statusAsks = await store.purgeStatusAsks(new Date(now.getTime() - STATUS_ASK_RETENTION_DAYS * 24 * 60 * 60 * 1000));
       await store.finishJobRun(key, now);
-      logger.info({ event: 'memory_purged', count, conversations, conversationMessages: messages, conversationPages: pages, polls, reminders, ideas, statusAsks }, 'chat memory purged');
+      logger.info({ event: 'memory_purged', count, conversations, conversationMessages: messages, conversationPages: pages, polls, reminders, ideas, statusAsks, sharedTasks }, 'chat memory purged');
       return count;
     } catch (error) {
       await store.failJobRun(key).catch((failError: unknown) => logError(logger, failError, 'memory_purge_failed'));

@@ -6,11 +6,12 @@ import { recordUnloggedOfficerChange } from '../linear/officerScope';
 import { redactEmails } from '../notion/write';
 import { LinearError, priorityLabel, type Authorize, type LinearClient } from '../linear/types';
 import { logError, type Logger } from '../logger';
+import { joinNames } from '../reminders/copy';
 import { formatDayMonth } from '../reminders/dates';
 import { safeUrl } from '../reminders/html';
 import type { ActionLogEntry, PendingAction, Store } from '../store/types';
 import { escapeHtml, singleLine, truncate } from '../text';
-import { type ActionPayload, type CardState, type ExecutionResult, type FoundNote, type IssuesItemResult, type BatchPayload, type BatchStep, isLeftOut, stepPayload, stepsToRun } from '../tools/actions';
+import { type ActionPayload, type CardState, type ExecutionResult, type FoundNote, type IssuesItemResult, type BatchPayload, type BatchStep, hasMainTask, isLeftOut, mainTaskPayload, partPayload, stepPayload, stepsToRun } from '../tools/actions';
 import type { LookupLog } from '../access';
 import type { BatchPage, BatchResult, ShownResult } from './batchPages';
 import { builtResults, cardEnd, finishKeeping, type CardEnd, type CardResult } from './cardEnd';
@@ -63,6 +64,8 @@ export interface IssueChangeFields {
   stateNameBefore?: string | undefined;
   dueDateBefore?: string | undefined;
   assigneeNameBefore?: string | undefined;
+  /** A change of the main task of a task for several people that goes to its open parts. */
+  toParts?: true | undefined;
 }
 
 /** The past-tense lines of one issue's changes when they were applied. */
@@ -155,6 +158,37 @@ export function batchProblemLines(payload: BatchPayload, results: readonly Issue
   return lines;
 }
 
+/** The line of the main task a press made. */
+const mainLine = (step: BatchStep, identifier: string): string => sentence(`Created ${escapeHtml(shown(identifier, 32))}: ${escapeHtml(shown(step.title, MAX_TITLE_ON_CARD))}`);
+
+/** Whose part a step is, as its result line names it. */
+const personOf = (step: BatchStep): string => (step.action === 'create' && step.assigneeName !== null ? escapeHtml(shown(step.assigneeName)) : stepTarget(step));
+
+/** The lines of a main task with parts on the steps from `from` up to `to`: the main task, then each person with their part or why they have none. */
+function partLines(payload: BatchPayload, identifier: string, results: readonly IssuesItemResult[] | undefined, from: number, to: number): string[] {
+  const lines = [mainLine(payload.steps[0]!, identifier)];
+  for (let index = from; index < to; index += 1) {
+    if (isLeftOut(payload, index)) continue;
+    const step = payload.steps[index]!;
+    const result = results?.[index];
+    const key = result === undefined ? (step.action === 'create' ? step.made?.identifier : undefined) : result.state === 'done' ? result.identifier : undefined;
+    lines.push(`${personOf(step)}: ${key === undefined ? (result === undefined ? 'not made' : escapeHtml(stepSentence(result))) : escapeHtml(shown(key, 32))}`);
+  }
+  return lines;
+}
+
+/**
+ * With every part made, what was made is one task: said once, with whom it is for, the first two by name when there are
+ * more than three. Null while a part is missing.
+ */
+function madeForLines(payload: BatchPayload, identifier: string, results: readonly IssuesItemResult[]): string[] | null {
+  const ran = payload.steps.filter((_, index) => !isLeftOut(payload, index));
+  if (results.some(({ state }) => state !== 'done' && state !== 'left_out')) return null;
+  const names = ran.map(personOf);
+  const said = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
+  return [sentence(`Task created for ${joinNames(said)}`), sentence(`${escapeHtml(shown(identifier, 32))}: ${escapeHtml(shown(ran[0]!.title, MAX_TITLE_ON_CARD))}`)];
+}
+
 /**
  * One line per step of a resolved linear_batch card: its done line, or its
  * failure reason with what it was about. The not-confirmed steps come first,
@@ -185,6 +219,12 @@ export function batchResultText(
   // Only a card that lists its results still says what it did not hold: one that ended without a run is asked for again.
   const noteLine = notIncludedLines(payload);
   const listed = results !== undefined && (state === 'done' || state === 'failed' || state === 'interrupted');
+  const main = payload.main?.made;
+  // A card that waited again and then ended without a run still names what exists in Linear.
+  if (main !== undefined && (listed || state === 'cancelled' || state === 'expired')) {
+    const lines = (listed ? madeForLines(payload, main.identifier, results) : null) ?? partLines(payload, main.identifier, listed ? results : undefined, from, to);
+    return [...pageLine, ...lines, ...leftOutLine, ...noteLine].join('\n');
+  }
   if (state === 'expired') return updateIssuesStatus.expired(chosen.length, chosen.every((step) => step.action === 'create'));
   if (state === 'interrupted' && !listed) return `${updateIssuesStatus.interrupted} ${interruptedTargets(payload, from, to)}`;
   if (results !== undefined && listed) {
@@ -263,13 +303,16 @@ export function batchResultLinks(payload: BatchPayload, state: CardState, result
   const to = page !== undefined && page.pages > 1 ? page.to : payload.steps.length;
   if (state === 'interrupted' && results === undefined) return stepsToRun(payload).flatMap((step) => link(step)).slice(0, MAX_RESULT_LINKS);
   if (results === undefined) return [];
-  return payload.steps
-    .slice(from, to)
-    .flatMap((step, offset) => {
+  const made = payload.main?.made;
+  const url = made === undefined ? null : safeUrl(made.url);
+  const main = url === null ? [] : [{ label: `Open ${shown(made!.identifier, 32)}`, url }];
+  return [
+    ...main,
+    ...payload.steps.slice(from, to).flatMap((step, offset) => {
       const result = results[from + offset];
       return result?.state === 'done' ? link(step, result) : [];
-    })
-    .slice(0, MAX_RESULT_LINKS);
+    }),
+  ].slice(0, MAX_RESULT_LINKS);
 }
 
 /** The identifier an Open button names, as plain text: the existing issue's or the created one's. */
@@ -296,6 +339,8 @@ export interface UpdateIssuesDeps extends WriteGateDeps, CancelDeps {
     results: readonly IssuesItemResult[],
     shown: ShownResult | null,
   ) => Promise<void>;
+  /** Shows a card that waits again, after a press that could not make all of its main task and parts. */
+  waitAgain: (row: PendingAction, payload: BatchPayload) => Promise<void>;
   /** Shows how many steps have run; given only for a card of several pages. Never rejects. */
   progress?: (row: PendingAction, payload: BatchPayload, done: number) => Promise<void>;
 }
@@ -392,7 +437,7 @@ async function finishRow(
   return { kept, shown: result === null ? null : { result, kept } };
 }
 
-type IssuesOutcome = 'done' | 'failed' | 'interrupted' | 'cancelled' | 'dropped';
+type IssuesOutcome = 'done' | 'failed' | 'interrupted' | 'cancelled' | 'dropped' | 'again';
 
 /**
  * Runs a confirmed linear_batch card step by step, in order. Each step runs
@@ -411,13 +456,17 @@ type IssuesOutcome = 'done' | 'failed' | 'interrupted' | 'cancelled' | 'dropped'
  * with the results already obtained. Officer cards of one person run one at a time.
  * A step the asker left out is not run and gets no audit row; the others keep
  * their numbers. Returns what the card answers.
+ *
+ * A card of one task for several people (`hasMainTask`) makes the main task first and each step as a part of it, all
+ * refused before anything is written when one of them is. A main task or a part that could not be made leaves the card
+ * waiting again ('again'), holding what was made: the next press makes the rest only.
  */
 export async function runIssues(
   deps: UpdateIssuesDeps,
   row: PendingAction,
   payload: BatchPayload,
   role: AskerRole,
-): Promise<CardEnd> {
+): Promise<CardEnd | 'again'> {
   deps.dispatched.add(row.id);
   let outcome: StepsOutcome = { state: 'done', end: 'done', done: 0, failed: 0, unconfirmed: 0 };
   try {
@@ -432,7 +481,7 @@ export async function runIssues(
       `action ${outcome.state}`,
     );
   }
-  return outcome.end;
+  return outcome.state === 'again' ? 'again' : outcome.end;
 }
 
 /** How a card run ended, with the counts its log line carries. */
@@ -450,6 +499,62 @@ async function applySteps(deps: UpdateIssuesDeps, row: PendingAction, payload: B
   return { state: state.outcome, end: state.end, done: count('done'), failed: count('failed'), unconfirmed: count('unknown') };
 }
 
+/** What one write of a card came to. `lapsed`: the asker lost the role of the run, and nothing of it was sent. */
+type Write =
+  | { lapsed: true }
+  | { lapsed: false; result: IssuesItemResult; ids: WriteIds; issueId?: string | undefined };
+
+/** Runs one change of a card behind the write gate. A create's result names what it made. */
+async function writeChange(deps: UpdateIssuesDeps, row: PendingAction, own: ActionPayload, role: AskerRole): Promise<Write> {
+  // The role the run started with: a run never goes on under another one, so an exec run is never continued as an officer's.
+  const authorize = writeGate(deps, row, own, role);
+  let ids: WriteIds = {};
+  try {
+    if (!(await authorize())) return { lapsed: true };
+    ids = await writeIdsFor(deps, row, own);
+    const change = ids.writeId === undefined ? own : { ...own, writeId: ids.writeId };
+    // The client asks the gate again as the last step before every write, so no read sits between that check and the send.
+    const executed = await deps.execute(deps.linear, change, authorize);
+    const found = foundNote(own, ids, executed);
+    const result: IssuesItemResult = {
+      state: 'done',
+      ...(found === undefined ? {} : { found }),
+      ...(own.kind === 'create_issue' && executed.identifier !== null ? { identifier: executed.identifier, ...(executed.url === undefined ? {} : { url: executed.url }) } : {}),
+    };
+    return { lapsed: false, result, ids, issueId: executed.issueId };
+  } catch (error) {
+    if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') return { lapsed: true };
+    let result: IssuesItemResult;
+    if (error instanceof LinearRejection) {
+      result = { state: 'failed', note: error.note };
+    } else {
+      logError(deps.logger, error, 'action_failed');
+      // A sent write whose answer was lost may have landed: it is reported as unknown and never sent again.
+      result = { state: error instanceof LinearError && error.mayHaveWritten ? 'unknown' : 'failed' };
+    }
+    return { lapsed: false, result, ids: result.state === 'failed' ? failedIds(ids, error) : ids };
+  }
+}
+
+/** A failure that another press may get past: an officer's refusal is not one. */
+const retryable = (result: IssuesItemResult): boolean => result.state === 'unknown' || (result.state === 'failed' && result.note === undefined);
+
+/**
+ * Why an officer may not make the main task or one of its parts, asked for all of them before the first write; null when
+ * they may, and 'lapsed' when the asker lost the role of the run.
+ */
+async function refusedBefore(deps: UpdateIssuesDeps, row: PendingAction, changes: readonly ActionPayload[], role: AskerRole): Promise<LinearRejection | 'lapsed' | null> {
+  for (const change of changes) {
+    try {
+      if (!(await writeGate(deps, row, change, role)())) return 'lapsed';
+    } catch (error) {
+      if (error instanceof LinearRejection) return error;
+      throw error;
+    }
+  }
+  return null;
+}
+
 async function applyStepsInOrder(
   deps: UpdateIssuesDeps,
   row: PendingAction,
@@ -461,56 +566,102 @@ async function applyStepsInOrder(
     logger.info({ event: 'action_dropped_not_running', kind: payload.kind }, 'action dropped, no longer running');
     return { outcome: 'dropped', end: cardEnd({ state: 'interrupted' }), results: [] };
   }
+  const withParts = hasMainTask(payload);
+  let main = withParts ? payload.main?.made : undefined;
+  const made = (index: number) => {
+    const step = payload.steps[index]!;
+    return step.action === 'create' ? step.made : undefined;
+  };
   const results: IssuesItemResult[] = [];
   let stopped = false;
+  /** Whether the run ended on something another press can make good. */
+  let again = false;
   let reportedAt: number | null = null;
-  const toRun = stepsToRun(payload).length;
+  const toRun = payload.steps.filter((_, index) => !isLeftOut(payload, index) && made(index) === undefined).length;
   let finished = 0;
+  let refused: LinearRejection | null = null;
+  if (withParts) {
+    const parts = payload.steps.flatMap((step, index) => (step.action !== 'create' || isLeftOut(payload, index) || made(index) !== undefined ? [] : [partPayload(payload.askerName, step, main?.id)]));
+    const refusal = await refusedBefore(deps, row, main === undefined ? [mainTaskPayload(payload), ...parts] : parts, role);
+    if (refusal === 'lapsed') return { outcome: 'cancelled', end: await dropCancelled(deps, row, null, deps.lookups), results };
+    refused = refusal;
+  }
+  // What the row holds of this run, so that one cut off is taken up where it stands: the main task and each part made.
+  let held: BatchPayload = main === undefined ? payload : { ...payload, main: { ...payload.main, made: main } };
+  const hold = async (next: BatchPayload): Promise<void> => {
+    held = next;
+    await deps.store.keepPayload(row.id, held);
+  };
+  let unstored = false;
+  // Stored as soon as the main task exists, before its audit row and before the first part: no part is ever taken for a
+  // task of its own. The card first: a run that dies before the task's row is written waits again, and the next press
+  // writes it.
+  const storeMain = async (made: NonNullable<typeof main>): Promise<void> => {
+    const { title, dueDate, labelIds = [] } = mainTaskPayload(payload);
+    try {
+      await hold({ ...payload, main: { ...payload.main, made } });
+      await deps.store.addSharedTask({ issueId: made.id, askerId: row.telegramUserId, identifier: made.identifier, title: truncate(singleLine(title), 512), url: made.url, passed: { title, dueDate, labelIds }, createdAt: clock() });
+    } catch (error) {
+      logError(logger, error, 'shared_task_store_failed');
+      unstored = true;
+      again = true;
+    }
+  };
+  if (withParts && main !== undefined && refused === null) await storeMain(main);
+  if (withParts && main === undefined && refused === null) {
+    const write = await writeChange(deps, row, mainTaskPayload(payload), role);
+    if (write.lapsed) return { outcome: 'cancelled', end: await dropCancelled(deps, row, null, deps.lookups), results };
+    const { result, ids, issueId } = write;
+    if (result.state === 'done' && issueId !== undefined && result.identifier !== undefined) {
+      main = { id: issueId, identifier: result.identifier, url: result.url ?? '' };
+      await storeMain(main);
+    }
+    const logged = await logStep(deps, row, {
+      step: 0,
+      linearIdentifier: result.identifier ?? null,
+      outcome: result.state === 'done' ? 'done' : result.state === 'unknown' ? 'unconfirmed' : 'failed',
+      ...ids,
+    });
+    if (!logged && role === 'officer') {
+      if (result.state !== 'failed') recordUnloggedOfficerChange(deps.store, deps.clock, row.telegramUserId);
+      stopped = true;
+    } else if (main === undefined) {
+      again = retryable(result);
+    }
+  }
   for (let index = 0; index < payload.steps.length; index += 1) {
     if (isLeftOut(payload, index)) {
       results.push({ state: 'left_out' });
       continue;
     }
     const step = payload.steps[index]!;
-    const own = stepPayload(payload.askerName, step);
-    // The role the run started with: a run never goes on under another one, so an exec run is never continued as an officer's.
-    const authorize = writeGate(deps, row, own, role);
-    let ids: WriteIds = {};
-    let result: IssuesItemResult;
-    let outcomeUnknown = false;
-    try {
-      if (!(await authorize())) throw new LinearError('the asker no longer holds the role of this run', 'ACCESS_LAPSED');
-      ids = await writeIdsFor(deps, row, own);
-      const change = ids.writeId === undefined ? own : { ...own, writeId: ids.writeId };
-      // The client asks the gate again as the last step before every write, so no read sits between that check and the send.
-      const executed = await deps.execute(deps.linear, change, authorize);
-      const found = foundNote(own, ids, executed);
-      result = {
-        state: 'done',
-        ...(found === undefined ? {} : { found }),
-        ...(step.action === 'create' && executed.identifier !== null ? { identifier: executed.identifier, ...(executed.url === undefined ? {} : { url: executed.url }) } : {}),
-      };
-    } catch (error) {
-      if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') {
-        // Nothing of this step was sent: the run ends here, and this step is reported as not run with the rest.
-        if (finished === 0) {
-          return { outcome: 'cancelled', end: await dropCancelled(deps, row, null, deps.lookups), results };
-        }
-        stopped = true;
-        break;
-      }
-      if (error instanceof LinearRejection) {
-        result = { state: 'failed', note: error.note };
-      } else {
-        logError(logger, error, 'action_failed');
-        // A sent write whose answer was lost may have landed: it is reported as unknown and never sent again.
-        result = { state: error instanceof LinearError && error.mayHaveWritten ? 'unknown' : 'failed' };
-        outcomeUnknown = true;
-      }
-      if (result.state === 'failed') ids = failedIds(ids, error);
+    const before = made(index);
+    if (before !== undefined) {
+      results.push({ state: 'done', identifier: before.identifier, url: before.url });
+      continue;
     }
+    // Without its main task no part is made.
+    if (stopped || unstored || (withParts && main === undefined && refused === null)) break;
+    const own = withParts && step.action === 'create' ? partPayload(payload.askerName, step, main?.id) : stepPayload(payload.askerName, step);
+    const write: Write = refused === null ? await writeChange(deps, row, own, role) : { lapsed: false, result: { state: 'failed', note: refused.note }, ids: {} };
+    if (write.lapsed) {
+      // Nothing of this step was sent: the run ends here, and this step is reported as not run with the rest.
+      if (finished === 0 && main === undefined) {
+        return { outcome: 'cancelled', end: await dropCancelled(deps, row, null, deps.lookups), results };
+      }
+      stopped = true;
+      break;
+    }
+    const { result, ids } = write;
     results.push(result);
     finished += 1;
+    if (withParts && retryable(result)) again = true;
+    const { identifier, url } = result.state === 'done' ? result : {};
+    if (withParts && main !== undefined && identifier !== undefined) {
+      const steps = held.steps.map((each, at): BatchStep => (at === index && each.action === 'create' ? { ...each, made: { identifier, url: url ?? '' } } : each));
+      // Should it not be stored, a run cut off sends this part again under its id, which makes nothing twice.
+      await hold({ ...held, steps }).catch((error: unknown) => logError(logger, error, 'shared_part_store_failed'));
+    }
     const logged = await logStep(deps, row, {
       step: index + 1,
       linearIdentifier: step.action === 'create' ? (result.identifier ?? null) : step.identifier,
@@ -521,9 +672,11 @@ async function applyStepsInOrder(
       if (result.state !== 'failed') recordUnloggedOfficerChange(deps.store, deps.clock, row.telegramUserId);
       // With every step made there is nothing left to stop, and the card says so.
       stopped = finished < toRun || result.state !== 'done';
+      again = false;
       break;
     }
-    if (outcomeUnknown) {
+    // A change Linear did not take ends the run of a list; a definite failure of one part leaves the others to be made.
+    if (result.state === 'unknown' || (!withParts && result.state === 'failed' && result.note === undefined)) {
       stopped = true;
       break;
     }
@@ -537,21 +690,36 @@ async function applyStepsInOrder(
   }
   const handled = results.length;
   while (results.length < payload.steps.length) results.push({ state: isLeftOut(payload, results.length) ? 'left_out' : 'not_run' });
+  const ran: BatchPayload = main === undefined ? payload : { ...payload, main: { ...payload.main, made: main } };
+  if (again && payload.main !== undefined) {
+    const waiting: BatchPayload = {
+      ...ran,
+      main: { ...ran.main, tried: true },
+      steps: payload.steps.map((step, index): BatchStep => {
+        const { identifier, url } = results[index]!.state === 'done' ? results[index]! : {};
+        return step.action === 'create' && identifier !== undefined ? { ...step, made: { identifier, url: url ?? '' } } : step;
+      }),
+    };
+    // False when recovery ended the row meanwhile; it has then said so on the card.
+    if (!(await deps.store.releasePending(row.id, waiting))) return { outcome: 'dropped', end: cardEnd({ state: 'interrupted' }), results };
+    await deps.waitAgain(row, waiting);
+    return { outcome: 'again', end: cardEnd({ state: 'failed' }), results };
+  }
   if (stopped) {
     const end = cardEnd({ state: 'interrupted', parts: results.map((result) => result.state) });
-    const { kept, shown } = await finishRow(deps, row, payload, 'interrupted', results, end);
+    const { kept, shown } = await finishRow(deps, row, ran, 'interrupted', results, end);
     for (const [index, step] of payload.steps.entries()) {
       if (index < handled || isLeftOut(payload, index)) continue;
       await logStep(deps, row, { step: index + 1, linearIdentifier: step.action === 'create' ? null : step.identifier, outcome: 'interrupted' });
     }
-    await deps.editCard(row, payload, 'interrupted', results, shown);
+    await deps.editCard(row, ran, 'interrupted', results, shown);
     if (!kept) await clearPayload(deps, row, end);
     return { outcome: 'interrupted', end, results };
   }
   const outcome: 'done' | 'failed' = results.every((result) => result.state === 'done' || result.state === 'left_out') ? 'done' : 'failed';
   const end = cardEnd({ state: outcome, parts: results.map((result) => result.state) });
-  const { kept, shown } = await finishRow(deps, row, payload, outcome, results, end);
-  await deps.editCard(row, payload, outcome, results, shown);
+  const { kept, shown } = await finishRow(deps, row, ran, outcome, results, end);
+  await deps.editCard(row, ran, outcome, results, shown);
   if (!kept) await clearPayload(deps, row, end);
   return { outcome, end, results };
 }

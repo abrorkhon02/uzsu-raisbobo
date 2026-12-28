@@ -165,6 +165,9 @@ function leadershipPlace({ leadership }: DepartmentsConfig, country: WorkspaceCo
   return found === undefined ? null : { key: leadershipKey(country!), name: 'Leadership', chatId: found.chatId, topicId: found.topicId };
 }
 
+/** The leadership group of the country of a task's workspace; null when there is none. */
+export const leadershipPlaceOf = (config: DepartmentsConfig, { id }: Pick<PlacedTask, 'id'>): Place | null => leadershipPlace(config, workspaceCountry(workspaceOf(id)));
+
 const departmentPlace = ({ chatId }: TaskGroup, { key, name, topicId }: DepartmentEntry): Place => ({ key, name, chatId, topicId });
 const topicPlace = ({ chatId, topic }: TaskGroup): Place | null => (topic === undefined ? null : { ...topic, chatId });
 
@@ -183,7 +186,7 @@ export function groupOf(config: DepartmentsConfig, { id, team }: Pick<PlacedTask
   );
 }
 
-const isForLeadership = (labels: readonly string[]): boolean => labels.some((label) => label.trim().toLowerCase() === LEADERSHIP_LABEL);
+export const isForLeadership = (labels: readonly string[]): boolean => labels.some((label) => label.trim().toLowerCase() === LEADERSHIP_LABEL);
 
 /**
  * The one rule for where a task may be shown; null means in no group. A task

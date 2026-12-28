@@ -68,7 +68,10 @@ function isDefinitive(error: unknown): boolean {
   return error instanceof GrammyError && error.error_code < 500 && error.error_code !== 429;
 }
 
-function shrunkText(honk: HonkRecord, reason: RemovalReason): string {
+/** What it takes to remove a message about a task: where it is and what names the task. */
+export type PostedMessage = Pick<HonkRecord, 'chatId' | 'messageId' | 'identifier' | 'title' | 'url'>;
+
+function shrunkText(honk: PostedMessage, reason: RemovalReason): string {
   if (reason === 'moved') return movedHonkText;
   return reason === 'closed' ? closedHonkText(honk) : replacedHonkText(honk);
 }
@@ -134,7 +137,7 @@ export class HonkService {
    * Removes one message by delete, else by cutting it to one line. Marks it
    * gone when the outcome is final.
    */
-  async remove(honk: HonkRecord, reason: RemovalReason): Promise<Removal> {
+  async remove(honk: PostedMessage, reason: RemovalReason): Promise<Removal> {
     const { store } = this.options;
     const result = await this.takeDown(honk, reason);
     if (result === 'retry') return result;
@@ -142,7 +145,7 @@ export class HonkService {
     return result;
   }
 
-  private async takeDown(honk: HonkRecord, reason: RemovalReason): Promise<Removal> {
+  private async takeDown(honk: PostedMessage, reason: RemovalReason): Promise<Removal> {
     const { api, logger } = this.options;
     try {
       await api.deleteMessage(honk.chatId, honk.messageId);

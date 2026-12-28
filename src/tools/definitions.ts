@@ -886,7 +886,7 @@ const OFFICER_BATCH_LIMIT = `The card holds the first ${MAX_MEMBER_BATCH_CARD_ST
 export const TOOLS: Anthropic.Tool[] = [
   {
     name: 'list_issues',
-    description: `List Linear issues. The first ${MAX_LISTED_ISSUES} come with full fields; the rest, up to ${MAX_SCANNED_ISSUES}, come as compact rows in more, each "IDENTIFIER | title | state | assignee | due date" with - for empty, in the same order; the identifier reads WORKSPACE:IDENT when issues carry a workspace, and get_issue takes it as written. Use get_issue for the url and details of a row. Call this when the person asks about tasks, deadlines or who works on what. Use query to find issues by words in their title or description; every word must match, in any order; at most ${MAX_ISSUE_QUERY_WORDS} words. When truncated is true the scan cap (${MAX_SCANNED_ISSUES}) was reached or rows were cut (more_omitted counts them), so the list may be incomplete: narrow it (query, team, assignee) before saying something does not exist. total is null when the scan cap was hit. Issues leave out fields that are empty: no labels, priority, due_date, assignee or workspace means none.`,
+    description: `List Linear issues. The first ${MAX_LISTED_ISSUES} come with full fields; the rest, up to ${MAX_SCANNED_ISSUES}, come as compact rows in more, each "IDENTIFIER | title | state | assignee | due date" with - for empty, in the same order, ending in "part of IDENTIFIER" for a part; the identifier reads WORKSPACE:IDENT when issues carry a workspace, and get_issue takes it as written. Use get_issue for the url and details of a row. Call this when the person asks about tasks, deadlines or who works on what. One task for several people is a part for each of them under one title, each naming the main task in main_task: the assignees of the parts with the same main_task are the ones on it. Use query to find issues by words in their title or description; every word must match, in any order; at most ${MAX_ISSUE_QUERY_WORDS} words. When truncated is true the scan cap (${MAX_SCANNED_ISSUES}) was reached or rows were cut (more_omitted counts them), so the list may be incomplete: narrow it (query, team, assignee) before saying something does not exist. total is null when the scan cap was hit. Issues leave out fields that are empty: no labels, priority, due_date, assignee or workspace means none.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -916,7 +916,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'get_issue',
-    description: `One Linear issue by identifier such as OPS-12, or WORKSPACE:IDENT such as IT:OPS-12, with its description (cut to ${MAX_DESCRIPTION_CHARS} characters). Call this when the person names an issue.`,
+    description: `One Linear issue by identifier such as OPS-12, or WORKSPACE:IDENT such as IT:OPS-12, with its description (cut to ${MAX_DESCRIPTION_CHARS} characters). Call this when the person names an issue. For one task for several people, its main task or a part, people says who is on it and who is done.`,
     input_schema: { type: 'object', properties: { identifier: identifierProperty }, required: ['identifier'] },
   },
   {
@@ -1074,7 +1074,7 @@ export const TOOLS: Anthropic.Tool[] = [
               team: { type: 'string', description: 'For create: team key or name from list_teams, or WORKSPACE:KEY such as IT:OPS.' },
               title: { type: 'string', maxLength: MAX_TITLE_CHARS, description: 'For create: the title. When several people get the same task, write one title for all of them, with no names in it. For update: the new title; leave out to keep it.' },
               description: { type: 'string', maxLength: MAX_NEW_DESCRIPTION_CHARS, description: 'For create only: what is to be done, as the asker would write it, never a report about them such as "the user wants".' },
-              assignee: { type: 'string', description: 'For create: the name or @username of the person the task is for, never only in its title. The same task for several people is one step per person, each with that person here. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.' },
+              assignee: { type: 'string', description: 'For create: the name or @username of the person the task is for, never only in its title. The same task for several people is one step per person, each with that person here and every step with the same team. Leave out for nobody; the task then "will have no owner": say it in those words, since nothing is created before the press.' },
               from_reply: { type: 'boolean', description: 'For create: true only when the issue is made from the message the person replied to.' },
               labels: { type: 'array', minItems: 1, maxItems: MAX_LABELS, items: { type: 'string', maxLength: MAX_LABEL_NAME_CHARS }, description: 'For create: as in create_issue.' },
               no_labels: { type: 'boolean', description: 'For create: as in create_issue.' },

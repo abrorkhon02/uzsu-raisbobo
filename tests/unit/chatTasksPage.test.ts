@@ -657,6 +657,76 @@ describe('the My tasks page', () => {
     });
   });
 
+  it('names whose parts go with a task for several people', async () => {
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(OWN), '/api/chat/task_choices': () => ok({ ...CHOICES, subTasks: 2, parts: ['Malika', 'Rustam'] }) }));
+
+    await askDelete(page, 'Call the venue');
+
+    expect(asked(page)).toEqual({ title: 'Delete “Call the venue”?', line: '2 parts: Malika, Rustam.', buttons: ['Cancel', 'Delete'] });
+  });
+
+
+  /** The first task as a part Lena has of a task for three people, one of whom is done. */
+  const SHARED = {
+    list: { ...TASKS, groups: [{ key: 'progress', tasks: [{ ...TASKS.groups[0]!.tasks[0]!, shared: { others: 1, total: 3, rest: true } }] }] },
+    read: {
+      state: 'ok',
+      task: {
+        ...taskRead(null).task,
+        states: [{ id: 'DE:s1', name: 'In Progress', key: 'progress' }, { id: 'DE:s3', name: 'Done', key: 'done' }],
+        askedBy: 'Dilnoza',
+        people: [{ name: 'Lena', done: false, mine: true, rest: true }, { name: 'Rustam', done: true }, { name: 'Timur', done: false }],
+      },
+    },
+  };
+  /** The count of the row, the count of People and what each person's row ends with. */
+  const counted = (page: Page): string[] => [
+    page.find('.tkparts').textContent,
+    page.find('span', page.find('.tkhead', page.find('.tdpage'))).textContent,
+    ...page.find('.tdpeople').querySelectorAll('.tddone, .tdmark').map((node) => node.getAttribute('aria-label') ?? node.textContent),
+  ];
+
+  it('marks the reader done from their own row at once, with the counts of the task and of the list', async () => {
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(SHARED.list), '/api/chat/task': () => ok(SHARED.read), '/api/chat/task_change': () => new Promise<Reply>(() => {}) }));
+    await page.click(page.find('.tkfirst'));
+    expect(counted(page)).toEqual(['1 of 3 done', '1 of 3 done', 'Mark your part done', 'Rustam, done', 'Timur, open']);
+
+    await page.click(page.find('.tddone'));
+
+    expect(counted(page)).toEqual(['2 of 3 done', '2 of 3 done', 'Lena, done', 'Rustam, done', 'Timur, open']);
+    expect(writes(page, '/api/chat/task_change')).toMatchObject([{ id: 'DE:1', stateId: 'DE:s3' }]);
+  });
+
+  it('takes the reader’s Done back, button and counts, when Linear does not take it', async () => {
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(SHARED.list), '/api/chat/task': () => ok(SHARED.read), '/api/chat/task_change': () => ok({ state: 'down' }) }));
+    await page.click(page.find('.tkfirst'));
+
+    await page.click(page.find('.tddone'));
+
+    expect(counted(page)).toEqual(['1 of 3 done', '1 of 3 done', 'Mark your part done', 'Rustam, done', 'Timur, open']);
+    expect(page.find('.toast').textContent).toContain('Couldn’t move the task');
+  });
+
+  it('shows the text of the task on a part that holds only the line on who asked', async () => {
+    const read = { state: 'ok', task: { ...SHARED.read.task, text: 'Requested by Dilnoza through RaisBobo.', sharedText: 'Chairs and sound.' } };
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(SHARED.list), '/api/chat/task': () => ok(read) }));
+
+    await page.click(page.find('.tkfirst'));
+
+    expect(page.find('.tdmd', page.find('.tdpage')).textContent).toBe('Chairs and sound.');
+  });
+
+  it('shows the main task to whoever asked with nothing to change and Delete as the whole menu', async () => {
+    const read = { state: 'ok', task: { ...SHARED.read.task, readOnly: true, askedBy: 'you', mayDelete: true, people: [{ name: 'Rustam', done: true }, { name: 'Timur', done: false }] } };
+    const page = await toTasks(await chat({ '/api/chat/tasks': () => ok(SHARED.list), '/api/chat/task': () => ok(read), '/api/chat/task_choices': () => ok({ state: 'ok', subTasks: 2, parts: ['Rustam', 'Timur'] }) }));
+    await page.click(page.find('.tkfirst'));
+    const task = page.find('.tdpage');
+
+    expect([page.find('.tdby', task).textContent, task.querySelectorAll('button.ta-chip, .tddone').length, page.find('.tddock', task).hidden]).toEqual(['Asked by you', 0, true]);
+    await page.click(page.find('.tdmore', task));
+
+    expect(page.doc.body.querySelectorAll('.ta-item').map((node) => node.textContent)).toEqual(['Delete']);
+  });
   it('takes a deleted task off the list at once, and on Undo has it back where it stood', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T10:00:00Z') });
     let deleted = (_reply: Reply): void => {};

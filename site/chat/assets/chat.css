@@ -1379,6 +1379,8 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tkmeta{display:flex;align-items:center;gap:7px;min-width:0;margin-top:8px;color:var(--muted);font:400 14px/20px var(--sans)}
 .tkstatus{flex:none}
 .tkmeta .tkteam{margin-left:8px}
+/* The first task's card has room to grow: the count of a part goes to a line of its own before the team is cut short. */
+.tkmeta:has(>.tkparts){flex-wrap:wrap;row-gap:2px}
 .ui .tkhead{display:flex;align-items:baseline;gap:7px;margin:18px 2px 8px;font:650 15px/20px var(--sans)}
 .tkhead span{color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
 .tkgroup{padding:4px 14px;border-radius:18px;background:var(--card)}
@@ -1388,7 +1390,7 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .tkname{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;font:600 16px/21px var(--sans)}
 .tkline{display:flex;gap:8px;min-width:0;margin-top:2px;color:color-mix(in srgb,var(--text) 66%,var(--card));font:400 13px/18px var(--sans);font-variant-numeric:tabular-nums}
 .tkteam{overflow:hidden;min-width:0;text-overflow:ellipsis;white-space:nowrap}
-.tkdue{flex:none}
+.tkdue,.tkparts{flex:none}
 .tkdue.warn{color:var(--danger);font-weight:600}
 /* Search, filters and the chosen ones as chips; a long group ends in a way to show more of it. */
 .tktools{display:flex;gap:8px;margin-bottom:12px}
@@ -1422,7 +1424,17 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 @keyframes tkOut{to{opacity:0;transform:scale(.95)}}
 @media (prefers-reduced-motion:reduce){.tkpop{animation:fadeIn .12s linear both}.tkpoplayer.leaving .tkpop{animation:popFade .12s linear reverse both}}
 .ui .tdtitle{margin-top:6px;overflow-wrap:anywhere;font:700 27px/33px var(--sans);letter-spacing:-.018em}
-.ui .tdteam{margin-top:4px;overflow-wrap:anywhere;color:var(--muted);font:400 14px/20px var(--sans)}
+.ui .tdteam,.ui .tdby{margin-top:4px;overflow-wrap:anywhere;color:var(--muted);font:400 14px/20px var(--sans)}
+.ui .tdby{margin-top:0}
+/* The people of a task for several people: a mark or Done ends each row, on one line down the column. */
+.ui .tdpeople{margin:0;padding:4px 14px;border-radius:18px;background:var(--card);list-style:none}
+.tdperson{display:flex;align-items:center;gap:12px;min-height:52px;padding:4px 0}
+.tdperson+.tdperson{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
+.tdpname{flex:1;min-width:0;overflow-wrap:anywhere;font:600 16px/21px var(--sans)}
+.tdmark{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--muted)}
+.tdmark.done{background:var(--accent);box-shadow:none;color:var(--on-accent)}
+.ui .tddone{position:relative;flex:none;height:36px;padding:0 18px;border:0;border-radius:18px;background:var(--accent);color:var(--on-accent);font:600 15px/20px var(--sans);cursor:pointer}
+.tddone::after{content:"";position:absolute;inset:-4px 0}
 .tdcard{margin-top:14px;padding:16px;border-radius:18px;background:var(--card);font:400 16px/24px var(--sans)}
 .tdmd{overflow-wrap:anywhere}
 .tdmd>*+*{margin-top:12px}
@@ -1577,6 +1589,8 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .ui .ta-chip.late{color:var(--danger);font-weight:600}
 .ta-chip .ta-ico{width:18px;height:18px}
 .ta-chip.unset .ta-pr,.ta-chip.late .ta-ico{color:inherit}
+.ui .ta-chip.still{cursor:default}
+.ta-chip.still::after{content:none}
 .ta-chip>.ta-grow{flex:0 1 auto}
 .ui .sheet .ta-chip{background:color-mix(in srgb,var(--text) 8%,var(--bg))}
 .ui .tdmore{display:grid;place-items:center;flex:none;width:44px;height:44px;margin-left:auto;padding:0;border:0;border-radius:12px;background:none;color:var(--text);cursor:pointer}

@@ -45,6 +45,26 @@ describe('the closing line of ended cards', () => {
     expect(line(page)).toEqual(['done', '2 tasks created in Linear']);
   });
 
+  it.each([
+    [['Malika', 'Rustam', 'Timur'], 'Task created for Malika, Rustam and Timur'],
+    [['Malika', 'Rustam', 'Timur', 'Dilnoza'], 'Task created for Malika, Rustam and 2 more'],
+  ])('says that one task was made, and for whom, for the parts of one task: %j', async (people, words) => {
+    const results = people.map((person) => made('Prepare the hall', { person }));
+
+    const page = await ended([card('shared', 3, { kind: 'linear_batch', items: [item('Prepare the hall')] })], [{ id: 'shared', state: 'done', results }]);
+
+    expect(line(page)).toEqual(['done', words]);
+  });
+
+  it('counts a task for several people once beside another new task', async () => {
+    const results = ['Malika', 'Rustam'].map((person) => made('Prepare the hall', { person }));
+    const shared = card('shared', 3, { kind: 'linear_batch', items: [item('Prepare the hall')] });
+
+    const page = await ended([shared, card('one', 4)], [{ id: 'shared', state: 'done', results }, { id: 'one', state: 'done' }]);
+
+    expect(line(page)).toEqual(['done', '2 tasks created in Linear']);
+  });
+
   it('says what the one action of another kind did', async () => {
     const due = card('due', 3, { kind: 'set_due_date', items: [item('Move the date', { what: 'Due date in Linear' })] });
 

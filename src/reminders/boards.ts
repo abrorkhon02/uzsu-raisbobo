@@ -11,6 +11,7 @@ import { berlinDate, berlinTime } from './dates';
 import { allPlaces, groupOf, placeOf, type DepartmentsConfig, type Place } from './departments';
 import { visibleLength } from './html';
 import { assigneeLabel, isDoneState, isRemoved, listBoardIssues, OPEN_STATE_TYPES, orderTasks } from './issues';
+import { withoutMainTasks, type Watched } from './sharedTasks';
 
 /** Lines shown per section, tried in turn until the message fits Telegram's limit. */
 export const SECTION_CAPS = [12, 10, 8, 6, 4, 3, 2, 1];
@@ -26,6 +27,14 @@ export interface BoardServiceOptions {
   doneStateName: string;
   logger: Logger;
   clock: Clock;
+  /** Brings the parts of tasks for several people up to date and names those a board may not show yet. */
+  passOn?: (watched?: Watched) => Promise<ReadonlySet<string>>;
+}
+
+/** One line of a board: a task, and who it names. */
+interface BoardTask {
+  issue: LinearIssue;
+  assignee: string;
 }
 
 /** What one refresh did, in counts only. */
@@ -48,7 +57,7 @@ export interface BoardSummary {
 /**
  * One message per place: the topic of each department and each leadership
  * group. Three sections of open tasks (to do, in progress, in review), those
- * that placeOf puts there.
+ * that placeOf puts there. A task for several people is one line of a board.
  * The message is edited only when its content changed, never when only the
  * footer's time would.
  */
@@ -61,8 +70,8 @@ export class BoardService {
   constructor(private readonly options: BoardServiceOptions) {}
 
   /** Reads the open issues once and brings every board up to date. */
-  refreshAll(): Promise<BoardSummary> {
-    return this.serial(() => this.refresh(allPlaces(this.options.config)));
+  refreshAll(watched?: Watched): Promise<BoardSummary> {
+    return this.serial(() => this.refresh(allPlaces(this.options.config), watched));
   }
 
   /** The same for one place, for /board. */
@@ -76,12 +85,15 @@ export class BoardService {
     return result;
   }
 
-  private async refresh(places: readonly Place[]): Promise<BoardSummary> {
+  private async refresh(places: readonly Place[], watched?: Watched): Promise<BoardSummary> {
     const { linear, logger, clock, config } = this.options;
     const now = clock();
     const today = berlinDate(now);
-    const all = (await listBoardIssues(linear)).filter((issue) => groupOf(config, issue) !== undefined && !isRemoved(issue) && OPEN_STATE_TYPES.includes(issue.state.type));
+    const behind = (await this.options.passOn?.(watched)) ?? new Set<string>();
+    const all = (await withoutMainTasks(this.options, await listBoardIssues(linear))).filter((issue) => !behind.has(issue.id) && groupOf(config, issue) !== undefined && !isRemoved(issue) && OPEN_STATE_TYPES.includes(issue.state.type));
 
+    // The pages of the main tasks of the tasks for several people, by their ids.
+    const mains = new Map((await this.options.store.findSharedTasks([...new Set(all.flatMap((issue) => issue.parentId ?? []))])).map((row) => [row.issueId, row.url]));
     const byPlace = new Map<string, LinearIssue[]>();
     const summary: BoardSummary = {
       departments: places.length,
@@ -109,7 +121,7 @@ export class BoardService {
     // Sequential, so the edits stay inside Telegram's flood limits.
     for (const place of places) {
       try {
-        const outcome = await this.sync(place, byPlace.get(place.key) ?? [], today, now);
+        const outcome = await this.sync(place, this.tasksOf(byPlace.get(place.key) ?? [], mains), today, now);
         if (outcome.result === 'posted') summary.posted += 1;
         if (outcome.result === 'edited') summary.edited += 1;
         if (outcome.pinned) summary.pinned += 1;
@@ -122,13 +134,40 @@ export class BoardService {
     return summary;
   }
 
-  /** The body of a board (everything but the footer), shortened until it fits one message. */
-  private render(place: Place, issues: readonly LinearIssue[], today: string): string {
+  /**
+   * The tasks of one board. The parts of a task for several people there are one task, which links the main task and
+   * names those whose part is not in review yet, or all of them once every part is. It has the due date of the most
+   * pressing of these parts, and is in progress once one of them is.
+   */
+  private tasksOf(issues: readonly LinearIssue[], mains: ReadonlyMap<string, string>): BoardTask[] {
     const { doneStateName, people } = this.options;
+    const tasks: BoardTask[] = [];
+    const shared = new Map<string, LinearIssue[]>();
+    for (const issue of issues) {
+      const { parentId } = issue;
+      if (parentId == null || !mains.has(parentId)) tasks.push({ issue, assignee: assigneeLabel(issue, people) });
+      else shared.set(parentId, [...(shared.get(parentId) ?? []), issue]);
+    }
+    for (const [mainId, parts] of shared) {
+      const open = parts.filter((part) => !isDoneState(part, doneStateName));
+      const waiting = orderTasks(open.length > 0 ? open : parts);
+      const first = waiting[0]!;
+      const names = new Map(waiting.map((part) => [part.assigneeId, assigneeLabel(part, people)]));
+      const { state } = waiting.find((part) => part.state.type === 'started') ?? first;
+      tasks.push({ issue: { ...first, state, url: mains.get(mainId)! }, assignee: [...names.values()].join(', ') });
+    }
+    return tasks;
+  }
+
+  /** The body of a board (everything but the footer), shortened until it fits one message. */
+  private render(place: Place, tasks: readonly BoardTask[], today: string): string {
+    const { doneStateName } = this.options;
+    const assignees = new Map(tasks.map((task) => [task.issue, task.assignee]));
+    const issues = tasks.map((task) => task.issue);
     const toLine = (issue: LinearIssue): BoardLine => ({
       title: issue.title,
       url: issue.url,
-      assignee: assigneeLabel(issue, people),
+      assignee: assignees.get(issue)!,
       dueDate: issue.dueDate,
     });
     const isReview = (issue: LinearIssue): boolean => isDoneState(issue, doneStateName);
@@ -150,9 +189,9 @@ export class BoardService {
     return body;
   }
 
-  private async sync(place: Place, issues: LinearIssue[], today: string, now: Date): Promise<BoardOutcome> {
+  private async sync(place: Place, tasks: readonly BoardTask[], today: string, now: Date): Promise<BoardOutcome> {
     const { store, api, logger } = this.options;
-    const body = this.render(place, issues, today);
+    const body = this.render(place, tasks, today);
     const text = `${body}\n\n${boardFooter(berlinTime(now))}`;
     const contentHash = createHash('sha256').update(body).digest('hex');
     const { key, chatId } = place;

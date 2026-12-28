@@ -38,10 +38,11 @@ import { listRoutines, mayPlanRoutines, routineCardOf, stopRoutine, type Routine
 import type { RoutineDeps } from '../skills/saveRoutine';
 import type { Note, NoteChange } from '../notes/types';
 import { asksForReminder } from '../reminders/words';
+import { partHolders, withoutMainTasks } from '../reminders/sharedTasks';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { People, Person } from '../people';
 import type { MeantCard } from '../services/corrections';
-import type { ActionService, CardQuestion, CardUnderChange, Placement, ReplacedCard, SentCard } from '../services/actions';
+import type { ActionService, CardQuestion, CardUnderChange, Placement, ReplacedCard, SentCard, HalfMade } from '../services/actions';
 import type { CardEnd } from '../services/cardEnd';
 import { fieldProblem, normalizeField, normalizeUsername, REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { EMAIL_WRITER_UNKNOWN, rowConversation, type CalendarMeeting, type ChatReminder, type ConversationId, type PendingKind, type Poll, type PollOptionSnapshot, type RegisterCountry, type RegisterPerson, type Store } from '../store/types';
@@ -62,7 +63,7 @@ import { detailsNote, fitLabels, namedColumn, NewTaskColumns, proposableLabels, 
 import { GUEST_CHECK_FAILED, guestMeetings, NOT_A_GUEST } from './guestMeetings';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
 import { CARD_MARGIN } from '../services/batchPages';
-import { cardPlain, cardText, factSource, maskEmail, type ActionPayload, type BatchPayload, type BatchStep, type InvitePayload } from './actions';
+import { cardPlain, cardText, factSource, isTaskWithParts, maskEmail, type ActionPayload, type BatchPayload, type BatchStep, type InvitePayload } from './actions';
 import { inviteRight, type Invitee } from '../linear/peopleFacts';
 import { setsOwnCountry } from '../register/ownCountry';
 import type { PeopleRefusal, PeopleRight } from '../linear/peopleRights';
@@ -116,6 +117,7 @@ import {
   MAX_LABEL_NAME_CHARS,
   MAX_BATCH_CARD_STEPS,
   MAX_MEMBER_BATCH_CARD_STEPS,
+  MAX_NOT_INCLUDED_CHARS,
   type ToolInput,
   type ToolName,
   queryWords,
@@ -573,6 +575,10 @@ const PRESSED_CARD: Partial<Record<CardEnd | 'running', string>> = {
 const pressedMeanwhile = (end: CardEnd | 'running', replied: boolean): string =>
   `The person pressed the card this message ${replied ? 'replies to' : 'changes'} while you worked, and ${PRESSED_CARD[end] ?? 'it ended'}. No new card was made. ` +
   'Tell the person that the card was pressed and how it ended. Make no new card unless the person asks for one in a later message.';
+const halfMadeCard = ({ identifier, missing }: HalfMade): string =>
+  `No new card was made. ${identifier} exists in Linear, and its card above still waits: not yet made are the parts of ${joinedNames(missing, 'and')}. ` +
+  `Try again on that card makes the rest, and nothing twice. Tell the person that ${identifier} exists and that Try again makes the rest. ` +
+  'Make no new card for this task unless the person asks for one in a later message.';
 const MAIL_OFF = 'mail is not configured';
 const NO_MAILBOX = 'no mailbox can be read in this chat';
 const CODE_OFF = 'Code questions are not available here.';
@@ -709,6 +715,12 @@ interface BuildReads {
   assignees: AssigneeFinder;
 }
 
+/** Whether a linear_batch call asks for one task for several people: nothing but new tasks of one title, team and day, each a person's. */
+function isOneTaskAsked(steps: ToolInput<'linear_batch'>['steps']): boolean {
+  const [first] = steps;
+  return steps.length > 1 && first?.action === 'create' && steps.every((step) => step.action === 'create' && step.assignee !== undefined && step.title === first.title && step.team === first.team && step.due_date === first.due_date);
+}
+
 /** An update step of a linear_batch call, which buildIssueUpdate resolves like an update_issue call. */
 type BatchUpdateInput = Extract<ToolInput<'linear_batch'>['steps'][number], { action: 'update' }>;
 
@@ -783,6 +795,8 @@ export interface MailToolOptions {
 
 export interface ToolRunnerOptions {
   linear: LinearClient;
+  /** DONE_STATE_NAME: a part in this state is done. */
+  doneStateName: string;
   people: People;
   actions: ActionService;
   /** Who is the owner, a leader or an exec; absent, nobody's Linear access is changed. */
@@ -1119,8 +1133,9 @@ export class ToolRunner {
         // Its title and description are words of whoever wrote the task.
         if (context.turn !== undefined) context.turn.othersText = true;
         const issue = await this.findIssue((input as ToolInput<'get_issue'>).identifier, scope);
-        const fields = this.issueFields(issue);
-        return ok({ ...fields, description: issue.description === null ? null : truncate(issue.description, MAX_DESCRIPTION_CHARS) }, [fields.url]);
+        const fields = this.issueFields(issue, await this.mainTasks([issue]));
+        const people = await this.peopleOn(issue);
+        return ok({ ...fields, ...(people === null ? {} : { people }), description: issue.description === null ? null : truncate(issue.description, MAX_DESCRIPTION_CHARS) }, [fields.url]);
       }
       case 'list_teams':
         return ok({
@@ -1577,10 +1592,12 @@ export class ToolRunner {
     let issues = fetched.flat();
     // An officer sees only issues of their own teams, whatever Linear answered.
     if (scope !== null) issues = issues.filter((issue) => scope.teamIds.has(issue.team.id));
+    issues = await withoutMainTasks({ store: this.options.store, linear: this.options.linear, doneStateName: this.options.doneStateName, searched: input.query === undefined ? undefined : input.state }, issues);
+    const mains = await this.mainTasks(issues);
     issues.sort((a, b) => (a.dueDate ?? '9999-12-31').localeCompare(b.dueDate ?? '9999-12-31') || a.identifier.localeCompare(b.identifier));
     const listed = issues.slice(0, MAX_LISTED_ISSUES);
     // Several officer teams are scanned one by one, so the merged list can pass the cap; the rows stop at it.
-    const rows = issues.slice(MAX_LISTED_ISSUES, MAX_SCANNED_ISSUES).map((issue) => this.compactRow(issue));
+    const rows = issues.slice(MAX_LISTED_ISSUES, MAX_SCANNED_ISSUES).map((issue) => this.compactRow(issue, mains));
     const more: string[] = [];
     let chars = 0;
     for (const row of rows) {
@@ -1591,7 +1608,7 @@ export class ToolRunner {
     // Rows past the scan cap (merged officer teams) and rows past the size cap both count as omitted.
     const omitted = issues.length - listed.length - more.length;
     return {
-      issues: listed.map((issue) => this.issueFields(issue)),
+      issues: listed.map((issue) => this.issueFields(issue, mains)),
       ...(more.length > 0 ? { more } : {}),
       ...(omitted > 0 ? { more_omitted: omitted } : {}),
       total: scanCapped ? null : issues.length,
@@ -1600,10 +1617,10 @@ export class ToolRunner {
   }
 
   /** An issue past the full-field limit as one line: identifier (WORKSPACE:IDENT when issueFields names a workspace), title, state, assignee, due date. */
-  private compactRow(issue: LinearIssue): string {
+  private compactRow(issue: LinearIssue, mains: ReadonlyMap<string, string>): string {
     const workspace = workspaceOf(issue.id);
     const title = truncate(singleLine(issue.title), MAX_COMPACT_TITLE_CHARS).replaceAll('|', '/');
-    return [workspace ? `${workspace}:${issue.identifier}` : issue.identifier, title, issue.state.name, this.assigneeName(issue) || '-', issue.dueDate ? readableDate(issue.dueDate) : '-'].join(' | ');
+    return [workspace ? `${workspace}:${issue.identifier}` : issue.identifier, title, issue.state.name, this.assigneeName(issue) || '-', issue.dueDate ? readableDate(issue.dueDate) : '-', ...(mains.has(issue.id) ? [`part of ${mains.get(issue.id)!}`] : [])].join(' | ');
   }
 
   /** The assignee as the bot names them: the people.json name when the email is known there, else the Linear name. */
@@ -1648,8 +1665,32 @@ export class ToolRunner {
     return { id: member.id, name: this.memberName(member) };
   }
 
+  /** For a task for several people, its main task or a part: who is on it and who is done. Null for any other task. */
+  private async peopleOn({ id, parentId }: LinearIssue): Promise<{ name: string; done: boolean }[] | null> {
+    const { store, linear, doneStateName, people } = this.options;
+    const rows = await store.findSharedTasks([id, ...(parentId == null ? [] : [parentId])]);
+    const main = rows.find((row) => row.issueId === id) ?? rows[0];
+    if (main === undefined) return null;
+    return partHolders(await linear.listParts(main.issueId), doneStateName, people).map(({ firstName, done }) => ({ name: firstName, done }));
+  }
+
+  /** Says on a change of the main task of a task for several people that its parts get it too, for a change that is passed on. */
+  private async toParts({ id }: LinearIssue, passedOn: boolean): Promise<{ toParts?: true }> {
+    return passedOn && (await this.options.store.getSharedTask(id)) !== null ? { toParts: true } : {};
+  }
+
+  /** Of these issues the parts of tasks for several people, each with the identifier of its main task. Read from the store, not from Linear. */
+  private async mainTasks(issues: readonly LinearIssue[]): Promise<Map<string, string>> {
+    const rows = await this.options.store.findSharedTasks([...new Set(issues.flatMap((issue) => issue.parentId ?? []))]);
+    const identifiers = new Map(rows.map((row) => [row.issueId, row.identifier]));
+    return new Map(issues.flatMap((issue) => {
+      const identifier = identifiers.get(issue.parentId ?? '');
+      return identifier === undefined ? [] : [[issue.id, identifier] as const];
+    }));
+  }
+
   /** An issue as the model reads it; empty or unknown fields are left out. */
-  private issueFields(issue: LinearIssue) {
+  private issueFields(issue: LinearIssue, mains: ReadonlyMap<string, string> = new Map()) {
     const workspace = workspaceOf(issue.id);
     const assignee = this.assigneeName(issue);
     const priority = issue.priority === undefined || issue.priority === 0 ? null : (priorityLabel(issue.priority)?.toLowerCase() ?? null);
@@ -1661,6 +1702,7 @@ export class ToolRunner {
       state: issue.state.name,
       ...(assignee ? { assignee } : {}),
       ...(issue.dueDate ? { due_date: issue.dueDate } : {}),
+      ...(mains.has(issue.id) ? { main_task: mains.get(issue.id) } : {}),
       ...(issue.labels && issue.labels.length > 0 ? { labels: issue.labels } : {}),
       ...(priority ? { priority } : {}),
       url: issue.url,
@@ -2902,6 +2944,7 @@ export class ToolRunner {
       if (scope === null || query.teamId !== undefined) found = await linear.listIssues(query);
       else found = (await Promise.all([...scope.teamIds].map((teamId) => linear.listIssues({ ...query, teamId })))).flat();
       if (scope !== null) found = found.filter((issue) => scope.teamIds.has(issue.team.id));
+      found = await withoutMainTasks({ store, linear, doneStateName: this.options.doneStateName }, found);
       if (filter.states !== undefined) {
         const states = new Map<string, LinearState[]>();
         for (const teamId of new Set(found.map((issue) => issue.team.id))) states.set(teamId, await linear.listTeamStates(teamId));
@@ -3231,6 +3274,7 @@ export class ToolRunner {
       if (LINEAR_WRITE_TOOLS.has(payload.kind)) context.turn.cards.linearPosted = true;
       if (payload.kind === 'linear_batch' && payload.notIncluded !== undefined) context.turn.cards.saysNotIncluded = true;
     }
+    if (question?.halfMade !== undefined) return fail(halfMadeCard(question.halfMade));
     if (question?.pressed !== undefined) return fail(pressedMeanwhile(question.pressed, question.meant?.by === 'reply'));
     if (!posted) return fail('The confirmation card could not be posted, so nothing will change. Tell the person to try again.');
     return ok({ status: 'awaiting_confirmation', ...(replaced.length === 0 ? {} : { replaced: replaced.map(({ card }) => card), replaced_note: REPLACED_CARDS_NOTE }) });
@@ -3314,7 +3358,9 @@ export class ToolRunner {
       }
     }
     if (Object.keys(change).length === 0) throw new ToolInputError(`${issue.identifier} already matches: it has the labels and the priority asked for, so nothing would change`);
-    return { kind: 'update_issue', askerName, ...this.ref(issue, askerName), ...change };
+    const canceled = change.stateId !== undefined && resolveState(await this.options.linear.listTeamStates(issue.team.id), 'canceled')?.id === change.stateId;
+    const passedOn = canceled || change.newTitle !== undefined || change.addedLabelIds !== undefined || change.removedLabelIds !== undefined || change.dueDate !== undefined;
+    return { kind: 'update_issue', askerName, ...this.ref(issue, askerName), ...change, ...(await this.toParts(issue, passedOn)) };
   }
 
   private async buildPayload(name: ToolName, input: unknown, askerName: string, scope: OfficerScope | null, context: ToolContext | null = null, notes: string[] = []): Promise<ActionPayload> {
@@ -3322,14 +3368,14 @@ export class ToolRunner {
       case 'set_due_date': {
         const { identifier, due_date } = input as ToolInput<'set_due_date'>;
         const issue = await this.findIssue(identifier, scope);
-        return { kind: 'set_due_date', askerName, ...this.ref(issue, askerName), dueDate: due_date, ...this.dueBefore(issue) };
+        return { kind: 'set_due_date', askerName, ...this.ref(issue, askerName), dueDate: due_date, ...this.dueBefore(issue), ...(await this.toParts(issue, true)) };
       }
       case 'set_state': {
         const { identifier, state } = input as ToolInput<'set_state'>;
         const issue = await this.findIssue(identifier, scope);
         const target = resolveState(await this.options.linear.listTeamStates(issue.team.id), state);
         if (!target) throw new ToolInputError(`team ${issue.team.name} has no workflow state for "${state}"`);
-        return { kind: 'set_state', askerName, ...this.ref(issue, askerName), stateId: target.id, stateName: target.name, stateNameBefore: issue.state.name };
+        return { kind: 'set_state', askerName, ...this.ref(issue, askerName), stateId: target.id, stateName: target.name, stateNameBefore: issue.state.name, ...(await this.toParts(issue, target.type === 'canceled')) };
       }
       case 'assign': {
         const { identifier, person } = input as ToolInput<'assign'>;
@@ -3422,6 +3468,9 @@ export class ToolRunner {
     const reads = this.newReads();
     let askDue = false;
     const labelNotes: string[] = [];
+    const together = isOneTaskAsked(onCard);
+    /** People of one task who get no part: who they are and why, as the card says it. */
+    const without = new Map<string, string>();
     for (const step of onCard) {
       try {
         steps.push(await this.buildStep(askerName, step, scope, context, reads, labelNotes));
@@ -3429,6 +3478,13 @@ export class ToolRunner {
       } catch (error) {
         const reason = stepProblem(error);
         if (reason === null) throw error;
+        // An officer's task for several people is refused whole when one of them is.
+        if (together && scope !== null) throw error;
+        if (together && step.action === 'create' && error instanceof AssigneeError && error.miss.reason === 'no_account') {
+          const elsewhere = 'user' in (await reads.assignees.find(step.assignee!, null));
+          without.set(error.miss.name, elsewhere ? `${error.miss.name} is in another Linear workspace, ask for a task there` : `${error.miss.name} has no Linear account here`);
+          continue;
+        }
         if (error instanceof AssigneeError) {
           misses.push(error.miss);
           continue;
@@ -3438,12 +3494,21 @@ export class ToolRunner {
       }
     }
     const notes = [...leftOff].map(([problem, off]) => `Not done: ${joinedNames(off, 'and')}: ${problem}`);
+    // Nobody of the one task can have it: said as for any other person who cannot be given a task.
+    if (without.size > 0 && steps.length === 0) misses.push(...[...without.keys()].map((name): AssigneeMiss => ({ reason: 'no_account', name })));
     if (misses.length > 0) throw new ToolInputError(`No card yet: ${[`${missClauses(misses, true).join('. ')}.`, ...notes.map((note) => `${note}.`)].join(' ')} ${CORRECT_NAMES}`);
-    if (steps.length * 2 < onCard.length) throw new ToolInputError(`${steps.length === 0 ? 'Nothing' : 'Only a few changes'} could be resolved, so no card was posted. ${notes.join(' ')}`, hints.size === 0 ? undefined : [...hints].join('; '));
+    if (steps.length * 2 < onCard.length - without.size) throw new ToolInputError(`${steps.length === 0 ? 'Nothing' : 'Only a few changes'} could be resolved, so no card was posted. ${notes.join(' ')}`, hints.size === 0 ? undefined : [...hints].join('; '));
     notes.push(...labelNotes);
     const left = input.steps.length - onCard.length;
     if (left > 0) notes.push(`${left} more ${left === 1 ? 'change is' : 'changes are'} not on this card; send ${left === 1 ? 'it' : 'them'} in your next message.`);
-    const payload: BatchPayload = { kind: 'linear_batch', askerName, steps, ...(input.not_included === undefined ? {} : { notIncluded: input.not_included }) };
+    const notIncluded = [...without.values(), ...(input.not_included === undefined ? [] : [input.not_included])].join('. ');
+    const payload: BatchPayload = {
+      kind: 'linear_batch',
+      askerName,
+      steps,
+      ...(isTaskWithParts(steps) ? { main: {} } : {}),
+      ...(notIncluded === '' ? {} : { notIncluded: truncate(notIncluded, MAX_NOT_INCLUDED_CHARS) }),
+    };
     // Every page must fit as posted, as its result is shown once pressed and as plain text, each raw and with the delivery link rule.
     if (this.options.actions.batchPageStarts(payload) === null) {
       throw new ToolInputError('A step is too long to show on a card. Shorten its text and propose the changes again. Nothing was proposed.');

@@ -1388,7 +1388,7 @@ Why: the group "Strategy & Development" moved on 26 Dec; the news of being in th
 Decision: Rais may remove a person from a team, suspend an account and reactivate it, always on a card of its own in a private chat. Global (the owner) for everybody, the top leadership of UK and Germany for all departments of its country, execs only within their own teams. One card holds one person and all named workspaces, invites included.
 Decided by: owner ("yup we need that, doing it myself sucks ass"; "UK top leadership => all deps within UK, execs => within their teams; same for uk; global (me) => everyone"; the second "uk" read as Germany).
 Derived, told to the owner: an exec suspends only when all teams of the person in the workspace are the exec's own; nobody acts on a person of the same or a higher rank except the owner. Ruled out: changing admin roles; only the eight named leaders for everything (the first proposal).
-Overrules: a press for every invite (D-087) for one person in several workspaces. Status: built, 2026-12-27, limited to the own country by D-201 and detailed by D-205; suspending a real account that has joined is still to be tried on a throwaway account.
+Overrules: a press for every invite (D-087) for one person in several workspaces. Status: built, 2026-12-27, limited to the own country by D-201 and detailed by D-205; live since 27 Dec; suspending and reactivating were tried on a real test account on 28 Dec, in Linear itself.
 
 ### D-193 2026-12-26 Astra builds the remaining 3D film scenes
 Decision: Astra (Codex) builds the remaining 3D scenes of the film on the owner's two Codex accounts, first "Rais listens" as the test, then reminder, typing, the small shots and, if those are good, the ending. Claude writes the briefs and checks each scene against the storyboard. Approved figures stay locked.
@@ -1468,7 +1468,7 @@ Status: done with this change.
 Decision: except for the owner of the register, a leader deletes tasks, and leaders and executives invite, remove, suspend and reactivate people, only in the Linear workspaces of their own country. The owner acts everywhere.
 Decided by: owner ("make sure that each one of them can only, edit and delete and add their own branches workspace in the first place").
 Overrules: D-192 where any executive invites to any team. Open, asked: whether creating and editing tasks is limited in the same way; until then it stays as it is.
-Status: done for deleting tasks with this change; for people done with the build of D-192.
+Status: done, live since 27 Dec.
 
 ### D-202 2026-12-27 InfoCom tasks of the UK Executive Circle have their own topic
 Decision: tasks of the UK creative lead, who is no executive and the only InfoCom member in the UK for now, show in the InfoCom topic of the UK Executive Circle. There is no UK executive for InfoCom and for Finance and Cooperation at the moment, both are being looked for.
@@ -1495,3 +1495,25 @@ Decision: whatever somebody wants the developer to know goes through the one car
 Decided by: owner ("ideas and maybe reports, bugs, we could just put them in one place", after Rais refused to pass on a summary and sent it in the same answer). The wording for officers is the orchestrator's.
 Limits: the message to the owner still goes out once a day; the person sees the text on the card before it is sent, a quoted message included.
 Status: built, 2026-12-28. Status of the decision: active.
+
+### D-207 2026-12-28 One task for several people
+Decision: a task for several people is a main task that nobody has, with a part per person below it, in one workspace. One card makes it, one post in the group names everybody and is edited as parts are done, and one reminder post a day replaces it. A press acts on the own part only. The main task closes with the last part and whoever asked gets one line. Title, date and labels changed on the main task reach the parts that still had the old value. Deleting takes the parts along and names their people; Undo brings all back. On screen there are two words only, "Task" and "Question".
+Decided by: owner, from the drawing ("Ok."); the words after "Wait, shared tasks, asks, linear tasks. Getting confused".
+Rulings of the orchestrator: a main task has no assignee and only whoever asked opens it, to read; an open part that nobody has keeps it open; with the label leadership on the task or on a part it goes to the leadership group of the country or to no group; a message is sent at most once, so one cut off between claim and sending is not repeated; first names on a task are visible to everybody who has a part of it.
+Rules out: the names "Errands", "Asks" and "shared task"; one ping per finished part.
+Status: built, 2026-12-28. Status of the decision: active.
+
+### D-208 2026-12-28 Questions through Rais can carry files
+Decision: extends D-203 B. A question can be sent with files, as drawn; it is told apart from a task by its word, its sign and its page.
+Decided by: owner ("it's not really allowing to send us files", then "that's good. I like it").
+Status: not started. Status of the decision: active.
+
+### D-209 2026-12-28 Positions are confirmed in Rais, and leaving ends access
+Decision: a new person names country, team and position in the form. Whoever is above in the own country confirms, from a notice that links the Telegram account; the owner confirms everywhere. A claimed position gives nothing until then. When somebody leaves, the position, Rais's features and the Linear accounts of the country end. A page shows the whole structure with a way to write to each person.
+Decided by: owner ("I can't be backfilling all the data all the time myself"), after a new executive filled in the form and Rais did not connect the Linear account.
+Status: drawing made, build not started. Status of the decision: active; who sees the page is open.
+
+### D-210 2026-12-28 Pace in the film and in the stickers
+Decision: movement of Mosh is slowed by about half in every scene, with steps, weight and rests, and touches what it is said to touch. Detail and a calm speed count before the message. For the scene with the parcels two moving versions are compared.
+Decided by: owner ("too fast even for a cat", "He's literally floating through space", "do not rush and speed up the things").
+Status: in work. Status of the decision: active.

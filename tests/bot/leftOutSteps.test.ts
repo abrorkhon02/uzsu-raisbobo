@@ -217,3 +217,27 @@ describe('a card above the step limit of a member', () => {
     expect(await s.h.rawStore.getPending(id)).toMatchObject({ state: 'cancelled' });
   });
 });
+
+describe('a task for several people that is pressed again', () => {
+  const PEOPLE = ['Nodira', 'Farrux', 'Temur'];
+
+  it('keeps whoever was left out at the first press out, whatever the second press leaves out', async () => {
+    const s = await start();
+    for (const [index, name] of PEOPLE.entries()) s.h.linear.users.push({ id: `lu-part-${index}`, name, email: `part${index}@uzsu.example` });
+    const card = await batch(s, PEOPLE.map((assignee) => ({ action: 'create', team: 'OPS', title: 'Prepare the hall', due_date: DATE, assignee })));
+    const create = s.h.linear.createIssue.bind(s.h.linear);
+    let refuse = true;
+    s.h.linear.createIssue = (input, authorize) => {
+      if (refuse && input.assigneeId !== undefined) s.h.linear.failNext = new LinearError('issueCreate was not successful', 'REJECTED', { notLanded: true });
+      return create(input, authorize);
+    };
+    await confirm(s, { cards: [card.id], without: { [card.id]: [3] } });
+    refuse = false;
+    const before = s.h.linear.mutations.length;
+
+    await confirm(s, { cards: [card.id], without: { [card.id]: [2] } });
+
+    const made = s.h.linear.mutations.slice(before).flatMap((mutation) => (mutation.method === 'createIssue' ? [(mutation.args[0] as { assigneeId?: string }).assigneeId] : []));
+    expect(made).toEqual(['lu-part-0']);
+  });
+});

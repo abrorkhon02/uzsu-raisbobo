@@ -8,6 +8,52 @@ export type ReminderKind = (typeof REMINDER_KINDS)[number];
 
 export type MuteReason = 'STOPPED' | 'DONE';
 
+/** What of a main task its parts carry too. */
+export interface SharedValues {
+  title: string;
+  dueDate: IsoDate | null;
+  labelIds: string[];
+}
+
+/** A task for several people as a press stores it. */
+export type NewSharedTask = Pick<SharedTaskRecord, 'issueId' | 'askerId' | 'identifier' | 'title' | 'url' | 'passed' | 'createdAt'>;
+
+/** One task for several people, by its main issue. */
+export interface SharedTaskRecord {
+  issueId: string;
+  /** The Telegram id of whoever asked for it. */
+  askerId: number;
+  identifier: string;
+  title: string;
+  url: string;
+  /** What the parts were last given of the main task. */
+  passed: SharedValues;
+  /** The chat of its post, set before the post is sent; null while there is none. */
+  chatId: number | null;
+  /** Null when there is no post, or whether it arrived is not known. */
+  messageId: number | null;
+  /** What the post is when it is a reminder; all three null for the new-task post. */
+  postKind: ReminderKind | null;
+  postDay: IsoDate | null;
+  postDue: IsoDate | null;
+  /** The post a reminder replaced, until it is removed. */
+  oldChatId: number | null;
+  oldMessageId: number | null;
+  createdAt: Date;
+  closedAt: Date | null;
+  askerToldAt: Date | null;
+}
+
+/** A reminder post of a task for several people. */
+export interface SharedReminderPost {
+  chatId: number;
+  /** Null when whether it arrived is not known. */
+  messageId: number | null;
+  kind: ReminderKind;
+  day: IsoDate;
+  dueDate: IsoDate;
+}
+
 export interface MuteRecord {
   issueId: string;
   reason: MuteReason;

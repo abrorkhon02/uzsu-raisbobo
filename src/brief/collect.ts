@@ -28,12 +28,14 @@ export async function readLinear(
   find: () => Promise<Recipient | null>,
   now: Date,
   snoozedFor?: (reader: Recipient, now: Date) => Promise<LinearIssue[]>,
+  listed?: (issues: readonly LinearIssue[]) => Promise<LinearIssue[]>,
 ): Promise<BriefLinearSection | null> {
   try {
     const reader = await find();
     const email = reader?.assigneeEmail ?? null;
     const workspaces = await matchWorkspaces(linear, email);
-    const issues = email === null ? [] : await listAssigned(linear, email);
+    const assigned = email === null ? [] : await listAssigned(linear, email);
+    const issues = listed === undefined ? assigned : await listed(assigned);
     const snoozed = reader === null || snoozedFor === undefined ? [] : await snoozedFor(reader, now);
     return collectLinear(issues, berlinDate(now), now, workspaces, new Set(snoozed.map((issue) => issue.id)));
   } catch {

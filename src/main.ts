@@ -45,6 +45,7 @@ import { loadDepartments } from './reminders/departments';
 import { findRecipient } from './reminders/directory';
 import { LinearUsers } from './reminders/dueReads';
 import { snoozedForToday, unreachedNames } from './reminders/morningBrief';
+import { withoutMainTasks } from './reminders/sharedTasks';
 import { PrismaCaseStore } from './feedback/caseStore';
 import { PrismaRecapStore } from './recaps/recapStore';
 import { RECAP_TICK_MS } from './recaps/service';
@@ -124,6 +125,7 @@ async function main(): Promise<void> {
     health: createHealthChecker({ urls: env.HEALTH_URLS, files: env.HEALTH_FILES }),
     pick: randomPick,
     snoozed: (reader, now) => snoozedForToday({ store, linear }, reader, now),
+    listed: (issues) => withoutMainTasks({ store, linear, doneStateName: env.DONE_STATE_NAME }, issues),
     ...(register.owner === undefined ? {} : { unreached: { owner: register.owner, names: (now: Date) => unreachedNames(store, people, now) } }),
     ...(mailboxes !== null ? { mail: { access: mailAccessRef, clientFor: mailClientFor } } : {}),
   });
