@@ -71,12 +71,12 @@ const refused = (status, body) => status === 403 && typeof body?.state === 'stri
 /** The claim of a saved answer in the shape the screens read, or null where none was made. */
 const claimOf = (claim) =>
   claim && Object.hasOwn(OUTCOMES, claim.state) && typeof claim.text === 'string'
-    ? { state: claim.state, text: claim.text, by: (Array.isArray(claim.by) ? claim.by : []).filter((one) => typeof one?.name === 'string') }
+    ? { state: claim.state, text: claim.text, by: (Array.isArray(claim.by) ? claim.by : []).filter((one) => typeof one?.name === 'string'), chat: claim.chat !== false }
     : null;
 
 /** Where an answer about an invite leaves the form, once it is not the form itself. */
 function endOf(body) {
-  if (body?.state === 'joined') return { phase: 'in', group: body.group ?? null };
+  if (body?.state === 'joined') return { phase: 'in', group: body.group ?? null, adds: body.adds ?? null };
   const claim = claimOf(body);
   return claim === null ? { phase: 'failed' } : { phase: 'sent', claim, inviter: body.inviter ?? null };
 }
@@ -87,10 +87,10 @@ function endOf(body) {
  * so the screen acts once on each. While `draftWaiting` says the chat holds an unsent message, a save ends on a
  * screen that opens the chat: closing the Mini App would lose the message. With `invited` the calls carry an invite's
  * code: `invite` is then what its card shows, `changing` whether "Change" opened it, and `group` and `inviter` what the
- * end screens lead to.
+ * end screens lead to. `adds` says who lets in somebody the chat is not open to yet.
  */
 export function createDetails({ api, draftWaiting = () => false, invited = false }) {
-  let state = { phase: 'loading', edit: false, values: null, picks: { country: '', team: '', position: '' }, errors: {}, saving: false, failed: false, claim: null, refused: 0, saves: 0, invite: null, changing: false, group: null, inviter: null };
+  let state = { phase: 'loading', edit: false, values: null, picks: { country: '', team: '', position: '' }, errors: {}, saving: false, failed: false, claim: null, refused: 0, saves: 0, invite: null, changing: false, group: null, adds: null, inviter: null };
   /** The values the server refused: each stays marked until it is changed. */
   let rejected = {};
   /** The place the form opened with. */
@@ -396,10 +396,17 @@ function boot() {
   };
 
   /** Where the end of an invite leads: into the group, into the chat, to the inviter, or out. */
-  const paintEnd = ({ phase, claim, group, inviter }) => {
-    if (phase === 'in') return void (group === null ? lead(done, 'chat', 'Open chat') : lead(done, 'group', group.text));
+  const paintEnd = ({ phase, claim, group, adds, inviter }) => {
+    if (phase === 'in') {
+      byId('adds').textContent = adds ?? '';
+      byId('adds').hidden = adds === null;
+      if (group !== null) return void lead(done, 'group', group.text);
+      return void (adds === null ? lead(done, 'chat', 'Open chat') : lead(done, 'close', 'Close'));
+    }
     if (claim.state === 'often' || (claim.state === 'gone' && inviter === null)) return void lead(sent, 'close', 'Close');
     if (claim.state === 'gone') return void lead(sent, 'write', `Write to ${inviter.name}`);
+    // The chat would only say that it is not available.
+    if (claim.state === 'waiting' && !claim.chat) return void lead(sent, 'close', 'Close');
     return void lead(sent, 'chat', 'Open chat');
   };
 
@@ -463,15 +470,20 @@ function boot() {
       waits.hidden = false;
     }
     const busy = loading || state.saving;
-    button.disabled = busy;
-    button.classList.toggle('busy', busy);
-    if (busy) button.setAttribute('aria-busy', 'true');
-    else button.removeAttribute('aria-busy');
+    // The button is written only when it changes. A press on it leaves a typed field, which renders: WebKit drops a press
+    // whose label was written anew between press and release.
+    if (button.disabled !== busy) {
+      button.disabled = busy;
+      button.classList.toggle('busy', busy);
+      if (busy) button.setAttribute('aria-busy', 'true');
+      else button.removeAttribute('aria-busy');
+    }
     const spinner = button.querySelector('.spin');
     if (busy && spinner === null) button.insertBefore(build(el('span', { class: 'spin', 'aria-hidden': 'true' })), label);
     else if (!busy && spinner !== null) spinner.remove();
-    label.hidden = loading;
-    if (!loading) label.textContent = code !== null ? 'Join' : state.edit ? 'Save' : 'Continue';
+    if (label.hidden !== loading) label.hidden = loading;
+    const words = code !== null ? 'Join' : state.edit ? 'Save' : 'Continue';
+    if (!loading && label.textContent !== words) label.textContent = words;
 
     if (state.errors !== before.errors) paintErrors(state.errors);
     if (state.failed !== before.failed) msg.replaceChildren(...(state.failed ? [build(icon('alert', 16, '2')), build(el('span', null, 'Not saved. Try again'))] : []));

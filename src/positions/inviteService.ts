@@ -2,17 +2,18 @@ import { InlineKeyboard, type Api } from 'grammy';
 import type { Access } from '../access';
 import type { Clock } from '../clock';
 import { logError, type Logger } from '../logger';
+import { questionCopy } from '../copy';
 import { sendFailure } from '../reminders/privateSend';
 import type { Store } from '../store/types';
 import { telegramUser } from '../telegramUser';
-import { HTML_OPTIONS } from '../text';
+import { escapeHtml, HTML_OPTIONS } from '../text';
 import { SETTLE_MS, type InviteDesk, type InviteDisowned, type InviteOpened, type InviteTaken } from './inviteDesk';
 import type { InviteForm, PositionInvite } from './invites';
 import { resulting } from './link';
 import type { PositionService } from './service';
 import type { GroupButton, TeamGroups } from './teamGroups';
 import type { TitledPlace } from './types';
-import { firstName, greetingText, inviteGone, inviteOften, joinedWords, joinText, linkStays, positionCopy, waitingText, writeTo } from './words';
+import { addsYouText, firstName, greetingText, inviteGone, inviteOften, joinedWords, joinText, linkStays, positionCopy, waitingText, writeTo } from './words';
 
 /** This many codes one person may try within the window, right ones too. */
 const MAX_TRIES = 10;
@@ -47,8 +48,21 @@ export interface InviteShare {
   share: string;
 }
 
-/** Where somebody stands who took an invite. */
-export type InviteStanding = { state: 'joined'; text: string; group: GroupButton | null } | { state: 'waiting'; by: { name: string; role: string | null }[]; text: string };
+/**
+ * Where somebody stands who took an invite. `adds`: who lets them into the team, for one who has no way in by
+ * themselves. `chat`: whether the chat is open to them.
+ */
+export type InviteStanding = { state: 'joined'; text: string; group: GroupButton | null; adds: string | null } | { state: 'waiting'; by: { name: string; role: string | null }[]; text: string; chat: boolean };
+
+/** Whether the chat is open to this person now; a tier that cannot be read is none. */
+const mayChat = async (access: Pick<Access, 'freshTier'>, userId: number): Promise<boolean> => (await access.freshTier(userId)).kind !== 'none';
+
+/** The line for whoever joined and cannot open the chat yet; null for one who can. */
+export async function addsLine({ access, nameOf }: Pick<InviteServiceDeps, 'access' | 'nameOf'>, userId: number, inviter: number, place: TitledPlace): Promise<string | null> {
+  if (await mayChat(access, userId)) return null;
+  const name = await nameOf(inviter);
+  return addsYouText(name === questionCopy.someone ? null : name, place);
+}
 
 /** What a press on the notice came to. `gone`: there is nothing left to do. */
 export type InvitePress = 'done' | 'refused' | 'gone';
@@ -79,7 +93,8 @@ export class InviteService {
     if (opened.outcome === 'often') return opened.first ? { text: inviteOften } : null;
     if (opened.outcome === 'yours') {
       const standing = await this.standing(userId, opened);
-      return { text: standing.text, ...(standing.state === 'joined' && standing.group !== null ? { keys: new InlineKeyboard().url(standing.group.text, standing.group.url) } : {}) };
+      const adds = standing.state === 'joined' && standing.adds !== null ? `\n${standing.adds}` : '';
+      return { text: escapeHtml(`${standing.text}${adds}`), ...(standing.state === 'joined' && standing.group !== null ? { keys: new InlineKeyboard().url(standing.group.text, standing.group.url) } : {}) };
     }
     const { formUrl, nameOf } = this.deps;
     if (opened.outcome === 'good' && formUrl !== null) {
@@ -106,10 +121,14 @@ export class InviteService {
   }
 
   async standing(userId: number, { inviteId, position }: { inviteId: string; position: TitledPlace & { state: string } }): Promise<InviteStanding> {
-    if (position.state === 'confirmed') return { state: 'joined', text: joinedWords(position), group: await this.wayIn(userId, inviteId) };
+    if (position.state === 'confirmed') {
+      const group = await this.wayIn(userId, inviteId);
+      const invite = group === null ? await this.deps.store.positionInvites.find(inviteId) : null;
+      return { state: 'joined', text: joinedWords(position), group, adds: invite === null ? null : await addsLine(this.deps, userId, invite.inviter, position) };
+    }
     const own = await this.deps.positions.own(userId);
     const by = own?.state === 'claimed' ? own.by : [];
-    return { state: 'waiting', by, text: waitingText(by.map(({ name }) => name)) };
+    return { state: 'waiting', by, text: waitingText(by.map(({ name }) => name)), chat: await mayChat(this.deps.access, userId) };
   }
 
   /**

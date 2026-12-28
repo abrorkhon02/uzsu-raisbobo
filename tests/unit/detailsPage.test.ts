@@ -63,6 +63,18 @@ describe('details page: loading', () => {
     expect(page.byId('submit').disabled).toBe(false);
   });
 
+  it('keeps the words of the button as they are while a typed field is left, so that the press on it lands', async () => {
+    const page = await open([stored(titled('Budget lead'), true)]);
+    const words = page.byId('label').childNodes[0];
+
+    await page.type(page.byId('name'), 'Madina Karimova');
+    page.leave(page.byId('name'));
+    await page.type(page.byId('title'), 'Treasurer');
+    page.leave(page.byId('title'));
+
+    expect(page.byId('label').childNodes[0]).toBe(words);
+  });
+
   it('says Save to a person who saved the form before', async () => {
     const page = await open([stored({}, true)]);
 
@@ -576,6 +588,16 @@ describe('details page: an invite', () => {
     ]);
   });
 
+  it('says who adds somebody the chat is not open to yet, and closes on the button', async () => {
+    const page = await invited([met()], [{ status: 200, body: { state: 'joined', text: 'You’re in. IT officer · Germany.', group: null, adds: 'Lena adds you to the IT group' } }]);
+
+    await join(page);
+    const said = [screen(page, 'done'), page.byId('adds').hidden, page.byId('adds').textContent];
+    await page.click(page.find('button', page.byId('done')));
+
+    expect([said, page.closes()]).toEqual([[['You’re in', 'Close'], false, 'Lena adds you to the IT group'], 1]);
+  });
+
   it('opens the three lists on Change, without "No team", and sends the place chosen there', async () => {
     const page = await invited([met()]);
 
@@ -613,7 +635,8 @@ describe('details page: an invite', () => {
   });
 
   it.each([
-    ['waiting', { state: 'waiting', by: [LENA], text: 'Lena confirms' }, 'sent', ['Lena confirms', 'Open chat']],
+    ['waiting', { state: 'waiting', by: [LENA], text: 'Lena confirms', chat: true }, 'sent', ['Lena confirms', 'Open chat']],
+    ['waiting with the chat not open yet', { state: 'waiting', by: [LENA], text: 'Lena confirms', chat: false }, 'sent', ['Lena confirms', 'Close']],
     ['held', HELD, 'sent', ['Already your position', 'Open chat']],
     ['too many tries', { state: 'often', text: 'Too many tries. Try again in ten minutes.' }, 'sent', ['Too many tries. Try again in ten minutes.', 'Close']],
     ['a link that ended, with nobody to write to', { state: 'gone', text: 'This invite link no longer works.', inviter: null }, 'sent', ['This invite link no longer works.', 'Close']],

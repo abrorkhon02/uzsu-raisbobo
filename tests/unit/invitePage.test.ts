@@ -240,7 +240,10 @@ describe('inviting: an open invite', () => {
     ]);
   });
 
-  it('leaves another invite open when the withdrawal of the first is refused late', async () => {
+  it.each([
+    ['refused', 403],
+    ['failed', 500],
+  ])('says in passing that a withdrawal %s after its page was left, and leaves what is open', async (_way, status) => {
     let answer = (_reply: Reply): void => {};
     const { page } = await app({ invites: [BEKZOD, invite('i2', 'Dilnoza')] }, { '/api/chat/invite_withdraw': () => new Promise<Reply>((resolve) => (answer = resolve)) });
     const press = async (selector: string) => page.click(page.find(selector));
@@ -251,10 +254,10 @@ describe('inviting: an open invite', () => {
     await page.back();
     await press('[data-action="pp-invited"][data-id="i2"]');
 
-    answer({ status: 403, body: null });
+    answer({ status, body: null });
     await flush();
 
-    expect([page.find('.ppinvite').inert, page.find('.ppname', page.find('.ppinvite')).textContent]).toEqual([false, 'Dilnoza']);
+    expect([page.find('.ppinvite').inert, page.find('.ppname', page.find('.ppinvite')).textContent, page.doc.body.textContent.includes('Not withdrawn')]).toEqual([false, 'Dilnoza', true]);
   });
 
   it('makes a new link once per press and puts the new invite in the old one’s place', async () => {

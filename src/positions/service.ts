@@ -9,10 +9,11 @@ import { sendFailure } from '../reminders/privateSend';
 import { notModified } from '../services/batchPages';
 import type { Store } from '../store/types';
 import { telegramUser } from '../telegramUser';
-import { HTML_OPTIONS } from '../text';
+import { escapeHtml, HTML_OPTIONS } from '../text';
 import { decidersOf } from './deciders';
 import type { PositionAsked, PositionDesk } from './desk';
 import { SETTLE_MS } from './inviteDesk';
+import { addsLine } from './inviteService';
 import type { PositionInvite } from './invites';
 import { findAddress, linkClaim, resulting, type LinkDeps } from './link';
 import type { PositionLink, PositionNotice, PositionRequest } from './requests';
@@ -478,7 +479,7 @@ export class PositionService {
     this.spread.delete(claim.id);
     this.doubts.delete(claim.id);
     const position = await resulting(store.positions, claim.id);
-    if (position === null) await this.hear(claim, await this.declined(claim, request));
+    if (position === null) await this.hear(claim, () => this.declined(claim, request));
     if (position?.state !== 'confirmed') {
       await requests.setLink(claim.id, 'skipped', null);
       return;
@@ -486,7 +487,7 @@ export class PositionService {
     const now = clock();
     if (request.link === 'waiting') {
       // The person does not wait for the word of the inviter to hear that they are in.
-      await this.hear(claim, { text: await this.confirmed(claim, position, request.link) });
+      await this.hear(claim, async () => ({ text: await this.confirmed(claim, position, request, request.link) }));
       await this.tellJoined(claim, request);
       if (request.linkNext !== null && request.linkNext > now) return;
       // The inviter never said a word: the address goes, and nothing is linked.
@@ -496,7 +497,7 @@ export class PositionService {
     }
     if (request.link !== null && request.linkNext !== null && request.linkNext > now) return;
     const { link, next } = nextTry(await linkClaim({ ...this.deps, access: register }, claim.id), request.link, position.decidedAt!, now, request.linkUntil);
-    const heard = await this.hear(claim, { text: await this.confirmed(claim, position, link) });
+    const heard = await this.hear(claim, async () => ({ text: await this.confirmed(claim, position, request, link) }));
     const { owner } = register;
     if (link === 'failed' && owner !== undefined && owner !== claim.userId && (await requests.claimNotice(claim.id, owner))) {
       const outcome = await this.message(owner, closedCard(await this.closed(claim, link)));
@@ -512,9 +513,15 @@ export class PositionService {
     logger.info({ event: 'position_concluded', claimId: claim.id, link }, 'position claim concluded');
   }
 
-  /** The one message to the claimant about the end of the claim. True when it was sent now. */
-  private hear(claim: Position, words: { text: string; keys?: InlineKeyboard }): Promise<boolean> {
-    return this.once(claim.id, claim.userId, () => Promise.resolve(words));
+  /**
+   * The one message to the claimant about the end of the claim. True when it was sent now. The words are made only while
+   * it is owed, and before it is claimed, so that a failure there leaves it owed.
+   */
+  private async hear(claim: Position, words: () => Promise<{ text: string; keys?: InlineKeyboard }>): Promise<boolean> {
+    const notices = await this.deps.store.positionRequests.notices(claim.id);
+    if (notices.some(({ recipient }) => recipient === claim.userId)) return false;
+    const made = await words();
+    return this.once(claim.id, claim.userId, () => Promise.resolve(made));
   }
 
   /** The one closed message to this person about this claim. True when it was sent now. */
@@ -575,9 +582,14 @@ export class PositionService {
     return { text, due, keys: keys.text(positionCopy.notThem, invitePress('x', invite.id)) };
   }
 
-  private async confirmed(claim: Position, position: Position, link: PositionLink | null): Promise<string> {
+  private async confirmed(claim: Position, position: Position, request: PositionRequest, link: PositionLink | null): Promise<string> {
     const decider = position.decidedBy === null ? '' : await this.deps.nameOf(position.decidedBy);
-    return confirmedText({ place: position, adjusted: position.id !== claim.id, link, decider });
+    const text = confirmedText({ place: position, adjusted: position.id !== claim.id, link, decider });
+    // Of a position an invite gave: who adds them, unless the app offers them the way into the group.
+    const invite = await this.confirming(claim.id, request);
+    if (invite === null || (await this.deps.groups.standing(position, claim.userId)) === 'open') return text;
+    const adds = await addsLine(this.deps, claim.userId, invite.inviter, position);
+    return adds === null ? text : `${text}\n${escapeHtml(adds)}`;
   }
 
   private declined(claim: Position, { deciderUsername }: PositionRequest): Promise<{ text: string; keys?: InlineKeyboard }> {
@@ -614,7 +626,7 @@ export class PositionService {
     } else if (recipient === claim.userId) {
       const position = await resulting(store.positions, claimId);
       if (position === null) ({ text, keys } = await this.declined(claim, request));
-      else text = await this.confirmed(claim, position, request.link);
+      else text = await this.confirmed(claim, position, request, request.link);
     } else {
       const invite = await this.confirming(claimId, request);
       if (invite?.inviter === recipient) {

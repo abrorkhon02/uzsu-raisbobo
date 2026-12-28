@@ -144,6 +144,8 @@ export const greetingText = (person: string, inviter: string, place: TitledPlace
 /** All that goes with a link into the share sheet of Telegram. */
 export const joinText = ({ country }: Pick<Place, 'country'>): string => `Join UzSU ${COUNTRY_NAMES[country]}`;
 export const joinedWords = (place: TitledPlace): string => `You’re in. ${placeWords(place)}.`;
+/** For whoever joined and cannot open the chat yet: access comes with the group of the team. `inviter` is null without a name. */
+export const addsYouText = (inviter: string | null, place: TitledPlace): string => `${inviter === null ? 'Your team' : firstName(inviter)} adds you to the ${teamWords(place)} group`;
 
 /** The notice to the inviter about whoever joined. */
 export interface JoinedNotice extends CardPerson {
