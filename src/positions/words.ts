@@ -52,6 +52,10 @@ const row = (label: string, value: string): string => `${label}: ${value}`;
 const telegramRow = ({ userId, name, username }: CardPerson): string =>
   row('Telegram', username === null ? `<a href="tg://user?id=${userId}">${escapeHtml(singleLine(name))}</a>, no username` : `@${escapeHtml(username)}`);
 
+/** The rows of an open card as Telegram hands its text back: whatever reads like this holds an address. */
+const OPEN_ROWS = new RegExp(`^Telegram: .*\\nGroups: .*\\nLinear: (?:${Object.values(FOUND).join('|')})$`, 'm');
+export const holdsOpenCard = (text: string): boolean => OPEN_ROWS.test(text);
+
 export interface OpenCard extends CardPerson {
   groups: readonly string[];
   /** Whether the person is in an exec group of the country, without which a leading place gives nothing yet. */

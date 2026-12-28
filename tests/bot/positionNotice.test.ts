@@ -3,7 +3,7 @@ import type { AccessRegister } from '../../src/accessRegister';
 import type { PositionRank, PositionTeam, TitledPlace } from '../../src/positions/types';
 import { LinearError } from '../../src/linear/types';
 import { createHarness, GROUP_ID, MINUTE, submitDetails, TG, type Harness, type HarnessOptions } from '../helpers/harness';
-import { callback, privateText, user, type ShownMessage } from '../helpers/telegram';
+import { BOT_MENTION, callback, groupChat, groupText, privateText, user, type ShownMessage } from '../helpers/telegram';
 import { text } from '../helpers/fakeModel';
 
 // What people see of a claim in Telegram, and what a press does. Invented people, asked the way the bot asks.
@@ -14,6 +14,7 @@ const DAY = 24 * HOUR;
 const OWNER = TG.amina;
 const LENA = user(7107, 'Lena', 'lena_w'); // leads Germany
 const TIMUR = user(7108, 'Timur', 'timur_t'); // leads Germany too
+const DANA = user(7109, 'Dana', 'dana_d'); // nobody by the files
 const CLAIMANT = TG.member;
 const EMAIL = 'malika@uzsu.example';
 
@@ -68,6 +69,9 @@ async function press(h: Harness, who: typeof LENA, on: ShownMessage, label: 'Con
 const states = async (h: Harness): Promise<string[]> => (await h.rawStore.positions.of(CLAIMANT.id)).map(({ state, rank }) => `${state} ${rank}`).sort();
 const claimId = async (h: Harness): Promise<string> => (await h.rawStore.positions.of(CLAIMANT.id)).find(({ state }) => state === 'claimed')!.id;
 const linkOf = async (h: Harness, id: string) => (await h.rawStore.positionRequests.find(id))!;
+/** Everything chat memory keeps of one chat that names this, forwards or the address. */
+const remembered = (h: Harness, chatId: number) =>
+  h.rawStore.searchChatMessages({ chatIds: [chatId], privateRows: 'all', terms: ['this', 'forwarded', 'uzsu'], match: 'any', since: new Date(0), limit: 50, includeExecRows: true });
 /** The account of the claimant in Linear. */
 const account = (h: Harness): void => void h.linear.users.push({ id: 'u-malika', name: 'M. Karimova', email: EMAIL });
 
@@ -231,21 +235,72 @@ describe('the delivery', () => {
     expect([labels(card(h, LENA)).length, chat(h, OWNER)]).toEqual([3, [OPEN]]);
   });
 
-  it('keeps the address out of chat memory, the model and the log, also when somebody replies to the card', async () => {
+  it('keeps the address from the model, chat memory and the log when somebody replies to the card or quotes it', async () => {
     const h = await start();
     await sends(h, place('officer'));
     const { messageId, buttons, text: shown } = card(h, LENA);
     // Whoever has not filled in the form gets no answer.
     await submitDetails(h.rawStore, LENA.id);
     h.model.repeat(text('Hello'));
-    const reply = { message_id: messageId, date: 1, chat: { id: LENA.id, type: 'private', first_name: 'Lena' }, from: h.app.bot.botInfo, text: shown, reply_markup: { inline_keyboard: [buttons.map((b) => ({ text: b.text, callback_data: b.data ?? 'x' }))] } };
+    // As old as the card is: Rais leaves out the words of a message older than chat memory anyway.
+    const reply = { message_id: messageId, date: h.now.value.getTime() / 1000, chat: { id: LENA.id, type: 'private', first_name: 'Lena' }, from: h.app.bot.botInfo, text: shown, reply_markup: { inline_keyboard: [buttons.map((b) => ({ text: b.text, callback_data: b.data ?? 'x' }))] } };
     await h.send(privateText(LENA, 'Who is this?', { reply_to_message: reply }));
-    expect(h.model.requests.length).toBeGreaterThan(0);
+    await h.app.idle();
+    await h.send(privateText(LENA, 'And this part?', { reply_to_message: reply, quote: { text: EMAIL, position: shown.indexOf(EMAIL) } }));
+    await h.app.idle();
     h.tg.failNext('editMessageText', 400, `Bad Request: ${EMAIL}`);
     await press(h, LENA, card(h, LENA), 'Confirm');
-    const stored = await h.rawStore.searchChatMessages({ chatIds: [LENA.id], privateRows: 'all', terms: ['this'], match: 'all', since: new Date(0), limit: 50, includeExecRows: true });
-    expect(stored.length).toBeGreaterThan(0);
-    for (const kept of [stored, h.model.requests, h.logs]) expect(JSON.stringify(kept)).not.toContain(EMAIL);
+    const asked = JSON.stringify(h.model.requests);
+    const kept = JSON.stringify(await remembered(h, LENA.id));
+    for (const words of ['Who is this?', 'And this part?']) {
+      expect(asked).toContain(words);
+      expect(kept).toContain(words);
+    }
+    for (const seen of [asked, kept, JSON.stringify(h.logs)]) expect(seen).not.toContain(EMAIL);
+  });
+
+  it('keeps the address from the model, chat memory and the log when the card is forwarded to Rais, in private and in a group', async () => {
+    const h = await start();
+    await sends(h, place('officer'));
+    const { text: shown } = card(h, LENA);
+    await submitDetails(h.rawStore, LENA.id);
+    h.model.repeat(text('Hello'));
+    const forwarded = { forward_origin: { type: 'user', sender_user: h.app.bot.botInfo, date: 1 } };
+    await h.send(privateText(LENA, shown, forwarded));
+    h.app.flushBursts();
+    await h.app.idle();
+    expect(JSON.stringify(h.model.requests)).toContain('Forwarded by the person asking, written by RaisBobo Test');
+    await h.send(groupText(LENA, GROUP_ID, shown, forwarded));
+    // Under the forward, by somebody who names Rais.
+    const under = { message_id: 900, date: 1, chat: groupChat(GROUP_ID), from: LENA, text: shown, ...forwarded };
+    await h.send(groupText(LENA, GROUP_ID, `${BOT_MENTION} who is this?`, { reply_to_message: under }));
+    h.app.flushBursts();
+    await h.app.idle();
+    const asked = JSON.stringify(h.model.requests);
+    const kept = JSON.stringify([await remembered(h, LENA.id), await remembered(h, GROUP_ID)]);
+    expect(asked).toContain('who is this?');
+    expect(kept).toContain('who is this?');
+    for (const seen of [asked, kept, JSON.stringify(h.logs)]) expect(seen).not.toContain(EMAIL);
+  });
+});
+
+describe('the press', () => {
+  it('is refused to a claimed executive while the positions cannot be read, and counts when they can again', async () => {
+    const h = await start();
+    h.tg.setStatus(GROUP_ID, DANA.id, 'member');
+    await h.app.positionDesk.claim(DANA.id, place('executive'));
+    await h.app.positionDesk.confirm(OWNER.id, (await h.rawStore.positions.of(DANA.id))[0]!.id);
+    await sends(h, place('officer'));
+    const { positions } = h.rawStore;
+    const all = positions.all.bind(positions);
+    positions.all = () => Promise.reject(new Error('store unavailable'));
+    await h.app.positions.refresh();
+    positions.all = all;
+    expect(await press(h, DANA, card(h, DANA), 'Confirm')).toBe('You can’t confirm this');
+    expect(await states(h)).toEqual(['claimed officer']);
+    await h.app.positions.refresh();
+    expect(await press(h, DANA, card(h, DANA), 'Confirm')).toBeUndefined();
+    expect(await states(h)).toEqual(['confirmed officer']);
   });
 });
 
