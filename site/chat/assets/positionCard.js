@@ -93,6 +93,8 @@ export function positionCards({ root, behind, api, reduced, webApp, toast, say, 
   const cards = new Map();
   /** The press under way of a card, by id. */
   const busy = new Map();
+  /** What a card says of its last press, by id: it stands above the buttons, where no toast would cover them. */
+  const noted = new Map();
   /** The row each card arrived after, so that what is said later stands below it. */
   const after = new Map();
   /** What each node shows, so that a draw that says the same leaves its controls alone. */
@@ -113,6 +115,8 @@ export function positionCards({ root, behind, api, reduced, webApp, toast, say, 
       seen.add(card.id);
       const held = cards.get(card.id);
       if (held?.state === 'closed' || (held?.version ?? 0) > card.version) continue;
+      // Said of the claim as it was.
+      if (held?.version !== card.version) noted.delete(card.id);
       cards.set(card.id, card);
     }
     for (const [id, held] of cards) if (held.state === 'open' && !seen.has(id) && !busy.has(id)) cards.delete(id);
@@ -154,6 +158,7 @@ export function positionCards({ root, behind, api, reduced, webApp, toast, say, 
     const held = cards.get(id);
     if (held?.state !== 'open' || busy.has(id)) return null;
     busy.set(id, action);
+    noted.delete(id);
     repaint();
     drawPage();
     const reply = await api.routine('position_decide', { id, version: held.version, choice, ...place });
@@ -180,7 +185,12 @@ export function positionCards({ root, behind, api, reduced, webApp, toast, say, 
 
   const onCard = async (id, choice, action) => {
     const outcome = await decide(id, choice, action);
-    if (outcome?.words != null) toast.tell(outcome.words);
+    if (outcome?.words == null) return;
+    // A card that keeps its buttons says it itself; a toast would lie over them.
+    if (cards.get(id)?.state !== 'open') return void toast.tell(outcome.words);
+    noted.set(id, outcome.words);
+    repaint();
+    say(outcome.words);
   };
 
   // The cards.
@@ -210,6 +220,7 @@ export function positionCards({ root, behind, api, reduced, webApp, toast, say, 
     return [
       personHead(card.name, card.place),
       facts([telegramRow(card), ['Groups', groups], ['Linear', card.linear, sub(card.email), ...(card.linearName === null ? [] : [sub(card.linearName)])]]),
+      ...(noted.has(card.id) ? [make('p', { class: 'pnote' }, noted.get(card.id))] : []),
       make(
         'div',
         { class: 'btns pbtns' },
@@ -266,7 +277,7 @@ export function positionCards({ root, behind, api, reduced, webApp, toast, say, 
     if (ownShows() && key === ownKey()) return { model: own, build: ownCard, label: 'Your position' };
     const card = cards.get(key);
     if (card === undefined) return null;
-    return { model: [card, busy.get(key) ?? null], build: () => (card.state === 'open' ? openCard(card) : closedCard(card)), label: `Position of ${card.name}` };
+    return { model: [card, busy.get(key) ?? null, noted.get(key) ?? null], build: () => (card.state === 'open' ? openCard(card) : closedCard(card)), label: `Position of ${card.name}` };
   };
 
   /** Fills the places the chat drew for the cards. */

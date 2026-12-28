@@ -2189,6 +2189,7 @@ html[data-scheme="dark"] .pcard .pa{background:color-mix(in srgb,var(--text) 10%
 .turn .pcard .ok svg{color:var(--ink)}
 .ui .turn .pcard .pplace{margin:-8px 0 14px}
 .ui .turn .pcard .pplace:last-child{margin-bottom:0}
+.ui .turn .pcard .pnote{margin:14px 0 -4px;color:var(--danger);font:500 14px/20px var(--sans);text-align:center}
 .turn .pcard .pbtns{margin-top:14px}
 .ui .turn .pcard .pbtns button{padding-inline:var(--s2);white-space:nowrap}
 .ui .turn .pcard .pask+.pbtns{margin-top:var(--s3)}

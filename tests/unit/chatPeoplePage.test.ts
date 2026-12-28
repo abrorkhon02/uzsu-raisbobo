@@ -135,7 +135,7 @@ describe('the People page', () => {
     }
     await page.click(page.find('[data-action="pp-message"]'));
 
-    expect([offered, opened]).toEqual([['', '', 'Message'], ['https://t.me/lena_w']]);
+    expect([offered, opened]).toEqual([['', 'Change picture', 'Message'], ['https://t.me/lena_w']]);
   });
 
   it('shows initials where a face or a photo fails to draw', async () => {

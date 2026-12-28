@@ -40,3 +40,69 @@
 .ppfacts b{min-width:0;overflow-wrap:anywhere;font-weight:400;text-align:right}
 .ppfoot{flex:none;padding:0 max(16px,calc((100% - 640px) / 2)) calc(20px + var(--safe));background:var(--ground)}
 .ppfoot .ppstale{margin:0}
+
+/* The one quiet action of another person's page. */
+.ui .ppage .ppremove{display:flex;margin:28px auto 0}
+
+/* The sheet of one's picture: the preview and the two buttons stand still, the avatars scroll, Save stays in reach. */
+/* A strip of the dimmed page stays above it to tap. */
+.ui .sheet.skill.pics{height:min(728px,calc(100% - var(--kb) - 44px));padding:8px 0 calc(20px + var(--safe));border-radius:26px 26px 0 0}
+.ui .sheet.skill.pics .sh-h{margin-bottom:8px;padding:0 20px}
+.ui .sheet.pics h2{font:700 21px/27px var(--sans)}
+.pbody{display:flex;flex:1;flex-direction:column;min-height:0;padding:0 20px}
+.ppface.pprev{align-self:center;width:104px;height:104px;font-size:32px}
+.pacts{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin:14px 0 10px}
+.ui .sheet .pupload,.ui .sheet .premove{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 20px;border:0;border-radius:22px;font:600 15px/20px var(--sans);cursor:pointer}
+.ui .sheet .pupload{background:var(--card);color:var(--ink)}
+.ui .sheet .premove{background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--text)}
+.pfile{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.pscroll{flex:1;min-height:0;margin:0 -20px;padding:8px 34px;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+.pscroll::-webkit-scrollbar{display:none}
+.pscroll.pmore-down{-webkit-mask-image:linear-gradient(#000 calc(100% - 28px),transparent);mask-image:linear-gradient(#000 calc(100% - 28px),transparent)}
+.pscroll.pmore-up{-webkit-mask-image:linear-gradient(transparent,#000 28px);mask-image:linear-gradient(transparent,#000 28px)}
+.pscroll.pmore-up.pmore-down{-webkit-mask-image:linear-gradient(transparent,#000 28px,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(transparent,#000 28px,#000 calc(100% - 28px),transparent)}
+.pgrid{display:grid;grid-template-columns:repeat(4,64px);justify-content:space-between;row-gap:14px}
+.ui .popt{position:relative;width:64px;height:64px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer;scroll-margin:32px}
+.ui .popt[hidden]{display:none}
+.popt .ppface{width:64px;height:64px}
+.popt[aria-checked="true"] .ppface{box-shadow:0 0 0 2px var(--bg),0 0 0 4.5px var(--accent)}
+.popt b{position:absolute;right:-5px;bottom:-3px;display:none;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--accent);color:var(--on-accent);box-shadow:0 0 0 2px var(--bg)}
+.popt[aria-checked="true"] b{display:grid}
+.ui .popt:focus-visible{outline:2px solid var(--accent);outline-offset:7px}
+.ui .popt:disabled{cursor:default}
+.ui .pline{color:var(--danger);font:500 14px/20px var(--sans);text-align:center}
+.ui .pline:not(:empty){margin-top:8px}
+.ui .sheet.pics .primary{flex:none;margin-top:8px}
+.ui .sheet.pics :is(.pupload,.premove):disabled:not([aria-busy]){opacity:.5;cursor:default}
+/* A busy button keeps its words' place and spins. */
+.ui :is(.sheet.pics,.pcrop) button[aria-busy="true"]{position:relative;color:transparent;cursor:default;opacity:1}
+.ui :is(.sheet.pics,.pcrop) button[aria-busy="true"]::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border:2px solid var(--on-accent);border-right-color:transparent;border-radius:50%;animation:turn .8s linear infinite}
+.ui .sheet.pics :is(.pupload,.premove)[aria-busy="true"]::after{border-color:var(--text);border-right-color:transparent}
+@container vp (min-width:720px){
+  .ui .sheet.skill.pics{height:min(728px,calc(100% - 48px));border-radius:24px}
+}
+
+/* A photo moved and zoomed under a circle, over the whole window. */
+.pcrop{position:absolute;inset:0;z-index:8;display:flex;flex-direction:column;background:#000;color:#fff;font-family:var(--sans);animation:fadeIn .16s ease-out both}
+.pcrop>.pv-x{z-index:1}
+.pcrop-stage{position:relative;flex:1;min-height:0;margin-top:calc(env(safe-area-inset-top,0px) + 68px);overflow:hidden;container-type:size;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
+.pcrop-stage:active{cursor:grabbing}
+.ui .pcrop-stage:focus{outline:0}
+.pcrop-img{position:absolute;left:50%;top:50%;max-width:none;transform-origin:0 0;pointer-events:none}
+.pcrop-hole{position:absolute;left:50%;top:50%;width:min(100cqw - 48px,100cqh - 24px,420px);aspect-ratio:1;border-radius:50%;box-shadow:0 0 0 1.5px rgba(255,255,255,.85),0 0 0 200vmax rgba(0,0,0,.68);transform:translate(-50%,-50%);pointer-events:none}
+.pcrop-stage:focus-visible .pcrop-hole{box-shadow:0 0 0 3px #6ab3f3,0 0 0 200vmax rgba(0,0,0,.68)}
+.pcrop-foot{width:100%;max-width:440px;margin:0 auto;padding:12px 16px calc(24px + var(--safe))}
+.pcrop-zoom{display:flex;align-items:center;gap:12px;padding:0 4px}
+.ui .pcrop-z{display:grid;flex:none;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;color:#fff;cursor:pointer}
+.pcrop input[type="range"]{-webkit-appearance:none;appearance:none;flex:1;min-width:0;height:44px;margin:0;background:none;cursor:pointer}
+.pcrop input[type="range"]::-webkit-slider-runnable-track{height:3px;border-radius:2px;background:rgba(255,255,255,.4)}
+.pcrop input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-8.5px;border-radius:50%;background:#fff}
+.pcrop input[type="range"]::-moz-range-track{height:3px;border-radius:2px;background:rgba(255,255,255,.4)}
+.pcrop input[type="range"]::-moz-range-thumb{width:20px;height:20px;border:0;border-radius:50%;background:#fff}
+.ui .pcrop :is(button,input):focus-visible{outline:2px solid #fff;outline-offset:2px}
+.ui .pcrop .pline{min-height:20px;margin-top:6px}
+.ui .pcrop .primary{margin-top:6px;background:#1a64a5;color:#fff}
+.ui .pcrop button[aria-busy="true"]::after{border-color:#fff;border-right-color:transparent}
+@media (prefers-reduced-motion:reduce){
+  .ui :is(.sheet.pics,.pcrop) button[aria-busy="true"]::after{animation:none}
+}

@@ -145,7 +145,8 @@ describe('the card of a claim', () => {
     });
 
     await press(page, 'pos-confirm');
-    expect([texts(card(page), '.ph-head .sub'), toast(page)]).toEqual([['IT officer · Germany'], 'This changed. Look again.']);
+    // Said on the card: a toast would lie over its buttons.
+    expect([texts(card(page), '.ph-head .sub'), texts(card(page), '.pnote'), toast(page)]).toEqual([['IT officer · Germany'], ['This changed. Look again.'], '']);
     await press(page, 'pos-confirm');
 
     expect(calls(page, '/api/chat/position_decide').map(({ version }) => version)).toEqual([1, 2]);
@@ -186,7 +187,7 @@ describe('the card of a claim', () => {
 
     await press(page, 'pos-decline');
 
-    expect(toast(page)).toBe('Try again');
+    expect([texts(card(page), '.pnote'), toast(page)]).toEqual([['Try again'], '']);
     expect(card(page).querySelectorAll('button').map((button) => [button.textContent, button.disabled])).toEqual([
       ['Confirm', false],
       ['Adjust', false],

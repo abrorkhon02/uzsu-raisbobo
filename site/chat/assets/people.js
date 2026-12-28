@@ -6,6 +6,7 @@ import { el, icon } from './common.js?v=2f7bc57fc039';
 import { movement } from './feedbackShared.js?v=c2370396022e';
 import { glyph, make } from './formSheet.js?v=1ad84c877807';
 import { mount } from './markdown.js?v=bd8a839c7102';
+import { faceSrc, pictureSheet } from './pictureSheet.js?v=196a1287a291';
 import { initials } from './taskParts.js?v=b5ba5ef28c1a';
 
 /** The branches in the order the page names them. */
@@ -195,7 +196,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
 
   /** The avatar of a person, else the picture of `kind` if it was read. */
   const sourceOf = (person, kind) => {
-    if (typeof person.face?.avatar === 'string') return AVATAR_KEY.test(person.face.avatar) ? `/app/assets/face-${person.face.avatar}.webp` : null;
+    if (typeof person.face?.avatar === 'string') return AVATAR_KEY.test(person.face.avatar) ? faceSrc(person.face.avatar) : null;
     return hasPhoto(person) ? (urls.get(keyOf(kind, person)) ?? null) : null;
   };
 
@@ -286,14 +287,21 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
 
   const rowOf = (key) => [...slot.querySelectorAll('[data-action="pp-open"]')].find((node) => node.dataset.id === key);
 
+  /** Draws a part of the person anew; a control of it that had the focus keeps it. */
+  const redrawing = (within, draw) => {
+    const held = within.contains(document.activeElement) ? document.activeElement.dataset.action : undefined;
+    draw();
+    if (held !== undefined) within.querySelector(`[data-action="${held}"]`)?.focus({ preventScroll: true });
+  };
+
   const drawFoot = () => {
     const person = personOf(current);
     const trees = [];
     if (person !== undefined && current !== data.me) {
       if (asked === 'failed') trees.push(staleLine('pp-again'));
       else if (username !== null) trees.push(el('button', { class: 'primary', type: 'button', 'data-action': 'pp-message' }, icon('chat', 20, '2'), 'Message'));
-    }
-    foot.replaceChildren(...trees.map(html));
+    } else if (person !== undefined) trees.push(el('button', { class: 'primary', type: 'button', 'data-action': 'pp-picture' }, 'Change picture'));
+    redrawing(foot, () => foot.replaceChildren(...trees.map(html)));
     foot.hidden = trees.length === 0;
   };
 
@@ -308,9 +316,13 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
       picture.disabled = src === null || broken.has(src);
     }
     fill(face, person, 'photo', () => (picture.disabled = true));
-    sheet.replaceChildren(
-      make('div', { class: 'ppprofile' }, picture, html(el('h1', { class: 'ppname' }, person.name)), html(el('p', null, person.places[0].title))),
-      ...person.places.map((place, at) => html(factsTree(place, at))),
+    const removable = current !== data.me && person.mayRemove === true && person.face !== null;
+    redrawing(sheet, () =>
+      sheet.replaceChildren(
+        make('div', { class: 'ppprofile' }, picture, html(el('h1', { class: 'ppname' }, person.name)), html(el('p', null, person.places[0].title))),
+        ...person.places.map((place, at) => html(factsTree(place, at))),
+        ...(removable ? [html(el('button', { class: 'mb del ppremove', type: 'button', 'data-action': 'pp-remove' }, 'Remove picture'))] : []),
+      ),
     );
     drawFoot();
   };
@@ -406,6 +418,42 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     void read();
   };
 
+  /** What the server stored for somebody: it shows at once wherever they stand, and the list is read again. */
+  const pictured = (key, face, files) => {
+    const person = personOf(key);
+    if (person !== undefined) {
+      person.face = face;
+      if (files !== undefined) {
+        urls.set(keyOf('photo', person), URL.createObjectURL(files.photo));
+        urls.set(keyOf('thumb', person), URL.createObjectURL(files.thumb));
+      }
+      release();
+      draw();
+      if (current === key) drawPerson();
+      // The button that asked for a removal is gone with the picture.
+      if (current === key && document.activeElement === document.body) personBack.focus({ preventScroll: true });
+    }
+    // An answer still on its way may be from before.
+    if (listOpen) void read();
+  };
+
+  const pictures = pictureSheet({
+    root,
+    initData,
+    api,
+    reduced,
+    webApp,
+    preview: (node) => {
+      const person = personOf(data?.me);
+      if (person !== undefined) fill(node, person, sourceOf(person, 'photo') === null ? 'thumb' : 'photo');
+    },
+    saved: pictured,
+    moved: () => {
+      page.inert = current === null || pictures.isOpen();
+      moved();
+    },
+  });
+
   const openOne = (key) => {
     current = key;
     drawPerson();
@@ -419,6 +467,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
   };
 
   const leaveOne = () => {
+    pictures.close();
     personMotion.slide(page, false);
     current = null;
   };
@@ -479,6 +528,8 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
       void read();
     } else if (action === 'pp-again') void readUsername();
     else if (action === 'pp-message') message();
+    else if (action === 'pp-picture') pictures.open(personOf(current), () => foot.querySelector('[data-action="pp-picture"]'));
+    else if (action === 'pp-remove') pictures.askRemove(personOf(current), () => sheet.querySelector('[data-action="pp-remove"]') ?? personBack);
     else if (action === 'pp-photo') {
       const person = personOf(current);
       viewer.open([{ src: sourceOf(person, 'photo'), name: person.name }], 0, () => target);
@@ -498,8 +549,11 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     open,
     close,
     isOpen: () => listOpen,
-    /** For Telegram's Back and Escape: the person, then the list. */
+    /** The controls Tab goes round while a sheet of a picture is open. */
+    stops: () => pictures.stops(),
+    /** For Telegram's Back and Escape: what lies over the person, the person, then the list. */
     layers: [
+      ...pictures.layers,
       { open: () => current !== null, close: closeOne },
       { open: () => listOpen, close: () => close() },
     ],
