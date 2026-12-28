@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { mayDecide, type FileRanks, type PositionHolder } from '../../src/positions/rules';
+import { mayDecide, type FileRanks, type PositionDecider, type PositionHolder } from '../../src/positions/rules';
 import type { Place, Position, PositionCountry, PositionRank, PositionTeam } from '../../src/positions/types';
 
 const AT = new Date('2026-12-28T10:00:00.000Z');
 const DECIDER = 1;
 const PERSON = 2;
-const NO_FILES: FileRanks = { owner: false, exec: false, leads: [] };
+const NO_FILES: FileRanks = { owner: false, exec: false, leads: [], holds: [] };
 const COUNTRIES: PositionCountry[] = ['DE', 'UK', 'Global'];
 
 const place = (country: PositionCountry, rank: PositionRank, team: PositionTeam = 'it'): Place => ({ country, rank, team: rank === 'leadership' ? null : team });
@@ -18,7 +18,7 @@ function position(at: Place, over: Partial<Position> = {}): Position {
 const removed = { state: 'ended', endedBy: 9, endedAt: AT, endedWhy: 'removed' } as const;
 const replaced = { ...removed, endedWhy: 'replaced' } as const;
 
-const decider = (positions: Position[], files: Partial<FileRanks> = {}): PositionHolder => ({ userId: DECIDER, files: { ...NO_FILES, ...files }, positions });
+const decider = (positions: Position[], files: Partial<FileRanks> = {}): PositionDecider => ({ inExecGroupsOf: ['DE', 'UK'], userId: DECIDER, files: { ...NO_FILES, ...files }, positions });
 const person = (positions: Position[] = [], files: Partial<FileRanks> = {}): PositionHolder => ({ userId: PERSON, files: { ...NO_FILES, ...files }, positions });
 
 const DE_MEMBER = [place('DE', 'member')];

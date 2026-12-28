@@ -30,6 +30,9 @@ const readsOf = (db: Db): PositionReads => ({
   async of(userId) {
     return (await db.position.findMany({ where: { telegramId: BigInt(userId) } })).map(toPosition);
   },
+  async all() {
+    return (await db.position.findMany()).map(toPosition);
+  },
 });
 
 const writesOf = (tx: Prisma.TransactionClient): PositionWrites => ({
@@ -66,12 +69,22 @@ export class PrismaPositionStore implements PositionStore {
     return this.reads.of(userId);
   }
 
-  locked<T>(userIds: readonly number[], work: (positions: PositionWrites) => Promise<T>): Promise<T> {
+  all(): Promise<Position[]> {
+    return this.reads.all();
+  }
+
+  locked<T>(userIds: readonly number[] | 'all', work: (positions: PositionWrites) => Promise<T>): Promise<T> {
     return this.prisma.$transaction(async (tx) => {
+      if (userIds === 'all') {
+        await tx.$executeRaw`LOCK TABLE "positions" IN SHARE ROW EXCLUSIVE MODE`;
+        return work(writesOf(tx));
+      }
       // In one order, so that two decisions about the same people never wait on each other.
       for (const userId of [...new Set(userIds)].sort((a, b) => a - b)) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('position_person', ${BigInt(userId)}))`;
       }
+      // Taken before the first read, so that nothing is read here that a writer of everybody's positions is about to change.
+      await tx.$executeRaw`LOCK TABLE "positions" IN ROW EXCLUSIVE MODE`;
       return work(writesOf(tx));
     });
   }

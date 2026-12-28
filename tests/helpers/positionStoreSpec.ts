@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { PositionDesk } from '../../src/positions/desk';
+import { PositionDesk, type PositionFacts } from '../../src/positions/desk';
 import type { FileRanks } from '../../src/positions/rules';
 import type { Position, PositionCountry, PositionRank, PositionStore, PositionTeam, TitledPlace } from '../../src/positions/types';
 
@@ -10,16 +10,16 @@ export const LEADER_UK = 5_000_000_003;
 export const EXEC_IT = 5_000_000_004;
 export const MALIKA = 6_000_000_001;
 
-const NOBODY: FileRanks = { owner: false, exec: false, leads: [] };
+const NOBODY: FileRanks = { owner: false, exec: false, leads: [], holds: [] };
 export const place = (country: PositionCountry, rank: PositionRank, team: PositionTeam | null = 'it', title: string | null = null): TitledPlace => ({ country, rank, team, title });
 const DE_OFFICER = place('DE', 'officer', 'it', 'Backend developer');
 
-/** A desk on this store: the owner and one leader a country by the files; `execNow` is what Telegram says, yes unless named. */
-export function deskOn(store: PositionStore, execNow: (userId: number) => Promise<boolean> = () => Promise.resolve(true), clock: () => Date = () => NOW): PositionDesk {
+/** A desk on this store: the owner and one leader a country by the files; `execNow` is what Telegram says, both exec groups unless named. */
+export function deskOn(store: PositionStore, execNow: PositionFacts['execNow'] = () => Promise.resolve(['DE', 'UK']), clock: () => Date = () => NOW): PositionDesk {
   const files = new Map<number, FileRanks>([
-    [OWNER, { owner: true, exec: true, leads: [] }],
-    [LEADER_DE, { owner: false, exec: true, leads: ['DE'] }],
-    [LEADER_UK, { owner: false, exec: true, leads: ['UK'] }],
+    [OWNER, { owner: true, exec: true, leads: [], holds: [] }],
+    [LEADER_DE, { owner: false, exec: true, leads: ['DE'], holds: [] }],
+    [LEADER_UK, { owner: false, exec: true, leads: ['UK'], holds: [] }],
   ]);
   return new PositionDesk(store, { byFiles: (userId) => files.get(userId) ?? NOBODY, execNow }, clock);
 }
@@ -218,7 +218,7 @@ export function describePositionStore(openStore: () => Promise<PositionStore>): 
     it('decides nothing for somebody who is no exec at this moment', async () => {
       const position = await given(desk, EXEC_IT, place('DE', 'executive', 'it'));
       const id = await claimed(desk, MALIKA, DE_OFFICER);
-      const out = deskOn(store, (userId) => Promise.resolve(userId === MALIKA));
+      const out = deskOn(store, (userId) => Promise.resolve(userId === MALIKA ? ['DE', 'UK'] : []));
 
       expect(await out.confirm(LEADER_DE, id)).toEqual({ outcome: 'refused' });
       expect(await out.decline(LEADER_DE, id)).toEqual({ outcome: 'refused' });
@@ -232,7 +232,7 @@ export function describePositionStore(openStore: () => Promise<PositionStore>): 
       const id = await claimed(desk, MALIKA, DE_OFFICER);
       const slow = deskOn(store, async () => {
         expect(await desk.end(LEADER_DE, position)).toEqual({ outcome: 'ended' });
-        return true;
+        return ['DE'];
       });
 
       expect(await slow.confirm(EXEC_IT, id)).toEqual({ outcome: 'refused' });

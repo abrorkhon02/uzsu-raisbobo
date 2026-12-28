@@ -48,7 +48,7 @@ export function execMenu(withBrief: boolean, withTasks: boolean, withCalendar = 
 export async function syncPrivateMenus(
   api: Pick<Api, 'getMyCommands' | 'setMyCommands'>,
   logger: Logger,
-  people: { exec: readonly number[]; brief: readonly number[]; reminders: boolean; calendarAdmin?: number; ideasOwner?: number; feedback?: boolean },
+  people: { exec: readonly number[]; brief: readonly number[]; reminders: boolean; calendarAdmin?: number; ideasOwner?: number; feedback?: boolean; former?: readonly number[] },
 ): Promise<boolean> {
   let written = false;
   const everyone = people.feedback === true ? [...memberMenu, ...feedbackEntries] : memberMenu;
@@ -69,6 +69,15 @@ export async function syncPrivateMenus(
       // An exec who never opened a private chat with the bot has no chat yet: expected, not a failure.
       if (chatNotFound(error)) logger.info({ event: 'command_menu_skipped', reason: 'no_private_chat' }, 'command menu skipped');
       else logError(logger, error, 'command_menu_failed');
+    }
+  }
+  // Whoever was an exec gets the menu of everybody again.
+  for (const id of people.former ?? []) {
+    if (id === people.calendarAdmin) continue;
+    try {
+      if (await syncMenu(api, { type: 'chat', chat_id: id }, everyone)) written = true;
+    } catch (error) {
+      if (!chatNotFound(error)) logError(logger, error, 'command_menu_failed');
     }
   }
   // A calendar admin who is not an exec gets the member menu plus /calendar.

@@ -6,7 +6,7 @@ CREATE TYPE "PositionState" AS ENUM ('claimed', 'confirmed', 'declined', 'ended'
 
 CREATE TYPE "PositionSource" AS ENUM ('claim', 'files');
 
-CREATE TYPE "PositionEnd" AS ENUM ('replaced', 'removed');
+CREATE TYPE "PositionEnd" AS ENUM ('replaced', 'removed', 'promoted', 'unlisted');
 
 CREATE TABLE "positions" (
     "id" UUID NOT NULL,
@@ -40,10 +40,11 @@ CREATE TABLE "positions" (
         ("decided_at" IS NULL) = ("state" = 'claimed' OR "ended_why" IS NOT DISTINCT FROM 'replaced')
         AND ("decided_by" IS NOT NULL) = ("decided_at" IS NOT NULL AND "source" = 'claim')),
     CONSTRAINT "positions_source_check" CHECK ("source" = 'claim' OR ("state" IN ('confirmed', 'ended') AND "ended_why" IS DISTINCT FROM 'replaced')),
+    CONSTRAINT "positions_unlisted_check" CHECK ("ended_why" IS DISTINCT FROM 'unlisted' OR "source" = 'files'),
     CONSTRAINT "positions_since_check" CHECK (
-        ("since" IS NOT NULL) = ("source" = 'claim' AND ("state" = 'confirmed' OR "ended_why" IS NOT DISTINCT FROM 'removed'))),
+        ("since" IS NOT NULL) = ("source" = 'claim' AND ("state" = 'confirmed' OR coalesce("ended_why" IN ('removed', 'promoted'), false)))),
     CONSTRAINT "positions_ended_check" CHECK (
-        ("ended_at" IS NOT NULL) = ("state" = 'ended') AND ("ended_by" IS NOT NULL) = ("state" = 'ended') AND ("ended_why" IS NOT NULL) = ("state" = 'ended')),
+        ("ended_at" IS NOT NULL) = ("state" = 'ended') AND ("ended_by" IS NOT NULL) = ("state" = 'ended' AND "ended_why" IS DISTINCT FROM 'unlisted') AND ("ended_why" IS NOT NULL) = ("state" = 'ended')),
     -- Nobody decides about themselves; only an own open claim is ended by its person.
     CONSTRAINT "positions_self_check" CHECK (
         "decided_by" IS DISTINCT FROM "telegram_id" AND ("ended_why" IS NULL OR ("ended_why" = 'replaced') = ("ended_by" = "telegram_id"))),

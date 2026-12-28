@@ -376,7 +376,7 @@ export interface NotionViewOptions {
   sources: readonly KnowledgeSource[];
   store: Pick<Store, 'findRegisterPersonByContact' | 'listStructureRoles' | 'listKnowledgePages'>;
   /** The Telegram ids that hold a global role in the access register. */
-  globalIds: readonly number[];
+  globalIds: () => readonly number[];
   clock: Clock;
   logger: Logger;
 }
@@ -401,7 +401,7 @@ export class NotionView {
     const found = await store.findRegisterPersonByContact({ telegramId: userId });
     const entry = found?.telegramId === userId && !found.telegramIdByUsername ? found : null;
     const own = await registeredCountry(entry, store);
-    const all = entry?.country === 'Global' || globalIds.includes(userId);
+    const all = entry?.country === 'Global' || globalIds().includes(userId);
     const branches = all ? [...BRANCHES].sort((a, b) => Number(b === own) - Number(a === own)) : own === null ? [] : [own];
     return branches.filter((branch) => sources.some(({ workspace }) => workspace === branch));
   }

@@ -44,7 +44,7 @@ import type { QuestionFile, TurnQuestionFile } from '../questions/types';
 import type { QuestionSender } from '../questions/sender';
 import { changeQuestion, draftQuestion, listQuestions, QUESTION_UNCHECKED } from '../questions/tools';
 import { latestNotes, noteByVersion } from '../patchNotes';
-import type { People, Person } from '../people';
+import type { NamedPerson, People } from '../people';
 import type { MeantCard } from '../services/corrections';
 import type { ActionService, CardQuestion, CardUnderChange, Placement, ReplacedCard, SentCard, HalfMade } from '../services/actions';
 import type { CardEnd } from '../services/cardEnd';
@@ -168,7 +168,7 @@ export type FileTurn = 'replied' | 'other';
 /** An executive asking, and where their answer goes. */
 export interface ExecToolContext {
   tier: 'exec';
-  asker: Person;
+  asker: NamedPerson;
   placement: Placement;
   /** The conversation of the private chat the question came from; null for the main chat and for a group. A thread's search reads private messages of it only, any other all of the person's; a message is forgotten or saved only from its own. */
   conversationId: ConversationId;
@@ -816,7 +816,7 @@ export interface ToolRunnerOptions {
   people: People;
   actions: ActionService;
   /** Who is the owner, a leader or an exec; absent, nobody's Linear access is changed. */
-  register?: Pick<AccessRegister, 'owner' | 'leaders' | 'exec'>;
+  register?: Pick<AccessRegister, 'owner' | 'leaders' | 'exec' | 'positions'>;
   /** The people register behind find_people and update_person. */
   store: Store;
   /** Telegram API for the status round messages posted into topics. */

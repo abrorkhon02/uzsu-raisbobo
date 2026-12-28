@@ -9,6 +9,7 @@ import type { QuestionRole } from './rules';
  * for a check before something is sent or shown.
  */
 export async function questionRole(access: Access, userId: number, { fresh = true }: { fresh?: boolean } = {}): Promise<QuestionRole | null> {
+  if (access.register.positions?.suspended(userId) === true) return null;
   const decision = access.forDecision();
   const tier = await decision.provenTier(userId, { fresh });
   if (tier === null) return null;

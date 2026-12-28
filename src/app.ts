@@ -66,7 +66,10 @@ import type { People } from './people';
 import { createReminders, type Reminders, type RemindersOptions } from './reminders/app';
 import { LinearUsers } from './reminders/dueReads';
 import { withShownLabels } from './linear/identifier';
-import { homeTeam, NO_GROUPS } from './reminders/departments';
+import { PositionDesk } from './positions/desk';
+import { LivePositions } from './positions/live';
+import { homeTeam, NO_GROUPS, type DepartmentsConfig } from './reminders/departments';
+import { syncPrivateMenus } from './commandMenu';
 import { ActionService, type SavedRoutine } from './services/actions';
 import { confirmCards, type ConfirmOutcome, type PressedCards } from './services/confirmCards';
 import { LiveWork } from './bot/liveWork';
@@ -166,6 +169,8 @@ export interface AppOptions {
    * people.json plus the Superheroes group, as before the register.
    */
   register?: AccessRegister;
+  /** departments.json, which says in which country and team an exec stands. */
+  departments?: DepartmentsConfig | null;
   /** The validated mailbox map; absent when mail is off. */
   mailboxes?: readonly Mailbox[];
   /** Builds the read-only client of one mailbox; present with mailboxes. */
@@ -201,6 +206,13 @@ export interface App {
   recover: () => Promise<void>;
   /** The questions people send through Rais; main.ts schedules its tick. */
   questions: QuestionSender;
+  /** The register every right is read from: the files with the positions on top. */
+  register: AccessRegister;
+  positions: LivePositions;
+  /** Where positions are claimed, decided and ended. */
+  positionDesk: PositionDesk;
+  /** Writes the command menus of the execs of this moment and takes them back from everybody else. */
+  syncMenus: () => Promise<void>;
   /** One sweep: expire unanswered cards, end stranded actions, delete old actions and old member usage. */
   sweep: () => Promise<void>;
   /** Resolves when every answer in progress has finished. */
@@ -262,7 +274,7 @@ export function createApp(options: AppOptions): App {
   // Errors are logged by class and code only; the update is never logged.
   bot.catch((error) => logError(logger, error.error, 'update_failed'));
 
-  const register =
+  const files =
     options.register ??
     fallbackRegister({
       people: options.people,
@@ -270,7 +282,11 @@ export function createApp(options: AppOptions): App {
       ...(options.briefTelegramId === undefined ? {} : { briefTelegramId: options.briefTelegramId }),
       mailboxes: options.mailboxes ?? null,
     });
+  // Everything that asks who has which rights asks this register, never the one of the files.
+  const positions = new LivePositions({ files, people: options.people, departments: options.departments ?? null, store: options.store, clock, logger });
+  const { register } = positions;
   const access = new Access({ api: bot.api, people: options.people, register, clock, logger });
+  const positionDesk = new PositionDesk(positions, { byFiles: (userId) => positions.byFiles(userId), execNow: (userId) => access.execGroupCountries(userId) }, clock);
   // The one authority over who receives answer content; every answer path is handed this instance.
   const memory = new ChatMemory({
     store: options.store,
@@ -571,7 +587,7 @@ export function createApp(options: AppOptions): App {
         mayUse: (userId: number) =>
           register.on
             ? settled((rule) => rule.useStatus(userId, { fresh: true }))
-            : Promise.resolve(options.people.byTelegramId(userId) ? 'allowed' : 'denied'),
+            : Promise.resolve(options.people.byTelegramId(userId) && register.exec.includes(userId) ? 'allowed' : 'denied'),
         inChat: (userId: number, chatId: number) => access.probeMember(userId, chatId),
         details,
         // Without config/access.json the reminders keep their people.json rules.
@@ -587,7 +603,7 @@ export function createApp(options: AppOptions): App {
     : null;
 
   const tasks = { linear: options.linear, users: options.linearUsers ?? new LinearUsers([options.linear], clock), people: options.people, doneStateName: options.doneStateName };
-  const notionView = options.notionSources === undefined ? null : new NotionView({ sources: options.notionSources, store: options.store, globalIds: (register.globalRoles ?? []).map(({ telegramId }) => telegramId), clock, logger });
+  const notionView = options.notionSources === undefined ? null : new NotionView({ sources: options.notionSources, store: options.store, globalIds: () => (register.globalRoles ?? []).map(({ telegramId }) => telegramId), clock, logger });
   const mentions = new Mentions({ store: options.store, access, tasks, clock, ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}), ...(notionView ? { pages: notionView } : {}) });
   const lock = new KeyedLock();
   const recaps =
@@ -701,6 +717,26 @@ export function createApp(options: AppOptions): App {
   bot.use(messages.composer);
 
   let sweeping: Promise<unknown> = Promise.resolve();
+  let menus: Promise<void> | null = null;
+  /** One at a time, each from the execs of its moment, so that an older list is never written last. */
+  const syncMenus = (): Promise<void> => {
+    menus = (menus ?? Promise.resolve()).then(async () => {
+      await syncPrivateMenus(bot.api, logger, {
+        exec: register.exec,
+        brief: register.brief,
+        former: positions.former,
+        reminders: reminders?.mode === 'all',
+        ...(options.ideasOwner == null ? {} : { ideasOwner: options.ideasOwner }),
+        feedback: options.feedback !== undefined,
+        ...(options.calendar ? { calendarAdmin: options.calendar.settings.adminTelegramId } : {}),
+      }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
+    });
+    return menus;
+  };
+  // Before the first call, at the start, nothing is known to be shown.
+  positions.onExecChange(() => {
+    if (menus !== null) background(syncMenus);
+  });
   const sweep = (): Promise<void> => {
     const result = sweeping.then(async () => {
       access.evictExpired();
@@ -743,7 +779,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
+    bot, register, positions, positionDesk, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
     answerDeps: { questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

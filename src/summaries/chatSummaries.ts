@@ -209,7 +209,8 @@ export async function resolveSummaryTarget(
 export async function loadSummaryRoles(store: Pick<Store, 'findRegisterPersonByContact' | 'listStructureRoles'>, register: AccessRegister, askerId: number): Promise<AskerRole[]> {
   const person = await store.findRegisterPersonByContact({ telegramId: askerId });
   const roles: AskerRole[] = [];
-  if (person !== null) {
+  // A Structure page still names somebody whose position was taken.
+  if (person !== null && register.positions?.lapsed(askerId) !== true) {
     const stored = await store.listStructureRoles();
     for (const role of stored) {
       if (role.registerPersonId !== person.id) continue;

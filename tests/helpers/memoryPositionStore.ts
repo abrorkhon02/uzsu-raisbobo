@@ -15,11 +15,15 @@ export class MemoryPositionStore implements PositionStore {
     return Promise.resolve(structuredClone([...this.rows.values()].filter((row) => row.userId === userId)));
   }
 
-  locked<T>(_userIds: readonly number[], work: (positions: PositionWrites) => Promise<T>): Promise<T> {
+  all(): Promise<Position[]> {
+    return Promise.resolve(structuredClone([...this.rows.values()]));
+  }
+
+  locked<T>(_userIds: readonly number[] | 'all', work: (positions: PositionWrites) => Promise<T>): Promise<T> {
     return this.lock.run('all', async () => {
       const before = structuredClone(this.rows);
       try {
-        return await work({ find: (id) => this.find(id), of: (userId) => this.of(userId), add: (position) => this.add(position), change: (id, change) => this.change(id, change) });
+        return await work({ find: (id) => this.find(id), of: (userId) => this.of(userId), all: () => this.all(), add: (position) => this.add(position), change: (id, change) => this.change(id, change) });
       } catch (error) {
         this.rows = before;
         throw error;

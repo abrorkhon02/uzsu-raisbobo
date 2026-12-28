@@ -487,6 +487,8 @@ enum PositionSource {
 enum PositionEnd {
   replaced
   removed
+  promoted
+  unlisted
 }
 
 /** A position of a Telegram account, claimed, decided or ended; never deleted. Its checks and the unique indexes for one open claim and one confirmed row per place are in the migration. */

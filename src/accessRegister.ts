@@ -98,6 +98,24 @@ export interface MemorySettings {
   exclude: readonly number[];
 }
 
+/** What the confirmed and ended positions say beyond the lists of the register. */
+export interface RegisterPositions {
+  /** The countries whose exec groups make an exec one, null for every group; empty for somebody who is no exec. */
+  execIn(userId: number): readonly GroupBranch[] | null;
+  /** Whether the files make them an exec, as opposed to a claimed position alone. */
+  execByFiles(userId: number): boolean;
+  /** The countries of their leading positions from claims. */
+  claimedIn(userId: number): readonly GroupBranch[];
+  /** Somebody whose last position was taken: an exec group gives them nothing any more. */
+  lapsed(userId: number): boolean;
+  /** An exec of the files or of a position who is none now, because a position was taken. */
+  taken(userId: number): boolean;
+  /** Rights from a claimed position rest because the table could not be read: who they are is not known now. */
+  suspended(userId: number): boolean;
+  /** What an exec whom people.json does not list is called. */
+  name(userId: number): string;
+}
+
 /** The resolved register: validated, with defaults applied. */
 export interface AccessRegister {
   /** True when config/access.json exists; false for the fallback. */
@@ -120,6 +138,8 @@ export interface AccessRegister {
   leaders?: readonly Leader[];
   /** Global roles for chat summaries, matched by Telegram id at request time. */
   globalRoles?: readonly GlobalRole[];
+  /** Absent in the register of the files alone. */
+  positions?: RegisterPositions;
 }
 
 export interface AccessRegisterOptions {
@@ -337,7 +357,7 @@ const FLAG = { DE: '🇩🇪', UK: '🇬🇧' } as const;
  * is escaped.
  */
 export function accessSummary(register: AccessRegister, people: People, membersToday: number | null): string {
-  const name = (id: number): string => escapeHtml(people.byTelegramId(id)?.name ?? 'unknown');
+  const name = (id: number): string => escapeHtml(people.byTelegramId(id)?.name ?? register.positions?.name(id) ?? 'unknown');
   const names = (ids: readonly number[]): string => (ids.length === 0 ? 'none' : ids.map(name).join(', '));
   const groups: string[] = [];
   for (const country of ['DE', 'UK'] as const) {

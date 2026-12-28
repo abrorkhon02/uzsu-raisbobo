@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { berlinDate, isIsoDate, type Clock, type IsoDate } from '../clock';
 import { singleLine } from '../text';
-import { isPlace, mayDecide, samePlace, type FileRanks, type PositionHolder } from './rules';
-import { MAX_POSITION_TITLE_CHARS, type Place, type Position, type PositionState, type PositionStore, type PositionWrites, type TitledPlace } from './types';
+import { belowOf, isPlace, mayDecide, samePlace, standing, type FileRanks, type PositionHolder } from './rules';
+import { MAX_POSITION_TITLE_CHARS, type Place, type Position, type PositionCountry, type PositionState, type PositionStore, type PositionWrites, type TitledPlace } from './types';
 
 /** What a decision needs to know from outside the table. */
 export interface PositionFacts {
+  /** What the files alone name somebody, never what follows from the positions. */
   byFiles(userId: number): FileRanks;
-  /** Whether the person is an exec at this moment, asked of Telegram past every cache; false when it could not be asked. */
-  execNow(userId: number): Promise<boolean>;
+  /** The countries whose exec groups the person is in at this moment, asked of Telegram past every cache; one that could not be asked is left out. */
+  execNow(userId: number): Promise<readonly PositionCountry[]>;
 }
 
 /** The place does not fit together, or the title is too long. */
@@ -37,7 +38,7 @@ function fitted(wish: TitledPlace): TitledPlace | Unfit {
   return { country: wish.country, team: wish.team, rank: wish.rank, title: title === '' ? null : title };
 }
 
-const holds = (positions: readonly Position[], place: Place): boolean => positions.some((position) => position.state === 'confirmed' && samePlace(position, place));
+const holds = (person: PositionHolder, place: Place): boolean => standing(person).some((position) => samePlace(position, place));
 
 /**
  * Where a position is claimed, decided and ended. A claim gives nothing. A decision looks its decider up first and then,
@@ -56,8 +57,9 @@ export class PositionDesk {
     const place = fitted(wish);
     if ('outcome' in place) return place;
     return this.store.locked([userId], async (positions) => {
-      const own = await positions.of(userId);
-      if (holds(own, place)) return { outcome: 'held' };
+      const person = await this.holder(positions, userId);
+      const own = person.positions;
+      if (holds(person, place)) return { outcome: 'held' };
       const open = own.find(({ state }) => state === 'claimed');
       if (open !== undefined && samePlace(open, place) && open.title === place.title) return { outcome: 'waiting', position: open };
       const at = this.clock();
@@ -115,8 +117,13 @@ export class PositionDesk {
     if (!isIsoDate(first) || first > today) return { outcome: 'since' };
     return this.decide(deciderId, id, 'claimed', wish === null ? [] : [wish], async (positions, claim, person) => {
       const place = wish ?? claim;
-      if (holds(person.positions, place)) return { outcome: 'held' };
-      const decided = { decidedBy: deciderId, decidedAt: this.clock() };
+      if (holds(person, place)) return { outcome: 'held' };
+      const at = this.clock();
+      // The same place from files that no longer name its holder makes room, and a lower one in the same team ends with this.
+      const unlisted = person.positions.filter((position) => position.state === 'confirmed' && samePlace(position, place));
+      for (const old of unlisted) await positions.change(old.id, { state: 'ended', endedBy: null, endedAt: at, endedWhy: 'unlisted' });
+      for (const lower of belowOf(place, person.positions)) await positions.change(lower.id, { state: 'ended', endedBy: deciderId, endedAt: at, endedWhy: 'promoted' });
+      const decided = { decidedBy: deciderId, decidedAt: at };
       const confirmed = { ...decided, state: 'confirmed', since: first } as const;
       if (samePlace(place, claim) && place.title === claim.title) {
         await positions.change(id, confirmed);
@@ -139,11 +146,12 @@ export class PositionDesk {
   ): Promise<T | NotDecided> {
     const seen = await this.store.find(id);
     if (seen?.state !== state) return { outcome: 'gone' };
-    if (!(await this.facts.execNow(deciderId))) return { outcome: 'refused' };
+    const inExecGroupsOf = await this.facts.execNow(deciderId);
+    if (inExecGroupsOf.length === 0) return { outcome: 'refused' };
     return this.store.locked([deciderId, seen.userId], async (positions) => {
       const position = await positions.find(id);
       if (position?.state !== state) return { outcome: 'gone' };
-      const decider = await this.holder(positions, deciderId);
+      const decider = { ...(await this.holder(positions, deciderId)), inExecGroupsOf };
       const person = await this.holder(positions, position.userId);
       if (!mayDecide(decider, person, [position, ...further])) return { outcome: 'refused' };
       return work(positions, position, person);

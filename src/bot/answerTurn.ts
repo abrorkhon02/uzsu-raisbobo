@@ -17,7 +17,7 @@ import { drawnFromChats, joinOrigins, newDecision, openAnswerPage, oneGroup, ori
 import type { ShownNoteChange } from '../notes/types';
 import type { Mentions, ReadPicks, ShownPick } from '../mentions/mentions';
 import { samePicks } from '../mentions/picks';
-import type { Person } from '../people';
+import type { NamedPerson } from '../people';
 import { resolveSkill, type ResolvedSkill } from '../skills/resolve';
 import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, MentionPick, NewConversation, PageOrigin, PageQuote, PageTier, StoredSource } from '../store/types';
 import type { RoutinePayload } from '../tools/actions';
@@ -293,7 +293,7 @@ export type AnswerTurnResult =
    */
   | { kind: 'failed'; rank: AnswerRank; error: unknown };
 
-type Path = { tier: 'exec'; person: Person } | { tier: 'member'; officer: boolean };
+type Path = { tier: 'exec'; person: NamedPerson } | { tier: 'member'; officer: boolean };
 
 const pathRank = (path: Path): AnswerRank => (path.tier === 'exec' ? 'exec' : path.officer ? 'officer' : 'member');
 
