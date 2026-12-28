@@ -144,9 +144,9 @@ export class InviteService {
       const ends = disowned.length > 0 || (await groups.isIn(group.chatId, takenBy!)) === true;
       if (!ends || !(await groups.revoke(group))) return;
     }
-    await store.positionInvites.holdGroup(inviteId, null);
-    // They may have come in up to now, which the notice has to say.
+    // They may have come in up to now, which the notice has to say. Before the link is forgotten, so that a stop between the two loses neither.
     for (const { claimId, inviter } of disowned) await store.positionRequests.drew(claimId!, inviter, null);
+    await store.positionInvites.holdGroup(inviteId, null);
   }
 
   /** The invites whose "Not them" ends the link of this one: of the same person in the same team, and so the same group, said after this one gave its position. */
@@ -181,7 +181,7 @@ export class InviteService {
     const invite = await store.positionInvites.find(inviteId);
     if (invite === null || invite.inviter !== userId || invite.claimId === null) return 'refused';
     // A press proves that a message arrived whose end was unknown.
-    await store.positionRequests.noticeSent(invite.claimId, userId, messageId, 0);
+    await store.positionRequests.noticeSent(invite.claimId, userId, messageId, null);
     let press: InvitePress = 'refused';
     if ((await access.freshTier(userId)).kind === 'exec') {
       // Together with the way into the group, so that no link is made for them beside it.

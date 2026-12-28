@@ -8,7 +8,7 @@ import type { InviteService } from './inviteService';
 /** `/start` with something as long as a code, cut or whole; every other `/start` is not about an invite. */
 const START = /^\/start(?:@(\w+))?\s+([A-Za-z0-9_-]{16,64})\s*$/;
 /** A whole code after `/start` anywhere in a text, or in a link to the bot or to the form, also a link written inside the address of the share sheet. What follows does not count: a mark of the text, as "_", may stand right behind it. */
-const CODES = /(\/start(?:@\w+)?\s+|[?&]start=|%3[Ff]start%3[Dd]|[#&?]invite=)([A-Za-z0-9_-]{43})/g;
+const CODES = /(\/start(?:@\w+)?\s+|(?:[?&]|%3f|%26)start(?:=|%3d)|(?:[#&?]|%23|%26|%3f)invite(?:=|%3d))([A-Za-z0-9_-]{43})/gi;
 
 /** Covers every code in the texts and links of a message, from Telegram or from the app, at its length, so that the marks of the text still fit. */
 export function coverCodes<T>(value: T): T {

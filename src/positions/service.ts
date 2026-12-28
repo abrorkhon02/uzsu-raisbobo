@@ -633,7 +633,11 @@ export class PositionService {
       const lost = error instanceof GrammyError && (error.error_code === 400 || error.error_code === 403);
       if (!notModified(error)) logError(logger, error, 'position_edit_failed');
       // An edit may be made twice, so all but a message that is gone is tried again.
-      if (!lost && !notModified(error)) return;
+      if (!notModified(error)) {
+        if (!lost) return;
+        drawn ??= 0;
+        open = null;
+      }
     }
     await store.positionRequests.drew(claimId, recipient, drawn);
     if (open !== null) await this.overtaken(open);

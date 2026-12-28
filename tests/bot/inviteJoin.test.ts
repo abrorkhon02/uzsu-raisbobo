@@ -156,9 +156,10 @@ describe('/start with an invite', () => {
     await h.send(groupText(LENA, GROUP_ID, `invitation https://t.me/${BOT_INFO.username}?start=${code}`));
     await h.send(groupText(LENA, GROUP_ID, `invitation https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${BOT_INFO.username}?start=${code}`)}`));
     await h.send(groupText(LENA, GROUP_ID, `invitation https://rais.example/app/details#invite=${code}`));
+    await h.send(groupText(LENA, GROUP_ID, `invitation /Start ${code} or https://t.me/share/url?url=${encodeURIComponent(`https://rais.example/app/details#invite=${code}`)}`));
     await h.app.idle();
     const kept = await h.rawStore.searchChatMessages({ chatIds: [GROUP_ID, LENA.id], privateRows: 'all', terms: ['invitation', 'start'], match: 'any', since: new Date(0), limit: 50, includeExecRows: true });
-    expect(kept).toHaveLength(3);
+    expect(kept).toHaveLength(4);
     expect(JSON.stringify(kept)).toContain('invitation');
     expect(JSON.stringify(kept)).not.toContain(code);
     expect(h.logs.join('')).not.toContain(code);
@@ -490,6 +491,20 @@ describe('the group of the team', () => {
     expect(h.logs.join('')).not.toContain('+group');
   });
 
+  it('says who came in also when a stop comes while the link is forgotten', async () => {
+    const { h, id } = await shown();
+    for (let i = 0; i < 2; i += 1) h.tg.failNext('revokeChatInviteLink', 500, 'Internal Server Error');
+    await press(h, LENA, first(h, LENA), 'Not them');
+    await tick(h);
+    expect(first(h, LENA).text).toBe('Umid R\nJoined as IT officer · Germany\n\nTelegram: @umid_r\nStatus: Not them');
+    h.tg.setStatus(IT_GROUP, UMID.id, 'member');
+    vi.spyOn(h.rawStore.positionRequests, 'drew').mockRejectedValueOnce(new Error('stopped'));
+    await h.app.invites.tick();
+    await tick(h);
+    await tick(h);
+    expect([await heldGroup(h, id), first(h, LENA).text.includes('Group: Remove from IT Germany')]).toEqual([null, true]);
+  });
+
   it('is left out of the notice while Telegram does not say who is in it or what Rais may do there, and the notice is written again until it does', async () => {
     const started = await start();
     const { h } = started;
@@ -750,6 +765,32 @@ describe('after joining', () => {
     expect(h.tg.textsTo(LENA.id)[0]).toContain(EMAIL);
     await tick(h);
     expect([first(h, LENA).text.includes(EMAIL), labels(first(h, LENA))]).toEqual([false, []]);
+  });
+
+  it('writes a notice of unknown arrival again when its press is stopped half way', async () => {
+    const started = await start();
+    const { h } = started;
+    const { code, id } = await invited(h);
+    h.tg.failNext('sendMessage', 500, 'Internal Server Error', LENA.id);
+    await call(started, 'save', UMID, { invite: code, ...FORM });
+    await tick(h);
+    expect(await h.rawStore.positionRequests.staleNotices()).toEqual([]);
+    vi.spyOn(h.app.inviteDesk, 'notThem').mockRejectedValueOnce(new Error('stopped'));
+    await expect(h.app.invites.press({ userId: LENA.id, messageId: 77 }, id, 'notThem')).rejects.toThrow('stopped');
+    expect(await h.rawStore.positionRequests.staleNotices()).toMatchObject([{ recipient: LENA.id, messageId: 77 }]);
+  });
+
+  it('gives up a notice whose message is gone, also while Telegram does not say who is in the group', async () => {
+    const started = await start();
+    const { h } = started;
+    const { code } = await invited(h);
+    h.tg.silent.add(`${IT_GROUP}:${UMID.id}`);
+    await call(started, 'save', UMID, { invite: code, ...FORM });
+    await tick(h);
+    expect(await h.rawStore.positionRequests.staleNotices()).toHaveLength(1);
+    h.tg.markGone(LENA.id, h.tg.messagesTo(LENA.id)[0]!.messageId!);
+    await tick(h);
+    expect(await h.rawStore.positionRequests.staleNotices()).toEqual([]);
   });
 
   it('refuses a press of an inviter who lost the right', async () => {
