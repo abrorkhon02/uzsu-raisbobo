@@ -89,10 +89,10 @@ export async function startChatServer(options: ChatServerOptions): Promise<Start
 }
 
 /** initData as Telegram signs it for the Mini App, issued a minute before the harness clock. */
-export function signed(h: Harness, userId: number, token = TOKEN): string {
+export function signed(h: Harness, userId: number, token = TOKEN, username?: string): string {
   const fields: Record<string, string> = {
     auth_date: String(Math.floor(h.now.value.getTime() / 1000) - 60),
-    user: JSON.stringify({ id: userId, first_name: 'Webuser' }),
+    user: JSON.stringify({ id: userId, first_name: 'Webuser', ...(username === undefined ? {} : { username }) }),
   };
   const check = Object.keys(fields)
     .sort()

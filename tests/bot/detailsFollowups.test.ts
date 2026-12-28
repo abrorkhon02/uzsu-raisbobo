@@ -307,6 +307,50 @@ async function greeting(options: HarnessOptions = {}): Promise<Harness> {
   return h;
 }
 
+describe('the request for a position', () => {
+  const POSITION = 'Add your position so it can be confirmed.';
+  /** A form from before it asked for a position to confirm. */
+  const oldForm = (h: Harness, id: number): Promise<void> => h.rawStore.saveMemberDetails({ telegramId: id, fullName: `Person ${id}`, email: `person${id}@example.org`, position: 'Helper', now: h.now.value });
+
+  it('follows the next answer to a person with a stored form once, over all chats and for good', async () => {
+    const h = await bot();
+    await oldForm(h, TG.bek.id);
+    h.model.script(text('One.'), text('Two.'), text('Three.'));
+
+    await h.send(privateText(TG.bek, 'one?'));
+    await h.send(groupText(TG.bek, GROUP_ID, `${BOT_MENTION} two?`));
+    later(h, 30 * DAY);
+    await h.send(privateText(TG.bek, 'three?'));
+
+    // The question was answered at once: a stored form holds nothing back.
+    expect(h.tg.textsTo(TG.bek.id)).toEqual(['One.', POSITION, 'Three.']);
+    expect(buttonsOf(h, TG.bek.id, 1)).toEqual([{ text: 'Add your position', webApp: FORM }]);
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['Two.']);
+  });
+
+  it('is a link in a group', async () => {
+    const h = await bot();
+    await oldForm(h, TG.bek.id);
+    h.model.script(text('One.'));
+    await h.send(groupText(TG.bek, GROUP_ID, `${BOT_MENTION} one?`));
+    expect(h.tg.textsTo(GROUP_ID)).toEqual(['One.', POSITION]);
+    expect(buttonsOf(h, GROUP_ID, 1)).toEqual([{ text: 'Add your position', url: LINK }]);
+  });
+
+  it('goes neither to the owner nor to somebody who claimed one', async () => {
+    const h = await bot();
+    await oldForm(h, TG.amina.id);
+    await h.app.positionService.sent(TG.bek.id, { fullName: 'Bek', email: 'bek@example.org', position: 'IT officer', username: null }, { country: 'DE', team: 'it', rank: 'officer', title: null });
+    await h.app.idle();
+    h.model.script(text('One.'), text('Two.'));
+    await h.send(privateText(TG.amina, 'one?'));
+    await h.send(privateText(TG.bek, 'two?'));
+    // The first message to the owner is the card about the claim.
+    expect(h.tg.textsTo(TG.amina.id).slice(1)).toEqual(['One.']);
+    expect(h.tg.textsTo(TG.bek.id)).toEqual(['Two.']);
+  });
+});
+
 describe('the welcome of newcomers', () => {
   const join = (who: ReturnType<typeof user>, chatId = GROUP_ID): Update => chatMemberUpdate(chatId, who, 'left', 'member');
 

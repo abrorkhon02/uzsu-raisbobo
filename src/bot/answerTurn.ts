@@ -17,6 +17,7 @@ import { drawnFromChats, joinOrigins, newDecision, openAnswerPage, oneGroup, ori
 import type { ShownNoteChange } from '../notes/types';
 import type { Mentions, ReadPicks, ShownPick } from '../mentions/mentions';
 import { samePicks } from '../mentions/picks';
+import type { PositionService } from '../positions/service';
 import type { NamedPerson } from '../people';
 import { resolveSkill, type ResolvedSkill } from '../skills/resolve';
 import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, MentionPick, NewConversation, PageOrigin, PageQuote, PageTier, StoredSource } from '../store/types';
@@ -54,6 +55,8 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
 }
 
 export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberPage' | 'pages' | 'spend' | 'transcribe' | 'work' | 'brief' | 'briefRecipients'> & {
+  /** Claims and decides positions, and says what the app shows of them. */
+  positionService: PositionService;
   /** The Berlin hour the morning brief comes at, which the app shows. */
   briefHour?: number;
   /** What finds a person's open Linear tasks, for the Settings page. */

@@ -12,6 +12,7 @@ import { isPageId, pageEnd } from '../pages/answerPages';
 import { namesIn, verifyInitData } from '../pages/initData';
 import { mayOpenPage, openAnswerPage, type PageGate, type PageReads } from '../pages/pageAccess';
 import type { AnswerPage, Store } from '../store/types';
+import { POSITION_ACTIONS } from './positionCalls';
 import { ROUTINE_ACTIONS } from './routineCalls';
 import { SETTINGS_ACTIONS } from './settingsCalls';
 import { LINK_ACTIONS } from './linkCalls';
@@ -274,7 +275,7 @@ type RawAction = 'upload' | 'voice';
 
 const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', ...ROUTINE_ACTIONS, ...SETTINGS_ACTIONS, ...TASK_ACTIONS, ...PAGE_ACTIONS, ...LINK_ACTIONS, ...QUESTION_ACTIONS, 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', ...ROUTINE_ACTIONS, ...SETTINGS_ACTIONS, ...TASK_ACTIONS, ...PAGE_ACTIONS, ...LINK_ACTIONS, ...QUESTION_ACTIONS, ...POSITION_ACTIONS, 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | RawAction | 'feedback' | null {
@@ -350,7 +351,7 @@ async function chatApiReply(action: ChatAction, request: IncomingMessage, chat: 
   const { userId } = call;
   // A header, so that the body of a send stays what every page version sends.
   const fields = action === 'send' && request.headers['x-mention-line'] === '1' ? { ...call.fields, mentionLine: true } : call.fields;
-  return outcomeReply(await api.handle(action, userId, fields), userId);
+  return outcomeReply(await api.handle(action, userId, fields, namesIn(call.fields.initData as string).username), userId);
 }
 
 /**
@@ -445,7 +446,7 @@ async function detailsApiReply(action: DetailsAction, request: IncomingMessage, 
   const call = await signedCall(request, chat, limiter);
   if ('reply' in call) return call;
   const { userId } = call;
-  const outcome = await detailsCall(chat.answer, action, userId, call.fields);
+  const outcome = await detailsCall(chat.answer, action, userId, call.fields, namesIn(call.fields.initData as string).username);
   if (outcome.kind === 'refused') return { reply: jsonReply(403, NOT_AVAILABLE_BODY), userId };
   if (outcome.kind === 'invalid') return { reply: jsonReply(422, { fields: outcome.fields }), userId };
   return { reply: jsonReply(200, outcome.body), userId };

@@ -30,7 +30,7 @@ export async function linkClaim(deps: LinkDeps, claimId: string): Promise<Positi
 }
 
 async function tryLink(deps: LinkDeps, claimId: string): Promise<PositionLink> {
-  const { store, people } = deps;
+  const { store } = deps;
   const request = await store.positionRequests.find(claimId);
   if (request === null) return 'skipped';
   // A settled request holds no address any more, and its result stays.
@@ -39,15 +39,9 @@ async function tryLink(deps: LinkDeps, claimId: string): Promise<PositionLink> {
   if (position?.state !== 'confirmed') return 'skipped';
   const { userId } = position;
   const email = normalizeEmail(request.email);
-  if (people.byTelegramId(userId) !== undefined) return 'linked';
-  if (people.byEmail(email) !== undefined) return 'held';
-  if ((await store.listMemberDetails({ email })).some(({ telegramId }) => telegramId !== userId)) return 'two';
-
-  const accounts = await accountsOf(deps, email);
+  const accounts = await accountsFor(deps, userId, email);
   if (!Array.isArray(accounts)) return accounts;
-  if (accounts.some(({ own }) => own)) return 'held';
-  const first = accounts[0];
-  if (first === undefined) return 'none';
+  const first = accounts[0]!;
   const byOwner = deps.access.owner !== undefined && position.decidedBy === deps.access.owner;
   if (!byOwner && accounts.some(({ label }) => label === undefined || workspaceCountry(label) !== position.country)) return 'country';
 
@@ -55,8 +49,37 @@ async function tryLink(deps: LinkDeps, claimId: string): Promise<PositionLink> {
   return store.linkRegisterLinear({ telegramId: userId, positionId: position.id, email, linearIds: accounts.map(({ account }) => account.id), name, now: deps.clock() });
 }
 
+/** The accounts this person may be linked to by the address they typed, at least one; or why there are none. */
+async function accountsFor(deps: LinkDeps, userId: number, email: string): Promise<FoundAccount[] | 'linked' | 'held' | 'two' | 'none' | 'pending'> {
+  const { store, people } = deps;
+  if (people.byTelegramId(userId) !== undefined) return 'linked';
+  if (people.byEmail(email) !== undefined) return 'held';
+  if ((await store.listMemberDetails({ email })).some(({ telegramId }) => telegramId !== userId)) return 'two';
+  const accounts = await accountsOf(deps, email);
+  if (!Array.isArray(accounts)) return accounts;
+  if (accounts.some(({ own }) => own)) return 'held';
+  return accounts.length === 0 ? 'none' : accounts;
+}
+
+/** What Linear says of the address of an open claim, for whoever decides it. Nothing is written, and the link checks everything again. */
+export interface AddressFound {
+  state: 'found' | 'none' | 'two' | 'held' | 'pending';
+  /** The name of the account; null without one. */
+  name: string | null;
+}
+
+export async function findAddress(deps: LinkDeps & { store: Pick<Store, 'findRegisterPersonByContact'> }, userId: number, typed: string): Promise<AddressFound> {
+  const email = normalizeEmail(typed);
+  const accounts = await accountsFor(deps, userId, email);
+  if (accounts === 'linked') return { state: 'found', name: null };
+  if (!Array.isArray(accounts)) return { state: accounts, name: null };
+  const holder = await deps.store.findRegisterPersonByContact({ email });
+  if (holder !== null && holder.telegramId !== null && holder.telegramId !== userId) return { state: 'held', name: null };
+  return { state: 'found', name: accounts[0]!.account.name };
+}
+
 /** What the claim ended in: the claim itself, or the position confirmed in its place. */
-async function resulting(positions: PositionReads, claimId: string): Promise<Position | null> {
+export async function resulting(positions: PositionReads, claimId: string): Promise<Position | null> {
   const claim = await positions.find(claimId);
   if (claim?.state !== 'declined') return claim;
   return (await positions.of(claim.userId)).find(({ adjusts }) => adjusts === claimId) ?? null;

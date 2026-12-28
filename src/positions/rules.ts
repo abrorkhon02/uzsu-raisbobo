@@ -234,6 +234,19 @@ export const belowOf = (place: Place, positions: readonly Position[]): Position[
 export const covers = (position: Position, place: Place): boolean =>
   position.country === place.country && position.team === place.team && LEVEL[position.rank] >= LEVEL[place.rank];
 
+/** The highest of these places, the first of several; null for none. */
+export const highestOf = <T extends Place>(places: readonly T[]): T | null => places.reduce<T | null>((best, place) => (best === null || LEVEL[place.rank] > LEVEL[best.rank] ? place : best), null);
+
+/** Every place there is. */
+const PLACES: readonly Place[] = POSITION_COUNTRIES.flatMap((country): Place[] => [
+  { country, team: null, rank: 'leadership' },
+  ...POSITION_TEAMS.flatMap((team) => (['executive', 'officer', 'member'] as const).map((rank) => ({ country, team, rank }))),
+]);
+
+/** What a decider may confirm in place of a claim: every place they may give this person, who does not have it yet. */
+export const placesFor = (decider: PositionDecider, person: PositionHolder, claim: Place): Place[] =>
+  PLACES.filter((place) => mayDecide(decider, person, [claim, place]) && !standing(person).some((position) => covers(position, place)));
+
 /** Whether a place reaches another: the own country and a lower rank, and for an executive the own team. Everything Global is the owner's. */
 function reaches(from: Place, to: Place): boolean {
   if (to.country === 'Global' || from.country !== to.country || LEVEL[from.rank] <= LEVEL[to.rank]) return false;
