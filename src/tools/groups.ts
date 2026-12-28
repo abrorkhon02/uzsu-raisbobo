@@ -12,7 +12,7 @@ export const LOAD_TOOLS = 'load_tools';
 /** Loads the model may ask for in one turn; none of them costs a round of the step limit. */
 export const MAX_LOADS_PER_TURN = 3;
 
-export const TOOL_GROUPS = ['linear_lists', 'linear_changes', 'status', 'meetings', 'reminders', 'routines', 'polls', 'notion_edit', 'memory', 'details', 'mail', 'google_files', 'questions', 'code', 'about'] as const;
+export const TOOL_GROUPS = ['linear_lists', 'linear_changes', 'status', 'meetings', 'reminders', 'routines', 'polls', 'notion_edit', 'memory', 'details', 'mail', 'google_files', 'questions', 'invites', 'code', 'about'] as const;
 export type ToolGroup = (typeof TOOL_GROUPS)[number];
 
 /** The rules of each group for one tier; they travel with the group's tools. */
@@ -32,6 +32,7 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
   ask_chat_history: 'always',
   summarize_chat: 'always',
   find_people: 'always',
+  list_positions: 'always',
   list_issues: 'always',
   get_issue: 'always',
   // No word of a question tells that no tool does what is asked, so the offer to the developer never waits in a group.
@@ -106,6 +107,9 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
   list_questions: inGroup('questions', 'read the questions asked through Rais and their answers'),
   change_question: inGroup('questions', 'close, send again or withdraw a question'),
 
+  invite_person: inGroup('invites', 'invite somebody to UzSU in a position by a link'),
+  change_invite: inGroup('invites', 'withdraw such an invite or share it again'),
+
   read_google_file: inGroup('google_files', 'read a public Google Docs, Sheets or Slides link'),
   ask_code: inGroup('code', 'answer a question about source code'),
   whats_new: inGroup('about', 'tell what is new in Rais'),
@@ -131,6 +135,9 @@ const GROUP_WORDS: Partial<Record<ToolGroup, RegExp>> = {
   linear_changes: words(
     `${CHANGE_VERB}.{0,60}${ISSUE_KEY}|${ISSUE_KEY}.{0,60}(?<![\\p{L}\\p{N}])${CHANGE_VERB}|` +
       '(?:create|make|add|open|file) (?:an? |the |this |new |it )*(?:linear )?(?:task|issue|ticket)|assign (?!ed)|mark .{1,60} (?:as )?(?:done|canceled)|(?:move|set|change|push) (?:the |its )?(?:deadline|due date)|erstell\\p{L}* .{0,30}(?:aufgabe|ticket|issue)|mach\\p{L}* (?:daraus|das|dies\\p{L}*) .{0,30}(?:aufgabe|ticket|issue)|(?:созда|постав|заве)\\p{L}* .{0,30}(?:задач|тикет)|сделай(?:те)? (?:из )?это\\p{L}* .{0,30}(?:задач|тикет)|(?:vazifa|task|topshiriq)\\p{L}* .{0,30}(?:yarat|qo[\'ʻ’‘`]?sh|och)|(?:bundan|shundan) .{0,20}(?:vazifa|task|topshiriq)|вазифа\\p{L}* .{0,30}(?:ярат|қўш)|(?:бундан|шундан) .{0,20}вазифа',
+  ),
+  invites: words(
+    'invite .{1,80}(?<!\\p{L})as (?:an? |the |our |new )*(?:\\p{L}+ )?(?:officer|executive|exec|member|leader|leadership|deputy|secretary|head)(?!\\p{L})|invite links?(?!\\p{L})|(?:withdraw|revoke|cancel|share) .{0,40}invite(?! .{0,20}linear)|einladungslink|lade .{1,60} als .{0,40}(?:officer|executive|mitglied|leitung) .{0,20}ein(?!\\p{L})|пригласи\\p{L}* .{0,60}(?:офицер|экзек|руководител|участник)|ссылк\\p{L}*.{0,20}приглаш|taklif (?:havola|link)',
   ),
   status: words('status rounds?|statusrunde|статус[- ]?раунд|(?:who|wer) .{0,30}(?:status round|statusrunde)|ask .{1,60} about (?:their|his|her) (?:tasks?|issues?)|status so[\'ʻ’‘`]?rov'),
   meetings: words(
@@ -188,6 +195,8 @@ export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup | null>> = {
   save_routine: 'routines',
   ask_people: 'questions',
   withdraw_question: 'questions',
+  invite_person: 'invites',
+  change_invite: 'invites',
   send_idea: null,
   meeting_create: 'meetings',
   meeting_update: 'meetings',

@@ -2,9 +2,9 @@
 // lie on top of Settings and read the call `skills`. Names and sentences reach them only as text nodes and labels, and
 // nothing of them is stored or logged.
 
-import { el, icon } from './common.js?v=2f7bc57fc039';
-import { movement } from './feedbackShared.js?v=c2370396022e';
-import { mount } from './markdown.js?v=bd8a839c7102';
+import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { movement } from './feedbackShared.js?v=6d6645595df5';
+import { mount } from './markdown.js?v=d7fb17a88e45';
 
 /** Each heading of What Rais can do with its glyph and the server's groups that stand under it. */
 const HEADINGS = [
@@ -95,7 +95,7 @@ function answerPage(spec, { root, behind, home, api, reduced, opened, moved, foc
 
   const treesOf = (what) => {
     if (what === 'loading') return [el('div', { class: 'mloading rlist', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...[0, 1, 2, 3].map(() => el('span', { class: 'msk' })))];
-    if (what === 'failed') return [el('div', { class: 'mcenter', role: 'alert' }, el('p', null, spec.failed), button('mb sec', 'sk-retry', ['Try again']))];
+    if (what === 'failed') return [el('div', { class: 'mcenter', role: 'alert' }, el('p', null, spec.failed), reloadButton({ 'data-action': 'sk-retry' }))];
     if (what === 'empty') return spec.none();
     return spec.trees(kept);
   };
@@ -161,12 +161,8 @@ function answerPage(spec, { root, behind, home, api, reduced, opened, moved, foc
     const target = event.target.closest('[data-action]');
     const name = target?.dataset.action;
     if (name === 'sk-back') close();
-    else if (name === 'sk-retry') {
-      failed = false;
-      draw();
-      title.focus({ preventScroll: true });
-      void read();
-    } else if (target !== null) {
+    else if (name === 'sk-retry') void reloading(target, read, () => title.focus({ preventScroll: true }));
+    else if (target !== null) {
       const id = target.dataset.id;
       // The row, or what stands in its place by the time the focus comes back.
       spec.press(kept, id, () => (control(name, id) ?? control('sk-new') ?? title).focus({ preventScroll: true }));

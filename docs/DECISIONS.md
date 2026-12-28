@@ -1512,11 +1512,77 @@ Rules out: anonymous answers, answers in groups, choices to tap (a poll does tha
 Status: built, 2026-12-28. Status of the decision: active.
 
 ### D-209 2026-12-28 Positions are confirmed in Rais, and leaving ends access
-Decision: a new person names country, team and position in the form. Whoever is above in the own country confirms, from a notice that links the Telegram account; the owner confirms everywhere. A claimed position gives nothing until then. When somebody leaves, the position, Rais's features and the Linear accounts of the country end. A page shows the whole structure with a way to write to each person.
+Decision: a new person names country, team and position in the form. Whoever is above confirms, from a notice that links the Telegram account; the owner confirms everywhere. A claimed position gives nothing until then. When somebody leaves, the position, Rais's features and the Linear accounts of the country end. A page shows the whole structure with a way to write to each person.
 Decided by: owner ("I can't be backfilling all the data all the time myself"), after a new executive filled in the form and Rais did not connect the Linear account.
-Status: drawing made, build not started. Status of the decision: active; who sees the page is open.
+Added by the owner on 2026-12-28 on the drawings:
+- The page is open to everybody with a confirmed position.
+- The notice has Adjust: whoever confirms corrects team and position, then confirms.
+- A drawn map of each branch and of all of UzSU stands beside the list.
+- A person's page shows team, country, since when and Message, and nothing more.
+- A person may have a picture, an uploaded photo or one of a set of avatars; without one the initials stay. A photo is made small (512 px square, WebP) in the page before it is sent, its place data and other hidden data are gone, and the server takes only a real picture. The same people see it as the page, never by a public address. The person changes or removes it at any time, it is gone at once when the position ends, and the owner and those who confirm can remove a picture that does not belong there. The pictures are kept in the database of Rais (about 40 KB each), which for this one use overrules that Rais keeps no pictures.
+Who decides, ruled by the owner on 2026-12-28. It replaces the rule of stage 1 that only the owner decides about Global places:
+- Strictly from top to bottom. Nobody decides about themselves, the own rank or above.
+- An executive decides below their own rank in the own team of the own country. The leadership of a branch decides everything below in that branch.
+- A Global executive decides below in the own Global team only, never in a branch. The Global chairperson decides everything below in Global and everything in every branch, its leadership included. The owner stays above all.
+- A claim goes to the nearest first: the executives of the team, the leadership of the branch, the Global chairperson, the owner. The next ones hear of it only where nobody before them can decide or be reached. The owner hears of a claim to be an executive of a branch together with its leadership.
+Rights as built in stage 1:
+- The database holds who has which position; `access.json`, `people.json` and `departments.json` stay as the first filling and the fallback. Today's people keep the rights they have. A claim gives nothing.
+- An ended position wins over the files, except for the owner.
+- A right from a claimed position, Linear of that country included, counts only while its holder is in an exec group of that country. In the exec chats of a country, a claim there counts through the exec group of that country alone.
+- When a position ends, the Structure page, the country in the register, summaries, Notion pages and Linear stop naming the person in that country, even while they hold a position elsewhere, and a new position there gives only what it says: a member or officer position brings back no executive right.
+- An ended position takes nothing beyond its own country, so a Global role of the files falls only with a Global position of its own team, and what the exec list alone gives falls only when no leading place of the files is left, a Global role counted.
+- While the table cannot be read, whoever would have other rights than in the last state read has no executive or officer right and is invited or changed in Linear by nobody but the owner, until a read works; the owner keeps every right.
+- After a change whose end is unknown, the people it touched have no more than the smaller of the states before and after it until a read works, the owner excepted.
+- Whoever's rights are uncertain keeps what the members group alone gives, since that never came from a position.
+- A position that ends while an action is already past its last check counts from the next check, exactly as leaving a Telegram group does today.
+- A start without the table fails.
+Ruled for the link to Linear:
+- A link that would give a person a register entry with a Structure role in another country is refused as held.
+- The same refusal holds when a Structure role matches that entry by its name alone.
+- Rais's own Linear account is linked to nobody, and its address is answered as held.
+- A Telegram id attached to an entry by a username alone gives no Linear rights.
+Ruled for the claim and its notice:
+- The teams are the five of today.
+- An executive cannot move a claim to another team; the leadership and the owner can.
+- Whoever can confirm is reminded after two days and the owner is told after seven. A claim never expires.
+- A person may make three claims in seven days. After "Not right" the same place cannot be claimed again for seven days.
+Ruled on the second review, 2026-12-28: an action already past its last check when a position ends (an invite, a Notion page, a task deletion, a question) is accepted to finish, and an uncertain person keeps plain member access from the members group.
+Status: built 2026-12-28, not released: the positions and the rights from them, the form, the notice with Confirm, Adjust and Not right, and the page. Ending access when somebody leaves is not built. Status of the decision: active.
 
 ### D-210 2026-12-28 Pace in the film and in the stickers
 Decision: movement of Mosh is slowed by about half in every scene, with steps, weight and rests, and touches what it is said to touch. Detail and a calm speed count before the message. For the scene with the parcels two moving versions are compared.
 Decided by: owner ("too fast even for a cat", "He's literally floating through space", "do not rush and speed up the things").
 Status: in work. Status of the decision: active.
+
+### D-211 2026-12-28 A People page with a list and a map
+Decision: the Mini App has one page of the whole structure, as a list and as a drawn map of each branch and of all of UzSU, with a way to write to each person on Telegram. A person's page shows team, country, since when and Message, and nothing more. On the computer's map the pictures and names of a team stand on one line.
+Decided by: owner, from the drawings ("overall, yes"; "the map looks good to me ... a bit boring, but it does the job"; "that's good enough ... Don't need anything else"; "The members aren't aligned here properly.").
+Overrules: the centred heads of the third drawing, on the computer. The layout on the phone stays.
+Rules out: further details on a person's page.
+Status: built, 2026-12-28, not released. Status of the decision: active.
+
+### D-212 2026-12-28 Pictures and avatars on the People page
+Decision: a person uploads an own photo or chooses an avatar. The avatars are painted pictures of Uzbek things and renders of the cat Mosh in several poses; dogs and cats are to be added. The rules of photos (size, hidden data, who sees them, removal) stand in D-209.
+Decided by: owner ("I like the drawings", with several different pictures of Mosh, a better tea bowl and teapot and more avatars; on the 26 drawn ones "really good"; then "definitely taking astra" for the painted set, and Mosh stays the 3D renders, "great because we're using the 3D object").
+Overrules: Rais keeps no pictures, for these small pictures only; and the drawn set of 26 vector avatars.
+Rules out: generated images of Mosh.
+Status: built, 2026-12-28, not released. 38 painted pictures, with dogs and cats, and 8 of Mosh are in the app. Status of the decision: active.
+
+### D-213 2026-12-28 Invites by a link that carries the position
+Decision: whoever stands above a place makes a link with a first name and that place, on the People page or by asking Rais in words. The person who opens it gives the rest in the form and holds the position without a further confirmation when the place is unchanged.
+Decided by: owner ("This works top to bottom in a strict way"; "Build the invite", on the drawing).
+- Strictly from top to bottom, by the same rule as confirming (D-209): an executive the own team, the leadership of a branch everything below in the branch, a Global executive the own Global team, the Global chairperson anybody.
+- A link works once, ends after seven days and can be withdrawn; at most 20 are open per person. It carries a random code only, stored as a hash.
+- "Share link" on an open invite makes a new link and ends the old one.
+- Each invite has one link at a time into the group of the team, for one person and one day; once the last is over, a new one can be made within the seven days after the joining. "Not them" revokes every such link of that person into that group, whichever invite it was made for, takes back the form the joining wrote, so that the right account can use the address, and puts back the form the person had before, if any. It names the group to remove the person from if they are in it. Rais removes nobody from a group.
+- "Not them" on the notice stays for as long as the position stands, seven days at most. The notice names the group to add the person to where Rais may not invite.
+In the chat: Rais answers who holds which position and what is vacant, in the private chat and the app only, with what the People page shows and the asker's own open invites. An invite, a new link and a withdrawal each wait on a card, on the person's own words alone. The link is in the button of that card and nowhere else. No tool confirms, adjusts or ends a position.
+Ruled for the sheet in the app: with more than one team to choose from, Team starts empty, so that nobody is invited into the first team by mistake.
+Overrules: only the owner decides about Global places (stage 1 of D-209), for confirming too.
+Rules out for now: many invites at once, Telegram groups made by Rais, a QR code for members.
+Status: built, 2026-12-28, not released. Status of the decision: active.
+
+### D-214 2026-12-28 A failed load shows one reload button
+Decision: where something could not be loaded, a round button with the reload icon stands in place of the words "Try again", the same everywhere in the app; the words stay as its name for screen readers.
+Decided by: owner, on a picture of the old button ("reload icon btn is enough").
+Status: built, 2026-12-28, not released. Status of the decision: active.

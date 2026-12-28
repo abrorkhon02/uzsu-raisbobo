@@ -2,8 +2,8 @@
 // thumbnails and the viewer, the address that opens another file outside the app, and the files chosen for an answer or
 // for a card while they go up. The server keeps no bytes, and the page only as long as it shows them.
 
-import { el, icon } from './common.js?v=2f7bc57fc039';
-import { fileRecord, goesAlong, MAX_FILES, metaLine, refusalLine, refusalOf, TEXT_FORMATS, trayItem, uploadLine, uuid } from './files.js?v=bedcff5934eb';
+import { el, icon } from './common.js?v=4c34d4c7f64a';
+import { fileRecord, goesAlong, MAX_FILES, metaLine, refusalLine, refusalOf, TEXT_FORMATS, trayItem, uploadLine, uuid } from './files.js?v=cfae48d0ae43';
 
 const PICTURE_ENDINGS = new Map([['png', 'PNG'], ['gif', 'GIF'], ['webp', 'WebP']]);
 

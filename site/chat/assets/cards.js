@@ -1,10 +1,10 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=ac8f291b155f';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=a027b730e2be';
 import { kit, rehome } from './draw.js?v=69b85c810ad8';
-import { ACCESS_DONE, iconOf, itemNodes, measure, metaOf, placeResults, sayOf, shortOf, yesOf } from './items.js?v=1a31bbb42a1e';
-import { linkAttributes, webAddress } from './links.js?v=f77ae4bfa27e';
-import { berlin, whenOf } from './routines.js?v=c26191dd7ce6';
+import { ACCESS_DONE, iconOf, itemNodes, measure, metaOf, placeResults, sayOf, shortOf, yesOf } from './items.js?v=bef54c6dbdc4';
+import { linkAttributes, webAddress } from './links.js?v=32f0c3e17614';
+import { berlin, whenOf } from './routines.js?v=b4a481aee919';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
 
 /** Taps are ignored while a card is on its way, so a double tap never answers the next one. */
@@ -47,7 +47,7 @@ const DONE = {
   add_comment: 'Comment added in Linear', linear_invite: 'Person added in Linear', save_fact: 'Saved to the knowledge base', forget_message: 'Message forgotten',
   update_person: 'People register updated', notion_create_page: 'Page saved in Notion', notion_append: 'Added to a Notion page', notion_remove_text: 'Removed from a Notion page', notion_change_text: 'Text changed on a Notion page', notion_update_property: 'Notion page changed',
   create_poll: 'Poll posted', close_poll: 'Poll closed', pin_message: 'Message pinned', unpin_message: 'Message unpinned', chat_reminder: 'Reminder set',
-  save_routine: 'Routine saved', ask_people: 'Question sent', withdraw_question: 'Question withdrawn', send_idea: 'Idea sent to the developer', meeting_create: 'Meeting added to Google Calendar', meeting_update: 'Meeting changed in Google Calendar', meeting_cancel: 'Meeting cancelled',
+  save_routine: 'Routine saved', invite_person: 'Invite link ready', change_invite: 'Invite link ready', ask_people: 'Question sent', withdraw_question: 'Question withdrawn', send_idea: 'Idea sent to the developer', meeting_create: 'Meeting added to Google Calendar', meeting_update: 'Meeting changed in Google Calendar', meeting_cancel: 'Meeting cancelled',
 };
 const TRIED = new Set(['done', 'failed', 'unconfirmed']);
 const PLACES = [[/Linear/, ' in Linear'], [/Notion/, ' in Notion'], [/meeting/i, ' in Google Calendar']];
@@ -56,8 +56,8 @@ const placeOf = (entries) => {
   const places = new Set(entries.map(({ what }) => PLACES.find(([pattern]) => pattern.test(what))?.[1] ?? ''));
   return places.size === 1 ? [...places][0] : '';
 };
-/** What the developer card sent, where it was not an idea, by what it was to do. */
-const SENT_TO_DEVELOPER = { 'Send this fault to the developer': 'Fault sent to the developer', 'Send this report to the developer': 'Report sent to the developer' };
+/** Where one kind of card does several things, the closing word by what it was to do. */
+const BY_WHAT = { 'Send this fault to the developer': 'Fault sent to the developer', 'Send this report to the developer': 'Report sent to the developer', 'Withdraw invite': 'Invite withdrawn' };
 /** What an invite did, as its result tells it. */
 const DID = { invited: 'Invited', added: 'Added', nothing: 'Nothing changed' };
 /** Whether all a card set out to do was so already. */
@@ -74,7 +74,7 @@ const wordOf = (item) => {
   const part = item.parts?.[0];
   const acts = [part, ...(part?.facts ?? [])].map((said) => said?.act).filter((act) => act !== undefined);
   if (item.kind === 'linear_invite' && acts.length > 0) return acts.includes('invite') ? 'Invited' : 'Added';
-  return SENT_TO_DEVELOPER[part?.what] ?? DONE[item.kind] ?? '1 action done';
+  return BY_WHAT[part?.what] ?? DONE[item.kind] ?? '1 action done';
 };
 /** "Malika, Rustam and Timur"; of more than three, the first two and how many more. */
 const namesOf = (names) => {
@@ -271,21 +271,24 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     if (item.state === 'waiting' || item.state === 'running' || item.state === 'left') {
       if (item.state === 'left' && !stepped(item)) return [stood(item, 'Left out', '', button('no bring', `bring-${key}`, {}, doc.createTextNode('Bring back')))];
       const chosen = (name) => (goes(entry) || isOut(entry) ? { 'aria-pressed': String(name === (goes(entry) ? 'yes' : 'no')) } : {});
-      const danger = yesOf(item.kind);
+      const danger = yesOf(item.kind, entry.part);
       const tick = (name) => (chosen(name)['aria-pressed'] === 'true' ? [svg('done', '16', '2.4', 'tick')] : []);
-      const yes = off(button(`yes${danger === undefined ? '' : ' danger'}`, `yes-${key}`, { ...chosen('yes'), ...(!skipping && busy ? { 'aria-busy': 'true' } : {}) }, ...tick('yes'), doc.createTextNode(sayOf(item.kind))), busy);
+      const yes = off(button(`yes${danger === undefined ? '' : ' danger'}`, `yes-${key}`, { ...chosen('yes'), ...(!skipping && busy ? { 'aria-busy': 'true' } : {}) }, ...tick('yes'), doc.createTextNode(sayOf(item.kind, entry.part))), busy);
       const no = off(button('no', `no-${key}`, { ...chosen('no'), ...(skipping ? { 'aria-busy': 'true' } : {}) }, ...tick('no'), doc.createTextNode('Skip')), busy);
       const told = item.notSkipped === true ? [words('p', { class: 'unskipped' }, `${NOT_SKIPPED}. ${SENTENCES.again[1]}.`)] : [];
       if (item.kind === 'save_routine') return [...told, routineButtons(item, key, busy, skipping)];
       return [...told, field(key, busy), make('div', { class: 'btns' }, yes, no), ...(stepped(item) ? [button('yes sendmarks', `marks-${key}`, {})] : [])];
     }
     if (isOut(entry)) return [outcome('skipped', 'dropped', 'Left out', '')];
+    if (item.state === 'done' && item.invite !== undefined) return [outcome('done', 'done', DONE[item.kind], ''), shareButton(item)];
     if (item.state === 'done' || item.state === 'skipped') return [outcome(item.state, markOf(item.state), item.state === 'done' ? (ACCESS_DONE[item.kind] ?? 'Done') : item.kind === 'save_routine' ? 'Closed' : 'Skipped', '')];
     const [word, small] = sentenceOf(item);
     if (item.state === 'failed' && item.again === true) return [stood(item, word, small, off(button('yes again1', `again-${key}`, {}, doc.createTextNode('Try again')), item.pending !== undefined))];
     if (item.state === 'failed' && item.asked !== true) return [stood(item, word, small, button('no ask-again', `ask-${key}`, {}, doc.createTextNode('Ask Rais again')))];
     return [outcome(item.state, markOf(item.state), word, small)];
   };
+  /** Opens the share sheet for an invite a press of this visit made. The link is held in memory and stands in no node. */
+  const shareButton = (item) => make('div', { class: 'btns' }, button('yes share', `share-${item.id}`, { 'data-id': item.id }, doc.createTextNode('Share link')));
   const outcome = (state, mark, word, small) =>
     make('div', { class: `outcome ${state}` }, make('span', { class: 'tile' }, svg(mark, '20')), make('span', {}, words('b', {}, word), ...(small === '' ? [] : [words('small', {}, small)])));
   const stood = (item, word, small, control) => make('div', { class: 'stood' }, outcome(item.state === 'left' ? 'skipped' : 'failed', markOf(item.state), word, small), control);
@@ -586,7 +589,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       done.hidden = !record.listOpen;
       record.card.replaceChildren(button('phead', 'closed', { 'aria-expanded': String(record.listOpen), ...bad }, ...head, chev()), done);
     }
-    record.card.append(...items.flatMap(noteOf));
+    record.card.append(...items.filter((item) => item.invite !== undefined).map(shareButton), ...items.flatMap(noteOf));
     record.card.setAttribute('class', `kard ask${items.length > 1 ? ' batch' : ''} closed`);
     for (const name of ['role', 'aria-roledescription', 'aria-label']) record.card.removeAttribute(name);
   };
@@ -806,7 +809,8 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     const item = entry?.card;
     const { id, part: key } = target.dataset;
     const row = key === undefined ? undefined : entriesOf(record.deck.items).find((one) => one.key === key);
-    if (has('phead')) {
+    if (has('share')) act.share(record.deck.items.find((one) => one.id === id).invite);
+    else if (has('phead')) {
       record.listOpen = inPlace(() => unfold(target, target.nextElementSibling));
       record.sig = signature(record);
     } else if (has('ask-again')) act.askAgain(id ?? item.id);

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import { berlinDate, type Clock } from '../clock';
-import { CANCEL_BUTTON, DO_IT_BUTTON, EDIT_BUTTON, SAVE_BUTTON, TRY_AGAIN_BUTTON, createButton, doButton, toast, updateIssuesStatus } from '../copy';
+import { CANCEL_BUTTON, DO_IT_BUTTON, EDIT_BUTTON, SAVE_BUTTON, TRY_AGAIN_BUTTON, createButton, doButton, inviteCard, toast, updateIssuesStatus } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { htmlToPlain } from '../format/html';
 import { filterLinks, filterPlainLinks, type LinkPolicy } from '../format/links';
@@ -11,6 +11,7 @@ import type { PageVerdict } from '../pages/pageAccess';
 import type { PendingAction, PendingKind, Store } from '../store/types';
 import { TELEGRAM_MAX_TEXT, visibleLength } from '../text';
 import { MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
+import { isInviteCard } from '../tools/positionSchemas';
 import type { PressResult } from './actions';
 import { endedFields, type EndedRow } from './cardEnd';
 import { batchProblemLines } from './updateIssues';
@@ -114,6 +115,7 @@ function pageRow(keyboard: InlineKeyboard, id: string, index: number, pages: num
 /** What the confirm button says: a list of Linear changes counts the steps the press runs, over all its pages. */
 function confirmLabel(payload: ActionPayload): string {
   if (payload.kind === 'save_routine') return SAVE_BUTTON;
+  if (isInviteCard(payload)) return payload.kind === 'change_invite' && payload.action === 'withdraw' ? inviteCard.withdrawYes : inviteCard.create;
   if (payload.kind !== 'linear_batch') return DO_IT_BUTTON;
   if (payload.main?.tried === true) return TRY_AGAIN_BUTTON;
   if (hasMainTask(payload)) return DO_IT_BUTTON;

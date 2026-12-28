@@ -385,11 +385,12 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
           const found = await ownTask(answer, userId, id);
           if (found === null) {
             // The main task of a task for several people is nobody's: whoever asked for it may delete it, and nothing else.
-            const asked = deletesTask(access, userId, rank, id) ? await deletion.question(userId, id) : null;
+            const asked = (await deletesTask(access, userId, rank, id)) ? await deletion.question(userId, id) : null;
             return asked === null ? REFUSED : ok(asked);
           }
           const { issue } = found;
-          const [{ states, labels, members }, below] = await Promise.all([choicesOf(issue.team.id), deletesTask(access, userId, rank, issue.id) ? countedSubTasks(issue.id) : undefined]);
+          const deletes = await deletesTask(access, userId, rank, issue.id);
+          const [{ states, labels, members }, below] = await Promise.all([choicesOf(issue.team.id), deletes ? countedSubTasks(issue.id) : undefined]);
           return ok({
             ...below,
             states,
@@ -453,7 +454,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
     task_delete: (userId, { id, subTasks }) =>
       admitted(access, userId, async (rank) => {
         if (!mayCall('task_delete', userId)) return { kind: 'limited' };
-        if (!isTaskId(id) || !deletesTask(access, userId, rank, id)) return REFUSED;
+        if (!isTaskId(id) || !(await deletesTask(access, userId, rank, id))) return REFUSED;
         if (typeof subTasks !== 'number' || !Number.isInteger(subTasks) || subTasks < 0) return BAD;
         return deleting.run(String(userId), async () => {
           try {

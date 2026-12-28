@@ -20,6 +20,9 @@ export interface Person {
   linearEmail: string;
 }
 
+/** What Rais may call an exec: the name and never an address, which only people.json proves. */
+export type NamedPerson = Omit<Person, 'linearEmail'>;
+
 /** A Telegram username, with or without the leading @. */
 export const TELEGRAM_USERNAME_PATTERN = /^@?[A-Za-z0-9_]{4,32}$/;
 
@@ -53,6 +56,9 @@ const peopleSchema = z
       names.add(key);
     });
   });
+
+/** Whether a name from elsewhere keeps the rules people.json holds its names to; names go into prompts. */
+export const isPersonName = (name: string): boolean => personSchema.shape.name.safeParse(name).success;
 
 export function normalizeName(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase();

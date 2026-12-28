@@ -1,5 +1,5 @@
 import { berlinDate, berlinDayStart, type Clock } from '../clock';
-import type { PendingKind, Store } from '../store/types';
+import type { PendingKind, RegisterPerson, Store } from '../store/types';
 import type { LinearClient, UserTeams } from './types';
 
 /** How long the teams of one Linear user are trusted without asking Linear again. */
@@ -79,6 +79,11 @@ export interface OfficerScopesOptions {
   clock: Clock;
 }
 
+/** The Linear id of a person's own register entry; none for a Telegram id that a username alone attached. */
+export function linkOf(entry: RegisterPerson | null, telegramId: number): string | null {
+  return entry === null || entry.telegramId !== telegramId || entry.telegramIdByUsername ? null : entry.linearId;
+}
+
 /**
  * Resolves an officer's Linear teams: Telegram id -> register entry ->
  * `linear_id` -> the teams of that Linear user, cached per Linear user for
@@ -93,7 +98,7 @@ export class OfficerScopes {
   /** Whether the person's register entry carries a Linear id; makes no Linear call. */
   async linked(telegramId: number): Promise<boolean> {
     const person = await this.options.store.findRegisterPersonByContact({ telegramId });
-    return person !== null && person.telegramId === telegramId && person.linearId !== null;
+    return linkOf(person, telegramId) !== null;
   }
 
   /**
@@ -103,8 +108,9 @@ export class OfficerScopes {
    */
   async forTelegram(telegramId: number, options: { fresh?: boolean } = {}): Promise<OfficerScope | null> {
     const person = await this.options.store.findRegisterPersonByContact({ telegramId });
-    if (person === null || person.telegramId !== telegramId || person.linearId === null) return null;
-    const teams = await this.teamsOf(person.linearId, options.fresh === true);
+    const linearId = linkOf(person, telegramId);
+    if (person === null || linearId === null) return null;
+    const teams = await this.teamsOf(linearId, options.fresh === true);
     if (teams === null) return null;
     return { name: person.name, email: teams.user.email, teamIds: new Set(teams.teamIds) };
   }

@@ -465,6 +465,155 @@ model QuestionPerson {
   @@map("question_people")
 }
 
+enum PositionRank {
+  leadership
+  executive
+  officer
+  member
+}
+
+enum PositionState {
+  claimed
+  confirmed
+  declined
+  ended
+}
+
+enum PositionSource {
+  claim
+  files
+}
+
+enum PositionEnd {
+  replaced
+  removed
+  promoted
+  unlisted
+}
+
+/** A position of a Telegram account, claimed, decided or ended; never deleted. Its checks and the unique indexes for one open claim and one confirmed row per place are in the migration. */
+model Position {
+  id         String         @id @db.Uuid
+  telegramId BigInt         @map("telegram_id")
+  // DE, UK or Global
+  country    String         @db.VarChar(8)
+  // Null exactly for the leadership.
+  team       String?        @db.VarChar(16)
+  rank       PositionRank
+  title      String?        @db.VarChar(64)
+  state      PositionState
+  source     PositionSource
+  claimedBy  BigInt?        @map("claimed_by")
+  claimedAt  DateTime?      @map("claimed_at") @db.Timestamptz(3)
+  decidedBy  BigInt?        @map("decided_by")
+  decidedAt  DateTime?      @map("decided_at") @db.Timestamptz(3)
+  since      DateTime?      @db.Date
+  endedBy    BigInt?        @map("ended_by")
+  endedAt    DateTime?      @map("ended_at") @db.Timestamptz(3)
+  endedWhy   PositionEnd?   @map("ended_why")
+  // The declined claim this position was confirmed in place of.
+  adjusts    String?        @unique @db.Uuid
+  claim      Position?      @relation("adjusted", fields: [adjusts], references: [id], onDelete: Restrict)
+  adjusted   Position?      @relation("adjusted")
+  request    PositionRequest?
+  invite     PositionInvite?
+
+  @@index([telegramId])
+  @@map("positions")
+}
+
+enum PositionLink {
+  linked
+  none
+  two
+  held
+  country
+  pending
+  failed
+  skipped
+  waiting
+}
+
+enum PositionNoticeState {
+  sending
+  sent
+  failed
+}
+
+/** What a claim needs beside its position. The address is there only while the link to Linear is open; the checks are in the migration. */
+model PositionRequest {
+  claimId         String           @id @map("claim_id") @db.Uuid
+  version         Int              @default(1)
+  email           String?          @db.VarChar(254)
+  username        String?          @db.VarChar(32)
+  deciderUsername String?          @map("decider_username") @db.VarChar(32)
+  remindedAt      DateTime?        @map("reminded_at") @db.Timestamptz(3)
+  ownerToldAt     DateTime?        @map("owner_told_at") @db.Timestamptz(3)
+  link            PositionLink?
+  linkNext        DateTime?        @map("link_next") @db.Timestamptz(3)
+  // Of a position given by an invite: when its link is given up.
+  linkUntil       DateTime?        @map("link_until") @db.Timestamptz(3)
+  claim           Position         @relation(fields: [claimId], references: [id], onDelete: Restrict)
+  notices         PositionNotice[]
+
+  @@map("position_requests")
+}
+
+/** The one message to a person about a claim. */
+model PositionNotice {
+  claimId   String              @map("claim_id") @db.Uuid
+  recipient BigInt
+  messageId Int?                @map("message_id")
+  state     PositionNoticeState
+  // The version of the open claim the message shows, 0 for the closed card.
+  drawn     Int?
+  request   PositionRequest     @relation(fields: [claimId], references: [claimId], onDelete: Restrict)
+
+  @@id([claimId, recipient])
+  @@map("position_notices")
+}
+
+enum PositionInviteState {
+  open
+  taken
+  withdrawn
+  replaced
+}
+
+/** A position offered by link to somebody Rais may not know. */
+model PositionInvite {
+  id         String              @id @db.Uuid
+  // SHA-256 of the code; the code itself is nowhere.
+  codeHash   String              @unique @map("code_hash") @db.VarChar(64)
+  inviter    BigInt
+  firstName  String?             @map("first_name") @db.VarChar(64)
+  country    String              @db.VarChar(8)
+  team       String?             @db.VarChar(16)
+  rank       PositionRank
+  title      String?             @db.VarChar(64)
+  // Typed by the inviter; empty once the invite is taken or over.
+  email      String?             @db.VarChar(254)
+  createdAt  DateTime            @map("created_at") @db.Timestamptz(3)
+  endsAt     DateTime            @map("ends_at") @db.Timestamptz(3)
+  state      PositionInviteState
+  takenBy    BigInt?             @map("taken_by")
+  takenAt    DateTime?           @map("taken_at") @db.Timestamptz(3)
+  claimId    String?             @unique @map("claim_id") @db.Uuid
+  disownedAt DateTime?           @map("disowned_at") @db.Timestamptz(3)
+  // The register entries before the link made through this invite, without an address.
+  linkMade   Json?               @map("link_made")
+  // The form the taker had before, until "Not them" puts it back or cannot be said any more.
+  formBefore Json?               @map("form_before")
+  // The one link into the group of the team made for the taker; empty once it is revoked or used or its day is over.
+  groupChat  BigInt?             @map("group_chat")
+  groupLink  String?             @map("group_link") @db.VarChar(255)
+  groupUntil DateTime?           @map("group_until") @db.Timestamptz(3)
+  claim      Position?           @relation(fields: [claimId], references: [id], onDelete: Restrict)
+
+  @@index([state])
+  @@map("position_invites")
+}
+
 model Ping {
   // The group message the ping belongs to.
   groupChatId    BigInt   @map("group_chat_id")
@@ -719,6 +868,8 @@ model MemberDetails {
   position   String   @db.VarChar(64)
   createdAt  DateTime @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime @map("updated_at") @db.Timestamptz(3)
+  // When a person with a stored form was asked to add a position.
+  positionAskedAt DateTime? @map("position_asked_at") @db.Timestamptz(3)
 
   @@map("member_details")
 }
@@ -1268,4 +1419,18 @@ model Routine {
   @@index([userId])
   @@index([enabled, dueAt])
   @@map("routines")
+}
+
+// The picture somebody chose for the People page: an avatar, or an own photo without hidden data. No row means initials.
+model PersonPicture {
+  telegramId BigInt   @id @map("telegram_id")
+  avatar     String?  @db.VarChar(32)
+  photo      Bytes?
+  thumb      Bytes?
+  type       String?  @db.VarChar(16)
+  // One sequence for everybody, so that no version is used again.
+  version    Int      @default(autoincrement())
+  updatedAt  DateTime @map("updated_at") @db.Timestamptz(3)
+
+  @@map("person_pictures")
 }

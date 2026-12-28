@@ -6,7 +6,7 @@ import { assigneeLabel, isAssignedTo, isRemoved } from '../reminders/issues';
 import { taskOwner } from '../reminders/ownTask';
 import type { ActionOutcome } from '../store/types';
 import type { ChatOutcome } from './chat';
-import { deletesTask, REFUSED, type TaskCallDeps } from './taskCalls';
+import { deletesTasks, REFUSED, type TaskCallDeps } from './taskCalls';
 
 /** Most tasks one person deletes in a Berlin day; one taken back is not counted. */
 const DELETES_PER_DAY = 10;
@@ -54,8 +54,10 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
 
   /** The right to delete this task as it is now, past every cache. */
   const mayDeleteNow = async (userId: number, issueId: string): Promise<boolean> => {
+    // Who leads is asked first and read last, so that a position that ended during the other lookups counts.
+    const deletes = await deletesTasks(access, userId, 'exec', { fresh: true });
     const tier = await access.provenTier(userId, { fresh: true });
-    return tier !== null && tier.kind !== 'none' && deletesTask(access, userId, tier.kind, issueId);
+    return tier?.kind === 'exec' && deletes(issueId);
   };
 
   const isShared = async (issueId: string): Promise<boolean> => (await store.getSharedTask(issueId)) !== null;

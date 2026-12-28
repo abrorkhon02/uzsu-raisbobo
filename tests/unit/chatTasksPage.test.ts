@@ -18,7 +18,7 @@ const listed = (page: Page): string[] =>
     .map((node) => {
       if (node.classList.contains('tkfirst')) return node.querySelectorAll('.tklabel, .tkpill, .tkbig, .tkstatus, .tkteam').map((part) => part.textContent).join(' | ');
       if (node.classList.contains('tkhead')) return `# ${node.childNodes.map((part) => (part as FakeElement).textContent).join(' ')}`;
-      if (!node.classList.contains('tkrow')) return node.textContent;
+      if (!node.classList.contains('tkrow')) return node.getAttribute('aria-label') ?? node.textContent;
       const day = node.querySelector('.tkdue');
       return [page.find('.tkname', node).textContent, page.find('.tkteam', node).textContent, ...(day === null ? [] : [`${day.textContent}${day.classList.contains('warn') ? ' !' : ''}`])].join(' | ');
     });
@@ -574,14 +574,16 @@ describe('the My tasks page', () => {
   const OWN = { ...TASKS, groups: TASKS.groups.map((group) => ({ ...group, tasks: group.tasks.map((one) => ({ ...one, mayDelete: true })) })) };
   /** The questions before a delete that stand, not the ones on their way out. */
   const questions = (page: Page) => page.doc.body.querySelectorAll('.ta-question').filter((node) => !node.classList.contains('leaving'));
+  /** An icon button by its name. */
+  const nameOf = (node: FakeElement): string => node.getAttribute('aria-label') ?? node.textContent;
   /** What the question says and offers; null while none stands. */
   const asked = (page: Page) => {
     const sheet = questions(page)[0];
     if (sheet === undefined) return null;
     const buttons = sheet.querySelectorAll('.ta-actions button').filter((node) => !node.hidden);
-    return { title: page.find('h2', sheet).textContent, line: page.find('.ta-too', sheet).textContent, buttons: buttons.map((node) => `${node.textContent}${node.disabled ? ' (not yet)' : ''}`) };
+    return { title: page.find('h2', sheet).textContent, line: page.find('.ta-too', sheet).textContent, buttons: buttons.map((node) => `${nameOf(node)}${node.disabled ? ' (not yet)' : ''}`) };
   };
-  const answerIt = (page: Page, words: 'Delete' | 'Cancel' | 'Try again'): FakeElement => questions(page)[0]!.querySelectorAll('.ta-actions button').find((node) => node.textContent === words)!;
+  const answerIt = (page: Page, words: 'Delete' | 'Cancel' | 'Try again'): FakeElement => questions(page)[0]!.querySelectorAll('.ta-actions button').find((node) => nameOf(node) === words)!;
   /** The menu of a row, by a right click, and its Delete. */
   const askDelete = async (page: Page, name: string): Promise<void> => {
     fire(rowNamed(page, name), 'contextmenu', { clientX: 10, clientY: 10 });
@@ -1288,17 +1290,21 @@ describe('the My tasks page', () => {
 
   it('says that the limit refused a choice or a change, and not that Linear did not answer', async () => {
     const limited: Reply = { status: 429, body: { state: 'rate_limited', notice: 'limit' } };
-    const choices: Reply[] = [limited, ok(CHOICES)];
+    const choices: Reply[] = [limited, limited, ok(CHOICES)];
     const page = await toTasks(await chat({ '/api/chat/task_choices': () => choices.shift() ?? ok(CHOICES), '/api/chat/task_change': () => limited }));
 
     fire(rowNamed(page, 'Call the venue'), 'contextmenu', { clientX: 10, clientY: 10 });
     await flush();
     await page.click(page.find('.ta-sheet [data-kind="assignee"]'));
     const choice = page.find('.ta-sheet .ta-fail p').textContent;
+    page.find('.ta-sheet [data-retry]').focus();
+    await page.click(page.find('.ta-sheet [data-retry]'));
+    // Failed once more: the keys stay on the button.
+    const stayed = page.doc.activeElement.getAttribute('data-retry');
     await page.click(page.find('.ta-sheet [data-retry]'));
     await page.click(page.find('.ta-sheet [data-value="DE:u2"]'));
 
-    expect({ choice, change: page.byId('toastw').textContent }).toEqual({ choice: 'Too many at once, try later', change: 'Too many at once, try later' });
+    expect({ choice, stayed, change: page.byId('toastw').textContent }).toEqual({ choice: 'Too many at once, try later', stayed: '', change: 'Too many at once, try later' });
   });
 
   it('puts what was typed into the edit form of a task that an earlier send made under another title', async () => {

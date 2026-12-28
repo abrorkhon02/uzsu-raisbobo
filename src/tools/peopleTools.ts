@@ -1,4 +1,4 @@
-import type { AccessRegister } from '../accessRegister';
+import type { RightsRegister } from '../accessRegister';
 import { INVITEE_REGISTER_SCAN } from '../calendar/invitees';
 import { peopleStatus, topLeadership } from '../copy';
 import { redactAddresses } from '../format/cardAddresses';
@@ -31,7 +31,7 @@ export type PeopleCall =
 
 export interface PeopleToolDeps {
   linear: LinearClient;
-  access: Pick<AccessRegister, 'owner' | 'leaders' | 'exec'>;
+  access: RightsRegister;
   people: People;
   store: Store;
   /** The one team a key or name means; throws when there is none or more than one. */

@@ -112,4 +112,5 @@ export const COMPARE_QUESTIONS: readonly CompareQuestion[] = [
     sees: 'No card. Only leadership can post a poll.',
   }),
   ask('questions-ask', 'anora', 'en', 'ask_people', 'ask Jahon whether the Friday rehearsal works for him'),
+  ask('invites-person', 'anora', 'en', 'invite_person', 'invite Zarina as IT officer in the UK'),
 ];

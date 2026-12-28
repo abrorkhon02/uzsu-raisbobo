@@ -1,7 +1,7 @@
 import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { HttpLinearClient } from '../../src/linear/http';
-import { LinearError } from '../../src/linear/types';
+import { LinearError, refusedByLinear } from '../../src/linear/types';
 import { createLogger } from '../../src/logger';
 
 const KEY = 'lin_api_test_key_not_real';
@@ -1088,7 +1088,11 @@ describe('HttpLinearClient', () => {
   it('refuses to pick one of two accounts with the same address', async () => {
     const { linear } = client([json({ data: { users: { nodes: [{ id: 'u1', email: 'bek@uzsu.example' }, { id: 'u2', email: 'BEK@uzsu.example' }] } } })]);
 
-    await expect(linear.accountByEmail('bek@uzsu.example')).rejects.toMatchObject({ code: 'BAD_RESPONSE' });
+    const refusal = await linear.accountByEmail('bek@uzsu.example').catch((error: unknown) => error);
+
+    expect(refusal).toMatchObject({ code: 'TWO_ACCOUNTS' });
+    // Rais could not tell whom it is about; Linear itself refused nothing.
+    expect(refusedByLinear(refusal)).toBe(false);
   });
 
   it("lists the active accounts of every page with Rais's own id, and takes an account for a person only when Linear says so", async () => {

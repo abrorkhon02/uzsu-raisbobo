@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { holdsParts } from '../../src/store/partsCard';
 import { noNotes } from './memoryNoteStore';
+import { MemoryPositionInviteStore } from './memoryInviteStore';
+import { MemoryPositionStore } from './memoryPositionStore';
+import { MemoryPositionRequestStore } from './memoryRequestStore';
+import { MemoryPictureStore } from './memoryPictureStore';
 import { MemoryQuestionStore } from './memoryQuestionStore';
 import { MemoryRoutineStore } from './memoryRoutineStore';
 import { MemorySkillStore } from './memorySkillStore';
@@ -8,6 +12,7 @@ import { MemoryReminderStore } from './memoryReminderStore';
 import { profileName, profileUsername } from '../../src/membership/profile';
 import { normalizeName } from '../../src/people';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../../src/register/fields';
+import { planRegisterLink } from '../../src/positions/link';
 import { planRegisterSync, type RegisterSyncPerson } from '../../src/register/sync';
 import { tokenize } from '../../src/knowledge/index';
 import { FILE_MARKER_PATTERN } from '../../src/memory/constants';
@@ -87,6 +92,9 @@ import type {
   RegisterChange,
   RegisterFill,
   RegisterChangeOutcome,
+  RegisterLink,
+  RegisterLinkOutcome,
+  RegisterUnlinkOutcome,
   RegisterFields,
   RegisterPerson,
   RegisterQuery,
@@ -136,6 +144,14 @@ export class MemoryStore extends MemoryReminderStore implements Store {
   readonly skills = new MemorySkillStore();
   readonly routines = new MemoryRoutineStore(this.skills);
   readonly questions = new MemoryQuestionStore();
+  readonly positions = new MemoryPositionStore();
+  readonly positionRequests = new MemoryPositionRequestStore(this.positions, (telegramId) => this.memberDetails.has(telegramId));
+  readonly positionInvites = new MemoryPositionInviteStore(this.positions, this.positionRequests, (details) => this.saveMemberDetails(details), (userId) => this.memberDetails.get(userId), (userId, writtenAt, before) => {
+    if (this.memberDetails.get(userId)?.updatedAt.getTime() !== writtenAt.getTime()) return;
+    if (before === undefined) this.memberDetails.delete(userId);
+    else this.memberDetails.set(userId, before);
+  });
+  readonly pictures = new MemoryPictureStore();
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];
   readonly usage: UsageEntry[] = [];
@@ -1459,6 +1475,56 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     }
     if (changed) row.updatedAt = now;
     return Promise.resolve(changed);
+  }
+
+  async linkRegisterLinear(link: RegisterLink): Promise<RegisterLinkOutcome> {
+    const position = await this.positions.find(link.positionId);
+    if (position?.state !== 'confirmed' || position.userId !== link.telegramId) return 'skipped';
+    const email = normalizeEmail(link.email);
+    if ([...this.memberDetails.values()].some((form) => form.email === email && form.telegramId !== link.telegramId)) return 'two';
+    const entries = [...this.register.values()].filter((p) => p.telegramId === link.telegramId || p.email === email || (p.linearId !== null && link.linearIds.includes(p.linearId)));
+    const plan = planRegisterLink({ link: { ...link, email }, place: position, entries, roles: this.structureRoles });
+    const proven = { telegramId: link.telegramId, telegramIdByUsername: false, email, emailBy: link.telegramId, updatedAt: link.now };
+    if (plan.outcome === 'insert') {
+      if (!fieldsAllowed({ name: link.name }) || this.registerClash(null, { name: link.name })) return 'two';
+      const id = randomUUID();
+      this.register.set(id, { ...proven, id, name: link.name, linearId: link.linearIds[0]!, telegramUsername: null, country: null, team: null, role: null, source: 'telegram', updatedBy: null, createdAt: link.now });
+      this.positionInvites.noteLink(position.adjusts ?? position.id, { entryId: id, at: link.now, target: null, own: null });
+      return 'linked';
+    }
+    if (plan.outcome !== 'write') return plan.outcome;
+    const { target, merge, linearId } = plan;
+    const whole = merge === null && target.telegramId !== null && !target.telegramIdByUsername && target.email !== null && target.linearId !== null;
+    if (!whole) this.positionInvites.noteLink(position.adjusts ?? position.id, structuredClone({ entryId: target.id, at: link.now, target, own: merge }));
+    if (merge !== null) {
+      this.register.delete(merge.id);
+      if (this.beforeDetails.has(merge.id)) this.beforeDetails.add(target.id);
+      const asked = [target.id, merge.id].flatMap((id) => this.detailsNoteAt.get(id) ?? []).sort((a, b) => b.getTime() - a.getTime())[0];
+      if (asked !== undefined) this.detailsNoteAt.set(target.id, asked);
+      for (const field of ['telegramUsername', 'country', 'team', 'updatedBy'] as const) Object.assign(target, { [field]: target[field] ?? merge[field] });
+      if (merge.createdAt < target.createdAt) target.createdAt = merge.createdAt;
+    }
+    Object.assign(target, proven, { linearId });
+    return 'linked';
+  }
+
+  async unlinkRegisterLinear(inviteId: string, now: Date): Promise<RegisterUnlinkOutcome> {
+    const invite = await this.positionInvites.find(inviteId);
+    const made = this.positionInvites.links.get(inviteId);
+    if (invite === null || invite.disownedAt === null || made === undefined) return 'none';
+    const { entryId, at, target, own } = made;
+    const entry = this.register.get(entryId);
+    if (entry !== undefined && entry.telegramId === invite.takenBy) {
+      const placed = (await this.positions.of(invite.takenBy!)).some(({ state }) => state === 'confirmed');
+      const edited = entry.emailBy !== invite.takenBy || (entry.updatedBy !== null && entry.updatedAt > at);
+      if (placed || edited || (target === null && this.structureRoles.some(({ registerPersonId }) => registerPersonId === entryId))) return 'kept';
+      if (own !== null && this.registerClash(entryId, own)) return 'kept';
+      if (target === null) this.register.delete(entryId);
+      else this.register.set(entryId, { ...target, updatedAt: now });
+      if (own !== null) this.register.set(own.id, { ...own, updatedAt: now });
+    }
+    this.positionInvites.links.delete(inviteId);
+    return 'undone';
   }
 
   applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome> {

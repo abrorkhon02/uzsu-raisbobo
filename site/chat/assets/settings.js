@@ -1,15 +1,15 @@
 // The Settings page: a row for each thing Rais keeps or does for the person, with its state at the end. The page a row
 // opens lies on top of this one, which stays underneath. It holds counts and states only, stored and logged nowhere.
 
-import { el, icon } from './common.js?v=2f7bc57fc039';
-import { movement } from './feedbackShared.js?v=c2370396022e';
-import { mount } from './markdown.js?v=bd8a839c7102';
-import { whenOf } from './routines.js?v=c26191dd7ce6';
+import { el, icon } from './common.js?v=4c34d4c7f64a';
+import { movement } from './feedbackShared.js?v=6d6645595df5';
+import { mount } from './markdown.js?v=d7fb17a88e45';
+import { whenOf } from './routines.js?v=b4a481aee919';
 
 /** Each group with its rows as [name, glyph, label]. */
 const GROUPS = [
   ['Runs by itself', [['brief', 'sun', 'Morning brief'], ['routines', 'clock', 'Routines'], ['reminders', 'bell', 'Reminders']]],
-  ['About you', [['memory', 'page', 'Memory'], ['details', 'person', 'My details']]],
+  ['About you', [['memory', 'page', 'Memory'], ['details', 'person', 'My details'], ['people', 'team', 'People']]],
   ['More', [['skills', 'bolt', 'Skills'], ['cando', 'spark', 'What Rais can do'], ['cases', 'inbox', 'My feedback'], ['feedback', 'flag', 'Give feedback']]],
 ];
 
@@ -64,6 +64,8 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
   /** 'row', 'wait' while it is not known whether this person has it, or null. */
   const standing = (name) => {
     if (name === 'cases' || name === 'feedback') return feedback() ? 'row' : null;
+    // Shown only once the server says so, without a placeholder: most have no such row.
+    if (name === 'people') return kept?.people === true ? 'row' : null;
     if (name !== 'brief' && name !== 'routines') return 'row';
     if (kept !== null) return kept[name] === undefined ? null : 'row';
     if (state.failed) return name === 'routines' && plans() === true ? 'row' : null;

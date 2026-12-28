@@ -1,12 +1,12 @@
 // The Pages part: the Notion pages of the person's branches. The front with its search, and on top of it the groups,
 // and the pages, each over the one it was opened from. Nothing of it is stored or logged.
 
-import { el, icon } from './common.js?v=2f7bc57fc039';
-import { dayOf, movement } from './feedbackShared.js?v=c2370396022e';
-import { linkOf, openLink } from './links.js?v=f77ae4bfa27e';
-import { mount } from './markdown.js?v=bd8a839c7102';
-import { pageAsk } from './pageAsk.js?v=4b99fb4e5357';
-import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=a23ba26f933a';
+import { el, icon, reloading } from './common.js?v=4c34d4c7f64a';
+import { dayOf, movement } from './feedbackShared.js?v=6d6645595df5';
+import { linkOf, openLink } from './links.js?v=32f0c3e17614';
+import { mount } from './markdown.js?v=d7fb17a88e45';
+import { pageAsk } from './pageAsk.js?v=096576ae26dd';
+import { askPages, blanks, draftTree, failure, iconTree, loading, nothing, pageViews, tokenOf } from './notionPage.js?v=e90cb48a348e';
 
 const SEARCH_FROM = 2;
 const SEARCH_WAIT_MS = 250;
@@ -136,7 +136,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     if (action === 'pg-back') back();
     else if (action === 'pg-open') pick(target.dataset.id, target);
     else if (action === 'pg-branch') choose(target.dataset.id);
-    else if (action === 'pg-retry') retry();
+    else if (action === 'pg-retry') void reloading(target, retry, () => (stack.at(-1)?.heading ?? title).focus({ preventScroll: true }));
     else if (action === 'pg-ask' || action?.startsWith('ask-')) asks.press(action);
     else if (action !== undefined) stack.at(-1)?.press?.(action, target);
   };
@@ -231,7 +231,7 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
   const seek = () => {
     if (asked !== null || wanted === '') return;
     asked = wanted;
-    void askPages(api, 'pages_search', { query: asked }, () => asked === wanted).then(({ status, body }) => {
+    return askPages(api, 'pages_search', { query: asked }, () => asked === wanted).then(({ status, body }) => {
       const query = asked;
       asked = null;
       if (query !== wanted) {
@@ -314,18 +314,14 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
         drawGroup();
       },
       read: () =>
-        void askPages(api, 'pages_group', { id: card.id }).then(({ status, body }) => {
+        askPages(api, 'pages_group', { id: card.id }).then(({ status, body }) => {
           if (status === 200 && body?.state === 'ok') {
             groups.set(card.id, body);
             failed = false;
           } else failed = true;
           if (stack.includes(view)) drawGroup();
         }),
-      retry: () => {
-        failed = false;
-        drawGroup();
-        view.read();
-      },
+      retry: () => view.read(),
     };
 
     const drawGroup = () => {
@@ -394,22 +390,11 @@ export function pagesPage({ root, behind, home, api, reduced, webApp, moved, foc
     (row ?? (stack.length === 0 ? title : stack.at(-1).heading)).focus({ preventScroll: true });
   };
 
+  /** Asks again for what failed on the layer on top; what is shown stands until the answer. */
   const retry = () => {
     const view = stack.at(-1);
-    if (view !== undefined) {
-      view.heading.focus({ preventScroll: true });
-      return view.retry();
-    }
-    title.focus({ preventScroll: true });
-    if (wanted !== '') {
-      found = null;
-      drawFront();
-      return seek();
-    }
-    missed = null;
-    if (branchNow()?.down) kept = null;
-    drawFront();
-    void read();
+    if (view !== undefined) return view.retry();
+    return wanted === '' ? read() : seek();
   };
 
   const show = () => {

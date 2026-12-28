@@ -19,7 +19,7 @@ import { logError, type Logger } from '../logger';
 import { indentLaterLines, type ChatMemory } from '../memory/chatMemory';
 import { FORWARD_MARKER, VOICE_MARKER } from '../memory/constants';
 import type { DetailsService } from '../details/service';
-import type { People, Person } from '../people';
+import type { People, NamedPerson } from '../people';
 import { placementOptions, type CardUnderChange, type Placement } from '../services/actions';
 import type { LinearClient } from '../linear/types';
 import type { OfficerScopes } from '../linear/officerScope';
@@ -1203,7 +1203,7 @@ function liveStatus(turn: Turn): LiveStatusHandle {
  * The text of a private command that calls no model: /start, /skills, /cases, an exec's /help and the owner's /access; null for
  * everything else. `person` is the exec of an exec turn, null in the member tier.
  */
-function fixedCommand(turn: Turn, person: Person | null): (() => string | Promise<string>) | null {
+function fixedCommand(turn: Turn, person: NamedPerson | null): (() => string | Promise<string>) | null {
   const { options } = turn;
   if (!turn.isPrivate) return null;
   const { command } = splitCommand(turn.text);
@@ -1237,7 +1237,7 @@ async function skillList({ options, asker }: Turn): Promise<string> {
 const skillIn = async ({ options, isPrivate, chat, text }: Turn, rank: AnswerRank): Promise<ResolvedSkill | undefined> =>
   isPrivate ? resolveSkill(options, { userId: chat.id, rank }, text, 'telegram') : undefined;
 
-async function handle(turn: Turn, person: Person): Promise<void> {
+async function handle(turn: Turn, person: NamedPerson): Promise<void> {
   const { ctx, options, placement, text, isPrivate, chat } = turn;
   // The turn was admitted once, inside the lock; every message it sends is checked again by the delivery authority.
   const { command, rest } = splitCommand(text);

@@ -5,6 +5,10 @@ import type { TokenCounts } from '../model/cost';
 import type { NoteStore } from '../notes/types';
 import type { RoutineStore, SkillStore } from '../skills/types';
 import type { ReminderStore } from '../reminders/storeTypes';
+import type { PositionInviteStore } from '../positions/invites';
+import type { PositionRequestStore } from '../positions/requests';
+import type { PositionStore } from '../positions/types';
+import type { PictureStore } from '../pictures/types';
 import type { QuestionStore } from '../questions/types';
 
 /** The last Verify application already handled by the alert job. */
@@ -46,7 +50,7 @@ export interface ApplicationScanResult {
   firstDelivered: string[];
 }
 
-export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'linear_invite' | 'linear_remove' | 'linear_suspend' | 'linear_reactivate' | 'linear_cancel_invite' | 'update_issue' | 'update_issues' | 'linear_batch' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder' | 'save_routine' | 'ask_people' | 'withdraw_question' | 'send_idea' | 'meeting_create' | 'meeting_update' | 'meeting_cancel';
+export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'linear_invite' | 'linear_remove' | 'linear_suspend' | 'linear_reactivate' | 'linear_cancel_invite' | 'update_issue' | 'update_issues' | 'linear_batch' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder' | 'save_routine' | 'ask_people' | 'withdraw_question' | 'invite_person' | 'change_invite' | 'send_idea' | 'meeting_create' | 'meeting_update' | 'meeting_cancel';
 
 /** What the action log counts and records: the kinds of cards, and a task the app deletes without a card. */
 export type LoggedKind = PendingKind | 'delete_issue';
@@ -842,6 +846,27 @@ export interface RegisterChange {
 /** The values a fill may set on an entry; `expectEmail` guards an identity attach against a concurrent email edit. */
 export type RegisterFill = Partial<RegisterFields> & { telegramId?: number; linearId?: string; expectEmail?: string };
 
+/** The holder of a confirmed position and the Linear account whose address they typed. */
+export interface RegisterLink {
+  telegramId: number;
+  /** The confirmed position the link follows from. */
+  positionId: string;
+  email: string;
+  /** Every account with the address, the one to store first. */
+  linearIds: readonly string[];
+  /** For a new entry alone. */
+  name: string;
+  now: Date;
+}
+
+/**
+ * linked: one entry holds the Telegram id, the address and the Linear id. held: the address or the account belongs to
+ * somebody else, or the entry has another one. two: more than one entry could be meant, or another person's form has
+ * the address. skipped: the position is no longer confirmed. Nothing changed for the last three.
+ */
+export type RegisterLinkOutcome = 'linked' | 'held' | 'two' | 'skipped';
+export type RegisterUnlinkOutcome = 'undone' | 'kept' | 'none';
+
 /**
  * done: applied and the card's action ended done in the same transaction. not_running: the action was no longer
  * running, nothing changed. conflict: the email, username or name belongs to another entry, or a value breaks the
@@ -1023,6 +1048,14 @@ export interface Store extends ReminderStore {
   readonly routines: RoutineStore;
   /** The questions people send through Rais, and their answers. */
   readonly questions: QuestionStore;
+  /** Who has which position in which country and team. */
+  readonly positions: PositionStore;
+  /** What claimed positions need beside themselves: addresses, who was told, the link to Linear. */
+  readonly positionRequests: PositionRequestStore;
+  /** Positions offered by link; every write that gives or ends one goes through `positions`. */
+  readonly positionInvites: PositionInviteStore;
+  /** The picture each person chose for the People page. */
+  readonly pictures: PictureStore;
   createPending(action: NewPendingAction): Promise<void>;
   setCardMessage(id: string, messageId: number): Promise<void>;
   /** Removes an action whose card could not be posted. */
@@ -1431,6 +1464,16 @@ export interface Store extends ReminderStore {
    * only while the entry still holds that email (the one it was matched on). Returns whether anything was written.
    */
   fillRegisterPerson(id: string, fill: RegisterFill, now: Date): Promise<boolean>;
+  /**
+   * Links a person to their Linear account in one transaction, merging the entry of their Telegram profile into the one
+   * that holds the address or the account. The position and the forms of others are read again in it.
+   */
+  linkRegisterLinear(link: RegisterLink): Promise<RegisterLinkOutcome>;
+  /**
+   * Takes back what the link made through this invite wrote, after its inviter said "Not them": the entries are as they
+   * were before it. kept: something else stands on the entry, nothing changed. none: nothing to take back.
+   */
+  unlinkRegisterLinear(inviteId: string, now: Date): Promise<RegisterUnlinkOutcome>;
   /**
    * Applies a confirmed card in one transaction with the action's running -> done, under a lock on the entry (a
    * change) after the register lock. A change applies only while every before-value still holds; a name already

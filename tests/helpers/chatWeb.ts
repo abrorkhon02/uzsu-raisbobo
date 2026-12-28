@@ -21,7 +21,7 @@ export interface Started {
   close: () => Promise<void>;
 }
 
-export interface ChatServerOptions extends Pick<HarnessOptions, 'calendar' | 'notion' | 'knowledgeIndex' | 'notionSources' | 'defaultModel' | 'brief' | 'linearClient' | 'people'> {
+export interface ChatServerOptions extends Pick<HarnessOptions, 'calendar' | 'notion' | 'knowledgeIndex' | 'notionSources' | 'defaultModel' | 'brief' | 'linearClient' | 'people' | 'departments'> {
   register: AccessRegister;
   webSearchDailyPerUser?: number;
   /** BRIEF_HOUR; absent, the pages show no brief. */
@@ -46,6 +46,7 @@ export interface ChatServerOptions extends Pick<HarnessOptions, 'calendar' | 'no
 export async function startChatServer(options: ChatServerOptions): Promise<Started> {
   const h = await createHarness({
     register: options.register,
+    ...(options.departments === undefined ? {} : { departments: options.departments }),
     ...(options.webSearchDailyPerUser === undefined ? {} : { webSearchDailyPerUser: options.webSearchDailyPerUser }),
     ...(options.knowledgeIndex === undefined ? {} : { notion: true, knowledgeIndex: options.knowledgeIndex }),
     ...(options.transcribe === undefined ? {} : { transcribe: options.transcribe }),
@@ -88,10 +89,10 @@ export async function startChatServer(options: ChatServerOptions): Promise<Start
 }
 
 /** initData as Telegram signs it for the Mini App, issued a minute before the harness clock. */
-export function signed(h: Harness, userId: number, token = TOKEN): string {
+export function signed(h: Harness, userId: number, token = TOKEN, username?: string): string {
   const fields: Record<string, string> = {
     auth_date: String(Math.floor(h.now.value.getTime() / 1000) - 60),
-    user: JSON.stringify({ id: userId, first_name: 'Webuser' }),
+    user: JSON.stringify({ id: userId, first_name: 'Webuser', ...(username === undefined ? {} : { username }) }),
   };
   const check = Object.keys(fields)
     .sort()

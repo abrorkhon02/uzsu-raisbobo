@@ -17,7 +17,11 @@ import { drawnFromChats, joinOrigins, newDecision, openAnswerPage, oneGroup, ori
 import type { ShownNoteChange } from '../notes/types';
 import type { Mentions, ReadPicks, ShownPick } from '../mentions/mentions';
 import { samePicks } from '../mentions/picks';
-import type { Person } from '../people';
+import type { PeopleReader } from '../positions/reader';
+import type { InviteDesk } from '../positions/inviteDesk';
+import type { InviteService } from '../positions/inviteService';
+import type { PositionService } from '../positions/service';
+import type { NamedPerson } from '../people';
 import { resolveSkill, type ResolvedSkill } from '../skills/resolve';
 import type { AnswerPage, AnswerRank, ChatMessageRecord, ChatReplyRef, ConversationId, MemberRequestOutcome, MentionPick, NewConversation, PageOrigin, PageQuote, PageTier, StoredSource } from '../store/types';
 import type { RoutinePayload } from '../tools/actions';
@@ -54,6 +58,14 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
 }
 
 export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberPage' | 'pages' | 'spend' | 'transcribe' | 'work' | 'brief' | 'briefRecipients'> & {
+  /** Claims and decides positions, and says what the app shows of them. */
+  positionService: PositionService;
+  /** Makes, shares, withdraws and lists invites by link. */
+  inviteDesk: InviteDesk;
+  /** Opens and takes invites by link. */
+  invites: InviteService;
+  /** Who reads the People page, who is on it, and whose picture may be removed. */
+  structure: PeopleReader;
   /** The Berlin hour the morning brief comes at, which the app shows. */
   briefHour?: number;
   /** What finds a person's open Linear tasks, for the Settings page. */
@@ -293,7 +305,7 @@ export type AnswerTurnResult =
    */
   | { kind: 'failed'; rank: AnswerRank; error: unknown };
 
-type Path = { tier: 'exec'; person: Person } | { tier: 'member'; officer: boolean };
+type Path = { tier: 'exec'; person: NamedPerson } | { tier: 'member'; officer: boolean };
 
 const pathRank = (path: Path): AnswerRank => (path.tier === 'exec' ? 'exec' : path.officer ? 'officer' : 'member');
 
@@ -566,7 +578,8 @@ async function runTurn(deps: AnswerTurnDeps, input: AnswerTurnInput, path: Path,
     pings: newTurnPings(),
     askerText: text,
     ...(files.length === 0 ? {} : { questionFiles: files.flatMap(questionUpload) }),
-    ...(keepsPerson !== undefined || (typedAlone && input.reply === undefined) ? { typedInApp: true } : {}),
+    // Words typed on the card of an invite by link are the asker's own as well.
+    ...(keepsPerson !== undefined || (onOwnCard && (changes.kind === 'invite_person' || changes.kind === 'change_invite')) || (typedAlone && input.reply === undefined) ? { typedInApp: true } : {}),
     ...(keepsPerson === undefined ? {} : { keepsPerson }),
     ...(input.reply?.messageId === undefined ? {} : { appReplyTo: input.reply.messageId }),
     ...(input.thread === true ? { thread: true as const } : {}),

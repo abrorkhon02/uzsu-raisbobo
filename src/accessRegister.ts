@@ -2,7 +2,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { ConfigError, describeIssues, MEMBER_MAX_TOKENS } from './config';
 import type { People } from './people';
-import { STRUCTURE_ROLE_BRANCHES, STRUCTURE_ROLE_TEAMS } from './structure/roles';
+import type { DecisionLookups, LookupLog } from './access';
+import { STRUCTURE_ROLE_BRANCHES, STRUCTURE_ROLE_TEAMS, type STRUCTURE_ROLE_LEVELS } from './structure/roles';
 import { escapeHtml } from './text';
 
 // The access register, from config/access.json: the one owner of who RaisBobo
@@ -98,6 +99,74 @@ export interface MemorySettings {
   exclude: readonly number[];
 }
 
+/** How the exec groups of somebody with a claimed position are asked: past the cache, within one decision, and who hears of a failed lookup. */
+export interface ClaimLookups {
+  fresh?: boolean;
+  lookups?: DecisionLookups;
+  log?: LookupLog;
+}
+
+/** What somebody has at one moment, once it is known which exec groups they are in. */
+export interface HeldRights {
+  /** Whether the exec list of the files makes them an exec, as opposed to a claimed position alone. */
+  execByFiles: boolean;
+  leads: readonly GroupBranch[];
+  /** Their leading places from claims that count. */
+  claimed: readonly { country: GroupBranch }[];
+  globalRoles: readonly GlobalRole[];
+  /** Whether what names them in this country still counts: not after a position there was ended, but for what they hold there now. */
+  names: (country: GroupBranch) => boolean;
+  /** Whether it still makes them an executive there: a member or officer position brings no executive right back. */
+  namesExec: (country: GroupBranch) => boolean;
+  /** The same for a role of a Structure page. */
+  namesRole: (role: { branch: GroupBranch; team: string; level: (typeof STRUCTURE_ROLE_LEVELS)[number] }) => boolean;
+}
+
+/** What the confirmed and ended positions say beyond the lists of the register. */
+export interface RegisterPositions {
+  /** The countries whose exec groups make somebody an exec in `country`, or anywhere without one; null for every group, empty for none. */
+  execIn(userId: number, country?: GroupCountry): readonly GroupBranch[] | null;
+  /** The countries whose exec groups give them nothing any more. */
+  shut(userId: number): readonly GroupCountry[];
+  /** An exec of the files or of a position who is none now. */
+  taken(userId: number): boolean;
+  /** What they may do is not known now, because the table could not be read: they get nothing and nobody acts on them. */
+  suspended(userId: number): boolean;
+  /** Whether that is so for anybody now. */
+  anySuspended(): boolean;
+  /** The countries whose exec groups somebody with a leading position from a claim is in; asks nobody about anyone else, whose rights need none. */
+  execGroups(userId: number, lookups?: ClaimLookups): Promise<readonly GroupCountry[]>;
+  /** What they have now, being in the exec groups of these countries. */
+  held(userId: number, inExecGroupsOf: readonly GroupCountry[]): HeldRights;
+  /** What an exec whom people.json does not list is called. */
+  name(userId: number): string;
+}
+
+/** What a right beyond being an exec is read from. */
+export type RightsRegister = Pick<AccessRegister, 'owner' | 'exec' | 'leaders' | 'globalRoles' | 'positions'>;
+
+/**
+ * What somebody has now beyond being an exec: the lists of the register, where a right from a claimed position counts only
+ * while they are in an exec group of its country. Telegram is asked first; the answer reads the positions each time it is
+ * called, so that one that ended while something else was awaited counts.
+ */
+export async function heldRights(register: RightsRegister, userId: number, lookups?: ClaimLookups): Promise<() => HeldRights> {
+  const { positions } = register;
+  if (positions !== undefined) {
+    const groups = await positions.execGroups(userId, lookups);
+    return () => positions.held(userId, groups);
+  }
+  return () => ({
+    execByFiles: register.exec.includes(userId),
+    leads: (register.leaders ?? []).filter(({ telegramId }) => telegramId === userId).map(({ country }) => country),
+    claimed: [],
+    globalRoles: (register.globalRoles ?? []).filter(({ telegramId }) => telegramId === userId),
+    names: () => true,
+    namesExec: () => true,
+    namesRole: () => true,
+  });
+}
+
 /** The resolved register: validated, with defaults applied. */
 export interface AccessRegister {
   /** True when config/access.json exists; false for the fallback. */
@@ -120,6 +189,8 @@ export interface AccessRegister {
   leaders?: readonly Leader[];
   /** Global roles for chat summaries, matched by Telegram id at request time. */
   globalRoles?: readonly GlobalRole[];
+  /** Absent in the register of the files alone. */
+  positions?: RegisterPositions;
 }
 
 export interface AccessRegisterOptions {
@@ -337,7 +408,7 @@ const FLAG = { DE: '🇩🇪', UK: '🇬🇧' } as const;
  * is escaped.
  */
 export function accessSummary(register: AccessRegister, people: People, membersToday: number | null): string {
-  const name = (id: number): string => escapeHtml(people.byTelegramId(id)?.name ?? 'unknown');
+  const name = (id: number): string => escapeHtml(people.byTelegramId(id)?.name ?? register.positions?.name(id) ?? 'unknown');
   const names = (ids: readonly number[]): string => (ids.length === 0 ? 'none' : ids.map(name).join(', '));
   const groups: string[] = [];
   for (const country of ['DE', 'UK'] as const) {

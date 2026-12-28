@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -1110,6 +1111,8 @@ describe('chat shell', () => {
   });
 
   /** A site directory, with site/chat holding the shell and two assets when `chat` is set. */
+  const stampOf = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 12);
+
   function siteDir(chat: boolean): string {
     site = mkdtempSync(path.join(tmpdir(), 'rais-chat-site-'));
     if (chat) {
@@ -1140,16 +1143,43 @@ describe('chat shell', () => {
     expect(res.headers['cache-control']).toBe('no-store');
   });
 
-  it('serves an asset with its type and a one-year immutable cache', async () => {
+  it('serves an asset with its type and a one-year immutable cache under its present stamp', async () => {
     const { port } = await start({ siteDir: siteDir(true) });
 
-    const res = await send(port, 'GET', '/app/assets/app.3f9a1c.js', null);
+    const res = await send(port, 'GET', `/app/assets/app.3f9a1c.js?v=${stampOf('console.log(1);')}`, null);
 
     expect(res.status).toBe(200);
     expect(res.body).toBe('console.log(1);');
     expect(res.headers['content-type']).toBe('text/javascript; charset=utf-8');
     expect(res.headers['cache-control']).toBe('public, max-age=31536000, immutable');
     expect(res.headers['content-security-policy']).toBe(PAGE_CSP);
+  });
+
+  it('gives the present file under any other stamp, and nothing keeps it', async () => {
+    const { port } = await start({ siteDir: siteDir(true) });
+
+    const got: unknown[] = [];
+    for (const asked of ['?v=000000000000', '']) {
+      const { status, body, headers } = await send(port, 'GET', `/app/assets/app.3f9a1c.js${asked}`, null);
+      got.push([status, body, headers['cache-control']]);
+    }
+
+    expect(got).toEqual([
+      [200, 'console.log(1);', 'no-store'],
+      [200, 'console.log(1);', 'no-store'],
+    ]);
+  });
+
+  it('keeps an avatar under the one version of the avatars alone', async () => {
+    const dir = siteDir(true);
+    writeFileSync(path.join(dir, 'chat', 'assets', 'pictureSheet.js'), "const FACES = 'abcdefabcdef';");
+    writeFileSync(path.join(dir, 'chat', 'assets', 'face-teapot.webp'), 'RIFF');
+    const { port } = await start({ siteDir: dir });
+
+    const kept: unknown[] = [];
+    for (const asked of ['abcdefabcdef', stampOf('RIFF')]) kept.push((await send(port, 'GET', `/app/assets/face-teapot.webp?v=${asked}`, null)).headers['cache-control']);
+
+    expect(kept).toEqual(['public, max-age=31536000, immutable', 'no-store']);
   });
 
   it('refuses a path out of the assets directory and an extension off the list', async () => {

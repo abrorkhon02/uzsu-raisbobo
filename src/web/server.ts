@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -12,6 +13,10 @@ import { isPageId, pageEnd } from '../pages/answerPages';
 import { namesIn, verifyInitData } from '../pages/initData';
 import { mayOpenPage, openAnswerPage, type PageGate, type PageReads } from '../pages/pageAccess';
 import type { AnswerPage, Store } from '../store/types';
+import { INVITE_ACTIONS } from './inviteCalls';
+import { PEOPLE_ACTIONS } from './peopleCalls';
+import { PICTURE_ACTIONS } from './pictureCalls';
+import { POSITION_ACTIONS } from './positionCalls';
 import { ROUTINE_ACTIONS } from './routineCalls';
 import { SETTINGS_ACTIONS } from './settingsCalls';
 import { LINK_ACTIONS } from './linkCalls';
@@ -269,12 +274,12 @@ async function pageSources({ store, access, memberPage }: PagesDeps, userId: num
   }
 }
 
-/** The chat calls whose body is a file or a recording instead of JSON. */
-type RawAction = 'upload' | 'voice';
+/** The chat calls whose body is a file, a recording or an own photo instead of JSON. */
+type RawAction = 'upload' | 'voice' | 'picture';
 
-const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice';
+const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice' || action === 'picture';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', ...ROUTINE_ACTIONS, ...SETTINGS_ACTIONS, ...TASK_ACTIONS, ...PAGE_ACTIONS, ...LINK_ACTIONS, ...QUESTION_ACTIONS, 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', ...ROUTINE_ACTIONS, ...SETTINGS_ACTIONS, ...TASK_ACTIONS, ...PAGE_ACTIONS, ...LINK_ACTIONS, ...QUESTION_ACTIONS, ...POSITION_ACTIONS, ...PEOPLE_ACTIONS, ...INVITE_ACTIONS, ...PICTURE_ACTIONS, 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice', 'picture']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | RawAction | 'feedback' | null {
@@ -350,7 +355,7 @@ async function chatApiReply(action: ChatAction, request: IncomingMessage, chat: 
   const { userId } = call;
   // A header, so that the body of a send stays what every page version sends.
   const fields = action === 'send' && request.headers['x-mention-line'] === '1' ? { ...call.fields, mentionLine: true } : call.fields;
-  return outcomeReply(await api.handle(action, userId, fields), userId);
+  return outcomeReply(await api.handle(action, userId, fields, namesIn(call.fields.initData as string).username), userId);
 }
 
 /**
@@ -391,6 +396,8 @@ function outcomeReply(outcome: ChatOutcome | UploadOutcome | VoiceOutcome, userI
       return { reply: jsonReply('status' in outcome ? outcome.status : 400, { state: 'bad_request' }), userId };
     case 'refused':
       return { reply: jsonReply(403, NOT_AVAILABLE_BODY), userId };
+    case 'invalid':
+      return { reply: jsonReply(422, { fields: outcome.fields }), userId };
     case 'removed':
       return { reply: jsonReply(410, { state: 'removed' }), userId };
     case 'details':
@@ -403,6 +410,8 @@ function outcomeReply(outcome: ChatOutcome | UploadOutcome | VoiceOutcome, userI
     }
     case 'note_refused':
       return { reply: jsonReply(422, { state: 'note_refused', reason: outcome.reason }), userId };
+    case 'picture_refused':
+      return { reply: jsonReply(422, { state: 'picture_refused', reason: outcome.reason }), userId };
     case 'voice_gone':
       return { reply: jsonReply(409, { state: 'voice_gone' }), userId };
     case 'voice_refused': {
@@ -423,7 +432,7 @@ function outcomeReply(outcome: ChatOutcome | UploadOutcome | VoiceOutcome, userI
   }
 }
 
-/** One file upload or recording: the sign-in comes in a header, since the body is the file, and what the headers decide is decided before the body is read. */
+/** One file upload, recording or own photo: the sign-in comes in a header, since the body is the file, and what the headers decide is decided before the body is read. */
 async function rawReply(action: RawAction, request: IncomingMessage, chat: ChatDeps, api: ChatApi, limiter: RateLimiter): Promise<CallReply> {
   const now = chat.now ?? (() => new Date());
   if (!limiter.allow(clientKey(request), now().getTime())) return { reply: jsonReply(429, { state: 'rate_limited' }) };
@@ -434,7 +443,9 @@ async function rawReply(action: RawAction, request: IncomingMessage, chat: ChatD
   const { userId } = user;
   const sent = { contentType: headers['content-type'], contentLength: headers['content-length'], conversation: header('x-conversation'), body: request };
   const outcome =
-    action === 'upload'
+    action === 'picture'
+      ? await api.picture(userId, { contentType: headers['content-type'], contentLength: headers['content-length'], thumbBytes: header('x-thumb-bytes'), body: request })
+      : action === 'upload'
       ? await api.upload(userId, { ...sent, fileId: header('x-file-id'), name: header('x-file-name') })
       : await api.voice(userId, { ...sent, clientId: header('x-client-id'), type: header('x-voice-type') });
   return outcomeReply(outcome, userId);
@@ -445,7 +456,7 @@ async function detailsApiReply(action: DetailsAction, request: IncomingMessage, 
   const call = await signedCall(request, chat, limiter);
   if ('reply' in call) return call;
   const { userId } = call;
-  const outcome = await detailsCall(chat.answer, action, userId, call.fields);
+  const outcome = await detailsCall(chat.answer, action, userId, call.fields, namesIn(call.fields.initData as string).username);
   if (outcome.kind === 'refused') return { reply: jsonReply(403, NOT_AVAILABLE_BODY), userId };
   if (outcome.kind === 'invalid') return { reply: jsonReply(422, { fields: outcome.fields }), userId };
   return { reply: jsonReply(200, outcome.body), userId };
@@ -493,9 +504,9 @@ async function siteFile(file: string): Promise<Buffer | null> {
 
 /**
  * The Mini App, read from site/chat per request: its pages are never cached, the assets are versioned by name and
- * cached for a year. Only a strict file name with an allowed extension is read; anything else and a missing file are 404.
+ * cached for a year under their present stamp. Only a strict file name with an allowed extension is read; anything else and a missing file are 404.
  */
-async function chatShellReply(match: NonNullable<ReturnType<typeof matchChatShell>>, method: string | undefined, siteDir: string | undefined): Promise<Reply> {
+async function chatShellReply(match: NonNullable<ReturnType<typeof matchChatShell>>, asked: string | null, method: string | undefined, siteDir: string | undefined): Promise<Reply> {
   if (method !== 'GET') return { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
   const dir = path.join(siteDir ?? DEFAULT_SITE_DIR, CHAT_DIR);
   if (match.route === 'chatShell') {
@@ -509,13 +520,24 @@ async function chatShellReply(match: NonNullable<ReturnType<typeof matchChatShel
   if (type === undefined) return { status: 404, body: PAGES.notFound() };
   const asset = await siteFile(path.join(dir, 'assets', match.name));
   if (asset === null) return { status: 404, body: PAGES.notFound() };
+  // The avatars share one version, which the stamping writes into the sheet that names them.
+  const present = match.name.startsWith('face-') ? /const FACES = '([0-9a-f]{12})'/.exec(String(await siteFile(path.join(dir, 'assets', 'pictureSheet.js'))))?.[1] : stampOf(asset);
   return {
     status: 200,
     body: asset,
     contentType: type,
-    headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'public, max-age=31536000, immutable' },
+    headers: { 'content-security-policy': PAGE_CSP, 'cache-control': assetCache(asked, present) },
   };
 }
+
+/** The version site/stamp.mjs writes behind a file's name. */
+const stampOf = (data: Buffer): string => createHash('sha256').update(data).digest('hex').slice(0, 12);
+
+/**
+ * A file is kept for a year only under the stamp it has now. Asked under any other, as by a page from before a release,
+ * the present one must not be kept under that name.
+ */
+const assetCache = (asked: string | null, present: string | undefined): string => (asked === present ? 'public, max-age=31536000, immutable' : 'no-store');
 
 /**
  * Answers an upload or a recording whose body is still arriving. The answer goes out whole at once, and the rest of the body is thrown
@@ -567,8 +589,8 @@ async function pageShell(siteDir: string | undefined): Promise<Reply> {
   return { status: 200, body: shell, headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'no-store' } };
 }
 
-/** A file of the answer page: versioned by the shell's ?v=, so it is cached for a year. */
-async function pageAssetReply(file: string, method: string | undefined, siteDir: string | undefined): Promise<Reply> {
+/** A file of the answer page: versioned by the shell's ?v=, so it is cached for a year under that stamp. */
+async function pageAssetReply(file: string, asked: string | null, method: string | undefined, siteDir: string | undefined): Promise<Reply> {
   if (method !== 'GET') return { status: 405, body: PAGES.methodNotAllowed(), headers: { allow: 'GET' } };
   const type = Object.hasOwn(PAGE_ASSET_TYPES, file) ? PAGE_ASSET_TYPES[file] : undefined;
   if (type === undefined) return { status: 404, body: PAGES.notFound() };
@@ -578,7 +600,7 @@ async function pageAssetReply(file: string, method: string | undefined, siteDir:
     status: 200,
     body: asset,
     contentType: type,
-    headers: { 'content-security-policy': PAGE_CSP, 'cache-control': 'public, max-age=31536000, immutable' },
+    headers: { 'content-security-policy': PAGE_CSP, 'cache-control': assetCache(asked, stampOf(asset)) },
   };
 }
 
@@ -637,7 +659,7 @@ export function createWebHandler(
         reply = await fileLinkReply(fileKey, request, options.chat, chatApi, limiter);
       } else if (chatShell !== null) {
         route = chatShell.route;
-        reply = options.chat === undefined ? { status: 404, body: PAGES.notFound() } : await chatShellReply(chatShell, request.method, options.siteDir);
+        reply = options.chat === undefined ? { status: 404, body: PAGES.notFound() } : await chatShellReply(chatShell, url.searchParams.get('v'), request.method, options.siteDir);
       } else if (chatAction !== null || detailsAction !== null) {
         route = chatAction !== null ? 'chatApi' : 'detailsApi';
         const action = (chatAction ?? detailsAction)!;
@@ -661,7 +683,7 @@ export function createWebHandler(
         pageId = pageMatch.id;
         if (options.pages === undefined || (route !== 'pageAsset' && !isPageId(pageMatch.id))) reply = { status: 404, body: PAGES.notFound() };
         else if (route === 'pageAsset') {
-          reply = await pageAssetReply(pageMatch.id, request.method, options.siteDir);
+          reply = await pageAssetReply(pageMatch.id, url.searchParams.get('v'), request.method, options.siteDir);
         } else if (route === 'page') {
           reply =
             request.method === 'GET'

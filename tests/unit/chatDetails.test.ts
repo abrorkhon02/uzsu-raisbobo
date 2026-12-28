@@ -76,6 +76,7 @@ describe('chat and the details form', () => {
       { path: '/api/chat/history', body: { initData: 'query_id=TEST' } },
       { path: '/api/chat/unload', body: { initData: 'query_id=TEST' } },
       { path: '/api/chat/mentions', body: { initData: 'query_id=TEST', query: '' } },
+      { path: '/api/chat/positions', body: { initData: 'query_id=TEST' } },
       { path: '/api/chat/conversations', body: { initData: 'query_id=TEST' } },
     ]);
   });

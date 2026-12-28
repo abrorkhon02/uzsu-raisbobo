@@ -2,19 +2,19 @@
 // (the shared Markdown module) and mounted with createElement, createElementNS, setAttribute and
 // createTextNode only: answer text is never handed to an HTML parser, so it cannot become markup.
 
-import { feedbackWords } from './common.js?v=2f7bc57fc039';
+import { feedbackWords, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
 import './press.js?v=28a8f0ff262c';
-import { linkOf, linkQuestion, openLink } from './links.js?v=f77ae4bfa27e';
+import { linkOf, linkQuestion, openLink } from './links.js?v=32f0c3e17614';
 import { farewell } from './motion.js?v=ffc0f527e727';
-import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=bd8a839c7102';
+import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=d7fb17a88e45';
 import { FOLLOWUP_KEY, followUpEntry, keyShaped, takeFromChat } from './handoff.js?v=a2e088128397';
 import { pageHold } from './layers.js?v=25f450368393';
-import { sourceLayers, sourceRow } from './sources.js?v=03f648bb7bea';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=2dbdaa3ddb73';
+import { sourceLayers, sourceRow } from './sources.js?v=e6a8c5d3c2f3';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=a357ccb003d7';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=a2e088128397';
 
-const AVATAR_SRC = '/a/assets/rais.png';
+const AVATAR_SRC = '/a/assets/rais.png?v=5aefdc30220a';
 
 /** Builds the DOM for a tree; a tag or attribute outside the allowlist throws. */
 export function mount(doc, node) {
@@ -65,7 +65,7 @@ const REMOVED = () =>
     { tag: 'p', attrs: { class: 'c-body' }, children: ['The content has been redacted after 30 days for security reasons. If you need this again, ask Rais for an update.'] },
   ]);
 const FAILED = () =>
-  centered('⚠️', 'Couldn’t load this answer', [{ tag: 'button', attrs: { type: 'button', class: 'btn' }, children: ['Try again'] }]);
+  centered('⚠️', 'Couldn’t load this answer', [reloadButton()]);
 
 /** The tree of the answer screen: the title, the date, the cards and the footer saying how long the answer is kept. */
 export function answerTree(answer, locale, timeZone) {
@@ -341,12 +341,15 @@ function boot() {
     app.replaceChildren(...tree.map((node) => mount(document, node)));
     window.scrollTo(0, 0);
   };
-  const run = async () => {
+  /** With `again` the failed screen stands, its button turning, until the answer. */
+  const run = async (again = false) => {
     hideComposer();
-    app.className = 'rb sk';
-    app.setAttribute('aria-busy', 'true');
-    app.setAttribute('aria-label', 'Loading');
-    app.replaceChildren(...skeleton.map((child) => child.cloneNode(true)));
+    if (!again) {
+      app.className = 'rb sk';
+      app.setAttribute('aria-busy', 'true');
+      app.setAttribute('aria-label', 'Loading');
+      app.replaceChildren(...skeleton.map((child) => child.cloneNode(true)));
+    }
     const result = await load(id, webApp?.initData ?? '');
     if (result.state === 'answer') {
       words = answerText(result.answer.markdown);
@@ -356,9 +359,10 @@ function boot() {
       show('rb center', NOT_AVAILABLE());
     } else if (result.state === 'removed') {
       show('rb center', REMOVED());
-    } else {
+    } else if (!again) {
       show('rb center', FAILED());
-      app.querySelector('.btn')?.addEventListener('click', () => void run());
+      const button = app.querySelector('.reload');
+      button?.addEventListener('click', () => void reloading(button, () => run(true)));
     }
   };
   const follow = (event) => {

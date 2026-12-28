@@ -1,5 +1,5 @@
 import type { Access, LookupLog } from '../access';
-import type { GroupCountry } from '../accessRegister';
+import type { AccessGroup } from '../accessRegister';
 import type { QuestionRole } from './rules';
 
 /**
@@ -10,18 +10,22 @@ import type { QuestionRole } from './rules';
  */
 export async function questionRole(access: Access, userId: number, { fresh = true }: { fresh?: boolean } = {}): Promise<QuestionRole | null> {
   const decision = access.forDecision();
+  const log: LookupLog = { failed: false };
+  const leadsIn = await decision.leadership(userId, { fresh, log });
   const tier = await decision.provenTier(userId, { fresh });
-  if (tier === null) return null;
+  const isUnknown = (): boolean => log.failed || access.register.positions?.suspended(userId) === true;
+  if (tier === null || isUnknown()) return null;
   if (tier.kind === 'exec') {
-    const leads = decision.leadsIn(userId, 'DE') || decision.leadsIn(userId, 'UK');
+    const leads = leadsIn('DE') || leadsIn('UK');
     return { userId, rank: leads ? 'leadership' : 'exec', countries: [] };
   }
   if (tier.kind !== 'officer') return { userId, rank: 'member', countries: [] };
-  const log: LookupLog = { failed: false };
-  const countries = new Set<GroupCountry>();
+  const groups: AccessGroup[] = [];
   for (const group of decision.register.groups) {
-    if (group.kind === 'exec' && (await decision.inGroup(userId, group.chatId, { fresh, log }))) countries.add(group.country);
+    if (group.kind === 'exec' && (await decision.inGroup(userId, group.chatId, { fresh, log }))) groups.push(group);
   }
   // A group that could not be asked might have held the country they share.
-  return log.failed ? null : { userId, rank: 'officer', countries: [...countries] };
+  if (isUnknown()) return null;
+  const countries = [...new Set(groups.filter((group) => access.countsIn(userId, group)).map(({ country }) => country))];
+  return { userId, rank: countries.length === 0 ? 'member' : 'officer', countries };
 }

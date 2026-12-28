@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { ClaimLookups } from '../accessRegister';
 import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { berlinDate, type IsoDate } from '../clock';
 import { commentBody, shownComments } from '../linear/comments';
@@ -57,9 +58,16 @@ export function statusOfState(state: LinearState, doneStateName: string): TaskSt
   }
 }
 
-/** Whether this person may delete this task when it is theirs: an exec who leads the country of its workspace, or the register's owner. */
-export const deletesTask = (access: Pick<AnswerTurnDeps['access'], 'leadsIn'>, userId: number, rank: AnswerRank, issueId: string): boolean =>
-  rank === 'exec' && access.leadsIn(userId, workspaceCountry(workspaceOf(issueId)));
+/** Which tasks this person may delete when they are theirs: an exec those of the workspaces whose country they lead, the register's owner every one. */
+export const deletesTasks = async (access: Pick<AnswerTurnDeps['access'], 'leadership'>, userId: number, rank: AnswerRank, lookups: ClaimLookups = { fresh: false }): Promise<(issueId: string) => boolean> => {
+  if (rank !== 'exec') return () => false;
+  const leads = await access.leadership(userId, lookups);
+  return (issueId) => leads(workspaceCountry(workspaceOf(issueId)));
+};
+
+/** `deletesTasks` for one task. */
+export const deletesTask = async (access: Pick<AnswerTurnDeps['access'], 'leadership'>, userId: number, rank: AnswerRank, issueId: string): Promise<boolean> =>
+  (await deletesTasks(access, userId, rank))(issueId);
 
 interface ShownTask {
   id: string;
@@ -262,7 +270,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
           labels: taskLabels(issue),
           states: [{ id: issue.state.id, name: issue.state.name, key: status }],
           stateId: issue.state.id,
-          ...(deletesTask(access, userId, rank, issue.id) ? { mayDelete: true } : {}),
+          ...((await deletesTask(access, userId, rank, issue.id)) ? { mayDelete: true } : {}),
           comments,
         },
       },
@@ -296,9 +304,10 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
           .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.identifier.localeCompare(b.identifier, 'en', { numeric: true }))
           .slice(0, DONE_SHOWN_MAX);
         const counts = await sharedCounts(answer, email, [...shownOpen, ...finished]);
+        const deletes = await deletesTasks(access, userId, rank);
         const rowOf = (issue: LinearIssue, status: TaskStatus) => {
           const shared = counts.get(issue.id);
-          return { ...listedTask(issue, today, status, deletesTask(access, userId, rank, issue.id)), ...(shared === undefined ? {} : { shared }) };
+          return { ...listedTask(issue, today, status, deletes(issue.id)), ...(shared === undefined ? {} : { shared }) };
         };
         const groups: { key: TaskStatus; tasks: ReturnType<typeof rowOf>[] }[] = [];
         for (const key of OPEN_TASK_GROUPS) {
@@ -351,7 +360,7 @@ export function taskCalls({ answer, mayCall, stateMoved }: TaskCallDeps): Record
                 version: textVersion(issue),
                 states: statesForChoice(states, doneStateName),
                 stateId: issue.state.id,
-                ...(deletesTask(access, userId, rank, issue.id) ? { mayDelete: true } : {}),
+                ...((await deletesTask(access, userId, rank, issue.id)) ? { mayDelete: true } : {}),
                 comments,
                 ...shared,
               },

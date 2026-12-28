@@ -33,7 +33,7 @@ export interface EndedCard {
 }
 
 /** The notes of a card whose target is no longer what the card showed. */
-const CHANGED_NOTES: readonly CardNote[] = ['field', 'page', 'stale', 'missing', 'changed', 'gone', 'closed'];
+const CHANGED_NOTES: readonly CardNote[] = ['field', 'page', 'stale', 'missing', 'changed', 'gone', 'closed', 'link_gone'];
 
 /** The notes of an invite that sent nothing: the address has an account or an open invite by now. */
 const NOT_INVITED_NOTES: readonly CardNote[] = ['pending', 'existing'];

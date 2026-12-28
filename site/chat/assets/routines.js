@@ -2,8 +2,8 @@
 // row has a switch and opens a sheet. The pages slide over the chat like Memory. Names and texts reach them only as text
 // nodes and labels, and nothing of them is stored or logged. All days and times are Berlin's.
 
-import { el, icon } from './common.js?v=2f7bc57fc039';
-import { mount } from './markdown.js?v=bd8a839c7102';
+import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { mount } from './markdown.js?v=d7fb17a88e45';
 import { CALM_MS, CURVE } from './motion.js?v=ffc0f527e727';
 
 const IN_MS = 320;
@@ -131,7 +131,7 @@ function listPage(spec, { root, behind, home, reduced, toast, write, opened, mov
   const treesOf = (view, rows) => {
     const add = (cls) => (state.adds ? [newTree(cls)] : []);
     if (view === 'loading') return [skeleton()];
-    if (view === 'failed') return [el('div', { class: 'mcenter' }, el('p', null, spec.failed), button('mb sec', 'rt-retry', ['Try again']))];
+    if (view === 'failed') return [el('div', { class: 'mcenter' }, el('p', null, spec.failed), reloadButton({ 'data-action': 'rt-retry' }))];
     if (view === 'empty') return [el('div', { class: 'rempty' }, el('p', null, spec.none), ...add('mb sec'))];
     return [el('div', { class: 'rlist' }, ...rows.map(rowTree)), ...add('swrow rnew')];
   };
@@ -274,12 +274,7 @@ function listPage(spec, { root, behind, home, reduced, toast, write, opened, mov
       pressed = item.id;
       spec.press(item, { refocus, row: spec.row(item, item.on), taken, redraw: draw, reread });
     } else if (name === 'rt-new') spec.fresh({ refocus: () => body.querySelector('[data-action="rt-new"]')?.focus({ preventScroll: true }), close, write });
-    else if (name === 'rt-retry') {
-      state.load = 'loading';
-      draw();
-      title.focus({ preventScroll: true });
-      void load();
-    }
+    else if (name === 'rt-retry') void reloading(target, () => load(), () => title.focus({ preventScroll: true }));
   });
   body.addEventListener('scroll', edges);
 

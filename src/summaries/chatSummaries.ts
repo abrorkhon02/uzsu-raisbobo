@@ -2,7 +2,7 @@
 // asker's scope at request time, collecting and redacting the material, and
 // removing emails and phone numbers. Access decisions stay in scope.ts.
 
-import type { AccessGroup, AccessRegister } from '../accessRegister';
+import { heldRights, type AccessGroup, type AccessRegister, type ClaimLookups } from '../accessRegister';
 import { addDays, berlinDate, berlinDateTime, berlinDayStart, type IsoDate } from '../clock';
 import { logError, type Logger } from '../logger';
 import { indentLaterLines, senderLabel } from '../memory/chatMemory';
@@ -203,31 +203,32 @@ export async function resolveSummaryTarget(
 }
 
 /**
- * The asker's roles right now: stored Structure roles of their register entry
- * and global roles matched by Telegram id. Loaded once for a resolution.
+ * The asker's roles: stored Structure roles of their register entry and global
+ * roles matched by Telegram id. Loaded once for a resolution; each call of the
+ * answer leaves out what a position that ended since has taken, so a decision
+ * calls it after its last lookup.
  */
-export async function loadSummaryRoles(store: Pick<Store, 'findRegisterPersonByContact' | 'listStructureRoles'>, register: AccessRegister, askerId: number): Promise<AskerRole[]> {
+export async function summaryRoles(
+  store: Pick<Store, 'findRegisterPersonByContact' | 'listStructureRoles'>,
+  register: AccessRegister,
+  askerId: number,
+  lookups?: ClaimLookups,
+): Promise<() => AskerRole[]> {
   const person = await store.findRegisterPersonByContact({ telegramId: askerId });
-  const roles: AskerRole[] = [];
-  if (person !== null) {
-    const stored = await store.listStructureRoles();
-    for (const role of stored) {
-      if (role.registerPersonId !== person.id) continue;
-      roles.push({ branch: role.branch, team: role.team, level: role.level, role: role.role, toConfirm: role.toConfirm });
-    }
-  }
-  for (const entry of register.globalRoles ?? []) {
-    if (entry.telegramId !== askerId) continue;
-    roles.push({
-      branch: 'Global',
-      team: entry.team,
-      level: entry.level,
-      role: entry.level === 'chairperson' ? 'Global Chairperson' : 'Global Executive',
-      toConfirm: false,
-    });
-  }
-  return roles;
+  const stored = person === null ? [] : (await store.listStructureRoles()).filter((role) => role.registerPersonId === person.id);
+  const held = await heldRights(register, askerId, lookups);
+  return () => {
+    const { globalRoles, namesRole } = held();
+    return [
+      // A Structure page still names somebody whose position was taken.
+      ...stored.filter(namesRole).map(({ branch, team, level, role, toConfirm }): AskerRole => ({ branch, team, level, role, toConfirm })),
+      ...globalRoles.map(({ team, level }): AskerRole => ({ branch: 'Global', team, level, role: level === 'chairperson' ? 'Global Chairperson' : 'Global Executive', toConfirm: false })),
+    ];
+  };
 }
+
+/** `summaryRoles` at this moment. */
+export const loadSummaryRoles = async (...asked: Parameters<typeof summaryRoles>): Promise<AskerRole[]> => (await summaryRoles(...asked))();
 
 /**
  * The refusal of a summary asked outside the chat it names. Only an asker whom Telegram confirms as a member of a named
@@ -254,16 +255,16 @@ export async function summaryRefusal(
  * asker with no role is refused without a probe.
  */
 export async function canSummariseGroup(
-  roles: readonly AskerRole[],
+  roles: () => readonly AskerRole[],
   group: AccessGroup,
   askerId: number,
   probeMember?: (chatId: number, userId: number) => Promise<boolean>,
 ): Promise<boolean> {
-  const first = groupSummaryDecision(roles, group, undefined);
+  const first = groupSummaryDecision(roles(), group, undefined);
   if (first !== 'probe') return first === 'allowed';
   if (probeMember === undefined) return false;
   const isMember = await probeMember(group.chatId, askerId).catch(() => false);
-  return groupSummaryDecision(roles, group, isMember) === 'allowed';
+  return groupSummaryDecision(roles(), group, isMember) === 'allowed';
 }
 
 /**

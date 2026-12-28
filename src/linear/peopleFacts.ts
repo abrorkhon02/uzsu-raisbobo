@@ -1,7 +1,9 @@
-import type { AccessRegister } from '../accessRegister';
+import { heldRights, type RightsRegister } from '../accessRegister';
 import type { People } from '../people';
 import type { Country } from '../register/country';
 import { ownEntries } from '../register/ownCountry';
+import { workspaceCountry } from './country';
+import { linkOf } from './officerScope';
 import { EMAIL_WRITER_UNKNOWN, type RegisterPerson, type Store } from '../store/types';
 import { peopleRight, TARGET_RANKS, type AccountAction, type PeopleAsker, type PeopleRight, type TargetRank } from './peopleRights';
 import { LinearError, type LinearAccount, type LinearClient } from './types';
@@ -11,7 +13,7 @@ import { LinearError, type LinearAccount, type LinearClient } from './types';
 
 export interface PeopleFactsDeps {
   linear: Pick<LinearClient, 'account' | 'accountByEmail' | 'workspacePeople' | 'openInvites' | 'onFreePlan'>;
-  access: Pick<AccessRegister, 'owner' | 'leaders' | 'exec'>;
+  access: RightsRegister;
   people: People;
   store: Pick<Store, 'findRegisterPersonByContact' | 'listStructureRoles'>;
 }
@@ -25,20 +27,22 @@ export interface AccountRight {
 /** Whether the asker may do this to the account `<LABEL>:<id>` now. */
 export async function accountRight(deps: PeopleFactsDeps, askerId: number, action: AccountAction, accountId: string): Promise<AccountRight> {
   const workspace = labelOf(accountId);
-  const askerEmail = deps.people.byTelegramId(askerId)?.linearEmail;
   const [account, own, { viewerId, active }, free] = await Promise.all([
     deps.linear.account(accountId),
-    askerEmail === undefined ? null : deps.linear.accountByEmail(askerEmail, workspace),
+    ownAccount(deps, askerId, workspace),
     deps.linear.workspacePeople(workspace),
     deps.linear.onFreePlan({ workspace }),
   ]);
   const holder = account === null ? null : await holderOf(deps, askerId, account);
+  const place = { viewerId, activeIds: active.filter(({ app }) => app !== true).map(({ id }) => id), mayHideTeams: !free };
+  const asker = await askerOf(deps, askerId, workspace, own);
+  // Both ranks are taken after the last read, so that a position that ended meanwhile counts.
   const target =
     account === null || holder === null
       ? null
       : {
           id: account.id,
-          rank: holder.rank,
+          rank: holder.rank(),
           self: account.id === own?.id || holder.telegramIds.includes(askerId),
           app: account.app,
           active: account.active,
@@ -46,15 +50,29 @@ export async function accountRight(deps: PeopleFactsDeps, askerId: number, actio
           inviteOpen: account.inviteOpen,
           memberships: account.memberships.map(({ id, team }) => ({ id, teamId: team.id })),
         };
-  const place = { viewerId, activeIds: active.filter(({ app }) => app !== true).map(({ id }) => id), mayHideTeams: !free };
-  return { right: peopleRight({ asker: await askerOf(deps, askerId, own), workspace, action, target, place }), account };
+  return { right: peopleRight({ asker: asker(), workspace, action, target, place }), account };
+}
+
+/**
+ * The asker's own account in this workspace: by the address in people.json, else by the address Linear has for the
+ * account their register entry is linked to. The address of the entry is never asked, since an exec can edit it. A
+ * linked account that is suspended leaves none of the others active.
+ */
+async function ownAccount({ linear, people, store }: PeopleFactsDeps, askerId: number, workspace: string): Promise<LinearAccount | null> {
+  const listed = people.byTelegramId(askerId)?.linearEmail;
+  if (listed !== undefined) return linear.accountByEmail(listed, workspace);
+  const linearId = linkOf(await store.findRegisterPersonByContact({ telegramId: askerId }), askerId);
+  const linked = linearId === null ? null : await linear.account(linearId);
+  if (linked === null || labelOf(linked.id) === workspace) return linked;
+  const here = await linear.accountByEmail(linked.email, workspace);
+  return here && { ...here, active: here.active && linked.active };
 }
 
 /** Whether the asker may cancel this invite `<LABEL>:<id>` to this address now. */
 export async function inviteCancelRight(deps: PeopleFactsDeps, askerId: number, invite: { id: string; email: string }): Promise<PeopleRight> {
   const workspace = labelOf(invite.id);
   const open = (await deps.linear.openInvites(invite.email, workspace)).some(({ id }) => id === invite.id);
-  return peopleRight({ asker: await askerOf(deps, askerId, null), workspace, action: { kind: 'cancel_invite' }, open });
+  return peopleRight({ asker: (await askerOf(deps, askerId, workspace, null))(), workspace, action: { kind: 'cancel_invite' }, open });
 }
 
 /** Whom an invite is for; `userId` is the account in that workspace, null without one. */
@@ -65,8 +83,11 @@ export interface Invitee {
 
 /** Whether the asker may invite or add this person in this workspace now, or anybody when it is null; a workspace without a label belongs to no country. */
 export async function inviteRight(deps: Pick<PeopleFactsDeps, 'access' | 'people' | 'store'>, askerId: number, workspace: string | null, person: Invitee | null): Promise<PeopleRight> {
-  const [asker, own] = await Promise.all([askerOf(deps, askerId, null), person !== null && isOwnAccount(deps, askerId, person)]);
-  return peopleRight({ asker, workspace: workspace ?? '', action: { kind: 'invite' }, own });
+  const own = person !== null && (await isOwnAccount(deps, askerId, person));
+  const asker = await askerOf(deps, askerId, workspace ?? '', null);
+  // Only while somebody's rights are in doubt is the invitee looked up, so that otherwise a register that fails on them stops nothing.
+  const holders = person !== null && deps.access.positions?.anySuspended() === true ? await holderIds(deps, person) : [];
+  return peopleRight({ asker: asker(), workspace: workspace ?? '', action: { kind: 'invite' }, own, unsure: holders.some((id) => deps.access.positions?.suspended(id) === true) });
 }
 
 /** Whether the asker has any say in this workspace now, whoever it is about: everybody but the owner only in the own country. */
@@ -91,13 +112,27 @@ function rankOf(access: PeopleFactsDeps['access'], telegramId: number): Exclude<
   return access.exec.includes(telegramId) ? 'exec' : 'member';
 }
 
-/** The asker's rank from the access register alone, and an exec's country from the own register entry alone: its Structure roles are matched by the name, which the exec can change. A suspended account of an exec gives no teams. */
-async function askerOf({ access, store }: Pick<PeopleFactsDeps, 'access' | 'store'>, telegramId: number, own: LinearAccount | null): Promise<PeopleAsker> {
-  const rank = rankOf(access, telegramId);
-  if (rank === 'owner') return { rank };
-  if (rank === 'leader') return { rank, country: access.leaders!.find((leader) => leader.telegramId === telegramId)!.country };
-  if (rank === 'exec') return { rank, country: await entryCountry(store, telegramId), teamIds: own?.active === true ? own.memberships.map(({ team }) => team.id) : [] };
-  return { rank: 'other' };
+/**
+ * The asker's rank from the access register alone, a claimed position only by an exec group of its country. An exec's
+ * country comes from such a position there or else, for an exec of the files, from the own register entry alone, as long
+ * as no position of theirs was ended there: the Structure roles are matched by the name, which the exec can change. A
+ * suspended account of an exec gives no teams. Everything is read first; the answer reads the positions when it is called.
+ */
+async function askerOf({ access, store }: Pick<PeopleFactsDeps, 'access' | 'store'>, telegramId: number, workspace: string, own: LinearAccount | null): Promise<() => PeopleAsker> {
+  if (access.owner === telegramId) return () => ({ rank: 'owner' });
+  const here = workspaceCountry(workspace);
+  const held = await heldRights(access, telegramId);
+  const named = held().execByFiles && held().leads.length === 0 ? await entryCountry(store, telegramId) : null;
+  const teamIds = own?.active === true ? own.memberships.map(({ team }) => team.id) : [];
+  return () => {
+    const { leads, claimed, execByFiles, namesExec } = held();
+    const execHere = here !== null && claimed.some(({ country }) => country === here);
+    const led = here !== null && leads.includes(here) ? here : execHere ? undefined : leads.find((country) => country !== 'Global');
+    if (led !== undefined) return { rank: 'leader', country: led };
+    if (execHere) return { rank: 'exec', country: here, teamIds };
+    if (execByFiles) return { rank: 'exec', country: named !== null && namesExec(named) ? named : null, teamIds };
+    return access.exec.includes(telegramId) ? { rank: 'exec', country: null, teamIds } : { rank: 'other' };
+  };
 }
 
 /**
@@ -107,15 +142,26 @@ async function askerOf({ access, store }: Pick<PeopleFactsDeps, 'access' | 'stor
  * address, written by somebody else than the asker; a writer nobody knows may have been the asker. Every other entry only
  * ever raises the rank; without a proof it is unknown.
  */
-async function holderOf({ access, people, store }: PeopleFactsDeps, askerId: number, account: LinearAccount): Promise<{ rank: TargetRank; telegramIds: number[] }> {
+async function holderOf({ access, people, store }: PeopleFactsDeps, askerId: number, account: LinearAccount): Promise<{ rank: () => TargetRank; telegramIds: number[] }> {
   const email = account.email.toLowerCase();
   const listed = people.all.filter((person) => person.linearEmail.toLowerCase() === email).map(({ telegramId }) => telegramId);
   const [byAddress, byLinearId] = await Promise.all([store.findRegisterPersonByContact({ email }), store.findRegisterPersonByContact({ linearId: account.id })]);
   const telegramIds = [...listed, ...[byAddress, byLinearId].map((entry) => entry && provenId(entry)).filter((id) => id !== null)];
-  const ranks: TargetRank[] = telegramIds.map((id) => rankOf(access, id));
   const proven = listed.length > 0 || (byAddress !== null && provenId(byAddress) !== null && byAddress.emailBy !== askerId && byAddress.emailBy !== EMAIL_WRITER_UNKNOWN);
-  if (!proven) ranks.push('unknown');
-  return { rank: TARGET_RANKS.findLast((rank) => ranks.includes(rank))!, telegramIds };
+  const rank = (): TargetRank => {
+    // Somebody whose rights are not known now may stand higher than the lists say.
+    const ranks: TargetRank[] = telegramIds.flatMap((id): TargetRank[] => (access.positions?.suspended(id) === true ? [rankOf(access, id), 'unknown'] : [rankOf(access, id)]));
+    if (!proven) ranks.push('unknown');
+    return TARGET_RANKS.findLast((each) => ranks.includes(each))!;
+  };
+  return { rank, telegramIds };
+}
+
+/** The Telegram ids of whoever an invite is for, by their address and their account. */
+async function holderIds({ people, store }: Pick<PeopleFactsDeps, 'people' | 'store'>, { email, userId }: Invitee): Promise<number[]> {
+  const address = email.toLowerCase();
+  const entries = await Promise.all([store.findRegisterPersonByContact({ email: address }), userId === null ? null : store.findRegisterPersonByContact({ linearId: userId })]);
+  return [...people.all.filter((person) => person.linearEmail.toLowerCase() === address).map(({ telegramId }) => telegramId), ...entries.map((entry) => entry && provenId(entry)).filter((id) => id !== null)];
 }
 
 async function entryCountry(store: PeopleFactsDeps['store'], telegramId: number): Promise<Country | null> {

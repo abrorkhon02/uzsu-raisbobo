@@ -78,8 +78,11 @@ describe('answer page shell and assets', () => {
     ['handoff.js', 'text/javascript; charset=utf-8'],
     ['linkQuestion.css', 'text/css; charset=utf-8'],
     ['rais.png', 'image/png'],
-  ])('serves %s with its content type, the page policy and a one-year immutable cache', async (file, type) => {
-    const res = await send(await start(), 'GET', `/a/assets/${file}`, null);
+  ])('serves %s with its content type, the page policy and a one-year immutable cache under its present stamp', async (file, type) => {
+    const port = await start();
+    const stamp = createHash('sha256').update(readFileSync(path.join(SITE, file))).digest('hex').slice(0, 12);
+    const res = await send(port, 'GET', `/a/assets/${file}?v=${stamp}`, null);
+    expect((await send(port, 'GET', `/a/assets/${file}?v=000000000000`, null)).headers['cache-control']).toBe('no-store');
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toBe(type);
     expect(res.headers['content-security-policy']).toBe(PAGE_CSP);

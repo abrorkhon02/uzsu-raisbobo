@@ -39,9 +39,12 @@ export const metaOf = (part) => {
   const facts = said(['Assignee', 'Due', 'When']);
   return [shortOf(part), ...(facts.length === 0 && part.what.startsWith('New task') ? said(['Team']) : facts)].filter(Boolean).join(' · ');
 };
-export const yesOf = (kind) => TAKES[kind];
+/** One card of an invite by link withdraws it and another makes a link: what it is to do is in its words. */
+const withdraws = (kind, part) => kind === 'change_invite' && part?.what === 'Withdraw invite';
+export const yesOf = (kind, part) => (withdraws(kind, part) ? 'Withdraw' : TAKES[kind]);
 /** What the button that runs a card says. */
-export const sayOf = (kind) => TAKES[kind] ?? (kind === 'send_idea' || kind === 'ask_people' ? 'Send' : kind === 'linear_reactivate' ? 'Let back in' : 'Do it');
+export const sayOf = (kind, part) =>
+  yesOf(kind, part) ?? (kind === 'send_idea' || kind === 'ask_people' ? 'Send' : kind === 'linear_reactivate' ? 'Let back in' : kind === 'invite_person' || kind === 'change_invite' ? 'Create link' : 'Do it');
 /** A press on these takes words off a page or changes them, so every one of them stands on the card. */
 const EDITS = new Set(['notion_remove_text', 'notion_change_text']);
 export const uncut = (kind, part) => SENT.has(kind) || EDITS.has(kind) || part.what.startsWith('Comment');

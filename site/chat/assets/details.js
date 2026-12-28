@@ -1,19 +1,49 @@
 // The "Your details" form of the Telegram Mini App, served at /app/details. A controller holds the state and makes the
 // two calls; the browser glue paints it into the static shell, so nothing on the page is built from a string of markup.
 // Typed values go into the bodies of the calls only: never into a URL, storage or the console.
+// With the code of an invite behind the "#" it is that invite's form; the code is held in memory and nowhere else.
 
 import './press.js?v=28a8f0ff262c';
-import { applyTheme, caller, centered, el, icon } from './common.js?v=2f7bc57fc039';
+import { applyTheme, caller, centered, el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { emailFits, MAX_CHARS } from './formRules.js?v=e3201741fad0';
 import { DRAFT_KEY, sessionStore } from './handoff.js?v=a2e088128397';
 import { backSteps } from './layers.js?v=25f450368393';
-import { mount } from './markdown.js?v=bd8a839c7102';
+import { mount } from './markdown.js?v=d7fb17a88e45';
+import { pickList } from './pickList.js?v=94dd8f76ed05';
 
-const FIELDS = ['name', 'email', 'position'];
-const LABELS = { name: 'Full name', email: 'Email', position: 'Position' };
-const EMPTY = { name: 'Enter your full name', email: 'Enter your email', position: 'Enter your position' };
-const BAD = { name: 'Check your name', email: 'Check this email address', position: 'Check your position' };
-const MAX_CHARS = 64;
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** The fields in their order on the page. The text ones are typed, the others are chosen from a list. */
+const FIELDS = ['name', 'email', 'country', 'team', 'position', 'title'];
+const TEXTS = ['name', 'email', 'title'];
+const PICKS = ['country', 'team', 'position'];
+const LABELS = { name: 'Full name', email: 'Email', country: 'Country', team: 'Team', position: 'Position', title: 'Your title' };
+const EMPTY = { name: 'Enter your full name', email: 'Enter your email', country: 'Choose a country', team: 'Choose a team', position: 'Choose a position', title: 'Enter your title' };
+const BAD = { name: 'Check your name', email: 'Check this email address', country: EMPTY.country, team: EMPTY.team, position: EMPTY.position, title: 'Check your title' };
+// The choices as [sent value, shown name], as the server takes them.
+const COUNTRIES = [['DE', 'Germany'], ['UK', 'UK'], ['Global', 'Global']];
+const TEAMS = [['operations', 'Operations'], ['infocom', 'InfoCom'], ['finance-coop', 'Finance'], ['it', 'IT'], ['strategy', 'Strategy'], ['leadership', 'Leadership'], ['none', 'No team']];
+const OTHER = ['other', 'Something else'];
+const IN_TEAM = [['executive', 'Executive'], ['officer', 'Officer'], ['member', 'Member'], OTHER];
+const IN_LEADERSHIP = [...['Secretary General', 'Deputy', 'Head of Strategy'].map((name) => [name, name]), OTHER];
+/** The choices of one list; the positions follow the team. An invite is for a place, so it has no "No team". */
+const choices = (key, team, invited) => (key === 'country' ? COUNTRIES : key === 'team' ? (invited ? TEAMS.filter(([value]) => value !== 'none') : TEAMS) : team === 'leadership' ? IN_LEADERSHIP : IN_TEAM);
+/** The fields these choices call for: no position without a team, and a title only for a position in one's own words. */
+const asked = ({ team, position }) => FIELDS.filter((key) => (key === 'position' ? team !== 'none' : key !== 'title' || (team !== 'none' && position === 'other')));
+/**
+ * The fields on screen, in their order. An invite's card stands for what it holds: the place, and for somebody who saved
+ * their details before also those. "Change" opens all of it where the card stood.
+ */
+function shownFields({ invite, changing, picks }) {
+  if (invite === null) return asked(picks);
+  if (!changing) return invite.saved ? [] : ['name', 'email'];
+  const all = asked(picks);
+  return [...all.filter((key) => PICKS.includes(key) || key === 'title'), 'name', 'email'];
+}
+/** What a claim can come to, and the icon that stands over its text. */
+const OUTCOMES = { waiting: 'clock', held: 'check', often: 'clock', declined: 'alert', gone: 'alert' };
+/** A code behind the "#", where Telegram's own data may stand before or after it. */
+const INVITE = /(?:^#|[#&?])invite=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/;
+/** Telegram's script keeps what it read behind the "#" for the next load, under this name. */
+const TELEGRAM_PARAMS = '__telegram__initParams';
 /** How long "answering" stays before the Mini App closes back to the chat. */
 export const RETURN_MS = 2000;
 const TOAST_MS = 2500;
@@ -25,28 +55,46 @@ const KEYBOARD_PX = 120;
 export function problemOf(key, raw) {
   const value = raw.trim();
   if (value === '') return EMPTY[key];
+  if (PICKS.includes(key)) return '';
   if (/\p{Cc}/u.test(value)) return BAD[key];
-  if (key === 'email') return value.length <= 254 && EMAIL.test(value) ? '' : BAD.email;
+  if (key === 'email') return emailFits(value) ? '' : BAD.email;
   const length = [...value].length;
   if (length > MAX_CHARS) return `At most ${MAX_CHARS} characters`;
   return length >= 2 && !value.includes('@') ? '' : BAD[key];
 }
 
-const isDetails = (body) => body !== null && typeof body === 'object' && FIELDS.every((key) => typeof body[key] === 'string') && typeof body.saved === 'boolean';
+const isDetails = (body) => body !== null && typeof body === 'object' && ['name', 'email', 'position'].every((key) => typeof body[key] === 'string') && typeof body.saved === 'boolean';
 
 /** The API's own refusal carries its JSON. A 403 without it comes from in front of the API, so it is a failed call. */
 const refused = (status, body) => status === 403 && typeof body?.state === 'string';
 
+/** The claim of a saved answer in the shape the screens read, or null where none was made. */
+const claimOf = (claim) =>
+  claim && Object.hasOwn(OUTCOMES, claim.state) && typeof claim.text === 'string'
+    ? { state: claim.state, text: claim.text, by: (Array.isArray(claim.by) ? claim.by : []).filter((one) => typeof one?.name === 'string'), chat: claim.chat !== false }
+    : null;
+
+/** Where an answer about an invite leaves the form, once it is not the form itself. */
+function endOf(body) {
+  if (body?.state === 'joined') return { phase: 'in', group: body.group ?? null, adds: body.adds ?? null };
+  const claim = claimOf(body);
+  return claim === null ? { phase: 'failed' } : { phase: 'sent', claim, inviter: body.inviter ?? null };
+}
+
 /**
  * The form's state and its two server calls. `api` has get() and save(values), each resolving to { status, body }
  * (status 0 for a network failure). `refused` counts the submits that marked a field and `saves` the later edits kept,
- * so the screen acts once on each. While `draftWaiting` says the chat holds an unsent message, a save ends on the
- * screen that opens the chat: closing the Mini App would lose the message.
+ * so the screen acts once on each. While `draftWaiting` says the chat holds an unsent message, a save ends on a
+ * screen that opens the chat: closing the Mini App would lose the message. With `invited` the calls carry an invite's
+ * code: `invite` is then what its card shows, `changing` whether "Change" opened it, and `group` and `inviter` what the
+ * end screens lead to. `adds` says who lets in somebody the chat is not open to yet.
  */
-export function createDetails({ api, draftWaiting = () => false }) {
-  let state = { phase: 'loading', edit: false, values: null, errors: {}, saving: false, failed: false, refused: 0, saves: 0 };
+export function createDetails({ api, draftWaiting = () => false, invited = false }) {
+  let state = { phase: 'loading', edit: false, values: null, picks: { country: '', team: '', position: '' }, errors: {}, saving: false, failed: false, claim: null, refused: 0, saves: 0, invite: null, changing: false, group: null, adds: null, inviter: null };
   /** The values the server refused: each stays marked until it is changed. */
   let rejected = {};
+  /** The place the form opened with. */
+  let opened = {};
   const listeners = new Set();
   const set = (patch) => {
     state = { ...state, ...patch };
@@ -54,12 +102,24 @@ export function createDetails({ api, draftWaiting = () => false }) {
   };
   const problem = (key, value) => (rejected[key] === value.trim() ? BAD[key] : problemOf(key, value));
 
-  const load = async () => {
-    set({ phase: 'loading' });
+  /** The form of an invite, or what stands in its place. */
+  const meet = (body) => {
+    if (body?.state !== 'invite' || typeof body.place !== 'object') return set(endOf(body));
+    opened = Object.fromEntries([...PICKS, 'title'].map((key) => [key, body.place[key] ?? '']));
+    const invite = { firstName: body.firstName, words: body.words, saved: body.saved === true, name: body.name, email: body.email };
+    return set({ phase: 'form', invite, values: { name: body.name, email: body.email, title: opened.title }, picks: Object.fromEntries(PICKS.map((key) => [key, opened[key]])) });
+  };
+
+  /** With `again` the failed screen stands, its button turning, until the answer. */
+  const load = async (again = false) => {
+    if (!again) set({ phase: 'loading' });
     const { status, body } = await api.get();
     if (refused(status, body)) return set({ phase: 'blocked' });
+    if (invited) return status === 200 ? meet(body) : set({ phase: 'failed' });
     if (status !== 200 || !isDetails(body)) return set({ phase: 'failed' });
-    return set({ phase: 'form', edit: body.saved, values: { name: body.name, email: body.email, position: body.position } });
+    opened = Object.fromEntries([...PICKS, 'title'].map((key) => [key, body.place?.[key] ?? '']));
+    const picks = Object.fromEntries(PICKS.map((key) => [key, opened[key]]));
+    return set({ phase: 'form', edit: body.saved, values: { name: body.name, email: body.email, title: opened.title }, picks });
   };
 
   /** Marks or clears one field and returns its message. */
@@ -77,25 +137,53 @@ export function createDetails({ api, draftWaiting = () => false }) {
     if (key in state.errors) check(key, value);
   };
 
-  const save = async (typedValues) => {
+  const choose = (key, value) => {
     if (state.phase !== 'form' || state.saving) return;
-    const values = Object.fromEntries(FIELDS.map((key) => [key, typedValues[key].trim()]));
-    const errors = Object.fromEntries(FIELDS.map((key) => [key, problem(key, values[key])]).filter(([, message]) => message !== ''));
+    const picks = { ...state.picks, [key]: value };
+    // A position that the new team does not have is chosen again.
+    if (key === 'team' && value !== 'none' && !choices('position', value).some(([listed]) => listed === picks.position)) picks.position = '';
+    set({ picks, failed: false });
+    if (key in state.errors) check(key, value);
+  };
+
+  const change = () => {
+    if (state.phase === 'form' && !state.saving && state.invite !== null) set({ changing: true, failed: false });
+  };
+
+  /** `texts` are the typed fields; the choices are the state's own. */
+  const save = async (texts) => {
+    if (state.phase !== 'form' || state.saving) return;
+    const all = { ...state.picks, ...Object.fromEntries(TEXTS.map((key) => [key, texts[key].trim()])) };
+    const values = Object.fromEntries(shownFields(state).map((key) => [key, all[key]]));
+    const errors = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, problem(key, value)]).filter(([, message]) => message !== ''));
     if (Object.keys(errors).length > 0) return set({ errors, failed: false, refused: state.refused + 1 });
     set({ errors: {}, saving: true, failed: false });
-    const { status, body } = await api.save(values);
+    // Nothing on screen to send: the details saved before stand for themselves.
+    const { status, body } = await api.save(Object.keys(values).length === 0 ? { known: true } : values);
     if (refused(status, body)) return set({ phase: 'blocked', saving: false });
     if (status === 422 && Array.isArray(body?.fields)) {
-      const named = FIELDS.filter((key) => body.fields.includes(key));
+      // An invite's card may hold the field that is wrong: it opens, so that the field can be marked.
+      const named = (invited ? FIELDS : Object.keys(values)).filter((key) => body.fields.includes(key));
       if (named.length > 0) {
-        rejected = { ...rejected, ...Object.fromEntries(named.map((key) => [key, values[key]])) };
-        return set({ saving: false, errors: Object.fromEntries(named.map((key) => [key, BAD[key]])), refused: state.refused + 1 });
+        rejected = { ...rejected, ...Object.fromEntries(named.map((key) => [key, all[key]])) };
+        const changing = state.changing || named.some((key) => !(key in values));
+        return set({ saving: false, changing: invited && changing, errors: Object.fromEntries(named.map((key) => [key, BAD[key]])), refused: state.refused + 1 });
       }
     }
+    if (invited) {
+      const end = status === 200 ? endOf(body) : { phase: 'failed' };
+      // What was typed stays for another try.
+      return set(end.phase === 'failed' ? { saving: false, failed: true } : { saving: false, ...end });
+    }
     if (status !== 200 || body?.state !== 'saved') return set({ saving: false, failed: true });
+    let claim = claimOf(body.claim);
+    // A later save that leaves a held place as it was asks for nothing, so there is nothing to tell about it.
+    if (state.edit && claim?.state === 'held' && [...PICKS, 'title'].every((key) => (values[key] ?? '') === opened[key])) claim = null;
+    const answering = body.waiting === true && !draftWaiting();
+    if (claim !== null) return set({ saving: false, claim, phase: answering ? 'answering' : 'sent' });
     if (draftWaiting()) return set({ saving: false, phase: 'in' });
     if (state.edit) return set({ saving: false, saves: state.saves + 1 });
-    return set({ saving: false, phase: body.waiting === true ? 'answering' : 'in' });
+    return set({ saving: false, phase: answering ? 'answering' : 'in' });
   };
 
   return {
@@ -109,6 +197,8 @@ export function createDetails({ api, draftWaiting = () => false }) {
     load,
     check,
     typed,
+    choose,
+    change,
     save,
   };
 }
@@ -124,6 +214,30 @@ function hasDraft() {
   }
 }
 
+/**
+ * The code of an invite behind the "#", taken out of the address and out of what Telegram's script stored, so that from
+ * here it is held in memory alone. Null without one.
+ */
+function takeInvite() {
+  const code = INVITE.exec(location.hash)?.[1];
+  if (code === undefined) return null;
+  // Every invite with a code leaves the address; the first one counts.
+  const rest = location.hash.replace(new RegExp(INVITE.source, 'g'), (found) => found.slice(0, found.indexOf('invite='))).replace(/^#[&?]+/, '#').replace(/[&?]+$/, '').replace(/&{2,}/g, '&');
+  globalThis.history?.replaceState(null, '', `${location.pathname}${location.search}${rest}`);
+  try {
+    const storage = sessionStore();
+    const params = JSON.parse(storage?.getItem(TELEGRAM_PARAMS) ?? 'null');
+    if (params !== null) {
+      delete params.invite;
+      if (String(params._path).includes('invite=')) delete params._path;
+      storage.setItem(TELEGRAM_PARAMS, JSON.stringify(params));
+    }
+  } catch {
+    // Storage that refuses kept nothing either.
+  }
+  return code;
+}
+
 function boot() {
   const byId = (id) => document.getElementById(id);
   const page = byId('page');
@@ -136,8 +250,13 @@ function boot() {
   const note = byId('note');
   const answering = byId('answering');
   const done = byId('done');
+  const sent = byId('sent');
+  const waits = byId('waits');
+  const menu = byId('menu');
   const gate = byId('gate');
   const announce = byId('announce');
+  const card = byId('invitee');
+  const code = takeInvite();
   const inputs = Object.fromEntries(FIELDS.map((key) => [key, byId(key)]));
 
   const webApp = globalThis.Telegram?.WebApp ?? null;
@@ -148,16 +267,23 @@ function boot() {
   }
   applyTheme(webApp);
 
-  // Opened from Settings, the form has a way back to it, by the button, Telegram's Back and Escape. Otherwise a Back button left over from the chat goes.
+  let syncBack = () => {};
+  /** The choice fields' one list; it needs the state, which is made below. */
+  let list = null;
+
+  // The way back out: an open list first, then, where the form was opened from Settings, back to it. It is by the button,
+  // Telegram's Back and Escape. Otherwise a Back button left over from the chat goes.
   const toSettings = () => location.replace(`/app?open=settings${location.hash}`);
   const fromSettings = new globalThis.URLSearchParams(location.search).get('from') === 'settings';
-  if (fromSettings) {
-    header.append(mount(document, el('button', { class: 'mback', type: 'button', 'data-action': 'settings' }, icon('back'), el('span', null, 'Settings'))));
-    backSteps({ layers: [{ open: () => true, close: toSettings }], webApp })();
-  } else webApp?.BackButton?.hide?.();
+  if (fromSettings) header.append(mount(document, el('button', { class: 'mback', type: 'button', 'data-action': 'settings' }, icon('back'), el('span', null, 'Settings'))));
+  syncBack = backSteps({ layers: [{ open: () => list?.isOpen() === true, close: () => list.close() }, { open: () => fromSettings, close: toSettings }], webApp });
+  syncBack();
 
   const call = caller(webApp?.initData ?? '');
-  const details = createDetails({ api: { get: () => call('/api/details/get', {}), save: (values) => call('/api/details/save', values) }, draftWaiting: hasDraft });
+  const invite = code === null ? {} : { invite: code };
+  const api = { get: () => call('/api/details/get', invite), save: (values) => call('/api/details/save', { ...invite, ...values }) };
+  // Somebody new has no message waiting in the chat.
+  const details = createDetails({ api, draftWaiting: code === null ? hasDraft : () => false, invited: code !== null });
 
   const build = (node) => mount(document, node);
   const matches = (query) => globalThis.matchMedia?.(query).matches === true;
@@ -165,7 +291,7 @@ function boot() {
     announce.textContent = text;
   };
   const keyOf = (node) => FIELDS.find((key) => inputs[key] === node);
-  const read = () => Object.fromEntries(FIELDS.map((key) => [key, inputs[key].value]));
+  const read = () => Object.fromEntries(TEXTS.map((key) => [key, inputs[key].value]));
 
   let returnTimer = 0;
   let toastTimer = 0;
@@ -223,10 +349,92 @@ function boot() {
     }
   };
 
+  const paintPicks = (picks) => {
+    for (const key of PICKS) inputs[key].querySelector('span').textContent = choices(key, picks.team).find(([value]) => value === picks[key])?.[1] ?? '';
+  };
+
+  /** Which fields stand, and whether an invite's card stands for some of them. While loading it holds their places. */
+  const paintFields = (state) => {
+    const loading = state.phase === 'loading';
+    const shown = code === null ? asked(state.picks) : loading ? ['name', 'email'] : shownFields(state);
+    for (const key of FIELDS) byId(`${key}-f`).hidden = !shown.includes(key);
+    card.hidden = code === null || state.changing;
+  };
+
+  const paintCard = ({ firstName, words, saved, name, email }) => {
+    const who = saved ? name : firstName;
+    byId('invitee-face').textContent = initials(who);
+    byId('invitee-name').textContent = who;
+    byId('invitee-words').textContent = words;
+    byId('invitee-email').textContent = saved ? email : '';
+    byId('invitee-email').hidden = !saved;
+    byId('change').disabled = false;
+  };
+
+  const initials = (name) => {
+    const words = name.trim().split(/\s+/);
+    return [words[0], words.length > 1 ? words.at(-1) : ''].map((word) => [...word][0] ?? '').join('').toUpperCase();
+  };
+
+  const paintSent = ({ state: outcome, text, by }) => {
+    byId('sent-icon').replaceChildren(build(icon(OUTCOMES[outcome], 30, '2')));
+    byId('sent-text').textContent = text;
+    const list = byId('deciders');
+    list.hidden = by.length === 0;
+    list.replaceChildren(
+      ...by.map(({ name, role }) =>
+        build(el('li', null, el('span', { class: 'pa', 'aria-hidden': 'true' }, initials(name)), el('span', { class: 't' }, el('b', null, name), ...(typeof role === 'string' ? [el('span', { class: 'role' }, role)] : [])))),
+      ),
+    );
+  };
+
+  /** What the end screen's one button does, and its words. */
+  const lead = (screen, action, words) => {
+    const button = screen.querySelector('button');
+    button.setAttribute('data-action', action);
+    button.querySelector('span').textContent = words;
+  };
+
+  /** Where the end of an invite leads: into the group, into the chat, to the inviter, or out. */
+  const paintEnd = ({ phase, claim, group, adds, inviter }) => {
+    if (phase === 'in') {
+      byId('adds').textContent = adds ?? '';
+      byId('adds').hidden = adds === null;
+      if (group !== null) return void lead(done, 'group', group.text);
+      return void (adds === null ? lead(done, 'chat', 'Open chat') : lead(done, 'close', 'Close'));
+    }
+    if (claim.state === 'often' || (claim.state === 'gone' && inviter === null)) return void lead(sent, 'close', 'Close');
+    if (claim.state === 'gone') return void lead(sent, 'write', `Write to ${inviter.name}`);
+    // The chat would only say that it is not available.
+    if (claim.state === 'waiting' && !claim.chat) return void lead(sent, 'close', 'Close');
+    return void lead(sent, 'chat', 'Open chat');
+  };
+
+  const openTelegram = (url) => {
+    if (typeof webApp?.openTelegramLink === 'function') webApp.openTelegramLink(url);
+    else window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  list = pickList({
+    box: page,
+    menu,
+    fields: Object.fromEntries(PICKS.map((key) => [key, inputs[key]])),
+    choices: (key) => choices(key, details.state.picks.team, code !== null),
+    chosen: (key) => details.state.picks[key],
+    may: () => details.state.phase === 'form' && !details.state.saving,
+    opening: keepVisible,
+    take: (key, value) => {
+      details.choose(key, value);
+      // "Something else" brings its field: it comes into view under the one that asked for it.
+      if (key === 'position' && value === 'other') keepVisible(inputs.title);
+    },
+    changed: () => syncBack(),
+  });
+
   const paintGate = (blocked) => {
     const nodes = blocked
       ? centered(icon('lock', 28), 'This chat isn’t available to you.')
-      : centered(icon('alert', 28), 'Couldn’t load your details', [el('button', { class: 'act', type: 'button', 'data-action': 'reload' }, icon('retry', 18), 'Try again')]);
+      : centered(icon('alert', 28), 'Couldn’t load your details', [reloadButton({ 'data-action': 'reload' })]);
     gate.replaceChildren(...nodes.map(build));
   };
 
@@ -240,23 +448,42 @@ function boot() {
     const loading = state.phase === 'loading';
     form.hidden = !loading && state.phase !== 'form';
     answering.hidden = state.phase !== 'answering';
+    sent.hidden = state.phase !== 'sent';
     done.hidden = state.phase !== 'in';
     gate.hidden = !gated;
     page.classList.toggle('gate', blocked);
     header.classList.toggle('thinking', state.phase === 'answering');
 
     form.classList.toggle('load', loading);
-    for (const key of FIELDS) inputs[key].readOnly = loading || state.saving;
+    for (const key of TEXTS) inputs[key].readOnly = loading || state.saving;
+    for (const key of PICKS) inputs[key].setAttribute('aria-disabled', String(loading || state.saving));
+    if (state.phase !== 'form' || state.saving) list.close();
+    if (state.picks !== before.picks) paintPicks(state.picks);
+    if (state.invite !== before.invite) paintCard(state.invite);
+    // What "Change" opens stands where the card was.
+    if (state.changing && !before.changing) for (const key of [...PICKS, 'title']) fields.insertBefore(byId(`${key}-f`), byId('name-f'));
+    if (state.picks !== before.picks || state.invite !== before.invite || state.changing !== before.changing || turned) paintFields(state);
+    if (turned && code !== null && (state.phase === 'sent' || state.phase === 'in')) paintEnd(state);
+    if (state.claim !== before.claim && state.claim !== null) {
+      paintSent(state.claim);
+      waits.textContent = state.claim.text;
+      waits.hidden = false;
+    }
     const busy = loading || state.saving;
-    button.disabled = busy;
-    button.classList.toggle('busy', busy);
-    if (busy) button.setAttribute('aria-busy', 'true');
-    else button.removeAttribute('aria-busy');
+    // The button is written only when it changes. A press on it leaves a typed field, which renders: WebKit drops a press
+    // whose label was written anew between press and release.
+    if (button.disabled !== busy) {
+      button.disabled = busy;
+      button.classList.toggle('busy', busy);
+      if (busy) button.setAttribute('aria-busy', 'true');
+      else button.removeAttribute('aria-busy');
+    }
     const spinner = button.querySelector('.spin');
     if (busy && spinner === null) button.insertBefore(build(el('span', { class: 'spin', 'aria-hidden': 'true' })), label);
     else if (!busy && spinner !== null) spinner.remove();
-    label.hidden = loading;
-    if (!loading) label.textContent = state.edit ? 'Save' : 'Continue';
+    if (label.hidden !== loading) label.hidden = loading;
+    const words = code !== null ? 'Join' : state.edit ? 'Save' : 'Continue';
+    if (!loading && label.textContent !== words) label.textContent = words;
 
     if (state.errors !== before.errors) paintErrors(state.errors);
     if (state.failed !== before.failed) msg.replaceChildren(...(state.failed ? [build(icon('alert', 16, '2')), build(el('span', null, 'Not saved. Try again'))] : []));
@@ -270,22 +497,24 @@ function boot() {
       say('');
       gate.querySelector('button')?.focus({ preventScroll: true });
     }
+    if (turned && code !== null && (state.phase === 'sent' || state.phase === 'in')) say('');
     if (turned && state.phase === 'form') {
-      for (const key of FIELDS) inputs[key].value = state.values[key];
+      for (const key of TEXTS) inputs[key].value = state.values[key];
       say('');
       // Only where focus opens no keyboard: on a phone it would cover the title before anything was tapped.
-      const first = FIELDS.find((key) => inputs[key].value.trim() === '');
+      const first = shownFields(state).find((key) => (state.picks[key] ?? inputs[key].value.trim()) === '');
       if (first !== undefined && matches('(hover:hover) and (pointer:fine)')) inputs[first].focus();
     }
-    if (turned && (state.phase === 'answering' || state.phase === 'in')) {
-      (state.phase === 'answering' ? answering : done).querySelector('h1').focus({ preventScroll: true });
+    const ended = { answering, sent, in: done }[state.phase];
+    if (turned && ended !== undefined) {
+      ended.querySelector('h1').focus({ preventScroll: true });
       if (state.phase === 'answering') returnTimer = window.setTimeout(closeApp, RETURN_MS);
     }
     // Disabling the button for the save took the keyboard focus from it.
     if (state.failed && !before.failed && document.activeElement === document.body) button.focus({ preventScroll: true });
     if (state.saves > before.saves) showToast();
     if (state.refused > before.refused) {
-      const marked = FIELDS.filter((key) => key in state.errors);
+      const marked = shownFields(state).filter((key) => key in state.errors);
       inputs[marked[0]].focus();
       say(`${marked.length} to fix`);
     }
@@ -297,12 +526,17 @@ function boot() {
     void details.save(read());
   });
   form.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' || event.isComposing) return;
-    const at = FIELDS.indexOf(keyOf(event.target));
-    if (at < 0 || at === FIELDS.length - 1) return;
+    if (event.isComposing) return;
+    const key = keyOf(event.target);
+    if (PICKS.includes(key)) return list.key(key, event);
+    // Enter in a typed field goes to the next one; in the last one it sends.
+    const next = shownFields(details.state)[shownFields(details.state).indexOf(key) + 1];
+    if (event.key !== 'Enter' || key === undefined || next === undefined) return;
     event.preventDefault();
-    inputs[FIELDS[at + 1]].focus();
+    inputs[next].focus();
   });
+  fields.addEventListener('scroll', list.place);
+  page.addEventListener('focusin', (event) => list.focused(event.target));
   form.addEventListener('input', (event) => {
     const key = keyOf(event.target);
     if (key !== undefined) details.typed(key, event.target.value);
@@ -313,17 +547,26 @@ function boot() {
   form.addEventListener('focusout', (event) => {
     const key = keyOf(event.target);
     const { phase, saving } = details.state;
+    if (!TEXTS.includes(key)) return;
     // An empty field passed over is not a mistake yet; the button asks for it.
-    if (key === undefined || phase !== 'form' || saving || event.target.value.trim() === '') return;
+    if (phase !== 'form' || saving || event.target.value.trim() === '') return;
     const message = details.check(key, event.target.value);
     if (message !== '') say(`${LABELS[key]}. ${message}`);
   });
   page.addEventListener('click', (event) => {
+    if (list.pressed(event)) return;
     const action = event.target.closest('[data-action]')?.dataset.action;
     if (action === 'close') closeApp();
     else if (action === 'settings') toSettings();
     else if (action === 'chat') location.replace(`/app${location.hash}`);
-    else if (action === 'reload') void details.load();
+    else if (action === 'reload') void reloading(event.target.closest('[data-action]'), () => details.load(true));
+    else if (action === 'group') openTelegram(details.state.group.url);
+    else if (action === 'write') openTelegram(`https://t.me/${details.state.inviter.username}`);
+    else if (action === 'change') {
+      details.change();
+      // The pressed button is gone with its card.
+      inputs.country.focus({ preventScroll: true });
+    }
   });
 
   /**
@@ -337,6 +580,7 @@ function boot() {
       page.style.removeProperty('--page-h');
       page.style.removeProperty('--page-top');
       page.classList.remove('kb');
+      list.place();
       return;
     }
     const height = Math.min(...heights);
@@ -344,7 +588,9 @@ function boot() {
     page.style.setProperty('--page-top', `${Math.round(viewport?.offsetTop ?? 0)}px`);
     page.classList.toggle('kb', document.documentElement.clientHeight - height > KEYBOARD_PX);
     if (keyOf(document.activeElement) !== undefined) keepVisible(document.activeElement);
+    list.place();
   };
+  paintFields(details.state);
   globalThis.visualViewport?.addEventListener('resize', fit);
   globalThis.visualViewport?.addEventListener('scroll', fit);
   webApp?.onEvent?.('viewportChanged', fit);

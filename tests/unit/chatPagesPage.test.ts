@@ -109,7 +109,7 @@ const viewWords = (page: Page): string[] => {
   const layer = topLayer(page);
   const slot = layer.querySelector('.pgslot') ?? layer.querySelector('.pgunder')!;
   if (slot.querySelector('.pgwait') !== null) return ['loading'];
-  return slot.querySelectorAll('.pgrow .pgname, .mcenter p, .mcenter button, .rempty p, .pgtx').map((node) => node.textContent);
+  return slot.querySelectorAll('.pgrow .pgname, .mcenter p, .mcenter button, .rempty p, .pgtx').map((node) => node.getAttribute('aria-label') ?? node.textContent);
 };
 const openedLinks = (): string[] => {
   const opened: string[] = [];
@@ -504,7 +504,7 @@ describe('the Pages page', () => {
     const failed = viewWords(page);
     await page.click(topLayer(page).querySelector('[data-action="pg-retry"]')!);
     await vi.advanceTimersByTimeAsync(1999);
-    const waiting = [viewWords(page), reads];
+    const waiting = [viewWords(page), topLayer(page).querySelector('[data-action="pg-retry"]')!.getAttribute('aria-busy'), reads];
     await vi.advanceTimersByTimeAsync(1);
     const read = [textOf(page, topLayer(page), '.pgh1'), textOf(page, topLayer(page), '.pgdocbody .pgtx')];
     await page.click(page.find('[data-action="pg-back"]', topLayer(page)));
@@ -514,7 +514,7 @@ describe('the Pages page', () => {
 
     expect({ failed, waiting, read, refused, back: topLayer(page).querySelector('.pghero') !== null }).toEqual({
       failed: ['Notion did not answer', 'Try again'],
-      waiting: [['loading'], 2],
+      waiting: [['Notion did not answer', 'Try again'], 'true', 2],
       read: ['Week 2', 'Second week'],
       refused: [['Nothing found'], true],
       back: true,

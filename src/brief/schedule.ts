@@ -1,4 +1,5 @@
 import type { AccessStatus } from '../access';
+import type { AccessRegister } from '../accessRegister';
 import { addDays, berlinDate, type Clock, type IsoDate } from '../clock';
 import { logError, type Logger } from '../logger';
 import { EVERY_DAY, runOn, runsOn } from '../skills/due';
@@ -74,17 +75,20 @@ export interface BriefTickOptions {
 /**
  * The tick of the daily brief job as main.ts schedules it: with the access
  * register on, every send is gated by the exec rule of `access`; without it
- * the register's brief list stands alone.
+ * the register's brief list stands alone, but for an exec whose position was taken.
  */
 export function createBriefTick(
   options: Omit<BriefTickOptions, 'allowed'> & {
-    register: { on: boolean };
+    register: Pick<AccessRegister, 'on' | 'positions'>;
     access: { status: (userId: number, options: { fresh: boolean }) => Promise<AccessStatus> };
   },
 ): () => Promise<boolean> {
   const { register, access, ...tick } = options;
   // Brief recipients read in a private chat, so the exec rule applies as is.
-  const gate = register.on ? { allowed: (recipientId: number, check: { fresh: boolean }) => access.status(recipientId, check) } : {};
+  const gate = {
+    allowed: (recipientId: number, check: { fresh: boolean }): Promise<AccessStatus> =>
+      register.on ? access.status(recipientId, check) : Promise.resolve(register.positions?.taken(recipientId) === true ? 'denied' : 'allowed'),
+  };
   return () => runBriefTick({ ...tick, ...gate });
 }
 

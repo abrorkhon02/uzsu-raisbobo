@@ -3,55 +3,58 @@
 // page through the shared Markdown module's mount (createElement and textContent), never through an HTML parser.
 
 import './press.js?v=28a8f0ff262c';
-import { applyTheme, centered, el, icon, keepsOpen } from './common.js?v=2f7bc57fc039';
-import { cut, TEXT_MAX } from './formSheet.js?v=1ad84c877807';
-import { skillSheet } from './skillSheet.js?v=5338f200d648';
-import { linkOf, linkQuestion, openLink } from './links.js?v=f77ae4bfa27e';
-import { linkChoice } from './linkChoice.js?v=bf5c4744f776';
-import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=bd8a839c7102';
-import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=267401d57e76';
-import { sourceLayers, sourceRow } from './sources.js?v=03f648bb7bea';
-import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=2dbdaa3ddb73';
+import { applyTheme, centered, el, icon, keepsOpen, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
+import { cut, TEXT_MAX } from './formSheet.js?v=e77db784ea3c';
+import { skillSheet } from './skillSheet.js?v=f4c213e31c41';
+import { linkOf, linkQuestion, openLink } from './links.js?v=32f0c3e17614';
+import { linkChoice } from './linkChoice.js?v=f316173d2d7b';
+import { cardsOf, copyBlock, drawNumbered, isSource, keyLinks, mount as mountTree, parseInline, readBlocks, takeSources, textOf, withCopy } from './markdown.js?v=d7fb17a88e45';
+import { keepsVertical, sheetOff, sheetPull } from './sheet.js?v=7ae64fc6e1f9';
+import { sourceLayers, sourceRow } from './sources.js?v=e6a8c5d3c2f3';
+import { answerText, placeOf, quoteAt, quotedIn, quoteOf, quoting, replyBar, replying, selectionPop } from './quote.js?v=a357ccb003d7';
 import { DRAFT_KEY, keyShaped, MAX_MESSAGE_ID, MAX_QUOTE_CHARS, MAX_TEXT_CHARS, MIN_MESSAGE_ID, PAGE_ID, sessionStore, STARTED_KEY, takeFollowUp } from './handoff.js?v=a2e088128397';
-import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=bedcff5934eb';
+import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, refusalOf, splitStored, uploadLine, uploadRequest, uuid } from './files.js?v=cfae48d0ae43';
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=ffc0f527e727';
-import { longTexts } from './fold.js?v=9c9b07427aa1';
-import { messageJump, startAddress, startQuestion, takePlace, takeSettings, takeTarget } from './launchPlace.js?v=751a980178f8';
+import { longTexts } from './fold.js?v=ce1747597710';
+import { messageJump, startAddress, startQuestion, takePlace, takeSettings, startPosition, takeTarget } from './launchPlace.js?v=93a2f776b621';
+import { positionCards, positionSlot } from './positionCard.js?v=5d1bb9f9083c';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
-import { attachMenu, trayDrawing } from './attach.js?v=28714cb86122';
-import { pictureViewer } from './viewer.js?v=db16fd3cfab7';
-import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=c4de32aee0e8';
-import { memoryPage } from './notes.js?v=50ec9e3750b7';
-import { settingsPage } from './settings.js?v=3ba9ad253494';
-import { pagesPage } from './pages.js?v=c5c829ed5c85';
-import { tasksPage } from './tasks.js?v=4a2643e89bad';
-import { remindersPage, routinesPage } from './routines.js?v=c26191dd7ce6';
-import { examplesPage, skillsPage } from './skills.js?v=04504a157e2b';
-import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=d98965487e0e';
-import { briefBlocks, isBrief } from './brief.js?v=a8d07d4bfaa3';
-import { feedbackForm } from './feedbackForm.js?v=2a1ed264fbda';
-import { feedbackCases } from './feedbackCases.js?v=67bf14743d5a';
-import { questionCards } from './questionCard.js?v=ebfab791ac1b';
-import { questionsPage } from './questions.js?v=e8c834b31f7c';
-import { chatCalls, conversationStore } from './conversations.js?v=3e4684da8ba6';
-import { threadViews } from './thread.js?v=07dc30b75a19';
-import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=5fe3298ddbe2';
+import { attachMenu, trayDrawing } from './attach.js?v=98c02ad35c6f';
+import { pictureViewer } from './viewer.js?v=1ced74015c53';
+import { lineKey, lineUndone, linesCome, memoryLines, memoryOf, NOTE_CHANGED, NOTE_FULL, NOTE_UNDO_FAILED } from './memory.js?v=f563cedaf268';
+import { memoryPage } from './notes.js?v=59faa834548b';
+import { settingsPage } from './settings.js?v=9a4907c5b0e6';
+import { pagesPage } from './pages.js?v=b0609a52cfbc';
+import { tasksPage } from './tasks.js?v=9ffe57b49c5a';
+import { remindersPage, routinesPage } from './routines.js?v=b4a481aee919';
+import { examplesPage, skillsPage } from './skills.js?v=b7e30d2aae68';
+import { FULL as ROUTINES_FULL, GONE as ALREADY_DELETED, NEW_ROUTINE, routineSheet } from './routineSheet.js?v=7d3245ebfbb0';
+import { briefBlocks, isBrief } from './brief.js?v=489be6c0d87b';
+import { feedbackForm } from './feedbackForm.js?v=5b0bd36ab564';
+import { feedbackCases } from './feedbackCases.js?v=0e33f7cbdc89';
+import { questionCards } from './questionCard.js?v=1e60ee3fbcae';
+import { questionsPage } from './questions.js?v=34f62a858f99';
+import { peoplePage } from './people.js?v=377cd3ecb349';
+import { chatCalls, conversationStore } from './conversations.js?v=947e6297a1d8';
+import { threadViews } from './thread.js?v=f85b0e1988db';
+import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=c9cfac6c502a';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=1e4c19a11b97';
-import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=7c950db9a152';
-import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=896e3854de36';
+import { DELETE_FAILED, navigation } from './menu.js?v=87f63b3259ec';
+import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=e5c2f525f7e7';
+import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=8c3e358715f5';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=9dcfb3f1a9b9';
-import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=ac8f291b155f';
+import { cardsView } from './cards.js?v=5802534efe90';
+import { passOn as sendInvite } from './inviteSheet.js?v=ac6c3f4fb115';
+import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=a027b730e2be';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
-import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=10d0f60776e7';
+import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=e891a301c013';
 
 export { DRAFT_KEY, FOLLOWUP_KEY, FROM_CHAT_KEY, MAX_QUOTE_CHARS, STARTED_KEY, markFromChat, takeFollowUp } from './handoff.js?v=a2e088128397';
-export { icon } from './common.js?v=2f7bc57fc039';
-export { quoteOf } from './quote.js?v=2dbdaa3ddb73';
+export { icon } from './common.js?v=4c34d4c7f64a';
+export { quoteOf } from './quote.js?v=a357ccb003d7';
 
 export const AVATAR_SRC = '/app/assets/rais-avatar.png?v=5aefdc30220a';
 /** The details form, a page of its own, and the start parameter that asks for it. */
@@ -436,9 +439,10 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
    * Reads the newest rows and today's limit, when the chat opens or is reloaded. A chat on screen is kept current by
    * `sync`, which leaves today's limit alone: a reload unlocks a new day.
    */
-  const load = async () => {
+  /** With `again` the failed screen stands, its button turning, until the answer. */
+  const load = async ({ again = false } = {}) => {
     mark = null;
-    set({ phase: 'loading', answering: false, busy: false });
+    if (!again) set({ phase: 'loading', answering: false, busy: false });
     const { status, body } = await api.history();
     // A refusal of the answer a thread follows stands, whatever its own history says.
     if (state.phase === 'removed' && state.access !== undefined) return;
@@ -1590,7 +1594,6 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   const retryTargets = async () => {
     if (state.sheet === null) return;
-    set({ sheet: { ...state.sheet, stage: 'loading' } });
     await fetchTargets(state.sheet.answerId);
   };
 
@@ -2200,7 +2203,14 @@ function messageNodes(state, ctx, options) {
   let previous = null;
   let asked = null;
   const newest = state.rows.findLast((row) => row.role === 'rais' && !spots.hidden.has(row.id));
+  // A card about a position stands after the row it arrived behind, and at the end when that row is not listed.
+  const known = new Set(state.rows.map((row) => row.id));
+  const positions = options.positions ?? [];
+  const positionsAt = (id) => positions.filter(({ after }) => after === id).map(({ key }) => positionSlot(key));
+  let due = positionsAt(null);
   for (const row of state.rows) {
+    nodes.push(...due);
+    due = positionsAt(row.id);
     if (row.local === true && tail.length > 0) {
       place(tail);
       tail = [];
@@ -2239,7 +2249,8 @@ function messageNodes(state, ctx, options) {
     }
   }
   place(tail);
-  return [...nodes, ...thinking];
+  const lost = positions.filter(({ after }) => after !== null && !known.has(after)).map(({ key }) => positionSlot(key));
+  return [...nodes, ...due, ...lost, ...thinking];
 }
 
 /** The tile text of a group: the first letter or digit of its first two words, never punctuation or quotes; '#' when it has none. */
@@ -2276,7 +2287,7 @@ function sheetTree(sheet) {
   } else if (sheet.stage === 'empty') {
     body.push(el('p', { class: 'sh-line' }, 'No groups to post to.'));
   } else if (sheet.stage === 'failed') {
-    body.push(el('p', { class: 'sh-line err' }, icon('alert', 16), 'Couldn’t load your groups.'), el('button', { class: 'act', type: 'button', 'data-action': 'retry-targets' }, icon('retry', 18), 'Try again'));
+    body.push(el('div', { class: 'sh-failed' }, el('p', { class: 'sh-line err' }, icon('alert', 16), 'Couldn’t load your groups.'), reloadButton({ 'data-action': 'retry-targets' })));
   } else {
     body.push(
       el(
@@ -2312,7 +2323,7 @@ function sheetTree(sheet) {
  * What the screen shows for a state: the message list (class and nodes), the note line, the reply bar, the composer
  * flags, the gate flag (the chat is not available: no composer) and the target sheet. ctx is { now, locale, timeZone }.
  */
-export function view(full, ctx, { thread = false, started = () => false } = {}) {
+export function view(full, ctx, { thread = false, started = () => false, positions = [] } = {}) {
   const state = shownState(full);
   let className = 'msgs';
   let nodes = [];
@@ -2324,7 +2335,7 @@ export function view(full, ctx, { thread = false, started = () => false } = {}) 
     nodes = centered(icon(state.access === true ? 'lock' : 'clock', 28), state.access === true ? 'This thread isn’t available to you' : 'This thread was removed');
   } else if (state.phase === 'failed') {
     className = 'msgs center';
-    nodes = centered(icon('alert', 28), 'Couldn’t load the chat', [el('button', { class: 'act', type: 'button', 'data-action': 'reload' }, icon('retry', 18), 'Try again')]);
+    nodes = centered(icon('alert', 28), 'Couldn’t load the chat', [reloadButton({ 'data-action': 'reload' })]);
   } else if (state.phase === 'loading') {
     className = 'msgs load';
     nodes = [
@@ -2333,14 +2344,14 @@ export function view(full, ctx, { thread = false, started = () => false } = {}) 
       el('div', { class: 'skb u s', 'aria-hidden': 'true' }),
       el('span', { class: 'vh' }, LOADING),
     ];
-  } else if (state.phase === 'ready' && state.rows.length === 0 && state.pending === null && !thread) {
+  } else if (state.phase === 'ready' && state.rows.length === 0 && state.pending === null && !thread && positions.length === 0) {
     className = 'msgs empty';
     nodes = [
       el('div', { class: 'hello' }, el('h2', null, 'What can I help with?')),
       el('div', { class: 'sugs' }, ...SUGGESTIONS.map((text, at) => el('button', { class: 'sug', type: 'button', 'data-action': 'suggest', 'data-id': String(at) }, text))),
     ];
   } else if (state.phase === 'ready') {
-    nodes = messageNodes(state, ctx, { thread, started });
+    nodes = messageNodes(state, ctx, { thread, started, positions });
     // The limit note stays on the screen: the list keeps clear of it from the start, so the note never moves it.
     if (state.limit) className = 'msgs lim';
   }
@@ -2672,6 +2683,8 @@ function boot() {
   let launchJump = null;
   /** Shows the task or page the app was started at, once the chat is open; null when there is none left to show. */
   let launchOpen = null;
+  let positions = null;
+  let positionsRead = false;
   let menu = null;
   let linksInApp = null;
   // Without an auth_date the comparison is never true. Past it the chat stays readable, and the reader's next action locks it.
@@ -3175,6 +3188,7 @@ function boot() {
           },
           leave: own.leaveCard,
           choose: own.chooseStep,
+          share: (invite) => void sendInvite(invite, { webApp: globalThis.Telegram?.WebApp ?? null, pressedAt: Date.now(), tell: say }),
           seen: own.seeCard,
           change: own.changeRequest,
           typing: own.typeOnCard,
@@ -3433,8 +3447,8 @@ function boot() {
     thread.followUp = { pageId: waiting.pageId, text: waiting.text, ...(waiting.quote === undefined ? {} : { reply: { ...quoting(''), at: waiting.quote } }) };
     await deliver(thread);
   };
-  const loadChat = async () => {
-    await store.main.chat.load();
+  const loadChat = async (options) => {
+    await store.main.chat.load(options);
     watch.start();
     if (followUp === null || store.main.chat.state.phase !== 'ready') return;
     const waiting = followUp;
@@ -4047,8 +4061,10 @@ function boot() {
     return stays === undefined ? 0 : now.get(stays.id) - stays.top;
   };
 
+  /** The cards about positions stand in the main chat alone. */
+  const positionsIn = (state) => (entry.main && state.phase === 'ready' ? positions.slots(state.rows.findLast((row) => row.local !== true)?.id ?? null) : []);
   /** The screen of the chat; the open picker is no part of the list, `syncPicker` puts it there. */
-  const viewOf = (state) => view({ ...withQuotes(state), picker: null }, ctx(), { thread: threads.isThread(entry), started: (row) => threads.of(row) !== undefined });
+  const viewOf = (state) => view({ ...withQuotes(state), picker: null }, ctx(), { thread: threads.isThread(entry), started: (row) => threads.of(row) !== undefined, positions: positionsIn(state) });
 
   /** Where in the view the bubble of a question from an answer page stood before the last draw, which took it out to be sent. */
   let heldAt;
@@ -4067,6 +4083,11 @@ function boot() {
     if (state.phase === 'ready') askToWrite(webApp, lastingStore());
     // Behind the question above, which stands first.
     if (state.phase === 'ready') launchOpen?.();
+    // Read once the chat is open, so that the one request for a position is never used up on a locked chat.
+    if (state.phase === 'ready' && !positionsRead) {
+      positionsRead = true;
+      void positions.read();
+    }
   };
   const draw = (state) => {
     const was = drawn;
@@ -4237,6 +4258,7 @@ function boot() {
     threads.paint(state);
     paintWork(state);
     actionsOf().paint(msgs, state.decks ?? [], inCard);
+    positions.paint(msgs);
     // An answer that just arrived may have put cards up: they are read at once.
     if (was?.pending != null && state.pending === null && state.failed.length <= was.failed.length) {
       if (!(Date.now() >= signedUntil)) cardsDue = {};
@@ -4508,6 +4530,17 @@ function boot() {
     return result;
   };
   const inPlace = (change) => rearrange(change, { still: true });
+  /** Draws the list again where a card about a position came, went or changed; a reader at the end stays there. */
+  const paintPositions = () => {
+    const { state } = chat;
+    if (!entry.main || state.phase !== 'ready') return;
+    rearrange(() => {
+      const screen = viewOf(state);
+      msgs.classList.toggle('empty', screen.msgs.className.includes('empty'));
+      list.sync(screen.msgs.nodes, listId);
+      positions.paint(msgs);
+    });
+  };
   const redrawLines = () => rearrange(() => threads.lines(chat.state), { end: 2 });
   /**
    * A new conversation whose first reply was lost is looked for, so that it is not listed a second time. One found while
@@ -4640,6 +4673,7 @@ function boot() {
     if (hidden() || Date.now() - cameBack < ONE_RETURN_MS) return watch.check();
     cameBack = Date.now();
     readNewest();
+    if (positionsRead) void positions.read();
   };
 
   /** Puts away what belongs to the conversation on screen: what is open over it, its typed text and its place. */
@@ -4686,6 +4720,7 @@ function boot() {
     go: (name, row) => {
       if (name === 'memory') return notes.open(row);
       if (name === 'details') return toDetails({ fromSettings: true });
+      if (name === 'people') return people.open();
       if (name === 'skills') return ownSkills.open();
       if (name === 'cando') return canDo.open();
       if (name === 'cases') return cases.open({ from: row });
@@ -4781,6 +4816,48 @@ function boot() {
     },
     focusElse: toMenuButton,
     changed: () => watch.check(),
+  });
+
+  const people = peoplePage({
+    root,
+    behind: underPages,
+    home,
+    initData: webApp?.initData ?? '',
+    api: calls,
+    viewer,
+    reduced,
+    webApp,
+    toast: { tell: (words) => menu?.tell(words) },
+    opened: () => {
+      closeSmall();
+      clear(people);
+    },
+    moved: () => pageMoved(),
+    focusElse: elseTo(toMenuButton),
+  });
+
+  positions = positionCards({
+    root,
+    behind: underPages,
+    api: calls,
+    reduced,
+    webApp,
+    toast: { tell: (words) => menu?.tell(words) },
+    say,
+    repaint: paintPositions,
+    toForm: () => toDetails(),
+    // Today needs no word beside the time.
+    time: (at) => formatStamp(at, ctx()).replace(/^Today /, ''),
+    avatar: AVATAR_SRC,
+    opened: () => {
+      closeSmall();
+      clear(positions);
+    },
+    moved: () => {
+      menu?.draw();
+      pageMoved();
+    },
+    focusElse: toMenuButton,
   });
 
   /** `exact` keeps the place left to the pixel; `quiet` leaves the change to the motion of the thread view. */
@@ -4931,7 +5008,7 @@ function boot() {
     if (globalThis.matchMedia?.('(pointer:fine)').matches === true) text.focus({ preventScroll: true });
   };
   /** The full pages over the chat, the upper first: Escape and Telegram's Back go through them in this order. */
-  const fullPages = [feedback, cases, notes, routines, reminders, questions, myTasks, ownSkills, canDo, notionPages, settings];
+  const fullPages = [feedback, cases, notes, routines, reminders, questions, positions, myTasks, ownSkills, canDo, notionPages, people, settings];
   const pageOpen = () => fullPages.some((page) => page.isOpen());
   /**
    * Opening one page closes the others, but for Settings, which stays underneath until the way leads out of it. False
@@ -5476,10 +5553,8 @@ function boot() {
       plusMenu.close();
       cases.open({ from: document.getElementById('add') });
     }
-    else if (action === 'thread-retry') {
-      delete entry.source;
-      redraw();
-    } else if (action === 'attach') {
+    else if (action === 'thread-retry') void reloading(target, () => threads.reread(entry), () => msgs.querySelector('[data-action="thread-retry"]')?.focus({ preventScroll: true }));
+    else if (action === 'attach') {
       if (plusMenu.isOpen()) plusMenu.close();
       else plusMenu.open();
     } else if (action === 'attach-photo' || action === 'attach-file' || action === 'attach-camera') {
@@ -5585,10 +5660,11 @@ function boot() {
       focusField();
       text.setSelectionRange?.(text.value.length, text.value.length);
     }
-    else if (action === 'retry-targets') void chat.retryTargets();
+    // A list that failed again may be drawn anew: its new button takes the focus the old one had.
+    else if (action === 'retry-targets') void reloading(target, () => chat.retryTargets(), () => root.querySelector('[data-action="retry-targets"], .sheet .gr, .sheet .sh-x')?.focus({ preventScroll: true }));
     else if (action === 'reload') {
-      const load = () => (entry.main ? loadChat() : chat.load());
-      void (left.length === 0 ? load() : finishDeletes().then(load));
+      const load = () => (entry.main ? loadChat({ again: true }) : chat.load({ again: true }));
+      void reloading(target, () => (left.length === 0 ? load() : finishDeletes().then(load)));
     }
     else if (action === 'suggest') void chat.send(SUGGESTIONS[Number(id)] ?? '', null);
   };
@@ -5768,6 +5844,16 @@ function boot() {
     };
   }
   if (toForm) feedback.open({ from: text });
+  // The button of a claim's message opens the page that adjusts it; the address named it, so it opens once.
+  const claim = startPosition(tapped);
+  if (claim !== null) {
+    launchOpen = () => {
+      launchOpen = null;
+      globalThis.queueMicrotask(() => {
+        if (clear(positions)) positions.openAdjust(claim);
+      });
+    };
+  }
   // A chat brought back by the browser's own history still holds its text, so the kept copy is spent.
   globalThis.addEventListener?.('pageshow', (event) => {
     if (event.persisted !== true) return;

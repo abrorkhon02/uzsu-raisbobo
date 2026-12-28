@@ -570,6 +570,17 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Whoever is asked replies in Telegram or taps Answer; only the person who asked reads the answer.',
     ],
   },
+  {
+    id: '2026-12-28-3',
+    version: '0.49',
+    date: '2026-12-28',
+    title: 'Positions, people and invites',
+    items: [
+      'Name your position in Your details, and whoever is above you confirms it.',
+      'The People page in the app shows who is who, as a list and a map, with photos and avatars.',
+      'Leaders and execs invite somebody by a link with their name and position, on the People page or by asking Rais.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

@@ -1,9 +1,9 @@
 // One Notion page, drawn from the blocks of the server, and the small parts the Pages layers share. A page is kept in
 // memory while the app is open; nothing of it is stored or logged.
 
-import { el, icon } from './common.js?v=2f7bc57fc039';
-import { dayOf } from './feedbackShared.js?v=c2370396022e';
-import { openLink, webAddress } from './links.js?v=f77ae4bfa27e';
+import { el, icon, reloadButton } from './common.js?v=4c34d4c7f64a';
+import { dayOf } from './feedbackShared.js?v=6d6645595df5';
+import { openLink, webAddress } from './links.js?v=32f0c3e17614';
 
 /** A page read longer ago than this is read again when it is opened. */
 const FRESH_MS = 10 * 60_000;
@@ -19,7 +19,7 @@ const glyphOf = ({ icon: own, title }) => own || ([...title.trim()][0] ?? '').to
 export const iconTree = (card, cls = '') => el('span', { class: `pgicon${cls}`, 'aria-hidden': 'true' }, glyphOf(card));
 export const draftTree = () => el('span', { class: 'pgdraft' }, 'Draft');
 export const nothing = () => el('div', { class: 'rempty' }, el('p', null, 'Nothing found'));
-export const failure = () => el('div', { class: 'mcenter', role: 'alert' }, el('p', null, 'Notion did not answer'), el('button', { class: 'mb sec', type: 'button', 'data-action': 'pg-retry' }, 'Try again'));
+export const failure = () => el('div', { class: 'mcenter', role: 'alert' }, el('p', null, 'Notion did not answer'), reloadButton({ 'data-action': 'pg-retry' }));
 export const loading = (...trees) => el('div', { class: 'mloading pgwait', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...trees);
 export const blanks = (cls, count) => Array.from({ length: count }, () => el('span', { class: cls }));
 
@@ -290,7 +290,7 @@ export function pageViews({ api, webApp, make, held }) {
     const read = () => {
       const at = kept.get(card.id)?.at;
       if (at !== undefined && Date.now() - at < FRESH_MS) return;
-      void askPages(api, 'notion_page', { id: card.id }).then(({ status, body }) => {
+      return askPages(api, 'notion_page', { id: card.id }).then(({ status, body }) => {
         if (status === 200 && body?.state === 'ok') {
           page = body.page;
           missed = null;
@@ -334,11 +334,7 @@ export function pageViews({ api, webApp, make, held }) {
         draw();
       },
       read,
-      retry: () => {
-        missed = null;
-        draw();
-        read();
-      },
+      retry: () => read(),
       press: (action, target) => {
         if (action === 'pg-link') follow(found.links.get(target.dataset.id), tone, target);
         else if (action === 'pg-out') out();

@@ -13,6 +13,7 @@ import type { KnowledgeSource } from '../../src/notion/sync';
 import type { LinearClient } from '../../src/linear/types';
 import type { CodeSource } from '../../src/github/code';
 import { createLogger, type Logger } from '../../src/logger';
+import type { DepartmentsConfig } from '../../src/reminders/departments';
 import type { Mailbox } from '../../src/mail/config';
 import type { MailClient } from '../../src/mail/types';
 import type { Transcriber } from '../../src/model/transcribe';
@@ -82,8 +83,25 @@ export function testPrisma(): PrismaClient {
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
     'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "member_daily_usage", "web_search_daily_usage", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
-      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "member_details", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters", "conversation_memory", "conversations", "memory_notes", "memory_changes", "memory_settings", "skills", "skill_schedules", "routines", "feedback_cases", "feedback_senders", "feedback_events", "feedback_copies", "feedback_notices", "app_recaps", "shared_tasks", "questions", "question_people"',
+      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "member_details", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters", "conversation_memory", "conversations", "memory_notes", "memory_changes", "memory_settings", "skills", "skill_schedules", "routines", "feedback_cases", "feedback_senders", "feedback_events", "feedback_copies", "feedback_notices", "app_recaps", "shared_tasks", "questions", "question_people", "positions", "position_requests", "position_notices", "position_invites", "person_pictures"',
   );
+}
+
+/** Everything the store of a harness holds, as text, whatever the shape of its parts; the invites are left out on request. */
+export async function everythingStored(h: { rawStore: Store }, { invites = true } = {}): Promise<string> {
+  if (!usingPrisma()) {
+    const readable = (key: string, value: unknown): unknown =>
+      !invites && key === 'positionInvites' ? undefined : value instanceof Map || value instanceof Set ? [...value] : typeof value === 'bigint' ? String(value) : value;
+    return JSON.stringify(h.rawStore, readable);
+  }
+  const prisma = testPrisma();
+  const tables = await prisma.$queryRaw<{ name: string }[]>`SELECT table_name::text AS "name" FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`;
+  const rows: unknown[] = [];
+  for (const { name } of tables) {
+    if (!invites && name === 'position_invites') continue;
+    rows.push(name, await prisma.$queryRawUnsafe(`SELECT row_to_json(t)::text AS "row" FROM "${name}" t`));
+  }
+  return JSON.stringify(rows);
 }
 
 /**
@@ -140,8 +158,10 @@ export async function makeStore(): Promise<Store> {
 }
 
 /** Stores the submitted details form of an invented person. */
-export function submitDetails(store: Store, telegramId: number): Promise<void> {
-  return store.saveMemberDetails({ telegramId, fullName: `Person ${telegramId}`, email: `person${telegramId}@example.org`, position: 'Helper', now: START_TIME });
+export async function submitDetails(store: Store, telegramId: number): Promise<void> {
+  await store.saveMemberDetails({ telegramId, fullName: `Person ${telegramId}`, email: `person${telegramId}@example.org`, position: 'Helper', now: START_TIME });
+  // Asked for a position already, so that no answer is followed by the request for one.
+  await store.positionRequests.claimPositionAsk(telegramId, START_TIME);
 }
 
 export interface Harness {
@@ -224,6 +244,8 @@ export interface HarnessOptions {
   door?: DoorOptions;
   /** The access register; absent means the fallback without config/access.json. */
   register?: AccessRegister;
+  /** departments.json; absent means no file. */
+  departments?: DepartmentsConfig;
   /** The speech-to-text of voice messages; absent means no ElevenLabs key. */
   transcribe?: Transcriber;
   /** Turns the Google Calendar connection on, with a fake Google. */
@@ -313,6 +335,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.door ? { door: options.door } : {}),
     ...(options.feedback ? { feedback: options.feedback } : {}),
     ...(options.register ? { register: options.register } : {}),
+    ...(options.departments ? { departments: options.departments } : {}),
     ...(options.calendar ? { calendar: options.calendar } : {}),
     ...(options.code ? { code: options.code } : {}),
     ideasOwner: options.ideasOwner === undefined ? TG.amina.id : options.ideasOwner,

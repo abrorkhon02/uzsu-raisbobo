@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import { higherRank, rankReaches, TIER_RANK, type Access, type LookupLog, type Tier } from '../access';
 import { berlinDate, berlinDayStart, type Clock } from '../clock';
-import { CANCEL_BUTTON, EDIT_QUESTION, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, QUESTION_SEND_BUTTON, QUESTION_SKIP_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast, withdrawCard } from '../copy';
+import { CANCEL_BUTTON, EDIT_QUESTION, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, inviteCard, QUESTION_SEND_BUTTON, QUESTION_SKIP_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast, withdrawCard } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { HELD_WRITTEN, redactAddresses, withHeldTitles } from '../format/cardAddresses';
 import { filterLinks, filterPlainLinks, linkAllowed, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
@@ -15,10 +15,13 @@ import { dailyQuestions, mayAsk } from '../questions/rules';
 import type { QuestionFile } from '../questions/types';
 import { logError, type Logger } from '../logger';
 import { applyInvitees, MeetingError, mayManage, startProblem, titleProblem, type Meetings } from '../calendar/meetings';
-import type { AccessRegister } from '../accessRegister';
+import type { RightsRegister } from '../accessRegister';
 import { KeyedLock } from '../keyedLock';
 import { isPeopleAction, type CardPerson, type PeoplePayload, type PeoplePlaceStep } from '../tools/peopleSchemas';
 import { inviteRight } from '../linear/peopleFacts';
+import type { InviteDesk } from '../positions/inviteDesk';
+import type { InviteService, InviteShare } from '../positions/inviteService';
+import { isInviteCard, type InviteCardPayload } from '../tools/positionSchemas';
 import { setsOwnCountry } from '../register/ownCountry';
 import { PlaceRefused, runPeopleCard } from './linearPeople';
 import type { KnowledgeSource } from '../notion/sync';
@@ -84,6 +87,7 @@ import {
   type NotionActionPayload,
   type NotionNote,
   type PollNote,
+  type InviteLinkNote,
   type QuestionNote,
   type ReminderNote,
   routineCard,
@@ -161,6 +165,13 @@ class QuestionRejection extends Error {
   }
 }
 
+/** A card of an invite by link the press makes nothing for, with the reason its card shows. */
+class InviteLinkRejection extends Error {
+  constructor(readonly note: InviteLinkNote) {
+    super(`invite card rejected: ${note}`);
+  }
+}
+
 /** The asker stopped being an exec after the card was pressed and before Linear was written to. */
 class AccessLapsed extends Error {
   override readonly name = 'AccessLapsed';
@@ -219,7 +230,7 @@ const replacement = (row: PendingAction): Pick<LeftCard, 'replaced' | 'replacedB
 };
 
 /** Whether a card's kind masks addresses in its chat memory text. */
-const maskedCardKind = (payload: ActionPayload): boolean => isMeetingAction(payload) || payload.kind === 'linear_invite' || isPeopleAction(payload);
+const maskedCardKind = (payload: ActionPayload): boolean => isMeetingAction(payload) || payload.kind === 'linear_invite' || payload.kind === 'invite_person' || isPeopleAction(payload);
 /** What memory keeps of a card's text: addresses masked for the kinds the app shows them in full. */
 const memoryCardText = (payload: ActionPayload, text: string): string => (maskedCardKind(payload) ? redactAddresses(text) : text);
 
@@ -398,6 +409,8 @@ export interface PressInput {
   id: string;
   /** The page a page button asks for, counted from 1. */
   page?: number;
+  /** Gets the invite a press made, to be sent on. It holds the code, so it is kept in memory alone. */
+  shared?: (invite: InviteShare) => void;
   /** With `do` on a linear_batch card, the step numbers (counted from 1) not to run; all of them cancel the card. */
   leaveOut?: readonly number[];
 }
@@ -574,9 +587,11 @@ export interface ActionServiceOptions {
   /** The names of config/people.json, for a log comment about somebody Linear knows by their address only. */
   people?: People;
   /** Who is the owner, a leader or an exec; absent, nobody's Linear access is changed. */
-  register?: Pick<AccessRegister, 'owner' | 'leaders' | 'exec'>;
+  register?: RightsRegister;
   /** Told of a task a card changed. Never rejects. */
   taskChanged?: (issueId: string) => Promise<void>;
+  /** The invite desk and the share address of its links, behind the cards of invites; absent, no such card runs. */
+  invites?: Pick<InviteDesk, 'make' | 'share' | 'withdraw'> & Pick<InviteService, 'shareOf'>;
   /** Told that a press stored a question, so that it is sent at once. */
   questionStored?: () => void;
   /** `QuestionSender.withdraw`, for the press on the card that deletes a question; false when the asker has no such one. */
@@ -834,6 +849,8 @@ export class ActionService {
           ? questionKeyboard(id)
           : payload.kind === 'withdraw_question'
           ? new InlineKeyboard().text(withdrawCard.yes, callbackData('do', id)).text(withdrawCard.no, callbackData('no', id))
+          : isInviteCard(payload)
+          ? pendingKeyboard(id, payload, 0, 1)
           : pendingKeyboard(id, payload, 0, starts?.length ?? 1);
     const issueLink = singleIssueLink(payload);
     if (issueLink !== null) keyboard.row().url(issueLink.label, issueLink.url);
@@ -1348,7 +1365,7 @@ export class ActionService {
     }
     if (!(await (chosen === payload ? store.claimPending(row.id, now) : store.claimPending(row.id, now, chosen)))) return this.notPending(row.id, payload);
     const visibility: SavedFactVisibility = input.choice === 'dm' ? 'members' : 'exec';
-    return { after: () => this.run(row, chosen.kind === 'save_fact' ? { ...chosen, visibility } : chosen) };
+    return { after: () => this.run(row, chosen.kind === 'save_fact' ? { ...chosen, visibility } : chosen, input.shared) };
   }
 
   /** Asks in the chat of a card what should change; the reply is a change of that card, as one from the page of the app is. */
@@ -1389,8 +1406,8 @@ export class ActionService {
    * again, unless a newer card corrected it meanwhile: then it ends as
    * replaced. Every check here asks Telegram past the membership cache.
    */
-  private async run(row: PendingAction, payload: ActionPayload): Promise<CardEnd | 'again' | 'told'> {
-    if (payload.kind !== 'save_fact' && payload.kind !== 'forget_message') return this.runClaimed(row, payload);
+  private async run(row: PendingAction, payload: ActionPayload, shared?: PressInput['shared']): Promise<CardEnd | 'again' | 'told'> {
+    if (payload.kind !== 'save_fact' && payload.kind !== 'forget_message') return this.runClaimed(row, payload, shared);
     this.returnable.set(row.id, { replacedBy: null });
     try {
       return await this.runClaimed(row, payload);
@@ -1399,7 +1416,7 @@ export class ActionService {
     }
   }
 
-  private async runClaimed(row: PendingAction, claimed: ActionPayload): Promise<CardEnd | 'again' | 'told'> {
+  private async runClaimed(row: PendingAction, claimed: ActionPayload, shared?: PressInput['shared']): Promise<CardEnd | 'again' | 'told'> {
     let payload = claimed;
     const { store, clock, logger } = this.options;
     const lookups: LookupLog = { failed: false };
@@ -1482,6 +1499,7 @@ export class ActionService {
       let created: CreatedIssue | undefined;
       let note: CardNote | undefined;
       let targets: TargetResult[] | undefined;
+      let share: InviteShare | undefined;
       let identifier = payloadIdentifier(payload);
       if (role === 'officer') {
         if ((await this.currentRun(row.id)) === null) {
@@ -1499,6 +1517,8 @@ export class ActionService {
         if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
         if (result.note !== undefined) note = result.note;
         if (payload.kind === 'save_routine' && result.nextAt !== undefined) payload = { ...payload, nextAt: result.nextAt.toISOString() };
+        if (isInviteCard(payload) && result.endsAt !== undefined) payload = { ...payload, endsAt: result.endsAt.toISOString() };
+        share = result.share;
         note = foundNote(payload, ids, result) ?? note;
         if (result.targets !== undefined) targets = result.targets;
         if (result.partly !== undefined && payload.kind === 'notion_remove_text') payload = { ...payload, partly: result.partly };
@@ -1518,7 +1538,7 @@ export class ActionService {
         } else if (error instanceof InviteRejection) {
           note = error.note;
           if (error.targets !== undefined) targets = error.targets;
-        } else if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof RoutineRejection || error instanceof LinearRejection || error instanceof MeetingRejection || error instanceof QuestionRejection) note = error.note;
+        } else if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof RoutineRejection || error instanceof LinearRejection || error instanceof MeetingRejection || error instanceof QuestionRejection || error instanceof InviteLinkRejection) note = error.note;
         else logError(logger, error, 'action_failed');
       }
       // Access ended right before the card's first Linear write: nothing was written, and it ends like any other lapsed press.
@@ -1539,7 +1559,8 @@ export class ActionService {
       if (role === 'officer' && outcome !== 'failed' && !logged && OFFICER_CHANGE_KINDS.includes(row.kind)) {
         recordUnloggedOfficerChange(this.options.store, clock, row.telegramUserId);
       }
-      await this.editCard(row, payload, outcome, created, note, undefined, targets);
+      if (share !== undefined) shared?.(share);
+      await this.editCard(row, payload, outcome, created, note, undefined, targets, share);
       if (!kept) await this.quietly('payload_clear_failed', () => store.clearPayload(row.id, end));
       logger.info({ event: `action_${outcome}`, id: row.id, kind: payload.kind }, `action ${outcome}`);
       return end;
@@ -1560,6 +1581,7 @@ export class ActionService {
     if (payload.kind === 'save_routine') return this.storeRoutine(row, payload);
     if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
     if (payload.kind === 'ask_people') return this.storeQuestion(row, payload);
+    if (isInviteCard(payload)) return this.runInviteLink(row, payload);
     if (payload.kind === 'withdraw_question') {
       // The store takes it from its asker alone.
       if ((await this.options.withdrawQuestion?.(payload.questionId, row.telegramUserId)) !== true) throw new QuestionRejection('question_gone');
@@ -1721,6 +1743,28 @@ export class ActionService {
       if (error instanceof LinearError && error.code === 'ACCESS_LAPSED') throw new AccessLapsed();
       throw error;
     }
+  }
+
+  /**
+   * Makes, shares again or withdraws an invite of a card. The desk asks the right again as it stands now. The code leaves
+   * it only as the address to send on.
+   */
+  private async runInviteLink(row: PendingAction, payload: InviteCardPayload): Promise<ExecutionResult> {
+    const { invites } = this.options;
+    const userId = row.telegramUserId;
+    if (invites === undefined || row.chatId !== userId) throw new Error('an invite is made in the private chat of its asker alone');
+    if (payload.kind === 'change_invite' && payload.action === 'withdraw') {
+      if ((await invites.withdraw(userId, payload.inviteId)).outcome === 'gone') throw new InviteLinkRejection('link_gone');
+      return { identifier: null };
+    }
+    const { country, team, rank, title } = payload;
+    const made = payload.kind === 'invite_person'
+      ? await invites.make(userId, { firstName: payload.firstName, place: { country, team, rank, title }, email: payload.email })
+      : await invites.share(userId, payload.inviteId);
+    if (made.outcome !== 'made') {
+      throw new InviteLinkRejection(made.outcome === 'refused' ? 'link_refused' : made.outcome === 'full' ? 'link_full' : made.outcome === 'gone' ? 'link_gone' : 'link_unfit');
+    }
+    return { identifier: null, endsAt: made.invite.endsAt, share: invites.shareOf(made.invite.place, made.code) };
   }
 
   /**
@@ -2652,11 +2696,12 @@ export class ActionService {
     note?: CardNote,
     results?: readonly IssuesItemResult[],
     targets?: readonly TargetResult[],
+    share?: InviteShare,
   ): Promise<void> {
     if (row.cardMessageId === null) return;
     const today = berlinDate(this.options.clock());
     const card = this.shownResult(payload, state, today, created, note, results, targets);
-    const links = cardResultLinks(payload, state, created, results);
+    const links = [...cardResultLinks(payload, state, created, results), ...(share === undefined ? [] : [{ label: inviteCard.share, url: share.share }])];
     const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
     // One line stands for a list that ended without results: the model still reads what the list held, by the link rule of the card.
     const titles = payload.kind === 'linear_batch' ? batchTitles(payload, state, results, this.pages.pageAt(payload, 0)) : null;

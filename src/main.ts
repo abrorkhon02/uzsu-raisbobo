@@ -1,6 +1,5 @@
 import { PrismaClient } from '@prisma/client';
 import { allowedUpdates, createApp } from './app';
-import { syncPrivateMenus } from './commandMenu';
 import { createBriefBuilder } from './brief/build';
 import { BRIEF_INTERVAL_MS, createBriefTick } from './brief/schedule';
 import { sendBrief } from './brief/send';
@@ -52,6 +51,7 @@ import { RECAP_TICK_MS } from './recaps/service';
 import { loadFeedback } from './feedback/circles';
 import { FEEDBACK_TICK_MS } from './feedback/delivery';
 import { PrismaStore } from './store/prismaStore';
+import { POSITIONS_REFRESH_MS } from './positions/live';
 import { sendHtmlText, type LinkButton } from './htmlSend';
 import { randomPick } from './text';
 
@@ -68,12 +68,12 @@ const PEOPLE_LINEAR_TICK_MS = 60 * 60 * 1000;
 
 async function main(): Promise<void> {
   const env = parseEnv(process.env);
-  const { people, knowledge, memberKnowledge, register, mailboxes, applicationRoutes } = loadRuntimeConfig(env, process.env);
+  const { people, knowledge, memberKnowledge, register: files, mailboxes, applicationRoutes } = loadRuntimeConfig(env, process.env);
   const logger = createLogger(env.LOG_LEVEL);
   // A missing routes file turns application alerts off; a malformed one stops the start
   // (checked in loadRuntimeConfig, where every team lead must be an exec with the register).
   // A missing departments file turns the boards and the posts in the group off; a malformed one, or one that names a chat other than an exec group, stops the start.
-  const execChats = register.groups.filter(({ kind }) => kind === 'exec').map(({ chatId }) => chatId);
+  const execChats = files.groups.filter(({ kind }) => kind === 'exec').map(({ chatId }) => chatId);
   const departments = loadDepartments(env.GROUP_CHAT_ID, execChats);
   // The calendar needs all three settings; a missing one turns it off, a malformed one stops the start.
   const calendarConfig = loadCalendarConfig(env);
@@ -89,7 +89,7 @@ async function main(): Promise<void> {
   const linear = new WorkspaceLinearClient(workspaces);
   const workspaceClients = workspaces.map((workspace) => new WorkspaceLinearClient([workspace]));
   const linearUsers = new LinearUsers(workspaceClients, systemClock);
-  const reminders = reminderOptions(env, register.owner, departments, workspaceClients);
+  const reminders = reminderOptions(env, files.owner, departments, workspaceClients);
   const github = env.GITHUB_TOKEN !== undefined && env.GITHUB_REPOS !== undefined
     ? new HttpGitHubClient({ token: env.GITHUB_TOKEN })
     : null;
@@ -106,7 +106,7 @@ async function main(): Promise<void> {
       user: mailbox.imap.user,
       pass: mailboxPassword(mailbox, process.env),
     });
-  const briefRecipients = register.brief;
+  const briefRecipients = files.brief;
   // The app owns the one mail access rule. The brief is built after the app
   // exists, so it reads the same rule through this reference.
   let mailAccess: MailAccess | null = null;
@@ -126,14 +126,15 @@ async function main(): Promise<void> {
     pick: randomPick,
     snoozed: (reader, now) => snoozedForToday({ store, linear }, reader, now),
     listed: (issues) => withoutMainTasks({ store, linear, doneStateName: env.DONE_STATE_NAME }, issues),
-    ...(register.owner === undefined ? {} : { unreached: { owner: register.owner, names: (now: Date) => unreachedNames(store, people, now) } }),
+    ...(files.owner === undefined ? {} : { unreached: { owner: files.owner, names: (now: Date) => unreachedNames(store, people, now) } }),
     ...(mailboxes !== null ? { mail: { access: mailAccessRef, clientFor: mailClientFor } } : {}),
   });
-  const ownerChat = alertRecipient(process.env, register.owner);
+  const ownerChat = alertRecipient(process.env, files.owner);
   // The idea inbox belongs to the access register's owner only; the alert recipient never receives it.
-  const ideasOwner = register.owner ?? null;
+  const ideasOwner = files.owner ?? null;
   const feedbackConfig = loadFeedback();
   const app = createApp({
+    departments,
     briefHour: env.BRIEF_HOUR,
     linearUsers,
     doneStateName: env.DONE_STATE_NAME,
@@ -158,7 +159,7 @@ async function main(): Promise<void> {
     memberMonthlyBudgetUsd: env.MEMBER_MONTHLY_BUDGET_USD,
     webSearchDailyPerUser: env.WEB_SEARCH_DAILY_PER_USER,
     brief,
-    register,
+    register: files,
     ...(env.ELEVENLABS_API_KEY === undefined ? {} : { transcribe: elevenLabsTranscriber(env.ELEVENLABS_API_KEY, { keyterms: buildKeyterms(people.all.map((person) => person.name)), logger }) }),
     ...(mailboxes !== null ? { mailboxes, mailClientFor } : {}),
     ...(reminders === null ? {} : { reminders }),
@@ -198,7 +199,7 @@ async function main(): Promise<void> {
     recipients: briefRecipients,
     build: (recipientId) => brief.build(recipientId),
     send: sendBriefTo,
-    register,
+    register: app.register,
     access: app.access,
   });
   // Each recipient's JobRun row is the once-a-day guarantee, so a tick at startup
@@ -256,9 +257,9 @@ async function main(): Promise<void> {
   const sendAlert = (chatId: number, html: string, button?: LinkButton): Promise<void> => sendHtmlText(app.bot.api, logger, chatId, undefined, html, button);
   // The register may name an exec group topic that gets a copy of each new alert.
   const alertCopy =
-    register.alerts === undefined
+    app.register.alerts === undefined
       ? null
-      : { chatId: register.alerts.chatId, ...(register.alerts.topicId === undefined ? {} : { topicId: register.alerts.topicId }), send: sendMail };
+      : { chatId: app.register.alerts.chatId, ...(app.register.alerts.topicId === undefined ? {} : { topicId: app.register.alerts.topicId }), send: sendMail };
   const applicationTick = (): Promise<void> =>
     applicationReader === null || applicationRoutes === null
       ? Promise.resolve()
@@ -290,6 +291,8 @@ async function main(): Promise<void> {
   // No job can still be running in this process, so every `running` claim
   // belongs to a crash and is deleted; `failed` and `finished` stay.
   await store.releaseInterruptedJobRuns();
+  // Without the positions nobody knows whose rights have ended, so a failure here stops the start.
+  await app.positions.load();
   if (notion) {
     // The index comes from the table; members see no page until the first
     // knowledge tick applies a listing (its own or its sync's).
@@ -297,12 +300,14 @@ async function main(): Promise<void> {
   }
   // The people register starts from config/people.json; a failure here must not keep the bot from starting.
   await seedRegisterFromPeople(store, people, systemClock(), logger).catch((error: unknown) => logError(logger, error, 'people_seed_failed'));
+  // The rights of the files do not wait for their positions: a failure here is made up for at the next start.
+  await app.positions.fill().catch((error: unknown) => logError(logger, error, 'positions_fill_failed'));
   // Nothing runs yet, so every action still marked running was cut off by the last stop.
   await app.recover();
   await app.bot.init();
   // The command menus run in the background: a hung Telegram request must not hold back polling or the timers.
   app.reminders?.syncProfile().catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
-  syncPrivateMenus(app.bot.api, logger, { exec: register.exec, brief: register.brief, reminders: app.reminders?.mode === 'all', ...(ideasOwner === null ? {} : { ideasOwner }), feedback: feedbackConfig !== null, ...(calendarConfig.on ? { calendarAdmin: calendarConfig.settings.adminTelegramId } : {}) }).catch((error: unknown) => logError(logger, error, 'command_sync_failed'));
+  void app.syncMenus();
   // Patch notes go out in the background too; a failed send is logged, retried at the next start, and never holds back polling.
   if (ownerChat === null && (process.env.ALERT_TELEGRAM_ID?.trim() ?? '') !== '') {
     logger.warn({ event: 'alert_recipient_invalid' }, 'ALERT_TELEGRAM_ID is not a positive Telegram user id: patch notes are not sent');
@@ -319,6 +324,7 @@ async function main(): Promise<void> {
   // The heartbeat file tells the stop alert (a separate cron script) that the main loop still runs; a write failure is logged by the scheduler and never stops the bot.
   const beatFile = heartbeatPath(process.env);
   const stopHeartbeat = scheduleEvery(logger, 'heartbeat', HEARTBEAT_INTERVAL_MS, () => writeHeartbeat(beatFile), { runNow: true });
+  const stopPositions = scheduleEvery(logger, 'positions', POSITIONS_REFRESH_MS, () => app.positionsTick());
   const stopSweep = scheduleEvery(logger, 'sweep', SWEEP_MS, () => app.sweep());
   const stopMemoryPurge = scheduleEvery(logger, 'memory_purge', MEMORY_PURGE_TICK_MS, () => app.memory.purge(), { runNow: true });
   const stopPeopleLinear = scheduleEvery(logger, 'people_linear', PEOPLE_LINEAR_TICK_MS, () => syncRegisterFromLinear({ store, linear, clock: systemClock, logger }), { runNow: true });
@@ -367,6 +373,8 @@ async function main(): Promise<void> {
   // No tick at the start: a word written while the bot was down must first be read, or a recap above it would be edited.
   const stopRecaps = recaps === null ? null : scheduleEvery(logger, 'app_recaps', RECAP_TICK_MS, () => recaps.tick());
   const stopFeedback = feedback === null ? null : scheduleEvery(logger, 'feedback', FEEDBACK_TICK_MS, () => feedback.tick(), { runNow: true });
+  const stopInvites = scheduleEvery(logger, 'position_invites', 60_000, () => app.invites.tick(), { runNow: true });
+  const stopPositionNotices = scheduleEvery(logger, 'position_notices', 60_000, () => app.positionService.tick(), { runNow: true });
   const stopQuestions = scheduleEvery(logger, 'questions', 60_000, () => app.questions.tick(), { runNow: true });
   const stopIdeasDigest =
     ideasOwner === null
@@ -376,9 +384,9 @@ async function main(): Promise<void> {
     app.reminders === null
       ? (): void => {}
       : scheduleEvery(logger, 'reminder_poll', REMINDER_POLL_MS, () => app.reminders!.poll(), { runNow: true });
-  if (register.on) {
+  if (app.register.on) {
     logger.info(
-      { event: 'access_register_on', groups: register.groups.length, exec: register.exec.length, members: register.members !== null },
+      { event: 'access_register_on', groups: app.register.groups.length, exec: app.register.exec.length, members: app.register.members !== null },
       'access register on',
     );
   } else {
@@ -437,6 +445,9 @@ async function main(): Promise<void> {
     stopFeedback?.();
     stopRecaps?.();
     stopIdeasDigest();
+    stopPositions();
+    stopInvites();
+    stopPositionNotices();
     stopQuestions();
     stopConversationSweep();
     stopPagesPurge();

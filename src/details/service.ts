@@ -8,6 +8,8 @@ import type { AnswerRank, Store } from '../store/types';
 import { escapeHtml, safeFirstName } from '../text';
 import {
   ADD_DETAILS_BUTTON,
+  ADD_POSITION_BUTTON,
+  ADD_POSITION_TEXT,
   COMPLETE_DETAILS_BUTTON,
   DETAILS_NOTES,
   OWN_DETAILS_BUTTON,
@@ -75,7 +77,7 @@ export interface DetailsRequest<T = never> {
 }
 
 export interface DetailsDeps {
-  store: Pick<Store, 'detailsStanding' | 'claimDetailsNote'>;
+  store: Pick<Store, 'detailsStanding' | 'claimDetailsNote' | 'positionRequests'>;
   access: Pick<Access, 'group' | 'admitTurn'>;
   delivery: Pick<AnswerDelivery, 'deliver'>;
   clock: Clock;
@@ -87,6 +89,8 @@ export interface DetailsDeps {
   /** The public host and the Mini App short name; the rule is off unless both are set, since nobody could open the form. */
   pages: { origin: string; shortName?: string } | undefined;
   botUsername: () => string | undefined;
+  /** Nobody confirms a position of the owner, so they are not asked for one. */
+  owner: number | undefined;
 }
 
 /** What waits for the form in one conversation. */
@@ -217,7 +221,8 @@ export class DetailsService {
 
   /**
    * After a delivered model answer: a person whose details are missing gets one separate note with the button, at most
-   * once in NOTE_AGAIN_MS over all chats. The claim is taken before the send. Never rejects.
+   * once in NOTE_AGAIN_MS over all chats; a person who sent the form before it asked for a position gets one request for
+   * it, ever. The claim is taken before the send. Never rejects.
    */
   async note({ audience, placement }: DetailsTarget): Promise<void> {
     if (!this.on) return;
@@ -225,13 +230,24 @@ export class DetailsService {
       const telegramId = audience.kind === 'private' ? audience.userId : audience.askerId;
       const keyboard = this.formButton(audience.kind === 'private', COMPLETE_DETAILS_BUTTON);
       const now = this.now();
-      if (keyboard === null || !(await this.deps.store.claimDetailsNote(telegramId, new Date(now), new Date(now - NOTE_AGAIN_MS)))) return;
+      if (keyboard === null) return;
+      if (!(await this.deps.store.claimDetailsNote(telegramId, new Date(now), new Date(now - NOTE_AGAIN_MS)))) {
+        if (!(await this.asksPosition(telegramId))) return;
+        const state = await this.post({ audience, placement }, ADD_POSITION_TEXT, this.formButton(audience.kind === 'private', ADD_POSITION_BUTTON)!);
+        this.deps.logger.info({ event: 'position_asked', state }, 'request for a position');
+        return;
+      }
       const html = DETAILS_NOTES[this.notes++ % DETAILS_NOTES.length]!;
       const state = await this.post({ audience, placement }, html, keyboard);
       this.deps.logger.info({ event: 'details_note', state }, 'note about missing details');
     } catch (error) {
       logError(this.deps.logger, error, 'details_note_failed');
     }
+  }
+
+  /** Whether to ask this person for a position now: true once, for one with a stored form and no position of any kind. */
+  async asksPosition(telegramId: number): Promise<boolean> {
+    return this.on && telegramId !== this.deps.owner && (await this.deps.store.positionRequests.claimPositionAsk(telegramId, new Date(this.now())));
   }
 
   /** Posts the button that opens the person's own details where they asked for it. */

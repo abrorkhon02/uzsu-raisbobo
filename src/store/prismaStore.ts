@@ -9,6 +9,13 @@ import type { BatchResult } from '../services/batchPages';
 import type { EndedRow } from '../services/cardEnd';
 import { profileName, profileUsername } from '../membership/profile';
 import { PrismaNoteStore, purgeNotesOf } from '../notes/prismaNoteStore';
+import { planRegisterLink } from '../positions/link';
+import { detailsWrite, PrismaPositionInviteStore } from '../positions/prismaInviteStore';
+import { PrismaPositionStore } from '../positions/prismaPositionStore';
+import { PrismaPositionRequestStore } from '../positions/prismaRequestStore';
+import { noteLink, undoLink } from '../positions/prismaUnlink';
+import type { Place } from '../positions/types';
+import { PrismaPictureStore } from '../pictures/prismaPictureStore';
 import { PrismaQuestionStore } from '../questions/prismaQuestionStore';
 import { PrismaRoutineStore } from '../skills/prismaRoutineStore';
 import { PrismaSkillStore } from '../skills/prismaSkillStore';
@@ -103,6 +110,9 @@ import type {
   RegisterChange,
   RegisterFill,
   RegisterChangeOutcome,
+  RegisterLink,
+  RegisterLinkOutcome,
+  RegisterUnlinkOutcome,
   RegisterCountry,
   RegisterFields,
   RegisterPerson,
@@ -142,6 +152,11 @@ function toPending(row: PendingRow): PendingAction {
   };
 }
 
+/** The form as typed; the other columns of the row stay out. */
+function toMemberDetails({ telegramId, fullName, email, position, createdAt, updatedAt }: Prisma.MemberDetailsGetPayload<object>): MemberDetails {
+  return { telegramId: Number(telegramId), fullName, email, position, createdAt, updatedAt };
+}
+
 type RegisterRow = Prisma.RegisterPersonGetPayload<object>;
 
 function toRegisterPerson(row: RegisterRow): RegisterPerson {
@@ -173,6 +188,20 @@ function registerData(fields: Partial<RegisterFields>): Partial<RegisterFields> 
     ...(fields.country === undefined ? {} : { country: fields.country }),
     ...(fields.team === undefined ? {} : { team: fields.team }),
     ...(fields.role === undefined ? {} : { role: fields.role }),
+  };
+}
+
+/** What the entry of a Telegram profile leaves to the one it is merged into. */
+function mergedFields(into: RegisterRow, from: RegisterRow): Prisma.RegisterPersonUncheckedUpdateInput {
+  const later = [into.detailsNoteAt, from.detailsNoteAt].filter((at) => at !== null).sort((a, b) => b.getTime() - a.getTime());
+  return {
+    telegramUsername: into.telegramUsername ?? from.telegramUsername,
+    country: into.country ?? from.country,
+    team: into.team ?? from.team,
+    updatedBy: into.updatedBy ?? from.updatedBy,
+    beforeDetails: into.beforeDetails || from.beforeDetails,
+    detailsNoteAt: later[0] ?? null,
+    createdAt: into.createdAt < from.createdAt ? into.createdAt : from.createdAt,
   };
 }
 
@@ -251,6 +280,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   readonly skills: PrismaSkillStore;
   readonly routines: PrismaRoutineStore;
   readonly questions: PrismaQuestionStore;
+  readonly positions: PrismaPositionStore;
+  readonly positionRequests: PrismaPositionRequestStore;
+  readonly positionInvites: PrismaPositionInviteStore;
+  readonly pictures: PrismaPictureStore;
 
   constructor(prisma: PrismaClient) {
     super(prisma);
@@ -258,6 +291,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     this.skills = new PrismaSkillStore(prisma);
     this.routines = new PrismaRoutineStore(prisma);
     this.questions = new PrismaQuestionStore(prisma);
+    this.positions = new PrismaPositionStore(prisma);
+    this.positionRequests = new PrismaPositionRequestStore(prisma);
+    this.positionInvites = new PrismaPositionInviteStore(prisma);
+    this.pictures = new PrismaPictureStore(prisma);
   }
 
   async createPending(action: NewPendingAction): Promise<void> {
@@ -1402,7 +1439,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async getMemberDetails(telegramId: number): Promise<MemberDetails | null> {
     const row = await this.prisma.memberDetails.findUnique({ where: { telegramId: BigInt(telegramId) } });
-    return row && { ...row, telegramId: Number(row.telegramId) };
+    return row && toMemberDetails(row);
   }
 
   async listMemberDetails({ telegramIds, email }: MemberDetailsQuery = {}): Promise<MemberDetails[]> {
@@ -1413,13 +1450,11 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       },
       orderBy: [{ createdAt: 'asc' }, { telegramId: 'asc' }],
     });
-    return rows.map((row) => ({ ...row, telegramId: Number(row.telegramId) }));
+    return rows.map(toMemberDetails);
   }
 
   async saveMemberDetails(details: NewMemberDetails): Promise<void> {
-    const telegramId = BigInt(details.telegramId);
-    const typed = { fullName: details.fullName, email: normalizeEmail(details.email), position: details.position, updatedAt: details.now };
-    await this.prisma.memberDetails.upsert({ where: { telegramId }, create: { telegramId, ...typed, createdAt: details.now }, update: typed });
+    await this.prisma.memberDetails.upsert(detailsWrite(details));
   }
 
   async claimDetailsNote(telegramId: number, now: Date, notAfter: Date): Promise<boolean> {
@@ -1500,6 +1535,59 @@ export class PrismaStore extends PrismaReminderStore implements Store {
       await tx.registerPerson.update({ where: { id }, data: { ...data, updatedAt: now } });
       return true;
     });
+  }
+
+  async linkRegisterLinear(link: RegisterLink): Promise<RegisterLinkOutcome> {
+    const telegramId = BigInt(link.telegramId);
+    const email = normalizeEmail(link.email);
+    const linearIds = [...link.linearIds];
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
+        const position = await tx.position.findFirst({ where: { id: link.positionId, telegramId, state: 'confirmed' } });
+        if (position === null) return 'skipped';
+        // A form with the address may have been saved since the checks before this write.
+        if ((await tx.memberDetails.count({ where: { email, NOT: { telegramId } } })) > 0) return 'two';
+        await tx.$queryRaw`SELECT 1 FROM "register_people" WHERE "telegram_id" = ${telegramId} OR "email" = ${email} OR "linear_id" = ANY(${linearIds}::text[]) FOR UPDATE`;
+        const rows = await tx.registerPerson.findMany({ where: { OR: [{ telegramId }, { email }, { linearId: { in: linearIds } }] } });
+        const roles = (await tx.structureRole.findMany()).map(toStructureRole);
+        const plan = planRegisterLink({ link: { ...link, email }, place: position as Place, entries: rows.map(toRegisterPerson), roles });
+        const proven = { telegramId, telegramIdByUsername: false, email, emailBy: telegramId, updatedAt: link.now };
+        const claimId = position.adjusts ?? position.id;
+        if (plan.outcome === 'insert') {
+          if (!fieldsAllowed({ name: link.name })) return 'two';
+          // Its name is the person's own word, so its source keeps it from ever matching a Structure role.
+          const made = await tx.registerPerson.create({ data: { ...proven, id: randomUUID(), name: link.name, linearId: linearIds[0]!, source: 'telegram', createdAt: link.now } });
+          await noteLink(tx, claimId, made.id, {}, link.now);
+          return 'linked';
+        }
+        if (plan.outcome !== 'write') return plan.outcome;
+        const { target, merge, linearId } = plan;
+        const into = rows.find(({ id }) => id === target.id)!;
+        const from = rows.find(({ id }) => id === merge?.id);
+        if (from !== undefined) await tx.registerPerson.delete({ where: { id: from.id } });
+        await tx.registerPerson.update({ where: { id: into.id }, data: { ...proven, linearId, ...(from === undefined ? {} : mergedFields(into, from)) } });
+        await noteLink(tx, claimId, into.id, { target: into, own: from }, link.now);
+        return 'linked';
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) return 'two';
+      // A database error can quote the row, the address too.
+      throw new Error('register link not written');
+    }
+  }
+
+  async unlinkRegisterLinear(inviteId: string, now: Date): Promise<RegisterUnlinkOutcome> {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
+        return undoLink(tx, inviteId, now);
+      });
+    } catch (error) {
+      // An entry from before the link would clash with one made since.
+      if (isUniqueViolation(error)) return 'kept';
+      throw new Error('register link not taken back');
+    }
   }
 
   async applyRegisterChange(change: RegisterChange): Promise<RegisterChangeOutcome> {
