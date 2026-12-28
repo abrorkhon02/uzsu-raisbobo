@@ -6,7 +6,7 @@ import { admitted } from './noteCalls';
 import { briefHourOf } from './routineCalls';
 
 export interface SettingsCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'clock' | 'brief' | 'briefRecipients' | 'briefHour'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'clock' | 'brief' | 'briefRecipients' | 'briefHour' | 'structure'>;
   /** Counts one call by this person; false over the limit. */
   mayCall: (userId: number) => boolean;
 }
@@ -25,12 +25,13 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
       admitted(access, userId, async (rank) => {
         if (!mayCall(userId)) return { kind: 'limited' };
         const hour = briefHourOf(answer, { userId, rank });
-        const [brief, routines, reminders, { enabled, notes }, skills] = await Promise.all([
+        const [brief, routines, reminders, { enabled, notes }, skills, people] = await Promise.all([
           hour === undefined ? undefined : briefState(store, userId, hour, clock()),
           rank === 'exec' ? store.routines.list(userId) : undefined,
           store.privateReminders(userId),
           store.notes.list(userId),
           store.skills.list(userId),
+          answer.structure.standing(userId, rank),
         ]);
         return {
           kind: 'ok',
@@ -40,6 +41,7 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
             reminders: reminders.filter(({ status }) => status === 'active').length,
             notes: { enabled, count: notes.length },
             skills: skills.length,
+            ...(people.reads ? { people: true } : {}),
           },
         };
       }),

@@ -407,6 +407,16 @@ server {
         proxy_read_timeout 150s;
         proxy_pass http://127.0.0.1:3390;
     }
+    location = /api/chat/picture {
+        limit_except POST { deny all; }
+        client_max_body_size 256k;
+        proxy_request_buffering off;
+        proxy_http_version 1.1;
+        client_body_timeout 60s;
+        proxy_send_timeout 60s;
+        proxy_pass http://127.0.0.1:3390;
+        proxy_read_timeout 20s;
+    }
     location /api/details/ {
         limit_except POST { deny all; }
         client_max_body_size 16k;
@@ -526,6 +536,12 @@ A release that brings voice messages in the web chat needs that block too: witho
 
 ```sh
 head -c 100000 /dev/zero | curl -si -X POST -H 'content-type: application/octet-stream' --data-binary @- https://rais.studentsunion.uz/api/chat/voice
+```
+
+Before the restart of the release that brings the People page, nginx must have the `location = /api/chat/picture` block of the same section: an own photo has up to 220 KB, and without the block nginx refuses every photo over 16 KB with an HTML `413`. After the reload and the restart, this answers the API's JSON `403`:
+
+```sh
+head -c 100000 /dev/zero | curl -si -X POST -H 'content-type: application/octet-stream' --data-binary @- https://rais.studentsunion.uz/api/chat/picture
 ```
 
 Before the restart of the release that brings questions, change the nginx site as in "Mini App registration": add the `location /app/file/` block and the three `question_` names to the `location ~ ^/api/chat/(send|confirm|...)$` block, then `sudo nginx -t && sudo systemctl reload nginx`. Without the first, the key of a file's address is written to the access log; without the second, a slow answer with files can end in a `504` although it was saved. This shows both blocks as nginx reads them:

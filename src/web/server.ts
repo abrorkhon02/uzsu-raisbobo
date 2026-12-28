@@ -12,6 +12,8 @@ import { isPageId, pageEnd } from '../pages/answerPages';
 import { namesIn, verifyInitData } from '../pages/initData';
 import { mayOpenPage, openAnswerPage, type PageGate, type PageReads } from '../pages/pageAccess';
 import type { AnswerPage, Store } from '../store/types';
+import { PEOPLE_ACTIONS } from './peopleCalls';
+import { PICTURE_ACTIONS } from './pictureCalls';
 import { POSITION_ACTIONS } from './positionCalls';
 import { ROUTINE_ACTIONS } from './routineCalls';
 import { SETTINGS_ACTIONS } from './settingsCalls';
@@ -270,12 +272,12 @@ async function pageSources({ store, access, memberPage }: PagesDeps, userId: num
   }
 }
 
-/** The chat calls whose body is a file or a recording instead of JSON. */
-type RawAction = 'upload' | 'voice';
+/** The chat calls whose body is a file, a recording or an own photo instead of JSON. */
+type RawAction = 'upload' | 'voice' | 'picture';
 
-const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice';
+const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice' || action === 'picture';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', ...ROUTINE_ACTIONS, ...SETTINGS_ACTIONS, ...TASK_ACTIONS, ...PAGE_ACTIONS, ...LINK_ACTIONS, ...QUESTION_ACTIONS, ...POSITION_ACTIONS, 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', ...ROUTINE_ACTIONS, ...SETTINGS_ACTIONS, ...TASK_ACTIONS, ...PAGE_ACTIONS, ...LINK_ACTIONS, ...QUESTION_ACTIONS, ...POSITION_ACTIONS, ...PEOPLE_ACTIONS, ...PICTURE_ACTIONS, 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice', 'picture']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | RawAction | 'feedback' | null {
@@ -404,6 +406,8 @@ function outcomeReply(outcome: ChatOutcome | UploadOutcome | VoiceOutcome, userI
     }
     case 'note_refused':
       return { reply: jsonReply(422, { state: 'note_refused', reason: outcome.reason }), userId };
+    case 'picture_refused':
+      return { reply: jsonReply(422, { state: 'picture_refused', reason: outcome.reason }), userId };
     case 'voice_gone':
       return { reply: jsonReply(409, { state: 'voice_gone' }), userId };
     case 'voice_refused': {
@@ -424,7 +428,7 @@ function outcomeReply(outcome: ChatOutcome | UploadOutcome | VoiceOutcome, userI
   }
 }
 
-/** One file upload or recording: the sign-in comes in a header, since the body is the file, and what the headers decide is decided before the body is read. */
+/** One file upload, recording or own photo: the sign-in comes in a header, since the body is the file, and what the headers decide is decided before the body is read. */
 async function rawReply(action: RawAction, request: IncomingMessage, chat: ChatDeps, api: ChatApi, limiter: RateLimiter): Promise<CallReply> {
   const now = chat.now ?? (() => new Date());
   if (!limiter.allow(clientKey(request), now().getTime())) return { reply: jsonReply(429, { state: 'rate_limited' }) };
@@ -435,7 +439,9 @@ async function rawReply(action: RawAction, request: IncomingMessage, chat: ChatD
   const { userId } = user;
   const sent = { contentType: headers['content-type'], contentLength: headers['content-length'], conversation: header('x-conversation'), body: request };
   const outcome =
-    action === 'upload'
+    action === 'picture'
+      ? await api.picture(userId, { contentType: headers['content-type'], contentLength: headers['content-length'], thumbBytes: header('x-thumb-bytes'), body: request })
+      : action === 'upload'
       ? await api.upload(userId, { ...sent, fileId: header('x-file-id'), name: header('x-file-name') })
       : await api.voice(userId, { ...sent, clientId: header('x-client-id'), type: header('x-voice-type') });
   return outcomeReply(outcome, userId);

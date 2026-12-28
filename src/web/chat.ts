@@ -22,6 +22,7 @@ import { CLOSED_ANSWER_LINE, drawnFromChats, judgeOrigins, newDecision, originsJ
 import { messageOrigins, rowOrigins } from '../memory/chatMemory';
 import type { AnswerPage, ChatContextRow, ChatReplyRef, ChatRowCursor, Conversation, ConversationId, MentionPick, PageOrigin, PageQuote, StoredSource } from '../store/types';
 import { isLong } from '../pages/wholeAnswers';
+import type { PictureRefusal } from '../pictures/check';
 import { pagedRowParts, type SummaryRowPart } from '../summaries/summaryRows';
 import { conversationTitle, wordsOfStored } from '../conversationTitle';
 import { FILE_QUESTION } from '../model/files';
@@ -42,6 +43,8 @@ import type { ShownNoteChange } from '../notes/types';
 import { noteCalls, type NoteAction } from './noteCalls';
 import { isSettingsAction, settingsCalls, type SettingsAction } from './settingsCalls';
 import { isPositionAction, positionCalls, type PositionAction } from './positionCalls';
+import { isPeopleAction, peopleCalls, type PeopleAction } from './peopleCalls';
+import { isPictureAction, pictureCalls, type PictureAction, type PictureInput } from './pictureCalls';
 import { isLinkAction, linkCalls, type LinkAction } from './linkCalls';
 import { isPageAction, pageCalls, type PageAction } from './pageCalls';
 import { isQuestionAction, questionCalls, type Download, type QuestionAction } from './questionCalls';
@@ -63,12 +66,12 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | SettingsAction | TaskAction | PageAction | LinkAction | ConversationAction | NoteAction | QuestionAction | PositionAction;
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | SettingsAction | TaskAction | PageAction | LinkAction | ConversationAction | NoteAction | QuestionAction | PositionAction | PeopleAction | PictureAction;
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, a note whose text breaks a rule, or a malformed request. */
 /** Nothing can be decided or run now. `crowded`: the person has RUNNING_MAX turns running already. */
 export type Busy = { kind: 'busy'; crowded?: true };
-export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | Busy | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'note_refused'; reason: NoteTextProblem } | { kind: 'bad_request' } | { kind: 'download'; download: Download };
+export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | Busy | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'note_refused'; reason: NoteTextProblem } | { kind: 'picture_refused'; reason: PictureRefusal } | { kind: 'bad_request' } | { kind: 'download'; download: Download };
 
 export interface ChatApi {
   /** `username` is the one Telegram signed, never one of the body. */
@@ -79,6 +82,8 @@ export interface ChatApi {
   file(key: string): Promise<ChatOutcome>;
   /** Takes one file for a later send of the same person. */
   upload(userId: number, input: UploadInput): Promise<UploadOutcome>;
+  /** Stores an own photo in place of the person's picture. */
+  picture(userId: number, input: PictureInput): Promise<ChatOutcome>;
   /** Transcribes one recording for a later send of the same person and client id. */
   voice(userId: number, input: VoiceInput): Promise<VoiceOutcome>;
 }
@@ -100,6 +105,10 @@ export const REACT_LIMIT = 60;
 export const UPLOAD_LIMIT = 30;
 /** Recordings one person may send within LIMIT_WINDOW_MS, refused and repeated ones included. */
 export const VOICE_LIMIT = 30;
+/** Own photos one person may send within LIMIT_WINDOW_MS, refused ones included. */
+export const PICTURE_LIMIT = 10;
+/** Large photos, and as many calls for the small ones, one person may read within LIMIT_WINDOW_MS. */
+export const FACE_LIMIT = 200;
 /** Skills one person may save and delete, and switches of what comes by itself, within LIMIT_WINDOW_MS. */
 export const SKILL_LIMIT = 60;
 /** Changes one person may make to the notes about them on the page within LIMIT_WINDOW_MS. */
@@ -320,6 +329,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   };
   const mayLink = perPerson(SETTINGS_LIMIT);
   const mayPosition = { positions: perPerson(SETTINGS_LIMIT), position_decide: perPerson(SETTINGS_LIMIT) };
+  const mayPeople = { people: perPerson(SETTINGS_LIMIT), people_person: perPerson(SETTINGS_LIMIT), people_faces: perPerson(FACE_LIMIT), people_photo: perPerson(FACE_LIMIT) };
+  const mayPicture = { picture: perPerson(PICTURE_LIMIT), picture_avatar: perPerson(SETTINGS_LIMIT), picture_remove: perPerson(SETTINGS_LIMIT) };
   const mayFeedback = perPerson(FEEDBACK_LIMIT);
   const conversations = new Conversations(answer, now);
   const waiting = new WaitingFiles(() => now().getTime());
@@ -374,6 +385,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const pageActions = pageCalls({ answer, mayCall: (action, userId) => mayPage[action](userId, now().getTime()) });
   const linkActions = linkCalls({ answer, mayCall: (userId) => mayLink(userId, now().getTime()) });
   const positions = positionCalls({ answer, mayCall: (action, userId) => mayPosition[action](userId, now().getTime()) });
+  const people = peopleCalls({ answer, mayCall: (action, userId) => mayPeople[action](userId, now().getTime()) });
+  const pictures = pictureCalls({ answer, mayCall: (action, userId) => mayPicture[action](userId, now().getTime()) });
   const feedback = deps.feedback === undefined ? null : feedbackCalls({ answer, desk: deps.feedback, now, mayCall: (userId) => mayFeedback(userId, now().getTime()) });
   const calls = conversationCalls({
     answer,
@@ -1128,6 +1141,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
         userId,
         input,
       ),
+    picture: (userId, input) => pictures.picture(userId, input),
     file: (key) => questions.openLink(key),
     async handle(action, userId, body, username = null) {
       if (isQuestionAction(action)) return questions.calls[action](userId, body);
@@ -1145,6 +1159,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (isTaskAction(action)) return taskActions[action](userId, body);
       if (isPageAction(action)) return pageActions[action](userId, body);
       if (isPositionAction(action)) return positions[action]({ userId, username }, body);
+      if (isPeopleAction(action)) return people[action](userId, body);
+      if (isPictureAction(action)) return pictures[action](userId, body);
       if (isLinkAction(action)) return linkActions[action](userId, body);
       if (isNoteAction(action)) return notes[action](userId, body);
       return calls[action](userId, body);

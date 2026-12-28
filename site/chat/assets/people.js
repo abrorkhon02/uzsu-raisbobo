@@ -195,7 +195,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
 
   /** The avatar of a person, else the picture of `kind` if it was read. */
   const sourceOf = (person, kind) => {
-    if (typeof person.face?.avatar === 'string') return AVATAR_KEY.test(person.face.avatar) ? `/app/assets/face-${person.face.avatar}.svg` : null;
+    if (typeof person.face?.avatar === 'string') return AVATAR_KEY.test(person.face.avatar) ? `/app/assets/face-${person.face.avatar}.webp` : null;
     return hasPhoto(person) ? (urls.get(keyOf(kind, person)) ?? null) : null;
   };
 
