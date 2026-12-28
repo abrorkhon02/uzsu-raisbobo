@@ -28,6 +28,7 @@ export interface InviteServiceDeps {
   /** The address of the details form in the app; null without one. */
   formUrl: string | null;
   owner: number | undefined;
+  botUsername: () => string;
   clock: Clock;
   logger: Logger;
 }
@@ -51,6 +52,11 @@ export class InviteService {
   private readonly unsent = new Set<string>();
 
   constructor(private readonly deps: InviteServiceDeps) {}
+
+  /** The link that carries a code to whoever it is sent to. */
+  linkTo(code: string): string {
+    return `https://t.me/${this.deps.botUsername()}?start=${code}`;
+  }
 
   /** What `/start` with a code says; null for silence, after the one word about too many tries. */
   async greeting(userId: number, code: string): Promise<{ text: string; keys?: InlineKeyboard } | null> {

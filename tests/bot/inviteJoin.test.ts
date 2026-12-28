@@ -1,12 +1,13 @@
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import type { TitledPlace } from '../../src/positions/types';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import { send } from '../helpers/answerPageWeb';
 import { signed, startChatServer, TOKEN, type Started } from '../helpers/chatWeb';
 import { FakeLinear } from '../helpers/fakeLinear';
-import { createHarness, GROUP_ID, MINUTE, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
-import { BOT_INFO, callback, groupText, privateText, user, type ShownMessage } from '../helpers/telegram';
+import { text } from '../helpers/fakeModel';
+import { createHarness, GROUP_ID, MINUTE, submitDetails, testPrisma, TG, usingPrisma, type Harness } from '../helpers/harness';
+import { BOT_INFO, callback, edited, groupText, privateText, user, type ShownMessage } from '../helpers/telegram';
 
 // An invite by link from `/start` to the notice of its inviter, over the bot and the form. Invented people.
 
@@ -116,10 +117,14 @@ describe('/start with an invite', () => {
   it('answers ten codes in ten minutes, says so once at the eleventh, and answers again afterwards', async () => {
     const { h } = await start();
     const { code } = await invited(h);
+    const lookup = vi.spyOn(h.rawStore.positionInvites, 'byCode');
     for (let tries = 0; tries < 9; tries += 1) await says(h, UMID, `/start ${'x'.repeat(43)}`);
     expect((await says(h, UMID, `/start ${code}`)).text).toContain('invites you');
+    // The count stands before the database: with it failing, a try over the limit still gets the word about the limit.
+    lookup.mockRejectedValue(new Error('database down'));
     for (let tries = 0; tries < 3; tries += 1) await says(h, UMID, `/start ${code}`);
     expect(h.tg.textsTo(UMID.id).slice(10)).toEqual(['Too many tries. Try again in ten minutes.']);
+    lookup.mockRestore();
     later(h, 10 * MINUTE);
     expect((await says(h, UMID, `/start ${code}`)).text).toContain('invites you');
   });
@@ -128,6 +133,19 @@ describe('/start with an invite', () => {
     const { h } = await start();
     expect((await says(h, UMID, '/start')).text).toContain("I don't think we know each other yet");
     expect(h.tg.messagesTo(UMID.id)).toHaveLength(1);
+    // A start word of another link is too short to be a code.
+    expect((await says(h, OTHER, '/start hello')).text).toContain("I don't think we know each other yet");
+  });
+
+  it('opens an invite only for a code the person writes to Rais themselves, not for a forwarded one or one in a group', async () => {
+    const { h } = await start();
+    const { code } = await invited(h);
+    const forward = privateText(UMID, `/start ${code}`);
+    Object.assign(forward.message!, { forward_origin: { type: 'user', sender_user: LENA, date: 1 } });
+    await h.send(forward);
+    await h.send(groupText(UMID, GROUP_ID, `/start ${code}`));
+    await h.app.idle();
+    expect([...h.tg.textsTo(UMID.id), ...h.tg.textsTo(GROUP_ID)].filter((said) => said.includes('invites you'))).toEqual([]);
   });
 
   it('keeps the code out of the log and of chat memory, also when a link is shared into a group', async () => {
@@ -142,6 +160,29 @@ describe('/start with an invite', () => {
     expect(JSON.stringify(kept)).not.toContain(code);
     expect(h.logs.join('')).not.toContain(code);
   });
+
+  it('keeps the code from whatever reads an edited message or a quoted one', async () => {
+    const { h } = await start();
+    const { code } = await invited(h);
+    const link = `https://t.me/${BOT_INFO.username}?start=${code}`;
+    const later = groupText(LENA, GROUP_ID, 'invitation soon');
+    await h.send(later);
+    await h.send(edited({ ...later, message: { ...later.message!, text: `invitation ${link}` } }));
+    await submitDetails(h.rawStore, TG.amina.id);
+    h.model.script(text('A link.'));
+    const reply = privateText(TG.amina, 'what is this');
+    Object.assign(reply.message!, { reply_to_message: { message_id: 900, date: 1, chat: reply.message!.chat, from: TG.amina, text: `invitation ${link}` } });
+    await h.send(reply);
+    h.app.flushBursts();
+    await h.app.idle();
+    const kept = await h.rawStore.searchChatMessages({ chatIds: [GROUP_ID, TG.amina.id], privateRows: 'all', terms: ['invitation', 'what'], match: 'any', since: new Date(0), limit: 50, includeExecRows: true });
+    const asked = JSON.stringify(h.model.requests);
+    expect(asked).toContain('what is this');
+    expect(asked).toContain('invitation');
+    expect(JSON.stringify(kept)).toContain('invitation https://t.me/');
+    expect(asked).not.toContain(code);
+    expect(JSON.stringify(kept)).not.toContain(code);
+  });
 });
 
 describe('the form of an invite', () => {
@@ -153,6 +194,7 @@ describe('the form of an invite', () => {
       { state: 'invite', firstName: 'Umid', words: 'IT officer · Germany', place: { country: 'DE', team: 'it', position: 'officer', title: null }, name: '', email: '', saved: false },
     ]);
     expect((await call(started, 'get', UMID, {}))[0]).toBe(403);
+    expect((await call(started, 'get', UMID, { invite: 1 }))[0]).toBe(403);
     expect((await call(started, 'save', UMID, { ...FORM, country: 'DE', team: 'it', position: 'officer' }))[0]).toBe(403);
     const history = await send(started.port, 'POST', '/api/chat/history', JSON.stringify({ initData: signed(started.h, UMID.id) }), { 'content-type': 'application/json' });
     expect(history.status).toBe(403);
@@ -165,6 +207,8 @@ describe('the form of an invite', () => {
     expect(await call(started, 'save', UMID, { invite: code, ...FORM })).toEqual([200, { state: 'joined', text: 'You’re in. IT officer · Germany.', group: null }]);
     expect(await states(h)).toEqual(['confirmed it officer']);
     expect(await h.rawStore.getMemberDetails(UMID.id)).toMatchObject({ fullName: 'Umid Rahimov', email: EMAIL, position: 'IT officer · Germany' });
+    expect(h.logs.join('')).toContain('invite_taken');
+    expect(h.logs.join('')).not.toContain(code);
 
     const next = [200, { state: 'gone', text: GONE, inviter: { name: 'Lena', username: 'lena_w' } }];
     expect(await call(started, 'get', OTHER, { invite: code })).toEqual(next);
@@ -250,6 +294,30 @@ describe('the group of the team', () => {
     const finance = await invited(h, { place: { ...OFFICER, team: 'finance-coop' } });
     expect((await call(started, 'save', OTHER, { invite: finance.code, name: 'Olim Example', email: 'olim@example.org' }))[1].group).toBeNull();
   });
+
+  it('is offered for no other team and no other country', async () => {
+    const started = await start();
+    const { h } = started;
+    h.tg.setStatus(IT_GROUP, BOT_INFO.id, 'administrator');
+    h.tg.mayInvite.add(IT_GROUP);
+    const operations = await invited(h, { place: { ...OFFICER, team: 'operations' } });
+    expect((await call(started, 'save', UMID, { invite: operations.code, ...FORM }))[1]).toMatchObject({ state: 'joined', group: null });
+    const uk = await invited(h, { by: OWNER.id, place: { ...OFFICER, country: 'UK' } });
+    expect((await call(started, 'save', OTHER, { invite: uk.code, name: 'Olim Example', email: 'olim@example.org' }))[1]).toMatchObject({ state: 'joined', group: null });
+  });
+
+  it('is neither offered to somebody who is in it nor asked of the inviter', async () => {
+    const started = await start();
+    const { h } = started;
+    h.tg.setStatus(IT_GROUP, BOT_INFO.id, 'administrator');
+    h.tg.mayInvite.add(IT_GROUP);
+    h.tg.setStatus(IT_GROUP, UMID.id, 'member');
+    const { code } = await invited(h);
+    expect((await call(started, 'save', UMID, { invite: code, ...FORM }))[1]).toMatchObject({ state: 'joined', group: null });
+    await tick(h);
+    expect(first(h, LENA).text).toContain('Joined as IT officer');
+    expect(first(h, LENA).text).not.toContain('Group:');
+  });
 });
 
 const NOTICE = `Umid Rahimov\nJoined as IT officer · Germany\n\nTelegram: @umid_r\nEmail: ${EMAIL}\nGroup: Add to IT Germany`;
@@ -324,6 +392,16 @@ describe('after joining', () => {
     expect(await linkedTo(h)).toBeNull();
   });
 
+  it('takes the linked address from the notice after seven days', async () => {
+    const { h } = await joined({ email: EMAIL });
+    await tick(h);
+    expect(first(h, LENA).text).toContain(EMAIL);
+    later(h, 7 * DAY);
+    await tick(h);
+    expect([first(h, LENA).text.includes(EMAIL), labels(first(h, LENA))]).toEqual([false, []]);
+    expect(await linkedTo(h)).toBe('DE_IT:u-umid');
+  });
+
   it('keeps the address of the notice out of chat memory when it is quoted or forwarded', async () => {
     const { h } = await joined();
     const notice = first(h, LENA);
@@ -340,16 +418,41 @@ describe('after joining', () => {
     expect(JSON.stringify(kept)).not.toContain(EMAIL);
   });
 
-  it('tells the owner once of a link that stays', async () => {
+  const STAYS = 'The Linear link of Umid Rahimov stays, please look.';
+  /** "Not them" where another confirmed position stands on the entry, so that the link stays. */
+  async function disownedWithLink(): Promise<Harness> {
     const { h } = await joined({ email: EMAIL });
-    // Another confirmed position stands on the entry.
     const other = await h.app.positionDesk.claim(UMID.id, { country: 'DE', team: 'operations', rank: 'member', title: null });
     if (other.outcome !== 'claimed') throw new Error(other.outcome);
     expect((await h.app.positionDesk.confirm(TIMUR.id, other.position.id)).outcome).toBe('confirmed');
     await press(h, LENA, first(h, LENA), 'Not them');
+    return h;
+  }
+
+  it('tells the owner once of a link that stays', async () => {
+    const h = await disownedWithLink();
     await tick(h);
     await tick(h);
-    expect(h.tg.textsTo(OWNER.id)).toEqual(['The Linear link of Umid Rahimov stays, please look.']);
+    expect(h.tg.textsTo(OWNER.id)).toEqual([STAYS]);
+    expect(await h.rawStore.positionInvites.owing()).toEqual([]);
+  });
+
+  it('tells the owner nothing a second time when a stop came before that was noted', async () => {
+    const h = await disownedWithLink();
+    vi.spyOn(h.rawStore.positionInvites, 'settled').mockRejectedValueOnce(new Error('stopped'));
+    await tick(h);
+    await tick(h);
+    expect(h.tg.textsTo(OWNER.id)).toEqual([STAYS]);
+    expect(await h.rawStore.positionInvites.owing()).toEqual([]);
+  });
+
+  it('tries again a word to the owner that did not arrive', async () => {
+    const h = await disownedWithLink();
+    h.tg.failNext('sendMessage', 400, 'Bad Request: chat not found', OWNER.id);
+    await tick(h);
+    await tick(h);
+    const tried = h.tg.calls.filter(({ method, payload }) => method === 'sendMessage' && payload.chat_id === OWNER.id);
+    expect(tried.map(({ failed }) => failed)).toEqual([true, false]);
     expect(await h.rawStore.positionInvites.owing()).toEqual([]);
   });
 });

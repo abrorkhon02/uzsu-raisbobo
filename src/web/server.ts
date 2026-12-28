@@ -12,6 +12,7 @@ import { isPageId, pageEnd } from '../pages/answerPages';
 import { namesIn, verifyInitData } from '../pages/initData';
 import { mayOpenPage, openAnswerPage, type PageGate, type PageReads } from '../pages/pageAccess';
 import type { AnswerPage, Store } from '../store/types';
+import { INVITE_ACTIONS } from './inviteCalls';
 import { PEOPLE_ACTIONS } from './peopleCalls';
 import { PICTURE_ACTIONS } from './pictureCalls';
 import { POSITION_ACTIONS } from './positionCalls';
@@ -277,7 +278,7 @@ type RawAction = 'upload' | 'voice' | 'picture';
 
 const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice' || action === 'picture';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', ...ROUTINE_ACTIONS, ...SETTINGS_ACTIONS, ...TASK_ACTIONS, ...PAGE_ACTIONS, ...LINK_ACTIONS, ...QUESTION_ACTIONS, ...POSITION_ACTIONS, ...PEOPLE_ACTIONS, ...PICTURE_ACTIONS, 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice', 'picture']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', ...ROUTINE_ACTIONS, ...SETTINGS_ACTIONS, ...TASK_ACTIONS, ...PAGE_ACTIONS, ...LINK_ACTIONS, ...QUESTION_ACTIONS, ...POSITION_ACTIONS, ...PEOPLE_ACTIONS, ...INVITE_ACTIONS, ...PICTURE_ACTIONS, 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice', 'picture']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | RawAction | 'feedback' | null {
@@ -394,6 +395,8 @@ function outcomeReply(outcome: ChatOutcome | UploadOutcome | VoiceOutcome, userI
       return { reply: jsonReply('status' in outcome ? outcome.status : 400, { state: 'bad_request' }), userId };
     case 'refused':
       return { reply: jsonReply(403, NOT_AVAILABLE_BODY), userId };
+    case 'invalid':
+      return { reply: jsonReply(422, { fields: outcome.fields }), userId };
     case 'removed':
       return { reply: jsonReply(410, { state: 'removed' }), userId };
     case 'details':

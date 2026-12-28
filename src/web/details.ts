@@ -50,7 +50,7 @@ function chosenRole(team: Place['team'], position: unknown, title: unknown): Pic
 }
 
 /** What the form says of a position: the place to claim, none without a team, and its words for the people search. */
-function chosenPlace({ country: at, team: chosen, position, title }: Record<string, unknown>): { wish: TitledPlace | null; words: string } | { fields: DetailsField[] } {
+export function chosenPlace({ country: at, team: chosen, position, title }: Record<string, unknown>): { wish: TitledPlace | null; words: string } | { fields: DetailsField[] } {
   const country = oneOf<PositionCountry>(POSITION_COUNTRIES, at);
   const team = oneOf([...POSITION_TEAMS, LEADERSHIP, NO_TEAM], chosen);
   if (country === undefined || team === undefined) return { fields: [...(country === undefined ? ['country' as const] : []), ...(team === undefined ? ['team' as const] : [])] };
@@ -70,7 +70,7 @@ function storedWords(wish: TitledPlace): string {
 }
 
 /** A place as the form chooses it: the opposite of `chosenPlace`. */
-function asChosen({ country, team, rank, title }: TitledPlace): Record<string, string | null> {
+export function asChosen({ country, team, rank, title }: TitledPlace): Record<string, string | null> {
   const listed = team === null ? (title === null ? null : oneOf(LEADERSHIP_TITLES, title)) : rank === 'member' && title !== null ? undefined : rank;
   return { country, team: team ?? LEADERSHIP, position: listed === undefined ? OTHER : listed, title: listed === undefined ? title : null };
 }

@@ -44,6 +44,7 @@ import { noteCalls, type NoteAction } from './noteCalls';
 import { isSettingsAction, settingsCalls, type SettingsAction } from './settingsCalls';
 import { isPositionAction, positionCalls, type PositionAction } from './positionCalls';
 import { isPeopleAction, peopleCalls, type PeopleAction } from './peopleCalls';
+import { inviteCalls, isInviteAction, type InviteAction } from './inviteCalls';
 import { isPictureAction, pictureCalls, type PictureAction, type PictureInput } from './pictureCalls';
 import { isLinkAction, linkCalls, type LinkAction } from './linkCalls';
 import { isPageAction, pageCalls, type PageAction } from './pageCalls';
@@ -66,12 +67,12 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | SettingsAction | TaskAction | PageAction | LinkAction | ConversationAction | NoteAction | QuestionAction | PositionAction | PeopleAction | PictureAction;
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | SettingsAction | TaskAction | PageAction | LinkAction | ConversationAction | NoteAction | QuestionAction | PositionAction | PeopleAction | InviteAction | PictureAction;
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, a note whose text breaks a rule, or a malformed request. */
 /** Nothing can be decided or run now. `crowded`: the person has RUNNING_MAX turns running already. */
 export type Busy = { kind: 'busy'; crowded?: true };
-export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | Busy | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'note_refused'; reason: NoteTextProblem } | { kind: 'picture_refused'; reason: PictureRefusal } | { kind: 'bad_request' } | { kind: 'download'; download: Download };
+export type ChatOutcome = { kind: 'ok'; body: unknown; count?: number } | { kind: 'partial'; count: number } | { kind: 'refused' } | { kind: 'details' } | { kind: 'limited' } | Busy | { kind: 'removed' } | { kind: 'files_gone' } | { kind: 'voice_gone' } | { kind: 'file_refused'; refusal: FileRefusal } | { kind: 'note_refused'; reason: NoteTextProblem } | { kind: 'picture_refused'; reason: PictureRefusal } | { kind: 'bad_request' } | { kind: 'invalid'; fields: readonly string[] } | { kind: 'download'; download: Download };
 
 export interface ChatApi {
   /** `username` is the one Telegram signed, never one of the body. */
@@ -113,6 +114,8 @@ export const FACE_LIMIT = 200;
 export const SKILL_LIMIT = 60;
 /** Changes one person may make to the notes about them on the page within LIMIT_WINDOW_MS. */
 export const NOTE_LIMIT = 60;
+/** Invites one person may make and share again, both counted together, within LIMIT_WINDOW_MS. */
+export const INVITE_LIMIT = 30;
 /** Times one person may open the Settings page, and as many the tasks and ask what a link is, within LIMIT_WINDOW_MS. */
 export const SETTINGS_LIMIT = 60;
 /** Notion pages one person may open, and as many lists, groups and searches of them, within PAGE_WINDOW_MS. */
@@ -330,6 +333,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const mayLink = perPerson(SETTINGS_LIMIT);
   const mayPosition = { positions: perPerson(SETTINGS_LIMIT), position_decide: perPerson(SETTINGS_LIMIT) };
   const mayPeople = { people: perPerson(SETTINGS_LIMIT), people_person: perPerson(SETTINGS_LIMIT), people_faces: perPerson(FACE_LIMIT), people_photo: perPerson(FACE_LIMIT) };
+  const newLink = perPerson(INVITE_LIMIT);
+  const mayInviteCall = { invite_make: newLink, invite_share: newLink, invite_withdraw: perPerson(SETTINGS_LIMIT) };
   const mayPicture = { picture: perPerson(PICTURE_LIMIT), picture_avatar: perPerson(SETTINGS_LIMIT), picture_remove: perPerson(SETTINGS_LIMIT) };
   const mayFeedback = perPerson(FEEDBACK_LIMIT);
   const conversations = new Conversations(answer, now);
@@ -386,6 +391,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const linkActions = linkCalls({ answer, mayCall: (userId) => mayLink(userId, now().getTime()) });
   const positions = positionCalls({ answer, mayCall: (action, userId) => mayPosition[action](userId, now().getTime()) });
   const people = peopleCalls({ answer, mayCall: (action, userId) => mayPeople[action](userId, now().getTime()) });
+  const invitations = inviteCalls({ answer, mayCall: (action, userId) => mayInviteCall[action](userId, now().getTime()) });
   const pictures = pictureCalls({ answer, mayCall: (action, userId) => mayPicture[action](userId, now().getTime()) });
   const feedback = deps.feedback === undefined ? null : feedbackCalls({ answer, desk: deps.feedback, now, mayCall: (userId) => mayFeedback(userId, now().getTime()) });
   const calls = conversationCalls({
@@ -1160,6 +1166,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (isPageAction(action)) return pageActions[action](userId, body);
       if (isPositionAction(action)) return positions[action]({ userId, username }, body);
       if (isPeopleAction(action)) return people[action](userId, body);
+      if (isInviteAction(action)) return invitations[action](userId, body);
       if (isPictureAction(action)) return pictures[action](userId, body);
       if (isLinkAction(action)) return linkActions[action](userId, body);
       if (isNoteAction(action)) return notes[action](userId, body);

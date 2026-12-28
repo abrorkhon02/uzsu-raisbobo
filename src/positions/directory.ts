@@ -9,7 +9,7 @@ import type { DepartmentsConfig } from '../reminders/departments';
 import type { RegisterPerson, Store, StructureRole } from '../store/types';
 import { teamOf } from './files';
 import type { LivePositions } from './live';
-import { POSITION_COUNTRIES, POSITION_TEAMS, type Position, type PositionCountry, type PositionRank, type PositionTeam } from './types';
+import { POSITION_COUNTRIES, POSITION_TEAMS, type Place, type Position, type PositionCountry, type PositionRank, type PositionTeam } from './types';
 
 // Who the People page shows. The payload holds no Telegram id, address, number or username: a person is a key that
 // only the bot token can make.
@@ -52,7 +52,8 @@ export interface PeopleDirectory {
   people: DirectoryPerson[];
   teams: DirectoryTeam[];
   vacancies: Vacancy[];
-  may: { invite: PositionCountry[] };
+  /** The places the reader may offer by invite; the call that answers the page fills it. */
+  may: { invite: Place[] };
 }
 
 export interface DirectorySources {

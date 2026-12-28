@@ -18,6 +18,7 @@ import type { ShownNoteChange } from '../notes/types';
 import type { Mentions, ReadPicks, ShownPick } from '../mentions/mentions';
 import { samePicks } from '../mentions/picks';
 import type { PeopleReader } from '../positions/reader';
+import type { InviteDesk } from '../positions/inviteDesk';
 import type { InviteService } from '../positions/inviteService';
 import type { PositionService } from '../positions/service';
 import type { NamedPerson } from '../people';
@@ -59,6 +60,8 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
 export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberPage' | 'pages' | 'spend' | 'transcribe' | 'work' | 'brief' | 'briefRecipients'> & {
   /** Claims and decides positions, and says what the app shows of them. */
   positionService: PositionService;
+  /** Makes, shares, withdraws and lists invites by link. */
+  inviteDesk: InviteDesk;
   /** Opens and takes invites by link. */
   invites: InviteService;
   /** Who reads the People page, who is on it, and whose picture may be removed. */

@@ -273,6 +273,28 @@ export function describeInvites(openStore: () => Promise<Store>): void {
       expect(await store.positionInvites.find(first.id)).toMatchObject({ claimId: claims[0], disownedAt: new Date(START) });
     });
 
+    it('is found by the claim it became, and no other claim finds it', async () => {
+      // An open invite beside it, which has no claim at all.
+      await world.made();
+      const { id, positionId } = await world.joined();
+      const other = await given(world.desk, STRANGER, place('UK', 'member'));
+
+      expect(await store.positionInvites.byClaim(positionId)).toMatchObject({ id, takenBy: UMID });
+      expect(await store.positionInvites.byClaim(other)).toBeNull();
+    });
+
+    it('waits to be settled from the very time of its taking until it is emptied', async () => {
+      await world.made();
+      const { id } = await world.joined();
+      const ids = async (takenBefore: number): Promise<string[]> => (await store.positionInvites.settling(new Date(takenBefore))).map((invite) => invite.id);
+
+      expect(await ids(START - 1)).toEqual([]);
+      expect(await ids(START)).toEqual([id]);
+      world.time += 7 * DAY;
+      await world.invites.tidy();
+      expect(await ids(world.time)).toEqual([]);
+    });
+
     it('ends when it is withdrawn, and loses name and address', async () => {
       const { id, code } = await world.made(LEADER_DE, { email: EMAIL });
 

@@ -2,7 +2,7 @@ import { cardDateTime } from '../clock';
 import { escapeHtml, singleLine } from '../text';
 import type { AddressFound } from './link';
 import type { PositionLink } from './requests';
-import type { PositionCountry, PositionRank, PositionTeam, TitledPlace } from './types';
+import type { Place, PositionCountry, PositionRank, PositionTeam, TitledPlace } from './types';
 
 // Every text about a claim that goes over Telegram. All values are escaped here.
 
@@ -141,6 +141,8 @@ export const inviteGone = 'This invite link no longer works.';
 export const inviteOften = 'Too many tries. Try again in ten minutes.';
 export const writeTo = (name: string): string => `Write to ${firstName(name)}`;
 export const greetingText = (person: string, inviter: string, place: TitledPlace): string => `${escapeHtml(singleLine(person))}, ${escapeHtml(firstName(inviter))} invites you as ${escapeHtml(roleWords(place))} ${IN_COUNTRY[place.country]}.`;
+/** All that goes with a link into the share sheet of Telegram. */
+export const joinText = ({ country }: Pick<Place, 'country'>): string => `Join UzSU ${COUNTRY_NAMES[country]}`;
 export const joinedWords = (place: TitledPlace): string => `You’re in. ${placeWords(place)}.`;
 
 /** The notice to the inviter about whoever joined. */
