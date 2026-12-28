@@ -140,6 +140,8 @@ describe('a link that is made', () => {
 
 describe('a link that is not made', () => {
   it('is skipped while the claim is open, after a no and after the position ended', async () => {
+    // A confirmed claim would end in held here, so the state of the position is judged first.
+    deps.people = new People([{ name: 'Bek', telegramId: OTHER, linearEmail: EMAIL }]);
     const desk = deskOn(store.positions);
     const claimId = await claimed(desk, MALIKA, place('DE', 'officer'));
     await store.positionRequests.add(claimId, { email: EMAIL, username: null });

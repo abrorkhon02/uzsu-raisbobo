@@ -859,8 +859,8 @@ export interface RegisterLink {
 
 /**
  * linked: one entry holds the Telegram id, the address and the Linear id. held: the address or the account belongs to
- * somebody else, or the entry has another one. two: more than one entry could be meant. skipped: the position is no
- * longer confirmed. Nothing changed for the last three.
+ * somebody else, or the entry has another one. two: more than one entry could be meant, or another person's form has
+ * the address. skipped: the position is no longer confirmed. Nothing changed for the last three.
  */
 export type RegisterLinkOutcome = 'linked' | 'held' | 'two' | 'skipped';
 
@@ -1459,7 +1459,7 @@ export interface Store extends ReminderStore {
   fillRegisterPerson(id: string, fill: RegisterFill, now: Date): Promise<boolean>;
   /**
    * Links a person to their Linear account in one transaction, merging the entry of their Telegram profile into the one
-   * that holds the address or the account. The position is read again in it.
+   * that holds the address or the account. The position and the forms of others are read again in it.
    */
   linkRegisterLinear(link: RegisterLink): Promise<RegisterLinkOutcome>;
   /**

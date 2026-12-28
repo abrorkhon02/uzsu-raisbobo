@@ -71,7 +71,7 @@ interface FoundAccount {
 
 /** The active accounts of people with this address in every workspace, in the order of the labels as the daily sync takes them; or why none can be named. */
 async function accountsOf({ linear, logger }: LinkDeps, email: string): Promise<FoundAccount[] | 'two' | 'pending'> {
-  const labels: readonly (string | undefined)[] = linear.workspaceLabels === undefined ? [undefined] : [...linear.workspaceLabels()].sort();
+  const labels: readonly (string | undefined)[] = linear.workspaceLabels === undefined ? [undefined] : linear.workspaceLabels();
   const reads = await Promise.allSettled(
     labels.map(async (label): Promise<FoundAccount | null> => {
       const account = await linear.accountByEmail(email, label);

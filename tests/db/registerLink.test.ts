@@ -1,4 +1,5 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { RegisterLink } from '../../src/store/types';
 import { testPrisma, truncateAll } from '../helpers/harness';
@@ -89,11 +90,29 @@ describe('the register write that links a person to Linear', () => {
     expect(await rows()).toEqual(before);
   });
 
-  it('gives an address to one of two people linked at once', async () => {
-    const links = [await linkOf(), await linkOf(LEADER_DE + 100, { name: 'Bek' })];
+  it('waits for a register write under way, and finds the address it added taken', async () => {
+    const link = await linkOf();
+    let linking: Promise<string> | undefined;
 
-    expect((await Promise.all(links.map((link) => store.linkRegisterLinear(link)))).sort()).toEqual(['held', 'linked']);
-    expect(await rows()).toHaveLength(1);
+    await prisma.$transaction(async (tx) => {
+      // The key of the register lock.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(7204116001)`;
+      await tx.registerPerson.create({ data: { id: randomUUID(), name: 'Bek', telegramId: 6_000_000_009n, email: EMAIL, source: 'linear', createdAt: NOW, updatedAt: NOW } });
+      linking = store.linkRegisterLinear(link);
+      await vi.waitFor(async () => expect(await tx.$queryRaw`SELECT 1 FROM pg_locks WHERE NOT "granted"`).not.toHaveLength(0));
+    });
+
+    expect(await linking).toBe('held');
+    expect(await rows()).toMatchObject([{ name: 'Bek' }]);
+  });
+
+  it('names two when another form got the same address before the write', async () => {
+    const link = await linkOf();
+    const form = { email: EMAIL, position: 'Officer', now: NOW };
+    await Promise.all([store.saveMemberDetails({ ...form, telegramId: MALIKA, fullName: 'Malika' }), store.saveMemberDetails({ ...form, telegramId: LEADER_DE + 100, fullName: 'Bek' })]);
+
+    expect(await store.linkRegisterLinear(link)).toBe('two');
+    expect(await rows()).toEqual([]);
   });
 
   it('says of a failed write only that it failed, never the address', async () => {

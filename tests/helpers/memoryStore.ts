@@ -1472,6 +1472,7 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     const position = await this.positions.find(link.positionId);
     if (position?.state !== 'confirmed' || position.userId !== link.telegramId) return 'skipped';
     const email = normalizeEmail(link.email);
+    if ([...this.memberDetails.values()].some((form) => form.email === email && form.telegramId !== link.telegramId)) return 'two';
     const entries = [...this.register.values()].filter((p) => p.telegramId === link.telegramId || p.email === email || (p.linearId !== null && link.linearIds.includes(p.linearId)));
     const plan = planRegisterLink({ link: { ...link, email }, place: position, entries, roles: this.structureRoles });
     const proven = { telegramId: link.telegramId, telegramIdByUsername: false, email, emailBy: link.telegramId, updatedAt: link.now };

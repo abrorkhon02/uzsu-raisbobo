@@ -1531,6 +1531,11 @@ Rights as built in stage 1:
 - Whoever's rights are uncertain keeps what the members group alone gives, since that never came from a position.
 - A position that ends while an action is already past its last check counts from the next check, exactly as leaving a Telegram group does today.
 - A start without the table fails.
+Ruled for the link to Linear:
+- A link that would give a person a register entry with a Structure role in another country is refused as held.
+- The same refusal holds when a Structure role matches that entry by its name alone.
+- Rais's own Linear account is linked to nobody, and its address is answered as held.
+- A Telegram id attached to an entry by a username alone gives no Linear rights.
 Status: stage 1 of 4 built (positions and the rights that come from them; no screen, no message). Form and notice, leaving, and the page follow. Status of the decision: active.
 
 ### D-210 2026-12-28 Pace in the film and in the stickers

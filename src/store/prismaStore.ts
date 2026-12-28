@@ -1540,6 +1540,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REGISTER_LOCK_KEY})`;
         const position = await tx.position.findFirst({ where: { id: link.positionId, telegramId, state: 'confirmed' } });
         if (position === null) return 'skipped';
+        // A form with the address may have been saved since the checks before this write.
+        if ((await tx.memberDetails.count({ where: { email, NOT: { telegramId } } })) > 0) return 'two';
         await tx.$queryRaw`SELECT 1 FROM "register_people" WHERE "telegram_id" = ${telegramId} OR "email" = ${email} OR "linear_id" = ANY(${linearIds}::text[]) FOR UPDATE`;
         const rows = await tx.registerPerson.findMany({ where: { OR: [{ telegramId }, { email }, { linearId: { in: linearIds } }] } });
         const roles = (await tx.structureRole.findMany()).map(toStructureRole);
