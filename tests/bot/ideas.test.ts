@@ -111,8 +111,40 @@ describe('the idea card', () => {
     expect(shown).not.toContain('Not done');
   });
 
-  it('keeps a not done line about something else beside the card', async () => {
-    expect(await beside('Not done: booking a train, no tool of mine does that.')).toContain('Not done: booking a train');
+  it.each([
+    "Not done: I can't send it to the person who looks after it.",
+    'Not done: не могу отправить это человеку, который за это отвечает.',
+    'Not done: buni mas’ul odamga yubora olmayman.',
+    'Not done: I cannot reach or tell the developer.',
+    'Not done: sending the title and the summary to the developer.',
+  ])('drops the line however it names the sending: %s', async (words) => {
+    expect(await beside(words)).not.toContain('Not done');
+  });
+
+  it.each([
+    'Not done: booking a train, no tool of mine does that.',
+    "Not done: I can't open the Dev board.",
+    "Not done: I can't send Bek the file.",
+    'Not done: the calendar of the developer is closed to me.',
+    'Not done: sending it to the developer and booking the train.',
+    'Not done: booking the train; sending it to the developer.',
+    'Not done: отправить это разработчику и забронировать поезд.',
+  ])('keeps a line that tells of something else undone: %s', async (words) => {
+    expect(await beside(words)).toContain(words);
+  });
+
+  it('drops the line also from the earlier answer that goes out when the call after the card fails', async () => {
+    h.model.script(
+      text('Press the confirmation card.\nNot done: I cannot reach the developer.'),
+      tool('propose_idea', { kind: 'report', title: TITLE, summary: SUMMARY }),
+      new Error('model down'),
+    );
+
+    await h.send(privateText(TG.member, 'send the summary of this situation to the dev'));
+
+    const shown = h.tg.messagesTo(TG.member.id).map((call) => h.tg.message(TG.member.id, call.messageId!).text);
+    expect(shown.join('\n')).toContain('Send this report to the developer?');
+    expect(shown.at(-1)).toBe('Press the confirmation card.');
   });
 
   it('stores nothing when the asker declines', async () => {

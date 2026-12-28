@@ -414,7 +414,7 @@ describe('status round access', () => {
     const { target } = await officerHarness();
     const outside = await askOfficer(target, { issues: ['IT-7'] });
     expect(outside.is_error).toBe(true);
-    expect(outside.content).toBe(JSON.stringify({ error: 'no issue IT-7 in Linear' }));
+    expect(outside.content).toBe(JSON.stringify({ error: 'issue IT-7 cannot be seen with your Linear access' }));
     expect(await target.rawStore.listStatusAsksSince(GROUP_ID, new Date(0))).toEqual([]);
 
     const outsideTeam = await askOfficer(target, { filter: { team: 'IT' } });

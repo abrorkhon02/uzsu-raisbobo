@@ -223,7 +223,7 @@ describe('officer reads of members, projects and views are scoped to their teams
     await ask(h, 'officer', { name: 'list_projects', input: {} }, { name: 'get_project', input: { project: 'Domain move' } }, { name: 'get_project', input: { project: 'Winter hall' } });
 
     expect((result(h, 1) as { projects: { name: string }[] }).projects.map((project) => project.name)).toEqual(['Winter hall']);
-    expect(JSON.parse(h.model.toolResults(1)[1]!.content as string)).toEqual({ error: 'no project "Domain move"; call list_projects for the names' });
+    expect(JSON.parse(h.model.toolResults(1)[1]!.content as string)).toEqual({ error: 'project "Domain move" cannot be seen with your Linear access in this chat; call list_projects for the names' });
     expect((JSON.parse(h.model.toolResults(1)[2]!.content as string) as { name: string }).name).toBe('Winter hall');
     // The other team's project was never read in full.
     expect(linear.reads.filter((read) => read === 'getProject')).toHaveLength(1);

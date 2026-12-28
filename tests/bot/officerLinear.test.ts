@@ -3,7 +3,7 @@ import { ACCOUNT_EMAIL, ADMIN_ID, FakeGoogle, FULL_SCOPE, testSettings } from '.
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { linearStatus } from '../../src/copy';
-import type { LinearUser } from '../../src/linear/types';
+import type { LinearProject, LinearUser, LinearView } from '../../src/linear/types';
 import { OFFICER_DAILY_LIMIT } from '../../src/tools/runner';
 import { FakeLinear, STATES, TEAMS, USERS } from '../helpers/fakeLinear';
 import { text, tool, tools } from '../helpers/fakeModel';
@@ -18,10 +18,15 @@ const OFFICER = TG.member;
 const OFFICER_USER: LinearUser = { id: 'lu-olim', name: 'Olim Linear', email: 'olim@uzsu.example' };
 const CARD = 'Move due date to 30 Nov (was 20 Nov)\n\nBook the hall for the winter meetup OPS-12\nAssigned to Amina';
 
-function register(): AccessRegister {
+const project = (id: string, name: string, team: (typeof TEAMS)[number]): LinearProject => ({ id, name, status: 'Planned', statusType: 'planned', leadName: null, targetDate: null, progress: 0, teams: [team], url: `https://linear.app/example/project/${id}`, description: null });
+const PROJECTS = [project('proj-hall', 'Winter hall', TEAMS[0]!), project('proj-domain', 'Domain move', TEAMS[1]!)];
+const view = (id: string, name: string, teamId: string): LinearView => ({ id, name, description: null, ownerName: null, shared: true, teamId, url: `https://linear.app/example/view/${id}` });
+const VIEWS = [view('view-ops', 'Ops board', 'team-ops'), view('view-it', 'IT backlog', 'team-it')];
+
+function register(linearTeams?: string[]): AccessRegister {
   return {
     on: true,
-    groups: [{ key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' }],
+    groups: [{ key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec', ...(linearTeams === undefined ? {} : { linearTeams }) }],
     exec: [TG.amina.id, TG.bek.id],
     brief: [],
     mail: new Map(),
@@ -31,13 +36,15 @@ function register(): AccessRegister {
 }
 
 /** The officer is in OPS with Amina; IT holds Bek and the bot. */
-async function officerHarness(options: { linked?: boolean; google?: FakeGoogle } = {}): Promise<{ h: Harness; linear: FakeLinear }> {
+async function officerHarness(options: { linked?: boolean; google?: FakeGoogle; groupTeams?: string[] } = {}): Promise<{ h: Harness; linear: FakeLinear }> {
   const linear = new FakeLinear({
     users: [...USERS, OFFICER_USER],
     members: { 'team-ops': ['lu-amina', 'lu-olim'], 'team-it': ['lu-bek', 'lu-bot'] },
+    projects: [...PROJECTS],
+    views: [...VIEWS],
   });
   const h = await createHarness({
-    register: register(),
+    register: register(options.groupTeams),
     linearClient: linear,
     ...(options.google === undefined ? {} : { calendar: { settings: testSettings(), fetch: options.google.fetch } }),
   });
@@ -91,10 +98,38 @@ describe('officer Linear reads are scoped to their own teams', () => {
     await ask(h, { name: 'get_issue', input: { identifier: 'IT-7' } });
     await ask(h, { name: 'get_issue', input: { identifier: 'OPS-99' } });
 
-    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'no issue IT-7 in Linear' }) });
-    expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'no issue OPS-99 in Linear' }) });
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'issue IT-7 cannot be seen with your Linear access' }) });
+    expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'issue OPS-99 cannot be seen with your Linear access' }) });
     // IT-7 never reached Linear: no own team has the key IT. OPS-99 did.
     expect(linear.reads.filter((read) => read === 'getIssue')).toHaveLength(1);
+  });
+
+  it('answers a project of another team and one that exists nowhere in the same words', async () => {
+    const { h } = await officerHarness({ groupTeams: ['OPS', 'IT'] });
+    await ask(h, { name: 'get_project', input: { project: 'Domain move' } }, { name: 'get_project', input: { project: 'Moon base' } });
+
+    expect([result(h, 1), result(h, 2)]).toEqual([
+      { error: 'project "Domain move" cannot be seen with your Linear access in this chat; call list_projects for the names' },
+      { error: 'project "Moon base" cannot be seen with your Linear access in this chat; call list_projects for the names' },
+    ]);
+  });
+
+  it('says with the project and view lists that what is not on them cannot be seen with their access', async () => {
+    const { h } = await officerHarness({ groupTeams: ['OPS', 'IT'] });
+    await ask(h, { name: 'list_projects', input: { query: 'Domain' } }, { name: 'list_views', input: {} });
+
+    const [projects, views] = [result(h, 1), result(h, 2) as { views: { name: string }[] }] as const;
+    expect(projects).toEqual({ projects: [], note: 'A project or view that is not listed here cannot be seen with your Linear access in this chat' });
+    expect(views.views.map((entry) => entry.name)).toEqual(['Ops board']);
+    expect(views).toMatchObject({ note: 'A project or view that is not listed here cannot be seen with your Linear access in this chat' });
+  });
+
+  it('has the officer prompt repeat that wording instead of saying a thing does not exist', async () => {
+    const { h } = await officerHarness();
+    await ask(h, { name: 'list_issues', input: {} });
+
+    const system = JSON.stringify(h.model.requests[0]!.system);
+    expect(system).toContain('say in those words that it cannot be seen with their Linear access, never that it does not exist');
   });
 
   it('lists only the officer teams and the members of those teams', async () => {
@@ -213,7 +248,7 @@ describe('officer Linear changes', () => {
     const { h, linear } = await officerHarness();
     await ask(h, { name: 'set_due_date', input: { identifier: 'IT-7', due_date: '2026-11-30' } });
 
-    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'no issue IT-7 in Linear' }) });
+    expect(h.model.toolResults(1)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'issue IT-7 cannot be seen with your Linear access' }) });
     expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
     expect(linear.mutations).toEqual([]);
   });
@@ -287,7 +322,7 @@ describe('officer Linear changes', () => {
     await ask(h, { name: 'set_state', input: { identifier: 'IT-7', state: 'todo' } });
 
     expect(h.tg.cardsIn(GROUP_ID)).toEqual([]);
-    expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'no issue IT-7 in Linear' }) });
+    expect(h.model.toolResults(3)[0]).toMatchObject({ is_error: true, content: JSON.stringify({ error: 'issue IT-7 cannot be seen with your Linear access' }) });
     expect(linear.mutations).toEqual([]);
   });
 
