@@ -33,6 +33,8 @@ import type { BotContext } from './bot/context';
 import { chatMovedComposer } from './bot/chatMoved';
 import { groupGuard } from './bot/groupGuard';
 import { introComposer } from './bot/intro';
+import { stickerPackLink, type StickerConfig } from './stickers/config';
+import { Stickers } from './stickers/service';
 import { telegramFetcher, type FileFetcher } from './bot/attachments';
 import { messageComposer } from './bot/messages';
 import type { AnswerTurnDeps } from './bot/answerTurn';
@@ -69,6 +71,7 @@ import { withShownLabels } from './linear/identifier';
 import { PositionDesk } from './positions/desk';
 import { LivePositions } from './positions/live';
 import { PeopleReader } from './positions/reader';
+import { Placement } from './positions/placement';
 import { PositionService } from './positions/service';
 import { InviteDesk } from './positions/inviteDesk';
 import { InviteService } from './positions/inviteService';
@@ -175,6 +178,8 @@ export interface AppOptions {
   briefHour?: number;
   /** The Linear users of every workspace; without it they are read through `linear`. */
   linearUsers?: LinearUsers;
+  /** The sticker pack of the bot (config/stickers.json); without it no sticker is ever sent. */
+  stickers?: StickerConfig | null;
   /** DONE_STATE_NAME: the Settings page counts a task in this state as done. */
   doneStateName: string;
   /** BRIEF_TELEGRAM_ID; read only by the fallback register, when `register` is absent. */
@@ -239,6 +244,8 @@ export interface App {
   leavingDesk: LeavingDesk;
   /** Asks whoever is above when somebody with a position left a group; null while `askLeft` is off. */
   groupLeavings: GroupLeavings | null;
+  /** Where each holder of a position has their tasks shown; main.ts reads the addresses once before the timers start. */
+  places: Placement;
   /** Reads the positions again, then deletes the pictures of those whose last position has ended. */
   positionsTick: () => Promise<void>;
   /** Writes the command menus of the execs of this moment and takes them back from everybody else. */
@@ -315,6 +322,8 @@ export function createApp(options: AppOptions): App {
   // Everything that asks who has which rights asks this register, never the one of the files.
   const positions: LivePositions = new LivePositions({ files, people: options.people, departments: options.departments ?? null, store: options.store, clock, logger, execGroupsOf: (userId, lookups) => access.execGroupCountries(userId, lookups) });
   const { register } = positions;
+  const linearUsers = options.linearUsers ?? new LinearUsers([options.linear], clock);
+  const places = new Placement({ positions, store: options.store, people: options.people, users: linearUsers, logger });
   const access: Access = new Access({ api: bot.api, people: options.people, register, clock, logger });
   const positionDesk = new PositionDesk(positions, { byFiles: (userId) => positions.byFiles(userId), execNow: (userId) => access.execGroupCountries(userId) }, clock);
   // The one authority over who receives answer content; every answer path is handed this instance.
@@ -382,15 +391,22 @@ export function createApp(options: AppOptions): App {
       ? new Meetings({ google, store: options.store, clock, logger, accountEmail: calendarOptions.settings.accountEmail, ...(calendarOptions.sleep ? { sleep: calendarOptions.sleep } : {}) })
       : null;
   const briefFacts: BriefFacts | null = options.brief === undefined || options.briefHour === undefined ? null : { gets: (userId) => register.brief.includes(userId), hour: options.briefHour };
+  const stickers = new Stickers({ config: options.stickers ?? null, store: options.store, api: bot.api, logger, clock });
+  const stickerLink = stickerPackLink(options.stickers ?? null);
+  const stickerFeature = stickerLink === undefined ? {} : { stickerLink };
   // The reminders, which keep tasks for several people, are built further down; nothing is changed before that.
-  const taskChanged = async (issueId: string): Promise<void> => reminders?.shared.update(issueId);
+  const taskChanged = async (issueId: string): Promise<void> => void (await reminders?.shared.update(issueId));
   const actions: ActionService = new ActionService({
     taskChanged,
+    // Both are built further down, and asked only once a task is to be deleted.
+    deletion: () => ({ tasks, lock }),
     // Built further down, and asked only at a press.
     invites: { make: (userId, wish) => inviteDesk.make(userId, wish), share: (userId, id) => inviteDesk.share(userId, id), withdraw: (userId, id) => inviteDesk.withdraw(userId, id), shareOf: (place, code) => invites.shareOf(place, code) },
     leavings: { press: (userId, payload, cardId) => leavingDesk.press(userId, payload, cardId), begunBy: (cardId, payload) => leavingDesk.begunBy(cardId, payload), redraw: (departureId) => leavingDesk.redraw(departureId), view: (departureId, userId) => leavingDesk.view(departureId, userId) },
     questionStored: () => background(() => questions.tick()),
+    nudges: () => reminders?.nudges ?? null,
     withdrawQuestion: (questionId, askerId) => questions.withdraw(questionId, askerId),
+    statusRound: (askerId, chatId, round, officer): Promise<{ asked: number; notAsked: string[] }> => tools.statusRoundPressed(askerId, chatId, round, officer),
     store: options.store,
     linear: options.linear,
     officers,
@@ -457,6 +473,7 @@ export function createApp(options: AppOptions): App {
     questionRole: (userId) => questionRole(access, userId),
     questions,
     questionsChanged: () => background(() => questions.tick()),
+    nudges: () => reminders?.nudges ?? null,
     ...(feedback === null ? {} : { feedback: feedback.chat }),
     ...(briefFacts === null ? {} : { brief: briefFacts }),
     ...(detailsOn ? { details: { open: (target) => details.open(target) } } : {}),
@@ -473,6 +490,10 @@ export function createApp(options: AppOptions): App {
     membership: (userId, chatId) => access.probeMember(userId, chatId),
     officers,
     ...(codeAgent ? { code: codeAgent } : {}),
+    statusTeam: (person, chatId, named) => {
+      const country = register.groups.find((group) => group.chatId === chatId)?.country;
+      return country === undefined || person.telegramId === null || person.telegramIdByUsername ? named : places.teamIn(person.telegramId, country, named);
+    },
     groupLinearTeams: (chatId) => register.groups.find((group) => group.chatId === chatId)?.linearTeams ?? null,
     groupCountry: (chatId) => register.groups.find((group) => group.chatId === chatId)?.country ?? null,
     teamChats: register.groups.filter((group) => group.kind === 'exec').map((group) => group.chatId),
@@ -482,7 +503,7 @@ export function createApp(options: AppOptions): App {
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
   });
   const notion = options.notion === true;
-  const toolFeatures = { knowledge: notion, calendar: meetings !== null, code: codeAgent !== null, ideas: ideasOn, feedback: feedback !== null };
+  const toolFeatures = { knowledge: notion, calendar: meetings !== null, code: codeAgent !== null, ideas: ideasOn, feedback: feedback !== null, stickers: stickers.configured };
   const webSearchDailyPerUser = options.webSearchDailyPerUser ?? DEFAULT_WEB_SEARCH_DAILY_PER_USER;
   const webSearchOn = webSearchDailyPerUser > 0;
   const filterSummaryText = (text: string): string => {
@@ -494,13 +515,13 @@ export function createApp(options: AppOptions): App {
     const features = { ...toolFeatures, details };
     const memberKnowledge = options.memberKnowledge ?? null;
     return {
-      system: systemBlocks(options.knowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn, feedback: feedback !== null }),
+      system: systemBlocks(options.knowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn, feedback: feedback !== null, ...stickerFeature }),
       toolDefinitions: toolList(features),
-      memberSystem: memberSystemBlocks(memberKnowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn, feedback: feedback !== null }),
+      memberSystem: memberSystemBlocks(memberKnowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn, feedback: feedback !== null, ...stickerFeature }),
       memberTools: memberToolList(features),
-      officerSystem: officerSystemBlocks(memberKnowledge, { notion, details, ideas: ideasOn, feedback: feedback !== null }),
+      officerSystem: officerSystemBlocks(memberKnowledge, { notion, details, ideas: ideasOn, feedback: feedback !== null, ...stickerFeature }),
       officerTools: officerToolList(features),
-      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { notion, linked: false, details, ideas: ideasOn, feedback: feedback !== null }),
+      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { notion, linked: false, details, ideas: ideasOn, feedback: feedback !== null, ...stickerFeature }),
       officerUnlinkedTools: officerToolList({ ...features, linked: false }),
       groupRules: { exec: groupRules('exec', { notion, mail: mail !== null, details }), officer: groupRules('officer', { notion, details }), member: groupRules('member', { notion, details }) },
     };
@@ -591,6 +612,7 @@ export function createApp(options: AppOptions): App {
     nameOf: (userId) => questions.nameOf(userId),
     button: (target) => questionLink(target, true),
     formUrl,
+    greeted: (userId) => stickers.peek(userId),
     background,
     clock,
     logger,
@@ -605,6 +627,7 @@ export function createApp(options: AppOptions): App {
     rights: leavingRights,
     linear: leavingLinear,
     invites,
+    nudgeEnded: (askerId, batch) => background(async () => void (await reminders?.nudges?.redraw(askerId, batch))),
     claims: positionService,
     groups,
     known: () => register.groups,
@@ -625,6 +648,7 @@ export function createApp(options: AppOptions): App {
   const structure = new PeopleReader({ store: options.store, positions, people: options.people, groups: register.groups, departments: options.departments ?? null, owner: register.owner, access, api: bot.api, botToken: options.token, clock, logger });
   const positionsTick = async (): Promise<void> => {
     await positions.refresh();
+    await places.refresh();
     await structure.deleteEndedPictures();
   };
   const idle = async (): Promise<void> => {
@@ -664,9 +688,13 @@ export function createApp(options: AppOptions): App {
         logger,
         clock,
         api: bot.api,
+        access,
+        officers,
         ...options.reminders,
+        placed: (departments: DepartmentsConfig) => places.departments(departments),
         groupChatId: options.groupChatId,
         briefRecipients: register.brief,
+        stickers,
         raisUrl: () => raisUrl(botUsername(), options.pages?.shortName),
         inApp: (taskUrl: string) => appButton(taskUrl, true)?.url,
         // Without config/access.json only the people of people.json are written to.
@@ -688,7 +716,7 @@ export function createApp(options: AppOptions): App {
       })
     : null;
 
-  const tasks = { linear: options.linear, users: options.linearUsers ?? new LinearUsers([options.linear], clock), people: options.people, doneStateName: options.doneStateName };
+  const tasks = { linear: options.linear, users: linearUsers, people: options.people, doneStateName: options.doneStateName };
   const notionView = options.notionSources === undefined ? null : new NotionView({ sources: options.notionSources, store: options.store, register, clock, logger });
   const mentions = new Mentions({ store: options.store, access, tasks, clock, ...(options.knowledgeIndex ? { knowledge: options.knowledgeIndex } : {}), ...(notionView ? { pages: notionView } : {}) });
   const lock = new KeyedLock();
@@ -846,10 +874,12 @@ export function createApp(options: AppOptions): App {
         doorService?.sweep(),
         register.members === null ? undefined : options.store.pruneMemberUsage(addDays(berlinDate(clock()), -1)),
         options.store.pruneWebSearchUsage(addDays(berlinDate(clock()), -1)),
+        options.store.stickers.prune(addDays(berlinDate(clock()), -1)),
         options.store.pruneDevMessages(new Date(clock().getTime() - DEV_MESSAGE_READ_DAYS * 24 * 60 * 60 * 1000)),
         calendar?.sweep(),
         meetings?.sweep(),
         questions.purge(),
+        reminders?.nudges?.purge(),
       ]);
       for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
     });
@@ -874,10 +904,11 @@ export function createApp(options: AppOptions): App {
     const interrupted = await actions.interruptStranded(clock());
     if (interrupted > 0) logger.info({ event: 'actions_interrupted', count: interrupted }, 'stranded actions interrupted');
     await questions.recover();
+    await reminders?.nudges?.recover();
   };
 
   return {
-    bot, register, positions, positionDesk, positionService, inviteDesk, invites, leaving, leavingDesk, groupLeavings, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
-    answerDeps: { positionService, leavingDesk, leavingTasks, leavingCards: { post: (payload, userId) => actions.proposeOnPage(payload, userId), read: (userId, cardId) => actions.ownLeavingCard(userId, cardId) }, inviteDesk, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    bot, register, positions, positionDesk, positionService, inviteDesk, invites, leaving, leavingDesk, groupLeavings, places, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
+    answerDeps: { positionService, leavingDesk, leavingTasks, leavingCards: { post: (payload, userId) => actions.proposeOnPage(payload, userId), read: (userId, cardId) => actions.ownLeavingCard(userId, cardId) }, inviteDesk, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, nudges: () => reminders?.nudges ?? null, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(stickers.configured ? { stickers: true } : {}), ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

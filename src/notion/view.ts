@@ -99,7 +99,8 @@ function nameOf({ title }: Pick<NotionTreeNode, 'title'>): { title: string; draf
 const isAccessRegister = (node: NotionTreeNode): boolean =>
   plain(nameOf(node).title)
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .includes('access register');
+    // Also run together, as when an apostrophe stood between the words.
+    .match(/access ?register/) !== null;
 
 /** The topmost page above this one, null when that cannot be told, and whether an access register stands on the way. */
 function placeOf(node: NotionTreeNode, nodes: ReadonlyMap<string, NotionTreeNode>): { top: NotionTreeNode | null; register: boolean } {
@@ -363,7 +364,7 @@ export interface NamedPage {
   title: string;
   url: string;
   workspace: KnowledgeWorkspace;
-  /** Its text, for the model: as last read for the app, else as the sync stored it when that is of the last edit, else read from Notion. The stored one is whole, so it also goes before a live one that was `cut`. */
+  /** Its text, for the model: as last read for the app, else as the sync stored it when that is of the last edit, else read from Notion. The stored one also goes before a live one that was `cut`. */
   words: () => Promise<PageWords | Down | Closed>;
 }
 
@@ -524,7 +525,8 @@ export class NotionView {
       if (read === 'closed') return read;
       if (read.state === 'down') return stored === null ? read : { state: 'ok', text: stored.text };
       const drawn = view.drawnWords(read.value);
-      if (stored !== null && (read.stale || (read.value.cut && stored.current))) return { state: 'ok', text: stored.text, drawn };
+      // The stored text of a page too long to read may lack the end too.
+      if (stored !== null && (read.stale || (read.value.cut && stored.current))) return { state: 'ok', text: stored.text, ...(read.value.cut ? { cut: true as const } : {}), drawn };
       return { state: 'ok', text: view.wordsOf(node, blocksToText(read.value.nodes)), ...(read.value.cut ? { cut: true as const } : {}), drawn };
     };
     return { state: 'ok', page: { id: node.id, title: nameOf(node).title, url: node.url, workspace: key, words } };

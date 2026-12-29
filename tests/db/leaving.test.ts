@@ -70,6 +70,17 @@ async function asked({ rawStore, now }: Harness, from: { id: number }, to: { id:
 const reminder = ({ rawStore, now }: Harness, { id }: { id: number }, text = 'Call the bank') =>
   rawStore.createChatReminder({ chatId: id, threadId: null, createdBy: id, createdByTier: 'exec', text, dueAt: new Date(now.value.getTime() + 3 * DAY), repeat: 'none', createdAt: now.value });
 
+/** A reminder of a task, waiting for tomorrow. */
+async function nudge({ rawStore, now }: Harness, asker: { id: number }, to: { id: number }, issueId = 'DE_IT:issue-1'): Promise<void> {
+  const id = randomUUID();
+  const dueAt = new Date(now.value.getTime() + DAY);
+  await rawStore.nudges.add({ id, batch: id, askerId: asker.id, userId: to.id, issueId, identifier: 'OPS-1', title: 'Count the cash', url: 'https://linear.app/example/issue/OPS-1', name: 'Somebody', line: 'Remind of Count the cash', day: dueAt.toISOString().slice(0, 10), dueAt, createdAt: now.value, cardMessageId: null }, 5);
+}
+
+/** The lists of the finance of Germany, which name Farida. */
+const LISTS = { leadership: {}, groups: [{ chatId: FINANCE_GROUP, boards: [{ workspace: 'DE_IT' }], leadershipFor: [], departments: [{ key: 'finance', name: 'Finance', emoji: '💶', topicId: 7, members: ['farida@uzsu.example'] }] }] };
+const listed = ({ app }: Harness): boolean => app.places.departments(LISTS).groups.some(({ departments }) => departments.some(({ members }) => members.includes('farida@uzsu.example')));
+
 /** Gives Farida one of everything a leaving ends. */
 async function furnish({ h }: World): Promise<void> {
   const { rawStore, app, now } = h;
@@ -90,6 +101,8 @@ async function furnish({ h }: World): Promise<void> {
   await reminder(h, FARIDA);
   await rawStore.routines.create(FARIDA.id, { title: 'Numbers', text: 'The numbers of the week', days: [1], minuteOfDay: 540, on: true, quiet: false, dueAt: new Date(now.value.getTime() + 2 * DAY) }, 'refuse', now.value);
   await rawStore.pictures.put(FARIDA.id, { avatar: 'fox' }, now.value);
+  await nudge(h, LENA, FARIDA);
+  await nudge(h, FARIDA, MALIKA);
   await app.idle();
   h.tg.calls.length = 0;
 }
@@ -107,6 +120,8 @@ async function has({ h, de, uk }: World): Promise<Record<string, unknown>> {
     routines: (await rawStore.routines.list(FARIDA.id)).map(({ enabled }) => enabled),
     picture: (await rawStore.pictures.faces()).get(FARIDA.id) ?? null,
     suspended: [...de.inactive, ...uk.inactive],
+    nudges: (await testPrisma().taskNudge.findMany({ select: { state: true, reason: true } })).map(({ state, reason }) => (reason === null ? state : `${state} ${reason}`)).sort(),
+    onTheLists: listed(h),
   };
 }
 const EVERYTHING = {
@@ -118,10 +133,12 @@ const EVERYTHING = {
   routines: [true],
   picture: { avatar: 'fox' },
   suspended: [],
+  nudges: ['waiting', 'waiting'],
+  onTheLists: true,
 };
-const NOTHING = { positions: ['ended DE finance-coop', 'ended DE it'], invites: 0, groupLinks: 0, questions: ['left', 'left'], reminders: ['off'], routines: [false], picture: null, suspended: ['lu-farida'] };
+const NOTHING = { positions: ['ended DE finance-coop', 'ended DE it'], invites: 0, groupLinks: 0, questions: ['left', 'left'], reminders: ['off'], routines: [false], picture: null, suspended: ['lu-farida'], nudges: ['dropped left', 'dropped left'], onTheLists: false };
 /** After taking it back: claims, invites and questions stay ended. */
-const BACK = { ...EVERYTHING, positions: ['confirmed DE finance-coop', 'ended DE it'], invites: 0, groupLinks: 0, questions: ['left', 'left'] };
+const BACK = { ...EVERYTHING, positions: ['confirmed DE finance-coop', 'ended DE it'], invites: 0, groupLinks: 0, questions: ['left', 'left'], nudges: ['dropped left', 'dropped left'] };
 
 const later = ({ now }: Harness, ms: number): void => void (now.value = new Date(now.value.getTime() + ms));
 async function leaves({ app }: Harness, actor: { id: number }, person: { id: number }, country: 'DE' | 'UK' | 'Global' = 'DE'): Promise<LeavingStarted> {
@@ -226,8 +243,9 @@ describe('leaving', () => {
     const w = await world();
     await furnish(w);
     await confirmed(w.h, FARIDA, { country: 'UK', rank: 'officer', team: 'it' });
+    await nudge(w.h, OYBEK, FARIDA, 'UK_OPS:issue-2');
     const id = await gone(w.h);
-    expect(await has(w)).toEqual({ ...EVERYTHING, positions: ['confirmed UK it', 'ended DE finance-coop', 'ended DE it'], invites: 0, groupLinks: 0, suspended: ['lu-farida'] });
+    expect(await has(w)).toEqual({ ...EVERYTHING, positions: ['confirmed UK it', 'ended DE finance-coop', 'ended DE it'], invites: 0, groupLinks: 0, suspended: ['lu-farida'], nudges: ['dropped left', 'dropped left', 'waiting'], onTheLists: false });
     expect([w.de.inactive, w.uk.inactive, await stateOf(w.h, id)]).toEqual([['lu-farida'], [], { state: 'left', stopped: null }]);
   });
 
@@ -475,7 +493,7 @@ describe('a leaving that stopped', () => {
     await confirmed(h, FARIDA);
     await h.app.leaving.retry(LENA.id, id);
     await h.app.idle();
-    expect(await has(w)).toEqual({ ...NOTHING, positions: ['confirmed DE finance-coop', 'ended DE finance-coop', 'ended DE it'], reminders: ['active'], routines: [true], picture: { avatar: 'fox' }, suspended: [] });
+    expect(await has(w)).toEqual({ ...NOTHING, positions: ['confirmed DE finance-coop', 'ended DE finance-coop', 'ended DE it'], reminders: ['active'], routines: [true], picture: { avatar: 'fox' }, suspended: [], onTheLists: true });
     expect(await leaves(h, LENA, FARIDA)).toMatchObject({ outcome: 'leaving' });
   });
 

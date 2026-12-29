@@ -1149,7 +1149,10 @@ that person while they keep the exec tier, even after leaving one exec group.
 replies to in the current message is forgotten at once. A message named only by
 its ref: an exec gets a confirmation card (chat, date and sender, never the
 text) and nothing is deleted until the press; a member is asked to reply to the
-message instead. Anyone may forget their own message; an exec may also forget
+message instead. In a turn that has read a task or mail (`list_issues`,
+`get_issue`, `list_projects`, `get_project`, `search_mail`, `get_mail`), which others
+wrote, the replied-to message takes the card too, and a member is asked to reply with
+"forget this" alone. Anyone may forget their own message; an exec may also forget
 any message of an exec group they are in now and of their own private chat. A
 refusal and a missing message give the same answer. Only on the person's
 request.
@@ -1438,7 +1441,8 @@ page keeps what it shows. A group the bot is not in, or a user Telegram does not
 through that group), kept for one minute.
 
 **Confirming cards in the app.** `POST /api/chat/confirm` presses cards of the person's private chat
-(`src/services/confirmCards.ts`), in one of two forms.
+(`src/services/confirmCards.ts`), in one of two forms, or with `{ initData, undo: id }` alone, which takes back what a
+delete card deleted and answers `done`, `failed`, `expired`, `unconfirmed` or `refused` for it.
 
 - `{ initData, cards?: [ids], skip?: [ids] }` is Confirm all: "Cancel" on every card of `skip`, then "Do it" on every card
   of `cards`, one at a time in the order named. Each list takes at most 100 cards from an exec and 10 from anyone else.
@@ -1714,6 +1718,10 @@ except the list, which takes the known one:
   keeps the id of the answer it names and no quote. A send still running for
   a removed question stores nothing and gets the common 403, and so does a retry of
   a send whose question or answer was removed.
+- A press that takes a message off the page never leaves the focus on the page
+  itself: it goes to the message field on a computer, and on a phone to the chat,
+  which calls up no keyboard. So it does when the line with Undo is closed. By
+  keyboard it goes to Undo first.
 - Telegram is never changed: a message removed from the main chat stays in the
   Telegram chat, only the Mini App and Rais's memory lose it. A confirmation card
   stays a message of the main chat after its question or conversation is gone, and
@@ -1775,7 +1783,7 @@ tokens.
 | The arrow beside the empty field, once nothing runs | is sent |
 | Another message is sent before it goes | takes it as a new line. The new one stays in the field when both hold a quote, when they name different answer pages, when files would join a follow-up to an answer page, past 4000 characters, or when either is a recording |
 | The pencil | returns to the composer with its quote and files, ahead of what is typed there. It stays when both hold a quote or the text has no room. A recording has no pencil |
-| The x | is gone, with Undo; its files are given up when the offer ends. After Undo it waits again while the answer still runs, else it is "Not sent". By finger or mouse neither the x nor Undo moves the focus; by keyboard it goes to Undo and then to the x of the row that is back |
+| The x | is gone, with Undo; its files are given up when the offer ends. After Undo it waits again while the answer still runs, else it is "Not sent". By finger or mouse a keyboard that is up stays up; otherwise the focus goes to the message field on a computer and to the chat on a phone, where Undo leaves it. By keyboard it goes to Undo and then to the x of the row that is back |
 | A file still goes up at its turn | is in the thread and waits for the upload |
 | A file is refused | loses that file and stays as "Not sent" |
 | The daily limit at its turn | returns to an empty field with the notice; with text in the field, in a conversation that is not open, or as a recording it stays as "Not sent" |
@@ -2067,8 +2075,8 @@ when the words may ask for a routine, Rais says in one line to ask in the privat
   replaces the card with a new one; "also on Friday" changes the same card. The question is held in memory, so after a
   restart a reply to it is an ordinary message. In the app, Edit opens the form filled from the card; its Save makes the
   call and then cancels the card.
-- `stop_routine` switches a routine or the brief off at once, with no card. `list_routines` names them all, the brief
-  included.
+- `stop_routine` switches a routine or the brief off at once, with no card, and is refused in a turn that has read
+  words of others, a task, a project or a mail among them. `list_routines` names them all, the brief included.
 
 *Runs.* Every minute the due ones run, three at a time, as a question of their person in the main chat (the words of the
 routine, or `/name` of its skill), on Haiku.
@@ -2128,13 +2136,14 @@ field.
 A switched off reminder has the status `off` in `chat_reminders`; the brief's switch is `memory_settings.brief`. `/brief`
 still answers who has switched the morning message off.
 
-**The calls of the Settings page.** Both are POST with `initData`, for every tier, checked fresh. They read nothing else of
-the body, so they answer about the signed-in person only, and each may be made 60 times in ten minutes. The code is
+**The calls of the Settings page.** All are POST with `initData`, for every tier, checked fresh. Apart from `on` of
+`stickerswitch` they read nothing of the body, so they act and answer about the signed-in person only, and each may be made 60 times in ten minutes. The code is
 `src/web/settingsCalls.ts`; `tasks` is in `src/web/taskCalls.ts`.
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, notes: { enabled, count }, skills }`. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
+| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, notes: { enabled, count }, skills, stickers? }`. `stickers` is the switch "Stickers from Rais", there only while a sticker pack is configured. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
+| `stickerswitch` | `on` | `{ on }`. See "Stickers". |
 | `tasks` | none | `{ state: "ok", open, late, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent, workspace, priority, updatedAt, identifier, url }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
 
 `tasks` finds the person as the reminders do (`findRecipient`): an id that only a username ties to an entry is nobody. It
@@ -2808,7 +2817,7 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
 | Group | Tools |
 |---|---|
 | `linear_lists` | `list_teams`, `list_people`, `list_team_members`, `list_projects`, `get_project`, `list_views` |
-| `linear_changes` | `create_issue`, `linear_batch`, `update_issue`, `set_due_date`, `set_state`, `assign`, `add_comment`, `linear_invite`, `linear_remove`, `linear_suspend`, `linear_reactivate`, `linear_cancel_invite` |
+| `linear_changes` | `create_issue`, `linear_batch`, `update_issue`, `set_due_date`, `set_state`, `assign`, `add_comment`, `delete_task`, `linear_invite`, `linear_remove`, `linear_suspend`, `linear_reactivate`, `linear_cancel_invite` |
 | `status` | `status_round`, `status_round_report` |
 | `meetings` | `create_meeting`, `list_meetings`, `update_meeting`, `cancel_meeting` |
 | `reminders` | `set_reminder`, `list_reminders`, `cancel_reminder` |
@@ -2963,6 +2972,29 @@ than the asker. A priority the issue already has is left off the card.
 - `create_issue` (team, title up to 200 characters, optional description up to
   2500 (shown whole on the card, which stays under Telegram's 4096 limit),
   optional assignee, optional due date)
+- `delete_task` (1 to 3 tasks, each a key or the words of its title), offered to execs only; see "Deleting by
+  writing to Rais"
+
+**Deleting by writing to Rais (D-135).** The deletion is the app's (`src/web/taskDelete.ts`, under "Deleting" of My
+tasks): the same right, own tasks only, ten a day counted per task, the comment in Linear first, the trash, the parts of
+a task for several people and Undo for 60 seconds. App and chat run the deletions and restores of one person one after
+another. `src/services/taskDeleteCard.ts` holds what the chat adds.
+
+- It works in the person's private chat and the app's chat. In a group Rais says to write in private.
+- The right is read fresh when the card is made, at the press and right before each delete. Anyone else gets one line,
+  "You cannot delete this task, ask your executive.", and no card. A member has no such tool; the member prompt tells the model to answer with that line.
+- Only words the asker typed in this message make a card: never a routine, a reminder, a forwarded text alone or a turn
+  on somebody's behalf. "Cancel" without a word for deleting means the state canceled, and no delete card is made.
+- A title that matches several tasks makes no card: Rais names them and asks which one. The same holds for a key the
+  model chose itself when another of the person's tasks has that title.
+- The card is always its own, never one of Confirm all. It names the title and key of each task and, for a main task,
+  the parts or sub-tasks that go along. Its buttons are Delete and Cancel. A task whose parts or number of sub-tasks
+  changed since is not deleted.
+- The press counts and runs each task alone, and the card names what became of each. It then offers Undo for one minute,
+  in Telegram and in the app; in the app `POST /api/chat/confirm` with `{ initData, undo: id }` takes the card back, for
+  its asker alone. The hold is in memory and ends with the process.
+- An Undo that brought back only a part says so and keeps Undo, its minute anew. The card's row keeps what came back, so
+  the app also shows an Undo pressed in Telegram.
 
 `create_issue`, `set_due_date`, `update_issue` and the steps of `linear_batch` set no due date before today, a Berlin
 day (`dueDateFor` in `src/tools/dueDates.ts`). A past day becomes the same day of the next year when that one is still
@@ -3316,6 +3348,17 @@ Both tiers get three tools, `set_reminder`, `list_reminders` and `cancel_reminde
 - `cancel_reminder` takes the short id (at least 4 characters) or words of the text. A member cancels only their own; an exec also cancels any reminder of the group they ask in, and never another person's private one. Several matches cancel nothing and ask which.
 - The per-turn context line carries the Berlin time of day and UTC offset (`Today is 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin).`), so the model can resolve "in 2 hours" and "at 18:00". It sits in the user message, never in a cached system block.
 - Delivery: a one-minute tick sends due reminders (see DEPLOY.md, "Chat reminders tick").
+
+## Stickers
+
+Rais sends stickers of his own pack at fixed moments that code decides, never the model (`src/stickers/`). `config/stickers.json` maps the moments to file ids, `{ "pack": "<short name>", "stickers": { "done": "<file id>" } }`; the file, the pack and each moment are optional, and what is not named is never sent. With `pack` set, the system prompts give `https://t.me/addstickers/<pack>` to whoever asks for the stickers.
+
+- `done`: a press of Done moves the assignee's last open task due by Sunday of this week, the task itself due this week, or it finishes the last part of a task for several people, then in the chat of its post. What is open comes from the list the new-task poll read within the last 15 minutes; a task assigned since is not known yet. Without that list no week counts as finished.
+- `tea`: the third different task a person finishes by Done on one Berlin day.
+- `peek`: once, after the private word that a newly confirmed person, known to no file and with no earlier position, has their position.
+- `reminder`, `sleeping`, `thinking` and `no_connection` are reserved.
+
+A sticker follows only the message with the result, once that has arrived, silently and without replying to it. It never follows a task that was overdue, a task already done, a press that failed or a confirmation card. At most one a Berlin day goes to a chat and at most one is caused by a person, kept in the database. The switch "Stickers from Rais" in Settings, on by default, counts for private chats and for groups. The same switch is read and set by asking Rais (`sticker_switch`, every tier, without a card, only while a sticker is configured): only in the main private chat or a chat of the app, and it changes only on the person's own words, not in a turn with a file, a mail or words of others. A send that Telegram refuses (stickers forbidden in a group, the bot blocked, an unknown file) is logged once with its cause and never repeated.
 
 ## Polls and pins
 
@@ -3906,7 +3949,11 @@ is not proven to be theirs is left for somebody by hand, as are the Telegram
 groups and Notion; open tasks stay with the person until somebody hands them
 over. A step that did not work, or
 a right that was lost, stops it until "Try again"; after a restart it goes on
-where it stood. For 24 hours whoever started it, or somebody above them, may take
+where it stood. Reminders of a task somebody asked Rais to send
+("Reminders somebody asks for") that wait for the person, or that the person asked
+for, end at the press and are never sent, not after a take-back either; the card
+of the asker says so. With a place elsewhere, only those of tasks of this country
+end. The sticker switch and its records stay. For 24 hours whoever started it, or somebody above them, may take
 it back: positions, reminders, routines, picture and Linear come back, while claims,
 invites and questions stay closed.
 
@@ -4658,10 +4705,17 @@ private chat, the tool returns a refusal and sends nothing. The code is
   workflow state of the issue's own team, sorts by due date then identifier, and asks
   about at most 20 issues in one round; the rest are reported as truncated. An officer's
   filter and every asked issue are limited to the officer's own teams.
+- In a turn that has read a task or mail of others (the list under "Forget"), nothing is
+  sent at once: a card lists the issues, and the round goes out at the press, with the
+  rights read again.
 - One plain HTML message per assignee, posted in the forum topic whose name matches the
   assignee's team (their Structure roles first, the highest level deciding, else the
   register's team text; teams: leadership, operations, infocom, finance-coop, it,
-  strategy), or in the topic the request came from when no team topic matches. If the
+  strategy). In a chat of a country, a confirmed claim of an officer, executive or
+  leadership position there goes first; a position read in from the files counts only
+  where neither source names a team; and after an ended position in that country only
+  the positions still held there count. The ask goes to the topic found so, or to the
+  topic the request came from when no team topic matches. If the
   mapped topic is gone, the ask goes to the asking topic. The message mentions the person
   with a `tg://user` link, names each issue with its link, identifier, title and the
   first sentence of the description cut to 120 characters, and ends with the fixed line
@@ -4824,12 +4878,41 @@ converter (see "Answer format").
   group, is shown in no group. So is a task whose labels are not known in full:
   up to 50 are read, and one with more, or without labels in the answer, has no
   place. The boards and chats come from `config/departments.json`, not from the code.
+  Who stands in which place comes from the confirmed positions, below.
+- **Team and place by position.** `departments.json` says which groups, boards, topics
+  and leadership chats there are. Where a person stands in them is said by their
+  confirmed position (`src/positions/placement.ts`), country by country: the country of
+  a group is that of its boards, and a group with boards of two countries or of none
+  goes by its member lists alone. The team of a department is the one its key or name
+  says (Operations, InfoCom, Finance, IT, Strategy).
+  - An executive or officer position of a team puts the person in that team's
+    department, a leadership position on `leadershipFor`. With several positions in one
+    country the highest counts, among equals the newest. A group with no department for
+    the team of any of their positions, one of them a confirmed claim, shows the person
+    nowhere.
+  - A claimed position, a member position and a Global position place nobody and take
+    nobody off a list.
+  - A position that somebody above ended takes the person off every list of that
+    country, though the file still names them. The owner stays.
+  - The member lists stand for everybody without such a position, and win over a
+    position read in from the files: one moves nobody whom a list of that country
+    names anywhere. Only a confirmed claim or an ended position moves them.
+  - A confirmation or an end counts at once. The Linear address of somebody who is not
+    in `people.json` is matched as the daily run matches it, and read again every
+    minute; boards follow at the next poll. An address that the register entry holds
+    and that is somebody else's in Linear moves nothing.
+  - While the table cannot be read, the positions last read stand. Where none was ever
+    read, the member lists stand and one `positions_unread_teams_from_lists` warning is
+    logged; the start itself still fails without the table.
+  - A place gives no right: posts in groups still go to execs only, so an officer shows
+    on the board and gets the private reminder. New-task notices still know only the
+    people of `people.json`.
 - `config/departments.json`, form for several groups: `groups`, each with
   `chatId`, `boards` (`{ workspace, team }`), `departments`
   (`{ key, name, emoji, topicId, members }`) and optionally `leadershipFor`; and
   `leadership`, per country `DE` or `UK` a `chatId` and optionally a `topicId`.
-  `members` and `leadershipFor` are Linear emails. Within a group a person is in
-  one place only. Keys are unique in the file. No chat and no board is listed
+  `members` and `leadershipFor` are Linear emails, the fallback for people without a
+  position. Within a group a person is in one place only. Keys are unique in the file. No chat and no board is listed
   twice, a leadership chat is none of the groups, and every chat is a group of
   kind `exec` in the access register, otherwise the start is refused.
 - A group with one `topic` for all its tasks in place of departments (a
@@ -5019,6 +5102,41 @@ message says `That was the last one.` `Back to the list` shows the tasks still
 open. Only the owner of the message may press. When Linear does not answer, the
 message stays and the press says so; after a press that already took effect, the
 line of that press stays with `Next`. Two presses of one button carry it out once.
+
+### Reminders somebody asks for
+
+Only with `REMINDERS_MODE=all`, in a private chat with Rais or in the app. A
+person asks Rais to remind somebody, or themselves, of a Linear task: in words
+(`remind_about_task`, a card with `Do it`) or with `Remind` in the menu of a task
+in the app (`Now`, `Tomorrow 9:00` or a chosen time).
+
+- Who: oneself always; others by the one rank rule of questions, downwards and
+  same level, in the own country; an officer only on tasks of their own teams.
+- At most one asked reminder a day per task and person, and at most 5 asked ones
+  a day for one receiver; the next free day is named. The daily reminders do not
+  count: an asked one is never refused or dropped because the daily run named the
+  task.
+- The daily run and a waiting asked reminder do not touch each other: the private
+  message, the group post and a snooze are as without it, so one taken back or
+  dropped loses nothing. An asked reminder already sent that day before the daily
+  run takes the task out of the private message, never out of the group post, and
+  ends a snooze of it that is due.
+- Time: now, or a date and time on the asker's clock (Berlin or London), at most
+  60 days ahead. It goes out from 8:00 to 21:00 of the receiver's country,
+  otherwise at the next 8:00, which the card says, in one sentence for everybody
+  it moves. One already due still goes up to 21:10; after that it moves to the
+  next 8:00 and is not late for it.
+- Refused at once, with no card: nobody assigned, never started Rais, task done
+  or cancelled, reminders paused, stopped or put off by the person.
+- A task for several people reminds everybody of their own part, or those named.
+- Right before sending, the task, the assignee and both rights are read again. A
+  reminder that may no longer go is dropped and the asker is told in one line. A
+  send with no known end counts as sent and is never repeated.
+- Somebody leaving ends the waiting ones to and from them ("Leaving").
+- The message has the buttons of the daily reminder. The asker's card then says
+  `Reminded`. A waiting reminder is taken back from its card, in words or in the
+  menu of the task.
+- Rows are kept 30 days.
 
 ### New-task notices
 
@@ -5457,7 +5575,7 @@ or the calendar is off): `RAIS_HTTP_PORT` (default 3390, `0` turns it off), `CAL
 `people.json`, `access.json` (the register; optional, see Access; its groups
 may carry `branch` and `team`, and it holds `memory.exclude` and
 `globalRoles`), `knowledge.md`, `knowledge.members.md` (the member fact sheet), `mailboxes.json`,
-`application-routes.json`, `departments.json` and `feedback.json`. When `config/mailboxes.json` exists, every
+`application-routes.json`, `departments.json`, `feedback.json` and `stickers.json`. When `config/mailboxes.json` exists, every
 `MAIL_PASSWORD_<LABEL>` variable it names must also be set. Config errors name
 the rule, never the value.
 

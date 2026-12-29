@@ -101,7 +101,7 @@ export function world(cards: Card[] = [], rows: Row[] = turn(cards)) {
       server.mark += 1;
     },
     /** A card ends in Telegram or by a press: the list says how, and nothing else of it. */
-    end(id: string, state: string, extra: { replaced?: true; results?: Outcome[] } = {}): void {
+    end(id: string, state: string, extra: { replaced?: true; results?: Outcome[]; restored?: 'all' | 'part' } = {}): void {
       server.cards.main = server.cards.main!.map((item) => (item.id === id ? { id, messageId: item.messageId, kind: item.kind, state, ...extra } : item));
       server.changed();
     },

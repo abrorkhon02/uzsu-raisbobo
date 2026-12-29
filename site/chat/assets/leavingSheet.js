@@ -3,11 +3,11 @@
 // right itself; a name and a title reach the page as text only, and nothing is stored here.
 
 import { el, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { dayOf } from './feedbackShared.js?v=6d6645595df5';
-import { glyph, make, sheetFrame } from './formSheet.js?v=e77db784ea3c';
-import { actAnswered, leavingsBusy, leavingView, nextLeavings, readCard } from './leavingCard.js?v=8229b3ec38fc';
-import { mount } from './markdown.js?v=d7fb17a88e45';
-import { pickList } from './pickList.js?v=94dd8f76ed05';
+import { dayOf } from './feedbackShared.js?v=f164eeb75fc1';
+import { glyph, make, sheetFrame } from './formSheet.js?v=f2955527f1bd';
+import { actAnswered, leavingsBusy, leavingView, nextLeavings, readCard } from './leavingCard.js?v=639be7cadeb8';
+import { mount } from './markdown.js?v=effb0055a0a2';
+import { pickList } from './pickList.js?v=4fe71183aa5a';
 import { LIMIT_LINE, statusMark } from './taskParts.js?v=100ac097b8ad';
 
 /** How often a card that is at work is read again. */

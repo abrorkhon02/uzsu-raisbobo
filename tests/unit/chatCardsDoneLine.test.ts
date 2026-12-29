@@ -174,6 +174,15 @@ describe('the results under the closing line', () => {
     ]);
     expect([page.kard().querySelectorAll('img').length, page.kard().querySelectorAll('a').length]).toEqual([0, 0]);
   });
+
+  it('say how much of a deleted task came back, on the row that is not a failed one', async () => {
+    const results = [made('Hall', { sentence: 'Restored, but not every part (Lola)' })];
+    const page = await ended([card('d', 3, { kind: 'delete_tasks' })], [{ id: 'd', state: 'done', results }]);
+
+    const [row] = await openResults(page);
+
+    expect([row!.getAttribute('data-st'), row!.querySelector('small')?.textContent]).toEqual(['done', 'Restored, but not every part (Lola)']);
+  });
 });
 
 describe('a card about the Linear access of a person', () => {
@@ -402,14 +411,10 @@ describe('a card about the Linear access of a person', () => {
     expect(line(page)).toEqual(['done', word]);
   });
 
-  it('closes an invite that found one pending already as "Nothing changed", once it was seen', async () => {
+  it('closes an invite that found one pending already as "Nothing changed" at once', async () => {
     const payload = single(null);
     const results = cardResults(payload, { end: 'changed', outcome: 'done', note: 'pending' }, TODAY)!;
     const page = await ended([asCard(payload)], [{ id: 'a', state: 'changed', results }]);
-
-    await page.type(page.byId('text'), 'Thanks.');
-    await page.click(page.byId('go'));
-    await settled();
 
     expect(line(page)).toEqual(['changed', 'Nothing changed']);
   });

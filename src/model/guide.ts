@@ -62,8 +62,8 @@ const GROUP_TITLES: Record<GuideTier, Record<GuideGroup, string>> = {
   },
 };
 
-/** The guide is built without the idea inbox and the details form: their tools have no line. open_chat_file, the routines and Rais's notes about the person have none either: the introduction is full. */
-export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'propose_feedback' | 'open_my_details' | 'list_missing_details' | 'ask_people' | 'list_questions' | 'change_question' | 'open_chat_file' | 'remember' | 'forget_notes' | 'set_routine' | 'list_routines' | 'stop_routine'>, GuideLine> = {
+/** The guide is built without the idea inbox and the details form: their tools have no line. open_chat_file, delete_task, the routines and Rais's notes about the person have none either: the introduction is full. */
+export const GUIDE_LINES: Record<Exclude<ToolName, 'propose_idea' | 'propose_feedback' | 'open_my_details' | 'list_missing_details' | 'ask_people' | 'list_questions' | 'change_question' | 'remind_about_task' | 'open_chat_file' | 'delete_task' | 'remember' | 'forget_notes' | 'set_routine' | 'list_routines' | 'stop_routine' | 'sticker_switch'>, GuideLine> = {
   list_issues: { group: 'linear', ability: 'Tasks and deadlines for you, a person or a team', example: 'What is due this week for me?' },
   get_issue: { group: 'linear', ability: 'One issue in full', example: 'What is the status of OPS-12?' },
   list_teams: { group: 'linear', ability: 'The Linear teams', example: 'Which teams do we have?' },
@@ -168,7 +168,7 @@ function linesOf(tier: GuideTier, names: readonly string[], notion: boolean): Gu
     // The model calls it unprompted; the introduction does not list it.
     if (name === 'propose_idea' || name === 'propose_feedback' || name === 'open_my_details' || name === 'list_missing_details') continue;
     // The introduction is at the length of one message.
-    if (QUESTION_TOOL_NAMES.has(name) || name === 'open_chat_file' || ROUTINE_TOOL_NAMES.has(name)) continue;
+    if (QUESTION_TOOL_NAMES.has(name) || name === 'open_chat_file' || name === 'delete_task' || name === 'sticker_switch' || ROUTINE_TOOL_NAMES.has(name)) continue;
     if (name === 'search_knowledge' && !notion) {
       lines.push(SAVED_FACTS_LINE);
       continue;

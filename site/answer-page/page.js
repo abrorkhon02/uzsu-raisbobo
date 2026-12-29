@@ -6,11 +6,11 @@ import { feedbackWords, reloadButton, reloading } from './common.js?v=4c34d4c7f6
 import './press.js?v=28a8f0ff262c';
 import { linkOf, linkQuestion, openLink } from './links.js?v=32f0c3e17614';
 import { farewell } from './motion.js?v=ffc0f527e727';
-import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=d7fb17a88e45';
+import { cards, copyBlock, mount as mountTree, withCopy } from './markdown.js?v=effb0055a0a2';
 import { FOLLOWUP_KEY, followUpEntry, keyShaped, takeFromChat } from './handoff.js?v=a2e088128397';
 import { pageHold } from './layers.js?v=25f450368393';
-import { sourceLayers, sourceRow } from './sources.js?v=e6a8c5d3c2f3';
-import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=a357ccb003d7';
+import { sourceLayers, sourceRow } from './sources.js?v=e19a66cf419c';
+import { answerText, placeOf, quoteAt, quoting, replyBar, replying, selectionPop } from './quote.js?v=87cea95c4638';
 
 export { FOLLOWUP_KEY, FROM_CHAT_KEY, followUpEntry, takeFromChat } from './handoff.js?v=a2e088128397';
 

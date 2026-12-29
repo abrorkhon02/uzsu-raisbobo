@@ -90,6 +90,8 @@ export const endedFields = {
   note: z.string().optional(),
   /** One per action that was not left out; absent for a card whose results are not told. */
   results: z.array(cardResultSchema).max(MAX_BATCH_CARD_STEPS).optional(),
+  /** On a card that deleted tasks, once Undo brought back all of them or only a part. */
+  restored: z.enum(['all', 'part']).optional(),
 };
 const endedSchema = z.object(endedFields);
 export type EndedRow = z.infer<typeof endedSchema>;
@@ -100,6 +102,12 @@ export function keptResults({ state, payload }: Pick<PendingAction, 'state' | 'p
   const kept = endedSchema.safeParse(payload);
   return kept.success && kept.data.results !== undefined ? { ...kept.data, results: kept.data.results } : null;
 }
+
+/** What Undo brought back of a card that deleted tasks. */
+export const restoredBy = (row: Pick<PendingAction, 'payload'> | null): Pick<EndedRow, 'restored'> => {
+  const kept = endedSchema.safeParse(row?.payload);
+  return kept.success && kept.data.restored !== undefined ? { restored: kept.data.restored } : {};
+};
 
 /** What a run tells of its results. An error in building it is logged by class and costs the results, never the end of the card. */
 export function builtResults<T>(logger: Logger, build: () => T | null): T | null {

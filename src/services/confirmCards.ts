@@ -8,10 +8,10 @@ import type { PendingAction, Store } from '../store/types';
 import { MAX_BATCH_CARD_STEPS, MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
 import { asksWhichYes, missingNames, namesSteps, parsePayload, runsWithOthers } from '../tools/actions';
 import type { ActionService, PressResult } from './actions';
-import { storedEnd, type CardEnd } from './cardEnd';
+import { restoredBy, storedEnd, type CardEnd } from './cardEnd';
 
 export interface ConfirmDeps {
-  actions: Pick<ActionService, 'press'>;
+  actions: Pick<ActionService, 'press' | 'undoable'>;
   store: Pick<Store, 'getPending' | 'getChatMessage'>;
   access: Access;
   /** The source checks a card drawn from other chats is judged by. */
@@ -25,9 +25,10 @@ export interface ConfirmDeps {
 
 /**
  * The cards of one call, by id: those to run together, in order, and those to cancel; or one card pressed on its own.
- * `without` gives the step numbers to leave out, by the id of the linear_batch card they are on.
+ * `without` gives the step numbers to leave out, by the id of the linear_batch card they are on. `undo` takes back what
+ * one card deleted.
  */
-export type PressedCards = ({ cards: readonly string[]; skip: readonly string[] } | { own: string }) & { without?: ReadonlyMap<string, readonly number[]> };
+export type PressedCards = (({ cards: readonly string[]; skip: readonly string[] } | { own: string }) & { without?: ReadonlyMap<string, readonly number[]> }) | { undo: string };
 
 /** Do it as one of several, Do it on one card alone, or Cancel. */
 type Press = 'do' | 'own' | 'no';
@@ -42,6 +43,10 @@ export interface ConfirmedCard {
   invite?: InviteShare;
   /** On a card that waits with a task for several people half made: its main task, and whose part is missing. */
   half?: { identifier: string; missing: string[] };
+  /** On a card that deleted tasks: they may be taken back for a minute. */
+  undo?: true;
+  /** On such a card after Undo brought back only a part. */
+  restored?: 'part';
 }
 
 /** What a waiting card has made of a task for several people, once a run could not make all of it. */
@@ -73,6 +78,7 @@ export async function confirmCards(deps: ConfirmDeps, userId: number, asked: Pre
   const tier = await deps.access.provenTier(userId, { fresh: true });
   if (tier === null) return { kind: 'busy' };
   if (tier.kind === 'none') return { kind: 'refused' };
+  if ('undo' in asked) return deps.lock.run(`confirm:${userId}`, async () => ({ kind: 'ok' as const, cards: [{ id: asked.undo, ...(await undoCard(deps, userId, asked.undo)) }] }));
   const pressed = 'own' in asked ? { cards: [asked.own], skip: [], yes: 'own' as const } : { ...asked, yes: 'do' as const };
   const most = tier.kind === 'exec' ? MAX_BATCH_CARD_STEPS : MAX_MEMBER_BATCH_CARD_STEPS;
   if (pressed.cards.length > most || pressed.skip.length > most) return { kind: 'too_many' };
@@ -120,6 +126,24 @@ async function shutAnswer({ store }: Pick<ConfirmDeps, 'store'>, row: PendingAct
   return verdict === 'open' ? null : verdict === 'closed' ? { state: 'refused' } : { state: 'failed', again: true };
 }
 
+/** Undo on a card that deleted tasks, by the same press as its button in Telegram. */
+async function undoCard({ actions, store, lock, logger }: ConfirmDeps, userId: number, id: string): Promise<Omit<ConfirmedCard, 'id'>> {
+  try {
+    const row = await store.getPending(id);
+    if (row === null || !ownCard(row, userId)) return { state: 'refused' };
+    const { after } = await actions.press({ fromId: userId, chatId: row.chatId, messageId: row.cardMessageId, choice: 'un', id });
+    if (after === undefined) return { state: 'refused' };
+    const end = await lock.run(`action:${id}`, after);
+    const { restored } = restoredBy(await store.getPending(id));
+    // All of it is back, whichever surface brought it: this press says so too.
+    if (restored === 'all') return { state: 'done' };
+    return { state: end === 'again' || end === 'told' || !end ? 'expired' : end, ...(restored === 'part' ? { restored } : {}), ...(actions.undoable(id) ? { undo: true as const } : {}) };
+  } catch (error) {
+    logError(logger, error, 'undo_card_failed');
+    return { state: 'unconfirmed' };
+  }
+}
+
 async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps, userId: number, id: string, press: Press, judge: OriginsJudge, leaveOut: readonly number[] = []): Promise<Omit<ConfirmedCard, 'id'>> {
   if (stopping()) return { state: 'failed', again: true };
   let invite: InviteShare | undefined;
@@ -138,7 +162,7 @@ async function pressCard({ actions, store, lock, logger, stopping }: ConfirmDeps
       if (shut !== null) return shut;
       const { after, unproven, taken } = await pressOnce(row, row.cardMessageId);
       const end = after === undefined ? undefined : await lock.run(`action:${id}`, after);
-      if (end) return end === 'again' || end === 'told' ? { state: 'failed', again: true, ...halfOf(await store.getPending(id)) } : { state: end, ...(invite === undefined ? {} : { invite }) };
+      if (end) return end === 'again' || end === 'told' ? { state: 'failed', again: true, ...halfOf(await store.getPending(id)) } : { state: end, ...(invite === undefined ? {} : { invite }), ...(actions.undoable(id) ? { undo: true as const } : {}) };
       beside = taken === true;
       refused = !beside && unproven !== true;
     }

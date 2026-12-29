@@ -384,6 +384,15 @@ describe('officer reply-task assignee by @username', () => {
     expect(linear.mutations).toEqual([]);
   });
 
+  it('does not write the address of a member without a name on the card', async () => {
+    const { h, linear } = await officerHarness();
+    linear.users.push({ id: 'lu-nameless', name: 'nameless@uzsu.example', email: 'nameless@uzsu.example' });
+    linear.members['team-ops'] = ['lu-amina', 'lu-olim', 'lu-nameless'];
+    await ask(h, { name: 'assign', input: { identifier: 'OPS-12', person: 'nameless@uzsu.example' } });
+
+    expect(h.tg.cardsIn(GROUP_ID).at(-1)!.text).toContain('Assign to Nameless (was Amina)');
+  });
+
   it('adds the exact Source line for a reply inside a supergroup topic', async () => {
     const { h, linear } = await officerHarness();
     h.model.script(tool('create_issue', { team: 'OPS', title: 'Poster date', description: 'The poster needs a new date', from_reply: true }), text('Card is up.'));

@@ -8,13 +8,13 @@
 // whoever asked can open, is read only.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { dayOf, movement } from './feedbackShared.js?v=6d6645595df5';
-import { glyph, make } from './formSheet.js?v=e77db784ea3c';
+import { dayOf, movement } from './feedbackShared.js?v=f164eeb75fc1';
+import { glyph, make } from './formSheet.js?v=f2955527f1bd';
 import { linkOf, openLink } from './links.js?v=32f0c3e17614';
-import { mount, parseInline, readBlocks } from './markdown.js?v=d7fb17a88e45';
+import { mount, parseInline, readBlocks, tableBudget } from './markdown.js?v=effb0055a0a2';
 import { outcomeOf } from './taskChanges.js?v=464574f6068e';
 import { finePointer, initials, isFinished } from './taskParts.js?v=100ac097b8ad';
-import { chipNode, presentOf } from './taskSurface.js?v=14d0e8bd12ce';
+import { chipNode, presentOf } from './taskSurface.js?v=178718330219';
 
 const PICTURE = /!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 const CHECK = /^\[([ xX])\](?:\s+|$)/;
@@ -34,8 +34,8 @@ function withChecks(node) {
   return el('li', { class: 'tdck' }, el('span', { class: 'tdckrow' }, box, el('span', { class: 'tdckwords' }, ...words)), ...nested);
 }
 
-const textTrees = (text) =>
-  readBlocks(text.replace(PICTURE, '')).map((block) => (block.opener === undefined ? withChecks(block.node) : el('h3', null, ...parseInline(block.opener))));
+const textTrees = (text, budget) =>
+  readBlocks(text.replace(PICTURE, ''), budget).map((block) => (block.opener === undefined ? withChecks(block.node) : el('h3', null, ...parseInline(block.opener))));
 
 /** The day of a moment as the reader's clock has it. */
 const momentDay = (at) => {
@@ -43,21 +43,25 @@ const momentDay = (at) => {
   return Number.isNaN(date.getTime()) ? '' : dayOf(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`);
 };
 
-const commentTree = ({ name, at, text }) =>
+const commentTree = ({ name, at, text }, budget) =>
   el(
     'div',
     { class: 'tdcm' },
     el('span', { class: 'tdav', 'aria-hidden': 'true' }, name === null ? icon('person', 18, '2') : initials(name)),
-    el('div', { class: 'tdbubble' }, el('div', { class: 'tdwho' }, ...(name === null ? [] : [el('b', null, name)]), el('span', null, momentDay(at))), el('div', { class: 'tdmd' }, ...textTrees(text))),
+    el('div', { class: 'tdbubble' }, el('div', { class: 'tdwho' }, ...(name === null ? [] : [el('b', null, name)]), el('span', null, momentDay(at))), el('div', { class: 'tdmd' }, ...textTrees(text, budget))),
   );
 
 /** A part of a task for several people with no text of its own comes with the text of the task, which stands in its place. */
 const textOf = (task) => task.sharedText ?? task.text ?? '';
 
-const textAndComments = (task) => [
-  ...(textOf(task).trim() === '' ? [] : [el('div', { class: 'tdcard tdmd' }, ...textTrees(textOf(task)))]),
-  ...(task.comments.length === 0 ? [] : [el('h2', { class: 'tkhead' }, 'Comments', el('span', null, String(task.comments.length))), el('div', { class: 'tdcomments' }, ...task.comments.map(commentTree))]),
-];
+const textAndComments = (task) => {
+  // The tables of the text and of the comments are drawn from one budget.
+  const budget = tableBudget();
+  return [
+    ...(textOf(task).trim() === '' ? [] : [el('div', { class: 'tdcard tdmd' }, ...textTrees(textOf(task), budget))]),
+    ...(task.comments.length === 0 ? [] : [el('h2', { class: 'tkhead' }, 'Comments', el('span', null, String(task.comments.length))), el('div', { class: 'tdcomments' }, ...task.comments.map((comment) => commentTree(comment, budget)))]),
+  ];
+};
 
 /** What the task is, each a chip that opens its choice; one chip for each label. */
 const chips = (subject) => {
@@ -233,7 +237,7 @@ export function taskPage({ root, behind, api, reduced, webApp, back, toast, say,
     title.textContent = titled();
     team.textContent = (task ?? row).team;
     const readOnly = task?.readOnly === true;
-    more.hidden = task === null || (readOnly && task.mayDelete !== true);
+    more.hidden = task === null || (readOnly && task.mayDelete !== true && task.mayRemind !== true && task.remindWaiting !== true);
     const top = body.scrollTop;
     const focused = [...body.querySelectorAll('.ta-chip')].indexOf(document.activeElement);
     const onPerson = body.querySelector('.tdpeople')?.contains(document.activeElement) === true;

@@ -3,7 +3,7 @@
 // out. A card stays as long as the server lists it. Names and group titles reach the page as text only.
 
 import { el } from './common.js?v=4c34d4c7f64a';
-import { make } from './formSheet.js?v=e77db784ea3c';
+import { make } from './formSheet.js?v=f2955527f1bd';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
 const PRESSES = new Set(['remove', 'cancel', 'back', 'again', 'hand']);

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { inviteCard, questionCopy, questionStatus, withdrawCard, actionLog, actionLogClauses, cardStatus, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionRemoved, notionRemovedInPart, notionStatus, ONLY_WHEN_IT_MATTERS, peopleStatus, personStatus, pollStatus, reminderStatus, routineStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus, questionLeftOut } from '../copy';
+import { inviteCard, questionCopy, questionStatus, withdrawCard, statusRoundCard, actionLog, actionLogClauses, cardStatus, createIssueLog, forgetStatus, ideaStatus, inviteStatus, linearStatus, MAY_BE_DONE, meetingDone, meetingStatus, notionRemoved, notionRemovedInPart, notionStatus, ONLY_WHEN_IT_MATTERS, peopleStatus, personStatus, pollStatus, reminderStatus, routineStatus, SAVE_QUESTION, saveStatus, updateIssuesStatus, questionLeftOut } from '../copy';
 import { normalMeetLink, OUTSIDE_GUEST } from '../calendar/meetings';
 import { REGISTER_FIELDS, type RegisterField } from '../register/fields';
 import { berlinDate, cardDateTime, weekdayDateTime } from '../clock';
@@ -9,7 +9,7 @@ import { commentText, shownName } from '../linear/comments';
 import { withShownLabels } from '../linear/identifier';
 import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
-import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_NOTION_REMOVED_LINES, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, IDEA_SORTS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, NOTION_WRITE_TOOLS, REMINDER_REPEATS, type ToolName } from './definitions';
+import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_NOTION_REMOVED_LINES, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_DELETE_TASKS, IDEA_SORTS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, NOTION_WRITE_TOOLS, REMINDER_REPEATS, type ToolName } from './definitions';
 import { PEOPLE_HEADERS, peopleCardLines, peoplePlaceFacts, peopleResultLines, reasonShown, workspaceShown, type PeoplePlaceResult } from './peopleCards';
 import { inviteCardSchemas, personLeftSchema, type InviteCardPayload } from './positionSchemas';
 import { isPeopleAction, peopleCardSchemas, type CardPerson, type PeoplePayload, type PeoplePlaceStep } from './peopleSchemas';
@@ -18,6 +18,9 @@ import { lineAddresses, redactEmails } from '../notion/write';
 import { clockTime, shortTimes } from '../skills/due';
 import { ROUTINE_TEXT_MAX, ROUTINE_TITLE_MAX } from '../skills/types';
 import { safeUrl } from '../reminders/html';
+import { nudgeCopy } from '../nudges/words';
+import { displayIdentifier } from '../statusRound';
+import { MAX_STATUS_ROUND_ISSUES } from '../statusRoundRules';
 import { MAX_QUESTION_CHARS, MAX_QUESTION_FILE_BYTES, MAX_QUESTION_FILES, MAX_QUESTION_PEOPLE } from '../questions/rules';
 import { addressName } from '../reminders/issues';
 import type { People } from '../people';
@@ -410,8 +413,49 @@ export const payloadSchema = z.discriminatedUnion('kind', [
       )
       .optional(),
   }),
+  z.object({
+    kind: z.literal('remind_task'),
+    askerName: z.string(),
+    issueId: z.string().min(1),
+    identifier: z.string(),
+    title: z.string(),
+    url: z.string(),
+    userIds: z.array(z.number().int().positive()).min(1).max(100),
+    /** The asked time; null is now. */
+    at: z.string().nullable(),
+    /** That time in words. */
+    when: z.string(),
+    line: z.string().min(1),
+    notes: z.array(z.string()).optional(),
+  }),
+  /** Moves tasks of the asker to Linear's trash, each counted alone. */
+  z.object({
+    kind: z.literal('delete_tasks'),
+    askerName: z.string(),
+    tasks: z
+      .array(
+        z.object({
+          issueId: z.string().min(1),
+          identifier: z.string().min(1),
+          title: z.string(),
+          url: z.string().optional(),
+          /** The sub-tasks that go with it, as the card says; another number deletes nothing. */
+          subTasks: z.number().int().min(0),
+          /** Of the main task of a task for several people: whose parts go along. */
+          parts: z.array(z.string()).optional(),
+        }),
+      )
+      .min(1)
+      .max(MAX_DELETE_TASKS),
+    /** Set by the press: what became of each task, in order. */
+    outcomes: z
+      .array(z.object({ state: z.enum(['done', 'parts', 'gone', 'changed', 'limit', 'refused', 'failed', 'unsure', 'restored', 'restored_parts', 'kept']), failed: z.array(z.string()).optional() }))
+      .optional(),
+  }),
   /** Deletes a question of the asker with its answers; `text` is what was asked, to know it by. */
   z.object({ kind: z.literal('withdraw_question'), askerName: z.string(), questionId: z.uuid(), text: z.string().min(1).max(MAX_QUESTION_CHARS) }),
+  /** Asks the assignees of these issues for a status in the chat of the card, from the topic `threadId`. */
+  z.object({ kind: z.literal('status_round'), askerName: z.string(), threadId: z.number().int(), issues: z.array(z.object({ identifier: z.string(), title: z.string() })).min(1).max(MAX_STATUS_ROUND_ISSUES), truncated: z.number().int().optional(), notAsked: z.array(z.string()).optional() }),
   z.object({
     kind: z.literal('send_idea'),
     /** What is sent; a card of an earlier release says nothing and is an idea. */
@@ -491,6 +535,37 @@ export const payloadSchema = z.discriminatedUnion('kind', [
 ]);
 
 export type ActionPayload = z.infer<typeof payloadSchema>;
+
+export type DeletePayload = Extract<ActionPayload, { kind: 'delete_tasks' }>;
+export type DeleteTarget = DeletePayload['tasks'][number];
+export type DeletionOutcome = NonNullable<DeletePayload['outcomes']>[number];
+
+/** What goes with a deleted task, in the words of the app's question: the parts by their people, then any other sub-task. */
+function goesWith({ subTasks, parts = [] }: DeleteTarget): string {
+  const others = (count: number): string => (count === 0 ? '' : count === 1 ? 'Its sub-task goes too.' : `Its ${count} sub-tasks go too.`);
+  if (parts.length === 0) return others(subTasks);
+  return [`${parts.length} ${parts.length === 1 ? 'part' : 'parts'}: ${parts.map((name) => shown(name)).join(', ')}.`, others(Math.max(0, subTasks - parts.length))].filter(Boolean).join(' ');
+}
+
+const deleteQuestion = ({ tasks }: DeletePayload): string => (tasks.length === 1 ? `Delete "${shown(tasks[0]!.title, MAX_TITLE_ON_CARD)}"?` : `Delete ${tasks.length} tasks?`);
+
+/** Why a task of a delete card is not as asked, for its line. */
+const DELETE_WORDS: Readonly<Record<DeletionOutcome['state'], string>> = {
+  done: 'Deleted',
+  parts: 'Deleted, but not every part',
+  gone: 'Already deleted',
+  changed: 'Changed meanwhile, left as it is',
+  limit: 'Daily limit of 10 deletions reached',
+  refused: 'You cannot delete this task, ask your executive',
+  failed: 'Linear did not answer, not deleted',
+  unsure: 'Couldn’t confirm, it may be deleted',
+  restored: 'Restored',
+  restored_parts: 'Restored, but not every part',
+  kept: 'Couldn’t restore it',
+};
+
+const deletionWords = ({ state, failed }: DeletionOutcome): string =>
+  failed === undefined || failed.length === 0 ? DELETE_WORDS[state] : `${DELETE_WORDS[state]} (${failed.map((name) => shown(name)).join(', ')})`;
 
 /** A linear_batch card. */
 export type BatchPayload = Extract<ActionPayload, { kind: 'linear_batch' }>;
@@ -640,6 +715,7 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
     case 'save_routine':
     case 'ask_people':
     case 'withdraw_question':
+    case 'status_round':
     case 'invite_person':
     case 'change_invite':
     case 'person_left':
@@ -648,6 +724,8 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
     case 'meeting_update':
     case 'meeting_cancel':
       return null;
+    case 'delete_tasks':
+      return payload.tasks.length === 1 ? payload.tasks[0]!.identifier : null;
     default:
       return payload.identifier;
   }
@@ -1165,8 +1243,19 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
         detail: escapeHtml(questionFacts(payload).map(({ label, value }) => (label === 'To' ? `To ${value}` : `${label}: ${value}`)).join('\n')),
         block: (payload.leftOut ?? []).length === 0 ? null : escapeHtml((payload.leftOut ?? []).map(questionLeftOut).join('\n')),
       };
+    case 'remind_task':
+      return { header: nudgeCopy.header, issue: escapeHtml(singleLine(payload.line)), detail: null, block: (payload.notes ?? []).length === 0 ? null : escapeHtml((payload.notes ?? []).join('\n')) };
     case 'withdraw_question':
       return { header: withdrawCard.header, issue: escapeHtml(textBlock(payload.text)), detail: escapeHtml(withdrawCard.note), block: null };
+    case 'delete_tasks': {
+      const [first] = payload.tasks;
+      const goes = (task: DeleteTarget): string[] => (goesWith(task) === '' ? [] : [escapeHtml(goesWith(task))]);
+      // The header names the one task, so its line is the number alone.
+      if (payload.tasks.length === 1) return { header: deleteQuestion(payload), issue: `<code>${escapeHtml(shown(first!.identifier, 32))}</code>`, detail: goes(first!).join('') || null, block: null };
+      return { header: deleteQuestion(payload), issue: payload.tasks.flatMap((task) => [issueLine(task), ...goes(task)]).join('\n'), detail: null, block: null };
+    }
+    case 'status_round':
+      return { header: statusRoundCard.header, issue: escapeHtml(statusRoundLines(payload).join('\n')), detail: escapeHtml(statusRoundCard.note), block: null };
     case 'invite_person':
     case 'change_invite':
       return { header: inviteHeader(payload), issue: escapeHtml(singleLine(payload.firstName)), detail: escapeHtml(inviteLines(payload, today).join('\n')), block: null };
@@ -1279,14 +1368,17 @@ export function runsWithOthers(payload: ActionPayload): boolean {
     case 'close_poll':
     case 'pin_message':
     case 'unpin_message':
+    case 'remind_task':
     case 'ask_people':
     case 'withdraw_question':
+    case 'status_round':
     case 'invite_person':
     case 'change_invite':
     case 'person_left':
     case 'send_idea':
     case 'meeting_update':
     case 'meeting_cancel':
+    case 'delete_tasks':
       return false;
   }
 }
@@ -1375,7 +1467,8 @@ export interface QuestionCardData {
 
 export const questionCardData = ({ people, files, leftOut }: Extract<ActionPayload, { kind: 'ask_people' }>): QuestionCardData => ({
   people: people.map(({ userId, name }) => ({ id: userId, name: shown(name) })),
-  files: files.map(({ fileId, name, kind, size }) => ({ key: fileKey(fileId), name: shown(name, MAX_TITLE_ON_CARD), kind, size })),
+  // The app cuts a long name to the width it has; a cut here as well would end it in two marks.
+  files: files.map(({ fileId, name, kind, size }) => ({ key: fileKey(fileId), name: singleLine(name), kind, size })),
   ...(leftOut === undefined ? {} : { leftOut: leftOut.map(questionLeftOut) }),
 });
 
@@ -1414,6 +1507,9 @@ function issueChangeItem(ref: { identifier: string; title: string }, change: Iss
 const textOf = (text: string | null | undefined): { text?: string } => (text == null || text.trim() === '' ? {} : { text: textBlock(text) });
 const joinedTextOf = (text: string): { text?: string } => (text.trim() === '' ? {} : { text: joinedTextBlock(text) });
 
+const statusRoundLines = ({ issues }: Extract<ActionPayload, { kind: 'status_round' }>): string[] =>
+  issues.map(({ identifier, title }) => `${displayIdentifier(identifier)} ${shown(redactEmails(title), MAX_TITLE_ON_CARD)}`);
+
 /** The payload as the Mini App may show it: no e-mail address in what an action is about, whichever field of its kind names that; an invited address is shown to its asker in full. */
 function withoutAddresses(payload: BatchPayload): BatchPayload;
 function withoutAddresses(payload: Exclude<ActionPayload, BatchPayload>): Exclude<ActionPayload, BatchPayload>;
@@ -1429,6 +1525,8 @@ function withoutAddresses(payload: ActionPayload): ActionPayload {
     case 'linear_cancel_invite':
     case 'linear_invite':
       return payload;
+    case 'delete_tasks':
+      return { ...payload, tasks: payload.tasks.map((task) => ({ ...task, title: ruled(task.title) })) };
     case 'save_fact':
       return { ...payload, sourceChatTitle: payload.sourceChatTitle && ruled(payload.sourceChatTitle) };
     case 'forget_message':
@@ -1446,6 +1544,8 @@ function withoutAddresses(payload: ActionPayload): ActionPayload {
     case 'pin_message':
     case 'unpin_message':
       return { ...payload, pollQuestion: payload.pollQuestion && ruled(payload.pollQuestion) };
+    case 'status_round':
+      return { ...payload, issues: payload.issues.map((issue) => ({ ...issue, title: ruled(issue.title) })) };
     case 'chat_reminder':
       return { ...payload, text: ruled(payload.text) };
     // The person's own words, shown to them alone: they save what they read, or send it. An invite holds a first name,
@@ -1457,6 +1557,8 @@ function withoutAddresses(payload: ActionPayload): ActionPayload {
     case 'change_invite':
     case 'person_left':
       return payload;
+    case 'remind_task':
+      return { ...payload, title: ruled(payload.title), line: ruled(payload.line), ...(payload.notes === undefined ? {} : { notes: payload.notes.map(ruled) }) };
     default:
       return { ...payload, title: ruled(payload.title) };
   }
@@ -1503,6 +1605,14 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
       return issueChangeItem(payload, { assigneeId: payload.assigneeId, assigneeName: payload.assigneeName, assigneeNameBefore: payload.assigneeNameBefore }, today);
     case 'update_issue':
       return issueChangeItem(payload, payload, today);
+    case 'delete_tasks': {
+      const [first] = payload.tasks;
+      const facts =
+        payload.tasks.length === 1
+          ? [...fact('Task', shown(first!.identifier, 32)), ...fact('With it', goesWith(first!) || null)]
+          : payload.tasks.flatMap((task) => fact(shown(task.identifier, 32), [shown(task.title, MAX_TITLE_ON_CARD), goesWith(task)].filter(Boolean).join('. ')));
+      return { what: 'Delete in Linear', title: deleteQuestion(payload), facts };
+    }
     case 'add_comment':
       return { what: 'Comment in Linear', title: singleLine(payload.title), ...textOf(commentText(payload.askerName, payload.body)), facts: fact('Task', shown(payload.identifier, 32)) };
     case 'create_issue':
@@ -1619,10 +1729,14 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
     }
     case 'ask_people':
       return { what: questionCopy.label, title: singleLine(payload.text), facts: [...questionFacts(payload), ...(payload.leftOut ?? []).flatMap((one) => fact('Left out', questionLeftOut(one)))] };
+    case 'remind_task':
+      return { what: nudgeCopy.header, title: singleLine(payload.line), facts: (payload.notes ?? []).flatMap((note) => fact('Note', note)) };
     case 'withdraw_question':
       return { what: withdrawCard.what, title: singleLine(payload.text), facts: [] };
     case 'person_left':
       return { what: payload.title, title: singleLine(payload.name), facts: [...fact('Position', payload.place), ...payload.facts.flatMap((row) => fact(row.label, factText(row)))] };
+    case 'status_round':
+      return { what: statusRoundCard.what, title: statusRoundLines(payload).join(', '), facts: [] };
     case 'invite_person':
       return { what: inviteCard.header, title: singleLine(payload.firstName), facts: [...fact('Position', placeWords(payload)), ...fact('Email', payload.email)] };
     case 'change_invite':
@@ -1743,6 +1857,12 @@ function resultTarget(payload: ActionPayload): string {
     case 'ask_people':
     case 'withdraw_question':
       return escapeHtml(shown(payload.text, MAX_TITLE_ON_CARD));
+    case 'remind_task':
+      return escapeHtml(shown(payload.line, MAX_TITLE_ON_CARD));
+    case 'delete_tasks':
+      return escapeHtml(payload.tasks.map((task) => shown(task.identifier, 32)).join(', '));
+    case 'status_round':
+      return escapeHtml(payload.issues.map(({ identifier }) => displayIdentifier(identifier)).join(', '));
     case 'invite_person':
     case 'change_invite':
       return escapeHtml(shown(payload.firstName, MAX_TITLE_ON_CARD));
@@ -1771,6 +1891,10 @@ export function cardResultText(
   if (state === 'replaced') return cardStatus.replaced;
   if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, results, page);
   if (state === 'cancelled') return cardStatus.cancelled;
+  // A delete that ran says of each task what became of it.
+  if (payload.kind === 'delete_tasks' && payload.outcomes !== undefined) {
+    return payload.tasks.map((task, index) => `${escapeHtml(deletionWords(payload.outcomes![index]!))}: ${issueLine(task)}`).join('\n');
+  }
   const placed = placeResults(targets);
   // The lines name nobody, so the message of the result is headed as the card was.
   if (placed.length > 0 && isPeopleAction(payload)) return [resultTarget(payload), ...peopleResultLines(payload, placed)].join('\n');
@@ -1850,11 +1974,15 @@ export function cardResultText(
       return routineStatus.done(resultTarget(payload), shortTimes(payload.days, payload.minuteOfDay), routineNext(payload));
     case 'ask_people':
       return questionStatus.done(payload.people.length);
+    case 'remind_task':
+      return `${escapeHtml(singleLine(payload.line))}\n\n${note === 'nudge_sent' ? `✅ ${nudgeCopy.reminded}` : nudgeCopy.set(payload.when)}`;
     case 'withdraw_question':
       return questionStatus.withdraw.done;
     // The desk of leavings draws the card from here on.
     case 'person_left':
       return `<b>${resultTarget(payload)}</b>\n${escapeHtml(payload.place)}`;
+    case 'status_round':
+      return statusRoundCardStatus('done', payload.notAsked)!;
     case 'invite_person':
     case 'change_invite': {
       if (payload.kind === 'change_invite' && payload.action === 'withdraw') return `${resultTarget(payload)}: ${inviteCard.withdrawn}`;
@@ -1873,6 +2001,9 @@ export function cardResultText(
       return [meetingDone.update(escapeHtml(singleLine(payload.newTitle ?? payload.title))), ...(note === 'late' ? [meetingStatus.late] : [])].join('\n');
     case 'meeting_cancel':
       return [meetingDone.cancel(escapeHtml(singleLine(payload.title))), ...(note === 'late' ? [meetingStatus.late] : [])].join('\n');
+    // A card that ran holds what became of each task and is worded above.
+    case 'delete_tasks':
+      return `${resultTarget(payload)}: ${DELETE_WORDS.done}`;
   }
 }
 
@@ -1964,6 +2095,9 @@ export function singleIssueLink(payload: ActionPayload): { label: string; url: s
     case 'add_comment':
       ref = payload;
       break;
+    case 'delete_tasks':
+      if (payload.tasks.length === 1) ref = payload.tasks[0]!;
+      break;
     case 'linear_batch': {
       const only = payload.steps.length === 1 ? payload.steps[0] : undefined;
       if (only !== undefined && only.action !== 'create') ref = only;
@@ -2022,6 +2156,14 @@ export type CardRun =
 export function cardResults(payload: ActionPayload, run: CardRun, today: string): CardResult[] | null {
   if (payload.kind === 'forget_message') return null;
   const items = stepItems(payload, today);
+  if (payload.kind === 'delete_tasks' && payload.outcomes !== undefined) {
+    return payload.tasks.map((task, index) => {
+      const outcome = payload.outcomes![index]!;
+      // A task that is back is not a failed one; its words say how much of it came back.
+      const state = outcome.state === 'done' || outcome.state === 'restored' || outcome.state === 'restored_parts' ? 'done' : outcome.state === 'unsure' ? 'unconfirmed' : 'failed';
+      return toldResult({ what: items[0]!.what, title: redactEmails(task.title), facts: [] }, state, task.identifier, null, outcome.state === 'done' ? null : deletionWords(outcome));
+    });
+  }
   if (payload.kind === 'linear_batch') {
     if (!('steps' in run)) return null;
     return payload.steps
@@ -2048,10 +2190,16 @@ export function cardResults(payload: ActionPayload, run: CardRun, today: string)
       ? actionSentence(payload, state, outcome, note, targets)
       : payload.kind === 'ask_people'
         ? questionStatus.done(payload.people.length)
+        : payload.kind === 'remind_task'
+        ? note === 'nudge_sent'
+          ? nudgeCopy.reminded
+          : nudgeCopy.set(payload.when)
         : placed
           ? placeSentence(payload, placeResults(targets))
           : null;
-  const result = toldResult(items[0]!, state, identifier, cardResultLink(payload, outcome, created)?.url ?? null, said);
+  const missed = payload.kind === 'status_round' ? (payload.notAsked ?? []).map(escapeHtml) : [];
+  const sentence = missed.length === 0 ? said : [...(said === null ? [] : [said]), ...missed].join(' ');
+  const result = toldResult(items[0]!, state, identifier, cardResultLink(payload, outcome, created)?.url ?? null, sentence);
   const did = payload.kind === 'linear_invite' ? inviteDid(payload, end, note, targets) : undefined;
   return [{ ...result, ...(state === 'done' && payload.kind === 'save_routine' && payload.nextAt !== undefined ? { next: payload.nextAt } : {}), ...(did === undefined ? {} : { did }) }];
 }
@@ -2133,8 +2281,13 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
       return routineCardStatus(payload, state, isRoutineNote(note) ? note : undefined);
     case 'ask_people':
       return questionCardStatus(payload.people.length, state, isQuestionNote(note) ? note : undefined);
+    case 'remind_task':
+      if (state === 'done') return `${escapeHtml(singleLine(payload.line))}\n\n${note === 'nudge_sent' ? `✅ ${nudgeCopy.reminded}` : nudgeCopy.set(payload.when)}`;
+      return state === 'failed' ? `⚠️ ${nudgeCopy.notSet}` : cardStatus[state];
     case 'withdraw_question':
       return withdrawCardStatus(state, isQuestionNote(note) ? note : undefined);
+    case 'status_round':
+      return statusRoundCardStatus(state, payload.notAsked);
     case 'invite_person':
     case 'change_invite':
       if (state === 'failed') return isInviteLinkNote(note) ? inviteCard.rejected[note] : inviteCard.failed;
@@ -2267,13 +2420,15 @@ function invitePlaceResult(place: InvitePayload, { outcome, reason, note, target
   return sentence(`${place.userId === null ? 'Invited' : 'Added'}${to === '' ? '' : ` to ${to}`}`);
 }
 
-export type CardNote = InviteNote | FoundNote | PersonNote | NotionNote | PollNote | ReminderNote | RoutineNote | LinearNote | MeetingNote | QuestionNote | InviteLinkNote | LeftNote;
+export type CardNote = InviteNote | FoundNote | PersonNote | NotionNote | PollNote | ReminderNote | RoutineNote | LinearNote | MeetingNote | QuestionNote | InviteLinkNote | LeftNote | NudgeNote;
 
 /** Why a press on the card of an invite by link made nothing. */
 export type InviteLinkNote = keyof typeof inviteCard.rejected;
 const isInviteLinkNote = (note: CardNote | undefined): note is InviteLinkNote => note !== undefined && Object.hasOwn(inviteCard.rejected, note);
 
 const isLeftNote = (note: CardNote | undefined): note is LeftNote => note !== undefined && Object.hasOwn(leavingCopy.rejected, note);
+/** Whether an asked reminder went out at the press or waits for its time. */
+export type NudgeNote = 'nudge_sent' | 'nudge_waiting';
 
 /** Why a press on a question card sent nothing. */
 export type QuestionNote = keyof typeof questionStatus.rejected;
@@ -2342,6 +2497,11 @@ function withdrawCardStatus(state: CardState, note: QuestionNote | undefined): s
   return cardStatus[state];
 }
 
+function statusRoundCardStatus(state: CardState, notAsked: readonly string[] = []): string | null {
+  if (state === 'done' || state === 'failed' || state === 'interrupted') return [statusRoundCard[state], ...notAsked.map(escapeHtml)].join('\n');
+  return cardStatus[state];
+}
+
 /** An idea card says it was sent, or in plain words that it was not. */
 function ideaCardStatus(about: (typeof IDEA_SORTS)[number], state: CardState): string | null {
   if (state === 'done') return ideaStatus.done(about);
@@ -2392,6 +2552,10 @@ export class InviteTargetsFailed extends Error {
 }
 
 export interface ExecutionResult {
+  /** Of a reminder card: when a reminder that waits goes, in words, as the press found it. */
+  when?: string;
+  /** Of a status round card: the lines of who was not asked. */
+  notAsked?: string[];
   identifier: string | null;
   /** Of a card of somebody who left: the departure the press began or went on with. */
   departure?: string;
@@ -2413,6 +2577,8 @@ export interface ExecutionResult {
   note?: CardNote;
   /** The outcome of each part of a card that has several; each is reported and audited alone. */
   targets?: TargetResult[];
+  /** What became of each task of a delete card, in order. */
+  deletions?: DeletionOutcome[];
   /** When the link of an invite stops working. */
   endsAt?: Date;
   /** A new invite to send on. It holds the code: it goes into the button and the answer of the press, and is never stored or logged. */
@@ -2626,6 +2792,10 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
     case 'ask_people':
     case 'withdraw_question':
       throw new Error('a question is stored by the action service, never through Linear');
+    case 'remind_task':
+      throw new Error('a reminder of a task is stored by the action service, never through Linear');
+    case 'status_round':
+      throw new Error('a status round is sent by the action service, never through Linear');
     case 'send_idea':
       throw new Error('an idea is stored by the action service, never through Linear');
     case 'meeting_create':
@@ -2637,5 +2807,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
       throw new Error('an invite is made by the action service, never through Linear');
     case 'person_left':
       throw new Error('a leaving is begun by the action service, never through Linear');
+    case 'delete_tasks':
+      throw new Error('tasks are deleted by the action service, under its limit and Undo');
   }
 }

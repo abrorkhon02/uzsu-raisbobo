@@ -1,6 +1,6 @@
 // What the page keeps of the cards that wait for the person's own yes: how a check or a read of them is taken in, which
 // cards stand together in a deck and what a press or a change makes of them. Pure: decks come in and decks go out.
-import { readParts } from './items.js?v=bef54c6dbdc4';
+import { readParts } from './items.js?v=592dee7f0ae4';
 import { keepOut } from './steps.js?v=e169a2903f80';
 
 export const OPEN = new Set(['waiting', 'running', 'left']);
@@ -37,7 +37,7 @@ export function readCards(body) {
     .filter((card) => typeof card?.id === 'string' && Number.isSafeInteger(card.messageId))
     .map((card) => {
       const base = { id: card.id, messageId: card.messageId };
-      if (ENDS.has(card.state)) return { ...base, state: card.state, ended: true, replaced: card.replaced === true, ...(card.replaced === true && typeof card.replacedBy === 'string' ? { replacedBy: card.replacedBy } : {}), ...readResults(card) };
+      if (ENDS.has(card.state)) return { ...base, state: card.state, ended: true, replaced: card.replaced === true, ...(card.replaced === true && typeof card.replacedBy === 'string' ? { replacedBy: card.replacedBy } : {}), ...(card.restored === 'all' || card.restored === 'part' ? { restored: card.restored } : {}), ...readResults(card) };
       const state = card.state === 'running' ? 'running' : 'waiting';
       return typeof card.title !== 'string' ? { ...base, state, bare: true } : {
         ...base,
@@ -121,7 +121,12 @@ export function nextDecks(decks, listed, rows) {
       fresh.delete(heir.id);
       return [heir];
     }
-    if (card !== undefined) return [{ ...without(item, 'again', 'ask', 'lost', 'notSkipped'), state: card.state, ...(card.results === undefined ? {} : { results: card.results }) }];
+    // Undo pressed in Telegram or on another device.
+    if (card !== undefined) {
+      const back = card.restored === 'all' ? { undone: true } : card.restored === 'part' ? { restored: card.restored } : {};
+      const gone = card.restored === 'all' ? ['undo', 'undoFailed', 'restored'] : [];
+      return [{ ...without(item, 'again', 'ask', 'lost', 'notSkipped', ...gone), state: card.state, ...(card.results === undefined ? {} : { results: card.results }), ...back }];
+    }
     // A press under way answers for itself.
     if (item.pending !== undefined) return [{ ...item, state: item.state === 'left' ? 'left' : 'waiting' }];
     return [{ ...without(item, 'again', 'ask', 'lost', 'notSkipped'), state: item.lost === true && item.notSkipped !== true ? item.state : 'ended' }];
@@ -188,7 +193,23 @@ export function answeredCards(decks, ids, results, lost = false) {
     if (none) return !OPEN.has(item.state) ? rest : lost ? { ...rest, state: 'unconfirmed', lost: true } : { ...rest, state: 'failed', again: true };
     if (result.state === 'running') return { ...rest, state: 'running', ask: item.pending ?? 'own' };
     // An invite holds its code: it is kept with the card in memory and nowhere else.
-    return { ...rest, state: result.state, ...(result.invite === undefined ? {} : { invite: result.invite }), ...(result.state === 'failed' && result.again === true ? { again: true, ...(result.half === undefined ? {} : { half: result.half }) } : {}) };
+    return { ...rest, state: result.state, ...(result.invite === undefined ? {} : { invite: result.invite }), ...(result.undo === true ? { undo: true } : {}), ...(result.state === 'failed' && result.again === true ? { again: true, ...(result.half === undefined ? {} : { half: result.half }) } : {}) };
+  });
+}
+
+/**
+ * The decks after Undo on the card `id` was answered. Without an answer the button stays, to be pressed again while its
+ * minute lasts; the server says whether it still does.
+ */
+export function undoneCards(decks, id, result) {
+  return changeCards(decks, [id], (item) => {
+    const rest = without(item, 'undoing', 'undo', 'undoFailed');
+    if (result?.state === 'done') return { ...without(rest, 'restored'), undone: true };
+    if (result === undefined) return { ...rest, undo: true };
+    if (result.restored === 'part') return { ...rest, restored: 'part', ...(result.undo === true ? { undo: true } : {}) };
+    // Its minute has passed: the card keeps saying what was deleted.
+    if (result.state === 'expired') return rest;
+    return { ...rest, undoFailed: true, ...(result.undo === true ? { undo: true } : {}) };
   });
 }
 
@@ -229,7 +250,10 @@ export function deckSpots(decks, rows) {
   return { hidden: new Set(rows.filter((row) => hidden.has(row.id)).map((row) => row.id)), after, tail };
 }
 
-/** A card made in part or not confirmed whose results are told: its closing line says which, so it does not stay open. */
-const counted = (item) => item.results !== undefined && (item.state === 'partly' || item.state === 'unconfirmed');
+/**
+ * A card made in part or not confirmed whose results are told, or one that found all of it so already: its closing line
+ * says which, so it does not stay open.
+ */
+const counted = (item) => item.results !== undefined && (item.state === 'partly' || item.state === 'unconfirmed' || item.results[0]?.did === 'nothing');
 export const holds = (item) => item.pending !== undefined || OPEN.has(item.state) || item.again === true || (TOLD.has(item.state) && !counted(item) && item.seen !== true && item.asked !== true);
 export const closedDeck = (deck) => !deck.items.some(holds);

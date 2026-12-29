@@ -364,3 +364,34 @@ describe('the link after a confirmation', () => {
     expect(await linkOf(h, id)).toMatchObject({ link: 'none', linkNext: null, email: null });
   });
 });
+
+describe('the sticker with the first private word of a newly confirmed person', () => {
+  const stickers = { stickers: { peek: 'F-peek' } };
+  const sent = (h: Harness): unknown[] => h.tg.callsOf('sendSticker').map((call) => call.payload);
+  async function confirm(h: Harness, wish: TitledPlace): Promise<void> {
+    await sends(h, wish);
+    await press(h, LENA, card(h, LENA), 'Confirm');
+    await tick(h);
+  }
+
+  it('comes once, after the words, to somebody who held no position before', async () => {
+    const h = await start({ stickers });
+
+    await confirm(h, place('officer'));
+    await tick(h, DAY);
+
+    expect(sent(h)).toEqual([{ chat_id: CLAIMANT.id, sticker: 'F-peek', disable_notification: true }]);
+    const methods = h.tg.calls.filter((call) => call.payload.chat_id === CLAIMANT.id).map((call) => call.method);
+    expect(methods).toEqual(['sendMessage', 'sendSticker']);
+  });
+
+  it('does not come with a further position', async () => {
+    const h = await start({ stickers });
+    await h.app.positionDesk.claim(CLAIMANT.id, place('officer'));
+    await h.app.positionDesk.confirm(OWNER.id, await claimId(h));
+
+    await confirm(h, place('officer', 'operations'));
+
+    expect(sent(h)).toEqual([]);
+  });
+});

@@ -5,14 +5,14 @@
 // The last answer and the pictures read are held while the page is open and stored nowhere.
 
 import { el, icon, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { movement } from './feedbackShared.js?v=6d6645595df5';
+import { movement } from './feedbackShared.js?v=f164eeb75fc1';
 import { LEADERSHIP, LEADERSHIP_TITLES } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=e77db784ea3c';
-import { invitePage } from './invitePage.js?v=7c90ddb9af3b';
-import { inviteSheet } from './inviteSheet.js?v=ac6c3f4fb115';
-import { mount } from './markdown.js?v=d7fb17a88e45';
-import { peopleMap } from './peopleMap.js?v=2dcbdd008b0c';
-import { faceSrc, pictureSheet } from './pictureSheet.js?v=edde180cb13c';
+import { glyph, make } from './formSheet.js?v=f2955527f1bd';
+import { invitePage } from './invitePage.js?v=9d73182265a5';
+import { inviteSheet } from './inviteSheet.js?v=0bd0cda8fd47';
+import { mount } from './markdown.js?v=effb0055a0a2';
+import { peopleMap } from './peopleMap.js?v=d43b448dd62f';
+import { faceSrc, pictureSheet } from './pictureSheet.js?v=b2d9ba9bac94';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
 /** The branches in the order the page names them. */

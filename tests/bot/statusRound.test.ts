@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import type { LinearIssue, LinearState, LinearTeam, LinearUser } from '../../src/linear/types';
+import type { Position, PositionSource, PositionTeam } from '../../src/positions/types';
 import { STATUS_REPLY_BLOCK } from '../../src/statusRoundRules';
 import { STATUS_ASK_FOOTER } from '../../src/statusRound';
 import { MEMBER_TOOL_REFUSAL, STATUS_ROUND_ONCE_REFUSAL, STATUS_ROUND_TURN_REFUSAL } from '../../src/tools/runner';
@@ -149,7 +151,53 @@ describe('forum topic names', () => {
   });
 });
 
+/** A confirmed executive position in Germany, stored as a decision or the start would leave it. */
+async function executiveOf(target: Harness, userId: number, team: PositionTeam, source: PositionSource): Promise<void> {
+  const undecided = { claimedBy: null, claimedAt: null, decidedBy: null, since: null, endedBy: null, endedAt: null, endedWhy: null, adjusts: null, title: null };
+  const position: Position = { ...undecided, id: randomUUID(), userId, country: 'DE', team, rank: 'executive', state: 'confirmed', source, decidedAt: target.now.value, ...(source === 'claim' ? { claimedBy: userId, claimedAt: target.now.value, decidedBy: TG.amina.id, since: '2026-01-01' as const } : {}) };
+  await target.app.positions.locked([userId], (positions) => positions.add(position));
+}
+
 describe('status_round', () => {
+  it('after list_issues asks on a card and sends nothing before the press', async () => {
+    await setupTwoTeams(h);
+    h.model.script(tool('list_issues', {}), tool('status_round', { issues: ['OPS-12'] }), text('Confirm the card.'));
+    await h.send(topicText(TG.amina, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+
+    expect(h.tg.messagesIn(GROUP_ID, OPS_TOPIC)).toEqual([]);
+    const card = h.tg.cardsIn(GROUP_ID).at(-1)!;
+    expect(card.text).toBe('Ask for a status?\n\nOPS-12 Book the hall for the winter meetup\nEach assignee is asked in the topic of their team.');
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(h.tg.messagesIn(GROUP_ID, OPS_TOPIC)).toHaveLength(1);
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toContain('✅ Status asked.');
+  });
+
+  it('asks in the team of a confirmed claim, and a position read in from the files moves nobody the Structure page places', async () => {
+    await setupTwoTeams(h);
+    // The register calls Bek InfoCom, the Structure page calls Amina Operations.
+    await executiveOf(h, TG.bek.id, 'operations', 'claim');
+    // Amina is on the exec list, so a position from the files counts for them.
+    await executiveOf(h, TG.amina.id, 'infocom', 'files');
+
+    const result = await runRound(h, { issues: ['OPS-12', 'IT-7'] });
+
+    expect(result.asked.map(({ name, topic }) => `${name} ${topic}`)).toEqual(['Amina Operations', 'Bek Operations']);
+  });
+
+  it('by card says who was not asked, on the card', async () => {
+    await setupTwoTeams(h);
+    addOpsIssue(h, 'OPS-19', 'Nobody has it', null);
+    h.model.script(tool('list_issues', {}), tool('status_round', { issues: ['OPS-12', 'OPS-19'] }), text('Confirm the card.'));
+    await h.send(topicText(TG.amina, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+    const card = h.tg.cardsIn(GROUP_ID).at(-1)!;
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toContain('✅ Status asked.\nNot asked: OPS-19 (unassigned).');
+  });
+
   it('posts one plain ask per assignee in their team topic, with links, titles and one description line each', async () => {
     await setupTwoTeams(h);
     const result = await runRound(h, { issues: ['OPS-12', 'OPS-13', 'IT-7'] });
@@ -909,6 +957,21 @@ describe('two workspaces sharing the team key OPS', () => {
     expect(posted).toContain('• OPS-12 it task');
     expect(posted).toContain('• OPS-12 ops task');
     expect(posted).not.toContain('IT:OPS-12');
+  });
+
+  it('shows the bare numbers on the card that waits for a yes, and on that card once it has run out', async () => {
+    const target = await sharedHarness();
+    target.model.script(tool('list_issues', {}), tool('status_round', { issues: ['IT:OPS-12', 'OPS:OPS-12'] }), text('Confirm the card.'));
+    await target.send(topicText(TG.amina, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+    const card = target.tg.cardsIn(GROUP_ID).at(-1)!;
+
+    expect(card.text).toBe('Ask for a status?\n\nOPS-12 it task\nOPS-12 ops task\nEach assignee is asked in the topic of their team.');
+
+    // Pressed a day late, when the card has run out.
+    target.now.value = new Date(target.now.value.getTime() + 24 * 60 * 60 * 1000);
+    await target.press(TG.amina, card, '✅ Do it');
+
+    expect(target.tg.message(GROUP_ID, card.messageId).text).toBe('OPS-12, OPS-12: ⏳ Not confirmed in time, nothing changed.');
   });
 
   it('cuts an officer report by team id, so the other workspace OPS issue stays hidden', async () => {

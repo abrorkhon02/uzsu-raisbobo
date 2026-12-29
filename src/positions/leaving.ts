@@ -6,6 +6,8 @@ import { nextReminderDue } from '../chatReminders';
 import type { Clock } from '../clock';
 import { KeyedLock } from '../keyedLock';
 import { logError, type Logger } from '../logger';
+import { workspaceCountry } from '../linear/country';
+import { workspaceOf } from '../reminders/departments';
 import { nextRun } from '../skills/due';
 import type { Store } from '../store/types';
 import { HTML_OPTIONS } from '../text';
@@ -22,12 +24,14 @@ import type { Position, PositionCountry, PositionReads, PositionStore, PositionW
 import { leftQuestionText } from './words';
 
 export interface LeavingDeps {
-  store: Pick<Store, 'departures' | 'privateReminders' | 'switchPrivateReminder' | 'routines'>;
+  store: Pick<Store, 'departures' | 'nudges' | 'privateReminders' | 'switchPrivateReminder' | 'routines'>;
   /** The live positions, so that a right taken or given back counts at once. */
   positions: PositionStore;
   rights: LeavingRights;
   linear: LeavingLinear;
   invites: Pick<InviteService, 'endGroupLinks'>;
+  /** Draws the card of a reminder again after the leaving ended it. */
+  nudgeEnded: (askerId: number, batch: string) => void;
   /** Draws the cards about a claim again after it ended. */
   claims: Pick<PositionService, 'soon'>;
   groups: Pick<TeamGroups, 'isIn'>;
@@ -126,7 +130,12 @@ export class Leaving {
       return { outcome: 'leaving', id };
     });
     logger.info({ event: 'departure_start', outcome: started.outcome }, 'departure started');
-    if (started.outcome === 'leaving') this.start(started.id);
+    if (started.outcome === 'leaving') {
+      const departure = await this.deps.store.departures.find(started.id);
+      // The reminders step comes back to it after a failure or a stop of the process.
+      if (departure !== null) await this.endNudges(departure).catch((error: unknown) => logError(logger, error, 'departure_nudges_failed'));
+      this.start(started.id);
+    }
     return started;
   }
 
@@ -263,7 +272,7 @@ export class Leaving {
       case 'questions':
         return this.endQuestions(departure);
       case 'reminders':
-        return this.switchOff(departure);
+        return this.endNudges(departure).then(() => this.switchOff(departure));
       case 'picture':
         return this.hidePicture(departure);
       case 'linear':
@@ -325,6 +334,20 @@ export class Leaving {
     }
     await this.keep(id, 'steps', 'questions', { state: 'done', tells });
     return true;
+  }
+
+  /**
+   * The reminders of tasks waiting to them or asked by them are never sent, not after a take-back either. With a place
+   * elsewhere, only those of tasks of the country end.
+   */
+  private async endNudges({ userId, country, createdAt }: Departure): Promise<void> {
+    const { store, positions, nudgeEnded } = this.deps;
+    const elsewhere = await this.elsewhere(userId, country, positions);
+    for (const row of await store.nudges.waitingOf(userId)) {
+      // One asked after the leaving is not its own.
+      if (row.createdAt > createdAt || (elsewhere && workspaceCountry(workspaceOf(row.issueId)) !== country)) continue;
+      if (await store.nudges.end(row.id, 'left')) nudgeEnded(row.askerId, row.batch);
+    }
   }
 
   private async switchOff({ id, userId, country, steps }: Departure): Promise<boolean> {

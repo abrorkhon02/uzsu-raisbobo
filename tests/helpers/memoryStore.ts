@@ -5,8 +5,10 @@ import { MemoryPositionInviteStore } from './memoryInviteStore';
 import { MemoryPositionStore, noDepartures, noGroupLeavings } from './memoryPositionStore';
 import { MemoryPositionRequestStore } from './memoryRequestStore';
 import { MemoryPictureStore } from './memoryPictureStore';
+import { MemoryNudgeStore } from './memoryNudgeStore';
 import { MemoryQuestionStore } from './memoryQuestionStore';
 import { MemoryRoutineStore } from './memoryRoutineStore';
+import { MemoryStickerStore } from './memoryStickerStore';
 import { MemorySkillStore } from './memorySkillStore';
 import { MemoryReminderStore } from './memoryReminderStore';
 import { profileName, profileUsername } from '../../src/membership/profile';
@@ -142,8 +144,10 @@ function cardOf(actions: Iterable<PendingAction>, message: { chatId: number; mes
 export class MemoryStore extends MemoryReminderStore implements Store {
   readonly notes = noNotes;
   readonly skills = new MemorySkillStore();
+  readonly stickers = new MemoryStickerStore();
   readonly routines = new MemoryRoutineStore(this.skills);
   readonly questions = new MemoryQuestionStore();
+  readonly nudges = new MemoryNudgeStore();
   readonly positions = new MemoryPositionStore();
   readonly positionRequests = new MemoryPositionRequestStore(this.positions, (telegramId) => this.memberDetails.has(telegramId));
   readonly positionInvites = new MemoryPositionInviteStore(this.positions, this.positionRequests, (details) => this.saveMemberDetails(details), (userId) => this.memberDetails.get(userId), (userId, writtenAt, before) => {
@@ -286,6 +290,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
 
   async clearPayload(id: string, end?: string): Promise<void> {
     await this.transition(id, () => true, { payload: end === undefined ? {} : { end } });
+  }
+
+  async replaceResult(id: string, result: EndedRow): Promise<void> {
+    await this.transition(id, (r) => r.state === 'done' || r.state === 'failed', { payload: structuredClone(result) });
   }
 
   finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult | EndedRow): Promise<boolean> {

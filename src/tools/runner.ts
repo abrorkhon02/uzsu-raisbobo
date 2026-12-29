@@ -10,7 +10,8 @@ import { containsEmail, displayValue, unshownChange } from '../notion/write';
 import { NotionError, WRITABLE_PROPERTY_TYPES, type WritablePropertyType } from '../notion/types';
 import type { KnowledgeSource } from '../notion/sync';
 import { LinearError, PRIORITY_VALUES, priorityLabel, type LinearClient, type LinearIssue, type LinearLabel, type LinearProject, type LinearState, type LinearTeam, type LinearUser } from '../linear/types';
-import { commentBody } from '../linear/comments';
+import { commentBody, shownName } from '../linear/comments';
+import { addressName } from '../reminders/issues';
 import { decodeIdentifier, idWorkspacePrefix, storedLabel, teamHoldsIdentifier, withShownLabels, withStoredLabels } from '../linear/identifier';
 import { OFFICER_DAILY_CHANGES, officerChangesToday, type OfficerScope, type OfficerScopes } from '../linear/officerScope';
 import { logError, type Logger } from '../logger';
@@ -42,6 +43,9 @@ import { partHolders, withoutMainTasks } from '../reminders/sharedTasks';
 import { dailyQuestions, type QuestionRole } from '../questions/rules';
 import type { QuestionFile, TurnQuestionFile } from '../questions/types';
 import type { QuestionSender } from '../questions/sender';
+import { parseWhen } from '../nudges/rules';
+import type { Nudges } from '../nudges/service';
+import type { Nudge } from '../nudges/types';
 import { changeQuestion, draftQuestion, listQuestions, QUESTION_UNCHECKED } from '../questions/tools';
 import { latestNotes, noteByVersion } from '../patchNotes';
 import type { NamedPerson, People } from '../people';
@@ -57,6 +61,7 @@ import {
   statusReportSince,
   storedIdentifier,
   teamOfPerson,
+  type TeamKey,
   topicForTeam,
 } from '../statusRound';
 import { groupMessageUrl, mentionToken } from '../format/links';
@@ -66,7 +71,7 @@ import { countEmptyLookup } from './emptyLookups';
 import { detailsNote, fitLabels, namedColumn, NewTaskColumns, proposableLabels, resolveState, type Lacking } from './newTask';
 import { GUEST_CHECK_FAILED, guestMeetings, NOT_A_GUEST } from './guestMeetings';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
-import { questionLeftOut } from '../copy';
+import { questionLeftOut, statusRoundCard } from '../copy';
 import { CARD_MARGIN } from '../services/batchPages';
 import { cardPlain, cardText, factSource, isTaskWithParts, maskEmail, type ActionPayload, type BatchPayload, type BatchStep, type InvitePayload } from './actions';
 import { inviteRight, type Invitee } from '../linear/peopleFacts';
@@ -75,6 +80,7 @@ import type { PeopleRefusal, PeopleRight } from '../linear/peopleRights';
 import { reasonShown, workspaceShown } from './peopleCards';
 import type { CardPerson } from './peopleSchemas';
 import { draftInvite, draftInviteChange, draftLeaving, INVITE_FAILED, INVITE_LINK_PRIVATE_ONLY, INVITE_NOT_OWN_WORDS, LEAVING_FAILED, LEAVING_NOT_OWN_WORDS, LEAVING_PRIVATE_ONLY, POSITIONS_FAILED, POSITIONS_PRIVATE_ONLY, readLeft, readPositions, WHO_LEFT_FAILED, type PositionToolDeps } from './positionTools';
+import { DELETE_MEANT_CANCEL, DELETE_NOT_ASKED, DELETE_PRIVATE_ONLY } from '../services/taskDeleteCard';
 import { draftPeopleCard, isCardPerson, meantPerson, namesAnother, onlyOwnWords, PEOPLE_NOT_OWN_WORDS, PEOPLE_PRIVATE_ONLY, type PeopleCall } from './peopleTools';
 import {
   inputSchemas,
@@ -165,6 +171,18 @@ const SHARED_ONLY_VIEW_READ = 250;
 
 /** Untrusted content in the turn; `replied` when it is only files of the message the turn replies to, which leaves forget_message allowed. */
 export type FileTurn = 'replied' | 'other';
+
+/** The turn holds tasks, projects or mail that others wrote. */
+function markRead({ turn }: ToolContext): void {
+  if (turn === undefined) return;
+  turn.othersText = true;
+  turn.readOthers = true;
+}
+
+/** A list of tasks or projects: titles others wrote. Only what asks `readOthers` minds them. */
+function markListed({ turn }: ToolContext): void {
+  if (turn !== undefined) turn.readOthers = true;
+}
 
 /** An executive asking, and where their answer goes. */
 export interface ExecToolContext {
@@ -274,6 +292,8 @@ export interface TurnFacts {
    * of somebody else (Rais's answers and passed-on forwards included) found in the chat memory, a forward the message replies to.
    */
   othersText?: true;
+  /** A tool of this turn read tasks, projects or mail that others wrote: what would change something without a card asks on one. */
+  readOthers?: true;
   /** What the turn did to Rais's notes about the asker, in order. */
   notes?: NoteChange[];
   /** The notes the turn changed, each as it was right before that. */
@@ -423,12 +443,24 @@ export const QUESTION_PRIVATE_ONLY = 'Not proposed: a question is asked only in 
 const QUESTION_NOT_ASKED = 'Not proposed: only what the person asks in their own words is sent to people. Nothing was sent.';
 const QUESTION_NOT_FOR_THEM = 'Not proposed: only leadership, execs and officers ask people questions through Rais. Nothing was sent.';
 const QUESTION_FAILED = 'Not proposed: the question could not be prepared. Tell the person to try again later.';
+/** What the model hears back for remind_about_task; each says that there is no card. */
+const REMIND_PRIVATE_ONLY = 'Not proposed: a reminder of a task is asked for only in the private chat with Rais or in the app. Tell the person to ask there.';
+const REMIND_NOT_ASKED = 'Not proposed: nobody is reminded unless the person asks for it in their own words.';
+const REMIND_OFF = 'Not proposed: task reminders are not switched on. Tell the person plainly.';
+const REMIND_FAILED = 'Not proposed: the reminder could not be prepared. Tell the person to try again later.';
 /** What the model hears back for list_questions and change_question. */
 export const QUESTIONS_PRIVATE_ONLY = 'Not shown: questions and their answers are read and changed only in the private chat with Rais or in the app. Tell the person to ask there.';
 const QUESTIONS_FAILED = 'The questions could not be read or changed just now. Tell the person to try again later.';
 
+/** A person who says to cancel a task, in the languages of the chats, and no word of deleting it. */
+const SAYS_CANCEL = /cancel|отмен|bekor|бекор|stornier|absag/iu;
+const SAYS_DELETE = /delet|remov|trash|erase|lösch|entfern|удал|убер|o['ʻ’‘`]?chir|ўчир/iu;
+
 /** What the model hears back for a routine tool outside `mayPlanRoutines`. */
 export const ROUTINE_TURN_REFUSAL = 'Not done: routines are set only in the main private chat with Rais or in a chat of the app, and by leadership. Nothing was changed. Tell the person to ask there.';
+/** What the model hears back for sticker_switch outside the person's own main chat. */
+export const STICKERS_PRIVATE_ONLY = 'Not done: stickers are switched only in the main private chat with Rais or in a chat of the app. Nothing was changed. Tell the person to ask there.';
+const STICKERS_NOT_OWN_TURN = 'Not done: the sticker switch changes only on what the person writes themselves, and this turn holds a file, a mail or words of others. Nothing was changed. Tell them to ask for it in a message of its own.';
 const ROUTINE_HOLDS_KEY = 'Not saved: a routine holds no access key of any feedback. Repeat nothing of it.';
 
 /** What the model hears back for a card that would set the country of the asker's own register entry. */
@@ -437,8 +469,8 @@ const OWN_COUNTRY = 'Nobody can change the country of their own entry in the peo
 /** The tools that let the answer ping people; refused in a turn with a file or search results. */
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
 
-/** The tools whose card invites or emails people: none in a turn of a bare tag under somebody else's words. */
-const TAGGED_REFUSED: ReadonlySet<string> = new Set(['ask_people', 'change_question', 'invite_person', 'change_invite', 'person_left', 'linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting']);
+/** The tools whose card invites or emails people, or deletes: none in a turn of a bare tag under somebody else's words. */
+const TAGGED_REFUSED: ReadonlySet<string> = new Set(['ask_people', 'remind_about_task', 'change_question', 'invite_person', 'change_invite', 'person_left', 'linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting', 'delete_task']);
 
 /** What the model hears back for one of them. */
 export const TAGGED_TURN_REFUSAL =
@@ -447,6 +479,8 @@ export const TAGGED_TURN_REFUSAL =
 /** What the model hears back for status_round refused in a turn with a file, search results or another person's recording. */
 export const STATUS_ROUND_TURN_REFUSAL = 'Status rounds are not available in a turn with a file, search results or another person\'s recording. Nothing was sent.';
 
+/** What the model hears back when an officer asks to forget after others' tasks were read. */
+export const FORGET_AFTER_READING = 'Nothing was deleted: tasks or mail of others were read for this message. Ask the person to reply to the message with "forget this" alone.';
 /** What the model hears back for a second status_round in one turn. */
 export const STATUS_ROUND_ONCE_REFUSAL = 'status_round already ran in this turn. Nothing was sent.';
 
@@ -844,9 +878,13 @@ export interface ToolRunnerOptions {
   groupCountry?: (chatId: number) => 'DE' | 'UK' | null;
   /** Who somebody is for a question, asked now; null when it could not be asked. Absent, nobody asks. */
   questionRole?: (userId: number) => Promise<QuestionRole | null>;
+  /** The reminders of tasks; null while reminders are off. */
+  nudges?: () => Nudges | null;
   /** How the question tools name people, and the send run after one of them changed a question. */
   questions?: Pick<QuestionSender, 'nameOf'>;
   questionsChanged?: () => void;
+  /** The team whose topic takes a person's status ask in a chat, given what the Structure pages and the register name; absent, those alone say. */
+  statusTeam?: (person: RegisterPerson, chatId: number, named: TeamKey | null) => TeamKey | null;
   /** The team groups of the access register; absent, nobody is found by their details form without a register entry. */
   teamChats?: readonly number[];
   /** Reaches Google for read_google_file; tests pass a fake. Default: the global fetch. */
@@ -960,6 +998,7 @@ export class ToolRunner {
     if (name === 'search_mail' || name === 'get_mail') return this.options.mail ? NO_MAILBOX : MAIL_OFF;
     if (name === 'open_my_details' || name === 'list_missing_details') return DETAILS_OFF;
     if (name === 'ask_people') return inOwnPrivateChat(context) ? null : QUESTION_PRIVATE_ONLY;
+    if (name === 'remind_about_task') return inOwnPrivateChat(context) ? null : REMIND_PRIVATE_ONLY;
     if (name === 'list_positions') return inOwnPrivateChat(context) ? null : POSITIONS_PRIVATE_ONLY;
     if (name === 'invite_person' || name === 'change_invite') return inOwnPrivateChat(context) ? null : INVITE_LINK_PRIVATE_ONLY;
     if (name === 'person_left' || name === 'who_left') return inOwnPrivateChat(context) ? null : LEAVING_PRIVATE_ONLY;
@@ -1042,7 +1081,9 @@ export class ToolRunner {
       if (REMINDER_TOOL_NAMES.has(name)) return await this.reminderTool(name, parsed.data, context);
       if (ROUTINE_TOOL_NAMES.has(name)) return await this.routineTool({ name, input: parsed.data } as RoutineCall, context);
       if (name === 'ask_people') return await this.askPeople(parsed.data as ToolInput<'ask_people'>, context);
+      if (name === 'remind_about_task') return await this.remindAboutTask(parsed.data as ToolInput<'remind_about_task'>, context);
       if (name === 'list_positions') return await this.listPositions(parsed.data as ToolInput<'list_positions'>, context);
+      if (name === 'delete_task') return await this.deleteTask(parsed.data as ToolInput<'delete_task'>, context);
       if (name === 'invite_person') return await this.proposeInviteLink({ name, input: parsed.data as ToolInput<'invite_person'> }, context, fileTurn);
       if (name === 'change_invite') return await this.proposeInviteLink({ name, input: parsed.data as ToolInput<'change_invite'> }, context, fileTurn);
       if (name === 'person_left') return await this.proposeLeaving(parsed.data as ToolInput<'person_left'>, context, fileTurn);
@@ -1053,6 +1094,7 @@ export class ToolRunner {
       if (name === 'propose_feedback') return await this.feedbackTool(parsed.data as ToolInput<'propose_feedback'>, context);
       if (name === 'open_my_details') return await this.openDetails(context);
       if (CALENDAR_TOOL_NAMES.has(name)) return await this.meetingTool(name, parsed.data, context);
+      if (name === 'sticker_switch') return await this.stickerSwitch(parsed.data as ToolInput<'sticker_switch'>, context);
       if (name === 'whats_new') return this.whatsNew(parsed.data as ToolInput<'whats_new'>);
       if (name === 'ask_code') return await this.askCode(parsed.data as ToolInput<'ask_code'>, context);
       if (name === 'read_google_file') return await this.readGoogleFile(parsed.data as ToolInput<'read_google_file'>, context);
@@ -1092,6 +1134,7 @@ export class ToolRunner {
       if (REMINDER_TOOL_NAMES.has(name)) return fail(REMINDER_STORE_FAILED);
       if (ROUTINE_TOOL_NAMES.has(name)) return fail(ROUTINE_STORE_FAILED);
       if (name === 'ask_people') return fail(QUESTION_FAILED);
+      if (name === 'remind_about_task') return fail(REMIND_FAILED);
       if (name === 'list_positions') return fail(POSITIONS_FAILED);
       if (name === 'invite_person' || name === 'change_invite') return fail(INVITE_FAILED);
       if (name === 'person_left') return fail(LEAVING_FAILED);
@@ -1125,10 +1168,10 @@ export class ToolRunner {
         return await this.readKnowledge(name, input, 'all', context);
       // Mail bodies and subjects are text people wrote: none of their addresses is vouched for.
       case 'search_mail':
-        if (context.turn !== undefined) context.turn.othersText = true;
+        markRead(context);
         return ok(await this.searchMail(input as ToolInput<'search_mail'>, context));
       case 'get_mail':
-        if (context.turn !== undefined) context.turn.othersText = true;
+        markRead(context);
         return ok(await this.getMail(input as ToolInput<'get_mail'>, context));
       default:
         throw new ToolInputError('not a read tool');
@@ -1168,13 +1211,15 @@ export class ToolRunner {
     if (reach !== null && reach.teamIds.size === 0 && reach.chat === true) return fail(LINEAR_LISTS_PRIVATE);
     switch (name) {
       case 'list_issues': {
+        // Titles are words of whoever wrote the tasks.
+        markListed(context);
         const listed = await this.listIssues(input as ToolInput<'list_issues'>, askerId, scope);
         // Each issue's own url, from Linear; never a link inside a title or description.
         return ok(listed, listed.issues.map((issue) => issue.url));
       }
       case 'get_issue': {
         // Its title and description are words of whoever wrote the task.
-        if (context.turn !== undefined) context.turn.othersText = true;
+        markRead(context);
         const issue = await this.findIssue((input as ToolInput<'get_issue'>).identifier, scope);
         const fields = this.issueFields(issue, await this.mainTasks([issue]));
         const people = await this.peopleOn(issue);
@@ -1200,6 +1245,7 @@ export class ToolRunner {
         return ok({ team: team.name, ...(workspace === null ? {} : { workspace }), members });
       }
       case 'list_projects': {
+        markListed(context);
         const value = input as ToolInput<'list_projects'>;
         const team = value.team === undefined ? undefined : (await this.findTeam(value.team, reach)).team;
         const projects = await this.visibleProjects({ ...(team === undefined ? {} : { teamId: team.id }), ...(value.query === undefined ? {} : { query: value.query }), ...(value.state === undefined ? {} : { state: value.state }), limit: MAX_LISTED_PROJECTS }, reach);
@@ -1207,7 +1253,7 @@ export class ToolRunner {
       }
       case 'get_project': {
         // Its description and milestones are words of whoever wrote them.
-        if (context.turn !== undefined) context.turn.othersText = true;
+        markRead(context);
         const project = await this.findProject((input as ToolInput<'get_project'>).project, reach, scope !== null);
         const detail = await this.options.linear.getProject(project.id);
         // A project that vanished between the list and the read, or whose teams are outside the reader's reach, answers as not found.
@@ -1896,11 +1942,13 @@ export class ToolRunner {
     const target = input.ref !== undefined ? parseRef(input.ref) : replied;
     if (target === null) throw new ToolInputError('Name the message: give its ref from search_chat_memory, or ask the person to reply to it.');
     const askAccess = context.placement.chatId < 0 ? { fresh: false, inChat: true } : { fresh: false };
-    if (replied !== null && target.chatId === replied.chatId && target.messageId === replied.messageId) {
+    const toReplied = replied !== null && target.chatId === replied.chatId && target.messageId === replied.messageId;
+    if (toReplied && context.turn?.readOthers !== true) {
       if ((await memory.forget(asker, askedIn, context.conversationId, target.chatId, target.messageId, askAccess)) !== 'forgotten') throw new ToolInputError(FORGET_NOT_FOUND);
       return { ...ok({ status: 'forgotten' }), changed: 'the message was deleted from my memory' };
     }
-    if (context.tier === 'member') throw new ToolInputError(FORGET_BY_REPLY);
+    // A forget card is an exec's alone to press.
+    if (context.tier === 'member') throw new ToolInputError(toReplied ? FORGET_AFTER_READING : FORGET_BY_REPLY);
     const elsewhere = input.ref === undefined ? undefined : context.turn?.otherChatRefs?.get(input.ref);
     if (elsewhere !== undefined) throw new ToolInputError(inOtherChat(elsewhere, 'forgotten'));
     const message = await memory.forgettable(asker, askedIn, context.conversationId, target.chatId, target.messageId);
@@ -2218,6 +2266,17 @@ export class ToolRunner {
       .sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.id.localeCompare(b.id));
   }
 
+  /** Reads or sets the asker's own sticker switch, at once and without a card, as the one in Settings does. */
+  private async stickerSwitch({ on }: ToolInput<'sticker_switch'>, context: ToolContext): Promise<ToolOutcome> {
+    if (!inOwnPrivateChat(context) || context.turn?.thread === true) throw new ToolInputError(STICKERS_PRIVATE_ONLY);
+    const { stickers } = this.options.store;
+    const userId = askerOf(context);
+    if (on === undefined) return ok({ on: !(await stickers.isOff(userId)) });
+    if (!mayChangeNotes(context)) throw new ToolInputError(STICKERS_NOT_OWN_TURN);
+    await stickers.setOff(userId, !on);
+    return { ...ok({ on }), changed: on ? 'Stickers from Rais are on' : 'Stickers from Rais are off' };
+  }
+
   /** set_routine posts a card; list_routines and stop_routine reach the asker's own routines and morning brief. */
   private async routineTool(call: RoutineCall, context: ToolContext): Promise<ToolOutcome> {
     const { store, clock, brief, feedback, logger } = this.options;
@@ -2256,7 +2315,13 @@ export class ToolRunner {
         repeat: reminder.repeat,
         where: reminder.chatId === askerId ? 'private message to you' : 'this chat',
       }));
-      return ok({ notice: REMINDER_NOTICE, reminders: shown, total: reminders.length });
+      const tasks = await this.askedReminders(context);
+      return ok({
+        notice: REMINDER_NOTICE,
+        reminders: shown,
+        total: reminders.length,
+        ...(tasks.length === 0 ? {} : { task_reminders: tasks.map((row) => ({ id: row.id.slice(0, 8), who: row.name, task: `${row.identifier} ${row.title}`, due: berlinDateTime(row.dueAt) })) }),
+      });
     }
     if (name === 'cancel_reminder') {
       const wanted = (input as ToolInput<'cancel_reminder'>).reminder.toLowerCase();
@@ -2266,6 +2331,20 @@ export class ToolRunner {
         exact.length > 0
           ? exact
           : reminders.filter((reminder) => (wanted.length >= 4 && reminder.id.toLowerCase().startsWith(wanted)) || reminder.text.toLowerCase().includes(wanted));
+      const asked = (await this.askedReminders(context)).filter(
+        (row) => (wanted.length >= 4 && row.id.startsWith(wanted)) || `${row.identifier} ${row.title} ${row.name}`.toLowerCase().includes(wanted),
+      );
+      // One of each kind could be either: an id of a chat reminder alone says which.
+      if (asked.length > 0 && matches.length > 0 && exact.length === 0) {
+        const both = [...matches.slice(0, 5).map((reminder) => `${shortReminderId(reminder)} "${truncate(reminder.text, 40)}"`), ...asked.slice(0, 5).map((row) => `${row.id.slice(0, 8)} "${row.name}: ${row.identifier}"`)];
+        throw new ToolInputError(`Several reminders match: ${both.join('; ')}. Ask which one, or use the short id. Nothing was canceled.`);
+      }
+      if (asked.length > 0 && matches.length === 0) {
+        if (asked.length > 1) throw new ToolInputError(`Several task reminders match: ${asked.slice(0, 5).map((row) => `${row.id.slice(0, 8)} "${row.name}: ${row.identifier}"`).join('; ')}. Ask which one, or use the short id. Nothing was canceled.`);
+        const row = asked[0]!;
+        if ((await this.options.nudges!()!.takeBack(askerId, { id: row.id })).length === 0) throw new ToolInputError('That reminder is no longer waiting. Nothing was canceled.');
+        return { ...ok({ status: 'canceled', who: row.name, task: row.identifier }), changed: `the reminder to ${row.name} about ${row.identifier} was taken back` };
+      }
       if (matches.length === 0) throw new ToolInputError('No active reminder this person may cancel matches. Call list_reminders to see them. Nothing was canceled.');
       if (matches.length > 1) {
         throw new ToolInputError(`Several reminders match: ${matches.slice(0, 5).map((reminder) => `${shortReminderId(reminder)} "${truncate(reminder.text, 40)}"`).join('; ')}. Ask which one, or use the short id. Nothing was canceled.`);
@@ -2506,6 +2585,25 @@ export class ToolRunner {
     return ok(read.result);
   }
 
+  /**
+   * delete_task: a card of its own in the private chat or the app, also when the words are clear and also when the turn
+   * read a text of others. Which tasks are meant and the right are asked of the service that deletes; the press asks again.
+   */
+  private async deleteTask(input: ToolInput<'delete_task'>, context: ToolContext): Promise<ToolOutcome> {
+    const { actions, logger } = this.options;
+    const refuse = (reason: string, message: string, line = false): ToolOutcome => {
+      logger.info({ event: 'task_delete_refused', reason }, 'no delete card');
+      return line ? { ...fail(message), fixedReply: message } : fail(message);
+    };
+    if (!inOwnPrivateChat(context)) return refuse('group', DELETE_PRIVATE_ONLY, true);
+    const said = (context.turn?.askerText ?? '').trim();
+    if (said === '') return refuse('not_asked', DELETE_NOT_ASKED);
+    if (SAYS_CANCEL.test(said) && !SAYS_DELETE.test(said)) return refuse('cancel', DELETE_MEANT_CANCEL);
+    const draft = await actions.draftDeletion(askerOf(context), { tasks: input.tasks, said, answering: context.turn?.askedBefore !== undefined });
+    if ('refused' in draft) return refuse(draft.reason, draft.refused, draft.line);
+    return this.post({ kind: 'delete_tasks', askerName: context.tier === 'exec' ? context.asker.name : '', tasks: draft.tasks }, context);
+  }
+
   /** ask_people: the card of a question (`draftQuestion`). Everything is asked again at the press. */
   private async askPeople(input: ToolInput<'ask_people'>, context: ToolContext): Promise<ToolOutcome> {
     const { store, clock, people, linear, api, logger, questionRole } = this.options;
@@ -2525,6 +2623,65 @@ export class ToolRunner {
     );
     if (outcome.isError) return outcome;
     return ok({ ...(JSON.parse(outcome.content) as object), ...(files.length === 0 ? {} : { files: files.map(({ name }) => name) }), ...(leftOut.length === 0 ? {} : { left_out: leftOut.map(questionLeftOut) }) });
+  }
+
+  /** The reminders of tasks this person asked for that still wait; only in their own private chat. */
+  private async askedReminders(context: ToolContext): Promise<Nudge[]> {
+    if (!inOwnPrivateChat(context)) return [];
+    return (await this.options.nudges?.()?.listWaiting(askerOf(context))) ?? [];
+  }
+
+  /** remind_about_task: the card of a reminder of a task (`Nudges.draft`). Everything is asked again at the press. */
+  private async remindAboutTask(input: ToolInput<'remind_about_task'>, context: ToolContext): Promise<ToolOutcome> {
+    const { clock, officers, people, store, linear } = this.options;
+    if (!inOwnPrivateChat(context)) return fail(REMIND_PRIVATE_ONLY);
+    if ((context.turn?.askerText ?? '').trim() === '') return fail(REMIND_NOT_ASKED);
+    const nudges = this.options.nudges?.() ?? null;
+    if (nudges === null) return fail(REMIND_OFF);
+    const askerId = askerOf(context);
+    // An officer finds a task only among the own teams, as in every other call.
+    let scope: OfficerScope | null = null;
+    if (context.tier === 'member') {
+      scope = (await officers?.forTelegram(askerId, { fresh: true })) ?? null;
+      if (scope === null) return fail(this.officerUnlinked());
+    }
+    const issue = await this.findIssue(input.task, scope);
+
+    let userIds: number[] | null = null;
+    if (input.people !== undefined) {
+      const finder = new AssigneeFinder({ store, people, linear });
+      userIds = [];
+      for (const wanted of input.people) {
+        const meant = await finder.meant(wanted);
+        if (!('person' in meant) || meant.person.telegramId === null) {
+          return { ...fail(`Not proposed: "${truncate(wanted, 60)}" is not one person Rais knows. Ask which person is meant; never guess.`), badCall: true };
+        }
+        userIds.push(meant.person.telegramId);
+      }
+    }
+    const zone = await nudges.zone(askerId);
+    const time = parseWhen(input.when ?? 'now', zone, clock());
+    if (time === null) return { ...fail('Not proposed: when must be "now" or a date and time such as 2027-01-02 10:00.'), badCall: true };
+    const draft = await nudges.draft(askerId, { issueId: issue.id, userIds, at: time.at });
+    if ('refused' in draft) return fail(`Not proposed: ${draft.refused}`);
+    const outcome = await this.post(
+      {
+        kind: 'remind_task',
+        askerName: context.tier === 'exec' ? context.asker.name : '',
+        issueId: issue.id,
+        identifier: draft.identifier,
+        title: draft.title,
+        url: draft.url,
+        userIds: draft.targets.map((target) => target.userId),
+        at: time.at === null ? null : time.at.toISOString(),
+        when: draft.at,
+        line: draft.line,
+        ...(draft.notes.length === 0 ? {} : { notes: draft.notes }),
+      },
+      context,
+    );
+    if (outcome.isError || draft.notes.length === 0) return outcome;
+    return ok({ ...(JSON.parse(outcome.content) as object), notes: draft.notes });
   }
 
   /** list_questions: the person's own questions with their answers, and those waiting for them. */
@@ -3119,7 +3276,23 @@ export class ToolRunner {
     if (chatId >= 0) return fail('Status rounds are asked in a group chat, not in a private chat. Nothing was sent.');
     if (name === 'status_round_report') return this.statusRoundReport(chatId, scope);
     const askerId = context.tier === 'exec' ? context.asker.telegramId : context.askerId;
-    return this.statusRound(input as ToolInput<'status_round'>, context, scope, chatId, askerId);
+    return this.statusRound(input as ToolInput<'status_round'>, context, scope, chatId, askerId, context);
+  }
+
+  /**
+   * The press on a status round card: the issues on it are read again, within the officer's teams as they are now.
+   * Returns how many messages were sent.
+   */
+  async statusRoundPressed(askerId: number, chatId: number, { issues, threadId, truncated = 0 }: { issues: readonly { identifier: string }[]; threadId: number; truncated?: number | undefined }, officer: boolean): Promise<{ asked: number; notAsked: string[] }> {
+    const scope = officer ? ((await this.options.officers?.forTelegram(askerId, { fresh: true })) ?? null) : null;
+    if (officer && scope === null) return { asked: 0, notAsked: [] };
+    const sent = await this.statusRound({ issues: issues.map(({ identifier }) => identifier) }, { placement: { chatId, threadId } }, scope, chatId, askerId);
+    const { asked, skipped } = JSON.parse(sent.content) as { asked: unknown[]; skipped: { identifier: string; assignee: string | null; reason: string }[] };
+    const missed = skipped.map(({ identifier, assignee, reason }) => ({ identifier: displayIdentifier(identifier), assignee: assignee === null ? null : linearName(assignee), reason }));
+    return {
+      asked: asked.length,
+      notAsked: [...(missed.length === 0 ? [] : [statusRoundCard.notAsked(missed)]), ...(truncated === 0 ? [] : [statusRoundCard.truncated(truncated, MAX_STATUS_ROUND_ISSUES)])],
+    };
   }
 
   /**
@@ -3130,10 +3303,12 @@ export class ToolRunner {
    */
   private async statusRound(
     input: ToolInput<'status_round'>,
-    context: ToolContext,
+    context: Pick<ToolContext, 'placement' | 'turn'>,
     scope: OfficerScope | null,
     chatId: number,
     askerId: number,
+    /** The call's context when the round may still be put on a card; absent on the card's press. */
+    card?: ToolContext,
   ): Promise<ToolOutcome> {
     const { store, linear, logger, clock } = this.options;
     const askedThread = normalizeThreadId(context.placement.threadId);
@@ -3171,6 +3346,15 @@ export class ToolRunner {
         issues.push(full ?? basic);
       }
     }
+    if (card?.turn?.readOthers === true && issues.length > 0) {
+      if (card.turn.statusRoundSent === true) return fail(STATUS_ROUND_ONCE_REFUSAL);
+      card.turn.statusRoundSent = true;
+      const labels = linear.workspaceLabels?.() ?? [];
+      return this.post(
+        { kind: 'status_round', askerName: card.tier === 'exec' ? card.asker.name : '', threadId: askedThread, ...(truncated > 0 ? { truncated } : {}), issues: issues.map((issue) => ({ identifier: storedIdentifier(issue, labels), title: truncate(singleLine(issue.title), MAX_COMPACT_TITLE_CHARS) })) },
+        card,
+      );
+    }
     const roles = await store.listStructureRoles();
     const topics = await store.listForumTopics(chatId);
     const fallbackTopicName = topics.find((topic) => topic.threadId === askedThread)?.name ?? (askedThread === GENERAL_TOPIC_ID ? GENERAL_TOPIC_NAME : `topic ${askedThread}`);
@@ -3201,7 +3385,8 @@ export class ToolRunner {
     // One timestamp for the whole round: the messages of a split ask share it, which is how they are read as one round.
     const askedAt = clock();
     for (const { person, telegramId, issues: personIssues } of groups.values()) {
-      const matched = topicForTeam(topics, teamOfPerson(person, roles));
+      const named = teamOfPerson(person, roles);
+      const matched = topicForTeam(topics, this.options.statusTeam === undefined ? named : this.options.statusTeam(person, chatId, named));
       let target = { threadId: matched?.threadId ?? askedThread, topicName: matched?.name ?? fallbackTopicName };
       for (const message of statusAskMessages(person, personIssues)) {
         const labels = this.options.linear.workspaceLabels?.() ?? [];
@@ -3241,7 +3426,7 @@ export class ToolRunner {
     const result = ok({
       asked,
       skipped,
-      ...(truncated > 0 ? { truncated: `${truncated} more issues matched and were not asked (at most ${MAX_STATUS_ROUND_ISSUES} per round).` } : {}),
+      ...(truncated > 0 ? { truncated: statusRoundCard.truncated(truncated, MAX_STATUS_ROUND_ISSUES) } : {}),
     });
     return asked.length === 0 ? result : { ...result, changed: `the status round was sent, ${asked.length} ${asked.length === 1 ? 'message' : 'messages'}` };
   }
@@ -3500,7 +3685,9 @@ export class ToolRunner {
    */
   /** The assignee of a change: an officer's team member, or for an exec anyone Rais knows in the target workspace. */
   private async assigneeFor(person: string, team: LinearTeam, scope: OfficerScope | null, reads: BuildReads): Promise<{ id: string; name: string }> {
-    return scope === null ? this.execAssignee(person, team, reads) : this.officerMember(person, team, scope);
+    const { id, name } = await (scope === null ? this.execAssignee(person, team, reads) : this.officerMember(person, team, scope));
+    // Linear gives somebody without a display name as their address, which no card shows.
+    return { id, name: shownName(name) ?? addressName(name) };
   }
 
   /** The Linear user an exec names; the resolved user is the one the action stores, so the write looks nobody up again. */

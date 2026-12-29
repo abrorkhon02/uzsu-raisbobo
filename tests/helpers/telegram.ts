@@ -327,7 +327,7 @@ export class TelegramStub {
     for (const button of inlineButtons(plain.reply_markup)) {
       if (button.data !== undefined && Buffer.byteLength(button.data) > 64) this.payloadErrors.push(`callback data too long: ${button.data}`);
     }
-    if (['sendMessage', 'sendDocument', 'sendPhoto', 'sendChatAction'].includes(method) && this.notStarted.has(plain.chat_id as number)) {
+    if (['sendMessage', 'sendDocument', 'sendPhoto', 'sendSticker', 'sendChatAction'].includes(method) && this.notStarted.has(plain.chat_id as number)) {
       return this.fail(call, 403, "Forbidden: bot can't initiate conversation with a user");
     }
     if ((method === 'sendMessage' || method === 'editMessageText') && typeof plain.text === 'string') {
@@ -444,6 +444,9 @@ export class TelegramStub {
         const fileId = typeof held === 'string' ? held : `held-${this.world.nextMessageId}`;
         return { message_id: this.world.nextMessageId, date: 0, chat, from: BOT_INFO, document: { file_id: fileId, file_unique_id: fileId } };
       }
+      case 'sendSticker':
+        this.world.nextMessageId += 1;
+        return { message_id: this.world.nextMessageId, date: 0, chat, from: BOT_INFO };
       case 'editMessageText':
         return { message_id: payload.message_id, date: 0, chat, from: BOT_INFO, text: payload.text };
       case 'sendPoll': {

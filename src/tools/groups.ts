@@ -57,6 +57,7 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
   set_state: inGroup('linear_changes', 'set a state'),
   assign: inGroup('linear_changes', 'assign a task'),
   add_comment: inGroup('linear_changes', 'comment on a task'),
+  delete_task: inGroup('linear_changes', 'delete a task'),
   linear_invite: inGroup('linear_changes', 'invite or add a person to Linear'),
   linear_remove: inGroup('linear_changes', 'take a person out of a Linear team'),
   linear_suspend: inGroup('linear_changes', 'suspend a person in Linear'),
@@ -74,6 +75,7 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
   set_reminder: inGroup('reminders', 'set a reminder'),
   list_reminders: inGroup('reminders', 'list reminders'),
   cancel_reminder: inGroup('reminders', 'cancel a reminder'),
+  sticker_switch: inGroup('reminders', 'tell whether you send them stickers, stop them or start them again'),
 
   set_routine: inGroup('routines', 'answer something by itself every week or every day, and change that or the morning brief'),
   list_routines: inGroup('routines', 'list what runs by itself'),
@@ -106,6 +108,7 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
   ask_people: inGroup('questions', 'ask named people a question and collect their answers'),
   list_questions: inGroup('questions', 'read the questions asked through Rais and their answers'),
   change_question: inGroup('questions', 'close, send again or withdraw a question'),
+  remind_about_task: inGroup('reminders', 'remind somebody of a task'),
 
   invite_person: inGroup('invites', 'invite somebody to UzSU in a position by a link'),
   change_invite: inGroup('invites', 'withdraw such an invite or share it again'),
@@ -137,7 +140,7 @@ const CHANGE_VERB =
 const GROUP_WORDS: Partial<Record<ToolGroup, RegExp>> = {
   linear_changes: words(
     `${CHANGE_VERB}.{0,60}${ISSUE_KEY}|${ISSUE_KEY}.{0,60}(?<![\\p{L}\\p{N}])${CHANGE_VERB}|` +
-      '(?:create|make|add|open|file) (?:an? |the |this |new |it )*(?:linear )?(?:task|issue|ticket)|assign (?!ed)|mark .{1,60} (?:as )?(?:done|canceled)|(?:move|set|change|push) (?:the |its )?(?:deadline|due date)|erstell\\p{L}* .{0,30}(?:aufgabe|ticket|issue)|mach\\p{L}* (?:daraus|das|dies\\p{L}*) .{0,30}(?:aufgabe|ticket|issue)|(?:созда|постав|заве)\\p{L}* .{0,30}(?:задач|тикет)|сделай(?:те)? (?:из )?это\\p{L}* .{0,30}(?:задач|тикет)|(?:vazifa|task|topshiriq)\\p{L}* .{0,30}(?:yarat|qo[\'ʻ’‘`]?sh|och)|(?:bundan|shundan) .{0,20}(?:vazifa|task|topshiriq)|вазифа\\p{L}* .{0,30}(?:ярат|қўш)|(?:бундан|шундан) .{0,20}вазифа',
+      '(?:create|make|add|open|file) (?:an? |the |this |new |it )*(?:linear )?(?:task|issue|ticket)|(?:delete|remove) (?:an? |the |this |that |my )*(?:linear )?(?:task|issue|ticket)|lösch\\p{L}* .{0,30}(?:aufgabe|ticket)|удал\\p{L}* .{0,30}(?:задач|тикет)|(?:vazifa|task|topshiriq)\\p{L}* .{0,30}o[\'ʻ’‘`]?chir|assign (?!ed)|mark .{1,60} (?:as )?(?:done|canceled)|(?:move|set|change|push) (?:the |its )?(?:deadline|due date)|erstell\\p{L}* .{0,30}(?:aufgabe|ticket|issue)|mach\\p{L}* (?:daraus|das|dies\\p{L}*) .{0,30}(?:aufgabe|ticket|issue)|(?:созда|постав|заве)\\p{L}* .{0,30}(?:задач|тикет)|сделай(?:те)? (?:из )?это\\p{L}* .{0,30}(?:задач|тикет)|(?:vazifa|task|topshiriq)\\p{L}* .{0,30}(?:yarat|qo[\'ʻ’‘`]?sh|och)|(?:bundan|shundan) .{0,20}(?:vazifa|task|topshiriq)|вазифа\\p{L}* .{0,30}(?:ярат|қўш)|(?:бундан|шундан) .{0,20}вазифа',
   ),
   invites: words(
     'invite .{1,80}(?<!\\p{L})as (?:an? |the |our |new )*(?:\\p{L}+ )?(?:officer|executive|exec|member|leader|leadership|deputy|secretary|head)(?!\\p{L})|invite links?(?!\\p{L})|(?:withdraw|revoke|cancel|share) .{0,40}invite(?! .{0,20}linear)|einladungslink|lade .{1,60} als .{0,40}(?:officer|executive|mitglied|leitung) .{0,20}ein(?!\\p{L})|пригласи\\p{L}* .{0,60}(?:офицер|экзек|руководител|участник)|ссылк\\p{L}*.{0,20}приглаш|taklif (?:havola|link)',
@@ -149,7 +152,7 @@ const GROUP_WORDS: Partial<Record<ToolGroup, RegExp>> = {
   meetings: words(
     '(?:schedule|set up|book|create|plan|arrange|cancel|move|reschedule) (?:an? |the |our |my )?(?:\\p{L}+ )?(?:call|meeting|meet)(?!\\p{L})|meetings?(?!\\p{L})|besprechung|(?:termin|treffen|anruf) .{0,40}(?:planen|ansetzen|erstellen|verschieben|absagen)|созвон|встреч[уиае](?!\\p{L})|uchrashuv|yig[\'ʻ’‘`]?ilish|учрашув|йиғилиш',
   ),
-  reminders: words('remind (?:me|us|my|them|him|her|the|every)|reminders?(?!\\p{L})|erinner\\p{L}* (?:mich|uns|sie|ihn|das)|erinnerung|напомн|напомина|eslat(?!ma)|эслат'),
+  reminders: words('sticker[ns]?(?!\\p{L})|стикер|наклейк|stiker|remind (?:me|us|my|them|him|her|the|every)|remind \\p{L}+ (?:of|about) |reminders?(?!\\p{L})|erinner\\p{L}* (?:mich|uns|sie|ihn|das)|erinnerung|напомн|напомина|eslat(?!ma)|эслат'),
   routines: words(
     '(?:morning )?brief(?:ing)?(?!\\p{L})|only when it matters|every (?:day|morning|evening|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:daily|weekly|routines?)(?!\\p{L})|on schedule|(?:stop|pause|schedule) /|jede[nrs]? (?:tag|morgen|abend|woche|werktag|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)|täglich|wöchentlich|кажд\\p{L}* (?:день|утро|вечер|недел|понедельник|вторник|сред|четверг|пятниц|суббот|воскресень)|ежедневн|еженедельн|har (?:kuni|hafta|dushanba|seshanba|chorshanba|payshanba|juma|shanba|yakshanba)|ҳар (?:куни|ҳафта)',
   ),
@@ -200,7 +203,9 @@ export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup | null>> = {
   chat_reminder: 'reminders',
   save_routine: 'routines',
   ask_people: 'questions',
+  remind_task: 'reminders',
   withdraw_question: 'questions',
+  status_round: 'status',
   invite_person: 'invites',
   change_invite: 'invites',
   person_left: 'leaving',
@@ -208,6 +213,7 @@ export const CARD_GROUPS: Readonly<Record<PendingKind, ToolGroup | null>> = {
   meeting_create: 'meetings',
   meeting_update: 'meetings',
   meeting_cancel: 'meetings',
+  delete_tasks: 'linear_changes',
 };
 
 /** The tools of a group, offered or not. */

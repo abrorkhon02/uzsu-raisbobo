@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { isIsoDate } from '../clock';
-import { KeyedLock } from '../keyedLock';
 import { shownName } from '../linear/comments';
 import { workspaceName } from '../linear/country';
 import { LinearError, type Authorize, type IssueUpdate, type LinearClient, type LinearIssue, type LinearLabel, type LinearState, type LinearUser } from '../linear/types';
@@ -27,7 +26,7 @@ const UNDO_MAX = 500;
 const LABELS_CHANGE_MAX = 20;
 const BAD: ChatOutcome = { kind: 'bad_request' };
 
-type EditAction = Exclude<TaskAction, 'tasks' | 'task' | 'task_state' | 'task_comment'>;
+type EditAction = Exclude<TaskAction, 'tasks' | 'task' | 'task_state' | 'task_comment' | 'task_remind' | 'task_unremind'>;
 type ChangeKind = 'state' | 'priority' | 'due' | 'assignee' | 'labels' | 'text';
 /** The body keys that ask for each kind of change. */
 const CHANGE_KEYS: Readonly<Record<ChangeKind, readonly string[]>> = {
@@ -111,8 +110,8 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
   const { linear, doneStateName, people } = answer.tasks;
   const columns = new NewTaskColumns(linear, clock, logger);
   const undos = new Map<string, Undo>();
-  /** One deletion, or one taking back of a deletion, of a person at a time. */
-  const deleting = new KeyedLock();
+  /** One deletion, or one taking back of a deletion, of a person at a time, a card of the chat included. */
+  const deleting = <T>(userId: number, run: () => Promise<T>): Promise<T> => answer.lock.run(`delete:${userId}`, run);
 
   const membersOf = (teamId: string): Promise<Member[]> => teamPeople(linear, people, teamId);
 
@@ -445,7 +444,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
       admitted(access, userId, async () => {
         if (!mayCall('task_undo', userId)) return { kind: 'limited' };
         if (!isId(undo)) return BAD;
-        return undos.get(undo)?.kind === 'deleted' ? deleting.run(String(userId), () => takeBack(userId, undo)) : takeBack(userId, undo);
+        return undos.get(undo)?.kind === 'deleted' ? deleting(userId, () => takeBack(userId, undo)) : takeBack(userId, undo);
       }),
 
     /** Moves an own task with its `subTasks` sub-tasks to Linear's trash; another number of them deletes nothing. */
@@ -454,7 +453,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
         if (!mayCall('task_delete', userId)) return { kind: 'limited' };
         if (!isTaskId(id) || !(await deletesTask(access, userId, rank, id))) return REFUSED;
         if (typeof subTasks !== 'number' || !Number.isInteger(subTasks) || subTasks < 0) return BAD;
-        return deleting.run(String(userId), async () => {
+        return deleting(userId, async () => {
           try {
             return await deletion.remove(userId, id, subTasks);
           } catch (error) {

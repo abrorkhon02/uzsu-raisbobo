@@ -3,7 +3,7 @@
 
 import { icon } from './common.js?v=4c34d4c7f64a';
 import { isUsed, titleFor, whenLabel } from './conversations.js?v=a25909f6fcd7';
-import { mount } from './markdown.js?v=d7fb17a88e45';
+import { mount } from './markdown.js?v=effb0055a0a2';
 import { appear, CALM_MS, CURVE as OUT, farewell, fingerSpeed, FLICK_PX_PER_MS, SWIPE_SLOP_PX, wayOut } from './motion.js?v=ffc0f527e727';
 
 const SEARCH_ABOVE = 8;
@@ -679,10 +679,19 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     node.remove();
   };
 
+  /** Takes the toast that goes, or is drawn anew, off the page; a focus on it is then the offer's to place, by `left`. */
+  const giveWay = (node, away) => {
+    const { left } = node?.contains(document.activeElement) === true ? node.toast : {};
+    // Let go here: a browser drops the focus of an inert node only later.
+    if (left !== undefined) document.activeElement.blur();
+    away();
+    left?.();
+  };
+
   const drawToast = () => {
     const shown = toastslot.firstElementChild;
     root.classList.toggle('toasted', toast !== null);
-    if (toast === null) return void retire(shown);
+    if (toast === null) return void giveWay(shown, () => retire(shown));
     seatToast();
     const stays = shown !== null && !shown.classList.contains('leaving') && shown.toast.plain === toast.plain && shown.toast.done === toast.done && shown.toast.alert === toast.alert && shown.toast.stays === toast.stays && shown.toast.act?.label === toast.act?.label;
     if (stays && shown.toast === toast) return;
@@ -715,7 +724,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     node.addEventListener('focusout', (event) => {
       if (!node.contains(event.relatedTarget)) freeToast('focus');
     });
-    toastslot.replaceChildren(node);
+    giveWay(shown, () => toastslot.replaceChildren(node));
     void animate(node, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], 200);
   };
 
@@ -866,7 +875,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     setToast(null);
     draw();
     // Only for the keyboard: a tap must not call up the phone keyboard. An offer may name where the focus goes `after` it.
-    if (keyboard && held) focus([mine?.after?.(), cameFrom, onScreen() ? find(drawer, 'main') : text, menubtn].find(usable));
+    // One that names it by `left` has placed it already, as its toast gave way.
+    if (keyboard && held && mine?.left === undefined) focus([mine?.after?.(), cameFrom, onScreen() ? find(drawer, 'main') : text, menubtn].find(usable));
   };
 
   /** Brings the title, the menu and the toast in line with the store; safe to call after every draw of the chat. */
@@ -1174,6 +1184,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
       popover: { open: () => pop !== null, close: () => closePop(true) },
       rename: { open: () => renaming !== null, close: cancelRename },
       toast: { open: () => toast !== null && toast.stays !== true, close: (byKey) => dismiss(byKey) },
+      // With the focus on it, the toast is stepped out of before the page it stands over.
+      heldToast: { open: () => toast !== null && toast.stays !== true && toastslot.contains(document.activeElement), close: (byKey) => dismiss(byKey) },
       drawer: { open: () => open, close: () => void closeMenu() },
     },
   };

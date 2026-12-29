@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChat, type ChatApi, type ChatReply } from '../../site/chat/assets/chat.js';
-import { fire } from '../helpers/fakeDom';
+import { fire, pressDown } from '../helpers/fakeDom';
 import { flush, openPage, type OpenOptions, type Page, type Reply } from '../helpers/miniApp';
 
 // A message sent while Rais still answers: it waits above the field and goes when the answer is on the page. The real
@@ -303,6 +303,24 @@ describe('a waiting message, taken back', () => {
     await rais.answer(0, stored(20, 'Done.'));
 
     expect([row(page), texts(page)]).toEqual([null, ['First']]);
+  });
+
+  it.each<[string, boolean, string]>([
+    ['the field on a computer', true, 'text'],
+    ['the chat on a phone', false, 'msgs'],
+  ])('leaves the focus in %s when its x takes it back', async (_where, finePointer, rest) => {
+    const page = await server().open({ finePointer });
+    await ask(page, 'First');
+    await ask(page, 'Second');
+    const x = page.find('[data-action="waiting-remove"]');
+    // Sent, and the phone keyboard is down.
+    field(page).blur();
+
+    pressDown(x);
+    fire(x, 'click', { detail: 1 });
+    await flush();
+
+    expect(page.doc.activeElement.id).toBe(rest);
   });
 
   it('waits again after Undo and goes with the answer', async () => {

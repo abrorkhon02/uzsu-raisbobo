@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_DETAILS_CHARS } from '../../src/format/answer';
 import { guideText, introDetails, offeredToolNames } from '../../src/model/guide';
-import { groupRules, MEMBER_PROMPT, SYSTEM_PROMPT, memberPreamble, modelJoke, preamble } from '../../src/model/prompt';
+import { groupRules, MEMBER_PROMPT, OFFICER_UNLINKED_PROMPT, OFFICER_PROMPT, SYSTEM_PROMPT, memberPreamble, modelJoke, preamble } from '../../src/model/prompt';
 
 
 const FULL = { notion: true, mail: ['IT'] };
@@ -79,8 +79,8 @@ const abilityLines = (text: string): string[] => text.split('\n').filter((line) 
 describe('the RaisBobo guide', () => {
   it('lists every tool of the exec tier, in order, with its literal line', () => {
     expect(offeredToolNames('exec', FULL)).toEqual([
-      'list_issues', 'get_issue', 'list_teams', 'list_people', 'list_team_members', 'list_projects', 'get_project', 'list_views', 'linear_invite', 'linear_remove', 'linear_suspend', 'linear_reactivate', 'linear_cancel_invite', 'set_due_date', 'set_state', 'assign', 'update_issue', 'linear_batch', 'add_comment', 'create_issue', 'status_round', 'status_round_report',
-      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'save_to_knowledge', 'find_people', 'mention_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_remove_text', 'notion_change_text', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'set_routine', 'list_routines', 'stop_routine', 'ask_people', 'list_questions', 'change_question', 'list_positions', 'invite_person', 'change_invite', 'person_left', 'who_left', 'whats_new', 'read_google_file', 'search_mail', 'get_mail',
+      'list_issues', 'get_issue', 'list_teams', 'list_people', 'list_team_members', 'list_projects', 'get_project', 'list_views', 'linear_invite', 'linear_remove', 'linear_suspend', 'linear_reactivate', 'linear_cancel_invite', 'set_due_date', 'set_state', 'assign', 'update_issue', 'linear_batch', 'add_comment', 'delete_task', 'create_issue', 'status_round', 'status_round_report',
+      'search_knowledge', 'get_knowledge_page', 'search_chat_memory', 'open_chat_file', 'ask_chat_history', 'summarize_chat', 'forget_message', 'save_to_knowledge', 'find_people', 'mention_people', 'update_person', 'notion_create_page', 'notion_append', 'notion_remove_text', 'notion_change_text', 'notion_update_property', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message', 'set_reminder', 'list_reminders', 'cancel_reminder', 'set_routine', 'list_routines', 'stop_routine', 'ask_people', 'list_questions', 'change_question', 'remind_about_task', 'list_positions', 'invite_person', 'change_invite', 'person_left', 'who_left', 'whats_new', 'read_google_file', 'search_mail', 'get_mail',
     ]);
     expect(abilityLines(guideText('exec', FULL))).toEqual(EXEC_ABILITIES);
     expect(guideText('exec', FULL).split('\n').filter((line) => line.startsWith('**'))).toEqual(EXEC_SECTIONS);
@@ -96,6 +96,12 @@ describe('the RaisBobo guide', () => {
     expect(text).toContain('- The chats I am in are kept for 180 days, then deleted.');
     expect(text).not.toContain('Do it');
     expect(text).not.toContain('Save a decision or fact');
+  });
+
+  it('tells members and officers, who have no tool for it, how to refuse deleting a task', () => {
+    for (const prompt of [MEMBER_PROMPT, OFFICER_PROMPT, OFFICER_UNLINKED_PROMPT]) {
+      expect(prompt).toContain('Asked to delete a task, answer with this one line alone, in their language, and offer nothing else: "You cannot delete this task, ask your executive."');
+    }
   });
 
   it('lists only the tools offered in the configuration', () => {

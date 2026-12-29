@@ -34,6 +34,8 @@ export interface NewTaskServiceOptions {
   logger: Logger;
   clock: Clock;
   doneStateName: string;
+  /** Hears every list of a person's open tasks the poll reads. */
+  listed?: (email: string, issues: readonly LinearIssue[]) => void;
   /** The groups, for the line that ends a pause. */
   departments: DepartmentsConfig;
   posts: TaskPosts;
@@ -159,6 +161,7 @@ export class NewTaskService {
     const { store, linear, clock, doneStateName } = this.options;
     const { person } = member;
     const mine = await listAssigned(linear, assigneeEmail);
+    this.options.listed?.(assigneeEmail, mine);
     // The daily run reads only tasks with a due date, so a task reopened without one is noticed here.
     await liftDoneMutes(store, person.id, mine, doneStateName);
 

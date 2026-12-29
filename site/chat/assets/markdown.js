@@ -441,8 +441,11 @@ function buildList(entries, start, depth) {
   return { node: { tag: first.ordered ? 'ol' : 'ul', children: items }, next: at };
 }
 
+/** The cells left to draw; one budget serves all texts of a page. */
+export const tableBudget = () => ({ cells: TABLE_CELLS });
+
 /** Flat entries and blocks in document order: openers (h1, h2, bold-only paragraph) and ready nodes. */
-export function readBlocks(markdown) {
+export function readBlocks(markdown, budget = tableBudget()) {
   let heading = null;
   const typed = markdown.replace(/\r\n?/g, '\n').split('\n');
   const lines = typed.map((line) => line.replace(/\t/g, '    '));
@@ -478,16 +481,20 @@ export function readBlocks(markdown) {
     } else if (startsTable(line, lines[i + 1])) {
       const columns = splitRow(line).length;
       const header = cellsOf(line, columns);
-      const mostRows = Math.floor(TABLE_CELLS / header.length) - 1;
+      const mostRows = Math.floor(budget.cells / header.length) - 1;
+      // With no room left for a head, the whole table stays text.
       const rows = [];
-      const rest = [];
+      const rest = mostRows < 0 ? [line.trim(), lines[i + 1].trim()] : [];
       i += 2;
       while (i < lines.length && !isBlank(lines[i]) && lines[i].includes('|')) {
         if (rows.length < mostRows) rows.push(cellsOf(lines[i], columns));
         else rest.push(lines[i].trim());
         i += 1;
       }
-      blocks.push({ node: tableNode(header, rows) });
+      if (mostRows >= 0) {
+        budget.cells -= (rows.length + 1) * header.length;
+        blocks.push({ node: tableNode(header, rows) });
+      }
       if (rest.length > 0) blocks.push({ node: { tag: 'p', children: parseInline(rest.join('\n')) } });
     } else if (isItem(line)) {
       const entries = [];

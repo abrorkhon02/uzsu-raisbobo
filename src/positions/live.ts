@@ -6,7 +6,7 @@ import { isPersonName } from '../people';
 import type { Store } from '../store/types';
 import { readFileNames, type FileNames, type FileSources, type NamedRole } from './files';
 import { countFill, fillPositions, planFill, type FillCounts } from './fill';
-import { execThrough, heldNow, rightsOf, standing, UNSURE, type FileRanks, type PositionRights } from './rules';
+import { execThrough, heldNow, heldPositions, rightsOf, standing, UNSURE, type FileRanks, type HeldPositions, type PositionRights } from './rules';
 import type { Position, PositionStore, PositionWrites } from './types';
 
 /** How often the table is read again. */
@@ -68,6 +68,9 @@ export class LivePositions implements PositionStore {
   /** Numbers the reads of the table as they begin, and keeps the newest one that worked. */
   private begun = 0;
   private worked = 0;
+  /** Counts the judgements, so that what was made from one is known to be old. */
+  private judged = 0;
+  private toldLists = false;
   private readonly writes = new KeyedLock();
   private changed: () => void = () => undefined;
 
@@ -171,6 +174,11 @@ export class LivePositions implements PositionStore {
       logError(this.options.logger, error, 'positions_read_failed');
       this.readable = false;
       this.judgeAll();
+      // Nothing was ever read, so no position says where anybody stands.
+      if (this.worked === 0 && !this.toldLists) {
+        this.toldLists = true;
+        this.options.logger.warn({ event: 'positions_unread_teams_from_lists' }, 'positions never read: teams come from departments.json');
+      }
       return;
     }
     await this.settle();
@@ -253,6 +261,7 @@ export class LivePositions implements PositionStore {
   }
 
   private judgeAll(): void {
+    this.judged += 1;
     const { files } = this.options;
     const roles = files.globalRoles ?? [];
     const everybody = new Set([...files.exec, ...(files.leaders ?? []).map(({ telegramId }) => telegramId), ...roles.map(({ telegramId }) => telegramId), ...this.rows.keys(), ...this.doubts.keys()]);
@@ -323,6 +332,18 @@ export class LivePositions implements PositionStore {
     for (const userId of touched) this.doubts.set(userId, [...(this.doubts.get(userId) ?? []), stored.filter((position) => position.userId === userId)]);
     this.taken += 1;
     this.judgeAll();
+  }
+
+  /** Changes whenever `held` may answer differently. */
+  get version(): number {
+    this.current();
+    return this.judged;
+  }
+
+  /** Everybody with a position, as the last read of the table and the writes since have it. It gives no right. */
+  held(): HeldPositions[] {
+    this.current();
+    return [...this.rows].map(([userId, positions]) => heldPositions({ userId, files: this.names.ranks(userId), positions }));
   }
 
   /** The confirmed positions that count, from memory. One that a write of unknown end may have ended is left out. */

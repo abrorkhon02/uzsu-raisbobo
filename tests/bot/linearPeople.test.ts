@@ -1675,6 +1675,15 @@ describe("access is changed only on the asker's own words", () => {
   const SAID = 'suspend Rustam Testov in Linear';
   const quoted = { message_id: 900, date: 0, chat: privateChat(TG.amina), from: TG.bek, text: SAID };
 
+  it('is still proposed once the tasks of the person were listed for the same message', async () => {
+    const { h } = await workspaces();
+    h.model.script(tool('list_issues', {}), tool(SUSPEND.name, SUSPEND.input), text('Confirm the card.'));
+
+    await h.send(privateText(TG.amina, `What does Rustam still have open? Then ${SAID}`));
+
+    expect(h.tg.cardsIn(TG.amina.id)).toHaveLength(1);
+  });
+
   it.each<[string, (h: Harness) => Parameters<Harness['send']>[0]]>([
     ['a document', (h) => {
       const bytes = Buffer.from('%PDF-1.4\n/Type /Pages\n/Type /Page\n%%EOF', 'latin1');

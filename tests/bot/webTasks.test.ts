@@ -4,8 +4,10 @@ import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import type { Started } from '../helpers/chatWeb';
 import { FakeLinear, STATES, type FakeLinearOptions } from '../helpers/fakeLinear';
 import { text, tool } from '../helpers/fakeModel';
-import { GROUP_ID, TG } from '../helpers/harness';
-import { privateText } from '../helpers/telegram';
+import { routineRunner } from '../../src/skills/schedule';
+import { SCHEDULED_TURN_REFUSAL } from '../../src/tools/runner';
+import { createHarness, GROUP_ID, TG } from '../helpers/harness';
+import { BOT_INFO, BOT_MENTION, groupText, privateText, type ShownMessage } from '../helpers/telegram';
 import { AMINA, BEK, call, MEMBER, MEMBERS, outcome, REFUSED, register, start } from '../helpers/webConversations';
 import { OPERATIONS, IT, amina, bek, lola, urlOf, task, workspaces } from '../helpers/webTasks';
 
@@ -1650,5 +1652,308 @@ describe('a task for several people on the page', () => {
       expect(await link(userId)).toEqual(REFUSED);
     }
     expect(de.mutations).toEqual([]);
+  });
+});
+
+/** Amina writes `said` to Rais, and the model answers it by asking to delete these tasks. */
+async function askToDelete(server: Started, tasks: string[], said = 'delete the task Order the banners, it was a test'): Promise<void> {
+  server.h.model.script(tool('delete_task', { tasks }), text('Done.'));
+  await server.h.send(privateText(TG.amina, said));
+}
+/** As `askToDelete`, where Rais answers with its own line and the model is not asked again. */
+async function refusedToDelete(server: Started, ref: string, who = TG.amina): Promise<void> {
+  server.h.model.script(tool('delete_task', { tasks: [ref] }));
+  await server.h.send(privateText(who, `delete ${ref}`));
+}
+/** A task with the number its team gives it in Linear, by which it is looked up. */
+const numbered = (n: number, title: string, who: LinearUser): LinearIssue => task(n, title, who, null, OPERATIONS, 1, { identifier: `OPS-${n}` });
+const cardsOf = (server: Started): ShownMessage[] => server.h.tg.cardsIn(TG.amina.id);
+const shownNow = (server: Started, card: ShownMessage): ShownMessage => server.h.tg.message(TG.amina.id, card.messageId);
+const labels = (card: ShownMessage): string[] => card.buttons.map((button) => button.text);
+const idOf = (card: ShownMessage): string => card.buttons[0]!.data!.split(':')[2]!;
+/** What the model was told of its last call. */
+const toldModel = (server: Started): string => server.h.model.toolResults(server.h.model.requests.length - 1)[0]!.content as string;
+const repliesTo = (server: Started, chatId: number): unknown[] => server.h.tg.messagesTo(chatId).map(({ payload }) => payload.text);
+
+describe('deleting a task by writing to Rais', () => {
+  const banners = () => german([numbered(1, 'Order the banners', amina), numbered(2, 'Book the hall', amina), numbered(3, 'Paint', bek)]);
+
+  it('asks on a card with the title and number, deletes on Delete with the line in Linear and takes it back on Undo', async () => {
+    const { linearClient, de } = banners();
+    const server = await start({ linearClient, register: LED });
+
+    await askToDelete(server, ['Order the banners']);
+    const card = cardsOf(server)[0]!;
+    expect([card.text, labels(card)]).toEqual(['Delete "Order the banners"?\n\nOPS-1', ['Delete', 'Cancel', 'Open OPS-1']]);
+    expect(de.mutations).toEqual([]);
+    await server.h.press(TG.amina, card, 'Delete');
+
+    expect(trashedIn(de)).toEqual(['issue-1']);
+    expect(de.comments['issue-1']!.map(({ body }) => body)).toEqual([LINE]);
+    expect([shownNow(server, card).text, labels(shownNow(server, card))]).toEqual(['Deleted: Order the banners OPS-1', ['Undo']]);
+    await server.h.press(TG.amina, shownNow(server, card), 'Undo');
+
+    expect(trashedIn(de)).toEqual([]);
+    expect([shownNow(server, card).text, labels(shownNow(server, card))]).toEqual(['Restored: Order the banners OPS-1', []]);
+    expect(await counted(server)).toBe(0);
+  });
+
+  it('runs on the app’s yes and Undo, for the asker alone', async () => {
+    const { linearClient, de } = banners();
+    const server = await start({ linearClient, register: LED });
+    await askToDelete(server, ['OPS-1'], 'delete OPS-1');
+    const id = idOf(cardsOf(server)[0]!);
+
+    expect(outcome(await call(server, 'confirm', { own: id }))).toEqual([200, { cards: [{ id, state: 'done', undo: true }] }]);
+    expect(outcome(await call(server, 'confirm', { undo: id }, BEK))).toEqual([200, { cards: [{ id, state: 'refused' }] }]);
+    expect(trashedIn(de)).toEqual(['issue-1']);
+    expect(outcome(await call(server, 'confirm', { undo: id }))).toEqual([200, { cards: [{ id, state: 'done' }] }]);
+    expect(trashedIn(de)).toEqual([]);
+  });
+
+  it('takes a delete back for a minute, and then takes the button away', async () => {
+    const { linearClient, de } = banners();
+    const server = await start({ linearClient, register: LED });
+    const deleteOne = async (ref: string): Promise<ShownMessage> => {
+      await askToDelete(server, [ref], `delete ${ref}`);
+      const card = cardsOf(server).at(-1)!;
+      await server.h.press(TG.amina, card, 'Delete');
+      return shownNow(server, card);
+    };
+
+    const first = await deleteOne('OPS-1');
+    server.h.now.value = new Date(server.h.now.value.getTime() + 60_000);
+    await server.h.press(TG.amina, first, 'Undo');
+    expect(trashedIn(de)).toEqual([]);
+
+    const second = await deleteOne('OPS-2');
+    server.h.now.value = new Date(server.h.now.value.getTime() + 60_001);
+    await server.h.press(TG.amina, second, 'Undo');
+    expect(trashedIn(de)).toEqual(['issue-2']);
+
+    const third = await deleteOne('OPS-1');
+    await server.h.advance(61_000);
+    expect([shownNow(server, third).text, labels(shownNow(server, third))]).toEqual(['Deleted: Order the banners OPS-1', []]);
+  });
+
+  it('gives no card in a group, or to somebody without the right, and says so in one line', async () => {
+    const { linearClient, de } = banners();
+    const server = await start({ linearClient, register: LED });
+    server.h.model.script(tool('delete_task', { tasks: ['OPS-1'] }));
+    await server.h.send(groupText(TG.amina, GROUP_ID, `${BOT_MENTION} delete OPS-1`));
+    expect(repliesTo(server, GROUP_ID)).toEqual(['🗑 I delete tasks only in our private chat or in the app. Ask me there.']);
+
+    // Bek is an exec and leads nothing.
+    await refusedToDelete(server, 'OPS-3', TG.bek);
+    expect(repliesTo(server, BEK)).toEqual(['You cannot delete this task, ask your executive.']);
+    // Somebody else's task, asked by a leader.
+    await refusedToDelete(server, 'OPS-3');
+    expect(repliesTo(server, AMINA)).toEqual(['Only your own tasks can be deleted here, ask your executive about this one.']);
+
+    expect([...server.h.tg.cardsIn(GROUP_ID), ...server.h.tg.cardsIn(BEK), ...cardsOf(server)]).toEqual([]);
+    expect(de.mutations).toEqual([]);
+  });
+
+  it('deletes nothing when the right ended after the card, before the press or right before the delete', async () => {
+    const { linearClient, de } = banners();
+    const server = await start({ linearClient, register: LED, statuses: [{ chatId: MEMBERS, userId: AMINA, status: 'member' }] });
+    await askToDelete(server, ['OPS-1'], 'delete OPS-1');
+    server.h.tg.setStatus(GROUP_ID, AMINA, 'left');
+    await server.h.press(TG.amina, cardsOf(server)[0]!, 'Delete');
+    expect(de.mutations).toEqual([]);
+
+    server.h.tg.setStatus(GROUP_ID, AMINA, 'member');
+    await askToDelete(server, ['OPS-2'], 'delete OPS-2');
+    afterLine(de, () => server.h.tg.setStatus(GROUP_ID, AMINA, 'left'));
+    await server.h.press(TG.amina, cardsOf(server)[1]!, 'Delete');
+
+    expect(writes(de)).toEqual([LINE, 'Not deleted']);
+    expect(shownNow(server, cardsOf(server)[1]!).text).toBe('You cannot delete this task, ask your executive: Book the hall OPS-2');
+  });
+
+  it('asks which one when several tasks match, also when the model picked one of two with the same name', async () => {
+    const { linearClient } = german([numbered(1, 'Order the banners', amina), numbered(2, 'Order the banners', amina), numbered(3, 'Banners for Berlin', amina)]);
+    const server = await start({ linearClient, register: LED });
+
+    await askToDelete(server, ['banners'], 'delete the banners task');
+    expect(toldModel(server)).toContain('3 of their tasks match');
+    await askToDelete(server, ['OPS-2'], 'delete the task Order the banners');
+    expect(toldModel(server)).toContain('2 of their tasks match');
+    expect(cardsOf(server)).toEqual([]);
+    // The person who names the number gets that one.
+    await askToDelete(server, ['OPS-2'], 'delete OPS-2');
+    expect(cardsOf(server).map((card) => card.text)).toEqual(['Delete "Order the banners"?\n\nOPS-2']);
+  });
+
+  it('holds at most three tasks on a card and counts each, so that the eleventh of the day stays', async () => {
+    const { linearClient, de } = german([1, 2, 3, 4].map((n) => numbered(n, `Stall ${n}`, amina)));
+    const server = await start({ linearClient, register: LED });
+    for (let n = 1; n <= 8; n += 1) await loggedDeletion(server, '2026-11-08T09:00:00.000Z', n);
+
+    await askToDelete(server, ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'], 'delete OPS-1, OPS-2, OPS-3 and OPS-4');
+    expect(cardsOf(server)).toEqual([]);
+    await askToDelete(server, ['OPS-1', 'OPS-2', 'OPS-3'], 'delete OPS-1, OPS-2 and OPS-3');
+    const card = cardsOf(server)[0]!;
+    expect(card.text).toBe('Delete 3 tasks?\n\nStall 1 OPS-1\nStall 2 OPS-2\nStall 3 OPS-3');
+    await server.h.press(TG.amina, card, 'Delete');
+
+    expect(trashedIn(de)).toEqual(['issue-1', 'issue-2']);
+    expect(shownNow(server, card).text).toBe('Deleted: Stall 1 OPS-1\nDeleted: Stall 2 OPS-2\nDaily limit of 10 deletions reached: Stall 3 OPS-3');
+    expect(await counted(server)).toBe(10);
+  });
+
+  it('runs once for a double press, and once when the app and the card delete the same task at once', async () => {
+    const { linearClient, de } = banners();
+    const server = await start({ linearClient, register: LED });
+    await askToDelete(server, ['OPS-1'], 'delete OPS-1');
+    const first = cardsOf(server)[0]!;
+    await Promise.all([server.h.press(TG.amina, first, 'Delete'), server.h.press(TG.amina, first, 'Delete')]);
+    expect(de.mutations.map(({ method }) => method)).toEqual(['addComment', 'deleteIssue']);
+    // After a restart the card's button does nothing, also once the task is back in Linear.
+    await de.restoreIssue('issue-1');
+    const restarted = await createHarness({ register: LED, linearClient, store: server.h.store, world: server.h.tg.world });
+    await restarted.press(TG.amina, first, 'Delete');
+    expect(trashedIn(de)).toEqual([]);
+
+    await askToDelete(server, ['OPS-2'], 'delete OPS-2');
+    const second = cardsOf(server)[1]!;
+    // The app presses after the card's last check and before its delete, and gets every chance to overtake it.
+    let inApp: Promise<unknown> = Promise.resolve();
+    const original = de.deleteIssue.bind(de);
+    de.deleteIssue = async (id, authorize) => {
+      de.deleteIssue = original;
+      await original(id, async () => {
+        const allowed = await authorize!();
+        let admitted = false;
+        server.h.tg.onCall = () => void (admitted = true);
+        inApp = remove(server, 'DE_OPS:issue-2');
+        await vi.waitFor(() => expect(admitted).toBe(true));
+        for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+        return allowed;
+      });
+    };
+    await server.h.press(TG.amina, second, 'Delete');
+    await inApp;
+
+    expect(de.mutations.map(({ method }) => method)).toEqual(['addComment', 'deleteIssue', 'restoreIssue', 'addComment', 'deleteIssue']);
+    expect(de.comments['issue-2']!.map(({ body }) => body)).toEqual([LINE]);
+    expect(await counted(server)).toBe(2);
+    // Gone already: said, with no card.
+    await askToDelete(server, ['OPS-2'], 'delete OPS-2');
+    expect([toldModel(server).includes('It may be deleted already'), cardsOf(server).length]).toEqual([true, 2]);
+  });
+
+  it('names whose parts go with a main task, and leaves it when they are no longer the same', async () => {
+    const { server, de } = await several();
+    await askToDelete(server, ['Hall'], 'delete the whole Hall task');
+    const card = cardsOf(server)[0]!;
+    expect(card.text).toBe('Delete "Hall"?\n\nT-1\n2 parts: Bek, Lola.');
+    // Lola's part goes to somebody else while the card waits.
+    Object.assign(de.issues[2]!, { assigneeId: amina.id, assigneeName: amina.name, assigneeEmail: amina.email });
+    await server.h.press(TG.amina, card, 'Delete');
+
+    expect(de.mutations).toEqual([]);
+    expect(shownNow(server, card).text).toBe('Changed meanwhile, left as it is: Hall T-1');
+  });
+
+  it('says in the app that Undo brought back only a part, and stores what each Undo brought back', async () => {
+    const { server, de } = await several();
+    await askToDelete(server, ['Hall'], 'delete the whole Hall task');
+    const id = idOf(cardsOf(server)[0]!);
+    const listed = async (): Promise<unknown> => {
+      const [, { cards }] = outcome(await call(server, 'changes', {})) as [number, { cards: { id: string; state: string; restored?: string }[] }];
+      return cards.map(({ state, restored }) => ({ state, restored }));
+    };
+    await call(server, 'confirm', { own: id });
+    // Linear gives everything back but Lola's part, once.
+    const third = de.issues[2]!;
+    const restorer = de.restoreIssue.bind(de);
+    let refused = 1;
+    de.restoreIssue = async (issueId, authorize) => {
+      if (issueId === 'issue-3' && refused-- > 0) throw new LinearError('Linear answered HTTP 502', 'HTTP_502');
+      await restorer(issueId, authorize);
+      if (issueId === 'issue-1') Object.assign(third, { trashed: true, archivedAt: '2026-11-08T12:00:00.000Z' });
+    };
+
+    expect(outcome(await call(server, 'confirm', { undo: id }))).toEqual([200, { cards: [{ id, state: 'failed', restored: 'part', undo: true }] }]);
+    expect(await listed()).toEqual([{ state: 'done', restored: 'part' }]);
+
+    const [, { cards }] = outcome(await call(server, 'changes', {})) as [number, { cards: { results: { state: string; sentence: string }[] }[] }];
+    expect(cards[0]!.results.map(({ state, sentence }) => [state, sentence])).toEqual([['done', 'Restored, but not every part (Lola)']]);
+
+    // A second try that fails takes nothing back from what the first brought.
+    const reader = de.getIssueOrRemoved.bind(de);
+    de.getIssueOrRemoved = () => Promise.reject(new LinearError('Linear answered HTTP 502', 'HTTP_502'));
+    expect(outcome(await call(server, 'confirm', { undo: id }))).toEqual([200, { cards: [{ id, state: 'failed', restored: 'part', undo: true }] }]);
+    expect(shownNow(server, cardsOf(server)[0]!).text).toBe('Restored, but not every part (Lola): Hall T-1');
+    de.getIssueOrRemoved = reader;
+
+    await server.h.press(TG.amina, shownNow(server, cardsOf(server)[0]!), 'Undo');
+
+    expect(trashedIn(de)).toEqual([]);
+    expect(await listed()).toEqual([{ state: 'done', restored: 'all' }]);
+    // The app, which has not read that yet, is told so by its own press.
+    expect(outcome(await call(server, 'confirm', { undo: id }))).toEqual([200, { cards: [{ id, state: 'done' }] }]);
+  });
+
+  it('keeps the new Undo after a second press while the first runs, and restores nothing twice', async () => {
+    const { server, de } = await several();
+    await askToDelete(server, ['Hall'], 'delete the whole Hall task');
+    const card = cardsOf(server)[0]!;
+    await server.h.press(TG.amina, card, 'Delete');
+    const deleted = shownNow(server, card);
+    const third = de.issues[2]!;
+    const restorer = de.restoreIssue.bind(de);
+    let refused = 1;
+    let second: Promise<unknown> = Promise.resolve();
+    de.restoreIssue = async (issueId, authorize) => {
+      if (issueId === 'issue-3' && refused-- > 0) throw new LinearError('Linear answered HTTP 502', 'HTTP_502');
+      await restorer(issueId, authorize);
+      if (issueId !== 'issue-1') return;
+      Object.assign(third, { trashed: true, archivedAt: '2026-11-08T12:00:00.000Z' });
+      let answered = false;
+      server.h.tg.onCall = () => void (answered = true);
+      second = server.h.press(TG.amina, deleted, 'Undo');
+      await vi.waitFor(() => expect(answered).toBe(true));
+    };
+
+    // One press at the same moment as the first, and one while the first is bringing the tasks back.
+    await Promise.all([server.h.press(TG.amina, deleted, 'Undo'), server.h.press(TG.amina, deleted, 'Undo')]);
+    await second;
+
+    expect(labels(shownNow(server, card))).toEqual(['Undo']);
+    expect(trashedIn(de)).toEqual(['issue-3']);
+  });
+
+  it('is confirmed on its own card only, and never proposed on forwarded words or by a routine', async () => {
+    const { linearClient, de } = banners();
+    const server = await start({ linearClient, register: LED });
+    await askToDelete(server, ['OPS-1'], 'delete OPS-1');
+    const id = idOf(cardsOf(server)[0]!);
+    expect(outcome(await call(server, 'confirm', { cards: [id] }))).toEqual([200, { cards: [{ id, state: 'refused' }] }]);
+
+    server.h.model.script(tool('delete_task', { tasks: ['OPS-2'] }), text('Done.'));
+    await server.h.send(privateText(TG.amina, 'delete OPS-2', { forward_origin: { type: 'user', sender_user: TG.bek, date: 0 } }));
+    expect(toldModel(server)).toContain('only when the person asks in their own words');
+
+    const dueAt = new Date(server.h.now.value.getTime() - 60_000);
+    await server.h.rawStore.routines.create(AMINA, { title: 'Clean up', text: 'delete OPS-2', days: [1, 2, 3, 4, 5, 6, 7], minuteOfDay: 540, quiet: false, on: true, dueAt }, 'refuse', server.h.now.value);
+    server.h.model.script(tool('delete_task', { tasks: ['OPS-2'] }), text('Done.'));
+    await routineRunner({ answer: { ...server.h.app.answerDeps, botUsername: () => BOT_INFO.username }, delivery: server.h.app.delivery }).tick();
+    expect(toldModel(server)).toContain(SCHEDULED_TURN_REFUSAL);
+
+    expect(cardsOf(server)).toHaveLength(1);
+    expect(de.mutations).toEqual([]);
+  });
+
+  it('proposes no delete for words that say cancel, and one for a task with cancel in its title', async () => {
+    const { linearClient } = german([numbered(1, 'Order the banners', amina), numbered(2, 'Cancel the old booking', amina)]);
+    const server = await start({ linearClient, register: LED });
+
+    await askToDelete(server, ['Order the banners'], 'cancel the task Order the banners');
+    expect(toldModel(server)).toContain('they said cancel');
+    expect(cardsOf(server)).toEqual([]);
+    await askToDelete(server, ['OPS-2'], 'delete the task Cancel the old booking, OPS-2');
+    expect(cardsOf(server).map((card) => card.text)).toEqual(['Delete "Cancel the old booking"?\n\nOPS-2']);
   });
 });

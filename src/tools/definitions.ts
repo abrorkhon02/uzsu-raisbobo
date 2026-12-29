@@ -30,6 +30,8 @@ export const MAX_SCANNED_ISSUES = 500;
 export const MAX_DESCRIPTION_CHARS = 1500;
 export const MAX_COMMENT_CHARS = 2000;
 export const MAX_TITLE_CHARS = 200;
+/** Most tasks one card deletes. */
+export const MAX_DELETE_TASKS = 3;
 /**
  * Longest description of a new issue. The card shows it whole, and with the
  * longest title, names and footer the card stays under Telegram's 4096 characters.
@@ -559,6 +561,11 @@ export const inputSchemas = {
     files: z.array(z.string().trim().min(1).max(200)).max(MAX_QUESTION_FILES * 2).optional(),
   }),
   list_questions: z.object({ question: z.uuid('question must be an id from list_questions').optional() }),
+  remind_about_task: z.object({
+    task: z.string({ error: 'task must be an issue identifier' }).trim().min(1, 'name the task').max(64),
+    people: z.array(z.string().trim().min(1).max(80)).min(1).max(20).optional(),
+    when: z.string().trim().min(1).max(20).optional(),
+  }),
   change_question: z.object({
     question: z.uuid('question must be an id from list_questions'),
     action: z.enum(['close', 'send_again', 'withdraw'], { error: 'action must be close, send_again or withdraw' }),
@@ -593,6 +600,7 @@ export const inputSchemas = {
     quiet: z.boolean({ error: 'quiet must be true or false' }).optional(),
   }),
   list_routines: z.object({}),
+  sticker_switch: z.object({ on: z.boolean({ error: 'on must be true or false' }).optional() }),
   stop_routine: z.object({ name: z.string({ error: 'name must be a string' }).trim().min(1, 'name must not be empty').max(100, 'name is too long') }),
   create_meeting: z.object({
     title: lineText('title', MAX_MEETING_TITLE_CHARS),
@@ -682,6 +690,12 @@ export const inputSchemas = {
       });
     }),
   add_comment: z.object({ identifier, text: blockText('text', MAX_COMMENT_CHARS) }),
+  delete_task: z.object({
+    tasks: z
+      .array(z.string({ error: 'each task must be a string' }).trim().min(1, 'a task must not be empty').max(MAX_TITLE_CHARS), { error: 'tasks must be a list' })
+      .min(1, 'give at least 1 task')
+      .max(MAX_DELETE_TASKS, `one card deletes at most ${MAX_DELETE_TASKS} tasks`),
+  }),
   create_issue: z.object(CREATE_ISSUE_FIELDS),
   status_round: z
     .object({
@@ -734,8 +748,8 @@ export const WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['set_due_date', 'set_
 /** The poll and pin write tools, exec tier only: each posts a card and acts in the chat on the press. */
 export const POLL_WRITE_TOOLS: ReadonlySet<ToolName> = new Set(['create_poll', 'close_poll', 'pin_message', 'unpin_message']);
 
-/** The tools of questions through Rais, for leadership, execs and officers in a private chat or the app. */
-export const QUESTION_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['ask_people', 'list_questions', 'change_question']);
+/** The tools of questions and task reminders through Rais, for leadership, execs and officers in a private chat or the app. */
+export const QUESTION_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['ask_people', 'list_questions', 'change_question', 'remind_about_task']);
 
 /** The reminder tools, both tiers. */
 export const REMINDER_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['set_reminder', 'list_reminders', 'cancel_reminder']);
@@ -759,6 +773,7 @@ const CARD_TOOLS: ReadonlySet<string> = new Set<ToolName>([
   'linear_suspend',
   'linear_reactivate',
   'linear_cancel_invite',
+  'delete_task',
   'save_to_knowledge',
   'forget_message',
   'set_reminder',
@@ -768,6 +783,7 @@ const CARD_TOOLS: ReadonlySet<string> = new Set<ToolName>([
   'cancel_meeting',
   'ask_people',
   'change_question',
+  'remind_about_task',
   'propose_idea',
 ]);
 
@@ -837,6 +853,7 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
   'whats_new',
   'read_google_file',
   'ask_code',
+  'sticker_switch',
 ]);
 
 /** The Linear read tools. */
@@ -867,7 +884,7 @@ export const STATUS_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['status
 export const OFFICER_LINEAR_TOOLS: ReadonlySet<string> = new Set<string>([...LINEAR_READ_TOOLS, ...LINEAR_WRITE_TOOLS, ...STATUS_TOOL_NAMES]);
 
 /** The only tools an officer may run: the member tools plus the Linear tools of their own teams. */
-export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOOLS, ...OFFICER_LINEAR_TOOLS, 'ask_people', 'list_questions', 'change_question']);
+export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOOLS, ...OFFICER_LINEAR_TOOLS, 'ask_people', 'list_questions', 'change_question', 'remind_about_task']);
 
 /**
  * The only tools a follow-up on an answer page is offered and may run: reads answered from the bot's own store and
@@ -888,6 +905,8 @@ export interface ToolFeatures {
   feedback?: boolean;
   /** The details form is on. */
   details?: boolean;
+  /** A sticker pack is configured, so there is a switch for its stickers. */
+  stickers?: boolean;
 }
 
 /**
@@ -895,9 +914,9 @@ export interface ToolFeatures {
  * configured, otherwise search_knowledge over the saved facts alone, then the
  * member memory tools.
  */
-export function memberToolList({ knowledge = false, calendar = false, code = false, ideas = false, feedback = false, details = false }: ToolFeatures = {}): Anthropic.Tool[] {
+export function memberToolList({ knowledge = false, calendar = false, code = false, ideas = false, feedback = false, details = false, stickers = false }: ToolFeatures = {}): Anthropic.Tool[] {
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...POSITION_TOOLS, ...INVITE_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name)), ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...POSITION_TOOLS, ...INVITE_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name)), ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : []), ...(stickers ? STICKER_TOOLS : [])];
 }
 
 /**
@@ -909,12 +928,12 @@ export function memberToolList({ knowledge = false, calendar = false, code = fal
  */
 export function officerToolList({ linked = true, ...features }: ToolFeatures & { linked?: boolean } = {}): Anthropic.Tool[] {
   if (!linked) return [...memberToolList(features), ...QUESTION_TOOLS];
-  const { knowledge = false, calendar = false, code = false, ideas = false, feedback = false, details = false } = features;
+  const { knowledge = false, calendar = false, code = false, ideas = false, feedback = false, details = false, stickers = false } = features;
   const linear = TOOLS.filter((tool) => OFFICER_LINEAR_TOOLS.has(tool.name)).map((tool) =>
     tool.name === 'linear_batch' ? { ...tool, description: tool.description!.replace(EXEC_BATCH_LIMIT, OFFICER_BATCH_LIMIT) } : tool,
   );
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...POSITION_TOOLS, ...INVITE_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name)), ...REMINDER_TOOLS, ...QUESTION_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...POSITION_TOOLS, ...INVITE_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name)), ...REMINDER_TOOLS, ...QUESTION_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : []), ...(stickers ? STICKER_TOOLS : [])];
 }
 
 const identifierProperty = {
@@ -1161,6 +1180,15 @@ export const TOOLS: Anthropic.Tool[] = [
         text: { type: 'string', maxLength: MAX_COMMENT_CHARS, description: 'The comment, as the asker would write it, never a report about them such as "the user wants".' },
       },
       required: ['identifier', 'text'],
+    },
+  },
+  {
+    name: 'delete_task',
+    description: `Propose deleting Linear tasks, to Linear's trash, on a card with Delete and Cancel. Only when the person asks to delete or remove a task. "Cancel the task" is the state canceled (set_state), never this; when their words could mean either, offer canceling. For each task give its key when they wrote it or exactly one lookup result is meant, else the words of its title as they said them, without words such as "task". When several of their tasks match, ask which one and never pick one yourself. Only their own tasks, for leadership of the country, asked in the private chat or the app. Never for somebody else who asked. At most ${MAX_DELETE_TASKS} tasks on one card: put all of them in one call. ${CONFIRM_NOTE}`,
+    input_schema: {
+      type: 'object',
+      properties: { tasks: { type: 'array', items: { type: 'string', maxLength: MAX_TITLE_CHARS }, minItems: 1, maxItems: MAX_DELETE_TASKS, description: 'Each a key such as OPS-12, or WORKSPACE:KEY, or the words of the title.' } },
+      required: ['tasks'],
     },
   },
   {
@@ -1621,6 +1649,15 @@ export const QUESTION_TOOLS: Anthropic.Tool[] = [
       required: ['question', 'action'],
     },
   },
+  {
+    name: 'remind_about_task',
+    description: 'Have Rais remind the person a task is assigned to, as a card the asker presses Do it on; "remind Timur of the poster tomorrow at 10", or the asker themselves of a task. Use it for a reminder about a Linear task, never set_reminder or ask_people. task is the issue identifier; look it up first when the person names the task in words. people is set only for a task for several people when not all of them are meant, the names as the asker gave them. when is "now" (the default) or the date and time the person means on their own clock as YYYY-MM-DD HH:MM, without converting time zones; a day without a time is 09:00. At most 60 days ahead. Rais sends between 8 and 21 of the receiver, at most one reminder of a task a day, and only downwards or on the same level. When it is refused, say why in the words of the result and offer what it names. Nothing is set before the press, so never say they were reminded, and write nothing about the card after calling. list_reminders shows what is waiting and cancel_reminder takes one back.',
+    input_schema: {
+      type: 'object',
+      properties: { task: { type: 'string' }, people: { type: 'array', items: { type: 'string' } }, when: { type: 'string', description: '"now" or YYYY-MM-DD HH:MM.' } },
+      required: ['task'],
+    },
+  },
 ];
 
 const POSITION_COUNTRY = { type: 'string', enum: [...POSITION_COUNTRIES] };
@@ -1690,7 +1727,7 @@ export const LEAVING_TOOLS: Anthropic.Tool[] = [
 export const IDEA_TOOLS: Anthropic.Tool[] = [
   {
     name: 'propose_idea',
-    description: `Offer the asker to send an idea, a fault or a report to the developer, as a card they press. This is the one way to reach the developer, so never say you cannot reach them. Call it whenever they ask you to send, pass on or report something to the developer, and whenever they ask you to do something no tool of yours does, errands included (book a train, order food, call someone), also when you can name a website or a person for it; never for a question you can answer or a request refused by policy (code, secrets, access). Call it once per request. kind: idea for a wish or a missing feature, fault for something that is broken or wrong, report for anything else they want the developer to know, such as a summary of what happened or an account that is not connected. Title and summary are what the person wrote or asked you to send, written as they would say it, in their language; a summary they ask for tells their own request and what became of it. Never pass on other people's words. Title at most ${MAX_IDEA_TITLE_CHARS} characters. Summary one or two short sentences, at most ${MAX_IDEA_SUMMARY_CHARS} characters. Never "the user", "the bot" or "tool". Example: kind idea, title "Delete tasks from chat", summary "I want to delete a Linear task by asking Rais, with a card to confirm." No personal data beyond what the asker wrote.`,
+    description: `Offer the asker to send an idea, a fault or a report to the developer, as a card they press. This is the one way to reach the developer, so never say you cannot reach them. Call it whenever they ask you to send, pass on or report something to the developer, and whenever they ask you to do something no tool of yours does, errands included (book a train, order food, call someone), also when you can name a website or a person for it; never for a question you can answer or a request refused by policy (code, secrets, access). Call it once per request. kind: idea for a wish or a missing feature, fault for something that is broken or wrong, report for anything else they want the developer to know, such as a summary of what happened or an account that is not connected. Title and summary are what the person wrote or asked you to send, written as they would say it, in their language; a summary they ask for tells their own request and what became of it. Never pass on other people's words. Title at most ${MAX_IDEA_TITLE_CHARS} characters. Summary one or two short sentences, at most ${MAX_IDEA_SUMMARY_CHARS} characters. Never "the user", "the bot" or "tool". Example: kind idea, title "Move a task to another team", summary "I want to move a Linear task to another team by asking Rais, with a card to confirm." No personal data beyond what the asker wrote.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -1757,12 +1794,12 @@ export const REMINDER_TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'list_reminders',
-    description: 'The active reminders the person may see: their own, and for leadership also those set in this chat. Each has a short id, text, Berlin time and repeat.',
+    description: 'The active reminders the person may see: their own, and for leadership also those set in this chat. Each has a short id, text, Berlin time and repeat. In a private chat task_reminders are the reminders of tasks they asked Rais to send that still wait.',
     input_schema: { type: 'object', properties: {} },
   },
   {
     name: 'cancel_reminder',
-    description: 'Cancel an active reminder from list_reminders, by its short id or part of its text. A member cancels only their own; leadership also any reminder of this chat. Nothing is deleted from the chat.',
+    description: 'Cancel an active reminder from list_reminders, a waiting task reminder included, by its short id or part of its text. A member cancels only their own; leadership also any reminder of this chat. Nothing is deleted from the chat.',
     input_schema: {
       type: 'object',
       properties: { reminder: { type: 'string', maxLength: MAX_REMINDER_TEXT_CHARS, description: 'The short id, or part of the text.' } },
@@ -1829,6 +1866,15 @@ export const NOTE_TOOLS: Anthropic.Tool[] = [
 /** How a meeting invitee may be given, shared by create_meeting and update_meeting. */
 const INVITEE_ENTRY =
   'Each entry is an email address, a full name from the people register, a Telegram @username, "me" for the person asking, "group:UK leadership" or "group:DE leadership" for that branch\'s leadership and the chairperson (pass it as it stands when they name the group, never the people you take to be in it), "chat:this" for the members of this group chat, or "chat:<chat title>" for a chat the person is in ("chat:<id of a picked group>" works too). Rais finds the emails in the register; a name that matches several people, nobody, or someone without an email refuses the whole list and names the problem, so ask the person with the reason the tool gives.';
+
+/** The switch "Stickers from Rais" of the asker, every tier; offered only with a configured pack. */
+export const STICKER_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'sticker_switch',
+    description: 'The switch of the stickers you send this person on your own, the same one as in Settings. Leave on out to read it ("do you send me stickers?"), false to stop them ("no more stickers"), true to start them again ("stickers again"). Only their own, only in the private chat with you or a chat of the app.',
+    input_schema: { type: 'object', properties: { on: { type: 'boolean', description: 'What they want; leave out to read it.' } } },
+  },
+];
 
 /**
  * Meetings in Google Calendar, every tier, offered only while the calendar is on. Rais is the organizer of each one. A
@@ -1947,7 +1993,7 @@ function knowledgeTools(notion: boolean): Anthropic.Tool[] {
  * read in this chat. The same configuration always gets the same list, in the
  * same order, so the tool block stays cacheable.
  */
-export function toolList({ knowledge = false, mail = [], calendar = false, code = false, ideas = false, feedback = false, details = false }: ToolFeatures & { mail?: readonly string[] } = {}): Anthropic.Tool[] {
-  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...ROUTINE_TOOLS, ...QUESTION_TOOLS, ...POSITION_TOOLS, ...INVITE_TOOLS, ...LEAVING_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? [...OWN_DETAILS_TOOLS, ...MISSING_DETAILS_TOOLS] : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+export function toolList({ knowledge = false, mail = [], calendar = false, code = false, ideas = false, feedback = false, details = false, stickers = false }: ToolFeatures & { mail?: readonly string[] } = {}): Anthropic.Tool[] {
+  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...ROUTINE_TOOLS, ...QUESTION_TOOLS, ...POSITION_TOOLS, ...INVITE_TOOLS, ...LEAVING_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? [...OWN_DETAILS_TOOLS, ...MISSING_DETAILS_TOOLS] : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : []), ...(stickers ? STICKER_TOOLS : [])];
   return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }

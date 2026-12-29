@@ -292,6 +292,27 @@ describe('the claimant’s own card', () => {
     expect(await seen(null)).toEqual([]);
   });
 
+  it('says that a place was confirmed in one opening of the app, and keeps only the moment of it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-03-11T09:00:00.000Z') });
+    const lasting = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => lasting.get(key) ?? null, setItem: (key: string, value: string) => lasting.set(key, value), removeItem: (key: string) => lasting.delete(key) });
+    const open = async (at: string): Promise<string[]> => {
+      const own = { state: 'confirmed', place: 'Finance officer · Germany', by: LENA, adjusted: false, at };
+      const page = await app({ '/api/chat/positions': () => ok(shown({ own })) });
+      // Read and drawn once more: it stays while the app is open.
+      await page.telegram('activated');
+      expect(calls(page, '/api/chat/positions').length).toBeGreaterThan(1);
+      return cards(page).flatMap((one) => texts(one, '.ktitle'));
+    };
+
+    expect(await open('2026-03-11T08:00:00.000Z')).toEqual(['Confirmed']);
+    expect(await open('2026-03-11T08:00:00.000Z')).toEqual([]);
+    expect(await open('2026-03-11T08:30:00.000Z')).toEqual(['Confirmed']);
+    // An earlier one that stands again, once the later position has ended, was news already.
+    expect(await open('2026-03-11T08:00:00.000Z')).toEqual([]);
+    expect([...lasting]).toEqual([['rais.position.seen', '2026-03-11T08:30:00.000Z']]);
+  });
+
   it('asks for a position with a button that opens the form, and keeps asking while the app is open', async () => {
     let ask = true;
     const page = await app({ '/api/chat/positions': () => ok(shown({ ask })) });

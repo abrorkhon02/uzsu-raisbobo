@@ -11,6 +11,7 @@ export function nextDecks(decks: ChatDeck[], listed: (ChatCard | ChatBareCard | 
 export function underChange(decks: ChatDeck[], typed: Set<string>, sent: Set<string>): ChatDeck[];
 export function changeCards(decks: ChatDeck[], ids: string[], change: (item: ChatCardItem) => ChatCardItem): ChatDeck[];
 export function answeredCards(decks: ChatDeck[], ids: string[], results: unknown, lost?: boolean): ChatDeck[];
+export function undoneCards(decks: ChatDeck[], id: string, result: { state: string; undo?: boolean; restored?: 'part' } | undefined): ChatDeck[];
 export function seenCards(decks: ChatDeck[]): ChatDeck[];
 export function cardsBusy(decks: ChatDeck[]): boolean;
 export function pressable(item: ChatCardItem): boolean;

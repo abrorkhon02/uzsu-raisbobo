@@ -508,6 +508,7 @@ html[data-scheme="dark"] .qpop{--accent:#2f2f2f;--on-accent:#ededed;box-shadow:0
   .turn .places dt{max-width:none}
   .turn .places dt:not(:first-child),.turn .places dd.aside{margin-top:10px}
 }
+.ui .turn .btns .takeback{display:flex;align-items:center;justify-content:center;gap:var(--s2)}
 .ui .turn .yes.danger{background:var(--danger);color:var(--on-danger)}
 .turn .kard .yes.danger[aria-busy="true"]::after{border-color:var(--on-danger);border-right-color:transparent}
 /* what was chosen for a step that waits for the others */
@@ -1530,6 +1531,12 @@ html[data-scheme="dark"] .ui{--tk-progress:#f0b04d;--tk-review:#6cc48a;--tk-todo
 .ta-daterow:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
 .ui .ta-date{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer}
 .ui .ta-date::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+/* The time of a reminder stands open in its row. */
+.ui .ta-timerow{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px}
+.ui .ta-timerow .ta-date{position:static;flex:1;min-width:0;height:34px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--text);font:500 16px/22px var(--sans);opacity:1}
+.ui .ta-timerow .ta-date::-webkit-calendar-picker-indicator{position:static;width:auto;height:auto}
+.ui :is(.ta-menu,.ta-sub) .ta-timerow{gap:10px;min-height:40px;padding:0 8px}
+.ui :is(.ta-menu,.ta-sub) .ta-timerow .ta-date{height:30px;font-size:14px}
 .ta-none{padding:8px 12px;color:var(--muted);font:400 14px/20px var(--sans)}
 .ta-fail{display:grid;justify-items:center;gap:12px;padding:12px;font:500 14px/20px var(--sans);text-align:center}
 .ui .ta-fail p{margin:0}
