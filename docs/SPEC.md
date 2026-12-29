@@ -3326,7 +3326,7 @@ Rais sends stickers of his own pack at fixed moments that code decides, never th
 - `peek`: once, after the private word that a newly confirmed person, known to no file and with no earlier position, has their position.
 - `reminder`, `sleeping`, `thinking` and `no_connection` are reserved.
 
-A sticker follows only the message with the result, once that has arrived, silently and without replying to it. It never follows a task that was overdue, a task already done, a press that failed or a confirmation card. At most one a Berlin day goes to a chat and at most one is caused by a person, kept in the database. The switch "Stickers from Rais" in Settings, on by default, counts for private chats and for groups. A send that Telegram refuses (stickers forbidden in a group, the bot blocked, an unknown file) is logged once with its cause and never repeated.
+A sticker follows only the message with the result, once that has arrived, silently and without replying to it. It never follows a task that was overdue, a task already done, a press that failed or a confirmation card. At most one a Berlin day goes to a chat and at most one is caused by a person, kept in the database. The switch "Stickers from Rais" in Settings, on by default, counts for private chats and for groups. The same switch is read and set by asking Rais (`sticker_switch`, every tier, without a card, only while a sticker is configured): only in the main private chat or a chat of the app, and it changes only on the person's own words, not in a turn with a file, a mail or words of others. A send that Telegram refuses (stickers forbidden in a group, the bot blocked, an unknown file) is logged once with its cause and never repeated.
 
 ## Polls and pins
 

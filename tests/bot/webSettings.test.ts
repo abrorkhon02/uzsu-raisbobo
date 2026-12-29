@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Started } from '../helpers/chatWeb';
-import { TG } from '../helpers/harness';
+import { text, tool } from '../helpers/fakeModel';
+import { GROUP_ID, TG } from '../helpers/harness';
+import { BOT_MENTION, groupText, privateText } from '../helpers/telegram';
 import { AMINA, BEK, call, MEMBER, outcome, register, start } from '../helpers/webConversations';
 import { amina, task, workspaces } from '../helpers/webTasks';
 
@@ -68,5 +70,44 @@ describe('the switch Stickers from Rais', () => {
     const server = await start();
 
     expect(await shown(server)).toBeUndefined();
+  });
+
+  /** A message the model answers with one sticker_switch call; gives back what that call told the model. */
+  const said = async ({ h }: Started, update: Parameters<Started['h']['send']>[0], input: object): Promise<unknown> => {
+    const before = h.model.requests.length;
+    h.model.script(tool('sticker_switch', input), text('Done.'));
+    await h.send(update);
+    return JSON.parse(h.model.toolResults(before + 1)[0]!.content as string);
+  };
+
+  it('is read and set in the private chat, for the person asking and nobody else', async () => {
+    const server = await start({ stickers });
+
+    expect(await said(server, privateText(TG.stranger, 'no more stickers'), { on: false })).toEqual({ on: false });
+    expect([await shown(server, MEMBER), await shown(server)]).toEqual([false, true]);
+    expect(await said(server, privateText(TG.stranger, 'do you send me stickers?'), {})).toEqual({ on: false });
+
+    await said(server, privateText(TG.amina, 'no more stickers'), { on: false });
+    await said(server, privateText(TG.amina, 'stickers again'), { on: true });
+    expect([await shown(server), await shown(server, MEMBER)]).toEqual([true, false]);
+  });
+
+  it.each([
+    ['in a group', groupText(TG.amina, GROUP_ID, `${BOT_MENTION} no more stickers`), 'only in the main private chat'],
+    ['on words somebody else wrote', privateText(TG.amina, 'no more stickers', { forward_origin: { type: 'hidden_user', sender_user_name: 'Somebody', date: 1_794_000_000 } }), 'words of others'],
+  ])('stays as it is when asked %s', async (_, update, why) => {
+    const server = await start({ stickers });
+
+    const { error } = (await said(server, update, { on: false })) as { error: string };
+    expect(error).toContain(why);
+    expect(await server.h.rawStore.stickers.isOff(AMINA)).toBe(false);
+  });
+
+  it('is neither offered nor set in the chat without a pack', async () => {
+    const server = await start();
+
+    expect(await said(server, privateText(TG.amina, 'no more stickers'), { on: false })).toEqual({ error: 'This tool is not available here.' });
+    expect(server.h.model.requests[0]!.tools!.map((each) => ('name' in each ? each.name : ''))).not.toContain('sticker_switch');
+    expect(await server.h.rawStore.stickers.isOff(AMINA)).toBe(false);
   });
 });

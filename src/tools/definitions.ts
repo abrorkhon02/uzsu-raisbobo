@@ -584,6 +584,7 @@ export const inputSchemas = {
     quiet: z.boolean({ error: 'quiet must be true or false' }).optional(),
   }),
   list_routines: z.object({}),
+  sticker_switch: z.object({ on: z.boolean({ error: 'on must be true or false' }).optional() }),
   stop_routine: z.object({ name: z.string({ error: 'name must be a string' }).trim().min(1, 'name must not be empty').max(100, 'name is too long') }),
   create_meeting: z.object({
     title: lineText('title', MAX_MEETING_TITLE_CHARS),
@@ -828,6 +829,7 @@ export const MEMBER_TOOLS: ReadonlySet<string> = new Set<ToolName>([
   'whats_new',
   'read_google_file',
   'ask_code',
+  'sticker_switch',
 ]);
 
 /** The Linear read tools. */
@@ -879,6 +881,8 @@ export interface ToolFeatures {
   feedback?: boolean;
   /** The details form is on. */
   details?: boolean;
+  /** A sticker pack is configured, so there is a switch for its stickers. */
+  stickers?: boolean;
 }
 
 /**
@@ -886,9 +890,9 @@ export interface ToolFeatures {
  * configured, otherwise search_knowledge over the saved facts alone, then the
  * member memory tools.
  */
-export function memberToolList({ knowledge = false, calendar = false, code = false, ideas = false, feedback = false, details = false }: ToolFeatures = {}): Anthropic.Tool[] {
+export function memberToolList({ knowledge = false, calendar = false, code = false, ideas = false, feedback = false, details = false, stickers = false }: ToolFeatures = {}): Anthropic.Tool[] {
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...POSITION_TOOLS, ...INVITE_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name)), ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+  return [...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...POSITION_TOOLS, ...INVITE_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name)), ...REMINDER_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : []), ...(stickers ? STICKER_TOOLS : [])];
 }
 
 /**
@@ -900,12 +904,12 @@ export function memberToolList({ knowledge = false, calendar = false, code = fal
  */
 export function officerToolList({ linked = true, ...features }: ToolFeatures & { linked?: boolean } = {}): Anthropic.Tool[] {
   if (!linked) return [...memberToolList(features), ...QUESTION_TOOLS];
-  const { knowledge = false, calendar = false, code = false, ideas = false, feedback = false, details = false } = features;
+  const { knowledge = false, calendar = false, code = false, ideas = false, feedback = false, details = false, stickers = false } = features;
   const linear = TOOLS.filter((tool) => OFFICER_LINEAR_TOOLS.has(tool.name)).map((tool) =>
     tool.name === 'linear_batch' ? { ...tool, description: tool.description!.replace(EXEC_BATCH_LIMIT, OFFICER_BATCH_LIMIT) } : tool,
   );
   const memory = MEMORY_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name));
-  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...POSITION_TOOLS, ...INVITE_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name)), ...REMINDER_TOOLS, ...QUESTION_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+  return [...linear, ...knowledgeTools(knowledge).filter((tool) => MEMBER_TOOLS.has(tool.name)), ...memory, ...POSITION_TOOLS, ...INVITE_TOOLS.filter((tool) => MEMBER_TOOLS.has(tool.name)), ...REMINDER_TOOLS, ...QUESTION_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? OWN_DETAILS_TOOLS : []), ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : []), ...(stickers ? STICKER_TOOLS : [])];
 }
 
 const identifierProperty = {
@@ -1805,6 +1809,15 @@ export const NOTE_TOOLS: Anthropic.Tool[] = [
 const INVITEE_ENTRY =
   'Each entry is an email address, a full name from the people register, a Telegram @username, "me" for the person asking, "group:UK leadership" or "group:DE leadership" for that branch\'s leadership and the chairperson (pass it as it stands when they name the group, never the people you take to be in it), "chat:this" for the members of this group chat, or "chat:<chat title>" for a chat the person is in ("chat:<id of a picked group>" works too). Rais finds the emails in the register; a name that matches several people, nobody, or someone without an email refuses the whole list and names the problem, so ask the person with the reason the tool gives.';
 
+/** The switch "Stickers from Rais" of the asker, every tier; offered only with a configured pack. */
+export const STICKER_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'sticker_switch',
+    description: 'The switch of the stickers you send this person on your own, the same one as in Settings. Leave on out to read it ("do you send me stickers?"), false to stop them ("no more stickers"), true to start them again ("stickers again"). Only their own, only in the private chat with you or a chat of the app.',
+    input_schema: { type: 'object', properties: { on: { type: 'boolean', description: 'What they want; leave out to read it.' } } },
+  },
+];
+
 /**
  * Meetings in Google Calendar, every tier, offered only while the calendar is on. Rais is the organizer of each one. A
  * meeting gets a new Meet link with open access, or carries a room that already exists, whose access stays as it is. A write posts a confirmation card; nothing changes in Google until the
@@ -1922,7 +1935,7 @@ function knowledgeTools(notion: boolean): Anthropic.Tool[] {
  * read in this chat. The same configuration always gets the same list, in the
  * same order, so the tool block stays cacheable.
  */
-export function toolList({ knowledge = false, mail = [], calendar = false, code = false, ideas = false, feedback = false, details = false }: ToolFeatures & { mail?: readonly string[] } = {}): Anthropic.Tool[] {
-  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...ROUTINE_TOOLS, ...QUESTION_TOOLS, ...POSITION_TOOLS, ...INVITE_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? [...OWN_DETAILS_TOOLS, ...MISSING_DETAILS_TOOLS] : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : [])];
+export function toolList({ knowledge = false, mail = [], calendar = false, code = false, ideas = false, feedback = false, details = false, stickers = false }: ToolFeatures & { mail?: readonly string[] } = {}): Anthropic.Tool[] {
+  const base = [...TOOLS, ...knowledgeTools(knowledge), ...MEMORY_TOOLS, ...PEOPLE_TOOLS, ...(knowledge ? NOTION_EDIT_TOOLS : []), ...POLL_TOOLS, ...REMINDER_TOOLS, ...ROUTINE_TOOLS, ...QUESTION_TOOLS, ...POSITION_TOOLS, ...INVITE_TOOLS, ...(ideas ? IDEA_TOOLS : []), ...(feedback ? FEEDBACK_TOOLS : []), ...(details ? [...OWN_DETAILS_TOOLS, ...MISSING_DETAILS_TOOLS] : []), ...WHATS_NEW_TOOLS, ...GOOGLE_FILE_TOOLS, ...(calendar ? MEETING_TOOLS : []), ...(code ? CODE_TOOLS : []), ...(stickers ? STICKER_TOOLS : [])];
   return mail.length === 0 ? base : [...base, ...mailTools(mail)];
 }
