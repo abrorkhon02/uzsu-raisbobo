@@ -72,7 +72,8 @@ import { PeopleReader } from './positions/reader';
 import { PositionService } from './positions/service';
 import { InviteDesk } from './positions/inviteDesk';
 import { InviteService } from './positions/inviteService';
-import { GroupLeavings, type AskLeft } from './positions/groupLeavings';
+import { GroupLeavings } from './positions/groupLeavings';
+import { askLeftOver, groupLeavingsComposer } from './positions/groupLeavingTelegram';
 import { Leaving } from './positions/leaving';
 import { LeavingLinear } from './positions/leavingLinear';
 import { LeavingRights } from './positions/leavingRights';
@@ -204,8 +205,8 @@ export interface AppOptions {
   feedback?: FeedbackOptions;
   /** The recaps of what was asked in the Mini App; they exist only with this and `pages`. */
   recaps?: PrismaRecapStore;
-  /** Sends the question whether somebody who left a group has left UzSU; without it nobody is asked. */
-  askLeft?: AskLeft;
+  /** Asks whoever is above whether somebody who left a group has left UzSU; off until its button "Left" opens the card of a leaving. */
+  askLeft?: boolean;
   /** Answer pages: the public host and the Mini App short name; absent when the pages are off. */
   pages?: { origin: string; shortName?: string };
   /** False switches the details form's rule, note, greeting and tools off; the pages stay. */
@@ -232,7 +233,7 @@ export interface App {
   invites: InviteService;
   /** Ends everything of somebody who leaves UzSU, step by step, and takes it back within a day. */
   leaving: Leaving;
-  /** Asks whoever is above when somebody with a position left a group; null without `askLeft`. */
+  /** Asks whoever is above when somebody with a position left a group; null while `askLeft` is off. */
   groupLeavings: GroupLeavings | null;
   /** Reads the positions again, then deletes the pictures of those whose last position has ended. */
   positionsTick: () => Promise<void>;
@@ -609,9 +610,9 @@ export function createApp(options: AppOptions): App {
     logger,
   });
   const groupLeavings =
-    options.askLeft === undefined
+    options.askLeft !== true
       ? null
-      : new GroupLeavings({ store: options.store.groupLeavings, positions, rights: leavingRights, leaving, groups, known: () => register.groups, execs: () => register.exec, owner: register.owner, ask: options.askLeft, clock, logger });
+      : new GroupLeavings({ store: options.store.groupLeavings, positions, rights: leavingRights, leaving, groups, known: () => register.groups, execs: () => register.exec, owner: register.owner, ask: askLeftOver({ api: bot.api, nameOf: (userId) => questions.nameOf(userId), logger }), clock, logger });
   const structure = new PeopleReader({ store: options.store, positions, people: options.people, groups: register.groups, departments: options.departments ?? null, owner: register.owner, access, api: bot.api, botToken: options.token, clock, logger });
   const positionsTick = async (): Promise<void> => {
     await positions.refresh();
@@ -742,6 +743,7 @@ export function createApp(options: AppOptions): App {
   const memberQuestions = doorOptions !== undefined && register.on && register.groups.find((group) => group.chatId === doorOptions.memberChatId)?.kind === 'members';
   // Ahead of whatever keeps or reads a message: a reply to a card about a claim brings the card along, and with it an address.
   bot.use(positionsComposer({ service: positionService, invites, logger }));
+  if (groupLeavings !== null) bot.use(groupLeavingsComposer({ groupLeavings, logger }));
   // Before every handler that answers or swallows an update: the door drops edits in the member chat, so storing comes first.
   // Ahead of the recorder too: what is written for a feedback case is not kept in chat memory.
   if (feedback !== null) bot.use(feedback.chat.composer());

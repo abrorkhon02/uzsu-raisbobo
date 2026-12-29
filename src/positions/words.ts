@@ -28,6 +28,8 @@ export const positionCopy = {
   join: 'Join',
   linkLinear: 'Link Linear',
   notThem: 'Not them',
+  left: 'Left',
+  stillHere: 'Still here',
 } as const;
 
 /** A place without its country. The rank always stands beside a title somebody typed, so that no title hides what is confirmed. */
@@ -177,6 +179,9 @@ export const joinedAsClaim = (card: CardPerson, offered: boolean): string =>
   `${head(card)}\n\n${offered ? 'Joined with your invite' : 'Joined with another place'}, waits to be confirmed\n${telegramRow(card)}`;
 
 export const linkStays = (name: string): string => `The Linear link of ${escapeHtml(singleLine(name))} stays, please look.`;
+
+/** The one question to whoever is above somebody who left a group. */
+export const hasLeftText = (name: string): string => `Has ${escapeHtml(singleLine(name))} left UzSU?`;
 
 /** What the other side of a question reads once the person left: `asker` waited for their answer, `asked` was to give one. `back`: they are in UzSU again, the question stays closed. */
 export const leftQuestionText = (name: string, as: 'asker' | 'asked', back: boolean): string => {

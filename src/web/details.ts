@@ -2,6 +2,7 @@ import type { AnswerTurnDeps } from '../bot/answerTurn';
 import { checkEmails } from '../calendar/meetings';
 import type { PositionAsked } from '../positions/desk';
 import type { InviteOpened, InviteTaken } from '../positions/inviteDesk';
+import { mayChat } from '../positions/inviteService';
 import { MAX_POSITION_TITLE_CHARS, POSITION_COUNTRIES, POSITION_TEAMS, type Place, type PositionCountry, type TitledPlace } from '../positions/types';
 import { COUNTRY_NAMES, heldText, inviteGone, inviteOften, LEADERSHIP_TITLES, oftenText, placeWords, refusedText, waitingText } from '../positions/words';
 import { hasNoAt } from '../register/fields';
@@ -99,7 +100,7 @@ async function claimed({ positionService }: Pick<AnswerTurnDeps, 'positionServic
   }
 }
 
-type InviteDeps = Pick<AnswerTurnDeps, 'details' | 'store' | 'invites'>;
+type InviteDeps = Pick<AnswerTurnDeps, 'access' | 'details' | 'store' | 'invites'>;
 
 /** What the form opens with: what the person typed before, else their register entry. */
 async function openedWith(store: AnswerTurnDeps['store'], userId: number): Promise<{ name: string; email: string; position: string; saved: boolean }> {
@@ -111,14 +112,14 @@ async function openedWith(store: AnswerTurnDeps['store'], userId: number): Promi
 }
 
 /** Every answer about an invite that is not the form itself. */
-async function inviteAnswer({ invites }: InviteDeps, userId: number, met: Exclude<InviteOpened, { outcome: 'good' }> | InviteTaken | { outcome: 'often' }): Promise<Record<string, unknown>> {
+async function inviteAnswer({ access, invites }: InviteDeps, userId: number, met: Exclude<InviteOpened, { outcome: 'good' }> | InviteTaken | { outcome: 'often' }): Promise<Record<string, unknown>> {
   switch (met.outcome) {
     case 'joined':
     case 'claimed':
     case 'yours':
       return { ...(await invites.standing(userId, met)) };
     case 'held':
-      return { state: 'held', text: heldText };
+      return { state: 'held', text: heldText, chat: await mayChat(access, userId) };
     case 'often':
       return { state: 'often', text: inviteOften };
     case 'bad':

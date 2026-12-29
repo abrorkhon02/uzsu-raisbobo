@@ -12,7 +12,7 @@ import type { InviteForm, PositionInvite } from './invites';
 import { resulting } from './link';
 import type { PositionService } from './service';
 import type { GroupButton, TeamGroups } from './teamGroups';
-import type { PositionCountry, TitledPlace } from './types';
+import type { Position, PositionCountry, TitledPlace } from './types';
 import { addsYouText, firstName, greetingText, inviteGone, inviteOften, joinedWords, joinText, linkStays, positionCopy, waitingText, writeTo } from './words';
 
 /** This many codes one person may try within the window, right ones too. */
@@ -23,7 +23,7 @@ export interface InviteServiceDeps {
   store: Pick<Store, 'positions' | 'positionInvites' | 'positionRequests' | 'getMemberDetails'>;
   desk: InviteDesk;
   positions: Pick<PositionService, 'own' | 'holding' | 'soon'>;
-  groups: Pick<TeamGroups, 'link' | 'button' | 'isIn' | 'revoke'>;
+  groups: Pick<TeamGroups, 'link' | 'button' | 'isIn' | 'revoke' | 'standing'>;
   access: Pick<Access, 'freshTier'>;
   api: Pick<Api, 'sendMessage' | 'getChatMember' | 'getChat'>;
   nameOf: (userId: number) => Promise<string>;
@@ -52,15 +52,14 @@ export interface InviteShare {
  * Where somebody stands who took an invite. `adds`: who lets them into the team, for one who has no way in by
  * themselves. `chat`: whether the chat is open to them.
  */
-export type InviteStanding = { state: 'joined'; text: string; group: GroupButton | null; adds: string | null } | { state: 'waiting'; by: { name: string; role: string | null }[]; text: string; chat: boolean };
+export type InviteStanding = { state: 'joined'; text: string; group: GroupButton | null; adds: string | null; chat: boolean } | { state: 'waiting'; by: { name: string; role: string | null }[]; text: string; chat: boolean };
 
 /** Whether the chat is open to this person now; a tier that cannot be read is none. */
-const mayChat = async (access: Pick<Access, 'freshTier'>, userId: number): Promise<boolean> => (await access.freshTier(userId)).kind !== 'none';
+export const mayChat = async (access: Pick<Access, 'freshTier'>, userId: number): Promise<boolean> => (await access.freshTier(userId)).kind !== 'none';
 
-/** The line for whoever joined and cannot open the chat yet; null for one who can. */
-export async function addsLine({ access, nameOf }: Pick<InviteServiceDeps, 'access' | 'nameOf'>, userId: number, inviter: number, place: TitledPlace): Promise<string | null> {
-  if (await mayChat(access, userId)) return null;
-  const name = await nameOf(inviter);
+/** The line for whoever joined, is not in the group and cannot open the chat yet: `by` gave them the position. */
+export async function addsLine({ nameOf }: Pick<InviteServiceDeps, 'nameOf'>, by: number, place: TitledPlace): Promise<string> {
+  const name = await nameOf(by);
   return addsYouText(name === questionCopy.someone ? null : name, place);
 }
 
@@ -120,11 +119,14 @@ export class InviteService {
     return taken;
   }
 
-  async standing(userId: number, { inviteId, position }: { inviteId: string; position: TitledPlace & { state: string } }): Promise<InviteStanding> {
+  async standing(userId: number, { inviteId, position }: { inviteId: string; position: TitledPlace & Pick<Position, 'state' | 'decidedBy'> }): Promise<InviteStanding> {
     if (position.state === 'confirmed') {
+      const { access, groups, store } = this.deps;
       const group = await this.wayIn(userId, inviteId);
-      const invite = group === null ? await this.deps.store.positionInvites.find(inviteId) : null;
-      return { state: 'joined', text: joinedWords(position), group, adds: invite === null ? null : await addsLine(this.deps, userId, invite.inviter, position) };
+      const chat = await mayChat(access, userId);
+      const added = group !== null || chat || (await groups.standing(position, userId)) === 'in';
+      const by = added ? null : (position.decidedBy ?? (await store.positionInvites.find(inviteId))?.inviter ?? null);
+      return { state: 'joined', text: joinedWords(position), group, adds: by === null ? null : await addsLine(this.deps, by, position), chat };
     }
     const own = await this.deps.positions.own(userId);
     const by = own?.state === 'claimed' ? own.by : [];

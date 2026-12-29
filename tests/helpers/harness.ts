@@ -18,7 +18,6 @@ import type { Mailbox } from '../../src/mail/config';
 import type { MailClient } from '../../src/mail/types';
 import type { Transcriber } from '../../src/model/transcribe';
 import { People, type Person } from '../../src/people';
-import type { AskLeft } from '../../src/positions/groupLeavings';
 import type { PrismaRecapStore } from '../../src/recaps/recapStore';
 import { PrismaStore } from '../../src/store/prismaStore';
 import type { ActionLogEntry, Store } from '../../src/store/types';
@@ -259,8 +258,8 @@ export interface HarnessOptions {
   ideasOwner?: number | null;
   /** Turns the recaps of the Mini App on, with `pages`. */
   recaps?: PrismaRecapStore;
-  /** Sends the question about somebody who left a group; without it nobody is asked. */
-  askLeft?: AskLeft;
+  /** Turns the question about somebody who left a group on. */
+  askLeft?: boolean;
   /** Turns the answer pages on: the public host and the Mini App short name. */
   pages?: { origin: string; shortName?: string };
   /** False switches the details form's rule off, as RAIS_DETAILS=off does. */

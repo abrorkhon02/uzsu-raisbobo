@@ -67,7 +67,7 @@ export interface InviteWrites extends InviteReads {
   take(id: string, taken: { takenBy: number; takenAt: Date; claimId: string }): Promise<boolean>;
   /** Stores the form of the taker, keeps the one they had before with the invite, and stores what the claim needs beside its position. */
   form(userId: number, claimId: string, form: InviteForm, link: InviteLink, now: Date): Promise<void>;
-  /** Lets a link that waited for the inviter start now; false when none waits any more. */
+  /** Lets a link that waited for the inviter start now, with the notice of the inviter due again; false when none waits any more. */
   startLink(claimId: string, now: Date): Promise<boolean>;
   /**
    * "Not them", once, for an invite taken after `takenAfter`. The form the taking wrote goes with it, so that the address is

@@ -34,7 +34,11 @@ export class MemoryPositionInviteStore implements PositionInviteStore {
       end: (id, state) => this.change(id, (row) => row.state === 'open', { state, firstName: null, email: null }),
       take: (id, taken) => this.change(id, (row) => row.state === 'open' && taken.takenAt < row.endsAt, { ...taken, state: 'taken', email: null }),
       form: (userId, claimId, form, link, now) => this.form(userId, claimId, form, link, now),
-      startLink: (claimId, now) => this.requests.startLink(claimId, now),
+      startLink: async (claimId, now) => {
+        const started = await this.requests.startLink(claimId, now);
+        if (started) await this.requests.drew(claimId, (await this.byClaim(claimId))!.inviter, null);
+        return started;
+      },
       disown: async (id, now, takenAfter) => {
         const disowned = await this.change(id, (row) => row.state === 'taken' && row.disownedAt === null && row.takenAt! > takenAfter, { disownedAt: now });
         if (!disowned) return false;

@@ -13,7 +13,7 @@ import { escapeHtml, HTML_OPTIONS } from '../text';
 import { decidersOf } from './deciders';
 import type { PositionAsked, PositionDesk } from './desk';
 import { SETTLE_MS } from './inviteDesk';
-import { addsLine } from './inviteService';
+import { addsLine, mayChat } from './inviteService';
 import type { PositionInvite } from './invites';
 import { findAddress, linkClaim, resulting, type LinkDeps } from './link';
 import type { PositionLink, PositionNotice, PositionRequest } from './requests';
@@ -585,11 +585,12 @@ export class PositionService {
   private async confirmed(claim: Position, position: Position, request: PositionRequest, link: PositionLink | null): Promise<string> {
     const decider = position.decidedBy === null ? '' : await this.deps.nameOf(position.decidedBy);
     const text = confirmedText({ place: position, adjusted: position.id !== claim.id, link, decider });
-    // Of a position an invite gave: who adds them, unless the app offers them the way into the group.
+    // Of a position an invite gave: who adds them, unless they are in the group or the app offers them the way into it.
     const invite = await this.confirming(claim.id, request);
-    if (invite === null || (await this.deps.groups.standing(position, claim.userId)) === 'open') return text;
-    const adds = await addsLine(this.deps, claim.userId, invite.inviter, position);
-    return adds === null ? text : `${text}\n${escapeHtml(adds)}`;
+    if (invite === null) return text;
+    const group = await this.deps.groups.standing(position, claim.userId);
+    if (group === 'open' || group === 'in' || (await mayChat(this.deps.access, claim.userId))) return text;
+    return `${text}\n${escapeHtml(await addsLine(this.deps, position.decidedBy ?? invite.inviter, position))}`;
   }
 
   private declined(claim: Position, { deciderUsername }: PositionRequest): Promise<{ text: string; keys?: InlineKeyboard }> {

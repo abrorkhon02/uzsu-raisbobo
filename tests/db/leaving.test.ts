@@ -406,7 +406,7 @@ describe('a leaving that stopped', () => {
     vi.spyOn(departures, 'closeQuestions').mockImplementation(mortal(close));
     vi.spyOn(departures, 'takePicture').mockImplementation(mortal(take));
     vi.spyOn(departures, 'returnPicture').mockImplementation(mortal(back));
-    vi.spyOn(positions, 'locked').mockImplementation(mortal(locked) as typeof positions.locked);
+    vi.spyOn(positions, 'locked').mockImplementation(mortal(locked));
     return { revive: () => void (alive = true), died: () => dead };
   }
 
