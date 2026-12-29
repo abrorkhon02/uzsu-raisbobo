@@ -191,6 +191,8 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
   async function reward(where: Target, owner: Member, issue: LinearIssue, moment: StickerMoment | null, arrived: boolean, whole: SharedState | null): Promise<void> {
     if (stickers === undefined) return;
     const userId = owner.entry.telegramId;
+    // A task for several people that was overdue earns none with its last part, whatever that part's own date says.
+    if (whole?.over === true && stickers.overdue(whole.main)) return;
     if (whole !== null && whole.over && whole.written && typeof whole.post === 'object' && !stickers.overdue(issue)) {
       const { chatId, topicId: threadId } = whole.post.place;
       await stickers.send('done', { userId, chatId, threadId });

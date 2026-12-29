@@ -308,6 +308,8 @@ describe('the claimant’s own card', () => {
     expect(await open('2026-03-11T08:00:00.000Z')).toEqual(['Confirmed']);
     expect(await open('2026-03-11T08:00:00.000Z')).toEqual([]);
     expect(await open('2026-03-11T08:30:00.000Z')).toEqual(['Confirmed']);
+    // An earlier one that stands again, once the later position has ended, was news already.
+    expect(await open('2026-03-11T08:00:00.000Z')).toEqual([]);
     expect([...lasting]).toEqual([['rais.position.seen', '2026-03-11T08:30:00.000Z']]);
   });
 

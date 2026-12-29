@@ -135,6 +135,8 @@ async function undoCard({ actions, store, lock, logger }: ConfirmDeps, userId: n
     if (after === undefined) return { state: 'refused' };
     const end = await lock.run(`action:${id}`, after);
     const { restored } = restoredBy(await store.getPending(id));
+    // All of it is back, whichever surface brought it: this press says so too.
+    if (restored === 'all') return { state: 'done' };
     return { state: end === 'again' || end === 'told' || !end ? 'expired' : end, ...(restored === 'part' ? { restored } : {}), ...(actions.undoable(id) ? { undo: true as const } : {}) };
   } catch (error) {
     logError(logger, error, 'undo_card_failed');

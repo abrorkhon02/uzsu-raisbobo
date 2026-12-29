@@ -875,7 +875,8 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     setToast(null);
     draw();
     // Only for the keyboard: a tap must not call up the phone keyboard. An offer may name where the focus goes `after` it.
-    if (keyboard && held) focus([mine?.after?.(), cameFrom, onScreen() ? find(drawer, 'main') : text, menubtn].find(usable));
+    // One that names it by `left` has placed it already, as its toast gave way.
+    if (keyboard && held && mine?.left === undefined) focus([mine?.after?.(), cameFrom, onScreen() ? find(drawer, 'main') : text, menubtn].find(usable));
   };
 
   /** Brings the title, the menu and the toast in line with the store; safe to call after every draw of the chat. */

@@ -110,6 +110,7 @@ export function shownPeople(holders: readonly PartHolder[], doneStateName: strin
 export type SharedPost = { place: Place; messageId: number } | 'maybe-out' | 'try-again' | 'none';
 
 export interface SharedState {
+  main: LinearIssue;
   holders: PartHolder[];
   post: SharedPost;
   /** Every part is done and the main task is closed. */
@@ -609,7 +610,7 @@ export class SharedTasks {
       edited = current && !this.refused.has(issueId);
     }
     if (over && current) await this.tellAsker(row, main, holders.length).catch((error: unknown) => logError(logger, error, 'shared_task_tell_failed'));
-    return { holders, post, over, written: edited };
+    return { main, holders, post, over, written: edited };
   }
 
   /** Nothing more is waited for, and the asker gets no line. */

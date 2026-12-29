@@ -229,6 +229,9 @@ export function chatDeletion(deps: ChatDeletionDeps) {
       for (const undo of card.undos) {
         const held = holds.get(undo.id);
         if (held === undefined) continue;
+        // A try that fails takes nothing back from what an earlier one brought.
+        const before = outcomes[undo.at]!;
+        const unrestored: DeletionOutcome = before.state === 'restored_parts' ? before : { state: 'kept' };
         try {
           const { state, failed } = outcomeOf(await service.restore(userId, held));
           if (state === 'ok') {
@@ -240,10 +243,10 @@ export function chatDeletion(deps: ChatDeletionDeps) {
             held.at = clock().getTime();
             left.push(undo);
             again = true;
-          } else outcomes[undo.at] = { state: 'kept' };
+          } else outcomes[undo.at] = unrestored;
         } catch (error) {
           logError(logger, error, 'task_restore_failed');
-          outcomes[undo.at] = { state: 'kept' };
+          outcomes[undo.at] = unrestored;
           if (error instanceof LinearError && error.code !== 'ACCESS_LAPSED') left.push(undo);
         }
       }

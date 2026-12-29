@@ -242,7 +242,7 @@ export function positionCards({ root, behind, api, reduced, webApp, toast, say, 
   const askCard = () => [make('p', { class: 'pask' }, ADD_LINE), make('div', { class: 'btns pbtns' }, press('yes wide', 'pos-add', 'Add your position', undefined, () => toForm()))];
 
   /** Whether the claimant's own card is shown: a confirmed one only while it is news, in one opening of the app. */
-  const ownShows = () => own !== null && (own.state !== 'confirmed' || (own.at !== null && own.at !== seenBefore && Date.now() - Date.parse(own.at) < NEWS_MS));
+  const ownShows = () => own !== null && (own.state !== 'confirmed' || (own.at !== null && (seenBefore === null || Date.parse(own.at) > Date.parse(seenBefore)) && Date.now() - Date.parse(own.at) < NEWS_MS));
   const ownKey = () => `own-${own.state}`;
   const keys = () => [...(ask && own === null ? ['ask'] : []), ...(ownShows() ? [ownKey()] : []), ...cards.keys()];
 

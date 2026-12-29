@@ -224,6 +224,18 @@ describe('the sticker for the last part of a task for several people', () => {
     expect(stickers()).toEqual([{ chat_id: GROUP.chatId, sticker: 'F-done', disable_notification: true, message_thread_id: GROUP.opsTopic }]);
   });
 
+  it('does not come when the main task was overdue, also when the parts have dates of their own', async () => {
+    h.linear.setIssue(makeIssue({ id: 'main', identifier: 'OPS-20', title: 'Prepare the hall', assigneeId: null, dueDate: '2026-10-27' }));
+    assign('part0', null, LINEAR_IDS.amina, { parentId: 'main' });
+    assign('part1', null, LINEAR_IDS.bek, { parentId: 'main' });
+    const message = post('main');
+
+    await done('main', message, TG.amina);
+    await done('main', message, TG.bek);
+
+    expect(sent()).toEqual([]);
+  });
+
   it('does not come when the post could not be rewritten', async () => {
     const message = post('main');
     await done('main', message, TG.amina);

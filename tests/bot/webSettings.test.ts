@@ -66,10 +66,12 @@ describe('the switch Stickers from Rais', () => {
     expect(await server.h.rawStore.stickers.isOff(7999999)).toBe(false);
   });
 
-  it('is not there without a pack', async () => {
+  it('is not there without a pack, and cannot be set', async () => {
     const server = await start();
 
     expect(await shown(server)).toBeUndefined();
+    expect(await flip(server, false)).toEqual([403, { state: 'not_available' }]);
+    expect(await server.h.rawStore.stickers.isOff(AMINA)).toBe(false);
   });
 
   /** A message the model answers with one sticker_switch call; gives back what that call told the model. */

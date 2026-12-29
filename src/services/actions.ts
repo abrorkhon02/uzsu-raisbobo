@@ -1416,8 +1416,21 @@ export class ActionService {
 
   private pressUndo(row: PendingAction): PressResult {
     if (row.kind !== 'delete_tasks' || row.cardMessageId === null) return { toast: toast.stale };
-    if (!this.undoable(row.id)) return { toast: toast.undoLate, after: () => this.dropUndoButton(row.chatId, row.cardMessageId!) };
-    return { after: () => this.undoDeletion(row) };
+    // Beside a run of Undo nothing is known yet: this press waits for it, and starts nothing of its own.
+    if (this.undoing.has(row.id)) return { after: () => this.afterUndo(row) };
+    if (!this.undoable(row.id)) return { toast: toast.undoLate, after: () => this.afterUndo(row) };
+    this.undoing.add(row.id);
+    return { after: () => this.undoDeletion(row).finally(() => this.undoing.delete(row.id)) };
+  }
+
+  /** The cards whose Undo is under way. */
+  private readonly undoing = new Set<string>();
+
+  /** A press that restores nothing: the button goes only where Undo can do nothing any more. */
+  private async afterUndo(row: PendingAction): Promise<CardEnd> {
+    if (this.undoable(row.id)) return 'failed';
+    await this.dropUndoButton(row.chatId, row.cardMessageId!);
+    return 'expired';
   }
 
   /** Takes back what a delete card deleted and says on it what became of each task. */

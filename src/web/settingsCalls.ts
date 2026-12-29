@@ -64,6 +64,8 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
       if (typeof on !== 'boolean') return { kind: 'bad_request' };
       return admitted(access, userId, async () => {
         if (!mayCall(userId)) return { kind: 'limited' };
+        // Without a pack there is no switch to set.
+        if (stickers !== true) return { kind: 'refused' };
         await store.stickers.setOff(userId, !on);
         return { kind: 'ok', body: { on } };
       });

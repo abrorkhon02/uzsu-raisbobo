@@ -120,6 +120,8 @@ export function doneLine(items) {
   /** A card about somebody's Linear access says under its result what became of each place. */
   const placed = (item) => {
     const facts = item.results === undefined ? null : placeResults(item, item.parts[0]);
+    // A deleted task that was taken back is done and still has words about it.
+    if (item.kind === 'delete_tasks') return item.results?.map((result) => ({ ...result, told: true }));
     return facts === null ? item.results : [{ ...item.results[0], kind: item.kind, facts }];
   };
   const results = rest.flatMap((item) => (item.state === 'skipped' || item.state === 'left' ? [] : (placed(item) ?? [])));
@@ -586,11 +588,11 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   // The closing line
 
   /** One result under the closing line: a made one opens its page, one that was not made says why. */
-  const resultRow = ({ title, state, url, sentence, kind = '', facts }) => {
+  const resultRow = ({ title, state, url, sentence, kind = '', facts, told = false }) => {
     const done = state === 'done';
     const body = [
       slot(svg(done ? 'done' : state === 'unconfirmed' ? 'alert' : 'failed', '16', '2.2')),
-      make('span', { class: 'tx' }, titled('span', {}, kind, title), words('span', { class: 'vh' }, `, ${WORDS[state]}`), ...(facts !== undefined ? [factList(kind, facts)] : !done && sentence !== undefined ? [words('small', {}, sentence)] : [])),
+      make('span', { class: 'tx' }, titled('span', {}, kind, title), words('span', { class: 'vh' }, `, ${WORDS[state]}`), ...(facts !== undefined ? [factList(kind, facts)] : (!done || told) && sentence !== undefined ? [words('small', {}, sentence)] : [])),
     ];
     const link = done && webAddress(url) !== null;
     return make('li', { 'data-st': state }, link ? make('a', { class: 'dres', ...linkAttributes(url) }, ...body, svg('out', '16', '2')) : make('div', { class: 'dres' }, ...body));

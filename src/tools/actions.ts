@@ -2145,8 +2145,9 @@ export function cardResults(payload: ActionPayload, run: CardRun, today: string)
   if (payload.kind === 'delete_tasks' && payload.outcomes !== undefined) {
     return payload.tasks.map((task, index) => {
       const outcome = payload.outcomes![index]!;
-      const state = outcome.state === 'done' ? 'done' : outcome.state === 'unsure' ? 'unconfirmed' : 'failed';
-      return toldResult({ what: items[0]!.what, title: redactEmails(task.title), facts: [] }, state, task.identifier, null, state === 'done' ? null : deletionWords(outcome));
+      // A task that is back is not a failed one; its words say how much of it came back.
+      const state = outcome.state === 'done' || outcome.state === 'restored' || outcome.state === 'restored_parts' ? 'done' : outcome.state === 'unsure' ? 'unconfirmed' : 'failed';
+      return toldResult({ what: items[0]!.what, title: redactEmails(task.title), facts: [] }, state, task.identifier, null, outcome.state === 'done' ? null : deletionWords(outcome));
     });
   }
   if (payload.kind === 'linear_batch') {

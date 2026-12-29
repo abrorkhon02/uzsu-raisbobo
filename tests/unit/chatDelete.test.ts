@@ -378,6 +378,14 @@ describe('deleting a message', () => {
     await page.click(close);
 
     expect([afterDelete, focused()]).toEqual([rest, rest]);
+
+    // Closed by keyboard or screen reader it rests in the same place.
+    await remove(page, 3, 0);
+    const again = page.find('[data-nav="dismiss"]', toastBox(page)!);
+    again.focus();
+    fire(again, 'click', { detail: 0 });
+    await flush();
+    expect(focused()).toBe(rest);
   });
 
   it('moves the focus to Undo after a delete by keyboard, and leaves it alone after a tap', async () => {

@@ -1878,10 +1878,51 @@ describe('deleting a task by writing to Rais', () => {
     expect(outcome(await call(server, 'confirm', { undo: id }))).toEqual([200, { cards: [{ id, state: 'failed', restored: 'part', undo: true }] }]);
     expect(await listed()).toEqual([{ state: 'done', restored: 'part' }]);
 
+    const [, { cards }] = outcome(await call(server, 'changes', {})) as [number, { cards: { results: { state: string; sentence: string }[] }[] }];
+    expect(cards[0]!.results.map(({ state, sentence }) => [state, sentence])).toEqual([['done', 'Restored, but not every part (Lola)']]);
+
+    // A second try that fails takes nothing back from what the first brought.
+    const reader = de.getIssueOrRemoved.bind(de);
+    de.getIssueOrRemoved = () => Promise.reject(new LinearError('Linear answered HTTP 502', 'HTTP_502'));
+    expect(outcome(await call(server, 'confirm', { undo: id }))).toEqual([200, { cards: [{ id, state: 'failed', restored: 'part', undo: true }] }]);
+    expect(shownNow(server, cardsOf(server)[0]!).text).toBe('Restored, but not every part (Lola): Hall T-1');
+    de.getIssueOrRemoved = reader;
+
     await server.h.press(TG.amina, shownNow(server, cardsOf(server)[0]!), 'Undo');
 
     expect(trashedIn(de)).toEqual([]);
     expect(await listed()).toEqual([{ state: 'done', restored: 'all' }]);
+    // The app, which has not read that yet, is told so by its own press.
+    expect(outcome(await call(server, 'confirm', { undo: id }))).toEqual([200, { cards: [{ id, state: 'done' }] }]);
+  });
+
+  it('keeps the new Undo after a second press while the first runs, and restores nothing twice', async () => {
+    const { server, de } = await several();
+    await askToDelete(server, ['Hall'], 'delete the whole Hall task');
+    const card = cardsOf(server)[0]!;
+    await server.h.press(TG.amina, card, 'Delete');
+    const deleted = shownNow(server, card);
+    const third = de.issues[2]!;
+    const restorer = de.restoreIssue.bind(de);
+    let refused = 1;
+    let second: Promise<unknown> = Promise.resolve();
+    de.restoreIssue = async (issueId, authorize) => {
+      if (issueId === 'issue-3' && refused-- > 0) throw new LinearError('Linear answered HTTP 502', 'HTTP_502');
+      await restorer(issueId, authorize);
+      if (issueId !== 'issue-1') return;
+      Object.assign(third, { trashed: true, archivedAt: '2026-11-08T12:00:00.000Z' });
+      let answered = false;
+      server.h.tg.onCall = () => void (answered = true);
+      second = server.h.press(TG.amina, deleted, 'Undo');
+      await vi.waitFor(() => expect(answered).toBe(true));
+    };
+
+    // One press at the same moment as the first, and one while the first is bringing the tasks back.
+    await Promise.all([server.h.press(TG.amina, deleted, 'Undo'), server.h.press(TG.amina, deleted, 'Undo')]);
+    await second;
+
+    expect(labels(shownNow(server, card))).toEqual(['Undo']);
+    expect(trashedIn(de)).toEqual(['issue-3']);
   });
 
   it('is confirmed on its own card only, and never proposed on forwarded words or by a routine', async () => {

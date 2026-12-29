@@ -174,6 +174,15 @@ describe('the results under the closing line', () => {
     ]);
     expect([page.kard().querySelectorAll('img').length, page.kard().querySelectorAll('a').length]).toEqual([0, 0]);
   });
+
+  it('say how much of a deleted task came back, on the row that is not a failed one', async () => {
+    const results = [made('Hall', { sentence: 'Restored, but not every part (Lola)' })];
+    const page = await ended([card('d', 3, { kind: 'delete_tasks' })], [{ id: 'd', state: 'done', results }]);
+
+    const [row] = await openResults(page);
+
+    expect([row!.getAttribute('data-st'), row!.querySelector('small')?.textContent]).toEqual(['done', 'Restored, but not every part (Lola)']);
+  });
 });
 
 describe('a card about the Linear access of a person', () => {
