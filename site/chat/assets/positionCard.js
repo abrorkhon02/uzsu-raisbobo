@@ -12,6 +12,22 @@ import { mount } from './markdown.js?v=d7fb17a88e45';
 
 /** How long the claimant sees that their place was confirmed: the card is news, not a standing badge. */
 const NEWS_MS = 24 * 60 * 60 * 1000;
+/** Where the device keeps the moment of the last confirming it showed, and nothing else of it. */
+const SEEN_KEY = 'rais.position.seen';
+const lastSeen = () => {
+  try {
+    return globalThis.localStorage?.getItem(SEEN_KEY) ?? null;
+  } catch {
+    return null;
+  }
+};
+const keepSeen = (at) => {
+  try {
+    globalThis.localStorage?.setItem(SEEN_KEY, at);
+  } catch {
+    // A webview that refuses storage shows it until its day is over.
+  }
+};
 const LINES = { refused: 'You can’t confirm this', failed: 'Try again', limited: 'Too many for now. Try later' };
 const ADD_LINE = 'Add your position so it can be confirmed.';
 
@@ -52,6 +68,8 @@ function press(cls, action, words, busy, run) {
 export function positionCards({ root, behind, api, reduced, webApp, toast, say, repaint, toForm, time, avatar, opened, moved, focusElse }) {
   const { slide } = movement({ behind, reduced });
   let own = null;
+  /** What an earlier opening of the app showed already. */
+  const seenBefore = lastSeen();
   let ask = false;
   /** The cards of claims by id, in the server's order; a closed one stays while the app is open. */
   const cards = new Map();
@@ -223,8 +241,8 @@ export function positionCards({ root, behind, api, reduced, webApp, toast, say, 
 
   const askCard = () => [make('p', { class: 'pask' }, ADD_LINE), make('div', { class: 'btns pbtns' }, press('yes wide', 'pos-add', 'Add your position', undefined, () => toForm()))];
 
-  /** Whether the claimant's own card is shown: a confirmed one only while it is news. */
-  const ownShows = () => own !== null && (own.state !== 'confirmed' || (own.at !== null && Date.now() - Date.parse(own.at) < NEWS_MS));
+  /** Whether the claimant's own card is shown: a confirmed one only while it is news, in one opening of the app. */
+  const ownShows = () => own !== null && (own.state !== 'confirmed' || (own.at !== null && own.at !== seenBefore && Date.now() - Date.parse(own.at) < NEWS_MS));
   const ownKey = () => `own-${own.state}`;
   const keys = () => [...(ask && own === null ? ['ask'] : []), ...(ownShows() ? [ownKey()] : []), ...cards.keys()];
 
@@ -252,6 +270,7 @@ export function positionCards({ root, behind, api, reduced, webApp, toast, say, 
       const shape = JSON.stringify(shown.model);
       if (drawn.get(node) === shape) continue;
       drawn.set(node, shape);
+      if (shown.model === own && own.state === 'confirmed') keepSeen(own.at);
       const held = node.contains(document.activeElement) ? (document.activeElement.dataset.action ?? '') : null;
       const card = make('div', { class: 'kard pcard', role: 'group', 'aria-label': shown.label, tabindex: '-1' }, ...shown.build());
       node.replaceChildren(card);
