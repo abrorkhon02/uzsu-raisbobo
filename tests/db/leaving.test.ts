@@ -874,7 +874,7 @@ describe('the card of somebody who left, asked for in words', () => {
     await says(w, LENA, 'person_left', { name: 'Malika' });
     const card = cardOf(w, LENA);
     await press(w, LENA, 'Take back');
-    expect(beside).toEqual([expect.stringContaining('nobody with a confirmed position has that name'), 0]);
+    expect(beside).toEqual([expect.stringMatching(/nobody with a confirmed position has that name.* linear_suspend can still end/), 0]);
     expect([card.text.split('\n')[0], card.text.includes('Position: Ended'), labels(card)]).toEqual(['Left UzSU', true, ['Take back', 'Cancel']]);
     expect([await states(w, MALIKA), cardOf(w, LENA).text.split('\n')[3]]).toEqual([['confirmed'], 'Back in UzSU']);
   });

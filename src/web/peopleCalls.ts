@@ -79,12 +79,13 @@ export function peopleCalls({ answer, mayCall }: PeopleCallDeps): Record<PeopleA
         const target = await idOf(person);
         if (target === undefined) return REFUSED;
         // Where the reader may end a place of theirs, read now; without it the page stands as it was.
-        const leave = await leavingDesk.mayEnd(userId, target).catch((error: unknown) => {
+        const leaving = leavingDesk.mayEnd(userId, target).catch((error: unknown) => {
           logError(logger, error, 'leaving_right_unread');
           return [];
         });
         try {
-          return { kind: 'ok', body: { username: await structure.usernameOf(target), ...(leave.length === 0 ? {} : { leave }) } };
+          const [username, leave] = await Promise.all([structure.usernameOf(target), leaving]);
+          return { kind: 'ok', body: { username, ...(leave.length === 0 ? {} : { leave }) } };
         } catch (error) {
           logError(logger, error, 'people_username_failed');
           return { kind: 'busy' };

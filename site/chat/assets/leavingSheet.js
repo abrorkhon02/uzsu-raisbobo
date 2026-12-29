@@ -215,7 +215,8 @@ export function leavingSheet({ root, api, reduced, webApp, say, moved, changed }
     h.busy = false;
     if (ok(reply) && Array.isArray(reply.body.results)) {
       for (const { id, state, words } of reply.body.results) h.results.set(id, { state, words: String(words) });
-      say(`${reply.body.results.filter(({ state }) => state === 'done').length} of ${reply.body.results.length} handed over`);
+      const left = new Set(reply.body.results.filter(({ state }) => state !== 'done').map(({ words }) => String(words)));
+      say([`${reply.body.results.filter(({ state }) => state === 'done').length} of ${reply.body.results.length} handed over`, ...left].join('. '));
     } else h.line.textContent = reply.status === 429 ? LIMIT_LINE : reply.status === 403 ? 'You can’t do this' : 'Not done. Try again';
     paintHand(h);
     // Disabling the button for the call took the keyboard focus from it.

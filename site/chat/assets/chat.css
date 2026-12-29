@@ -2190,7 +2190,7 @@ button.pgtogarrow::after{content:"";position:absolute;inset:-8px}
 .turn .lsec li::first-letter{text-transform:uppercase}
 .turn .lsec ul.lends{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:var(--s3)}
 .turn .lends li{position:relative;padding-inline-start:18px}
-.turn .lends li::before{content:"×";position:absolute;left:0;color:var(--bad);font-weight:600}
+.turn .lends li::before{content:"×";content:"×" / "";position:absolute;left:0;color:var(--bad);font-weight:600}
 .turn .kard.leave dd span{display:block}
 .turn .kard.leave dd span::first-letter{text-transform:uppercase}
 .turn .lline{margin:var(--s3) 0 0}

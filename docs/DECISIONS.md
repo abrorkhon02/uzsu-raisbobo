@@ -1547,7 +1547,7 @@ Ruled for the claim and its notice:
 - Whoever can confirm is reminded after two days and the owner is told after seven. A claim never expires.
 - A person may make three claims in seven days. After "Not right" the same place cannot be claimed again for seven days.
 Ruled on the second review, 2026-12-28: an action already past its last check when a position ends (an invite, a Notion page, a task deletion, a question) is accepted to finish, and an uncertain person keeps plain member access from the members group.
-Status: built 2026-12-28, not released: the positions and the rights from them, the form, the notice with Confirm, Adjust and Not right, and the page. Ending access when somebody leaves is built with D-221. Status of the decision: active.
+Status: built 2026-12-28, released 2026-12-28 with #206 and #207: the positions and the rights from them, the form, the notice with Confirm, Adjust and Not right, and the page. Ending access when somebody leaves is built with D-221. Status of the decision: active.
 
 ### D-210 2026-12-28 Pace in the film and in the stickers
 Decision: movement of Mosh is slowed by about half in every scene, with steps, weight and rests, and touches what it is said to touch. Detail and a calm speed count before the message. For the scene with the parcels two moving versions are compared.

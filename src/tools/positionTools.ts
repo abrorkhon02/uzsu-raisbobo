@@ -209,7 +209,7 @@ export interface LeavingAsked {
 export async function draftLeaving(deps: PositionToolDeps, userId: number, askerName: string, { name, country, team }: LeavingAsked): Promise<Drafted<PersonLeftPayload>> {
   const desk = deps.leaving();
   const meant = await desk.named(userId, singleLine(name), { country, team });
-  if (meant.length === 0) return refused('nobody', 'Not proposed: nobody with a confirmed position has that name there. Ask for the full name as list_positions shows it. Nothing ended.');
+  if (meant.length === 0) return refused('nobody', 'Not proposed: nobody with a confirmed position has that name there. Ask for the full name as list_positions shows it; for somebody who holds no position, linear_suspend can still end their Linear account. Nothing ended.');
   if (meant.length > 1) {
     const said = meant.slice(0, 20).map((one) => `${one.name} (${one.place})`);
     return refused('several', `Not proposed: more than one fits: ${said.join('; ')}. Ask in one line which one is meant. Nothing ended.`);
