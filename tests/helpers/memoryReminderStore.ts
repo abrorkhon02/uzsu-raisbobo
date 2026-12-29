@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { berlinDate } from '../../src/clock';
 import type { ReminderStore } from '../../src/reminders/storeTypes';
 import type {
   BoardRecord,
@@ -101,17 +100,6 @@ export class MemoryReminderStore implements ReminderStore {
     if (from.pausedUntil !== null && (to.pausedUntil === null || from.pausedUntil > to.pausedUntil)) to.pausedUntil = from.pausedUntil;
     to.seededAt ??= from.seededAt;
     this.reminderPeople.splice(this.reminderPeople.indexOf(from), 1);
-  }
-
-  remindedOn(personId: string, issueId: string, day: string): Promise<boolean> {
-    return Promise.resolve(
-      this.reminders.some(
-        (r) =>
-          r.personId === personId &&
-          r.issueId === issueId &&
-          (r.sentAt !== null ? berlinDate(r.sentAt) === day : r.dueDate === day && ['DUE', 'OVERDUE', 'SNOOZE'].includes(r.kind)),
-      ),
-    );
   }
 
   recordHonk(honk: Omit<HonkRecord, 'state' | 'removeAfter'>): Promise<void> {

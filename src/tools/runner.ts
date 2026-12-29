@@ -71,7 +71,7 @@ import { countEmptyLookup } from './emptyLookups';
 import { detailsNote, fitLabels, namedColumn, NewTaskColumns, proposableLabels, resolveState, type Lacking } from './newTask';
 import { GUEST_CHECK_FAILED, guestMeetings, NOT_A_GUEST } from './guestMeetings';
 import { singleLine, TELEGRAM_MAX_TEXT, truncate } from '../text';
-import { questionLeftOut } from '../copy';
+import { questionLeftOut, statusRoundCard } from '../copy';
 import { CARD_MARGIN } from '../services/batchPages';
 import { cardPlain, cardText, factSource, isTaskWithParts, maskEmail, type ActionPayload, type BatchPayload, type BatchStep, type InvitePayload } from './actions';
 import { inviteRight, type Invitee } from '../linear/peopleFacts';
@@ -80,7 +80,7 @@ import type { PeopleRefusal, PeopleRight } from '../linear/peopleRights';
 import { reasonShown, workspaceShown } from './peopleCards';
 import type { CardPerson } from './peopleSchemas';
 import { draftInvite, draftInviteChange, INVITE_FAILED, INVITE_LINK_PRIVATE_ONLY, INVITE_NOT_OWN_WORDS, POSITIONS_FAILED, POSITIONS_PRIVATE_ONLY, readPositions, type PositionToolDeps } from './positionTools';
-import { DELETE_MEANT_CANCEL, DELETE_NOT_ALLOWED, DELETE_NOT_ASKED, DELETE_PRIVATE_ONLY } from '../services/taskDeleteCard';
+import { DELETE_MEANT_CANCEL, DELETE_NOT_ASKED, DELETE_PRIVATE_ONLY } from '../services/taskDeleteCard';
 import { draftPeopleCard, isCardPerson, meantPerson, namesAnother, onlyOwnWords, PEOPLE_NOT_OWN_WORDS, PEOPLE_PRIVATE_ONLY, type PeopleCall } from './peopleTools';
 import {
   inputSchemas,
@@ -177,6 +177,11 @@ function markRead({ turn }: ToolContext): void {
   if (turn === undefined) return;
   turn.othersText = true;
   turn.readOthers = true;
+}
+
+/** A list of tasks or projects: titles others wrote. Only what asks `readOthers` minds them. */
+function markListed({ turn }: ToolContext): void {
+  if (turn !== undefined) turn.readOthers = true;
 }
 
 /** An executive asking, and where their answer goes. */
@@ -1202,7 +1207,7 @@ export class ToolRunner {
     switch (name) {
       case 'list_issues': {
         // Titles are words of whoever wrote the tasks.
-        markRead(context);
+        markListed(context);
         const listed = await this.listIssues(input as ToolInput<'list_issues'>, askerId, scope);
         // Each issue's own url, from Linear; never a link inside a title or description.
         return ok(listed, listed.issues.map((issue) => issue.url));
@@ -1235,7 +1240,7 @@ export class ToolRunner {
         return ok({ team: team.name, ...(workspace === null ? {} : { workspace }), members });
       }
       case 'list_projects': {
-        markRead(context);
+        markListed(context);
         const value = input as ToolInput<'list_projects'>;
         const team = value.team === undefined ? undefined : (await this.findTeam(value.team, reach)).team;
         const projects = await this.visibleProjects({ ...(team === undefined ? {} : { teamId: team.id }), ...(value.query === undefined ? {} : { query: value.query }), ...(value.state === undefined ? {} : { state: value.state }), limit: MAX_LISTED_PROJECTS }, reach);
@@ -2532,10 +2537,9 @@ export class ToolRunner {
     const said = (context.turn?.askerText ?? '').trim();
     if (said === '') return refuse('not_asked', DELETE_NOT_ASKED);
     if (SAYS_CANCEL.test(said) && !SAYS_DELETE.test(said)) return refuse('cancel', DELETE_MEANT_CANCEL);
-    if (context.tier !== 'exec') return refuse('not_allowed', DELETE_NOT_ALLOWED, true);
-    const draft = await actions.draftDeletion(context.asker.telegramId, { tasks: input.tasks, said, answering: context.turn?.askedBefore !== undefined });
+    const draft = await actions.draftDeletion(askerOf(context), { tasks: input.tasks, said, answering: context.turn?.askedBefore !== undefined });
     if ('refused' in draft) return refuse(draft.reason, draft.refused, draft.line);
-    return this.post({ kind: 'delete_tasks', askerName: context.asker.name, tasks: draft.tasks }, context);
+    return this.post({ kind: 'delete_tasks', askerName: context.tier === 'exec' ? context.asker.name : '', tasks: draft.tasks }, context);
   }
 
   /** ask_people: the card of a question (`draftQuestion`). Everything is asked again at the press. */
@@ -3217,11 +3221,16 @@ export class ToolRunner {
    * The press on a status round card: the issues on it are read again, within the officer's teams as they are now.
    * Returns how many messages were sent.
    */
-  async statusRoundPressed(askerId: number, chatId: number, { issues, threadId }: { issues: readonly { identifier: string }[]; threadId: number }, officer: boolean): Promise<number> {
+  async statusRoundPressed(askerId: number, chatId: number, { issues, threadId, truncated = 0 }: { issues: readonly { identifier: string }[]; threadId: number; truncated?: number | undefined }, officer: boolean): Promise<{ asked: number; notAsked: string[] }> {
     const scope = officer ? ((await this.options.officers?.forTelegram(askerId, { fresh: true })) ?? null) : null;
-    if (officer && scope === null) return 0;
+    if (officer && scope === null) return { asked: 0, notAsked: [] };
     const sent = await this.statusRound({ issues: issues.map(({ identifier }) => identifier) }, { placement: { chatId, threadId } }, scope, chatId, askerId);
-    return (JSON.parse(sent.content) as { asked: unknown[] }).asked.length;
+    const { asked, skipped } = JSON.parse(sent.content) as { asked: unknown[]; skipped: { identifier: string; assignee: string | null; reason: string }[] };
+    const missed = skipped.map(({ identifier, assignee, reason }) => ({ identifier: displayIdentifier(identifier), assignee: assignee === null ? null : linearName(assignee), reason }));
+    return {
+      asked: asked.length,
+      notAsked: [...(missed.length === 0 ? [] : [statusRoundCard.notAsked(missed)]), ...(truncated === 0 ? [] : [statusRoundCard.truncated(truncated, MAX_STATUS_ROUND_ISSUES)])],
+    };
   }
 
   /**
@@ -3280,7 +3289,7 @@ export class ToolRunner {
       card.turn.statusRoundSent = true;
       const labels = linear.workspaceLabels?.() ?? [];
       return this.post(
-        { kind: 'status_round', askerName: card.tier === 'exec' ? card.asker.name : '', threadId: askedThread, issues: issues.map((issue) => ({ identifier: storedIdentifier(issue, labels), title: truncate(singleLine(issue.title), MAX_COMPACT_TITLE_CHARS) })) },
+        { kind: 'status_round', askerName: card.tier === 'exec' ? card.asker.name : '', threadId: askedThread, ...(truncated > 0 ? { truncated } : {}), issues: issues.map((issue) => ({ identifier: storedIdentifier(issue, labels), title: truncate(singleLine(issue.title), MAX_COMPACT_TITLE_CHARS) })) },
         card,
       );
     }
@@ -3355,7 +3364,7 @@ export class ToolRunner {
     const result = ok({
       asked,
       skipped,
-      ...(truncated > 0 ? { truncated: `${truncated} more issues matched and were not asked (at most ${MAX_STATUS_ROUND_ISSUES} per round).` } : {}),
+      ...(truncated > 0 ? { truncated: statusRoundCard.truncated(truncated, MAX_STATUS_ROUND_ISSUES) } : {}),
     });
     return asked.length === 0 ? result : { ...result, changed: `the status round was sent, ${asked.length} ${asked.length === 1 ? 'message' : 'messages'}` };
   }

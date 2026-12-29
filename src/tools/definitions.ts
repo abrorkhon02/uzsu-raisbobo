@@ -875,7 +875,7 @@ export const STATUS_TOOL_NAMES: ReadonlySet<string> = new Set<ToolName>(['status
 export const OFFICER_LINEAR_TOOLS: ReadonlySet<string> = new Set<string>([...LINEAR_READ_TOOLS, ...LINEAR_WRITE_TOOLS, ...STATUS_TOOL_NAMES]);
 
 /** The only tools an officer may run: the member tools plus the Linear tools of their own teams. */
-export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOOLS, ...OFFICER_LINEAR_TOOLS, 'ask_people', 'list_questions', 'change_question', 'remind_about_task', 'delete_task']);
+export const OFFICER_TOOLS: ReadonlySet<string> = new Set<string>([...MEMBER_TOOLS, ...OFFICER_LINEAR_TOOLS, 'ask_people', 'list_questions', 'change_question', 'remind_about_task']);
 
 /**
  * The only tools a follow-up on an answer page is offered and may run: reads answered from the bot's own store and

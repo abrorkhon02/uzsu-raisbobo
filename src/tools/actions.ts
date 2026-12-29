@@ -453,7 +453,7 @@ export const payloadSchema = z.discriminatedUnion('kind', [
   /** Deletes a question of the asker with its answers; `text` is what was asked, to know it by. */
   z.object({ kind: z.literal('withdraw_question'), askerName: z.string(), questionId: z.uuid(), text: z.string().min(1).max(MAX_QUESTION_CHARS) }),
   /** Asks the assignees of these issues for a status in the chat of the card, from the topic `threadId`. */
-  z.object({ kind: z.literal('status_round'), askerName: z.string(), threadId: z.number().int(), issues: z.array(z.object({ identifier: z.string(), title: z.string() })).min(1).max(MAX_STATUS_ROUND_ISSUES) }),
+  z.object({ kind: z.literal('status_round'), askerName: z.string(), threadId: z.number().int(), issues: z.array(z.object({ identifier: z.string(), title: z.string() })).min(1).max(MAX_STATUS_ROUND_ISSUES), truncated: z.number().int().optional(), notAsked: z.array(z.string()).optional() }),
   z.object({
     kind: z.literal('send_idea'),
     /** What is sent; a card of an earlier release says nothing and is an idea. */
@@ -1968,7 +1968,7 @@ export function cardResultText(
     case 'withdraw_question':
       return questionStatus.withdraw.done;
     case 'status_round':
-      return statusRoundCard.done;
+      return statusRoundCardStatus('done', payload.notAsked)!;
     case 'invite_person':
     case 'change_invite': {
       if (payload.kind === 'change_invite' && payload.action === 'withdraw') return `${resultTarget(payload)}: ${inviteCard.withdrawn}`;
@@ -2183,7 +2183,9 @@ export function cardResults(payload: ActionPayload, run: CardRun, today: string)
         : placed
           ? placeSentence(payload, placeResults(targets))
           : null;
-  const result = toldResult(items[0]!, state, identifier, cardResultLink(payload, outcome, created)?.url ?? null, said);
+  const missed = payload.kind === 'status_round' ? (payload.notAsked ?? []).map(escapeHtml) : [];
+  const sentence = missed.length === 0 ? said : [...(said === null ? [] : [said]), ...missed].join(' ');
+  const result = toldResult(items[0]!, state, identifier, cardResultLink(payload, outcome, created)?.url ?? null, sentence);
   const did = payload.kind === 'linear_invite' ? inviteDid(payload, end, note, targets) : undefined;
   return [{ ...result, ...(state === 'done' && payload.kind === 'save_routine' && payload.nextAt !== undefined ? { next: payload.nextAt } : {}), ...(did === undefined ? {} : { did }) }];
 }
@@ -2271,7 +2273,7 @@ function statusLine(payload: ActionPayload, state: CardState, note: CardNote | u
     case 'withdraw_question':
       return withdrawCardStatus(state, isQuestionNote(note) ? note : undefined);
     case 'status_round':
-      return statusRoundCardStatus(state);
+      return statusRoundCardStatus(state, payload.notAsked);
     case 'invite_person':
     case 'change_invite':
       if (state === 'failed') return isInviteLinkNote(note) ? inviteCard.rejected[note] : inviteCard.failed;
@@ -2478,8 +2480,8 @@ function withdrawCardStatus(state: CardState, note: QuestionNote | undefined): s
   return cardStatus[state];
 }
 
-function statusRoundCardStatus(state: CardState): string | null {
-  if (state === 'done' || state === 'failed' || state === 'interrupted') return statusRoundCard[state];
+function statusRoundCardStatus(state: CardState, notAsked: readonly string[] = []): string | null {
+  if (state === 'done' || state === 'failed' || state === 'interrupted') return [statusRoundCard[state], ...notAsked.map(escapeHtml)].join('\n');
   return cardStatus[state];
 }
 
@@ -2535,6 +2537,8 @@ export class InviteTargetsFailed extends Error {
 export interface ExecutionResult {
   /** Of a reminder card: when a reminder that waits goes, in words, as the press found it. */
   when?: string;
+  /** Of a status round card: the lines of who was not asked. */
+  notAsked?: string[];
   identifier: string | null;
   /** When a saved routine runs next. */
   nextAt?: Date;

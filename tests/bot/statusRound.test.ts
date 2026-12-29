@@ -185,6 +185,18 @@ describe('status_round', () => {
     expect(result.asked.map(({ name, topic }) => `${name} ${topic}`)).toEqual(['Amina Operations', 'Bek Operations']);
   });
 
+  it('by card says who was not asked, on the card', async () => {
+    await setupTwoTeams(h);
+    addOpsIssue(h, 'OPS-19', 'Nobody has it', null);
+    h.model.script(tool('list_issues', {}), tool('status_round', { issues: ['OPS-12', 'OPS-19'] }), text('Confirm the card.'));
+    await h.send(topicText(TG.amina, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+    const card = h.tg.cardsIn(GROUP_ID).at(-1)!;
+
+    await h.press(TG.amina, card, '✅ Do it');
+
+    expect(h.tg.message(GROUP_ID, card.messageId).text).toContain('✅ Status asked.\nNot asked: OPS-19 (unassigned).');
+  });
+
   it('posts one plain ask per assignee in their team topic, with links, titles and one description line each', async () => {
     await setupTwoTeams(h);
     const result = await runRound(h, { issues: ['OPS-12', 'OPS-13', 'IT-7'] });

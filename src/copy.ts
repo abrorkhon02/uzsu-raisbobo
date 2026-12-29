@@ -1083,6 +1083,9 @@ export const statusRoundCard = {
   note: 'Each assignee is asked in the topic of their team.',
   done: '✅ Status asked.',
   failed: '⚠️ Nobody was asked.',
+  notAsked: (skipped: readonly { identifier: string; assignee: string | null; reason: string }[]): string =>
+    `Not asked: ${skipped.map(({ identifier, assignee, reason }) => `${identifier} (${assignee === null ? '' : `${assignee}, `}${reason})`).join(', ')}.`,
+  truncated: (count: number, most: number): string => `${count} more issues matched and were not asked (at most ${most} per round).`,
   interrupted: '⚠️ Interrupted, some may have been asked. Check the chat before asking again.',
 } as const;
 

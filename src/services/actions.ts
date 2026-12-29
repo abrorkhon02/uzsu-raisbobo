@@ -171,6 +171,12 @@ class QuestionRejection extends Error {
 
 /** A reminder card the press sets nothing for; the asker is sent the reason. */
 class NudgeRejection extends Error {}
+/** A status round that asked nobody; the card says why. */
+class NobodyAsked extends Error {
+  constructor(readonly notAsked: string[]) {
+    super('nobody was asked for a status');
+  }
+}
 
 /** A card of an invite by link the press makes nothing for, with the reason its card shows. */
 class InviteLinkRejection extends Error {
@@ -612,8 +618,8 @@ export interface ActionServiceOptions {
   nudges?: () => Nudges | null;
   /** `QuestionSender.withdraw`, for the press on the card that deletes a question; false when the asker has no such one. */
   withdrawQuestion?: (questionId: string, askerId: number) => Promise<boolean>;
-  /** `ToolRunner.statusRoundPressed`, for the press on a status round card; how many messages were sent. */
-  statusRound?: (askerId: number, chatId: number, round: Extract<ActionPayload, { kind: 'status_round' }>, officer: boolean) => Promise<number>;
+  /** `ToolRunner.statusRoundPressed`, for the press on a status round card; how many messages were sent, and who was not asked. */
+  statusRound?: (askerId: number, chatId: number, round: Extract<ActionPayload, { kind: 'status_round' }>, officer: boolean) => Promise<{ asked: number; notAsked: string[] }>;
 }
 
 /** A new task as a create card holds it. */
@@ -1620,6 +1626,7 @@ export class ActionService {
         if (result.note !== undefined) note = result.note;
         if (payload.kind === 'save_routine' && result.nextAt !== undefined) payload = { ...payload, nextAt: result.nextAt.toISOString() };
         if (payload.kind === 'remind_task' && result.when !== undefined) payload = { ...payload, when: result.when };
+        if (payload.kind === 'status_round' && result.notAsked?.length) payload = { ...payload, notAsked: result.notAsked };
         if (isInviteCard(payload) && result.endsAt !== undefined) payload = { ...payload, endsAt: result.endsAt.toISOString() };
         share = result.share;
         note = foundNote(payload, ids, result) ?? note;
@@ -1641,6 +1648,7 @@ export class ActionService {
         // A sent write whose answer was lost may have landed: the card and the audit row say so, and it is not sent again.
         outcome = error instanceof LinearError && error.mayHaveWritten ? 'unconfirmed' : 'failed';
         unclear = mayHaveLanded(error);
+        if (payload.kind === 'status_round' && error instanceof NobodyAsked && error.notAsked.length > 0) payload = { ...payload, notAsked: error.notAsked };
         if (outcome === 'failed') ids = failedIds(ids, error);
         if (error instanceof AccessLapsed) lapsed = true;
         else if (error instanceof InviteTargetsFailed) {
@@ -1693,8 +1701,9 @@ export class ActionService {
     if (payload.kind === 'save_routine') return this.storeRoutine(row, payload);
     if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
     if (payload.kind === 'status_round') {
-      if (((await this.options.statusRound?.(row.telegramUserId, row.chatId, payload, role === 'officer')) ?? 0) === 0) throw new Error('nobody was asked for a status');
-      return { identifier: null };
+      const { asked, notAsked } = (await this.options.statusRound?.(row.telegramUserId, row.chatId, payload, role === 'officer')) ?? { asked: 0, notAsked: [] };
+      if (asked === 0) throw new NobodyAsked(notAsked);
+      return { identifier: null, notAsked };
     }
     if (payload.kind === 'ask_people') return this.storeQuestion(row, payload);
     if (payload.kind === 'remind_task') return this.setNudges(row, payload);

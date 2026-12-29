@@ -1590,7 +1590,7 @@ Status: built, 2026-12-28, released 2026-12-28 (#206). Status of the decision: a
 ### D-215 2026-12-29 Asking somebody about a task
 Decision: "Remind Malika about OPS-12 tomorrow at ten" and Remind on the page of a task send the assignee one private line from Rais with the task. Builds D-203 A.
 Decided by: owner (reminders on tasks approved with D-203); the numbers below are rulings.
-- One a day per task and person, at most five asked ones a day per receiver, never to somebody above the asker, at most 60 days ahead. A pause of the receiver holds.
+- One asked reminder a day per task and person, at most five asked ones a day per receiver; the daily reminders do not count. A waiting one changes nothing about the daily run; one already sent that day takes the task out of the daily private message, never out of the group post, and ends a due snooze. Never to somebody above the asker, at most 60 days ahead. A pause of the receiver holds.
 - Sent from 8 to 21 of the receiver's time. One due at the very end goes until 21:10, else at 8 the next morning, and the card says when.
 - A waiting one can be taken back; the receiver is then never written to.
 Status: built, 2026-12-29, not released. Status of the decision: active.

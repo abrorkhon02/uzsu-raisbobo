@@ -9,6 +9,7 @@ import {
   groupText,
   loseNextAnswer,
   makeIssue,
+  DEPARTMENTS_CONFIG,
   privateCallback,
   seedLinear,
   STATES,
@@ -252,6 +253,36 @@ describe('a reminder of a task, asked through Rais', { timeout: 20_000 }, () => 
     expect(await h.store.listActiveChatReminders({})).toHaveLength(1);
   });
 
+  it('is taken 60 days ahead and refused on the 61st', async () => {
+    const last = await ask(TG.dilnoza, { when: '2026-12-27 10:00' });
+    const over = await ask(TG.dilnoza, { when: '2026-12-28 10:00' });
+
+    expect(last).toContain('awaiting_confirmation');
+    expect(over).toBe(refusal(nudgeCopy.tooFar));
+  });
+
+  it('is not taken back by another person', async () => {
+    await set(TG.dilnoza, { when: '2026-10-29 10:00' });
+    const [row] = await h.store.nudges.listWaiting(TG.dilnoza.id);
+    const nudges = h.full.reminders!.nudges!;
+
+    const taken = [...(await nudges.takeBack(TG.bek.id, { id: row!.id })), ...(await nudges.takeBack(TG.bek.id, { batch: row!.batch }))];
+
+    expect(taken).toEqual([]);
+    expect(await h.store.nudges.listWaiting(TG.dilnoza.id)).toHaveLength(1);
+  });
+
+  it('that would move onto a day holding one of the task is dropped as already there, once', async () => {
+    await set(TG.dilnoza, { when: '2026-10-28 21:00' });
+    await set(TG.dilnoza, { when: '2026-10-29 10:00' });
+
+    await tickAt('2026-10-29 07:59');
+    await tickAt('2026-10-29 08:00');
+    await tickAt('2026-10-29 08:01');
+
+    expect(h.tg.textsTo(TG.dilnoza.id).filter((value) => value.includes('was not sent'))).toEqual([nudgeCopy.notSent('Bekzod', 'OPS-12', 'already')]);
+  });
+
   it('is refused upwards, with no card', async () => {
     de.setIssue(makeIssue({ ...GALA, assigneeId: 'lu-amina' }));
 
@@ -294,24 +325,76 @@ describe('a reminder of a task, asked through Rais', { timeout: 20_000 }, () => 
     expect(h.tg.cardsIn(TG.dilnoza.id)).toEqual([]);
   });
 
-  it('takes the place of the daily reminder of that task on its day', async () => {
-    de.setIssue(makeIssue({ ...GALA, dueDate: '2026-10-28' }));
+  const dueToday = (): void => de.setIssue(makeIssue({ ...GALA, dueDate: '2026-10-28' }));
+  /** The private messages of the daily run about the task. */
+  const daily = (): string[] => h.tg.textsTo(TG.bek.id).filter((value) => value.includes('Poster for the gala') && !value.includes(' asks about '));
+  const posts = () => h.tg.textsIn(GROUP.chatId, GROUP.opsTopic);
+
+  it('that waits changes nothing about the daily run, also once it is taken back', async () => {
+    dueToday();
+    const card = await set(TG.dilnoza, { when: '2026-10-28 15:00' });
+
+    await h.app.reminders.run();
+    await press(TG.dilnoza, card, 'Take back');
+
+    expect(daily()).toHaveLength(1);
+  });
+
+  it('that waits still goes after the daily run of its day', async () => {
+    dueToday();
     await set(TG.dilnoza, { when: '2026-10-28 15:00' });
 
     await h.app.reminders.run();
-    expect(h.tg.textsTo(TG.bek.id)).toEqual([]);
     await tickAt('2026-10-28 15:00');
 
-    expect(h.tg.textsTo(TG.bek.id)).toHaveLength(1);
+    expect(daily()).toHaveLength(1);
+    expect(reminded(h, TG.bek)).toHaveLength(1);
   });
 
-  it('is refused once the daily run reminded of the task today, and names tomorrow morning', async () => {
-    de.setIssue(makeIssue({ ...GALA, dueDate: '2026-10-28' }));
+  it('that was sent takes the task out of the private message of the daily run, not out of the group', async () => {
+    // The group of the tests belongs to another workspace than the tasks here.
+    h = await open({ store: h.store, linear: h.linear, departments: { ...DEPARTMENTS_CONFIG, workspace: 'DE_OPS' } });
+    dueToday();
+    await set(TG.dilnoza);
+
     await h.app.reminders.run();
 
-    const result = await ask(TG.dilnoza);
+    expect(reminded(h, TG.bek)).toHaveLength(1);
+    expect(daily()).toEqual([]);
+    expect(posts()).toHaveLength(1);
+  });
 
-    expect(result).toBe(refusal('Bekzod already has a reminder of OPS-12 today. Tomorrow morning is the next chance.'));
+  it('can be asked and is sent after the daily run named the task', async () => {
+    dueToday();
+    await h.app.reminders.run();
+
+    await set(TG.dilnoza);
+
+    expect(reminded(h, TG.bek)).toHaveLength(1);
+  });
+
+  it('goes on the day the daily run sent the task as one put off to it', async () => {
+    await set(TG.dilnoza, { when: '2026-10-28 15:00' });
+    await h.store.scheduleSnooze((await h.store.ensurePerson('bekzod@example.org')).id, POSTER, '2026-10-28');
+
+    await h.app.reminders.run();
+    await tickAt('2026-10-28 15:00');
+
+    expect(daily()).toHaveLength(1);
+    expect(reminded(h, TG.bek)).toHaveLength(1);
+  });
+
+  it('that was sent ends a snooze due that day, and keeps one set after it', async () => {
+    de.setIssue(makeIssue({ ...GALA, id: 'p2', identifier: 'OPS-13', title: 'Seating plan' }));
+    await set(TG.dilnoza);
+    await set(TG.dilnoza, { task: 'DE_OPS:p2' });
+    const bek = await h.store.ensurePerson('bekzod@example.org');
+    await h.store.scheduleSnooze(bek.id, POSTER, '2026-10-28');
+    await h.store.scheduleSnooze(bek.id, 'DE_OPS:p2', '2026-10-29');
+
+    await h.app.reminders.run();
+
+    expect((await h.store.listSnoozes(bek.id, '9999-12-31')).map(({ issueId }) => issueId)).toEqual(['DE_OPS:p2']);
   });
 
   it('refuses the sixth of a day to one person and names the next free day', async () => {

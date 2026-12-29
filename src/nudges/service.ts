@@ -201,7 +201,7 @@ export class Nudges {
     const snapshot = snapshotOf(task);
     const person = await store.findPersonByEmail(recipient.entry.linearEmail);
     if (person !== null && (await this.isQuiet(person, task.id, dueAt, day))) return { note: nudgeCopy.paused(name) };
-    if ((await store.nudges.heldIssues(userId, day)).has(task.id) || (person !== null && (await store.remindedOn(person.id, task.id, day)))) {
+    if ((await store.nudges.heldIssues(userId, day)).has(task.id)) {
       return { note: nudgeCopy.already(name, snapshot.identifier, day === berlinDate(clock())) };
     }
     if ((await store.nudges.countDay(userId, day)) >= MOST_A_DAY) return { note: nudgeCopy.full(name, await this.nextFreeDay(userId, day)) };
@@ -308,11 +308,11 @@ export class Nudges {
     if (!inHours(now, zone) && !inHours(new Date(now.getTime() - AFTER_HOURS_MS), zone)) {
       // Moved there now, so that the daily run and the limits of that day count it.
       const next = sendTime(now, zone);
-      if (dayOfSend(next) > row.day && dayOfSend(next) <= lastDay) await store.nudges.move(row.id, dayOfSend(next), next);
+      if (dayOfSend(next) > row.day && dayOfSend(next) <= lastDay && !(await store.nudges.move(row.id, dayOfSend(next), next))) return this.drop(row, 'already');
       return false;
     }
     if (today > row.day) {
-      await store.nudges.move(row.id, today, now);
+      if (!(await store.nudges.move(row.id, today, now))) return this.drop(row, 'already');
       row = { ...row, day: today, dueAt: now };
     }
     const issue = await linear.getIssue(row.issueId);
@@ -329,7 +329,6 @@ export class Nudges {
     if (access === 'denied') return this.drop(row, 'unreachable');
     const person = await store.ensurePerson(recipient.entry.linearEmail);
     if (await this.isQuiet(person, issue.id, now, row.day)) return this.drop(row, 'paused');
-    if (await store.remindedOn(person.id, issue.id, row.day)) return this.drop(row, 'already');
     return this.send(row, recipient, person, issue);
   }
 
@@ -343,8 +342,9 @@ export class Nudges {
   }
 
   /**
-   * Claim, then send: the message is made first, then the row and the slot of the day among all reminders are claimed,
-   * and they are freed only when the message certainly did not arrive.
+   * Claim, then send: the message is made first, then the row and the record of the sent reminder are claimed, and they
+   * are freed only when the message certainly did not arrive. The daily run may hold that record already, for a task put
+   * off to this day: the message goes all the same, and its buttons work by the record there is.
    */
   private async send(row: Nudge, { entry }: Recipient, person: Awaited<ReturnType<Store['ensurePerson']>>, issue: LinearIssue): Promise<boolean> {
     const { store, posts, clock, logger } = this.deps;
@@ -359,7 +359,6 @@ export class Nudges {
         await store.nudges.settle(row.id, 'waiting');
         throw error;
       });
-    if (claim === null) return this.drop(row, 'already');
     const result = await sendPrivately(
       this.deps,
       { telegramId: entry.telegramId, personId: person.id },
@@ -368,7 +367,7 @@ export class Nudges {
     );
     if (result.outcome === 'sent') {
       await store.nudges.settle(row.id, 'sent');
-      await store.markReminderSent(claim.id, result.messageId, clock()).catch((error: unknown) => logError(logger, error, 'reminder_mark_sent_failed'));
+      if (claim !== null) await store.markReminderSent(claim.id, result.messageId, clock()).catch((error: unknown) => logError(logger, error, 'reminder_mark_sent_failed'));
       logger.info({ event: 'nudge_sent' }, 'reminder sent');
       return true;
     }
@@ -377,7 +376,7 @@ export class Nudges {
       await store.nudges.settle(row.id, 'sent');
       return true;
     }
-    await store.releaseReminder(claim.id);
+    if (claim !== null) await store.releaseReminder(claim.id);
     if (result.outcome === 'unreachable') return this.drop(row, 'unreachable');
     await store.nudges.settle(row.id, 'waiting');
     return false;

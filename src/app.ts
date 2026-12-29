@@ -390,7 +390,7 @@ export function createApp(options: AppOptions): App {
     questionStored: () => background(() => questions.tick()),
     nudges: () => reminders?.nudges ?? null,
     withdrawQuestion: (questionId, askerId) => questions.withdraw(questionId, askerId),
-    statusRound: (askerId, chatId, round, officer): Promise<number> => tools.statusRoundPressed(askerId, chatId, round, officer),
+    statusRound: (askerId, chatId, round, officer): Promise<{ asked: number; notAsked: string[] }> => tools.statusRoundPressed(askerId, chatId, round, officer),
     store: options.store,
     linear: options.linear,
     officers,

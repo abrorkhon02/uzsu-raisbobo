@@ -25,6 +25,10 @@ export class MemoryNudgeStore implements NudgeStore {
     return Promise.resolve(new Set(this.onDay(userId, day).map((row) => row.issueId)));
   }
 
+  sentIssues(userId: number, day: string): Promise<Set<string>> {
+    return Promise.resolve(new Set(this.onDay(userId, day).filter((row) => row.state !== 'waiting').map((row) => row.issueId)));
+  }
+
   due(now: Date): Promise<Nudge[]> {
     return Promise.resolve(this.rows.filter((row) => row.state === 'waiting' && row.dueAt <= now).sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime()).map((row) => ({ ...row })));
   }
@@ -43,10 +47,12 @@ export class MemoryNudgeStore implements NudgeStore {
     return Promise.resolve(true);
   }
 
-  move(id: string, day: string, dueAt: Date): Promise<void> {
+  move(id: string, day: string, dueAt: Date): Promise<boolean> {
     const row = this.rows.find((each) => each.id === id);
-    if (row?.state === 'waiting') Object.assign(row, { day, dueAt });
-    return Promise.resolve();
+    if (row?.state !== 'waiting') return Promise.resolve(true);
+    if (this.onDay(row.userId, day).some((other) => other.id !== id && other.issueId === row.issueId)) return Promise.resolve(false);
+    Object.assign(row, { day, dueAt });
+    return Promise.resolve(true);
   }
 
   listWaiting(askerId: number): Promise<Nudge[]> {

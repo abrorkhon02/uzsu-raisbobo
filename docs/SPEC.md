@@ -2971,7 +2971,7 @@ than the asker. A priority the issue already has is left off the card.
 - `create_issue` (team, title up to 200 characters, optional description up to
   2500 (shown whole on the card, which stays under Telegram's 4096 limit),
   optional assignee, optional due date)
-- `delete_task` (1 to 3 tasks, each a key or the words of its title), offered to execs and officers; see "Deleting by
+- `delete_task` (1 to 3 tasks, each a key or the words of its title), offered to execs only; see "Deleting by
   writing to Rais"
 
 **Deleting by writing to Rais (D-135).** The deletion is the app's (`src/web/taskDelete.ts`, under "Deleting" of My
@@ -5029,9 +5029,15 @@ in the app (`Now`, `Tomorrow 9:00` or a chosen time).
 
 - Who: oneself always; others by the one rank rule of questions, downwards and
   same level, in the own country; an officer only on tasks of their own teams.
-- At most one reminder a day per task and person, every kind counted. An asked
-  reminder that waits for today makes the daily run leave that task out. A person
-  gets at most 5 asked reminders a day; the next free day is named.
+- At most one asked reminder a day per task and person, and at most 5 asked ones
+  a day for one receiver; the next free day is named. The daily reminders do not
+  count: an asked one is never refused or dropped because the daily run named the
+  task.
+- The daily run and a waiting asked reminder do not touch each other: the private
+  message, the group post and a snooze are as without it, so one taken back or
+  dropped loses nothing. An asked reminder already sent that day before the daily
+  run takes the task out of the private message, never out of the group post, and
+  ends a snooze of it that is due.
 - Time: now, or a date and time on the asker's clock (Berlin or London), at most
   60 days ahead. It goes out from 8:00 to 21:00 of the receiver's country,
   otherwise at the next 8:00, which the card says, in one sentence for everybody

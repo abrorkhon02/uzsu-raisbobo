@@ -460,23 +460,22 @@ export class ReminderService {
       if (issue && isOpen(issue, doneStateName) && !muted.has(issueId) && !taken.has(issueId)) tasks.push({ issue, kind: 'SNOOZE' });
       else await store.deleteSnooze(person.id, issueId);
     }
-    // A task somebody asked a reminder of for today is left to that one: at most one a day.
-    const asked = await store.nudges.heldIssues(entry.telegramId, today);
-    for (let index = tasks.length - 1; index >= 0; index -= 1) {
-      const { issue, kind } = tasks[index]!;
-      if (!asked.has(issue.id)) continue;
-      if (kind === 'SNOOZE') await store.deleteSnooze(person.id, issue.id);
-      tasks.splice(index, 1);
-    }
     if (tasks.length === 0) return;
     if (tasks.some(({ issue }) => lacksDepartment(departments, issue))) summary.unplaced += 1;
     const ordered = inMessageOrder(tasks);
     const posted = await this.postTasks({ person, entry }, ordered, today, summary);
+    // An asked reminder that went today already told the person: its task leaves the private message, not the group, and
+    // a snooze of it is over. One that still waits changes nothing.
+    const asked = await store.nudges.sentIssues(entry.telegramId, today);
+    const own = ordered.filter(({ issue }) => !asked.has(issue.id));
+    // A post that is still owed needs the snooze for the next try.
+    if (!posted.open) for (const { kind, issue } of ordered) if (kind === 'SNOOZE' && asked.has(issue.id)) await store.deleteSnooze(person.id, issue.id);
     if (morning === 'briefed' || morning === 'waiting') {
       // The brief showed the tasks put off until today, so they are over.
       if (morning === 'briefed') for (const { issueId } of snoozed) await store.deleteSnooze(person.id, issueId);
       return;
     }
+    if (own.length === 0) return;
     summary.people += 1;
 
     const key = personKey(today, person.id);
@@ -494,7 +493,7 @@ export class ReminderService {
         await store.failJobRun(key);
         return;
       }
-      claimed = await this.claimTasks({ person, entry }, await this.withOthers(ordered), today, summary);
+      claimed = await this.claimTasks({ person, entry }, await this.withOthers(own), today, summary);
       delivery = await this.deliver({ person, entry }, await this.stillOpen(claimed, assigneeEmail), posted, day, fresh, summary);
     } catch (error) {
       await store.failJobRun(key);
@@ -505,7 +504,7 @@ export class ReminderService {
       return;
     }
     // A snoozed task that could not be claimed was not in the message, so its snooze stays for the next day.
-    for (const { kind, issue } of tasks) if (kind === 'SNOOZE' && !claimed.failed.has(issue.id)) await store.deleteSnooze(person.id, issue.id);
+    for (const { kind, issue } of own) if (kind === 'SNOOZE' && !claimed.failed.has(issue.id)) await store.deleteSnooze(person.id, issue.id);
     await store.finishJobRun(key, this.options.clock());
   }
 

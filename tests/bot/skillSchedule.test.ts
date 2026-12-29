@@ -169,6 +169,15 @@ describe('a routine said in the chat', () => {
     expect(await scheduleOf(server)).toEqual([{ name: 'Late tasks', enabled: true, paused: false, dueAt: MONDAY_9 }]);
   });
 
+  it.each(['list_issues', 'list_projects'])('is still proposed once %s was read in the turn', async (read) => {
+    const server = await start();
+    server.h.model.script(tool(read, {}), tool('set_routine', recap), text(''));
+
+    await server.h.send(privateText(TG.amina, REQUEST));
+
+    expect(card(server).text).toBe(`Superheroes recap\n\n${REQUEST}\n\nDaily 8:00`);
+  });
+
   it.each(['list_issues', 'list_projects'])('is not stopped once %s was read in the turn', async (read) => {
     const server = await start();
     await keep(server, { title: 'Late tasks' });

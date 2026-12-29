@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { addDays, berlinDayStart } from '../clock';
 import { isUniqueViolation } from '../store/uniqueViolation';
 import type { ReminderStore } from './storeTypes';
 import type {
@@ -175,22 +174,6 @@ export abstract class PrismaReminderStore implements ReminderStore {
     });
     // What is left under the old row clashed; it goes with the row.
     await tx.reminderPerson.delete({ where: { id: from.id } });
-  }
-
-  async remindedOn(personId: string, issueId: string, day: IsoDate): Promise<boolean> {
-    const slot = new Date(`${day}T00:00:00.000Z`);
-    const count = await this.prisma.sentReminder.count({
-      where: {
-        personId,
-        issueId,
-        OR: [
-          { sentAt: { gte: berlinDayStart(day), lt: berlinDayStart(addDays(day, 1)) } },
-          // Claimed and not marked: these slots are dated by the day of sending.
-          { sentAt: null, dueDate: slot, kind: { in: ['DUE', 'OVERDUE', 'SNOOZE'] } },
-        ],
-      },
-    });
-    return count > 0;
   }
 
   async recordHonk(honk: Omit<HonkRecord, 'state' | 'removeAfter'>): Promise<void> {
