@@ -453,6 +453,9 @@ const SAYS_DELETE = /delet|remov|trash|erase|lösch|entfern|удал|убер|o[
 
 /** What the model hears back for a routine tool outside `mayPlanRoutines`. */
 export const ROUTINE_TURN_REFUSAL = 'Not done: routines are set only in the main private chat with Rais or in a chat of the app, and by leadership. Nothing was changed. Tell the person to ask there.';
+/** What the model hears back for sticker_switch outside the person's own main chat. */
+export const STICKERS_PRIVATE_ONLY = 'Not done: stickers are switched only in the main private chat with Rais or in a chat of the app. Nothing was changed. Tell the person to ask there.';
+const STICKERS_NOT_OWN_TURN = 'Not done: the sticker switch changes only on what the person writes themselves, and this turn holds a file, a mail or words of others. Nothing was changed. Tell them to ask for it in a message of its own.';
 const ROUTINE_HOLDS_KEY = 'Not saved: a routine holds no access key of any feedback. Repeat nothing of it.';
 
 /** What the model hears back for a card that would set the country of the asker's own register entry. */
@@ -1083,6 +1086,7 @@ export class ToolRunner {
       if (name === 'propose_feedback') return await this.feedbackTool(parsed.data as ToolInput<'propose_feedback'>, context);
       if (name === 'open_my_details') return await this.openDetails(context);
       if (CALENDAR_TOOL_NAMES.has(name)) return await this.meetingTool(name, parsed.data, context);
+      if (name === 'sticker_switch') return await this.stickerSwitch(parsed.data as ToolInput<'sticker_switch'>, context);
       if (name === 'whats_new') return this.whatsNew(parsed.data as ToolInput<'whats_new'>);
       if (name === 'ask_code') return await this.askCode(parsed.data as ToolInput<'ask_code'>, context);
       if (name === 'read_google_file') return await this.readGoogleFile(parsed.data as ToolInput<'read_google_file'>, context);
@@ -2225,6 +2229,17 @@ export class ToolRunner {
     return [...here, ...own]
       .filter((reminder) => !seen.has(reminder.id) && seen.add(reminder.id))
       .sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.id.localeCompare(b.id));
+  }
+
+  /** Reads or sets the asker's own sticker switch, at once and without a card, as the one in Settings does. */
+  private async stickerSwitch({ on }: ToolInput<'sticker_switch'>, context: ToolContext): Promise<ToolOutcome> {
+    if (!inOwnPrivateChat(context) || context.turn?.thread === true) throw new ToolInputError(STICKERS_PRIVATE_ONLY);
+    const { stickers } = this.options.store;
+    const userId = askerOf(context);
+    if (on === undefined) return ok({ on: !(await stickers.isOff(userId)) });
+    if (!mayChangeNotes(context)) throw new ToolInputError(STICKERS_NOT_OWN_TURN);
+    await stickers.setOff(userId, !on);
+    return { ...ok({ on }), changed: on ? 'Stickers from Rais are on' : 'Stickers from Rais are off' };
   }
 
   /** set_routine posts a card; list_routines and stop_routine reach the asker's own routines and morning brief. */

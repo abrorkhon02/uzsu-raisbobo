@@ -800,6 +800,7 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   set_routine: 'Prepare a routine',
   list_routines: 'List routines',
   stop_routine: 'Stop a routine',
+  sticker_switch: 'Use the sticker switch',
   remember: 'Update memory',
   forget_notes: 'Update memory',
   create_meeting: 'Prepare a meeting',

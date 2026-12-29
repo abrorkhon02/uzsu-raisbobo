@@ -8,6 +8,7 @@ import { MemoryPictureStore } from './memoryPictureStore';
 import { MemoryNudgeStore } from './memoryNudgeStore';
 import { MemoryQuestionStore } from './memoryQuestionStore';
 import { MemoryRoutineStore } from './memoryRoutineStore';
+import { MemoryStickerStore } from './memoryStickerStore';
 import { MemorySkillStore } from './memorySkillStore';
 import { MemoryReminderStore } from './memoryReminderStore';
 import { profileName, profileUsername } from '../../src/membership/profile';
@@ -143,6 +144,7 @@ function cardOf(actions: Iterable<PendingAction>, message: { chatId: number; mes
 export class MemoryStore extends MemoryReminderStore implements Store {
   readonly notes = noNotes;
   readonly skills = new MemorySkillStore();
+  readonly stickers = new MemoryStickerStore();
   readonly routines = new MemoryRoutineStore(this.skills);
   readonly questions = new MemoryQuestionStore();
   readonly nudges = new MemoryNudgeStore();

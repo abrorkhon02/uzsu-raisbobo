@@ -33,6 +33,8 @@ import type { BotContext } from './bot/context';
 import { chatMovedComposer } from './bot/chatMoved';
 import { groupGuard } from './bot/groupGuard';
 import { introComposer } from './bot/intro';
+import { stickerPackLink, type StickerConfig } from './stickers/config';
+import { Stickers } from './stickers/service';
 import { telegramFetcher, type FileFetcher } from './bot/attachments';
 import { messageComposer } from './bot/messages';
 import type { AnswerTurnDeps } from './bot/answerTurn';
@@ -168,6 +170,8 @@ export interface AppOptions {
   briefHour?: number;
   /** The Linear users of every workspace; without it they are read through `linear`. */
   linearUsers?: LinearUsers;
+  /** The sticker pack of the bot (config/stickers.json); without it no sticker is ever sent. */
+  stickers?: StickerConfig | null;
   /** DONE_STATE_NAME: the Settings page counts a task in this state as done. */
   doneStateName: string;
   /** BRIEF_TELEGRAM_ID; read only by the fallback register, when `register` is absent. */
@@ -372,8 +376,11 @@ export function createApp(options: AppOptions): App {
       ? new Meetings({ google, store: options.store, clock, logger, accountEmail: calendarOptions.settings.accountEmail, ...(calendarOptions.sleep ? { sleep: calendarOptions.sleep } : {}) })
       : null;
   const briefFacts: BriefFacts | null = options.brief === undefined || options.briefHour === undefined ? null : { gets: (userId) => register.brief.includes(userId), hour: options.briefHour };
+  const stickers = new Stickers({ config: options.stickers ?? null, store: options.store, api: bot.api, logger, clock });
+  const stickerLink = stickerPackLink(options.stickers ?? null);
+  const stickerFeature = stickerLink === undefined ? {} : { stickerLink };
   // The reminders, which keep tasks for several people, are built further down; nothing is changed before that.
-  const taskChanged = async (issueId: string): Promise<void> => reminders?.shared.update(issueId);
+  const taskChanged = async (issueId: string): Promise<void> => void (await reminders?.shared.update(issueId));
   const actions = new ActionService({
     taskChanged,
     // Both are built further down, and asked only once a task is to be deleted.
@@ -480,7 +487,7 @@ export function createApp(options: AppOptions): App {
     ...(mail ? { mail: { access: mail.access, clientFor: mail.clientFor } } : {}),
   });
   const notion = options.notion === true;
-  const toolFeatures = { knowledge: notion, calendar: meetings !== null, code: codeAgent !== null, ideas: ideasOn, feedback: feedback !== null };
+  const toolFeatures = { knowledge: notion, calendar: meetings !== null, code: codeAgent !== null, ideas: ideasOn, feedback: feedback !== null, stickers: stickers.configured };
   const webSearchDailyPerUser = options.webSearchDailyPerUser ?? DEFAULT_WEB_SEARCH_DAILY_PER_USER;
   const webSearchOn = webSearchDailyPerUser > 0;
   const filterSummaryText = (text: string): string => {
@@ -492,13 +499,13 @@ export function createApp(options: AppOptions): App {
     const features = { ...toolFeatures, details };
     const memberKnowledge = options.memberKnowledge ?? null;
     return {
-      system: systemBlocks(options.knowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn, feedback: feedback !== null }),
+      system: systemBlocks(options.knowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn, feedback: feedback !== null, ...stickerFeature }),
       toolDefinitions: toolList(features),
-      memberSystem: memberSystemBlocks(memberKnowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn, feedback: feedback !== null }),
+      memberSystem: memberSystemBlocks(memberKnowledge, { notion, webSearch: webSearchOn, details, ideas: ideasOn, feedback: feedback !== null, ...stickerFeature }),
       memberTools: memberToolList(features),
-      officerSystem: officerSystemBlocks(memberKnowledge, { notion, details, ideas: ideasOn, feedback: feedback !== null }),
+      officerSystem: officerSystemBlocks(memberKnowledge, { notion, details, ideas: ideasOn, feedback: feedback !== null, ...stickerFeature }),
       officerTools: officerToolList(features),
-      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { notion, linked: false, details, ideas: ideasOn, feedback: feedback !== null }),
+      officerUnlinkedSystem: officerSystemBlocks(memberKnowledge, { notion, linked: false, details, ideas: ideasOn, feedback: feedback !== null, ...stickerFeature }),
       officerUnlinkedTools: officerToolList({ ...features, linked: false }),
       groupRules: { exec: groupRules('exec', { notion, mail: mail !== null, details }), officer: groupRules('officer', { notion, details }), member: groupRules('member', { notion, details }) },
     };
@@ -589,6 +596,7 @@ export function createApp(options: AppOptions): App {
     nameOf: (userId) => questions.nameOf(userId),
     button: (target) => questionLink(target, true),
     formUrl,
+    greeted: (userId) => stickers.peek(userId),
     background,
     clock,
     logger,
@@ -644,6 +652,7 @@ export function createApp(options: AppOptions): App {
         placed: (departments: DepartmentsConfig) => places.departments(departments),
         groupChatId: options.groupChatId,
         briefRecipients: register.brief,
+        stickers,
         raisUrl: () => raisUrl(botUsername(), options.pages?.shortName),
         inApp: (taskUrl: string) => appButton(taskUrl, true)?.url,
         // Without config/access.json only the people of people.json are written to.
@@ -815,6 +824,7 @@ export function createApp(options: AppOptions): App {
         doorService?.sweep(),
         register.members === null ? undefined : options.store.pruneMemberUsage(addDays(berlinDate(clock()), -1)),
         options.store.pruneWebSearchUsage(addDays(berlinDate(clock()), -1)),
+        options.store.stickers.prune(addDays(berlinDate(clock()), -1)),
         options.store.pruneDevMessages(new Date(clock().getTime() - DEV_MESSAGE_READ_DAYS * 24 * 60 * 60 * 1000)),
         calendar?.sweep(),
         meetings?.sweep(),
@@ -849,6 +859,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, register, positions, positionDesk, positionService, inviteDesk, invites, places, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
-    answerDeps: { positionService, inviteDesk, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, nudges: () => reminders?.nudges ?? null, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { positionService, inviteDesk, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, nudges: () => reminders?.nudges ?? null, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(stickers.configured ? { stickers: true } : {}), ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

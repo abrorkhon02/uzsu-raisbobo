@@ -2132,13 +2132,14 @@ field.
 A switched off reminder has the status `off` in `chat_reminders`; the brief's switch is `memory_settings.brief`. `/brief`
 still answers who has switched the morning message off.
 
-**The calls of the Settings page.** Both are POST with `initData`, for every tier, checked fresh. They read nothing else of
-the body, so they answer about the signed-in person only, and each may be made 60 times in ten minutes. The code is
+**The calls of the Settings page.** All are POST with `initData`, for every tier, checked fresh. Apart from `on` of
+`stickerswitch` they read nothing of the body, so they act and answer about the signed-in person only, and each may be made 60 times in ten minutes. The code is
 `src/web/settingsCalls.ts`; `tasks` is in `src/web/taskCalls.ts`.
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, notes: { enabled, count }, skills }`. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
+| `settings` | none | `{ brief?: { on, days, time }, routines?, reminders, notes: { enabled, count }, skills, stickers? }`. `stickers` is the switch "Stickers from Rais", there only while a sticker pack is configured. `routines` and `reminders` are the numbers of those on, `skills` that of the own ones. `brief` is there only for who gets one, `routines` only for leadership. It never asks Linear. |
+| `stickerswitch` | `on` | `{ on }`. See "Stickers". |
 | `tasks` | none | `{ state: "ok", open, late, first, groups: [{ key, tasks: [{ id, title, team, due, late, status, urgent, workspace, priority, updatedAt, identifier, url }] }], done, total }`, `{ state: "none" }` or `{ state: "down" }`. |
 
 `tasks` finds the person as the reminders do (`findRecipient`): an id that only a username ties to an entry is nobody. It
@@ -3340,6 +3341,17 @@ Both tiers get three tools, `set_reminder`, `list_reminders` and `cancel_reminde
 - `cancel_reminder` takes the short id (at least 4 characters) or words of the text. A member cancels only their own; an exec also cancels any reminder of the group they ask in, and never another person's private one. Several matches cancel nothing and ask which.
 - The per-turn context line carries the Berlin time of day and UTC offset (`Today is 2026-11-08, 13:00, UTC+01:00 (Europe/Berlin).`), so the model can resolve "in 2 hours" and "at 18:00". It sits in the user message, never in a cached system block.
 - Delivery: a one-minute tick sends due reminders (see DEPLOY.md, "Chat reminders tick").
+
+## Stickers
+
+Rais sends stickers of his own pack at fixed moments that code decides, never the model (`src/stickers/`). `config/stickers.json` maps the moments to file ids, `{ "pack": "<short name>", "stickers": { "done": "<file id>" } }`; the file, the pack and each moment are optional, and what is not named is never sent. With `pack` set, the system prompts give `https://t.me/addstickers/<pack>` to whoever asks for the stickers.
+
+- `done`: a press of Done moves the assignee's last open task due by Sunday of this week, the task itself due this week, or it finishes the last part of a task for several people, then in the chat of its post. What is open comes from the list the new-task poll read within the last 15 minutes; a task assigned since is not known yet. Without that list no week counts as finished.
+- `tea`: the third different task a person finishes by Done on one Berlin day.
+- `peek`: once, after the private word that a newly confirmed person, known to no file and with no earlier position, has their position.
+- `reminder`, `sleeping`, `thinking` and `no_connection` are reserved.
+
+A sticker follows only the message with the result, once that has arrived, silently and without replying to it. It never follows a task that was overdue, a task already done, a press that failed or a confirmation card. At most one a Berlin day goes to a chat and at most one is caused by a person, kept in the database. The switch "Stickers from Rais" in Settings, on by default, counts for private chats and for groups. The same switch is read and set by asking Rais (`sticker_switch`, every tier, without a card, only while a sticker is configured): only in the main private chat or a chat of the app, and it changes only on the person's own words, not in a turn with a file, a mail or words of others. A send that Telegram refuses (stickers forbidden in a group, the bot blocked, an unknown file) is logged once with its cause and never repeated.
 
 ## Polls and pins
 
@@ -5467,7 +5479,7 @@ or the calendar is off): `RAIS_HTTP_PORT` (default 3390, `0` turns it off), `CAL
 `people.json`, `access.json` (the register; optional, see Access; its groups
 may carry `branch` and `team`, and it holds `memory.exclude` and
 `globalRoles`), `knowledge.md`, `knowledge.members.md` (the member fact sheet), `mailboxes.json`,
-`application-routes.json`, `departments.json` and `feedback.json`. When `config/mailboxes.json` exists, every
+`application-routes.json`, `departments.json`, `feedback.json` and `stickers.json`. When `config/mailboxes.json` exists, every
 `MAIL_PASSWORD_<LABEL>` variable it names must also be set. Config errors name
 the rule, never the value.
 

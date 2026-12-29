@@ -12,6 +12,7 @@ config/mailboxes.json
 config/application-routes.json
 config/departments.json
 config/feedback.json
+config/stickers.json
 config/access.json
 
 # The test lab's spend of the day, when its default settings file is used.

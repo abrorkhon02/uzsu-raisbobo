@@ -19,7 +19,9 @@ import { DONE_PREFIX, GOT_IT_PREFIX, LIST_DATA, SNOOZE_PREFIX, STOP_PREFIX, WALK
 import { memberOf, type Member } from './members';
 import type { IssueSnapshot, ReminderRecord, SharedTaskRecord } from './types';
 import type { TaskPosts } from './posts';
-import { partHolders, type SharedTasks } from './sharedTasks';
+import { partHolders, type SharedState, type SharedTasks } from './sharedTasks';
+import type { Stickers } from '../stickers/service';
+import type { StickerMoment } from '../stickers/config';
 import { Walk, type Screen, type Walker } from './walk';
 
 export interface ActionOptions {
@@ -39,10 +41,14 @@ export interface ActionOptions {
   shared: Pick<SharedTasks, 'update' | 'others' | 'mayName'>;
   /** With the access register: whether a person may use the bot right now, asked past the cache; anyone else gets an empty answer. */
   mayUse?: (telegramId: number) => Promise<AccessStatus>;
+  /** Sends a sticker after the result of a Done press, where one is earned. */
+  stickers?: Stickers;
 }
 
 interface Target {
   chatId: number;
+  /** The forum topic of the message. */
+  threadId?: number | undefined;
   messageId: number;
   isPrivate: boolean;
 }
@@ -58,7 +64,7 @@ const REMINDER_BUTTON = new RegExp(`^(?:${[DONE_PREFIX, GOT_IT_PREFIX, SNOOZE_PR
  * use the bot.
  */
 export function actionsComposer(options: ActionOptions): Composer<BotContext> {
-  const { store, linear, people, logger, doneStateName, departments, clock, users, posts, shared, mayUse } = options;
+  const { store, linear, people, logger, doneStateName, departments, clock, users, posts, shared, mayUse, stickers } = options;
   const composer = new Composer<BotContext>();
   // Two presses of Done on one issue must not both write to Linear.
   const lock = new KeyedLock();
@@ -100,7 +106,8 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
       await ctx.answerCallbackQuery({ text: copy.toast.stale });
       return null;
     }
-    return { chatId: message.chat.id, messageId: message.message_id, isPrivate };
+    const threadId = 'is_topic_message' in message && message.is_topic_message ? message.message_thread_id : undefined;
+    return { chatId: message.chat.id, threadId, messageId: message.message_id, isPrivate };
   }
 
   /**
@@ -122,15 +129,18 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
       .catch((error: unknown) => logError(logger, error, 'honk_handled_failed'));
   }
 
-  async function edit(ctx: BotContext, where: Target, { text, keyboard }: Screen): Promise<void> {
+  /** True when the message now reads so. */
+  async function edit(ctx: BotContext, where: Target, { text, keyboard }: Screen): Promise<boolean> {
     try {
       // Without reply_markup Telegram removes the inline keyboard.
       await ctx.api.editMessageText(where.chatId, where.messageId, text, { ...HTML_OPTIONS, ...(keyboard === undefined ? {} : { reply_markup: keyboard }) });
     } catch (error) {
       // A repeated press shows what is already there.
-      if (error instanceof GrammyError && error.description.includes('message is not modified')) return;
+      if (error instanceof GrammyError && error.description.includes('message is not modified')) return true;
       logError(logger, error, 'reminder_edit_failed');
+      return false;
     }
+    return true;
   }
 
   /** The person a task is assigned to, or null when the register cannot tell for certain. */
@@ -167,9 +177,24 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
   }
 
   /** What a press leaves behind: in a list the next task under the line, otherwise the line alone. */
-  async function settle(ctx: BotContext, where: Target, owner: Member, issueId: string, line: string): Promise<void> {
-    await edit(ctx, where, (await mayShow(where, issueId)) ? await afterPress(where, owner, issueId, line) : { text: copy.movedHonkText });
+  async function settle(ctx: BotContext, where: Target, owner: Member, issueId: string, line: string): Promise<boolean> {
+    const shown = await mayShow(where, issueId);
+    const arrived = await edit(ctx, where, shown ? await afterPress(where, owner, issueId, line) : { text: copy.movedHonkText });
     await dismiss(where);
+    return shown && arrived;
+  }
+
+  /**
+   * The sticker of a Done that moved a task, after its result arrived. The last part of a task for several people is
+   * reported by its one post, so the sticker goes there.
+   */
+  async function reward(where: Target, owner: Member, issue: LinearIssue, moment: StickerMoment | null, arrived: boolean, whole: SharedState | null): Promise<void> {
+    if (stickers === undefined) return;
+    const userId = owner.entry.telegramId;
+    if (whole !== null && whole.over && whole.written && typeof whole.post === 'object' && !stickers.overdue(issue)) {
+      const { chatId, topicId: threadId } = whole.post.place;
+      await stickers.send('done', { userId, chatId, threadId });
+    } else if (arrived && moment !== null) await stickers.send(moment, { userId, chatId: where.chatId, threadId: where.threadId });
   }
 
   async function afterPress(where: Target, owner: Member, issueId: string, line: string): Promise<Screen> {
@@ -232,10 +257,12 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
       logError(logger, error, 'done_mute_failed');
     });
     if (!alreadyDone) doneHere.add(press);
-    await settle(ctx, where, owner, issue.id, alreadyDone && !repeated ? copy.alreadyClosedText(snapshotOf(issue)) : copy.doneText(snapshotOf(issue), owner.entry.name));
+    const moment = alreadyDone ? null : ((await stickers?.finished(owner.entry.telegramId, issue)) ?? null);
+    const arrived = await settle(ctx, where, owner, issue.id, alreadyDone && !repeated ? copy.alreadyClosedText(snapshotOf(issue)) : copy.doneText(snapshotOf(issue), owner.entry.name));
     await ctx.answerCallbackQuery({ text: alreadyDone ? copy.toast.alreadyDone : copy.toast.done });
     // A part of a task for several people: its one post says so at once.
-    if (issue.parentId != null) await shared.update(issue.parentId);
+    const whole = issue.parentId == null ? null : await shared.update(issue.parentId);
+    if (!alreadyDone) await reward(where, owner, issue, moment, arrived, whole);
   }
 
   /** Moves a task to the done state of its team for its owner, with the comment. False when it did not move; the press is answered then. */
@@ -347,7 +374,10 @@ export function actionsComposer(options: ActionOptions): Composer<BotContext> {
       });
       // The press is answered at once; the post follows.
       await ctx.answerCallbackQuery({ text: alreadyDone ? copy.toast.alreadyDone : copy.toast.done });
-      await shared.update(mainId);
+      const state = await shared.update(mainId);
+      if (alreadyDone) return;
+      const moment = (await stickers?.finished(owner.entry.telegramId, issue)) ?? null;
+      await reward(where, owner, issue, moment, state?.written === true, state);
     });
   }
 

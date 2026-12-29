@@ -59,6 +59,8 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
 }
 
 export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberPage' | 'pages' | 'spend' | 'transcribe' | 'work' | 'brief' | 'briefRecipients'> & {
+  /** A sticker pack is configured, so Settings has a switch for its stickers. */
+  stickers?: boolean;
   /** Claims and decides positions, and says what the app shows of them. */
   positionService: PositionService;
   /** Makes, shares, withdraws and lists invites by link. */

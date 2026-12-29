@@ -5,7 +5,7 @@ import type { AccessRegister } from '../accessRegister';
 import type { BotContext } from '../bot/context';
 import type { Clock } from '../clock';
 import { ConfigError, type Env } from '../config';
-import type { LinearClient } from '../linear/types';
+import type { LinearClient, LinearIssue } from '../linear/types';
 import type { DetailsService } from '../details/service';
 import type { OfficerScopes } from '../linear/officerScope';
 import { Nudges } from '../nudges/service';
@@ -23,6 +23,7 @@ import type { ExecGate } from './members';
 import { NewTaskService } from './newTasks';
 import { SharedTasks } from './sharedTasks';
 import { TaskPosts } from './posts';
+import type { Stickers } from '../stickers/service';
 import { privateComposer } from './private';
 import { syncCommands } from './profile';
 import { ReminderService, type ReminderMode } from './reminders';
@@ -89,6 +90,8 @@ export interface RemindersDeps extends RemindersOptions {
   access?: Access;
   /** The Linear teams of officers, for their asked reminders. */
   officers?: OfficerScopes;
+  /** The stickers Rais sends on his own; a Done press may earn one. */
+  stickers?: Stickers;
 }
 
 /** The Goose takeover: reminder run, new-task notices, boards, honks, buttons and commands. */
@@ -116,7 +119,7 @@ export interface Reminders {
 }
 
 export function createReminders(deps: RemindersDeps): Reminders {
-  const { store, linear, people, logger, clock, api, mode, owner, groupChatId, doneStateName, reminderHour, details, execGate, raisUrl, inApp, mayUse } = deps;
+  const { store, linear, people, logger, clock, api, mode, owner, groupChatId, doneStateName, reminderHour, details, execGate, raisUrl, inApp, mayUse, stickers } = deps;
   // Without topics nothing is ever posted in the group, which is what owner mode promises.
   const labels = deps.workspaces.flatMap((workspace) => workspace.workspaceLabels?.() ?? []);
   const configured = mode === 'all' ? (deps.departments ?? NO_GROUPS) : NO_GROUPS;
@@ -148,7 +151,7 @@ export function createReminders(deps: RemindersDeps): Reminders {
 
   const composer = new Composer<BotContext>();
   const served = only === undefined ? composer : composer.filter((ctx) => ctx.from?.id === only);
-  served.use(actionsComposer({ ...shared, clock, departments, users, posts, shared: sharedTasks, ...(execGate ? { mayUse } : {}) }));
+  served.use(actionsComposer({ ...shared, clock, departments, users, posts, shared: sharedTasks, ...(execGate ? { mayUse } : {}), ...(stickers ? { stickers } : {}) }));
   if (inGroup) served.use(groupCommands({ config: departments, boards, members, logger, details, mayUse, ...gate }));
   served.use(privateComposer({ ...shared, clock, reminderHour, departments, details, mayUse, ...gate }));
 
@@ -174,6 +177,7 @@ export function createReminders(deps: RemindersDeps): Reminders {
     users,
     shared: sharedTasks,
     ...(only === undefined ? {} : { only }),
+    ...(stickers ? { listed: (email: string, issues: readonly LinearIssue[]) => stickers.week.seen(email, issues, doneStateName) } : {}),
   });
 
   let polling: Promise<unknown> = Promise.resolve();

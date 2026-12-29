@@ -75,6 +75,7 @@ export const TOOL_PLACES: Readonly<Record<ToolName, Place>> = {
   set_reminder: inGroup('reminders', 'set a reminder'),
   list_reminders: inGroup('reminders', 'list reminders'),
   cancel_reminder: inGroup('reminders', 'cancel a reminder'),
+  sticker_switch: inGroup('reminders', 'tell whether you send them stickers, stop them or start them again'),
 
   set_routine: inGroup('routines', 'answer something by itself every week or every day, and change that or the morning brief'),
   list_routines: inGroup('routines', 'list what runs by itself'),
@@ -145,7 +146,7 @@ const GROUP_WORDS: Partial<Record<ToolGroup, RegExp>> = {
   meetings: words(
     '(?:schedule|set up|book|create|plan|arrange|cancel|move|reschedule) (?:an? |the |our |my )?(?:\\p{L}+ )?(?:call|meeting|meet)(?!\\p{L})|meetings?(?!\\p{L})|besprechung|(?:termin|treffen|anruf) .{0,40}(?:planen|ansetzen|erstellen|verschieben|absagen)|созвон|встреч[уиае](?!\\p{L})|uchrashuv|yig[\'ʻ’‘`]?ilish|учрашув|йиғилиш',
   ),
-  reminders: words('remind (?:me|us|my|them|him|her|the|every)|remind \\p{L}+ (?:of|about) |reminders?(?!\\p{L})|erinner\\p{L}* (?:mich|uns|sie|ihn|das)|erinnerung|напомн|напомина|eslat(?!ma)|эслат'),
+  reminders: words('sticker[ns]?(?!\\p{L})|стикер|наклейк|stiker|remind (?:me|us|my|them|him|her|the|every)|remind \\p{L}+ (?:of|about) |reminders?(?!\\p{L})|erinner\\p{L}* (?:mich|uns|sie|ihn|das)|erinnerung|напомн|напомина|eslat(?!ma)|эслат'),
   routines: words(
     '(?:morning )?brief(?:ing)?(?!\\p{L})|only when it matters|every (?:day|morning|evening|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:daily|weekly|routines?)(?!\\p{L})|on schedule|(?:stop|pause|schedule) /|jede[nrs]? (?:tag|morgen|abend|woche|werktag|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)|täglich|wöchentlich|кажд\\p{L}* (?:день|утро|вечер|недел|понедельник|вторник|сред|четверг|пятниц|суббот|воскресень)|ежедневн|еженедельн|har (?:kuni|hafta|dushanba|seshanba|chorshanba|payshanba|juma|shanba|yakshanba)|ҳар (?:куни|ҳафта)',
   ),

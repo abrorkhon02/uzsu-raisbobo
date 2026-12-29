@@ -8,7 +8,7 @@ import { whenOf } from './routines.js?v=b8722e7133f2';
 
 /** Each group with its rows as [name, glyph, label]. */
 const GROUPS = [
-  ['Runs by itself', [['brief', 'sun', 'Morning brief'], ['routines', 'clock', 'Routines'], ['reminders', 'bell', 'Reminders']]],
+  ['Runs by itself', [['brief', 'sun', 'Morning brief'], ['routines', 'clock', 'Routines'], ['reminders', 'bell', 'Reminders'], ['stickers', 'smile', 'Stickers from Rais']]],
   ['About you', [['memory', 'page', 'Memory'], ['details', 'person', 'My details'], ['people', 'team', 'People']]],
   ['More', [['skills', 'bolt', 'Skills'], ['cando', 'spark', 'What Rais can do'], ['cases', 'inbox', 'My feedback'], ['feedback', 'flag', 'Give feedback']]],
 ];
@@ -25,6 +25,7 @@ const VALUES = {
 const rowTree = ([name, glyph, label], waiting) => {
   const tile = el('span', { class: 'rtile', 'aria-hidden': 'true' }, ...(waiting ? [] : [icon(glyph, 18, '2')]));
   if (waiting) return el('span', { class: 'strow stwait', 'aria-hidden': 'true' }, tile, el('span', { class: 'stbar' }));
+  if (name === 'stickers') return el('button', { class: 'strow', type: 'button', role: 'switch', 'data-action': 'st-switch', 'data-id': name }, tile, el('span', { class: 'stname' }, label), el('span', { class: 'sw', 'aria-hidden': 'true' }));
   return el('button', { class: 'strow', type: 'button', 'data-action': 'st-open', 'data-id': name }, tile, el('span', { class: 'stname' }, label), el('span', { class: 'stval' }), icon('chevron', 16, '2'));
 };
 
@@ -33,7 +34,7 @@ const rowTree = ([name, glyph, label], waiting) => {
  * `plans()` what the server last said of this person planning routines, null while it has not; `go(name, row)` opens
  * the page of a row. `opened`, `moved` and `focusElse` are as for the other pages.
  */
-export function settingsPage({ root, behind, api, reduced, feedback, plans, go, opened, moved, focusElse }) {
+export function settingsPage({ root, behind, api, reduced, feedback, plans, go, opened, moved, focusElse, failed }) {
   const make = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
   const page = make(el('section', { class: 'rtpage stpage', 'aria-labelledby': 'sttitle' }));
@@ -59,13 +60,15 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
   /** The row whose page was opened. */
   let pressed = null;
 
-  const rowOf = (name) => [...body.querySelectorAll('[data-action="st-open"]')].find((node) => node.dataset.id === name);
+  const rowOf = (name) => [...body.querySelectorAll('[data-action]')].find((node) => node.dataset.id === name);
 
   /** 'row', 'wait' while it is not known whether this person has it, or null. */
   const standing = (name) => {
     if (name === 'cases' || name === 'feedback') return feedback() ? 'row' : null;
     // Shown only once the server says so, without a placeholder: most have no such row.
     if (name === 'people') return kept?.people === true ? 'row' : null;
+    // Likewise: there is a switch only once there are stickers.
+    if (name === 'stickers') return typeof kept?.stickers === 'boolean' ? 'row' : null;
     if (name !== 'brief' && name !== 'routines') return 'row';
     if (kept !== null) return kept[name] === undefined ? null : 'row';
     if (state.failed) return name === 'routines' && plans() === true ? 'row' : null;
@@ -95,10 +98,26 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
       if (held !== null) (rowOf(held) ?? title).focus({ preventScroll: true });
     }
     for (const row of body.querySelectorAll('[data-action="st-open"]')) row.querySelector('.stval').textContent = valueOf(row.dataset.id);
+    body.querySelector('[data-action="st-switch"]')?.setAttribute('aria-checked', String(kept?.stickers === true));
   };
 
   const valueOf = (name) => {
     return kept === null ? '' : (VALUES[name]?.(kept) ?? '');
+  };
+
+  /** Shown as pressed at once; put back, and said, when the server did not take it. */
+  const flip = async () => {
+    const wanted = !kept.stickers;
+    // A read under way was asked before this press and would paint the old state.
+    reads += 1;
+    pending = null;
+    kept = { ...kept, stickers: wanted };
+    draw();
+    const reply = await api.routine('stickerswitch', { on: wanted });
+    if (reply.status === 200 && reply.body?.on === wanted) return;
+    if (kept.stickers === wanted) kept = { ...kept, stickers: !wanted };
+    draw();
+    failed();
   };
 
   /** `join` waits for a read already under way instead of asking again. */
@@ -154,6 +173,7 @@ export function settingsPage({ root, behind, api, reduced, feedback, plans, go, 
     event.stopPropagation();
     const target = event.target.closest('[data-action]');
     if (target?.dataset.action === 'st-back') close();
+    else if (target?.dataset.action === 'st-switch') void flip();
     else if (target?.dataset.action === 'st-open') {
       pressed = target.dataset.id;
       go(pressed, target);

@@ -52,6 +52,8 @@ export interface PositionServiceDeps {
   button: (target: string) => { url: string } | null;
   /** The address of the details form in the app; null without one. */
   formUrl: string | null;
+  /** Hears of a newly confirmed person right after they were told so in private. */
+  greeted?: (userId: number) => Promise<void>;
   /** Runs work that nobody waits for. */
   background: (work: () => Promise<void>) => void;
   clock: Clock;
@@ -487,7 +489,7 @@ export class PositionService {
     const now = clock();
     if (request.link === 'waiting') {
       // The person does not wait for the word of the inviter to hear that they are in.
-      await this.hear(claim, async () => ({ text: await this.confirmed(claim, position, request, request.link) }));
+      if (await this.hear(claim, async () => ({ text: await this.confirmed(claim, position, request, request.link) }))) await this.greetNew(claim, position);
       await this.tellJoined(claim, request);
       if (request.linkNext !== null && request.linkNext > now) return;
       // The inviter never said a word: the address goes, and nothing is linked.
@@ -498,6 +500,8 @@ export class PositionService {
     if (request.link !== null && request.linkNext !== null && request.linkNext > now) return;
     const { link, next } = nextTry(await linkClaim({ ...this.deps, access: register }, claim.id), request.link, position.decidedAt!, now, request.linkUntil);
     const heard = await this.hear(claim, async () => ({ text: await this.confirmed(claim, position, request, link) }));
+    // Never under a word of something that did not work.
+    if (heard && link !== 'failed') await this.greetNew(claim, position);
     const { owner } = register;
     if (link === 'failed' && owner !== undefined && owner !== claim.userId && (await requests.claimNotice(claim.id, owner))) {
       const outcome = await this.message(owner, closedCard(await this.closed(claim, link)));
@@ -511,6 +515,19 @@ export class PositionService {
     await this.tellJoined(claim, { ...request, link });
     await requests.setLink(claim.id, link, next);
     logger.info({ event: 'position_concluded', claimId: claim.id, link }, 'position claim concluded');
+  }
+
+  /** New is somebody who held no position before this one, and whom no file knows. */
+  private async greetNew(claim: Position, position: Position): Promise<void> {
+    const { store, byFiles, greeted, logger } = this.deps;
+    if (greeted === undefined) return;
+    try {
+      const earlier = (await store.positions.of(claim.userId)).some((other) => other.id !== claim.id && other.id !== position.id && (other.state === 'confirmed' || other.state === 'ended') && other.decidedAt !== null);
+      const { owner, exec, leads, holds } = byFiles(claim.userId);
+      if (!earlier && !owner && !exec && leads.length === 0 && holds.length === 0) await greeted(claim.userId);
+    } catch (error) {
+      logError(logger, error, 'sticker_greeting_failed');
+    }
   }
 
   /**

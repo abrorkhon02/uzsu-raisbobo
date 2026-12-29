@@ -330,3 +330,26 @@ describe('the Settings page', () => {
     });
   });
 });
+
+describe('the switch Stickers from Rais', () => {
+  const toggle = (page: Page) => page.find('[data-action="st-switch"]', settings(page));
+  const checked = (page: Page) => page.find('[data-action="st-switch"]', settings(page)).getAttribute('aria-checked');
+
+  it('stands where a pack is configured, turns at a tap and tells the server', async () => {
+    const sent: unknown[] = [];
+    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...MEMBER, stickers: true }), '/api/chat/stickerswitch': (body) => (sent.push(body.on), ok({ on: body.on })) }));
+    const before = [page.find('.stname', toggle(page)).textContent, checked(page)];
+
+    await page.click(toggle(page));
+
+    expect({ before, after: checked(page), sent }).toEqual({ before: ['Stickers from Rais', 'true'], after: 'false', sent: [false] });
+  });
+
+  it('goes back when the server does not take the change', async () => {
+    const page = await fromMenu(await chat({ '/api/chat/settings': () => ok({ ...MEMBER, stickers: true }), '/api/chat/stickerswitch': () => ({ status: 503, body: { state: 'busy' } }) }));
+
+    await page.click(toggle(page));
+
+    expect(checked(page)).toBe('true');
+  });
+});
