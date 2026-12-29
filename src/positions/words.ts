@@ -178,6 +178,8 @@ export const joinedAsClaim = (card: CardPerson, offered: boolean): string =>
 
 export const linkStays = (name: string): string => `The Linear link of ${escapeHtml(singleLine(name))} stays, please look.`;
 
-/** What the other side of a question reads once the person left: `asker` waited for their answer, `asked` was to give one. */
-export const leftQuestionText = (name: string, as: 'asker' | 'asked'): string =>
-  as === 'asker' ? `${escapeHtml(singleLine(name))} has left UzSU and will not answer your question.` : `${escapeHtml(singleLine(name))} has left UzSU. Their question to you is closed.`;
+/** What the other side of a question reads once the person left: `asker` waited for their answer, `asked` was to give one. `back`: they are in UzSU again, the question stays closed. */
+export const leftQuestionText = (name: string, as: 'asker' | 'asked', back: boolean): string => {
+  if (back) return as === 'asker' ? `Your question to ${escapeHtml(singleLine(name))} is closed.` : `The question from ${escapeHtml(singleLine(name))} to you is closed.`;
+  return as === 'asker' ? `${escapeHtml(singleLine(name))} has left UzSU and will not answer your question.` : `${escapeHtml(singleLine(name))} has left UzSU. Their question to you is closed.`;
+};

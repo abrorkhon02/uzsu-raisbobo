@@ -27,7 +27,7 @@ const toDeparture = ({ telegramId, country, startedBy, actor, state, stopped, st
   backBy: backBy === null ? null : Number(backBy),
 });
 
-const json = (steps: object): Prisma.InputJsonValue => steps as Prisma.InputJsonValue;
+const json = (steps: object): Prisma.InputJsonValue => steps;
 
 const readsOf = (db: Db): DepartureReads => ({
   async find(id) {
@@ -135,6 +135,8 @@ export class PrismaDepartureStore implements DepartureStore {
 
   async dropPictures(before: Date): Promise<number> {
     const kept = [{ avatar: { not: null } }, { photo: { not: null } }];
-    return (await this.prisma.departure.updateMany({ where: { createdAt: { lte: before }, OR: kept }, data: EMPTIED })).count;
+    // One that stopped waits a day for "Try again".
+    const needed = { state: 'returning', OR: [{ stopped: null }, { changedAt: { gt: before } }] };
+    return (await this.prisma.departure.updateMany({ where: { createdAt: { lte: before }, OR: kept, NOT: needed }, data: EMPTIED })).count;
   }
 }

@@ -375,6 +375,8 @@ async function main(): Promise<void> {
   const stopFeedback = feedback === null ? null : scheduleEvery(logger, 'feedback', FEEDBACK_TICK_MS, () => feedback.tick(), { runNow: true });
   const stopInvites = scheduleEvery(logger, 'position_invites', 60_000, () => app.invites.tick(), { runNow: true });
   const stopLeaving = scheduleEvery(logger, 'departures', 60_000, () => app.leaving.tick(), { runNow: true });
+  const { groupLeavings } = app;
+  const stopGroupLeavings = groupLeavings === null ? null : scheduleEvery(logger, 'group_leavings', 60_000, () => groupLeavings.tick(), { runNow: true });
   const stopPositionNotices = scheduleEvery(logger, 'position_notices', 60_000, () => app.positionService.tick(), { runNow: true });
   const stopQuestions = scheduleEvery(logger, 'questions', 60_000, () => app.questions.tick(), { runNow: true });
   const stopIdeasDigest =
@@ -449,6 +451,7 @@ async function main(): Promise<void> {
     stopPositions();
     stopInvites();
     stopLeaving();
+    stopGroupLeavings?.();
     stopPositionNotices();
     stopQuestions();
     stopConversationSweep();

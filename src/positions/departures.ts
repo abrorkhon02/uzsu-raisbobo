@@ -49,6 +49,8 @@ export interface LinearPlace {
 /** What is stored of a step. `kept`: the person stays in UzSU elsewhere, so it stays theirs. */
 export interface StepRow {
   state: 'open' | 'done' | 'kept';
+  /** A link into a group that Telegram did not revoke: the steps after it go on, and "Try again" comes back to it. */
+  linkLeft?: boolean;
   /** The ended positions, or on the way back those that stand again. */
   positions?: string[];
   /** The claims and invites that ended. */
@@ -114,7 +116,7 @@ export interface DepartureStore extends DepartureReads {
   takePicture(id: string, at: Date): Promise<void>;
   /** Puts the kept picture back, unless the person has chosen another since. */
   returnPicture(id: string, at: Date): Promise<void>;
-  /** Deletes the kept pictures of departures from before this time; returns how many. */
+  /** Deletes the kept pictures of departures from before this time, but none that a return under way still needs, nor one that stopped after it; returns how many. */
   dropPictures(before: Date): Promise<number>;
 }
 

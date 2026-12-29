@@ -11,6 +11,7 @@ import { profileName, profileUsername } from '../membership/profile';
 import { PrismaNoteStore, purgeNotesOf } from '../notes/prismaNoteStore';
 import { planRegisterLink } from '../positions/link';
 import { PrismaDepartureStore } from '../positions/prismaDepartureStore';
+import { PrismaGroupLeavingStore } from '../positions/prismaGroupLeavingStore';
 import { detailsWrite, PrismaPositionInviteStore } from '../positions/prismaInviteStore';
 import { PrismaPositionStore } from '../positions/prismaPositionStore';
 import { PrismaPositionRequestStore } from '../positions/prismaRequestStore';
@@ -285,6 +286,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   readonly positionRequests: PrismaPositionRequestStore;
   readonly positionInvites: PrismaPositionInviteStore;
   readonly departures: PrismaDepartureStore;
+  readonly groupLeavings: PrismaGroupLeavingStore;
   readonly pictures: PrismaPictureStore;
 
   constructor(prisma: PrismaClient) {
@@ -297,6 +299,7 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     this.positionRequests = new PrismaPositionRequestStore(prisma);
     this.positionInvites = new PrismaPositionInviteStore(prisma);
     this.departures = new PrismaDepartureStore(prisma);
+    this.groupLeavings = new PrismaGroupLeavingStore(prisma);
     this.pictures = new PrismaPictureStore(prisma);
   }
 

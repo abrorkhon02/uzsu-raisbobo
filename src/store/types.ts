@@ -6,6 +6,7 @@ import type { NoteStore } from '../notes/types';
 import type { RoutineStore, SkillStore } from '../skills/types';
 import type { ReminderStore } from '../reminders/storeTypes';
 import type { DepartureStore } from '../positions/departures';
+import type { GroupLeavingStore } from '../positions/groupLeavings';
 import type { PositionInviteStore } from '../positions/invites';
 import type { PositionRequestStore } from '../positions/requests';
 import type { PositionStore } from '../positions/types';
@@ -1057,6 +1058,8 @@ export interface Store extends ReminderStore {
   readonly positionInvites: PositionInviteStore;
   /** Who is leaving UzSU or has left it, step by step; one starts through `positions`. */
   readonly departures: DepartureStore;
+  /** Who left a group of a country where they hold a position, for the one question about it. */
+  readonly groupLeavings: GroupLeavingStore;
   /** The picture each person chose for the People page. */
   readonly pictures: PictureStore;
   createPending(action: NewPendingAction): Promise<void>;

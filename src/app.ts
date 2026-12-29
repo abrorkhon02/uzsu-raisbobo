@@ -72,6 +72,7 @@ import { PeopleReader } from './positions/reader';
 import { PositionService } from './positions/service';
 import { InviteDesk } from './positions/inviteDesk';
 import { InviteService } from './positions/inviteService';
+import { GroupLeavings, type AskLeft } from './positions/groupLeavings';
 import { Leaving } from './positions/leaving';
 import { LeavingLinear } from './positions/leavingLinear';
 import { LeavingRights } from './positions/leavingRights';
@@ -203,6 +204,8 @@ export interface AppOptions {
   feedback?: FeedbackOptions;
   /** The recaps of what was asked in the Mini App; they exist only with this and `pages`. */
   recaps?: PrismaRecapStore;
+  /** Sends the question whether somebody who left a group has left UzSU; without it nobody is asked. */
+  askLeft?: AskLeft;
   /** Answer pages: the public host and the Mini App short name; absent when the pages are off. */
   pages?: { origin: string; shortName?: string };
   /** False switches the details form's rule, note, greeting and tools off; the pages stay. */
@@ -229,6 +232,8 @@ export interface App {
   invites: InviteService;
   /** Ends everything of somebody who leaves UzSU, step by step, and takes it back within a day. */
   leaving: Leaving;
+  /** Asks whoever is above when somebody with a position left a group; null without `askLeft`. */
+  groupLeavings: GroupLeavings | null;
   /** Reads the positions again, then deletes the pictures of those whose last position has ended. */
   positionsTick: () => Promise<void>;
   /** Writes the command menus of the execs of this moment and takes them back from everybody else. */
@@ -586,10 +591,11 @@ export function createApp(options: AppOptions): App {
   });
   const inviteDesk = new InviteDesk({ positions, store: options.store, desk: positionDesk, facts: { byFiles: (userId) => positions.byFiles(userId), execNow: (userId) => access.execGroupCountries(userId) }, clock, logger });
   const invites = new InviteService({ store: options.store, desk: inviteDesk, positions: positionService, groups, access, api: bot.api, nameOf: (userId) => questions.nameOf(userId), formUrl, owner: register.owner, botUsername: () => bot.botInfo.username, clock, logger });
+  const leavingRights = new LeavingRights({ byFiles: (userId) => positions.byFiles(userId), execNow: (userId, log) => access.execGroupCountries(userId, { log }) });
   const leaving = new Leaving({
     store: options.store,
     positions,
-    rights: new LeavingRights({ byFiles: (userId) => positions.byFiles(userId), execNow: (userId, log) => access.execGroupCountries(userId, { log }) }),
+    rights: leavingRights,
     linear: new LeavingLinear({ linear: options.linear, access: register, people: options.people, store: options.store, clock, logger }),
     invites,
     claims: positionService,
@@ -602,6 +608,10 @@ export function createApp(options: AppOptions): App {
     clock,
     logger,
   });
+  const groupLeavings =
+    options.askLeft === undefined
+      ? null
+      : new GroupLeavings({ store: options.store.groupLeavings, positions, rights: leavingRights, leaving, groups, known: () => register.groups, execs: () => register.exec, owner: register.owner, ask: options.askLeft, clock, logger });
   const structure = new PeopleReader({ store: options.store, positions, people: options.people, groups: register.groups, departments: options.departments ?? null, owner: register.owner, access, api: bot.api, botToken: options.token, clock, logger });
   const positionsTick = async (): Promise<void> => {
     await positions.refresh();
@@ -719,7 +729,13 @@ export function createApp(options: AppOptions): App {
       ...(doorOptions === undefined ? {} : { doorChatId: doorOptions.memberChatId }),
       clock,
       logger,
-      joins: details,
+      joins: {
+        join: (chatId, userId, firstName) => details.join(chatId, userId, firstName),
+        leave: (chatId, userId) => {
+          details.leave(chatId, userId);
+          if (groupLeavings !== null) background(() => groupLeavings.left(chatId, userId));
+        },
+      },
     }),
   );
   // When the member chat is also a registered members group, addressed text there reaches member Q&A.
@@ -849,7 +865,7 @@ export function createApp(options: AppOptions): App {
   };
 
   return {
-    bot, register, positions, positionDesk, positionService, inviteDesk, invites, leaving, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
+    bot, register, positions, positionDesk, positionService, inviteDesk, invites, leaving, groupLeavings, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
     answerDeps: { positionService, inviteDesk, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

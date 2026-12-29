@@ -62,9 +62,18 @@ interface Taken {
 }
 
 const open = (row: StepRow | undefined): boolean => row === undefined || row.state === 'open';
+/** The next step of a departure under way, null when only what waits for "Try again" is left, or nothing. */
+function nextStep({ state, steps, backSteps }: Departure): LeavingStep | BackStep | null {
+  if (state === 'leaving') return LEAVING_STEPS.find((name) => open(steps[name]) && steps[name]?.linkLeft !== true) ?? null;
+  // The other side of a question that closed has to hear of it, whatever comes back.
+  if (steps.questions?.state === 'open') return 'questions';
+  return BACK_STEPS.find((name) => open(backSteps[name])) ?? null;
+}
 const underWay = ({ state }: Departure): boolean => state === 'leaving' || state === 'returning';
-/** Whether nothing new can start beside it: a way back that stopped in the middle holds up no new leaving. */
-const blocks = (departure: Departure): boolean => underWay(departure) && !(departure.state === 'returning' && departure.stopped !== null);
+/** Whether they were given a position in the country again since they left it, so that nothing more of theirs may end. */
+const placedAgain = ({ state, country }: Departure, own: readonly Position[]): boolean => state === 'leaving' && own.some((position) => position.state === 'confirmed' && position.country === country);
+/** Whether it holds up a new leaving, which one that stopped does not once they have a position there again. */
+const blocks = (departure: Departure, own: readonly Position[]): boolean => underWay(departure) && (departure.stopped === null || (departure.state === 'leaving' && !placedAgain(departure, own)));
 
 /**
  * Somebody leaves UzSU in one country, and may come back within a day. The positions end where the departure is stored;
@@ -80,7 +89,7 @@ export class Leaving {
     const { rights, positions, store } = this.deps;
     const asked = await rights.ask(actor);
     const latest = await store.departures.latest(userId, country);
-    if (latest !== null && blocks(latest)) return this.seen(asked, latest, positions);
+    if (latest !== null && blocks(latest, await positions.of(userId))) return this.seen(asked, latest, positions);
     const { right, held } = rights.judge(asked, userId, country, await positions.all());
     return right === 'allowed' ? { outcome: 'allowed', places: held, elsewhere: await this.elsewhere(userId, country, positions) } : { outcome: right };
   }
@@ -91,11 +100,11 @@ export class Leaving {
     const asked = await rights.ask(actor);
     const started = await positions.locked('all', async (writes): Promise<LeavingStarted> => {
       const latest = await writes.departures.latest(userId, country);
-      if (latest !== null && blocks(latest)) return this.seen(asked, latest, writes);
+      if (latest !== null && blocks(latest, await writes.of(userId))) return this.seen(asked, latest, writes);
       const { right, held } = rights.judge(asked, userId, country, await writes.all());
       if (right !== 'allowed') return { outcome: right };
       const at = clock();
-      if (latest?.state === 'returning') await writes.departures.change(latest.id, { state: 'returned', stopped: null }, at);
+      if (latest !== null && underWay(latest)) await writes.departures.change(latest.id, { state: latest.state === 'returning' ? 'returned' : 'left', stopped: null }, at);
       for (const position of held) await writes.change(position.id, { state: 'ended', endedBy: actor, endedAt: at, endedWhy: 'removed' });
       const id = randomUUID();
       const steps: Departure['steps'] = { position: { state: 'done', positions: held.map((position) => position.id) } };
@@ -115,7 +124,8 @@ export class Leaving {
       if (!underWay(departure) || departure.stopped === null) return { outcome: 'gone' };
       const right = await may(departure.state === 'returning');
       if (right !== 'allowed') return { outcome: right };
-      await change({ actor, stopped: null });
+      const { invites } = departure.steps;
+      await change({ actor, stopped: null, ...(invites?.linkLeft === true ? { steps: { ...departure.steps, invites: { ...invites, linkLeft: false } } } : {}) });
       return { outcome: 'going_on' };
     });
     this.deps.logger.info({ event: 'departure_retry', outcome: retried.outcome }, 'departure tried again');
@@ -185,21 +195,29 @@ export class Leaving {
 
   /** Does the next step; false when there is none, or none now. */
   private async goOn(id: string): Promise<boolean> {
-    const { logger, store } = this.deps;
+    const { logger, store, positions } = this.deps;
     const departure = await store.departures.find(id);
     if (departure === null || !underWay(departure) || departure.stopped !== null) return false;
     const back = departure.state === 'returning';
-    const step = back ? BACK_STEPS.find((name) => open(departure.backSteps[name])) : LEAVING_STEPS.find((name) => open(departure.steps[name]));
-    if (step === undefined) {
-      await this.close(departure, { state: back ? 'returned' : 'left' });
+    const step = nextStep(departure);
+    if (step === null) {
+      if (!back && departure.steps.invites?.linkLeft === true) await this.close(departure, { stopped: 'failed' });
+      else await this.close(departure, { state: back ? 'returned' : 'left' });
+      return false;
+    }
+    if (placedAgain(departure, await positions.of(departure.userId))) {
+      if (departure.steps.questions?.state === 'open') await this.endQuestions(departure);
+      await this.close(departure, { state: 'left' });
       return false;
     }
     let outcome: LeavingRight | 'done' | 'failed' = await this.mayNow(departure);
-    if (outcome === 'refused') await this.close(departure, { stopped: 'refused' });
     if (outcome === 'allowed') {
       outcome = (await this.tried(departure, step)) ? 'done' : 'failed';
-      if (outcome === 'failed') await this.close(departure, { stopped: 'failed' });
+      // Linear asks for the right again before every send, so it may be the right that was lost, or Telegram that did not answer.
+      const right = outcome === 'failed' ? await this.mayNow(departure) : 'allowed';
+      if (right !== 'allowed') outcome = right;
     }
+    if (outcome === 'refused' || outcome === 'failed') await this.close(departure, { stopped: outcome });
     logger.info({ event: 'departure_step', step, back, outcome }, 'step of a departure');
     return outcome === 'done';
   }
@@ -232,6 +250,7 @@ export class Leaving {
   }
 
   private backStep(departure: Departure, step: LeavingStep | BackStep): Promise<boolean> {
+    if (step === 'questions') return this.endQuestions(departure);
     if (step === 'reminders') return this.switchOn(departure);
     return step === 'picture' ? this.returnPicture(departure) : this.linear(departure, 'backSteps');
   }
@@ -257,13 +276,14 @@ export class Leaving {
       });
       claims.soon();
     }
-    if (!(await invites.endGroupLinks(userId, concerns))) return false;
-    await this.keep(id, 'steps', 'invites', { ...row, state: 'done' });
+    const ended = await invites.endGroupLinks(userId, concerns);
+    // The Linear account matters more than a link of one day, so what comes after does not wait for it.
+    await this.keep(id, 'steps', 'invites', { ...row, state: ended ? 'done' : 'open', linkLeft: !ended });
     return true;
   }
 
   /** What they asked and owe ends, and the other side of each is told in one line, once at most. */
-  private async endQuestions({ id, userId, country, steps }: Departure): Promise<boolean> {
+  private async endQuestions({ id, userId, country, state, steps }: Departure): Promise<boolean> {
     const { store, positions, clock, api, nameOf, logger } = this.deps;
     if (steps.questions === undefined && (await this.elsewhere(userId, country, positions))) return this.leaveAlone(id, 'questions');
     const row = await store.departures.closeQuestions(id, clock());
@@ -274,7 +294,7 @@ export class Leaving {
       tell.told = true;
       await this.keep(id, 'steps', 'questions', { state: 'open', tells });
       try {
-        await api.sendMessage(tell.to, leftQuestionText(name, tell.as), HTML_OPTIONS);
+        await api.sendMessage(tell.to, leftQuestionText(name, tell.as, state === 'returning'), HTML_OPTIONS);
       } catch (error) {
         logError(logger, error, 'departure_tell_failed');
       }
@@ -352,7 +372,7 @@ export class Leaving {
   }
 
   private async linear(departure: Departure, side: 'steps' | 'backSteps'): Promise<boolean> {
-    const { store, linear } = this.deps;
+    const { store, linear, positions } = this.deps;
     const { id, userId, country, actor, state, steps, backSteps } = departure;
     let places = side === 'steps' ? (steps.linear?.places ?? linear.placesOf(country)) : (backSteps.linear?.places ?? linear.toReturn(steps.linear?.places ?? []));
     const done = await linear.run({
@@ -361,8 +381,8 @@ export class Leaving {
       actor,
       kind: side === 'steps' ? 'linear_suspend' : 'linear_reactivate',
       places,
-      // Taken back meanwhile, nothing more is suspended.
-      gate: async () => (await store.departures.find(id))?.state === state && (await this.mayNow(departure)) === 'allowed',
+      // Taken back meanwhile, or in the country again, nothing more is suspended.
+      gate: async () => (await store.departures.find(id))?.state === state && !placedAgain(departure, await positions.of(userId)) && (await this.mayNow(departure)) === 'allowed',
       save: (now) => {
         places = now;
         return this.keep(id, side, 'linear', { state: 'open', places });

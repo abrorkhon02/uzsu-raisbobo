@@ -1,6 +1,7 @@
 import { KeyedLock } from '../../src/keyedLock';
 import { samePlace } from '../../src/positions/rules';
 import type { DepartureStore, DepartureWrites } from '../../src/positions/departures';
+import type { GroupLeavingStore } from '../../src/positions/groupLeavings';
 import type { InviteWrites } from '../../src/positions/invites';
 import type { Position, PositionChange, PositionStore, PositionWrites } from '../../src/positions/types';
 
@@ -19,6 +20,14 @@ export const noDepartures: DepartureStore & DepartureWrites = {
   closeQuestions: inDatabase,
   takePicture: inDatabase,
   returnPicture: inDatabase,
+};
+
+/** Nobody left a group: this too is tested against the database. */
+export const noGroupLeavings: GroupLeavingStore = {
+  find: () => Promise.resolve(null),
+  open: () => Promise.resolve([]),
+  left: () => Promise.reject(new Error('group leavings are only in the database')),
+  move: () => Promise.resolve(false),
 };
 
 /** The positions in memory, with the same rules as the database. One transaction runs at a time. */
