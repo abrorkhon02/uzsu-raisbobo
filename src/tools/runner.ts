@@ -39,6 +39,7 @@ import { listRoutines, mayPlanRoutines, routineCardOf, stopRoutine, type Routine
 import type { RoutineDeps } from '../skills/saveRoutine';
 import type { Note, NoteChange } from '../notes/types';
 import { asksForReminder } from '../reminders/words';
+import { actsAtOnce } from './atOnce';
 import { partHolders, withoutMainTasks } from '../reminders/sharedTasks';
 import { dailyQuestions, type QuestionRole } from '../questions/rules';
 import type { QuestionFile, TurnQuestionFile } from '../questions/types';
@@ -179,7 +180,7 @@ function markRead({ turn }: ToolContext): void {
   turn.readOthers = true;
 }
 
-/** A list of tasks or projects: titles others wrote. Only what asks `readOthers` minds them. */
+/** A list of tasks or projects: titles others wrote. What acts without a card minds them (`actsAtOnce`). */
 function markListed({ turn }: ToolContext): void {
   if (turn !== undefined) turn.readOthers = true;
 }
@@ -1057,7 +1058,7 @@ export class ToolRunner {
       this.options.logger.warn({ event: 'tagged_turn_tool_refused', tool: name }, 'tool refused in a tag under others\' words');
       return fail(TAGGED_TURN_REFUSAL);
     }
-    if ((name === 'set_reminder' || name === 'cancel_reminder') && context.turn?.othersText === true && ![context.turn.askerText, context.turn.askedBefore].some((words) => asksForReminder(words ?? '', name === 'set_reminder' ? 'set' : 'cancel'))) {
+    if ((name === 'set_reminder' || name === 'cancel_reminder') && !actsAtOnce(context.turn, (words) => asksForReminder(words, name === 'set_reminder' ? 'set' : 'cancel'))) {
       this.options.logger.warn({ event: 'reminder_tool_refused', tool: name }, 'reminder tool refused: the person did not ask for it');
       return fail(REMINDER_NOT_ASKED);
     }
@@ -2272,7 +2273,7 @@ export class ToolRunner {
     const { stickers } = this.options.store;
     const userId = askerOf(context);
     if (on === undefined) return ok({ on: !(await stickers.isOff(userId)) });
-    if (!mayChangeNotes(context)) throw new ToolInputError(STICKERS_NOT_OWN_TURN);
+    if (!mayChangeNotes(context) || !actsAtOnce(context.turn)) throw new ToolInputError(STICKERS_NOT_OWN_TURN);
     await stickers.setOff(userId, !on);
     return { ...ok({ on }), changed: on ? 'Stickers from Rais are on' : 'Stickers from Rais are off' };
   }
@@ -2709,8 +2710,7 @@ export class ToolRunner {
     if (!inOwnPrivateChat(context)) return fail(QUESTIONS_PRIVATE_ONLY);
     if (questions === undefined) return fail(QUESTIONS_FAILED);
     const { turn } = context;
-    const words = { othersText: turn?.othersText === true, said: [turn?.askerText, turn?.askedBefore] };
-    const done = await changeQuestion({ store, clock, people, linear, nameOf: (userId) => questions.nameOf(userId) }, askerOf(context), input, words);
+    const done = await changeQuestion({ store, clock, people, linear, nameOf: (userId) => questions.nameOf(userId) }, askerOf(context), input, turn);
     if ('refused' in done) return fail(done.refused);
     if ('withdraw' in done) {
       return this.post({ kind: 'withdraw_question', askerName: context.tier === 'exec' ? context.asker.name : '', questionId: done.withdraw.id, text: done.withdraw.text }, context);

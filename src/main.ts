@@ -139,7 +139,6 @@ async function main(): Promise<void> {
   const app = createApp({
     stickers,
     departments,
-    askLeft: true,
     briefHour: env.BRIEF_HOUR,
     linearUsers,
     doneStateName: env.DONE_STATE_NAME,

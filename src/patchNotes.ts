@@ -592,6 +592,17 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Tasks and reminders follow the team you are confirmed in.',
     ],
   },
+  {
+    id: '2026-12-29-2',
+    version: '0.51',
+    date: '2026-12-29',
+    title: 'Somebody left UzSU',
+    items: [
+      'Leaders and execs can end what somebody who left UzSU had: open their page under People, or tell Rais.',
+      'Rais shows what ends, and it can be taken back for a day.',
+      'Their open tasks can be handed over from the same card.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

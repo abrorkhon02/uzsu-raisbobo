@@ -12,6 +12,7 @@ import { checkAsked, type AskCheckDeps } from './checks';
 import { dailyQuestions, MAX_QUESTION_FILE_BYTES, MAX_QUESTION_FILES, MAX_QUESTION_PEOPLE, takesAnother, type QuestionRole } from './rules';
 import { sendToOwnChat } from './telegram';
 import type { LeftOut, QuestionFile, QuestionView, TurnQuestionFile } from './types';
+import { actsAtOnce } from '../tools/atOnce';
 import { asksToChange } from './words';
 
 // What `ask_people`, `list_questions` and `change_question` read and do for one person. The rows come from the store's
@@ -187,12 +188,6 @@ export interface ChangeDeps extends QuestionPeopleDeps {
   nameOf: (userId: number) => Promise<string>;
 }
 
-/** What the turn holds of the person's own sentences; `othersText` when it holds words of other people too. */
-export interface ChangeWords {
-  othersText: boolean;
-  said: readonly (string | undefined)[];
-}
-
 /**
  * Closes the asker's own question or sends it again, at once; for a withdrawal, which deletes, the question the card is
  * to name.
@@ -201,10 +196,12 @@ export async function changeQuestion(
   deps: ChangeDeps,
   askerId: number,
   input: ToolInput<'change_question'>,
-  { othersText, said }: ChangeWords,
+  turn: Parameters<typeof actsAtOnce>[0],
 ): Promise<Refused | { withdraw: { id: string; text: string } } | { closed: true } | { sending: string[] }> {
   const { store, clock } = deps;
-  if (othersText && !said.some((words) => asksToChange(words ?? '', input.action))) return { refused: QUESTION_CHANGE_NOT_ASKED };
+  // A withdrawal only puts up a card, so a list of titles alone does not hold it back.
+  const read = input.action === 'withdraw' && turn?.othersText !== true ? undefined : turn;
+  if (!actsAtOnce(read, (words) => asksToChange(words, input.action))) return { refused: QUESTION_CHANGE_NOT_ASKED };
   const view = await store.questions.read(input.question, askerId);
   if (view === null || view.askerId !== askerId) return { refused: QUESTION_UNKNOWN };
   if (input.action === 'withdraw') return { withdraw: { id: view.id, text: view.text } };

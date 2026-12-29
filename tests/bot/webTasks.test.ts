@@ -1896,6 +1896,19 @@ describe('deleting a task by writing to Rais', () => {
     expect(outcome(await call(server, 'confirm', { undo: id }))).toEqual([200, { cards: [{ id, state: 'done' }] }]);
   });
 
+  it('says in the app that restoring failed where the same Undo from Telegram failed for good', async () => {
+    const { server, de } = await several();
+    await askToDelete(server, ['Hall'], 'delete the whole Hall task');
+    const card = cardsOf(server)[0]!;
+    const id = idOf(card);
+    await server.h.press(TG.amina, card, 'Delete');
+    de.getIssueOrRemoved = () => Promise.reject(new Error('the workspace is gone'));
+
+    const [, inApp] = await Promise.all([server.h.press(TG.amina, shownNow(server, card), 'Undo'), call(server, 'confirm', { undo: id })]);
+
+    expect(outcome(inApp)).toEqual([200, { cards: [{ id, state: 'failed' }] }]);
+  });
+
   it('keeps the new Undo after a second press while the first runs, and restores nothing twice', async () => {
     const { server, de } = await several();
     await askToDelete(server, ['Hall'], 'delete the whole Hall task');

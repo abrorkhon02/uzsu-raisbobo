@@ -1578,11 +1578,15 @@ export class ActionService {
   /** The cards whose Undo is under way. */
   private readonly undoing = new Set<string>();
 
+  /** The cards whose Undo could not bring everything back and cannot be tried again. */
+  private readonly undoFailed = new Set<string>();
+
   /** A press that restores nothing: the button goes only where Undo can do nothing any more. */
   private async afterUndo(row: PendingAction): Promise<CardEnd> {
     if (this.undoable(row.id)) return 'failed';
     await this.dropUndoButton(row.chatId, row.cardMessageId!);
-    return 'expired';
+    // A press beside or after a restore that failed for good says so, as the one that ran it does.
+    return this.undoFailed.has(row.id) ? 'failed' : 'expired';
   }
 
   /** Takes back what a delete card deleted and says on it what became of each task. */
@@ -1595,6 +1599,7 @@ export class ActionService {
     // Kept on the row before the card edit, so that the app says it too.
     if (card.outcomes.some(({ state }) => state === 'restored' || state === 'restored_parts')) await this.keepRestored(row, payload, missed ? 'part' : 'all');
     await this.editCard(row, payload, 'done');
+    if (missed && !this.undoable(row.id)) this.undoFailed.add(row.id);
     return missed ? 'failed' : 'done';
   }
 
