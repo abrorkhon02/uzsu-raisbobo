@@ -190,7 +190,10 @@ export class PositionService {
     const person = await this.holder(userId);
     // A claim that was adjusted is declined beside the position confirmed for it, which is the answer to it.
     const adjusted = new Set(person.positions.map(({ adjusts }) => adjusts));
-    const decided = [...standing(person), ...person.positions.filter(({ id, state }) => state === 'declined' && !adjusted.has(id))];
+    const confirmed = standing(person);
+    // A place that was asked for says more than one read in from the files, whichever came later.
+    const asked = confirmed.filter(({ source }) => source !== 'files');
+    const decided = [...(asked.length > 0 ? asked : confirmed), ...person.positions.filter(({ id, state }) => state === 'declined' && !adjusted.has(id))];
     const time = ({ decidedAt }: Position): number => decidedAt?.getTime() ?? 0;
     const last = decided.sort((a, b) => time(b) - time(a))[0];
     if (last === undefined) return null;

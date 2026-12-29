@@ -155,6 +155,13 @@ describe('what the app shows of positions', () => {
 
     // Read in from the files at the start: nobody confirmed it, so the page has no news to show.
     expect((await shown(started, LENA)).own).toMatchObject({ state: 'confirmed', by: null, at: null });
+    // Read in later than somebody confirmed another place, it does not hide that.
+    await leadsFinance(started.h, LENA);
+    await started.h.rawStore.positions.locked([LENA.id], async (positions) => {
+      const files = (await positions.of(LENA.id)).find(({ source }) => source === 'files')!;
+      await positions.change(files.id, { decidedAt: new Date(Date.parse(at) + 60_000) });
+    });
+    expect((await shown(started, LENA)).own).toMatchObject({ place: 'Finance executive · Germany', at });
 
     // A leadership of Germany is confirmed from outside it, which the role says.
     await started.h.app.positionService.sent(OTHER.id, { fullName: 'Lola N', email: 'lola@uzsu.example', position: 'Deputy', username: null }, { country: 'DE', team: null, rank: 'leadership', title: 'Deputy' });

@@ -299,6 +299,9 @@ describe('the claimant’s own card', () => {
     const open = async (at: string): Promise<string[]> => {
       const own = { state: 'confirmed', place: 'Finance officer · Germany', by: LENA, adjusted: false, at };
       const page = await app({ '/api/chat/positions': () => ok(shown({ own })) });
+      // Read and drawn once more: it stays while the app is open.
+      await page.telegram('activated');
+      expect(calls(page, '/api/chat/positions').length).toBeGreaterThan(1);
       return cards(page).flatMap((one) => texts(one, '.ktitle'));
     };
 
