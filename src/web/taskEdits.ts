@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { isIsoDate } from '../clock';
 import { shownName } from '../linear/comments';
 import { workspaceName } from '../linear/country';
-import { LinearError, type Authorize, type IssueUpdate, type LinearIssue, type LinearLabel, type LinearState, type LinearUser } from '../linear/types';
+import { LinearError, type Authorize, type IssueUpdate, type LinearClient, type LinearIssue, type LinearLabel, type LinearState, type LinearUser } from '../linear/types';
 import { logError } from '../logger';
+import type { People } from '../people';
 import { addressName, isAssignedTo, isRemoved } from '../reminders/issues';
 import { ownTask, stillOwnTask, taskOwner } from '../reminders/ownTask';
 import { UNDO_MS } from '../reminders/sharedTasks';
@@ -56,13 +57,21 @@ interface Planned {
 }
 type Plan = Planned | 'same' | { outcome: ChatOutcome };
 
-interface Member {
+export interface Member {
   id: string;
   email: string;
   name: string;
 }
 
 const ok = (body: Record<string, unknown> = {}): ChatOutcome => ({ kind: 'ok', body: { state: 'ok', ...body } });
+
+/** The people of a team who can be given a task: active ones, no applications, never named by an address. */
+export async function teamPeople(linear: Pick<LinearClient, 'teamMembers'>, people: Pick<People, 'byEmail'>, teamId: string): Promise<Member[]> {
+  return (await linear.teamMembers(teamId))
+    .filter((member) => member.app !== true)
+    .map(({ id, name, email }) => ({ id, email: email.toLowerCase(), name: people.byEmail(email)?.name ?? shownName(name) ?? addressName(email) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
 
 /** The states that may be chosen: those of the board, then the team's canceled one. */
 function choosableStates(states: readonly LinearState[], doneStateName: string): { id: string; name: string; key: string }[] {
@@ -104,18 +113,7 @@ export function taskEdits({ answer, mayCall }: TaskCallDeps): { calls: Record<Ed
   /** One deletion, or one taking back of a deletion, of a person at a time, a card of the chat included. */
   const deleting = <T>(userId: number, run: () => Promise<T>): Promise<T> => answer.lock.run(`delete:${userId}`, run);
 
-  /** The people of a team who can be given a task: active ones, no applications, never named by an address. */
-  const membersOf = async (teamId: string): Promise<Member[]> =>
-    (await linear.teamMembers(teamId))
-      .filter((member) => member.app !== true)
-      .map((member) => shownMember(member))
-      .sort((a, b) => a.name.localeCompare(b.name));
-
-  const shownMember = ({ id, name, email }: LinearUser): Member => ({
-    id,
-    email: email.toLowerCase(),
-    name: people.byEmail(email)?.name ?? shownName(name) ?? addressName(email),
-  });
+  const membersOf = (teamId: string): Promise<Member[]> => teamPeople(linear, people, teamId);
 
   /** Asked before the log comment: the change is made, so only the person's access is left to hold. */
   const stillAdmitted =

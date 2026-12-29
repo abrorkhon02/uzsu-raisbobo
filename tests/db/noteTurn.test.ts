@@ -96,6 +96,26 @@ describe('a question in the private chat', () => {
     expect(await kept()).toEqual(['No calls before 10', 'Prefers trains']);
   });
 
+  it('after a list of tasks, notes change only where the person asks to forget everything', async () => {
+    const h = await harness();
+    await keep(h, 'Prefers trains');
+    const [old] = await prisma.memoryNote.findMany();
+    h.model.script(
+      tool('list_issues', {}),
+      tool('remember', { text: 'No calls before 10', said: 'what is open?' }),
+      tool('forget_notes', { ids: [old!.id.slice(0, 8)] }),
+      tool('forget_notes', { all: true }),
+      text('Ask me again.'),
+    );
+
+    await ask(h, 'what is open?');
+    expect(await kept()).toEqual(['Prefers trains']);
+
+    h.model.script(tool('list_issues', {}), tool('forget_notes', { all: true }), text('Done.'));
+    await ask(h, 'What is open? Forget everything you know about me.');
+    expect(await kept()).toEqual([]);
+  });
+
   it('makes three notes at most', async () => {
     const h = await harness();
     h.model.script(tools(...['A plan', 'B plan', 'C plan', 'D plan'].map((words) => ({ name: 'remember', input: { text: words, said: 'my four plans' } }))), text('Understood.'));

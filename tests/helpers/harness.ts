@@ -81,11 +81,16 @@ export function testPrisma(): PrismaClient {
 }
 
 /** Empties every table. Only ever pointed at the throwaway test database. */
-export async function truncateAll(prisma: PrismaClient): Promise<void> {
-  await prisma.$executeRawUnsafe(
+export async function truncateAll(prisma: PrismaClient, tries = 3): Promise<void> {
+  const emptied = prisma.$executeRawUnsafe(
     'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "member_daily_usage", "web_search_daily_usage", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
-      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "member_details", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters", "conversation_memory", "conversations", "memory_notes", "memory_changes", "memory_settings", "skills", "skill_schedules", "routines", "feedback_cases", "feedback_senders", "feedback_events", "feedback_copies", "feedback_notices", "app_recaps", "shared_tasks", "questions", "question_people", "positions", "position_requests", "position_notices", "position_invites", "person_pictures", "task_nudges", "sticker_offs", "sticker_sends", "sticker_finishes"',
+      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "member_details", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters", "conversation_memory", "conversations", "memory_notes", "memory_changes", "memory_settings", "skills", "skill_schedules", "routines", "feedback_cases", "feedback_senders", "feedback_events", "feedback_copies", "feedback_notices", "app_recaps", "shared_tasks", "questions", "question_people", "positions", "position_requests", "position_notices", "position_invites", "person_pictures", "task_nudges", "sticker_offs", "sticker_sends", "sticker_finishes", "departures", "group_leavings"',
   );
+  // A write that a finished test left running can hold a table that this needs; PostgreSQL then ends one of the two.
+  await emptied.catch((error: unknown) => {
+    if (tries <= 1 || !String(error).includes('40P01')) throw error;
+    return truncateAll(prisma, tries - 1);
+  });
 }
 
 /** Everything the store of a harness holds, as text, whatever the shape of its parts; the invites are left out on request. */
@@ -261,6 +266,8 @@ export interface HarnessOptions {
   ideasOwner?: number | null;
   /** Turns the recaps of the Mini App on, with `pages`. */
   recaps?: PrismaRecapStore;
+  /** Turns the question about somebody who left a group on. */
+  askLeft?: boolean;
   /** Turns the answer pages on: the public host and the Mini App short name. */
   pages?: { origin: string; shortName?: string };
   /** False switches the details form's rule off, as RAIS_DETAILS=off does. */
@@ -344,6 +351,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     ...(options.code ? { code: options.code } : {}),
     ideasOwner: options.ideasOwner === undefined ? TG.amina.id : options.ideasOwner,
     ...(options.recaps ? { recaps: options.recaps } : {}),
+    ...(options.askLeft ? { askLeft: options.askLeft } : {}),
     ...(options.pages ? { pages: options.pages } : {}),
     ...(options.detailsForm === undefined ? {} : { detailsForm: options.detailsForm }),
   });

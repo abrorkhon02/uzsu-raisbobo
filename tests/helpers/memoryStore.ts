@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { holdsParts } from '../../src/store/partsCard';
 import { noNotes } from './memoryNoteStore';
 import { MemoryPositionInviteStore } from './memoryInviteStore';
-import { MemoryPositionStore } from './memoryPositionStore';
+import { MemoryPositionStore, noDepartures, noGroupLeavings } from './memoryPositionStore';
 import { MemoryPositionRequestStore } from './memoryRequestStore';
 import { MemoryPictureStore } from './memoryPictureStore';
 import { MemoryNudgeStore } from './memoryNudgeStore';
@@ -155,6 +155,8 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     if (before === undefined) this.memberDetails.delete(userId);
     else this.memberDetails.set(userId, before);
   });
+  readonly departures = noDepartures;
+  readonly groupLeavings = noGroupLeavings;
   readonly pictures = new MemoryPictureStore();
   readonly pending = new Map<string, PendingAction>();
   readonly actionLog: ActionLogEntry[] = [];
@@ -228,9 +230,9 @@ export class MemoryStore extends MemoryReminderStore implements Store {
     return Promise.resolve(row ? { ...row, payload: structuredClone(row.payload) } : null);
   }
 
-  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<ListedCard[]> {
+  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>, leftSince: Date = endedSince): Promise<ListedCard[]> {
     const open = [...this.pending.values()].filter((row) => {
-      if (row.telegramUserId !== userId || row.chatId !== userId || !(row.state === 'running' || (row.state === 'pending' && row.expiresAt > endedSince) || (row.resolvedAt !== null && row.resolvedAt > endedSince))) return false;
+      if (row.telegramUserId !== userId || row.chatId !== userId || !(row.state === 'running' || (row.state === 'pending' && row.expiresAt > endedSince) || (row.resolvedAt !== null && row.resolvedAt > (row.kind === 'person_left' ? leftSince : endedSince)))) return false;
       const answer = this.chatAnswers.get(`${userId}:${row.cardMessageId}`);
       const asked = answer?.replyTo;
       if (typeof asked !== 'number' || rankHidden(answer!, reader)) return false;
@@ -312,6 +314,10 @@ export class MemoryStore extends MemoryReminderStore implements Store {
       .sort((a, b) => a.expiresAt.getTime() - b.expiresAt.getTime())
       .map((r) => ({ ...r, payload: structuredClone(r.payload) }));
     return Promise.resolve(due);
+  }
+
+  leavingCards(): ReturnType<Store['leavingCards']> {
+    return Promise.resolve([]);
   }
 
   purgePending(resolvedBefore: Date, createdBefore: Date): Promise<number> {

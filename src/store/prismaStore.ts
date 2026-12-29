@@ -10,6 +10,8 @@ import type { EndedRow } from '../services/cardEnd';
 import { profileName, profileUsername } from '../membership/profile';
 import { PrismaNoteStore, purgeNotesOf } from '../notes/prismaNoteStore';
 import { planRegisterLink } from '../positions/link';
+import { PrismaDepartureStore } from '../positions/prismaDepartureStore';
+import { PrismaGroupLeavingStore } from '../positions/prismaGroupLeavingStore';
 import { detailsWrite, PrismaPositionInviteStore } from '../positions/prismaInviteStore';
 import { PrismaPositionStore } from '../positions/prismaPositionStore';
 import { PrismaPositionRequestStore } from '../positions/prismaRequestStore';
@@ -287,6 +289,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
   readonly positions: PrismaPositionStore;
   readonly positionRequests: PrismaPositionRequestStore;
   readonly positionInvites: PrismaPositionInviteStore;
+  readonly departures: PrismaDepartureStore;
+  readonly groupLeavings: PrismaGroupLeavingStore;
   readonly pictures: PrismaPictureStore;
 
   constructor(prisma: PrismaClient) {
@@ -300,6 +304,8 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     this.positions = new PrismaPositionStore(prisma);
     this.positionRequests = new PrismaPositionRequestStore(prisma);
     this.positionInvites = new PrismaPositionInviteStore(prisma);
+    this.departures = new PrismaDepartureStore(prisma);
+    this.groupLeavings = new PrismaGroupLeavingStore(prisma);
     this.pictures = new PrismaPictureStore(prisma);
   }
 
@@ -336,14 +342,14 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     return row ? toPending(row) : null;
   }
 
-  async openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<ListedCard[]> {
+  async openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>, leftSince: Date = endedSince): Promise<ListedCard[]> {
     const open = await this.prisma.$queryRaw<{ id: string; answer_rank: AnswerRank | null; origin_chat_id: bigint | null; source_chat_ids: bigint[] }[]>`
       SELECT a."id"::text AS "id", card."answer_rank", card."origin_chat_id", card."source_chat_ids"
       FROM "pending_actions" a
       JOIN "chat_messages" card ON card."chat_id" = a."chat_id" AND card."message_id" = a."card_message_id"
       LEFT JOIN "chat_messages" question ON question."chat_id" = card."chat_id" AND question."message_id" = card."reply_to"
       WHERE a."telegram_user_id" = ${BigInt(userId)} AND a."chat_id" = ${BigInt(userId)}
-        AND (a."state" = 'running' OR (a."state" = 'pending' AND a."expires_at" > ${endedSince}) OR a."resolved_at" > ${endedSince})
+        AND (a."state" = 'running' OR (a."state" = 'pending' AND a."expires_at" > ${endedSince}) OR a."resolved_at" > ${endedSince} OR (a."kind" = 'person_left' AND a."resolved_at" > ${leftSince}))
         AND (question."message_id" IS NOT NULL OR card."reply_to" > 0)
         AND question."conversation_id" IS NOT DISTINCT FROM ${conversationId}::uuid ${rankCondition(reader, Prisma.sql`card.`)}`;
     if (open.length === 0) return [];
@@ -454,9 +460,18 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async purgePending(resolvedBefore: Date, createdBefore: Date): Promise<number> {
     const result = await this.prisma.pendingAction.deleteMany({
-      where: { OR: [{ resolvedAt: { lte: resolvedBefore } }, { createdAt: { lte: createdBefore } }] },
+      // The card of somebody who left has its buttons for a day and is drawn once more after it.
+      where: { OR: [{ resolvedAt: { lte: resolvedBefore }, kind: { not: 'person_left' } }, { createdAt: { lte: createdBefore } }] },
     });
     return result.count;
+  }
+
+  async leavingCards(): ReturnType<Store['leavingCards']> {
+    const rows = await this.prisma.pendingAction.findMany({ where: { kind: 'person_left', state: 'done' }, orderBy: { createdAt: 'asc' } });
+    return rows.map(toPending).flatMap(({ id, telegramUserId, chatId, cardMessageId, payload }) => {
+      const departure = payload !== null && typeof payload === 'object' && 'departure' in payload ? payload.departure : undefined;
+      return typeof departure === 'string' ? [{ id, telegramUserId, chatId, cardMessageId, departure }] : [];
+    });
   }
 
   async purgeHistory(before: Date): Promise<{ actionLog: number; usage: number }> {

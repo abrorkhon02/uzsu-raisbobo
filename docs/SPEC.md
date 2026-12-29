@@ -2828,6 +2828,7 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
 | `details` | `open_my_details`, `update_person`, `list_missing_details` |
 | `mail` | `search_mail`, `get_mail` |
 | `invites` | `invite_person`, `change_invite` |
+| `leaving` | `person_left`, `who_left` |
 | `google_files`, `code` | `read_google_file`; `ask_code` |
 | `about` | `whats_new`, and the guide Rais introduces himself from |
 
@@ -3342,6 +3343,7 @@ Both tiers get three tools, `set_reminder`, `list_reminders` and `cancel_reminde
 - `target` `me` stores a private reminder at once, with no card, and the result says that nobody but the asker gets it; Rais sends it by private message, so the person must have started him in private; the result says so only when it was asked for in a group, and in the private chat says that it comes there. It is stored with the asker's Telegram id as the chat. Caps: 10 active per exec, 3 per member.
 - `target` `here` is for execs in a group or topic. It posts a card ("Set a reminder"); nothing is stored until the asker presses "Do it", and the press stores one reminder with the topic. The finished card says where and when it comes, in Berlin time ("✅ Rais posts it here on Fri 29 Jan 2027, 10:00."). The press ends the card without a reminder when the time has passed meanwhile or the chat holds 20 active reminders. A member asking for `here` in a chat is refused. In a private chat `here` means `me`.
 - A chat excluded from memory (`memory.exclude`) refuses every reminder, because a reminder keeps its text.
+- What acts without a card (`src/tools/atOnce.ts`) is held back once a turn holds words of other people, a list of tasks or projects included: `set_reminder`, `cancel_reminder` and closing or sending a question again then run only on the person's own words, and `remember`, `forget_notes` (except forgetting everything, asked in their own words), `sticker_switch` and `stop_routine` do not run.
 - In a turn that holds words of other people, `set_reminder` and `cancel_reminder` run only when the person's own words ask for it (`src/reminders/words.ts`): the message being answered, or those they typed in a row right before Rais's last answer in the same chat, when that answer asks something back.
 - `list_reminders` shows an exec the active reminders of this chat and their own private ones, and a member only their own private ones, each with a short id, text, Berlin time, repeat and place.
 - `cancel_reminder` takes the short id (at least 4 characters) or words of the text. A member cancels only their own; an exec also cancels any reminder of the group they ask in, and never another person's private one. Several matches cancel nothing and ask which.
@@ -3892,7 +3894,8 @@ error class. Never a name, email, position or question text.
 
 Who holds which position is kept in Rais (D-209, D-211 to D-213). The code is
 `src/positions/`; the calls of the app are `src/web/positionCalls.ts`,
-`peopleCalls.ts`, `pictureCalls.ts` and `inviteCalls.ts`, and the chat tools
+`peopleCalls.ts`, `leavingCalls.ts`, `pictureCalls.ts` and `inviteCalls.ts`, and
+the chat tools
 `src/tools/positionTools.ts`.
 
 **Positions.** A position is a country (DE, UK, Global), one of five teams or the
@@ -3931,8 +3934,89 @@ turn without a file, forward, quote, edit or search. The card holds no code; the
 press asks every right again, and the card then carries one button, "Share link",
 which holds the link and is nowhere else: not in the text, the stored payload,
 chat memory, logs, recaps or anything a model reads. The app gets the link in the
-answer of the press alone and keeps it in memory only. No tool confirms, adjusts
-or ends a position; setting the own position is the form.
+answer of the press alone and keeps it in memory only. No tool confirms or adjusts
+a position; setting the own position is the form. One ends through `person_left`
+alone, as the next part says.
+
+**Leaving.** Somebody above ends everything a person has in one country with one
+press (`src/positions/leaving.ts`, table `departures`). Nobody removes themselves,
+nobody removes the owner, and the last leadership of a branch is removed by the
+owner alone. The positions end at the press; then, step by step and each checked
+against the right of whoever pressed, the open claims and invites, the open
+questions (the other side is told once), the reminders and routines, the picture,
+and the Linear account of the country. With a place in another country, only the
+positions, claims, invites and the Linear account of this one end. An account that
+is not proven to be theirs is left for somebody by hand, as are the Telegram
+groups and Notion; open tasks stay with the person until somebody hands them
+over. A step that did not work, or
+a right that was lost, stops it until "Try again"; after a restart it goes on
+where it stood. Reminders of a task somebody asked Rais to send
+("Reminders somebody asks for") that wait for the person, or that the person asked
+for, end at the press and are never sent, not after a take-back either; the card
+of the asker says so. With a place elsewhere, only those of tasks of this country
+end. The sticker switch and its records stay. For 24 hours whoever started it, or somebody above them, may take
+it back: positions, reminders, routines, picture and Linear come back, while claims,
+invites and questions stay closed.
+
+**The card of a leaving.** `person_left` (exec tier) posts it in the private chat,
+only on the person's own words, as for an invite; when more than one person or
+country fits, it asks which is meant. The card says what ends, what stays, what
+Linear shows, how many tasks are open ("Not known" where Linear did not say) and
+what is left to do by hand, with the groups by name. Nothing ends before "Remove";
+the press asks every right again. From then on the card shows the stored state:
+under way, stopped with "Try again", or done with "Take back" until the day is
+over. It is drawn again at every step and once a minute where something changed,
+for its owner alone and only while they are exec. It is kept for two days; after
+that `person_left` tries again what stopped. With a place left in another
+country the red title names the branch ("Left Germany"), otherwise "Left UzSU",
+in Telegram, on the app card and in its status alike. `who_left` (exec tier, private
+chat and app) names who left since a day (90 days without one), with place and
+date, in the countries the person leads or is an executive of, all of them for the
+owner and the Global leadership. Whoever was taken back is not named. Logs hold
+the action, the outcome and counts.
+
+**The same card in the app.** It stands where its message is (`leavings` beside
+`cards` in `history` and `changes`, rows and buttons worded by the server in
+`leavingWords.ts`): what ends, what stays, Linear, how many tasks are open and
+what is left by hand, with "Remove" and "Cancel" sent as for any card. After the
+press it shows the stored state and is read again while it goes on; "Take back"
+and "Try again" go through `leaving_act`, for exec, from the private account the
+card was posted to, with the right asked at every press. A press that ended
+nothing says why on the card. It is listed for a day after the press, other cards
+for 30 minutes.
+
+**From the People page.** The page of a person ends on a red line, "Left UzSU"
+("Left Germany" with a place elsewhere), for those alone who may end that place
+now, and never on the own page; with more than one branch in reach it reads
+"Left a branch" and the sheet asks which. The right is read when the page of the
+person is read (`leave` of `people_person`). The line opens the same card in a
+sheet (`leaving_card`, made by `LeavingDesk.draft`), which posts and ends
+nothing. "Remove" (`leaving_press`) asks the right again, posts that card into the
+private chat and presses it there, so that "Take back" is in the sheet, in the app
+chat and in Telegram. The person leaves the list and the map without a reload.
+
+**Handing over the tasks.** Once somebody is out and nothing runs by itself, the
+card carries "Hand over 3 tasks" while open ones are there (`leavingTasks.ts`;
+counted anew after a minute, "Hand over tasks" where Linear did not say). The open
+tasks are those of the accounts proven to be theirs (D-205) in the workspaces of
+that country, suspended ones included, a task in review among them. The list shows
+title, date and status, one choice of a person for all and one per task, offering
+whom the task form offers for that task. Each chosen task changes its assignee as
+an assign card does: the exec right, the write gate right before the send, the line
+in Linear and the audit row; it is left alone when it was closed, removed or moved
+meanwhile. Each says how it ended, and what failed can be sent again. A part of a
+task for several people changes alone and the other parts stay. Nothing is
+reassigned by itself. Only the owner of the card, while exec and still above the
+person, reads or hands over the list. In Telegram the button opens it in the app
+(`target=hand-<card>`). In chat, `list_issues` finds the tasks of somebody whose
+account is suspended, so that Rais can say how many are left and hand them over by
+a card of changes.
+
+**Somebody leaves a group.** When a person with a position leaves a Telegram group
+of their country, the nearest person above them is asked after ten minutes "Has …
+left UzSU?", once more after two days, and never again after that. Nobody is asked
+when the person is back by then. "Still here" closes the question. "Left" ends
+nothing: it opens the card above, and the press there closes the question.
 
 ## Morning brief
 
@@ -5049,6 +5133,7 @@ in the app (`Now`, `Tomorrow 9:00` or a chosen time).
 - Right before sending, the task, the assignee and both rights are read again. A
   reminder that may no longer go is dropped and the asker is told in one line. A
   send with no known end counts as sent and is never repeated.
+- Somebody leaving ends the waiting ones to and from them ("Leaving").
 - The message has the buttons of the daily reminder. The asker's card then says
   `Reminded`. A waiting reminder is taken back from its card, in words or in the
   menu of the task.

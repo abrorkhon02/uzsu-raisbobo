@@ -11,6 +11,7 @@ import type { PageVerdict } from '../pages/pageAccess';
 import type { PendingAction, PendingKind, Store } from '../store/types';
 import { TELEGRAM_MAX_TEXT, visibleLength } from '../text';
 import { MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
+import { beforeLabel } from '../positions/leavingWords';
 import { isInviteCard } from '../tools/positionSchemas';
 import type { PressResult } from './actions';
 import { endedFields, type EndedRow } from './cardEnd';
@@ -115,6 +116,7 @@ function pageRow(keyboard: InlineKeyboard, id: string, index: number, pages: num
 /** What the confirm button says: a list of Linear changes counts the steps the press runs, over all its pages. */
 function confirmLabel(payload: ActionPayload): string {
   if (payload.kind === 'save_routine') return SAVE_BUTTON;
+  if (payload.kind === 'person_left') return beforeLabel(payload);
   if (isInviteCard(payload)) return payload.kind === 'change_invite' && payload.action === 'withdraw' ? inviteCard.withdrawYes : inviteCard.create;
   if (payload.kind !== 'linear_batch') return DO_IT_BUTTON;
   if (payload.main?.tried === true) return TRY_AGAIN_BUTTON;

@@ -86,7 +86,7 @@ function daysLate(due: IsoDate, today: IsoDate): number {
   return Math.max(0, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${due}T00:00:00Z`)) / DAY_MS));
 }
 
-function shownTask(issue: LinearIssue, today: IsoDate, status: TaskStatus): ShownTask {
+export function shownTask(issue: LinearIssue, today: IsoDate, status: TaskStatus): ShownTask {
   const { title, teamName } = snapshotOf(issue);
   return {
     id: issue.id,

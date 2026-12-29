@@ -2,6 +2,7 @@
 
 import { drawnFromChats } from '../pages/pageAccess';
 import type { Store } from '../store/types';
+import { actsAtOnce } from '../tools/atOnce';
 import type { ToolInput } from '../tools/definitions';
 import type { ToolContext } from '../tools/runner';
 import { restsOn } from './said';
@@ -69,6 +70,9 @@ export async function changeNotes(store: Store, call: { name: 'remember'; input:
   if (turn === undefined) return { refused: NOTE_TURN_REFUSAL };
   const userId = askerOf(context);
   const changes = (turn.notes ??= []);
+  // Only forgetting everything has a check of the person's own words; after a list the other changes wait for a message of their own.
+  const forgetsAll = call.name === 'forget_notes' && call.input.all === true;
+  if (!actsAtOnce(turn, forgetsAll ? asksToForgetAll : undefined)) return { refused: NOTE_TURN_REFUSAL };
   const { enabled, notes } = await store.notes.list(userId);
   if (!enabled) return { refused: NOTES_CLOSED };
   if (call.name === 'forget_notes') {

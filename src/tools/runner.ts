@@ -39,6 +39,7 @@ import { listRoutines, mayPlanRoutines, routineCardOf, stopRoutine, type Routine
 import type { RoutineDeps } from '../skills/saveRoutine';
 import type { Note, NoteChange } from '../notes/types';
 import { asksForReminder } from '../reminders/words';
+import { actsAtOnce } from './atOnce';
 import { partHolders, withoutMainTasks } from '../reminders/sharedTasks';
 import { dailyQuestions, type QuestionRole } from '../questions/rules';
 import type { QuestionFile, TurnQuestionFile } from '../questions/types';
@@ -79,7 +80,7 @@ import { setsOwnCountry } from '../register/ownCountry';
 import type { PeopleRefusal, PeopleRight } from '../linear/peopleRights';
 import { reasonShown, workspaceShown } from './peopleCards';
 import type { CardPerson } from './peopleSchemas';
-import { draftInvite, draftInviteChange, INVITE_FAILED, INVITE_LINK_PRIVATE_ONLY, INVITE_NOT_OWN_WORDS, POSITIONS_FAILED, POSITIONS_PRIVATE_ONLY, readPositions, type PositionToolDeps } from './positionTools';
+import { draftInvite, draftInviteChange, draftLeaving, INVITE_FAILED, INVITE_LINK_PRIVATE_ONLY, INVITE_NOT_OWN_WORDS, LEAVING_FAILED, LEAVING_NOT_OWN_WORDS, LEAVING_PRIVATE_ONLY, POSITIONS_FAILED, POSITIONS_PRIVATE_ONLY, readLeft, readPositions, WHO_LEFT_FAILED, type PositionToolDeps } from './positionTools';
 import { DELETE_MEANT_CANCEL, DELETE_NOT_ASKED, DELETE_PRIVATE_ONLY } from '../services/taskDeleteCard';
 import { draftPeopleCard, isCardPerson, meantPerson, namesAnother, onlyOwnWords, PEOPLE_NOT_OWN_WORDS, PEOPLE_PRIVATE_ONLY, type PeopleCall } from './peopleTools';
 import {
@@ -179,7 +180,7 @@ function markRead({ turn }: ToolContext): void {
   turn.readOthers = true;
 }
 
-/** A list of tasks or projects: titles others wrote. Only what asks `readOthers` minds them. */
+/** A list of tasks or projects: titles others wrote. What acts without a card minds them (`actsAtOnce`). */
 function markListed({ turn }: ToolContext): void {
   if (turn !== undefined) turn.readOthers = true;
 }
@@ -470,7 +471,7 @@ const OWN_COUNTRY = 'Nobody can change the country of their own entry in the peo
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
 
 /** The tools whose card invites or emails people, or deletes: none in a turn of a bare tag under somebody else's words. */
-const TAGGED_REFUSED: ReadonlySet<string> = new Set(['ask_people', 'remind_about_task', 'change_question', 'invite_person', 'change_invite', 'linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting', 'delete_task']);
+const TAGGED_REFUSED: ReadonlySet<string> = new Set(['ask_people', 'remind_about_task', 'change_question', 'invite_person', 'change_invite', 'person_left', 'linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting', 'delete_task']);
 
 /** What the model hears back for one of them. */
 export const TAGGED_TURN_REFUSAL =
@@ -1001,6 +1002,7 @@ export class ToolRunner {
     if (name === 'remind_about_task') return inOwnPrivateChat(context) ? null : REMIND_PRIVATE_ONLY;
     if (name === 'list_positions') return inOwnPrivateChat(context) ? null : POSITIONS_PRIVATE_ONLY;
     if (name === 'invite_person' || name === 'change_invite') return inOwnPrivateChat(context) ? null : INVITE_LINK_PRIVATE_ONLY;
+    if (name === 'person_left' || name === 'who_left') return inOwnPrivateChat(context) ? null : LEAVING_PRIVATE_ONLY;
     if (name === 'list_questions' || name === 'change_question') return inOwnPrivateChat(context) ? null : QUESTIONS_PRIVATE_ONLY;
     if (name === 'propose_idea') return IDEA_OFF_REFUSAL;
     if (name === 'propose_feedback') return FEEDBACK_OFF;
@@ -1056,7 +1058,7 @@ export class ToolRunner {
       this.options.logger.warn({ event: 'tagged_turn_tool_refused', tool: name }, 'tool refused in a tag under others\' words');
       return fail(TAGGED_TURN_REFUSAL);
     }
-    if ((name === 'set_reminder' || name === 'cancel_reminder') && context.turn?.othersText === true && ![context.turn.askerText, context.turn.askedBefore].some((words) => asksForReminder(words ?? '', name === 'set_reminder' ? 'set' : 'cancel'))) {
+    if ((name === 'set_reminder' || name === 'cancel_reminder') && !actsAtOnce(context.turn, (words) => asksForReminder(words, name === 'set_reminder' ? 'set' : 'cancel'))) {
       this.options.logger.warn({ event: 'reminder_tool_refused', tool: name }, 'reminder tool refused: the person did not ask for it');
       return fail(REMINDER_NOT_ASKED);
     }
@@ -1085,6 +1087,8 @@ export class ToolRunner {
       if (name === 'delete_task') return await this.deleteTask(parsed.data as ToolInput<'delete_task'>, context);
       if (name === 'invite_person') return await this.proposeInviteLink({ name, input: parsed.data as ToolInput<'invite_person'> }, context, fileTurn);
       if (name === 'change_invite') return await this.proposeInviteLink({ name, input: parsed.data as ToolInput<'change_invite'> }, context, fileTurn);
+      if (name === 'person_left') return await this.proposeLeaving(parsed.data as ToolInput<'person_left'>, context, fileTurn);
+      if (name === 'who_left') return await this.whoLeft(parsed.data as ToolInput<'who_left'>, context);
       if (name === 'list_questions') return await this.listQuestions(parsed.data as ToolInput<'list_questions'>, context);
       if (name === 'change_question') return await this.changeQuestion(parsed.data as ToolInput<'change_question'>, context);
       if (name === 'propose_idea') return await this.ideaTool(parsed.data as ToolInput<'propose_idea'>, context);
@@ -1134,6 +1138,8 @@ export class ToolRunner {
       if (name === 'remind_about_task') return fail(REMIND_FAILED);
       if (name === 'list_positions') return fail(POSITIONS_FAILED);
       if (name === 'invite_person' || name === 'change_invite') return fail(INVITE_FAILED);
+      if (name === 'person_left') return fail(LEAVING_FAILED);
+      if (name === 'who_left') return fail(WHO_LEFT_FAILED);
       if (name === 'list_questions' || name === 'change_question') return fail(QUESTIONS_FAILED);
       if (name === 'propose_idea') return fail(IDEA_STORE_FAILED);
       if (name === 'propose_feedback') return fail(FEEDBACK_FAILED);
@@ -1651,13 +1657,35 @@ export class ToolRunner {
     return null;
   }
 
+  /**
+   * The accounts to list for a name whose person left and whose account is suspended there, which no lookup by address
+   * finds; with the account they still have elsewhere. Null for anybody else.
+   */
+  private async leftAccounts(askerId: number, name: string): Promise<string[] | null> {
+    const reads = this.newReads();
+    const meant = await reads.assignees.meant(name);
+    if (!('person' in meant) || meant.person.telegramId === null) return null;
+    const suspended = (await this.options.positions?.suspendedTasksOf(askerId, meant.person.telegramId)) ?? [];
+    if (suspended.length === 0) return null;
+    try {
+      return [(await this.execAssignee(name, null, reads)).id, ...suspended];
+    } catch (error) {
+      if (error instanceof AssigneeError) return suspended;
+      throw error;
+    }
+  }
+
   private async listIssues(input: ToolInput<'list_issues'>, askerId: number, scope: OfficerScope | null) {
+    /** More than one account to list, for somebody who left. */
+    let accounts: string[] | null = null;
     const query: Parameters<LinearClient['listIssues']>[0] = { openOnly: input.state === 'open', limit: MAX_SCANNED_ISSUES };
     if (input.assignee !== undefined) {
       const wanted = input.assignee.toLowerCase();
       if (wanted === 'unassigned') query.unassigned = true;
       else if (scope !== null) query.assigneeId = await this.officerAssigneeFilter(input.assignee, scope);
-      else {
+      else if (wanted !== 'me' && (accounts = await this.leftAccounts(askerId, input.assignee)) !== null) {
+        // Listed account by account below.
+      } else {
         const own = wanted === 'me' ? this.options.people.byTelegramId(askerId) : undefined;
         // Whoever is not in people.json is known by the Linear account their register entry is linked to.
         const linked = wanted === 'me' && !own ? ((await this.options.officers?.forTelegram(askerId)) ?? null) : null;
@@ -1671,11 +1699,14 @@ export class ToolRunner {
       query.dueOnOrBefore = addDays(berlinDate(this.options.clock()), input.due_within_days);
     }
     const fetched =
-      scope === null || query.teamId !== undefined
-        ? [await this.options.linear.listIssues(query)]
+      accounts !== null
+        ? await Promise.all(accounts.map((assigneeId) => this.options.linear.listIssues({ ...query, assigneeId })))
+        : scope === null || query.teamId !== undefined
+          ? [await this.options.linear.listIssues(query)]
         : await Promise.all([...scope.teamIds].map((teamId) => this.options.linear.listIssues({ ...query, teamId })));
     const scanCapped = fetched.some((list) => list.length >= MAX_SCANNED_ISSUES);
-    let issues = fetched.flat();
+    // Two accounts of one person may be one and the same, found two ways.
+    let issues = accounts === null ? fetched.flat() : [...new Map(fetched.flat().map((issue) => [issue.id, issue])).values()];
     // An officer sees only issues of their own teams, whatever Linear answered.
     if (scope !== null) issues = issues.filter((issue) => scope.teamIds.has(issue.team.id));
     issues = await withoutMainTasks({ store: this.options.store, linear: this.options.linear, doneStateName: this.options.doneStateName, searched: input.query === undefined ? undefined : input.state }, issues);
@@ -2242,7 +2273,7 @@ export class ToolRunner {
     const { stickers } = this.options.store;
     const userId = askerOf(context);
     if (on === undefined) return ok({ on: !(await stickers.isOff(userId)) });
-    if (!mayChangeNotes(context)) throw new ToolInputError(STICKERS_NOT_OWN_TURN);
+    if (!mayChangeNotes(context) || !actsAtOnce(context.turn)) throw new ToolInputError(STICKERS_NOT_OWN_TURN);
     await stickers.setOff(userId, !on);
     return { ...ok({ on }), changed: on ? 'Stickers from Rais are on' : 'Stickers from Rais are off' };
   }
@@ -2523,6 +2554,38 @@ export class ToolRunner {
     return this.post(drafted.card, context);
   }
 
+  /** person_left: the card of somebody who left, in the private chat, on the person's own words alone. The press asks every right again. */
+  private async proposeLeaving(input: ToolInput<'person_left'>, context: ToolContext, fileTurn: boolean): Promise<ToolOutcome> {
+    const { positions, logger } = this.options;
+    if (!inOwnPrivateChat(context)) return fail(LEAVING_PRIVATE_ONLY);
+    if (positions === undefined || context.tier !== 'exec') return fail(LEAVING_FAILED);
+    if (!onlyOwnWords(context.turn, fileTurn)) {
+      logger.warn({ event: 'leaving_refused', reason: 'not_own_words' }, 'leaving refused: not the own words of the person');
+      return fail(LEAVING_NOT_OWN_WORDS);
+    }
+    const userId = askerOf(context);
+    const drafted = await draftLeaving(positions, userId, context.asker.name, input);
+    // Names and places of others: whatever is made of them stays with this person.
+    context.turn.quoted = joinOrigins(context.turn.quoted, onlyFor(userId));
+    if ('refused' in drafted) {
+      logger.info({ event: 'leaving_refused', reason: drafted.reason }, 'no card of a leaving');
+      return fail(drafted.refused);
+    }
+    return this.post(drafted.card, context);
+  }
+
+  /** who_left: names, places and days, in the private chat alone. */
+  private async whoLeft(input: ToolInput<'who_left'>, context: ToolContext): Promise<ToolOutcome> {
+    const { positions, clock } = this.options;
+    if (!inOwnPrivateChat(context)) return fail(LEAVING_PRIVATE_ONLY);
+    if (positions === undefined || context.tier !== 'exec') return fail(WHO_LEFT_FAILED);
+    const userId = askerOf(context);
+    const read = await readLeft(positions, userId, clock(), input);
+    if ('refused' in read) return fail(read.refused);
+    if (context.turn !== undefined) context.turn.quoted = joinOrigins(context.turn.quoted, onlyFor(userId));
+    return ok(read.result);
+  }
+
   /**
    * delete_task: a card of its own in the private chat or the app, also when the words are clear and also when the turn
    * read a text of others. Which tasks are meant and the right are asked of the service that deletes; the press asks again.
@@ -2647,8 +2710,7 @@ export class ToolRunner {
     if (!inOwnPrivateChat(context)) return fail(QUESTIONS_PRIVATE_ONLY);
     if (questions === undefined) return fail(QUESTIONS_FAILED);
     const { turn } = context;
-    const words = { othersText: turn?.othersText === true, said: [turn?.askerText, turn?.askedBefore] };
-    const done = await changeQuestion({ store, clock, people, linear, nameOf: (userId) => questions.nameOf(userId) }, askerOf(context), input, words);
+    const done = await changeQuestion({ store, clock, people, linear, nameOf: (userId) => questions.nameOf(userId) }, askerOf(context), input, turn);
     if ('refused' in done) return fail(done.refused);
     if ('withdraw' in done) {
       return this.post({ kind: 'withdraw_question', askerName: context.tier === 'exec' ? context.asker.name : '', questionId: done.withdraw.id, text: done.withdraw.text }, context);

@@ -59,6 +59,17 @@ export class MemoryNudgeStore implements NudgeStore {
     return Promise.resolve(this.rows.filter((row) => row.askerId === askerId && row.state === 'waiting').sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime()).map((row) => ({ ...row })));
   }
 
+  waitingOf(userId: number): Promise<Nudge[]> {
+    return Promise.resolve(this.rows.filter((row) => row.state === 'waiting' && (row.userId === userId || row.askerId === userId)).map((row) => ({ ...row })));
+  }
+
+  end(id: string, reason: NudgeDropReason): Promise<boolean> {
+    const row = this.rows.find((each) => each.id === id);
+    if (row?.state !== 'waiting') return Promise.resolve(false);
+    Object.assign(row, { state: 'dropped', reason });
+    return Promise.resolve(true);
+  }
+
   batch(askerId: number, batch: string): Promise<Nudge[]> {
     return Promise.resolve(this.rows.filter((row) => row.askerId === askerId && row.batch === batch).sort((a, b) => a.name.localeCompare(b.name, 'en')).map((row) => ({ ...row })));
   }

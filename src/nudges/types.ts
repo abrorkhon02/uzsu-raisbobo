@@ -5,7 +5,7 @@ import type { IsoDate } from '../clock';
 export type NudgeState = 'waiting' | 'claimed' | 'sent' | 'canceled' | 'dropped';
 
 /** Why a waiting reminder was not sent. */
-export type NudgeDropReason = 'closed' | 'moved' | 'right' | 'paused' | 'already' | 'unreachable' | 'late';
+export type NudgeDropReason = 'closed' | 'moved' | 'right' | 'paused' | 'already' | 'unreachable' | 'late' | 'left';
 
 export interface Nudge {
   id: string;
@@ -55,6 +55,10 @@ export interface NudgeStore {
   move(id: string, day: IsoDate, dueAt: Date): Promise<boolean>;
   /** The asker's waiting reminders, soonest first. */
   listWaiting(askerId: number): Promise<Nudge[]>;
+  /** The waiting reminders to this person or asked by them. */
+  waitingOf(userId: number): Promise<Nudge[]>;
+  /** Waiting to dropped, never a claimed one; false when it is not waiting. */
+  end(id: string, reason: NudgeDropReason): Promise<boolean>;
   /** All reminders of one batch of the asker. */
   batch(askerId: number, batch: string): Promise<Nudge[]>;
   /** Takes back the asker's waiting reminders of a batch, or one by its id; returns those taken back. */

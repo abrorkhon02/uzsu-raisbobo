@@ -24,7 +24,7 @@ export const REFUSED = [403, { state: 'not_available' }];
 export const BUSY = [503, { state: 'busy' }];
 export const LIMITED = [429, { state: 'rate_limited', notice: 'limit' }];
 
-const REGISTER: AccessRegister = {
+export const REGISTER: AccessRegister = {
   on: true,
   groups: [
     { key: 'superheroes', chatId: GROUP_ID, country: 'DE', kind: 'exec' },

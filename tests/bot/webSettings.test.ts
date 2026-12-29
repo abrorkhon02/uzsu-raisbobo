@@ -105,6 +105,32 @@ describe('the switch Stickers from Rais', () => {
     expect(await server.h.rawStore.stickers.isOff(AMINA)).toBe(false);
   });
 
+  it('after a list of tasks, the sticker switch and a reminder change only as the person asks for them', async () => {
+    const server = await start({ stickers });
+    const { h } = server;
+    await h.rawStore.createChatReminder({ chatId: AMINA, threadId: null, createdBy: AMINA, createdByTier: 'exec', text: 'Stretch', dueAt: new Date('2026-11-10T17:00:00.000Z'), repeat: 'none', createdAt: h.now.value });
+    const state = async () => [
+      await h.rawStore.stickers.isOff(AMINA),
+      (await h.rawStore.listActiveChatReminders({ chatId: AMINA })).map((each) => each.text),
+    ];
+    const ran = async (words: string, ...calls: [string, object][]) => {
+      h.model.script(tool('list_issues', {}), ...calls.map(([name, input]) => tool(name, input)), text('Done.'));
+      await h.send(privateText(TG.amina, words));
+    };
+    const due = '2026-11-20T09:00:00+01:00';
+
+    await ran(
+      'what is open?',
+      ['sticker_switch', { on: false }],
+      ['set_reminder', { text: 'Pay', due, target: 'me' }],
+      ['cancel_reminder', { reminder: 'Stretch' }],
+    );
+    expect(await state()).toEqual([false, ['Stretch']]);
+
+    await ran('list my tasks and remind me to pay on the 20th at 9', ['set_reminder', { text: 'Pay', due, target: 'me' }]);
+    expect(await state()).toEqual([false, ['Stretch', 'Pay']]);
+  });
+
   it('is neither offered nor set in the chat without a pack', async () => {
     const server = await start();
 

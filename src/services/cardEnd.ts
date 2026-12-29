@@ -84,6 +84,10 @@ export const endedFields = {
   by: z.string().optional(),
   /** How many steps a linear_batch card had, those left out included: only an exec is told the results of one above a member's limit. */
   steps: z.number().int().positive().optional(),
+  /** Of a card of somebody who left: the departure it stands for from the press on. */
+  departure: z.string().optional(),
+  /** Of such a card that ended nothing: why, for the app to say. */
+  note: z.string().optional(),
   /** One per action that was not left out; absent for a card whose results are not told. */
   results: z.array(cardResultSchema).max(MAX_BATCH_CARD_STEPS).optional(),
   /** On a card that deleted tasks, once Undo brought back all of them or only a part. */

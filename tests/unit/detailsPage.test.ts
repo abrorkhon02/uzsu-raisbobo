@@ -638,6 +638,8 @@ describe('details page: an invite', () => {
     ['waiting', { state: 'waiting', by: [LENA], text: 'Lena confirms', chat: true }, 'sent', ['Lena confirms', 'Open chat']],
     ['waiting with the chat not open yet', { state: 'waiting', by: [LENA], text: 'Lena confirms', chat: false }, 'sent', ['Lena confirms', 'Close']],
     ['held', HELD, 'sent', ['Already your position', 'Open chat']],
+    ['held with the chat not open yet', { ...HELD, chat: false }, 'sent', ['Already your position', 'Close']],
+    ['joined with the chat not open yet', { state: 'joined', text: 'You’re in. IT officer · Germany.', group: null, adds: null, chat: false }, 'done', ['You’re in', 'Close']],
     ['too many tries', { state: 'often', text: 'Too many tries. Try again in ten minutes.' }, 'sent', ['Too many tries. Try again in ten minutes.', 'Close']],
     ['a link that ended, with nobody to write to', { state: 'gone', text: 'This invite link no longer works.', inviter: null }, 'sent', ['This invite link no longer works.', 'Close']],
   ])('says %s in place of the form', async (_way, body, id, expected) => {

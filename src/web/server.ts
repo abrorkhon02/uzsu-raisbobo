@@ -15,6 +15,7 @@ import { mayOpenPage, openAnswerPage, type PageGate, type PageReads } from '../p
 import type { AnswerPage, Store } from '../store/types';
 import { INVITE_ACTIONS } from './inviteCalls';
 import { PEOPLE_ACTIONS } from './peopleCalls';
+import { LEAVING_ACTIONS } from './leavingCalls';
 import { PICTURE_ACTIONS } from './pictureCalls';
 import { POSITION_ACTIONS } from './positionCalls';
 import { ROUTINE_ACTIONS } from './routineCalls';
@@ -279,7 +280,7 @@ type RawAction = 'upload' | 'voice' | 'picture';
 
 const isRaw = (action: string | null | undefined): action is RawAction => action === 'upload' || action === 'voice' || action === 'picture';
 
-const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', ...ROUTINE_ACTIONS, ...SETTINGS_ACTIONS, ...TASK_ACTIONS, ...PAGE_ACTIONS, ...LINK_ACTIONS, ...QUESTION_ACTIONS, ...POSITION_ACTIONS, ...PEOPLE_ACTIONS, ...INVITE_ACTIONS, ...PICTURE_ACTIONS, 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice', 'picture']);
+const CHAT_ACTIONS: ReadonlySet<string> = new Set<ChatAction | RawAction | 'feedback'>(['send', 'history', 'changes', 'targets', 'post', 'confirm', 'react', 'unload', 'conversations', 'rename', 'delete', 'restore', 'remove', 'mentions', 'skills', 'skill_save', 'skill_delete', ...ROUTINE_ACTIONS, ...SETTINGS_ACTIONS, ...TASK_ACTIONS, ...PAGE_ACTIONS, ...LINK_ACTIONS, ...QUESTION_ACTIONS, ...POSITION_ACTIONS, ...PEOPLE_ACTIONS, ...LEAVING_ACTIONS, ...INVITE_ACTIONS, ...PICTURE_ACTIONS, 'notes', 'noteedit', 'notedelete', 'noterestore', 'notesclear', 'noteswitch', 'noteundo', 'feedback', 'upload', 'voice', 'picture']);
 
 /** The chat action of a /api/chat/<action> URL, or null for any other path. */
 function matchChat(pathname: string): ChatAction | RawAction | 'feedback' | null {

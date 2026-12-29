@@ -1,7 +1,36 @@
 import { KeyedLock } from '../../src/keyedLock';
 import { samePlace } from '../../src/positions/rules';
+import type { DepartureStore, DepartureWrites } from '../../src/positions/departures';
+import type { GroupLeavingStore } from '../../src/positions/groupLeavings';
 import type { InviteWrites } from '../../src/positions/invites';
 import type { Position, PositionChange, PositionStore, PositionWrites } from '../../src/positions/types';
+
+const inDatabase = (): Promise<never> => Promise.reject(new Error('departures are only in the database'));
+
+/** Nobody ever left: departures are tested against the database, so the reads give nothing and the writes reject. */
+export const noDepartures: DepartureStore & DepartureWrites = {
+  find: () => Promise.resolve(null),
+  latest: () => Promise.resolve(null),
+  underWay: () => Promise.resolve([]),
+  stopped: () => Promise.resolve([]),
+  since: () => Promise.resolve([]),
+  dropPictures: () => Promise.resolve(0),
+  add: inDatabase,
+  change: inDatabase,
+  keepPicture: inDatabase,
+  carryPicture: inDatabase,
+  closeQuestions: inDatabase,
+  takePicture: inDatabase,
+  returnPicture: inDatabase,
+};
+
+/** Nobody left a group: this too is tested against the database. */
+export const noGroupLeavings: GroupLeavingStore = {
+  find: () => Promise.resolve(null),
+  open: () => Promise.resolve([]),
+  left: () => Promise.reject(new Error('group leavings are only in the database')),
+  move: () => Promise.resolve(false),
+};
 
 /** The positions in memory, with the same rules as the database. One transaction runs at a time. */
 export class MemoryPositionStore implements PositionStore {
@@ -27,7 +56,7 @@ export class MemoryPositionStore implements PositionStore {
       const before = structuredClone(this.rows);
       const undoInvites = this.invites.kept();
       try {
-        return await work({ find: (id) => this.find(id), of: (userId) => this.of(userId), all: () => this.all(), add: (position) => this.add(position), change: (id, change) => this.change(id, change), invites: this.invites });
+        return await work({ find: (id) => this.find(id), of: (userId) => this.of(userId), all: () => this.all(), add: (position) => this.add(position), change: (id, change) => this.change(id, change), invites: this.invites, departures: noDepartures });
       } catch (error) {
         this.rows = before;
         undoInvites();

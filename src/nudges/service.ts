@@ -383,7 +383,7 @@ export class Nudges {
   }
 
   /** Draws the card anew, where it has one in the asker's private chat. */
-  private async redraw(askerId: number, batch: string): Promise<void> {
+  async redraw(askerId: number, batch: string): Promise<void> {
     const { store, api, logger } = this.deps;
     const rows = await store.nudges.batch(askerId, batch);
     const messageId = rows[0]?.cardMessageId;

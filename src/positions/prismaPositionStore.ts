@@ -1,5 +1,6 @@
 import type { Position as PositionRow, Prisma, PrismaClient } from '@prisma/client';
 import type { IsoDate } from '../clock';
+import { departureWritesOf } from './prismaDepartureStore';
 import { inviteWritesOf } from './prismaInviteStore';
 import type { Position, PositionChange, PositionCountry, PositionReads, PositionStore, PositionTeam, PositionWrites } from './types';
 
@@ -39,6 +40,7 @@ const readsOf = (db: Db): PositionReads => ({
 const writesOf = (tx: Prisma.TransactionClient): PositionWrites => ({
   ...readsOf(tx),
   invites: inviteWritesOf(tx),
+  departures: departureWritesOf(tx),
   async add({ userId, claimedBy, decidedBy, since, endedBy, ...position }) {
     const people = { telegramId: BigInt(userId), claimedBy: stored(claimedBy), decidedBy: stored(decidedBy), endedBy: stored(endedBy) };
     await tx.position.create({ data: { ...position, ...people, since: dayOf(since) } });

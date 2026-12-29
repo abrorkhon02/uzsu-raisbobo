@@ -17,7 +17,7 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=ffc0f527e727';
 import { longTexts } from './fold.js?v=ce1747597710';
-import { messageJump, startAddress, startQuestion, takePlace, takeSettings, startPosition, takeTarget } from './launchPlace.js?v=93a2f776b621';
+import { messageJump, startAddress, startHandOver, startQuestion, takePlace, takeSettings, startPosition, takeTarget } from './launchPlace.js?v=95f6bbfc09df';
 import { positionCards, positionSlot } from './positionCard.js?v=6505412c8c02';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
@@ -36,17 +36,19 @@ import { feedbackForm } from './feedbackForm.js?v=2a129af0f44a';
 import { feedbackCases } from './feedbackCases.js?v=257c44817343';
 import { questionCards } from './questionCard.js?v=d9f19945b0f9';
 import { questionsPage } from './questions.js?v=35fc76a1a42f';
-import { peoplePage } from './people.js?v=c9fc90804ee9';
-import { chatCalls, conversationStore } from './conversations.js?v=947e6297a1d8';
-import { threadViews } from './thread.js?v=971eb0f53334';
+import { peoplePage } from './people.js?v=62558e44a1b4';
+import { chatCalls, conversationStore } from './conversations.js?v=a25909f6fcd7';
+import { threadViews } from './thread.js?v=5384f8f9473e';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=20562218bd37';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=c720e4c7fd01';
+import { DELETE_FAILED, navigation } from './menu.js?v=03148b818b9d';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=8c3e358715f5';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
 import { cardsView } from './cards.js?v=c5126ba77840';
 import { passOn as sendInvite } from './inviteSheet.js?v=0bd0cda8fd47';
+import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=56bf7d0abd19';
+import { leavingSheet } from './leavingSheet.js?v=f4fd82d4bb05';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
@@ -316,6 +318,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     run: null,
     plans: [],
     decks: [],
+    leavings: [],
   };
   /** The delete calls under way: a question goes out only after them, so Rais never reads a message taken out. */
   const removing = new Set();
@@ -395,10 +398,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // A check that ran beside the answer may have been asked before it.
     if (listed !== null && told.answering !== true) unread.clear();
     const decks = underChange(nextDecks(next.decks, listed, next.rows), typing, changing(next));
+    const leavings = nextLeavings(next.leavings, told === undefined ? null : readLeavings(told));
     // News that changes neither the chat, the run nor a card is none.
-    if (told !== undefined && run === before && decks === state.decks && Object.keys(patch).length === 0) return;
+    if (told !== undefined && run === before && decks === state.decks && leavings === state.leavings && Object.keys(patch).length === 0) return;
     const plan = before === null || run?.key === before.key || told?.steps === undefined ? null : planOf(before, next, told.steps);
-    state = { ...next, run, decks, ...(plan === null ? {} : { plans: [...next.plans, plan] }) };
+    state = { ...next, run, decks, leavings, ...(plan === null ? {} : { plans: [...next.plans, plan] }) };
     // Whatever ends the question without its answer on the page leaves the waiting message to the reader.
     if (pending !== null && state.pending === null && state.waiting?.stage === 'waiting') state = { ...state, waiting: { ...state.waiting, stage: 'held', behind: pending.localId } };
     // Another question asked before it went: it waits for that answer as well.
@@ -574,7 +578,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // Only a check asked after the answer can tell whether its card is here.
     if (owed !== null && owed === cardOwed) {
       cardOwed = null;
-      const shows = readCards(check.body)?.some((card) => card.bare !== true && !owed.has(card.id)) === true;
+      const shows = readCards(check.body)?.some((card) => card.bare !== true && !owed.has(card.id)) === true || readLeavings(check.body)?.some((card) => !owed.has(card.id)) === true;
       if (!shows) set({ note: { kind: 'info', text: CARD_NOTE } });
     }
     const unchanged = check.body.mark === mark;
@@ -656,6 +660,18 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     if (going.length === 0) return;
     set({ decks: changeCards(state.decks, going, ({ again: _, lost: __, notSkipped: ___, ...item }) => ({ ...item, state: item.state === 'failed' ? 'waiting' : item.state, pending: how === 'cards' ? 'do' : how })) });
     await confirm(going, how);
+  };
+  const changeLeft = (id, change) => set({ leavings: changeLeaving(state.leavings, id, change) });
+  /** A button of the card of a leaving. A card under way is not pressed a second time. */
+  const pressLeaving = async (id, which) => {
+    const card = state.leavings.find((one) => one.id === id);
+    if (state.phase !== 'ready' || card === undefined || card.pending !== undefined) return;
+    changeLeft(id, ({ said: _, ...item }) => ({ ...item, pending: which, calling: true }));
+    const own = which === 'remove' || which === 'cancel';
+    const reply = own ? await api.confirm(which === 'remove' ? { own: id } : { skip: [id] }) : await api.leavingAct({ id, choice: which });
+    if (state.phase !== 'ready' || (own && locks(reply))) return;
+    mark = null;
+    changeLeft(id, (item) => (own ? pressAnswered : actAnswered)(item, reply));
   };
   /** A card another press was still at work on is asked about again with the next check. */
   const askRunning = () => {
@@ -1019,7 +1035,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const over = () => deleted.has(clientId) || (state.pending === null && (state.phase === 'blocked' || state.phase === 'removed'));
     let status;
     let body;
-    const cardsHad = new Set(state.decks.flatMap((deck) => deck.items.map((item) => item.id)));
+    const cardsHad = new Set([...state.decks.flatMap((deck) => deck.items.map((item) => item.id)), ...state.leavings.map((card) => card.id)]);
     if (voice === undefined) ({ status, body } = await api.send(text, clientId, pageId, reply, ...(mentions !== undefined ? [fileIds.length > 0 ? fileIds : undefined, change, pickBody(mentions)] : change !== undefined ? [undefined, change] : fileIds.length > 0 ? [fileIds] : [])));
     else {
       const onHeard = () => set({ rows: state.rows.map((row) => (row.id === localId ? { ...row, markdown: voice.words } : row)) });
@@ -1732,6 +1748,11 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     askFrom,
     outcomeOf,
     press,
+    pressLeaving,
+    /** Has the next check read again, as after something changed that its mark does not name. */
+    stale: () => {
+      mark = null;
+    },
     undoCard,
     leaveCard: leave,
     savedCard,
@@ -2263,7 +2284,9 @@ function messageNodes(state, ctx, options) {
   const thinking = thinks(state) ? [THINKING(state.run)] : [];
   let previous = null;
   let asked = null;
-  const newest = state.rows.findLast((row) => row.role === 'rais' && !spots.hidden.has(row.id));
+  // The card of a leaving stands where its message is.
+  const left = new Map((state.leavings ?? []).map((card) => [card.messageId, card.id]));
+  const newest = state.rows.findLast((row) => row.role === 'rais' && !spots.hidden.has(row.id) && !left.has(row.id));
   // A card about a position stands after the row it arrived behind, and at the end when that row is not listed.
   const known = new Set(state.rows.map((row) => row.id));
   const positions = options.positions ?? [];
@@ -2276,8 +2299,9 @@ function messageNodes(state, ctx, options) {
       place(tail);
       tail = [];
     }
-    if (spots.hidden.has(row.id)) {
-      nodes.push(...memoryLines(row));
+    if (spots.hidden.has(row.id) || left.has(row.id)) {
+      nodes.push(...memoryLines(row), ...(left.has(row.id) ? [leavingSlot(left.get(row.id))] : []));
+      left.delete(row.id);
       place(spots.after.get(row.id));
       continue;
     }
@@ -2310,6 +2334,9 @@ function messageNodes(state, ctx, options) {
     }
   }
   place(tail);
+  // Those whose message this list does not hold, but none that stands further up than what is loaded.
+  const first = state.rows.find((row) => row.local !== true)?.id ?? 0;
+  for (const [messageId, id] of left) if (!state.hasMore || messageId > first) nodes.push(leavingSlot(id));
   const lost = positions.filter(({ after }) => after !== null && !known.has(after)).map(({ key }) => positionSlot(key));
   return [...nodes, ...due, ...lost, ...thinking];
 }
@@ -2765,7 +2792,16 @@ function boot() {
       }
     }
   };
-  const watch = watchChanges(checkNow, () => hidden() || Date.now() >= signedUntil, () => showsRun(chat.state.run, Date.now()) || cardsBusy(chat.state.decks ?? []));
+  const watch = watchChanges(checkNow, () => hidden() || Date.now() >= signedUntil, () => showsRun(chat.state.run, Date.now()) || cardsBusy(chat.state.decks ?? []) || leavingsBusy(chat.state.leavings ?? []));
+  const paintLeavings = leavingView({
+    say: (words) => say(words),
+    press: (id, which) => {
+      // The list of their tasks opens over the chat and sends nothing by itself.
+      if (which === 'hand') return leavers.openTasks(id, () => msgs.querySelector(`.leaverow[data-id="leave-${id}"] [data-action="leave-hand"]`));
+      void chat.pressLeaving(id, which);
+      watch.hurry();
+    },
+  });
   const ctx = () => ({ now: new Date().toISOString(), locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, skills: mention.skillList() });
   /** The images a mounted tree may load: the avatar and the pictures the chat holds. */
   const sources = () => [AVATAR_SRC, ...(chat === null ? [] : allFiles(chat.state)).flatMap((file) => (file.url === undefined ? [] : [file.url]))];
@@ -3294,7 +3330,11 @@ function boot() {
     appear(come, reduced() ? CALM_MS : 200);
   };
   /** The cards alone change. */
-  const patchCards = (state) => rearrange(() => actionsOf().paint(msgs, state.decks ?? []));
+  const patchCards = (state) =>
+    rearrange(() => {
+      actionsOf().paint(msgs, state.decks ?? []);
+      paintLeavings(msgs, state.leavings ?? []);
+    });
   /** Draws the run and the folded plans into the list, and takes the run away once it has been silent too long. */
   const paintWork = (state) => {
     const at = Date.now();
@@ -4183,8 +4223,8 @@ function boot() {
       return;
     }
     // News of the cards alone changes them, where no message comes or goes with it.
-    const placed = (item) => JSON.stringify([item.decks?.map((deck) => [deck.key, deck.under]), [...deckSpots(item.decks ?? [], item.rows).hidden]]);
-    if (was !== null && was.decks !== state.decks && Object.keys(state).every((key) => key === 'decks' || key === 'anchor' || state[key] === was[key]) && placed(was) === placed(state)) {
+    const placed = (item) => JSON.stringify([item.decks?.map((deck) => [deck.key, deck.under]), [...deckSpots(item.decks ?? [], item.rows).hidden], item.leavings?.map((card) => [card.id, card.messageId])]);
+    if (was !== null && (was.decks !== state.decks || was.leavings !== state.leavings) && Object.keys(state).every((key) => key === 'decks' || key === 'leavings' || key === 'anchor' || state[key] === was[key]) && placed(was) === placed(state)) {
       patchCards(state);
       return;
     }
@@ -4231,7 +4271,7 @@ function boot() {
       return;
     }
     // News from elsewhere draws the list again around the reader, so what was already open does not enter a second time.
-    const background = ['rows', 'answering', 'run', 'decks'].some((key) => changed.includes(key)) && changed.every((key) => ['rows', 'failed', 'reactions', 'answered', 'answering', 'details', 'hasMore', 'run', 'decks'].includes(key));
+    const background = ['rows', 'answering', 'run', 'decks', 'leavings'].some((key) => changed.includes(key)) && changed.every((key) => ['rows', 'failed', 'reactions', 'answered', 'answering', 'details', 'hasMore', 'run', 'decks', 'leavings'].includes(key));
     const inThread = threads.isThread(entry);
     const screen = viewOf(state);
     const key = focusKey();
@@ -4301,7 +4341,7 @@ function boot() {
     }
 
     // A card's message is no answer with a start of its own.
-    const inDecks = deckSpots(state.decks ?? [], state.rows).hidden;
+    const inDecks = new Set([...deckSpots(state.decks ?? [], state.rows).hidden, ...(state.leavings ?? []).map((card) => card.messageId)]);
     const came = state.rows.find((row) => liveAnswers.has(String(row.id)) && !inDecks.has(row.id));
     if (came !== undefined) keptStart = state.waiting?.stage === 'due' ? String(came.id) : null;
     // What the page itself puts at the end, as an upload that is done, leaves the reader by a kept answer.
@@ -4333,6 +4373,7 @@ function boot() {
     threads.paint(state);
     paintWork(state);
     actionsOf().paint(msgs, state.decks ?? [], inCard);
+    paintLeavings(msgs, state.leavings ?? []);
     positions.paint(msgs);
     // An answer that just arrived may have put cards up: they are read at once.
     if (was?.pending != null && state.pending === null && state.failed.length <= was.failed.length) {
@@ -4894,7 +4935,26 @@ function boot() {
     changed: () => watch.check(),
   });
 
+  /** The sheets of somebody who leaves, over whatever page or chat opened them. */
+  const leavers = leavingSheet({
+    root,
+    api: calls,
+    reduced,
+    webApp,
+    say: (words) => say(words),
+    moved: () => {
+      people.hold();
+      pageMoved();
+    },
+    changed: () => {
+      chat.stale();
+      watch.check();
+      void people.reread();
+    },
+  });
+
   const people = peoplePage({
+    leaving: leavers,
     root,
     behind: underPages,
     home,
@@ -5266,7 +5326,7 @@ function boot() {
   });
 
   holdPage = pageHold({
-    sheet: () => viewer.stops() ?? linkQuestion.stops() ?? sourcesLayer.stops() ?? cardQuestions.stops() ?? fullPages.reduce((stops, page) => stops ?? page.stops?.() ?? null, null) ?? skill.stops() ?? routineForm.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
+    sheet: () => leavers.stops() ?? viewer.stops() ?? linkQuestion.stops() ?? sourcesLayer.stops() ?? cardQuestions.stops() ?? fullPages.reduce((stops, page) => stops ?? page.stops?.() ?? null, null) ?? skill.stops() ?? routineForm.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
     page: pageOpen,
     behindBoth: [root.querySelector('.hdr'), stage, composer],
@@ -5304,6 +5364,7 @@ function boot() {
       { open: skill.isOpen, close: skill.close },
       { open: routineForm.isOpen, close: routineForm.close },
       { open: cardQuestions.isOpen, close: () => cardQuestions.back() },
+      ...leavers.layers,
       { open: mention.isOpen, close: mention.close },
       { open: plusMenu.isOpen, close: () => plusMenu.back() },
       ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename, menu.layers.heldToast]),
@@ -5925,6 +5986,14 @@ function boot() {
     };
   }
   if (toForm) feedback.open({ from: text });
+  // The button under the card of a leaving in Telegram opens the list of their tasks; once, like the claim's.
+  const handing = startHandOver(tapped);
+  if (handing !== null) {
+    launchOpen = () => {
+      launchOpen = null;
+      globalThis.queueMicrotask(() => leavers.openTasks(handing, () => document.getElementById('menubtn') ?? text));
+    };
+  }
   // The button of a claim's message opens the page that adjusts it; the address named it, so it opens once.
   const claim = startPosition(tapped);
   if (claim !== null) {

@@ -1547,7 +1547,7 @@ Ruled for the claim and its notice:
 - Whoever can confirm is reminded after two days and the owner is told after seven. A claim never expires.
 - A person may make three claims in seven days. After "Not right" the same place cannot be claimed again for seven days.
 Ruled on the second review, 2026-12-28: an action already past its last check when a position ends (an invite, a Notion page, a task deletion, a question) is accepted to finish, and an uncertain person keeps plain member access from the members group.
-Status: built 2026-12-28, not released: the positions and the rights from them, the form, the notice with Confirm, Adjust and Not right, and the page. Ending access when somebody leaves is not built. Status of the decision: active.
+Status: built 2026-12-28, released 2026-12-28 with #206 and #207: the positions and the rights from them, the form, the notice with Confirm, Adjust and Not right, and the page. Ending access when somebody leaves is built with D-221. Status of the decision: active.
 
 ### D-210 2026-12-28 Pace in the film and in the stickers
 Decision: movement of Mosh is slowed by about half in every scene, with steps, weight and rests, and touches what it is said to touch. Detail and a calm speed count before the message. For the scene with the parcels two moving versions are compared.
@@ -1593,14 +1593,14 @@ Decided by: owner (reminders on tasks approved with D-203); the numbers below ar
 - One asked reminder a day per task and person, at most five asked ones a day per receiver; the daily reminders do not count. A waiting one changes nothing about the daily run; one already sent that day takes the task out of the daily private message, never out of the group post, and ends a due snooze. Never to somebody above the asker, at most 60 days ahead. A pause of the receiver holds.
 - Sent from 8 to 21 of the receiver's time. One due at the very end goes until 21:10, else at 8 the next morning, and the card says when.
 - A waiting one can be taken back; the receiver is then never written to.
-Status: built, 2026-12-29, not released. Status of the decision: active.
+Status: released 2026-12-29 (#208). Status of the decision: active.
 
 ### D-216 2026-12-29 Deleting tasks by writing to Rais
 Decision: whoever may delete a task in the app (D-197) can also ask Rais for it in the own private chat. Extends D-197.
 - One card names the task, its sub-tasks and whose parts go; the press checks the right and the number of sub-tasks again.
 - Undo stands on the card for a minute; one that brought back only a part says so and can be pressed again. A restart ends it; Linear keeps deleted tasks for 30 days.
 - Nobody else gets a card: the answer is one fixed line.
-Status: built, 2026-12-29, not released. Status of the decision: active.
+Status: released 2026-12-29 (#208). Status of the decision: active.
 
 ### D-217 2026-12-29 Teams come from confirmed positions
 Decision: tasks, reminders and status posts find a person's team and place by their confirmed position. `config/departments.json` keeps the groups, boards and topics, and its member lists stay as the fallback.
@@ -1608,7 +1608,7 @@ Decided by: owner ("I can't be backfilling all the data all the time myself.").
 - The lists win over positions read in from the files; only a claim somebody confirmed, or a position somebody above ended, moves a person. So nobody moves at the start.
 - A place shows and never gives a right. A Global position puts nobody into a branch.
 Overrules: the member lists as the source for people with a confirmed position.
-Status: built, 2026-12-29, not released. Status of the decision: active.
+Status: released 2026-12-29 (#208). Status of the decision: active.
 
 ### D-218 2026-12-29 Rais sends his stickers himself
 Decision: Rais sends one of his own stickers, silently and after the words, at fixed moments: the last open task of the week, the third task of a day, the first greeting of a newly confirmed person.
@@ -1616,15 +1616,31 @@ Decided by: owner (best animations become animated stickers; Rais sends them); m
 - At most one a day per chat and per person, never for an overdue task, never in an answer. Finishing on a card or in the app sends none.
 - Each person switches them off in Settings or by telling Rais, who reads and sets the asker's own switch only.
 - Without `config/stickers.json` nothing is sent and nothing is offered. The pack is published after the owner has seen it.
-Status: built, 2026-12-29, off until the pack exists. Status of the decision: active.
+Status: released 2026-12-29 (#208), off until the pack exists. Status of the decision: active.
 
 ### D-219 2026-12-29 Reading first, then a card
 Decision: once tasks, projects or mail that others wrote were read for an answer, asking for a status and forgetting a message wait on a card, and a routine is not stopped in that turn.
 Reason: words of others could otherwise start something nobody asked for.
-Status: built, 2026-12-29, not released. Status of the decision: active.
+Status: released 2026-12-29 (#208). Status of the decision: active.
 
 ### D-220 2026-12-29 "Confirmed" is news, not a standing card
 Decision: a position somebody confirmed is shown to its holder in one opening of the app, at most for a day. One read in from the files shows no card.
 Reason: reported by the owner as a bug ("why is this leadership confirmed stuck there?"); the rule itself is a ruling.
 Overrules: the card for a whole day of D-209.
 Status: released 2026-12-29 (#207). Status of the decision: active.
+
+### D-221 2026-12-29 Somebody leaves UzSU
+Decision: when somebody leaves, Rais and the Linear accounts of the country end with one press. Builds the leaving of D-209.
+Decided by: owner on 2026-12-28 (leaving ends Linear and Rais; the drawing accepted, "overall, yes"). The points below are rulings of the orchestrator.
+- Who may: somebody above the person, by the rule of D-209. Nobody removes themselves or the owner; the last leadership of a branch is removed by the owner alone.
+- What ends, in this order: the positions at the press, then open claims and invites, open questions (the other side is told once), reminders and routines, the picture and the Linear account of the country.
+- With a place elsewhere only the positions, claims, invites and Linear account of this country end, and the card names the branch.
+- "Rais access" is not listed under Ends, since the groups may keep it; the line By hand says so.
+- There is nothing to tick for what is done by hand.
+- The card stays in the app for a day after the press. It can be taken back for 24 hours.
+- Asked reminders to and from the person end and do not come back.
+- Open tasks stay with the person until somebody hands them over, with the rights of an ordinary change.
+- An open Linear invite of the person is cancelled with the leaving by the rights of D-205, stays on the card under By hand for whoever may not cancel it, and is not renewed by taking back.
+- A Linear account that Rais may or may not have suspended himself is not reactivated by him when a leaving is taken back; the card then says By hand.
+- The question after somebody left a group (`ASK_LEFT`) is built and stays off until leaving was tried on the test account.
+Status: built, released with the next release. Status of the decision: active.

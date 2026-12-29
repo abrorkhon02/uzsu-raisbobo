@@ -7,6 +7,8 @@ import type { NoteStore } from '../notes/types';
 import type { RoutineStore, SkillStore } from '../skills/types';
 import type { StickerStore } from '../stickers/types';
 import type { ReminderStore } from '../reminders/storeTypes';
+import type { DepartureStore } from '../positions/departures';
+import type { GroupLeavingStore } from '../positions/groupLeavings';
 import type { PositionInviteStore } from '../positions/invites';
 import type { PositionRequestStore } from '../positions/requests';
 import type { PositionStore } from '../positions/types';
@@ -52,7 +54,7 @@ export interface ApplicationScanResult {
   firstDelivered: string[];
 }
 
-export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'linear_invite' | 'linear_remove' | 'linear_suspend' | 'linear_reactivate' | 'linear_cancel_invite' | 'update_issue' | 'update_issues' | 'linear_batch' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder' | 'save_routine' | 'ask_people' | 'withdraw_question' | 'status_round' | 'remind_task' | 'invite_person' | 'change_invite' | 'send_idea' | 'meeting_create' | 'meeting_update' | 'meeting_cancel' | 'delete_tasks';
+export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'linear_invite' | 'linear_remove' | 'linear_suspend' | 'linear_reactivate' | 'linear_cancel_invite' | 'person_left' | 'update_issue' | 'update_issues' | 'linear_batch' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder' | 'save_routine' | 'ask_people' | 'withdraw_question' | 'status_round' | 'remind_task' | 'invite_person' | 'change_invite' | 'send_idea' | 'meeting_create' | 'meeting_update' | 'meeting_cancel' | 'delete_tasks';
 
 /** What the action log counts and records: the kinds of cards, and a task the app deletes without a card. */
 export type LoggedKind = PendingKind | 'delete_issue';
@@ -1060,6 +1062,10 @@ export interface Store extends ReminderStore {
   readonly positionRequests: PositionRequestStore;
   /** Positions offered by link; every write that gives or ends one goes through `positions`. */
   readonly positionInvites: PositionInviteStore;
+  /** Who is leaving UzSU or has left it, step by step; one starts through `positions`. */
+  readonly departures: DepartureStore;
+  /** Who left a group of a country where they hold a position, for the one question about it. */
+  readonly groupLeavings: GroupLeavingStore;
   /** The picture each person chose for the People page. */
   readonly pictures: PictureStore;
   createPending(action: NewPendingAction): Promise<void>;
@@ -1075,7 +1081,7 @@ export interface Store extends ReminderStore {
    * whose web question is not stored, yet or any more, is left out. Cards of a higher rank than the reader's are left out
    * as `chatContext` leaves out their rows. Each comes with the chats its row is bound to, not yet judged for the reader.
    */
-  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>): Promise<ListedCard[]>;
+  openCards(userId: number, conversationId: ConversationId, endedSince: Date, reader: Pick<ChatContextQuery, 'includeExecRows' | 'includeOfficerRows'>, leftSince?: Date): Promise<ListedCard[]>;
   /**
    * pending -> running when not expired at `now`, stamping the claim time; true when this call won the claim. A `payload`
    * takes the place of the stored one in the same write, so only the press that won decides what runs.
@@ -1126,6 +1132,8 @@ export interface Store extends ReminderStore {
    * created on or before `createdBefore` whatever its state. Returns the count.
    */
   purgePending(resolvedBefore: Date, createdBefore: Date): Promise<number>;
+  /** The pressed cards of people who left, each with the departure it stands for: those of person_left whose press began or went on with one. */
+  leavingCards(): Promise<(Pick<PendingAction, 'id' | 'telegramUserId' | 'chatId' | 'cardMessageId'> & { departure: string })[]>;
   /**
    * Deletes action log rows and usage rows recorded before `before`. Returns
    * the count of each. The monthly budget reads only the current month.

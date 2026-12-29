@@ -76,7 +76,7 @@ const claimOf = (claim) =>
 
 /** Where an answer about an invite leaves the form, once it is not the form itself. */
 function endOf(body) {
-  if (body?.state === 'joined') return { phase: 'in', group: body.group ?? null, adds: body.adds ?? null };
+  if (body?.state === 'joined') return { phase: 'in', group: body.group ?? null, adds: body.adds ?? null, chat: body.chat !== false };
   const claim = claimOf(body);
   return claim === null ? { phase: 'failed' } : { phase: 'sent', claim, inviter: body.inviter ?? null };
 }
@@ -90,7 +90,7 @@ function endOf(body) {
  * end screens lead to. `adds` says who lets in somebody the chat is not open to yet.
  */
 export function createDetails({ api, draftWaiting = () => false, invited = false }) {
-  let state = { phase: 'loading', edit: false, values: null, picks: { country: '', team: '', position: '' }, errors: {}, saving: false, failed: false, claim: null, refused: 0, saves: 0, invite: null, changing: false, group: null, adds: null, inviter: null };
+  let state = { phase: 'loading', edit: false, values: null, picks: { country: '', team: '', position: '' }, errors: {}, saving: false, failed: false, claim: null, refused: 0, saves: 0, invite: null, changing: false, group: null, adds: null, chat: true, inviter: null };
   /** The values the server refused: each stays marked until it is changed. */
   let rejected = {};
   /** The place the form opened with. */
@@ -396,17 +396,17 @@ function boot() {
   };
 
   /** Where the end of an invite leads: into the group, into the chat, to the inviter, or out. */
-  const paintEnd = ({ phase, claim, group, adds, inviter }) => {
+  const paintEnd = ({ phase, claim, group, adds, chat, inviter }) => {
     if (phase === 'in') {
       byId('adds').textContent = adds ?? '';
       byId('adds').hidden = adds === null;
       if (group !== null) return void lead(done, 'group', group.text);
-      return void (adds === null ? lead(done, 'chat', 'Open chat') : lead(done, 'close', 'Close'));
+      return void (adds === null && chat ? lead(done, 'chat', 'Open chat') : lead(done, 'close', 'Close'));
     }
     if (claim.state === 'often' || (claim.state === 'gone' && inviter === null)) return void lead(sent, 'close', 'Close');
     if (claim.state === 'gone') return void lead(sent, 'write', `Write to ${inviter.name}`);
     // The chat would only say that it is not available.
-    if (claim.state === 'waiting' && !claim.chat) return void lead(sent, 'close', 'Close');
+    if (!claim.chat) return void lead(sent, 'close', 'Close');
     return void lead(sent, 'chat', 'Open chat');
   };
 

@@ -1,6 +1,7 @@
 import { berlinDateTime } from '../clock';
 import { conversationTitle, writtenTitle } from '../conversationTitle';
 import { inOwnPrivateChat, mayChangeNotes } from '../notes/noteTools';
+import { actsAtOnce } from '../tools/atOnce';
 import { restsOn } from '../notes/said';
 import type { RoutinePayload } from '../tools/actions';
 import { FOLLOW_UP_TOOLS, QUESTION_TOOL_NAMES, ROUTINE_DAYS, ROUTINE_TOOL_NAMES, SCHEDULED_TOOLS, type ToolInput } from '../tools/definitions';
@@ -151,7 +152,7 @@ export async function routineCardOf(deps: RoutineDeps, input: ToolInput<'set_rou
 /** Stops what a name means. `changed` is the line that tells it when the answer does not. */
 export async function stopRoutine(deps: RoutineDeps, { name }: ToolInput<'stop_routine'>, context: ToolContext, userId: number): Promise<RoutineRefusal | { result: object; changed: string }> {
   // Stopping acts at once, without a card: titles others wrote are enough to keep it back.
-  if (!mayChangeNotes(context) || context.turn?.readOthers === true) return refused(ROUTINE_NOT_OWN_TURN);
+  if (!mayChangeNotes(context) || !actsAtOnce(context.turn)) return refused(ROUTINE_NOT_OWN_TURN);
   const found = oneNamed(name, await namedOf(deps, userId));
   if ('refused' in found) return found;
   if (!found.on) return refused(`${JSON.stringify(found.name)} is off already.`);

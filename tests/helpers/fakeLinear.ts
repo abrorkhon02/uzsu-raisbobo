@@ -230,14 +230,19 @@ export class FakeLinear implements LinearClient {
   findUserByEmail(email: string): Promise<LinearUser | null> {
     this.reads.push('findUserByEmail');
     this.check();
-    return Promise.resolve(this.users.find((u) => u.email.toLowerCase() === email.toLowerCase()) ?? null);
+    return Promise.resolve(this.activeByEmail(email));
+  }
+
+  /** Like the HTTP client, a lookup by address knows no deactivated account. */
+  private activeByEmail(email: string): LinearUser | null {
+    return this.users.find((u) => u.email.toLowerCase() === email.toLowerCase() && !this.inactive.includes(u.id)) ?? null;
   }
 
   /** A fake workspace is one workspace, so every team id belongs to it. */
   findUserInWorkspace(email: string): Promise<LinearUser | null> {
     this.reads.push('findUserInWorkspace');
     this.check();
-    return Promise.resolve(this.users.find((u) => u.email.toLowerCase() === email.toLowerCase()) ?? null);
+    return Promise.resolve(this.activeByEmail(email));
   }
 
   getIssue(idOrIdentifier: string): Promise<LinearIssue | null> {
@@ -459,6 +464,12 @@ export class FakeLinear implements LinearClient {
   invite(userId: string): void {
     this.neverJoined.push(userId);
     this.pendingInvites.push(this.users.find(({ id }) => id === userId)!.email);
+  }
+
+  /** The one invited joins: active from now on, and the invite is used up. */
+  accept(userId: string): void {
+    take(this.neverJoined, userId);
+    take(this.pendingInvites, this.users.find(({ id }) => id === userId)!.email);
   }
 
   /** A membership's id is `<team id>/<user id>`. */

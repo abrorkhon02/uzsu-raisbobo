@@ -218,12 +218,12 @@ describe('an invite asked for in the chat', () => {
     expect(shownNow(h, FARIDA).text).toContain('You can’t invite for this position');
   });
 
-  it('starts nothing from a forwarded message, nor in a group', async () => {
+  it.each([['invite_person', UMID], ['person_left', { name: 'Malika' }]])('starts nothing from a forwarded message, nor in a group (%s)', async (name, input) => {
     const { h } = await start();
 
-    const forwarded = await asks(h, FARIDA, 'invite_person', UMID, { forward_origin: { type: 'user', date: 0, sender_user: BOT_INFO } });
-    h.model.script(tool('invite_person', UMID), text('Ask me in private.'));
-    await h.send(groupText(LENA, GROUP_ID, `${BOT_MENTION} invite Umid as finance officer`));
+    const forwarded = await asks(h, FARIDA, name, input, { forward_origin: { type: 'user', date: 0, sender_user: BOT_INFO } });
+    h.model.script(tool(name, input), text('Ask me in private.'));
+    await h.send(groupText(LENA, GROUP_ID, `${BOT_MENTION} as I say`));
     await h.app.idle();
     const inGroup = resultOf(h);
 

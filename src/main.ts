@@ -172,6 +172,7 @@ async function main(): Promise<void> {
       ? {}
       : { pages: { origin: env.RAIS_PAGES_ORIGIN, ...(env.RAIS_WEBAPP_SHORTNAME === undefined ? {} : { shortName: env.RAIS_WEBAPP_SHORTNAME }) } }),
     detailsForm: env.RAIS_DETAILS !== 'off',
+    askLeft: env.ASK_LEFT === 'on',
     ...(env.door === null
       ? {}
       : {
@@ -380,6 +381,10 @@ async function main(): Promise<void> {
   const stopRecaps = recaps === null ? null : scheduleEvery(logger, 'app_recaps', RECAP_TICK_MS, () => recaps.tick());
   const stopFeedback = feedback === null ? null : scheduleEvery(logger, 'feedback', FEEDBACK_TICK_MS, () => feedback.tick(), { runNow: true });
   const stopInvites = scheduleEvery(logger, 'position_invites', 60_000, () => app.invites.tick(), { runNow: true });
+  const stopLeaving = scheduleEvery(logger, 'departures', 60_000, () => app.leaving.tick(), { runNow: true });
+  const stopLeavingCards = scheduleEvery(logger, 'departure_cards', 60_000, () => app.leavingDesk.tick(), { runNow: true });
+  const { groupLeavings } = app;
+  const stopGroupLeavings = groupLeavings === null ? null : scheduleEvery(logger, 'group_leavings', 60_000, () => groupLeavings.tick(), { runNow: true });
   const stopPositionNotices = scheduleEvery(logger, 'position_notices', 60_000, () => app.positionService.tick(), { runNow: true });
   const nudges = app.reminders?.nudges ?? null;
   const stopNudges = nudges === null ? (): void => {} : scheduleEvery(logger, 'nudges', 60_000, () => nudges.tick(), { runNow: true });
@@ -455,6 +460,9 @@ async function main(): Promise<void> {
     stopIdeasDigest();
     stopPositions();
     stopInvites();
+    stopLeaving();
+    stopLeavingCards();
+    stopGroupLeavings?.();
     stopPositionNotices();
     stopQuestions();
     stopNudges();

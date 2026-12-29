@@ -233,7 +233,7 @@ export function heldNow(rights: PositionRights, inExecGroupsOf: readonly Positio
  * The places somebody decides from: what they hold now, an executive position from the files, and the Global teams the
  * files name them for. None through a group shut to them.
  */
-function decidesFrom(decider: PositionDecider): Place[] {
+export function decidesFrom(decider: PositionDecider): Place[] {
   const rights = rightsOf(decider, { claims: true });
   const open = decider.inExecGroupsOf.filter((country) => country === 'Global' || !rights.shut.includes(country));
   if (open.length === 0) return [];

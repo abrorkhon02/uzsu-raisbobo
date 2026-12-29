@@ -17,7 +17,7 @@ export const MAX_FACES = 50;
 const EXTENSIONS = { 'image/webp': 'webp', 'image/jpeg': 'jpg' } as const;
 
 export interface PeopleCallDeps {
-  answer: Pick<AnswerTurnDeps, 'access' | 'structure' | 'store' | 'logger' | 'inviteDesk'>;
+  answer: Pick<AnswerTurnDeps, 'access' | 'structure' | 'store' | 'logger' | 'inviteDesk' | 'leavingDesk'>;
   /** Counts one call by this person; false over the limit. */
   mayCall: (action: PeopleAction, userId: number) => boolean;
 }
@@ -62,7 +62,7 @@ async function invitesOnPage({ access, structure, logger, inviteDesk }: PeopleCa
  * somebody who is not on the page, or who has no photo, is answered like one that never was.
  */
 export function peopleCalls({ answer, mayCall }: PeopleCallDeps): Record<PeopleAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
-  const { structure, store, logger } = answer;
+  const { structure, store, logger, leavingDesk } = answer;
   const counted = (action: PeopleAction, userId: number, work: () => Promise<ChatOutcome>): Promise<ChatOutcome> =>
     mayReadPeople(answer, userId, async () => (mayCall(action, userId) ? work() : { kind: 'limited' }));
   const idOf = async (person: unknown): Promise<number | undefined> => (typeof person === 'string' ? (await structure.listed()).get(person) : undefined);
@@ -78,8 +78,14 @@ export function peopleCalls({ answer, mayCall }: PeopleCallDeps): Record<PeopleA
       counted('people_person', userId, async () => {
         const target = await idOf(person);
         if (target === undefined) return REFUSED;
+        // Where the reader may end a place of theirs, read now; without it the page stands as it was.
+        const leaving = leavingDesk.mayEnd(userId, target).catch((error: unknown) => {
+          logError(logger, error, 'leaving_right_unread');
+          return [];
+        });
         try {
-          return { kind: 'ok', body: { username: await structure.usernameOf(target) } };
+          const [username, leave] = await Promise.all([structure.usernameOf(target), leaving]);
+          return { kind: 'ok', body: { username, ...(leave.length === 0 ? {} : { leave }) } };
         } catch (error) {
           logError(logger, error, 'people_username_failed');
           return { kind: 'busy' };

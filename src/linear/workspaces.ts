@@ -548,6 +548,7 @@ function prefixIssue(label: string, issue: LinearIssue): LinearIssue {
     state: { ...issue.state, id: prefixId(label, issue.state.id) },
     ...(issue.labelIds === undefined ? {} : { labelIds: issue.labelIds.map((id) => prefixId(label, id)) }),
     assigneeId,
+    ...(issue.assigneeId ? { assigneeAccountId: prefixId(label, issue.assigneeId) } : {}),
     ...(issue.parentId == null ? {} : { parentId: prefixId(label, issue.parentId) }),
   };
 }

@@ -79,6 +79,7 @@ const DROPPED: Readonly<Record<NudgeDropReason, string>> = {
   already: 'they were already reminded of it today',
   unreachable: 'Rais cannot write to them',
   late: 'it could not be sent on its day',
+  left: 'somebody left UzSU',
 };
 
 /** The private message to whoever is reminded. `asker` is null for one's own reminder. */

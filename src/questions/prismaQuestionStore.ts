@@ -70,6 +70,33 @@ async function openCounts(db: Db, userIds: readonly number[]): Promise<Map<numbe
   return counts;
 }
 
+/**
+ * Closes what somebody who leaves still asks, and their part in the questions of others: they count as not reached there,
+ * and a question without an answer and without anybody left to give one closes. Nothing is told of these ends here: the
+ * other side of each is returned, whoever was sent it and owes an answer, or its asker.
+ */
+export async function closeForLeaving(tx: Prisma.TransactionClient, userId: number, at: Date): Promise<{ questionId: string; to: number; as: 'asker' | 'asked' }[]> {
+  const leaver = BigInt(userId);
+  const own = { userId: leaver, answeredAt: null, state: { not: 'not_reached' as const } };
+  const open = await tx.question.findMany({ where: { closedAt: null, ...STANDING, OR: [{ askerId: leaver }, { people: { some: own } }] }, select: { id: true, askerId: true }, orderBy: { id: 'asc' } });
+  const others: { questionId: string; to: number; as: 'asker' | 'asked' }[] = [];
+  for (const { id: questionId, askerId } of open) {
+    if ((await lockQuestion(tx, questionId))?.closed !== false) continue;
+    const asked = askerId === leaver;
+    if (!asked) {
+      const gone = await tx.questionPerson.updateMany({ where: { questionId, ...own }, data: { state: 'not_reached', messageId: null, fileMessageIds: [] } });
+      if (gone.count === 0) continue;
+      others.push({ questionId, to: Number(askerId), as: 'asker' });
+    }
+    const people = await tx.questionPerson.findMany({ where: { questionId }, ...BY_PERSON });
+    if (asked) others.push(...people.filter((row) => row.state === 'sent' && row.answeredAt === null).map((row) => ({ questionId, to: Number(row.userId), as: 'asked' as const })));
+    else if (people.some((row) => row.answeredAt !== null || row.state !== 'not_reached')) continue;
+    await tx.question.update({ where: { id: questionId }, data: { closedAt: at, closedWhy: 'left', endClaimedAt: at, endSentAt: at } });
+    await tx.questionPerson.updateMany({ where: { questionId, state: 'waiting' }, data: { state: 'not_reached' } });
+  }
+  return others;
+}
+
 export class PrismaQuestionStore implements QuestionStore {
   constructor(private readonly prisma: PrismaClient) {}
 

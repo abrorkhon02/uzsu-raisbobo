@@ -77,6 +77,16 @@ export class PrismaNudgeStore implements NudgeStore {
     return rows.map(toNudge);
   }
 
+  async waitingOf(userId: number): Promise<Nudge[]> {
+    const id = BigInt(userId);
+    const rows = await this.prisma.taskNudge.findMany({ where: { state: 'waiting', OR: [{ userId: id }, { askerId: id }] } });
+    return rows.map(toNudge);
+  }
+
+  async end(id: string, reason: NudgeDropReason): Promise<boolean> {
+    return (await this.prisma.taskNudge.updateMany({ where: { id, state: 'waiting' }, data: { state: 'dropped', reason } })).count === 1;
+  }
+
   async batch(askerId: number, batch: string): Promise<Nudge[]> {
     const rows = await this.prisma.taskNudge.findMany({ where: { askerId: BigInt(askerId), batch }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
     return rows.map(toNudge);

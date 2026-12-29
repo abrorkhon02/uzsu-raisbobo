@@ -63,7 +63,10 @@ export const inviteWritesOf = (tx: Prisma.TransactionClient): InviteWrites => {
     },
     async startLink(claimId, now) {
       const { count } = await withoutAddress(() => tx.positionRequest.updateMany({ where: { claimId, link: 'waiting', linkUntil: { gt: now } }, data: { link: 'pending', linkNext: now } }));
-      return count === 1;
+      if (count !== 1) return false;
+      const { inviter } = await tx.positionInvite.findUniqueOrThrow({ where: { claimId }, select: { inviter: true } });
+      await tx.positionNotice.updateMany({ where: { claimId, recipient: inviter, state: 'sent' }, data: { drawn: null } });
+      return true;
     },
     async disown(id, now, takenAfter) {
       const row = await tx.positionInvite.findUnique({ where: { id } });

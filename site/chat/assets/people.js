@@ -201,9 +201,10 @@ const loading = () => el('div', { class: 'mloading rlist', 'aria-busy': 'true', 
 
 /**
  * `api.routine` posts the calls and `initData` signs the read of a photo; `viewer` is the picture viewer of the chat,
- * `behind` what the page slides over and `home()` its name, `toast` says a line. The rest is as for the other pages.
+ * `behind` what the page slides over and `home()` its name, `toast` says a line. `leaving` is the sheet of somebody who
+ * leaves, null where there is none. The rest is as for the other pages.
  */
-export function peoplePage({ root, behind, home, initData, api, viewer, reduced, webApp, toast, opened, moved, focusElse }) {
+export function peoplePage({ root, behind, home, initData, api, viewer, reduced, webApp, toast, opened, moved, focusElse, leaving = null }) {
   const html = (tree) => mount(document, tree);
   const { slide } = movement({ behind, reduced });
 
@@ -270,6 +271,8 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
   /** What the server said of the open person's username: null while asked, then 'ok' or 'failed'. */
   let asked = null;
   let username = null;
+  /** The branches in which the reader may end a place of the open person, each `{ country, label }`. */
+  let ends = [];
   /** The pictures read, as addresses the page holds, by kind, person and version. */
   const urls = new Map();
   /** The thumbnails being read. */
@@ -279,7 +282,7 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
   /** Counts the times everything was forgotten, so that a read from before adds nothing. */
   let forgotten = 0;
 
-  const map = peopleMap({ webApp, reduced, busy: () => (current !== null && !aside) || viewer.isOpen?.() === true || sheets.isOpen() || invited.isOpen() });
+  const map = peopleMap({ webApp, reduced, busy: () => (current !== null && !aside) || viewer.isOpen?.() === true || sheets.isOpen() || invited.isOpen() || leaving?.isOpen() === true });
   const wide = () => list.clientWidth >= WIDE_PX;
   const personOf = (key) => data?.people.find((person) => person.key === key);
   const keyOf = (kind, { key, face }) => `${kind}:${key}:${face.photo}`;
@@ -345,7 +348,9 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
 
   /** The list takes no presses while something lies over it. */
   const hold = () => {
-    list.inert = sheets.isOpen() || invited.isOpen() || (current !== null && !aside);
+    const sheet = leaving?.isOpen() === true;
+    list.inert = sheet || sheets.isOpen() || invited.isOpen() || (current !== null && !aside);
+    page.inert = sheet || current === null || pictures.isOpen();
     moved();
   };
 
@@ -465,6 +470,8 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
         make('div', { class: 'ppprofile' }, picture, html(el('h1', { class: 'ppname' }, person.name)), html(el('p', null, person.places[0].title))),
         ...person.places.map((place, at) => html(factsTree(place, at))),
         ...(removable ? [html(el('button', { class: 'mb del ppremove', type: 'button', 'data-action': 'pp-remove' }, 'Remove picture'))] : []),
+        // Its own line at the end. With more than one branch in reach the sheet asks which.
+        ...(ends.length > 0 && current !== data.me ? [html(el('button', { class: 'mb del ppleft', type: 'button', 'data-action': 'pp-left' }, ends.length === 1 ? ends[0].label : 'Left a branch'))] : []),
       ),
     );
     if (named) toPerson();
@@ -498,6 +505,8 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     if (!again) {
       asked = null;
       username = null;
+      ends = [];
+      sheet.querySelector('.ppleft')?.remove();
       drawFoot();
     }
     if (key === data.me) return;
@@ -513,7 +522,10 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     const ok = reply.status === 200 && reply.body !== null;
     asked = ok ? 'ok' : 'failed';
     username = ok && USERNAME.test(reply.body.username ?? '') ? reply.body.username : null;
-    drawFoot();
+    const had = JSON.stringify(ends);
+    ends = ok && Array.isArray(reply.body.leave) ? reply.body.leave.filter((each) => each?.country in COUNTRY_NAMES && typeof each.label === 'string') : [];
+    if (JSON.stringify(ends) !== had) drawPerson();
+    else drawFoot();
   };
 
   const read = async () => {
@@ -678,12 +690,15 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     list.inert = false;
     mark();
     moved();
-    (opener !== null && slot.contains(opener) ? opener : (rowOf(key) ?? title)).focus({ preventScroll: true });
+    // Under the sheet of somebody who leaves the list stays held and the focus where it is.
+    if (leaving?.isOpen() === true) hold();
+    else (opener !== null && slot.contains(opener) ? opener : (rowOf(key) ?? title)).focus({ preventScroll: true });
     if (beside) map.resized();
   };
 
   const close = ({ refocus = true } = {}) => {
     if (!listOpen) return true;
+    leaving?.close({ refocus: false });
     sheets.close({ refocus: false });
     // Left from the person or an invite, their page slides away and the list under it goes at once.
     const covered = (current !== null && !aside) || invited.isOpen();
@@ -735,6 +750,11 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
       map[action === 'pp-team' ? 'toggle' : 'unfold'](target.dataset.id);
       draw();
     } else if (action === 'pp-zoom') map.zoom(target.dataset.id);
+    else if (action === 'pp-left') {
+      const key = current;
+      // Their page is closed once they are off the list; after "Take back" their row is there again.
+      leaving?.openLeave({ person: key, places: ends, from: () => (current === null ? (rowOf(key) ?? title) : (sheet.querySelector('.ppleft') ?? personStart())) });
+    }
     else if (action === 'pp-clear') {
       // Its own default would hand the press on to the label.
       event.preventDefault();
@@ -765,6 +785,16 @@ export function peoplePage({ root, behind, home, initData, api, viewer, reduced,
     open,
     close,
     isOpen: () => listOpen,
+    /** Brings what the page takes presses on in line with the sheets over it. */
+    hold: () => {
+      if (listOpen) hold();
+    },
+    /** Reads the list again after somebody left or came back, and what the reader may end of whoever is open. */
+    reread: async () => {
+      if (!listOpen) return;
+      await read();
+      if (current !== null) await readUsername(true);
+    },
     /** The controls Tab goes round while a sheet or a question is open. */
     stops: () => sheets.stops() ?? invited.stops() ?? pictures.stops(),
     /** For Telegram's Back and Escape: what lies over the person, the person, a branch of the map, then the page. */

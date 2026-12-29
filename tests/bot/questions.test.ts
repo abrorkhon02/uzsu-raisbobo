@@ -764,6 +764,9 @@ describe('asking Rais about questions', () => {
     const [others] = await using(MALIKA, 'close that question', ['change_question', { question: id, action: 'close' }]);
     expect(others).toEqual({ content: JSON.stringify({ error: 'Not done: this person has no such question. Call list_questions for the ids. Nothing was changed.' }), isError: true });
 
+    await using(TG.bek, 'what is open?', ['list_issues', {}], ['change_question', { question: id, action: 'send_again', person: 'Timur' }]);
+    expect(h.tg.textsTo(TIMUR.id)).toEqual([]);
+
     const [again] = await using(TG.bek, 'send it to Timur again', ['change_question', { question: id, action: 'send_again', person: 'Timur' }]);
     expect(JSON.parse(again!.content)).toEqual({ status: 'sending', to: ['Timur'] });
     expect(h.tg.textsTo(TIMUR.id)).toEqual([SENT_TEXT]);
@@ -778,6 +781,9 @@ describe('asking Rais about questions', () => {
 
     const [, about] = await using(TG.bek, 'what did they say about the closing time?', ['list_questions', {}], ['change_question', { question: id, action: 'close' }]);
     expect(about!.isError).toBe(true);
+    expect((await h.rawStore.questions.read(id, TG.bek.id))?.closedAt).toBeNull();
+
+    await using(TG.bek, 'what is open?', ['list_issues', {}], ['change_question', { question: id, action: 'close' }]);
     expect((await h.rawStore.questions.read(id, TG.bek.id))?.closedAt).toBeNull();
 
     await using(TG.bek, 'read the answers, then close the question', ['list_questions', {}], ['change_question', { question: id, action: 'close' }]);

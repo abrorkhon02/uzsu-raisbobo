@@ -731,6 +731,8 @@ export function statusToolVerbs(tool: string): readonly string[] {
     case 'list_positions':
     case 'invite_person':
     case 'change_invite':
+    case 'person_left':
+    case 'who_left':
     case 'ask_people':
     case 'list_questions':
     case 'change_question':
@@ -768,6 +770,8 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   list_positions: 'Look up positions',
   invite_person: 'Prepare an invite',
   change_invite: 'Prepare a change to an invite',
+  person_left: 'Prepare the card of a leaving',
+  who_left: 'Look up who left',
   update_person: 'Prepare a change to the people register',
   save_to_knowledge: 'Prepare a fact to save',
   forget_message: 'Prepare to forget a message',
