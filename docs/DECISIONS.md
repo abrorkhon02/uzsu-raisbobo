@@ -1627,4 +1627,4 @@ Status: built, 2026-12-29, not released. Status of the decision: active.
 Decision: a position somebody confirmed is shown to its holder in one opening of the app, at most for a day. One read in from the files shows no card.
 Reason: reported by the owner as a bug ("why is this leadership confirmed stuck there?"); the rule itself is a ruling.
 Overrules: the card for a whole day of D-209.
-Status: built, 2026-12-29, not released. Status of the decision: active.
+Status: released 2026-12-29 (#207). Status of the decision: active.
