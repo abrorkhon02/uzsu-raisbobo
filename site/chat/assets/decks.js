@@ -37,7 +37,7 @@ export function readCards(body) {
     .filter((card) => typeof card?.id === 'string' && Number.isSafeInteger(card.messageId))
     .map((card) => {
       const base = { id: card.id, messageId: card.messageId };
-      if (ENDS.has(card.state)) return { ...base, state: card.state, ended: true, replaced: card.replaced === true, ...(card.replaced === true && typeof card.replacedBy === 'string' ? { replacedBy: card.replacedBy } : {}), ...readResults(card) };
+      if (ENDS.has(card.state)) return { ...base, state: card.state, ended: true, replaced: card.replaced === true, ...(card.replaced === true && typeof card.replacedBy === 'string' ? { replacedBy: card.replacedBy } : {}), ...(card.restored === 'all' || card.restored === 'part' ? { restored: card.restored } : {}), ...readResults(card) };
       const state = card.state === 'running' ? 'running' : 'waiting';
       return typeof card.title !== 'string' ? { ...base, state, bare: true } : {
         ...base,
@@ -121,7 +121,12 @@ export function nextDecks(decks, listed, rows) {
       fresh.delete(heir.id);
       return [heir];
     }
-    if (card !== undefined) return [{ ...without(item, 'again', 'ask', 'lost', 'notSkipped'), state: card.state, ...(card.results === undefined ? {} : { results: card.results }) }];
+    // Undo pressed in Telegram or on another device.
+    if (card !== undefined) {
+      const back = card.restored === 'all' ? { undone: true } : card.restored === 'part' ? { restored: card.restored } : {};
+      const gone = card.restored === 'all' ? ['undo', 'undoFailed', 'restored'] : [];
+      return [{ ...without(item, 'again', 'ask', 'lost', 'notSkipped', ...gone), state: card.state, ...(card.results === undefined ? {} : { results: card.results }), ...back }];
+    }
     // A press under way answers for itself.
     if (item.pending !== undefined) return [{ ...item, state: item.state === 'left' ? 'left' : 'waiting' }];
     return [{ ...without(item, 'again', 'ask', 'lost', 'notSkipped'), state: item.lost === true && item.notSkipped !== true ? item.state : 'ended' }];
@@ -199,8 +204,9 @@ export function answeredCards(decks, ids, results, lost = false) {
 export function undoneCards(decks, id, result) {
   return changeCards(decks, [id], (item) => {
     const rest = without(item, 'undoing', 'undo', 'undoFailed');
-    if (result?.state === 'done') return { ...rest, undone: true };
+    if (result?.state === 'done') return { ...without(rest, 'restored'), undone: true };
     if (result === undefined) return { ...rest, undo: true };
+    if (result.restored === 'part') return { ...rest, restored: 'part', ...(result.undo === true ? { undo: true } : {}) };
     // Its minute has passed: the card keeps saying what was deleted.
     if (result.state === 'expired') return rest;
     return { ...rest, undoFailed: true, ...(result.undo === true ? { undo: true } : {}) };

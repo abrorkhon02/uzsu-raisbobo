@@ -6,6 +6,8 @@ export const MAX_AHEAD_DAYS = 60;
 /** The hours of the receiver's country in which a reminder goes out; outside them it waits for the first. */
 export const FIRST_HOUR = 8;
 export const LAST_HOUR = 21;
+/** A reminder already due still goes this long after the last hour. */
+export const AFTER_HOURS_MS = 10 * 60 * 1000;
 /** Asked reminders one person gets on one day, from everybody together. */
 export const MOST_A_DAY = 5;
 /** The hour of "tomorrow" in the app. */

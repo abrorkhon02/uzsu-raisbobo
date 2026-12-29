@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_DETAILS_CHARS } from '../../src/format/answer';
 import { guideText, introDetails, offeredToolNames } from '../../src/model/guide';
-import { groupRules, MEMBER_PROMPT, SYSTEM_PROMPT, memberPreamble, modelJoke, preamble } from '../../src/model/prompt';
+import { groupRules, MEMBER_PROMPT, OFFICER_UNLINKED_PROMPT, OFFICER_PROMPT, SYSTEM_PROMPT, memberPreamble, modelJoke, preamble } from '../../src/model/prompt';
 
 
 const FULL = { notion: true, mail: ['IT'] };
@@ -96,8 +96,10 @@ describe('the RaisBobo guide', () => {
     expect(text).not.toContain('Save a decision or fact');
   });
 
-  it('tells the member tier, which has no tool for it, how to refuse deleting a task', () => {
-    expect(MEMBER_PROMPT).toContain('Asked to delete a task, answer with this one line alone, in their language, and offer nothing else: "You cannot delete this task, ask your executive."');
+  it('tells members and officers, who have no tool for it, how to refuse deleting a task', () => {
+    for (const prompt of [MEMBER_PROMPT, OFFICER_PROMPT, OFFICER_UNLINKED_PROMPT]) {
+      expect(prompt).toContain('Asked to delete a task, answer with this one line alone, in their language, and offer nothing else: "You cannot delete this task, ask your executive."');
+    }
   });
 
   it('lists only the tools offered in the configuration', () => {

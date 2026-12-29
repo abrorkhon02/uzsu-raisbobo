@@ -14,16 +14,18 @@ import type { QuestionRole } from '../questions/rules';
 import { reachable } from '../questions/telegram';
 import { registeredCountry } from '../register/country';
 import { workspaceOf } from '../reminders/departments';
-import { personByTelegramId, reminderDirectory, type Recipient } from '../reminders/directory';
+import { reminderDirectory, type Recipient } from '../reminders/directory';
 import type { LinearUsers } from '../reminders/dueReads';
 import { HTML_OPTIONS } from '../reminders/html';
-import { firstName, isAssignedTo, isOpen, isRemoved, snapshotOf } from '../reminders/issues';
+import { addressName, assigneeLabel, firstName, isAssignedTo, isOpen, isRemoved, snapshotOf } from '../reminders/issues';
 import { reminderKeyboard, withApp } from '../reminders/keyboards';
 import { isPaused } from '../reminders/pauses';
 import type { TaskPosts } from '../reminders/posts';
 import { sendPrivately } from '../reminders/privateSend';
 import type { Store } from '../store/types';
+import { telegramUser } from '../telegramUser';
 import {
+  AFTER_HOURS_MS,
   dayOfSend,
   inHours,
   localTime,
@@ -47,7 +49,7 @@ export interface NudgeDeps {
   access: Access;
   /** The Linear teams of officers; absent, no officer reminds anybody else. */
   officers?: OfficerScopes | undefined;
-  api: Pick<Api, 'sendMessage' | 'editMessageText' | 'sendChatAction'>;
+  api: Pick<Api, 'sendMessage' | 'editMessageText' | 'sendChatAction' | 'getChat' | 'getChatMember'>;
   posts: Pick<TaskPosts, 'links' | 'appLinks'>;
   clock: Clock;
   logger: Logger;
@@ -162,8 +164,10 @@ export class Nudges {
     const targets: NudgeTarget[] = [];
     const notes: string[] = userIds !== null && wanted.length < new Set(userIds).size ? [nudgeCopy.notAll(identifier)] : [];
     const moved: NudgeTarget[] = [];
+    // A time already past, while its card waited for the press, is now.
+    const from = at === null || at < now ? now : at;
     for (const { task, recipient } of wanted) {
-      const checked = await this.check(askerId, asker, reaches, task, recipient, at ?? now);
+      const checked = await this.check(askerId, asker, reaches, task, recipient, from);
       if (checked === null) return { refused: nudgeCopy.unchecked };
       if ('note' in checked) notes.push(checked.note);
       else {
@@ -172,7 +176,7 @@ export class Nudges {
       }
     }
     if (targets.length === 0) return { refused: notes.join(' ') };
-    notes.push(...moved.map((target) => nudgeCopy.moved(target.name, when(target.dueAt, now, zone))));
+    if (moved.length > 0) notes.push(nudgeCopy.moved(moved.map((target) => ({ name: target.name, at: when(target.dueAt, now, zone) }))));
     const said = at === null ? 'now' : when(at, now, zone);
     // What the card says once set: the time the first of them really goes.
     const first = targets.reduce((a, b) => (b.dueAt < a.dueAt ? b : a));
@@ -182,7 +186,7 @@ export class Nudges {
 
   private async check(askerId: number, asker: QuestionRole, reaches: boolean, task: LinearIssue, recipient: Recipient | undefined, at: Date): Promise<Checked | null> {
     const { store, api, clock } = this.deps;
-    if (recipient === undefined) return { note: nudgeCopy.notStarted(firstName(task.assigneeName)) };
+    if (recipient === undefined) return { note: nudgeCopy.notStarted(assigneeLabel(task, this.deps.people)) };
     const userId = recipient.entry.telegramId;
     const name = firstName(recipient.entry.name);
     if (userId !== askerId) {
@@ -283,7 +287,8 @@ export class Nudges {
 
   private async drop(row: Nudge, reason: NudgeDropReason): Promise<true> {
     const { store, api, logger } = this.deps;
-    await store.nudges.settle(row.id, 'dropped', reason);
+    // Taken back meanwhile: nothing was lost, so nothing is said.
+    if (!(await store.nudges.settle(row.id, 'dropped', reason))) return true;
     logger.info({ event: 'nudge_dropped', reason }, 'reminder not sent');
     await api
       .sendMessage(row.askerId, nudgeCopy.notSent(row.name, row.identifier, reason))
@@ -295,8 +300,21 @@ export class Nudges {
   private async deliver(row: Nudge): Promise<boolean> {
     const { store, linear, clock, doneStateName, mayUse } = this.deps;
     const now = clock();
-    if (berlinDate(now) > row.day) return this.drop(row, 'late');
-    if (!inHours(now, await this.zone(row.userId))) return false;
+    const zone = await this.zone(row.userId);
+    const today = berlinDate(now);
+    // One due at the very end of the hours may wait for the next first hour: it is not late for that.
+    const lastDay = dayOfSend(sendTime(new Date(row.dueAt.getTime() + AFTER_HOURS_MS), zone));
+    if (today > lastDay) return this.drop(row, 'late');
+    if (!inHours(now, zone) && !inHours(new Date(now.getTime() - AFTER_HOURS_MS), zone)) {
+      // Moved there now, so that the daily run and the limits of that day count it.
+      const next = sendTime(now, zone);
+      if (dayOfSend(next) > row.day && dayOfSend(next) <= lastDay) await store.nudges.move(row.id, dayOfSend(next), next);
+      return false;
+    }
+    if (today > row.day) {
+      await store.nudges.move(row.id, today, now);
+      row = { ...row, day: today, dueAt: now };
+    }
     const issue = await linear.getIssue(row.issueId);
     if (issue === null || isRemoved(issue) || !isOpen(issue, doneStateName)) return this.drop(row, 'closed');
     const recipient = [...(await this.recipients()).values()].find(({ entry }) => entry.telegramId === row.userId);
@@ -315,14 +333,23 @@ export class Nudges {
     return this.send(row, recipient, person, issue);
   }
 
+  /** Who asks, by the first name the register has, else the one Telegram shows. Never an address. */
+  private async askerName(userId: number): Promise<string> {
+    const { store, people, api } = this.deps;
+    const known = people.byTelegramId(userId)?.name ?? (await store.findRegisterPersonByContact({ telegramId: userId }))?.name;
+    const name = known?.trim() || (await telegramUser(api, [], userId).catch(() => null))?.name;
+    const first = name ? firstName(name) : 'Somebody';
+    return first.includes('@') ? addressName(first) : first;
+  }
+
   /**
    * Claim, then send: the message is made first, then the row and the slot of the day among all reminders are claimed,
    * and they are freed only when the message certainly did not arrive.
    */
   private async send(row: Nudge, { entry }: Recipient, person: Awaited<ReturnType<Store['ensurePerson']>>, issue: LinearIssue): Promise<boolean> {
-    const { store, posts, clock, people, logger } = this.deps;
+    const { store, posts, clock, logger } = this.deps;
     const links = await posts.links({ person, entry }, [issue]);
-    const asker = row.askerId === row.userId ? null : firstName((await personByTelegramId({ store, people }, row.askerId))?.name);
+    const asker = row.askerId === row.userId ? null : await this.askerName(row.askerId);
     const text = nudgeText(asker, snapshotOf(issue), issue.dueDate);
     const keyboard = withApp(reminderKeyboard(issue.id, issue.url), await posts.appLinks([issue], links));
     if (!(await store.nudges.claim(row.id))) return false;

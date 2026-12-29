@@ -395,9 +395,10 @@ describe('the one post of a task for several people', () => {
 // Somebody the files do not name at all: an entry of the people register, linked to a Linear account, in both exec groups.
 const NODIRA = user(7105, 'Nodira', 'nodira_t');
 const OLIM = user(7104, 'Olim', 'olim_t');
+const SARDOR = user(7106, 'Sardor', 'sardor_t');
 const SECOND_DE = -1001000000900;
 /** A task of a newcomer: the task factory knows the addresses of the three users of the harness only. */
-const newcomers = (issue: ReturnType<typeof makeIssue>, linearId: 'lu-nodira' | 'lu-olim') => ({ ...issue, assigneeEmail: `${linearId.slice(3)}@example.org` });
+const newcomers = (issue: ReturnType<typeof makeIssue>, linearId: 'lu-nodira' | 'lu-olim' | 'lu-sardor') => ({ ...issue, assigneeEmail: `${linearId.slice(3)}@example.org` });
 /** The owner decides every claim. */
 const OWNED: AccessRegister = { ...REGISTER, owner: TG.amina.id };
 
@@ -507,7 +508,9 @@ describe('the place of somebody by their position', () => {
         {
           ...SETTINGS.groups[0]!,
           departments: [
-            ...SETTINGS.groups[0]!.departments,
+            // Sardor is in no people.json, so the files read in do not see this entry.
+            { ...SETTINGS.groups[0]!.departments[0]!, members: [...SETTINGS.groups[0]!.departments[0]!.members, 'sardor@example.org'] },
+            SETTINGS.groups[0]!.departments[1]!,
             { key: 'it', name: 'IT', emoji: 'x', topicId: 13, members: ['nobody@example.org'] },
             { key: 'events', name: 'Events', emoji: 'x', topicId: 14, members: ['nodira@example.org'] },
           ],
@@ -519,17 +522,19 @@ describe('the place of somebody by their position', () => {
       ],
     };
     // Bek is a leader by the files and listed in a team; Nodira stands in a department of no known team; Olim on the
-    // leadership list. The Structure page names Nodira and Olim officers of a team.
+    // leadership list; Sardor in Operations. The Structure page names Nodira, Olim and Sardor officers of another team.
     const w = await newWorld(lists, { ...OWNED, leaders: [{ telegramId: TG.bek.id, country: 'DE' }] });
     await newcomer(w, OLIM, 'Olim Testov', 'lu-olim');
+    await newcomer(w, SARDOR, 'Sardor Testov', 'lu-sardor');
     const officer = (name: string, team: 'it' | 'operations') => ({ name, branch: 'DE' as const, team, role: 'Officer', level: 'officer' as const, toConfirm: false });
-    await w.h.store.replaceStructureRoles('DE', [officer('Nodira Testova', 'it'), officer('Olim Testov', 'operations')], w.h.now.value, w.h.now.value);
+    await w.h.store.replaceStructureRoles('DE', [officer('Nodira Testova', 'it'), officer('Olim Testov', 'operations'), officer('Sardor Testov', 'it')], w.h.now.value, w.h.now.value);
     for (const role of await w.h.store.listStructureRoles()) expect(role.registerPersonId).not.toBeNull();
     w.de.setIssue(deTask('i1', LINEAR_IDS.bek, 'Book the hall'));
     w.de.setIssue(newcomers(deTask('i2', 'lu-nodira', 'Order the badges'), 'lu-nodira'));
     w.de.setIssue(newcomers(deTask('i3', 'lu-olim', 'Print the banner'), 'lu-olim'));
+    w.de.setIssue(newcomers(deTask('i5', 'lu-sardor', 'Call the venue'), 'lu-sardor'));
     w.de.setIssue({ ...deTask('i4', LINEAR_IDS.dilnoza, 'Pay the deposit'), team: { id: 'team-deop', key: 'DEOP', name: 'Operations' } });
-    const before = { ops: ['Book the hall'], events: ['Order the badges'], leadership: ['Print the banner'] };
+    const before = { ops: ['Book the hall', 'Call the venue'], events: ['Order the badges'], leadership: ['Print the banner'] };
     expect(await boards(w.h)).toEqual(before);
 
     await start(w);
@@ -539,6 +544,7 @@ describe('the place of somebody by their position', () => {
       `${TG.dilnoza.id} executive finance-coop`,
       `${OLIM.id} officer operations`,
       `${NODIRA.id} officer it`,
+      `${SARDOR.id} officer it`,
     ].sort());
     expect(await boards(w.h)).toEqual(before);
   });

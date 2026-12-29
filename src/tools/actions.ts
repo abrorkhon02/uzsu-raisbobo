@@ -18,6 +18,7 @@ import { clockTime, shortTimes } from '../skills/due';
 import { ROUTINE_TEXT_MAX, ROUTINE_TITLE_MAX } from '../skills/types';
 import { safeUrl } from '../reminders/html';
 import { nudgeCopy } from '../nudges/words';
+import { displayIdentifier } from '../statusRound';
 import { MAX_STATUS_ROUND_ISSUES } from '../statusRoundRules';
 import { MAX_QUESTION_CHARS, MAX_QUESTION_FILE_BYTES, MAX_QUESTION_FILES, MAX_QUESTION_PEOPLE } from '../questions/rules';
 import { addressName } from '../reminders/issues';
@@ -1501,7 +1502,7 @@ const textOf = (text: string | null | undefined): { text?: string } => (text == 
 const joinedTextOf = (text: string): { text?: string } => (text.trim() === '' ? {} : { text: joinedTextBlock(text) });
 
 const statusRoundLines = ({ issues }: Extract<ActionPayload, { kind: 'status_round' }>): string[] =>
-  issues.map(({ identifier, title }) => `${identifier} ${shown(redactEmails(title), MAX_TITLE_ON_CARD)}`);
+  issues.map(({ identifier, title }) => `${displayIdentifier(identifier)} ${shown(redactEmails(title), MAX_TITLE_ON_CARD)}`);
 
 /** The payload as the Mini App may show it: no e-mail address in what an action is about, whichever field of its kind names that; an invited address is shown to its asker in full. */
 function withoutAddresses(payload: BatchPayload): BatchPayload;
@@ -1852,7 +1853,7 @@ function resultTarget(payload: ActionPayload): string {
     case 'delete_tasks':
       return escapeHtml(payload.tasks.map((task) => shown(task.identifier, 32)).join(', '));
     case 'status_round':
-      return escapeHtml(payload.issues.map(({ identifier }) => identifier).join(', '));
+      return escapeHtml(payload.issues.map(({ identifier }) => displayIdentifier(identifier)).join(', '));
     case 'invite_person':
     case 'change_invite':
       return escapeHtml(shown(payload.firstName, MAX_TITLE_ON_CARD));
@@ -2531,6 +2532,8 @@ export class InviteTargetsFailed extends Error {
 }
 
 export interface ExecutionResult {
+  /** Of a reminder card: when a reminder that waits goes, in words, as the press found it. */
+  when?: string;
   identifier: string | null;
   /** When a saved routine runs next. */
   nextAt?: Date;

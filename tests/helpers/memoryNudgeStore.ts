@@ -36,9 +36,16 @@ export class MemoryNudgeStore implements NudgeStore {
     return Promise.resolve(true);
   }
 
-  settle(id: string, state: 'waiting' | 'sent' | 'dropped', reason?: NudgeDropReason): Promise<void> {
+  settle(id: string, state: 'waiting' | 'sent' | 'dropped', reason?: NudgeDropReason): Promise<boolean> {
     const row = this.rows.find((each) => each.id === id);
-    if (row && (row.state === 'waiting' || row.state === 'claimed')) Object.assign(row, { state, reason: reason ?? null });
+    if (row?.state !== 'waiting' && row?.state !== 'claimed') return Promise.resolve(false);
+    Object.assign(row, { state, reason: reason ?? null });
+    return Promise.resolve(true);
+  }
+
+  move(id: string, day: string, dueAt: Date): Promise<void> {
+    const row = this.rows.find((each) => each.id === id);
+    if (row?.state === 'waiting') Object.assign(row, { day, dueAt });
     return Promise.resolve();
   }
 

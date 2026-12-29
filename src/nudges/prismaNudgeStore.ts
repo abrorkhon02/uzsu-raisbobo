@@ -52,8 +52,12 @@ export class PrismaNudgeStore implements NudgeStore {
     return (await this.prisma.taskNudge.updateMany({ where: { id, state: 'waiting' }, data: { state: 'claimed' } })).count === 1;
   }
 
-  async settle(id: string, state: 'waiting' | 'sent' | 'dropped', reason?: NudgeDropReason): Promise<void> {
-    await this.prisma.taskNudge.updateMany({ where: { id, state: { in: ['waiting', 'claimed'] } }, data: { state, reason: reason ?? null } });
+  async settle(id: string, state: 'waiting' | 'sent' | 'dropped', reason?: NudgeDropReason): Promise<boolean> {
+    return (await this.prisma.taskNudge.updateMany({ where: { id, state: { in: ['waiting', 'claimed'] } }, data: { state, reason: reason ?? null } })).count === 1;
+  }
+
+  async move(id: string, day: IsoDate, dueAt: Date): Promise<void> {
+    await this.prisma.taskNudge.updateMany({ where: { id, state: 'waiting' }, data: { day: dateOf(day), dueAt } });
   }
 
   async listWaiting(askerId: number): Promise<Nudge[]> {

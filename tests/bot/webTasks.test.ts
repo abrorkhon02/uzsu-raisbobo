@@ -1856,6 +1856,34 @@ describe('deleting a task by writing to Rais', () => {
     expect(shownNow(server, card).text).toBe('Changed meanwhile, left as it is: Hall T-1');
   });
 
+  it('says in the app that Undo brought back only a part, and stores what each Undo brought back', async () => {
+    const { server, de } = await several();
+    await askToDelete(server, ['Hall'], 'delete the whole Hall task');
+    const id = idOf(cardsOf(server)[0]!);
+    const listed = async (): Promise<unknown> => {
+      const [, { cards }] = outcome(await call(server, 'changes', {})) as [number, { cards: { id: string; state: string; restored?: string }[] }];
+      return cards.map(({ state, restored }) => ({ state, restored }));
+    };
+    await call(server, 'confirm', { own: id });
+    // Linear gives everything back but Lola's part, once.
+    const third = de.issues[2]!;
+    const restorer = de.restoreIssue.bind(de);
+    let refused = 1;
+    de.restoreIssue = async (issueId, authorize) => {
+      if (issueId === 'issue-3' && refused-- > 0) throw new LinearError('Linear answered HTTP 502', 'HTTP_502');
+      await restorer(issueId, authorize);
+      if (issueId === 'issue-1') Object.assign(third, { trashed: true, archivedAt: '2026-11-08T12:00:00.000Z' });
+    };
+
+    expect(outcome(await call(server, 'confirm', { undo: id }))).toEqual([200, { cards: [{ id, state: 'failed', restored: 'part', undo: true }] }]);
+    expect(await listed()).toEqual([{ state: 'done', restored: 'part' }]);
+
+    await server.h.press(TG.amina, shownNow(server, cardsOf(server)[0]!), 'Undo');
+
+    expect(trashedIn(de)).toEqual([]);
+    expect(await listed()).toEqual([{ state: 'done', restored: 'all' }]);
+  });
+
   it('is confirmed on its own card only, and never proposed on forwarded words or by a routine', async () => {
     const { linearClient, de } = banners();
     const server = await start({ linearClient, register: LED });

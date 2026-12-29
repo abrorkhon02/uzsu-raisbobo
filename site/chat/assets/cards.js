@@ -1,6 +1,6 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=b267e8828e97';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=f1325bc62fa7';
 import { kit, rehome } from './draw.js?v=69b85c810ad8';
 import { ACCESS_DONE, iconOf, itemNodes, measure, metaOf, placeResults, sayOf, shortOf, yesOf } from './items.js?v=592dee7f0ae4';
 import { linkAttributes, webAddress } from './links.js?v=32f0c3e17614';
@@ -34,6 +34,9 @@ export const sentenceOf = (item) => {
   // A task for several people that not everyone has: what exists. Whose part is missing is a row of the card.
   return item.half === undefined ? SENTENCES.again : [`Not everyone has ${item.half.identifier}`, ''];
 };
+
+/** Undo on deleted tasks brought back only some of it, in the words of the card in Telegram. */
+const RESTORED_PART = 'Restored, but not every part';
 
 /** Ended without a run: drawn with the lighter mark. */
 const UNTOUCHED = new Set(['changed', 'expired', 'ended']);
@@ -120,7 +123,10 @@ export function doneLine(items) {
     return facts === null ? item.results : [{ ...item.results[0], kind: item.kind, facts }];
   };
   const results = rest.flatMap((item) => (item.state === 'skipped' || item.state === 'left' ? [] : (placed(item) ?? [])));
-  const line = (mark, text) => (rest.some((item) => item.undoFailed === true) ? { mark: 'failed', text: 'Couldn’t restore', results } : { mark, text, results });
+  const line = (mark, text) => {
+    if (rest.some((item) => item.restored === 'part')) return { mark: 'failed', text: RESTORED_PART, results };
+    return rest.some((item) => item.undoFailed === true) ? { mark: 'failed', text: 'Couldn’t restore', results } : { mark, text, results };
+  };
   if (acted.length === 0) return line(items.every((item) => item.state === 'done') ? 'done' : 'changed', DID.nothing);
   if (tried.length === 0) {
     // What a cancelled routine card asked for may have been saved in the app beside it, so it does not say that nothing changed.
@@ -274,6 +280,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     // Saved in the form: the card gives way at once.
     if (inForm.has(item.id)) return [outcome('done', 'done', 'Saved', '')];
     if (item.undone === true) return [outcome('done', 'done', 'Restored', '')];
+    if (item.restored === 'part') return [outcome('failed', markOf('failed'), RESTORED_PART, ''), ...(item.undo === true ? [undoButton(item)] : [])];
     // Deleted tasks may be taken back for a minute.
     if (item.undo === true) return [outcome(item.state === 'done' ? 'done' : 'failed', markOf(item.state), item.state === 'done' ? 'Deleted' : sentenceOf(item)[0], ''), undoButton(item)];
     if (item.state === 'waiting' || item.state === 'running' || item.state === 'left') {
@@ -305,7 +312,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
 
   /** What an answer block shows. A card sent and a card at work look the same, and so do two checks of one at work. */
   const phaseOf = (item) => (busyOf(item) && (item.state === 'waiting' || item.state === 'running') ? `busy ${pressOf(item) === 'skip'}` : `${item.state} ${item.pending ?? ''}`);
-  const answerSig = (entry) => `${phaseOf(entry.card)} ${entry.card.undo === true} ${entry.card.undoing === true} ${entry.card.undone === true} ${entry.card.again === true} ${entry.card.asked === true} ${entry.card.notSkipped === true} ${isOut(entry)} ${goes(entry)}`;
+  const answerSig = (entry) => `${phaseOf(entry.card)} ${entry.card.undo === true} ${entry.card.undoing === true} ${entry.card.undone === true} ${entry.card.restored} ${entry.card.again === true} ${entry.card.asked === true} ${entry.card.notSkipped === true} ${isOut(entry)} ${goes(entry)}`;
 
   /** The clock line of a routine card: its days and time, what they were before a change, and whether it speaks always. */
   const whenOfCard = (card, part) => {

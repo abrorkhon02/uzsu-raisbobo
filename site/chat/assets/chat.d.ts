@@ -204,6 +204,8 @@ export interface ChatCardItem extends Omit<ChatCard, 'state'> {
   undoing?: true;
   undone?: true;
   undoFailed?: true;
+  /** Undo brought back only a part. */
+  restored?: 'part';
 }
 
 /** The cards of one turn. */

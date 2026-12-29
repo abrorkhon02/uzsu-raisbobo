@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
 import { instantAt, sendTime } from '../../src/nudges/rules';
+import { nudgeCopy } from '../../src/nudges/words';
 import { createChatApi } from '../../src/web/chat';
 import {
   createHarness,
@@ -152,6 +153,105 @@ describe('a reminder of a task, asked through Rais', { timeout: 20_000 }, () => 
     expect(reminded(h, TG.bek)).toHaveLength(1);
   });
 
+  const at = (local: string): Date => {
+    const [date, time] = local.split(' ') as [string, string];
+    const [hour, minute] = time.split(':').map(Number) as [number, number];
+    return instantAt(date, hour * 60 + minute, 'Europe/Berlin');
+  };
+
+  it.each([
+    ['now', {}, 'now'],
+    ['a time that passed while the card waited', { when: '2026-10-28 20:58' }, 'today 20:58'],
+  ])('asked for %s and confirmed after 21:00, goes at 8 the next morning, as the card says', async (_case, input, said) => {
+    h.now.value = at('2026-10-28 20:58');
+    await ask(TG.dilnoza, input);
+    const { messageId } = cardOf(TG.dilnoza);
+    h.now.value = at('2026-10-28 21:01');
+    await press(TG.dilnoza, messageId, '✅ Do it');
+
+    expect(shown(TG.dilnoza, messageId).text).toBe(`Remind Bekzod of Poster for the gala, ${said}\n\nReminder set for tomorrow 08:00.`);
+    await tickAt('2026-10-29 08:00');
+    expect(reminded(h, TG.bek)).toHaveLength(1);
+  });
+
+  it.each([
+    ['the tick comes ten minutes after 21:00', ['2026-10-28 21:10'], [1], '2026-10-28'],
+    ['the tick comes a minute later than that', ['2026-10-28 21:11', '2026-10-29 07:59', '2026-10-29 08:00'], [0, 0, 1], '2026-10-29'],
+    ['no tick comes until the next morning', ['2026-10-29 08:00'], [1], '2026-10-29'],
+  ])('set for 21:00 is sent when %s', async (_case, ticks, sent, day) => {
+    await set(TG.dilnoza, { when: '2026-10-28 21:00' });
+
+    const counts: number[] = [];
+    for (const tick of ticks) {
+      await tickAt(tick);
+      counts.push(reminded(h, TG.bek).length);
+    }
+
+    expect(counts).toEqual(sent);
+    // It counts for the day it went: the daily run of that day leaves the task to it.
+    expect([...(await h.store.nudges.heldIssues(TG.bek.id, day))]).toEqual([POSTER]);
+    expect(h.tg.textsTo(TG.dilnoza.id).filter((value) => value.includes('was not sent'))).toEqual([]);
+  });
+
+  it('set for the morning is not sent the day after, and the asker is told', async () => {
+    await set(TG.dilnoza, { when: '2026-10-29 10:00' });
+
+    await tickAt('2026-10-30 08:00');
+
+    expect(reminded(h, TG.bek)).toEqual([]);
+    expect(h.tg.lastTextTo(TG.dilnoza.id)).toBe('⚠️ Reminder to Bekzod about OPS-12 was not sent: it could not be sent on its day.');
+  });
+
+  it('taken back while it was being checked says nothing about not being sent', async () => {
+    await set(TG.dilnoza, { when: '2026-10-29 10:00' });
+    const [row] = await h.store.nudges.listWaiting(TG.dilnoza.id);
+    de.setIssue(makeIssue({ ...GALA, state: STATES.done }));
+    const read = de.getIssue.bind(de);
+    vi.spyOn(de, 'getIssue').mockImplementationOnce(async (id) => {
+      await h.full.reminders!.nudges!.takeBack(TG.dilnoza.id, { batch: row!.batch });
+      return read(id);
+    });
+
+    await tickAt('2026-10-29 10:00');
+
+    expect(h.tg.textsTo(TG.dilnoza.id).filter((value) => value.includes('was not sent'))).toEqual([]);
+    expect(await h.store.nudges.batch(TG.dilnoza.id, row!.batch)).toMatchObject([{ state: 'canceled' }]);
+  });
+
+  it.each([
+    ['the register has without an email', 'Olim Testov', 'Olim asks about'],
+    ['only Telegram has', null, 'Umid asks about'],
+  ])('names the asker by the name %s', async (_case, registered, said) => {
+    const olim = 7104;
+    h = await open({ register: { ...REGISTER, owner: olim, exec: [...REGISTER.exec, olim] } });
+    h.tg.accounts.set(olim, { first_name: 'Umid' });
+    h.tg.setStatus(GROUP.chatId, olim, 'member');
+    if (registered !== null) await h.store.insertRegisterPerson({ name: registered, telegramId: olim, country: 'DE', source: 'card', now: h.now.value });
+
+    await h.full.reminders!.nudges!.create(olim, { issueId: POSTER, userIds: null, at: null }, '00000000-0000-4000-8000-000000000009', null);
+
+    expect(reminded(h, TG.bek)).toEqual([expect.stringContaining(said)]);
+  });
+
+  it('shows no address of an assignee who has no name in Linear', async () => {
+    de.setIssue({ ...makeIssue({ ...GALA, assigneeId: 'lu-x' }), assigneeName: 'sardor.x@example.org', assigneeEmail: 'sardor.x@example.org' });
+
+    const result = await ask(TG.dilnoza);
+
+    expect(result).toBe(refusal('Sardor has not started Rais.'));
+  });
+
+  it('is asked about, and nothing is taken back, when a reminder of the chat matches the same words', async () => {
+    await set(TG.dilnoza, { when: '2026-10-29 10:00' });
+    await h.store.createChatReminder({ chatId: TG.dilnoza.id, threadId: null, createdBy: TG.dilnoza.id, createdByTier: 'exec', text: 'Hang up the poster', dueAt: at('2026-10-29 12:00'), repeat: 'none', createdAt: h.now.value });
+
+    const result = await ask(TG.dilnoza, { reminder: 'poster' }, 'cancel the reminder about the poster', 'cancel_reminder');
+
+    expect(result).toContain('Several reminders match');
+    expect(await h.store.nudges.listWaiting(TG.dilnoza.id)).toHaveLength(1);
+    expect(await h.store.listActiveChatReminders({})).toHaveLength(1);
+  });
+
   it('is refused upwards, with no card', async () => {
     de.setIssue(makeIssue({ ...GALA, assigneeId: 'lu-amina' }));
 
@@ -298,6 +398,20 @@ describe('a reminder of a task for several people', { timeout: 20_000 }, () => {
     expect(reminded(h, TG.dilnoza)[0]).toContain('Amina asks about OPS-14');
   });
 
+  it('says once that reminders go out from 8 to 21, when the press moves them and in the app', async () => {
+    h.now.value = instantAt('2026-10-28', 20 * 60 + 58, 'Europe/Berlin');
+    await ask(TG.amina);
+    h.now.value = instantAt('2026-10-28', 21 * 60 + 1, 'Europe/Berlin');
+    await press(TG.amina, cardOf(TG.amina).messageId, '✅ Do it');
+
+    expect(h.tg.textsTo(TG.amina.id).filter((value) => value.includes('8 to 21'))).toEqual(['Bekzod and Dilnoza get it tomorrow 08:00, as reminders go out from 8 to 21.']);
+
+    await app().handle('task_unremind', TG.amina.id, { id: POSTER });
+    const answer = await app().handle('task_remind', TG.amina.id, { id: POSTER, when: 'now', key: '00000000-0000-4000-8000-000000000002' });
+
+    expect(answer).toEqual({ kind: 'ok', body: { state: 'ok', line: 'Reminder set for tomorrow 08:00. Bekzod and Dilnoza get it tomorrow 08:00, as reminders go out from 8 to 21.' } });
+  });
+
   it('reminds only those named', async () => {
     await set(TG.amina, { people: ['Bekzod'] });
 
@@ -345,6 +459,16 @@ describe('a reminder of a task for several people', { timeout: 20_000 }, () => {
 });
 
 describe('the hours a reminder goes out in', () => {
+  it('names each time once when the hours of several people move them to different ones', () => {
+    const moved = nudgeCopy.moved([
+      { name: 'Bekzod', at: 'tomorrow 08:00' },
+      { name: 'Olim', at: 'tomorrow 09:00' },
+      { name: 'Dilnoza', at: 'tomorrow 08:00' },
+    ]);
+
+    expect(moved).toBe('Bekzod and Dilnoza get it tomorrow 08:00 and Olim gets it tomorrow 09:00, as reminders go out from 8 to 21.');
+  });
+
   const sent = (local: string, zone: 'Europe/Berlin' | 'Europe/London', asked: 'Europe/Berlin' | 'Europe/London' = zone): string => {
     const [date, time] = local.split(' ') as [string, string];
     const [hour, minute] = time.split(':').map(Number) as [number, number];

@@ -679,10 +679,19 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     node.remove();
   };
 
+  /** Takes the toast that goes, or is drawn anew, off the page; a focus on it is then the offer's to place, by `left`. */
+  const giveWay = (node, away) => {
+    const { left } = node?.contains(document.activeElement) === true ? node.toast : {};
+    // Let go here: a browser drops the focus of an inert node only later.
+    if (left !== undefined) document.activeElement.blur();
+    away();
+    left?.();
+  };
+
   const drawToast = () => {
     const shown = toastslot.firstElementChild;
     root.classList.toggle('toasted', toast !== null);
-    if (toast === null) return void retire(shown);
+    if (toast === null) return void giveWay(shown, () => retire(shown));
     seatToast();
     const stays = shown !== null && !shown.classList.contains('leaving') && shown.toast.plain === toast.plain && shown.toast.done === toast.done && shown.toast.alert === toast.alert && shown.toast.stays === toast.stays && shown.toast.act?.label === toast.act?.label;
     if (stays && shown.toast === toast) return;
@@ -715,7 +724,7 @@ export function navigation({ root, store, avatar, ctx, reduced, current, show, s
     node.addEventListener('focusout', (event) => {
       if (!node.contains(event.relatedTarget)) freeToast('focus');
     });
-    toastslot.replaceChildren(node);
+    giveWay(shown, () => toastslot.replaceChildren(node));
     void animate(node, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], 200);
   };
 

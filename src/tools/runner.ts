@@ -2299,6 +2299,11 @@ export class ToolRunner {
       const asked = (await this.askedReminders(context)).filter(
         (row) => (wanted.length >= 4 && row.id.startsWith(wanted)) || `${row.identifier} ${row.title} ${row.name}`.toLowerCase().includes(wanted),
       );
+      // One of each kind could be either: an id of a chat reminder alone says which.
+      if (asked.length > 0 && matches.length > 0 && exact.length === 0) {
+        const both = [...matches.slice(0, 5).map((reminder) => `${shortReminderId(reminder)} "${truncate(reminder.text, 40)}"`), ...asked.slice(0, 5).map((row) => `${row.id.slice(0, 8)} "${row.name}: ${row.identifier}"`)];
+        throw new ToolInputError(`Several reminders match: ${both.join('; ')}. Ask which one, or use the short id. Nothing was canceled.`);
+      }
       if (asked.length > 0 && matches.length === 0) {
         if (asked.length > 1) throw new ToolInputError(`Several task reminders match: ${asked.slice(0, 5).map((row) => `${row.id.slice(0, 8)} "${row.name}: ${row.identifier}"`).join('; ')}. Ask which one, or use the short id. Nothing was canceled.`);
         const row = asked[0]!;

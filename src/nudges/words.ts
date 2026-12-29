@@ -54,7 +54,14 @@ export const nudgeCopy = {
   already: (name: string, identifier: string, today: boolean): string =>
     today ? `${name} already has a reminder of ${identifier} today. Tomorrow morning is the next chance.` : `${name} already has a reminder of ${identifier} that day.`,
   full: (name: string, free: IsoDate | null): string => `${name} has 5 reminders that day already.${free === null ? '' : ` The next free day is ${longDay(free)}.`}`,
-  moved: (name: string, at: string): string => `${name} gets it ${at}, as reminders go out from 8 to 21.`,
+  /** One sentence for everybody whose time the hours moved, those with the same time named together. */
+  moved: (people: readonly { name: string; at: string }[]): string => {
+    const times = [...new Set(people.map(({ at }) => at))].map((at) => {
+      const names = people.filter((person) => person.at === at).map(({ name }) => name);
+      return `${joined(names)} ${names.length === 1 ? 'gets' : 'get'} it ${at}`;
+    });
+    return `${joined(times)}, as reminders go out from 8 to 21.`;
+  },
   line: (names: readonly string[], title: string, at: string): string => `Remind ${joined(names)} of ${title}, ${at}`,
   takenBack: 'Reminder taken back.',
   nothingToTakeBack: 'Nothing left to take back.',

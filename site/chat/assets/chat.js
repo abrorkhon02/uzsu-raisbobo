@@ -41,13 +41,13 @@ import { chatCalls, conversationStore } from './conversations.js?v=947e6297a1d8'
 import { threadViews } from './thread.js?v=971eb0f53334';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=20562218bd37';
 import { announcer, backSteps, pageHold } from './layers.js?v=25f450368393';
-import { DELETE_FAILED, navigation } from './menu.js?v=5512c3f7159f';
+import { DELETE_FAILED, navigation } from './menu.js?v=f1aa7c976934';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=d30f1c73a8e0';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=8c3e358715f5';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=7e413066eece';
+import { cardsView } from './cards.js?v=9c3d27ab6ac5';
 import { passOn as sendInvite } from './inviteSheet.js?v=0bd0cda8fd47';
-import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=b267e8828e97';
+import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=f1325bc62fa7';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
 import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=276b975d96b8';
@@ -610,6 +610,14 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
 
   const cardById = (id) => state.decks.flatMap((deck) => deck.items).find((item) => item.id === id);
   const changeCard = (id, change) => set({ decks: changeCards(state.decks, [id], change) });
+  /** When the Undo of each deleted card leaves the page. */
+  const undoTimers = new Map();
+  /** The Undo of a delete stands for a minute, and anew after a press that brought back only a part. */
+  const holdUndo = (id) => {
+    if (cardById(id)?.undo !== true) return;
+    globalThis.clearTimeout(undoTimers.get(id));
+    undoTimers.set(id, globalThis.setTimeout(() => changeCard(id, ({ undo: _, ...item }) => item), UNDO_HELD_MS));
+  };
   /** One call for the cards of one press; what it brings back stands on them, and the next check reads the chat again. */
   const confirm = async (ids, how) => {
     // The steps of a list card that the person left out or skipped.
@@ -621,10 +629,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // Without an answer of the server itself, the press may have run.
     const lost = reply.status === 200 || reply.status === 0 || (reply.status >= 500 && reply.body?.state !== 'busy');
     set({ decks: answeredCards(state.decks, ids, reply.status === 200 ? reply.body?.cards : undefined, lost) });
-    // The Undo of a delete stands for a minute.
-    for (const card of ids.map(cardById)) {
-      if (card?.undo === true) globalThis.setTimeout(() => changeCard(card.id, ({ undo: _, ...item }) => item), UNDO_HELD_MS);
-    }
+    for (const id of ids) holdUndo(id);
   };
   /** Takes back what a card deleted; a second tap while the first is on its way does nothing. */
   const undoCard = async (id) => {
@@ -634,7 +639,9 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const reply = await api.confirm({ undo: id });
     if (state.phase !== 'ready' || locks(reply)) return;
     mark = null;
-    set({ decks: undoneCards(state.decks, id, reply.status === 200 ? reply.body?.cards?.[0] : undefined) });
+    const result = reply.status === 200 ? reply.body?.cards?.[0] : undefined;
+    set({ decks: undoneCards(state.decks, id, result) });
+    if (result?.restored === 'part') holdUndo(id);
   };
   /**
    * Do it on one card ('own') or on those of a list ('cards'), or Cancel ('skip'). A card under way is not pressed a
@@ -1008,8 +1015,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     const voice = state.pending?.voice;
     /** Keeps the question in the thread as one to retry. */
     const fail = (patch = {}, why = {}) => set({ pending: null, failed: [...state.failed, notSent({ clientId, text, localId, pageId, reply, change, ...picked, ...why })], ...patch }, 'end');
-    /** The chat went while the call ran, and gave up the words of this question. */
-    const over = () => state.pending === null && (state.phase === 'blocked' || state.phase === 'removed');
+    /** The question was deleted, or the chat went and gave up its words, while the call ran. */
+    const over = () => deleted.has(clientId) || (state.pending === null && (state.phase === 'blocked' || state.phase === 'removed'));
     let status;
     let body;
     const cardsHad = new Set(state.decks.flatMap((deck) => deck.items.map((item) => item.id)));
@@ -1084,6 +1091,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
       // A refused follow-up loses its page context and stays as a failed message the reader can retry as a plain
       // question; only a history that refuses too locks the whole chat.
       const check = await api.history();
+      if (over()) return;
       if (check.status === 403) return set({ phase: 'blocked', pending: null });
       // A fresh client id: the server binds a retry to the page its first send named, and this retry names none.
       // A recording is heard again under that id.
@@ -1150,6 +1158,8 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     goOn();
   };
 
+  /** The sends whose question was deleted while they ran, by client id: what comes back for one of them changes nothing. */
+  const deleted = new Set();
   /** The answers that arrived for a question already taken out, by its id: Undo brings them back with it. */
   const cameAfter = new Map();
   /** What was said to a card, by the bubble of the question it is in. */
@@ -1685,6 +1695,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
         removing.add(call);
         // A turn still under way is given up with its question: the server refuses it, which is no failed send.
         if (state.pending?.localId === row.id) {
+          deleted.add(state.pending.clientId);
           const waiting = state.waiting?.stage === 'waiting' ? { waiting: { ...state.waiting, stage: 'due' } } : {};
           set({ pending: null, rows: state.rows.filter((item) => item.id !== row.id), ...waiting });
           // Read anew, so that a delete the server refuses shows the stored question again.
@@ -2869,6 +2880,16 @@ function boot() {
   };
   /** Focuses the composer's field; while that is locked, the newest question, or else a file of the tray. */
   const focusField = () => (text.disabled ? (msgs.querySelector('.mrow')?.querySelector('.me') ?? tray.querySelector('button')) : text)?.focus({ preventScroll: true });
+  /**
+   * Where the focus rests once what it stood on is gone: the field on a computer, and on a phone the chat, which calls up
+   * no keyboard. A focus that stands elsewhere on a phone, in the field with its keyboard up, stays there.
+   */
+  const restFocus = () => {
+    if (globalThis.matchMedia?.('(hover:hover) and (pointer:fine)').matches === true) focusField();
+    if (document.activeElement !== document.body) return;
+    msgs.setAttribute('tabindex', '-1');
+    msgs.focus({ preventScroll: true });
+  };
   /** The control of a question's bubble that takes focus: Retry on one that failed, else the bubble; null once it is gone or cannot be tried again now. */
   const questionNode = (id) => {
     const row = chat.state.rows.find((item) => String(item.id) === id || item.localId === id);
@@ -5502,7 +5523,7 @@ function boot() {
     // The control goes with its message: left focused, the redraw would hand the focus to the field and call up the keyboard.
     if (document.activeElement instanceof globalThis.HTMLElement) document.activeElement.blur();
     const taken = owner.takeOut(id);
-    if (row === undefined || taken === null) return;
+    if (row === undefined || taken === null) return restFocus();
     const threaded = owner.state.rows.some((item) => taken.ids.includes(item.id) && threads.of(item) !== undefined);
     const under = store
       .all()
@@ -5526,6 +5547,7 @@ function boot() {
         if (keyboard) focusTrigger(String(row.id));
         say('Restored');
       },
+      left: restFocus,
       async commit(keepalive) {
         const done = await taken.commit(keepalive);
         // A closing page shows no line, so what it could not confirm stays kept for the next opening.
@@ -5542,6 +5564,8 @@ function boot() {
     };
     if (menu === null) void offer.commit(false);
     else menu.offer(offer, keyboard);
+    // With the keyboard the focus is on Undo by now.
+    if (document.activeElement === document.body) restFocus();
   };
 
   /** Offers Undo for a message removed before it was sent; its files are given up once that ends. */
@@ -5557,8 +5581,10 @@ function boot() {
         if (byKey) (document.querySelector(back) ?? text).focus({ preventScroll: true });
         say('Restored');
       },
+      left: restFocus,
       commit: removed.commit,
     }, keyboard);
+    if (document.activeElement === document.body) restFocus();
   };
 
   /** Takes the keyboard into the thread being opened: to its way back, or to the field of one with nothing to read. */

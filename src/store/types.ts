@@ -1113,6 +1113,8 @@ export interface Store extends ReminderStore {
    * True when this call changed the row.
    */
   finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult | EndedRow): Promise<boolean>;
+  /** What the row of a card that ran keeps, written anew once Undo changed what became of its actions. Its state and times stay. */
+  replaceResult(id: string, result: EndedRow): Promise<void>;
   /** pending -> cancelled when not expired at `now`, clearing the payload, with `kept` in its place: how the card ended, and the card that took its place. True when this call changed it. */
   cancelPending(id: string, now: Date, kept?: Pick<EndedRow, 'end' | 'by'>): Promise<boolean>;
   /** pending -> expired when expired at `now`, clearing the payload; true when this call changed it. */

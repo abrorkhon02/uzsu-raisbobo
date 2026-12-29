@@ -11,7 +11,7 @@ import { LinearError, refusedByLinear, type Authorize, type LinearClient, type L
 import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerChange, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
 import type { Nudges } from '../nudges/service';
-import { takeBackKeyboard } from '../nudges/words';
+import { takeBackKeyboard, when } from '../nudges/words';
 import { questionRole } from '../questions/roles';
 import { dailyQuestions, mayAsk } from '../questions/rules';
 import type { QuestionFile } from '../questions/types';
@@ -104,7 +104,7 @@ import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboar
 import type { BriefFacts } from '../skills/briefRoutine';
 import { saveRoutine } from '../skills/saveRoutine';
 import type { Routine } from '../skills/types';
-import { builtResults, cardEnd, finishKeeping, keptResults, mayHaveLanded, pressedEnd, REPLACED, replacedBy, storedEnd, wasReplaced, WriteStands, type CardEnd, type CardResult, type EndedRow } from './cardEnd';
+import { builtResults, cardEnd, finishKeeping, keptResults, mayHaveLanded, pressedEnd, REPLACED, replacedBy, restoredBy, storedEnd, wasReplaced, WriteStands, type CardEnd, type CardResult, type EndedRow } from './cardEnd';
 import { judgeCard } from './confirmCards';
 import { chatDeletion, type ChatDeletion, type ChatDeletionDeps, type DeleteAsked, type DeleteDraft, type DeletedCard } from './taskDeleteCard';
 import type { ReplyMeans } from '../tools/definitions';
@@ -556,6 +556,8 @@ export interface LeftCard extends Pick<OpenCard, 'id' | 'messageId' | 'kind'> {
   replaced?: true;
   /** That card; absent when its row does not name it. */
   replacedBy?: string;
+  /** Of a card that deleted tasks: Undo brought back all of them, or a part. */
+  restored?: 'all' | 'part';
   /** One per action that was not left out; only for someone who may see an open card of this kind now and to whom the chats the card was drawn from are open, and absent when the run told none. */
   results?: CardResult[];
 }
@@ -1209,7 +1211,7 @@ export class ActionService {
     // A card past its time reads as expired before the sweep has ended it.
     const endOf = (row: PendingAction): CardEnd | null => (row.state === 'pending' && row.expiresAt <= now ? cardEnd({ state: 'expired' }) : storedEnd(row));
     const left = (row: ListedCard, state: CardEnd, told: { results?: CardResult[] } = {}): LeftCard[] =>
-      row.cardMessageId === null ? [] : [{ id: row.id, messageId: row.cardMessageId, kind: row.kind, state, ...replacement(row), ...told }];
+      row.cardMessageId === null ? [] : [{ id: row.id, messageId: row.cardMessageId, kind: row.kind, state, ...replacement(row), ...restoredBy(row), ...told }];
     const resultsFor = async (row: ListedCard, proven: ReaderTier): Promise<{ results?: CardResult[] }> => {
       const told = this.toldResults(row, proven);
       return told.results === undefined || (await judge(row.origins)) === 'open' ? told : {};
@@ -1423,8 +1425,19 @@ export class ActionService {
     const card = await this.deletions?.restore(row.telegramUserId, row.id);
     // Another press took it first, or its minute ran out while this one waited.
     if (!card) return 'expired';
-    await this.editCard(row, deletedPayload(card), 'done');
-    return card.outcomes.some(({ state }) => state === 'kept') ? 'failed' : 'done';
+    const payload = deletedPayload(card);
+    const missed = card.outcomes.some(({ state }) => state === 'kept' || state === 'restored_parts');
+    // Kept on the row before the card edit, so that the app says it too.
+    if (card.outcomes.some(({ state }) => state === 'restored' || state === 'restored_parts')) await this.keepRestored(row, payload, missed ? 'part' : 'all');
+    await this.editCard(row, payload, 'done');
+    return missed ? 'failed' : 'done';
+  }
+
+  private async keepRestored(row: PendingAction, payload: DeletePayload, restored: 'all' | 'part'): Promise<void> {
+    const { clock, logger, store } = this.options;
+    const end = storedEnd(row) ?? 'done';
+    const results = builtResults(logger, () => cardResults(payload, { end, outcome: 'done' }, berlinDate(clock())));
+    await this.quietly('result_keep_failed', () => store.replaceResult(row.id, { end, restored, ...(results === null ? {} : { results }) }));
   }
 
   private async dropUndoButton(chatId: number, messageId: number): Promise<void> {
@@ -1593,6 +1606,7 @@ export class ActionService {
         if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
         if (result.note !== undefined) note = result.note;
         if (payload.kind === 'save_routine' && result.nextAt !== undefined) payload = { ...payload, nextAt: result.nextAt.toISOString() };
+        if (payload.kind === 'remind_task' && result.when !== undefined) payload = { ...payload, when: result.when };
         if (isInviteCard(payload) && result.endsAt !== undefined) payload = { ...payload, endsAt: result.endsAt.toISOString() };
         share = result.share;
         note = foundNote(payload, ids, result) ?? note;
@@ -1896,7 +1910,12 @@ export class ActionService {
     const told = 'refused' in made ? [made.refused] : made.notes.filter((note) => !(payload.notes ?? []).includes(note));
     if (told.length > 0) await api.sendMessage(row.telegramUserId, told.join('\n')).catch((error: unknown) => logError(logger, error, 'nudge_notice_failed'));
     if ('refused' in made || made.rows.every(({ state }) => state === 'dropped')) throw new NudgeRejection();
-    return { identifier: payload.identifier, note: made.rows.some(({ state }) => state === 'waiting') ? 'nudge_waiting' : 'nudge_sent' };
+    const waiting = made.rows.filter(({ state }) => state === 'waiting');
+    // What the card says of one that waits: when it really goes, which the press may have moved.
+    const now = this.options.clock();
+    const [later] = waiting.map(({ dueAt }) => dueAt).filter((dueAt) => dueAt > now).sort((a, b) => a.getTime() - b.getTime());
+    const goes = later === undefined ? {} : { when: when(later, now, await nudges.zone(row.telegramUserId)) };
+    return { identifier: payload.identifier, note: waiting.length > 0 ? 'nudge_waiting' : 'nudge_sent', ...goes };
   }
 
   /** Stores the idea of a card for the developer, as sent from the chat of the card. */

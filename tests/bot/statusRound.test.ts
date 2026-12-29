@@ -946,6 +946,21 @@ describe('two workspaces sharing the team key OPS', () => {
     expect(posted).not.toContain('IT:OPS-12');
   });
 
+  it('shows the bare numbers on the card that waits for a yes, and on that card once it has run out', async () => {
+    const target = await sharedHarness();
+    target.model.script(tool('list_issues', {}), tool('status_round', { issues: ['IT:OPS-12', 'OPS:OPS-12'] }), text('Confirm the card.'));
+    await target.send(topicText(TG.amina, GROUP_ID, ASK_TOPIC, `${BOT_MENTION} ask for status`));
+    const card = target.tg.cardsIn(GROUP_ID).at(-1)!;
+
+    expect(card.text).toBe('Ask for a status?\n\nOPS-12 it task\nOPS-12 ops task\nEach assignee is asked in the topic of their team.');
+
+    // Pressed a day late, when the card has run out.
+    target.now.value = new Date(target.now.value.getTime() + 24 * 60 * 60 * 1000);
+    await target.press(TG.amina, card, '✅ Do it');
+
+    expect(target.tg.message(GROUP_ID, card.messageId).text).toBe('OPS-12, OPS-12: ⏳ Not confirmed in time, nothing changed.');
+  });
+
   it('cuts an officer report by team id, so the other workspace OPS issue stays hidden', async () => {
     const target = await sharedHarness();
     await seedAsk(target, { messageId: 500, personTelegramId: TG.amina.id, issueIdentifiers: ['IT:OPS-12', 'OPS:OPS-12'] });

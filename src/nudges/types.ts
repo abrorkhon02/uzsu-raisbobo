@@ -47,8 +47,10 @@ export interface NudgeStore {
   due(now: Date): Promise<Nudge[]>;
   /** Waiting to claimed; false when it is no longer waiting. Only one caller sends. */
   claim(id: string): Promise<boolean>;
-  /** Ends a claim, or drops a waiting one. */
-  settle(id: string, state: 'waiting' | 'sent' | 'dropped', reason?: NudgeDropReason): Promise<void>;
+  /** Ends a claim, or drops a waiting one; false when it is neither, as after it was taken back. */
+  settle(id: string, state: 'waiting' | 'sent' | 'dropped', reason?: NudgeDropReason): Promise<boolean>;
+  /** Gives a waiting reminder another day and time. */
+  move(id: string, day: IsoDate, dueAt: Date): Promise<void>;
   /** The asker's waiting reminders, soonest first. */
   listWaiting(askerId: number): Promise<Nudge[]>;
   /** All reminders of one batch of the asker. */

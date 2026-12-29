@@ -1718,6 +1718,10 @@ except the list, which takes the known one:
   keeps the id of the answer it names and no quote. A send still running for
   a removed question stores nothing and gets the common 403, and so does a retry of
   a send whose question or answer was removed.
+- A press that takes a message off the page never leaves the focus on the page
+  itself: it goes to the message field on a computer, and on a phone to the chat,
+  which calls up no keyboard. So it does when the line with Undo is closed. By
+  keyboard it goes to Undo first.
 - Telegram is never changed: a message removed from the main chat stays in the
   Telegram chat, only the Mini App and Rais's memory lose it. A confirmation card
   stays a message of the main chat after its question or conversation is gone, and
@@ -1779,7 +1783,7 @@ tokens.
 | The arrow beside the empty field, once nothing runs | is sent |
 | Another message is sent before it goes | takes it as a new line. The new one stays in the field when both hold a quote, when they name different answer pages, when files would join a follow-up to an answer page, past 4000 characters, or when either is a recording |
 | The pencil | returns to the composer with its quote and files, ahead of what is typed there. It stays when both hold a quote or the text has no room. A recording has no pencil |
-| The x | is gone, with Undo; its files are given up when the offer ends. After Undo it waits again while the answer still runs, else it is "Not sent". By finger or mouse neither the x nor Undo moves the focus; by keyboard it goes to Undo and then to the x of the row that is back |
+| The x | is gone, with Undo; its files are given up when the offer ends. After Undo it waits again while the answer still runs, else it is "Not sent". By finger or mouse a keyboard that is up stays up; otherwise the focus goes to the message field on a computer and to the chat on a phone, where Undo leaves it. By keyboard it goes to Undo and then to the x of the row that is back |
 | A file still goes up at its turn | is in the thread and waits for the upload |
 | A file is refused | loses that file and stays as "Not sent" |
 | The daily limit at its turn | returns to an empty field with the notice; with text in the field, in a conversation that is not open, or as a recording it stays as "Not sent" |
@@ -2988,6 +2992,8 @@ another. `src/services/taskDeleteCard.ts` holds what the chat adds.
 - The press counts and runs each task alone, and the card names what became of each. It then offers Undo for one minute,
   in Telegram and in the app; in the app `POST /api/chat/confirm` with `{ initData, undo: id }` takes the card back, for
   its asker alone. The hold is in memory and ends with the process.
+- An Undo that brought back only a part says so and keeps Undo, its minute anew. The card's row keeps what came back, so
+  the app also shows an Undo pressed in Telegram.
 
 `create_issue`, `set_due_date`, `update_issue` and the steps of `linear_batch` set no due date before today, a Berlin
 day (`dueDateFor` in `src/tools/dueDates.ts`). A past day becomes the same day of the next year when that one is still
@@ -4805,11 +4811,9 @@ converter (see "Answer format").
     nobody off a list.
   - A position that somebody above ended takes the person off every list of that
     country, though the file still names them. The owner stays.
-  - The member lists stand for everybody without such a position. A position read in
-    from the files also leaves them as they are where they say what it cannot: a person
-    on `leadershipFor` or in a department of no known team, a leader of the files
-    listed in a department, and a group of the country that does not list somebody
-    whom another one does.
+  - The member lists stand for everybody without such a position, and win over a
+    position read in from the files: one moves nobody whom a list of that country
+    names anywhere. Only a confirmed claim or an ended position moves them.
   - A confirmation or an end counts at once. The Linear address of somebody who is not
     in `people.json` is matched as the daily run matches it, and read again every
     minute; boards follow at the next poll. An address that the register entry holds
@@ -5030,7 +5034,9 @@ in the app (`Now`, `Tomorrow 9:00` or a chosen time).
   gets at most 5 asked reminders a day; the next free day is named.
 - Time: now, or a date and time on the asker's clock (Berlin or London), at most
   60 days ahead. It goes out from 8:00 to 21:00 of the receiver's country,
-  otherwise at the next 8:00, which the card says.
+  otherwise at the next 8:00, which the card says, in one sentence for everybody
+  it moves. One already due still goes up to 21:10; after that it moves to the
+  next 8:00 and is not late for it.
 - Refused at once, with no card: nobody assigned, never started Rais, task done
   or cancelled, reminders paused, stopped or put off by the person.
 - A task for several people reminds everybody of their own part, or those named.

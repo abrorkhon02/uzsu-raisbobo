@@ -64,6 +64,29 @@ describe('what a press of a card can answer', () => {
     expect([page.text(), page.kard().querySelectorAll('button').map((node) => node.textContent)]).toEqual(['Task restored', []]);
   });
 
+  it('says that Undo brought back only a part and keeps Undo, and shows all of it back once it was taken back in Telegram', async () => {
+    const server = world([deletion]);
+    server.confirm = (body) => ok({ cards: [{ id: 'gone', ...('undo' in body ? { state: 'failed', restored: 'part', undo: true } : { state: 'done', undo: true }) }] });
+    const page = await oneByOne(server);
+    const offered = (): string[] => page.kard().querySelectorAll('button').map((node) => node.textContent);
+
+    await page.tap('Delete');
+    await settled();
+    await pass(30_000);
+    await page.press('Undo');
+    await settled();
+
+    expect([page.text(), offered()]).toEqual(['Restored, but not every partUndo', ['Undo']]);
+    // The minute runs from the press that brought a part back.
+    await pass(40_000);
+    expect(offered()).toEqual(['Undo']);
+
+    server.end('gone', 'done', { restored: 'all' });
+    await checked();
+
+    expect([page.text(), offered()]).toEqual(['Task restored', []]);
+  });
+
   it('takes the Undo of a deleted task away after its minute', async () => {
     const server = world([deletion]);
     server.confirm = () => ok({ cards: [{ id: 'gone', state: 'done', undo: true }] });

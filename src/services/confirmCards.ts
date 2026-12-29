@@ -8,7 +8,7 @@ import type { PendingAction, Store } from '../store/types';
 import { MAX_BATCH_CARD_STEPS, MAX_MEMBER_BATCH_CARD_STEPS } from '../tools/definitions';
 import { asksWhichYes, missingNames, namesSteps, parsePayload, runsWithOthers } from '../tools/actions';
 import type { ActionService, PressResult } from './actions';
-import { storedEnd, type CardEnd } from './cardEnd';
+import { restoredBy, storedEnd, type CardEnd } from './cardEnd';
 
 export interface ConfirmDeps {
   actions: Pick<ActionService, 'press' | 'undoable'>;
@@ -45,6 +45,8 @@ export interface ConfirmedCard {
   half?: { identifier: string; missing: string[] };
   /** On a card that deleted tasks: they may be taken back for a minute. */
   undo?: true;
+  /** On such a card after Undo brought back only a part. */
+  restored?: 'part';
 }
 
 /** What a waiting card has made of a task for several people, once a run could not make all of it. */
@@ -132,7 +134,8 @@ async function undoCard({ actions, store, lock, logger }: ConfirmDeps, userId: n
     const { after } = await actions.press({ fromId: userId, chatId: row.chatId, messageId: row.cardMessageId, choice: 'un', id });
     if (after === undefined) return { state: 'refused' };
     const end = await lock.run(`action:${id}`, after);
-    return { state: end === 'again' || end === 'told' || !end ? 'expired' : end, ...(actions.undoable(id) ? { undo: true as const } : {}) };
+    const { restored } = restoredBy(await store.getPending(id));
+    return { state: end === 'again' || end === 'told' || !end ? 'expired' : end, ...(restored === 'part' ? { restored } : {}), ...(actions.undoable(id) ? { undo: true as const } : {}) };
   } catch (error) {
     logError(logger, error, 'undo_card_failed');
     return { state: 'unconfirmed' };

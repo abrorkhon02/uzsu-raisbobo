@@ -35,9 +35,8 @@ export function countryOfGroup({ boards }: Pick<TaskGroup, 'boards'>): Workspace
 }
 
 /**
- * The lists stand for somebody with no position in the country. A position somebody above ended takes their names off them.
- * A position read in from the files leaves what it cannot say: the leadership list, a department of no known team, a
- * leader listed in a department, and which of the groups of a country lists somebody.
+ * The lists stand for somebody with no position in the country, and win over positions read in from the files: those move
+ * nobody whom a list of that country names anywhere. A confirmed claim does, and so does a position somebody above ended.
  */
 function placedGroup(group: TaskGroup, all: readonly TaskGroup[], holders: readonly PlacedHolder[]): TaskGroup {
   const country = countryOfGroup(group);
@@ -45,19 +44,16 @@ function placedGroup(group: TaskGroup, all: readonly TaskGroup[], holders: reado
   const departments = group.departments.map((department) => ({ ...department, members: [...department.members] }));
   let leadershipFor = [...group.leadershipFor];
   for (const holder of holders) {
-    const positions = placing(holder, country);
+    const held = placing(holder, country);
     const removed = holder.removed.includes(country);
-    if (positions.length === 0 && !removed) continue;
     const theirs = (email: string): boolean => holder.emails.includes(email.toLowerCase());
+    const names = (other: TaskGroup): boolean => other.leadershipFor.some(theirs) || other.departments.some(({ members }) => members.some(theirs));
+    const named = !removed && all.some((other) => countryOfGroup(other) === country && names(other));
+    const positions = named ? held.filter(({ source }) => source === 'claim') : held;
+    if (positions.length === 0 && !removed) continue;
     const listed = departments.filter(({ members }) => members.some(theirs));
     const best = positions.find(({ rank, team }) => rank === 'leadership' || departments.some((department) => teamOf(department) === team));
-    const fromFiles = positions.every(({ source }) => source === 'files');
-    if (!removed && best === undefined && fromFiles) continue;
-    if (!removed && best?.source === 'files') {
-      if (leadershipFor.some(theirs) || listed.some((department) => teamOf(department) === null) || (best.rank === 'leadership' && listed.length > 0)) continue;
-      const names = (other: TaskGroup): boolean => other.leadershipFor.some(theirs) || other.departments.some(({ members }) => members.some(theirs));
-      if (!names(group) && all.some((other) => countryOfGroup(other) === country && names(other))) continue;
-    }
+    if (!removed && best === undefined && positions.every(({ source }) => source === 'files')) continue;
     for (const department of departments) department.members = department.members.filter((email) => !theirs(email));
     leadershipFor = leadershipFor.filter((email) => !theirs(email));
     if (best === undefined) continue;
