@@ -153,6 +153,9 @@ describe('what the app shows of positions', () => {
     await decide(started, LENA, { id, version: 1, choice: 'confirm' });
     expect(await shown(started, CLAIMANT)).toEqual({ own: { state: 'confirmed', place: 'Finance officer · Germany', by: { name: 'Lena Weber', role: 'Leadership' }, at, adjusted: false }, cards: [], ask: false });
 
+    // Read in from the files at the start: nobody confirmed it, so the page has no news to show.
+    expect((await shown(started, LENA)).own).toMatchObject({ state: 'confirmed', by: null, at: null });
+
     // A leadership of Germany is confirmed from outside it, which the role says.
     await started.h.app.positionService.sent(OTHER.id, { fullName: 'Lola N', email: 'lola@uzsu.example', position: 'Deputy', username: null }, { country: 'DE', team: null, rank: 'leadership', title: 'Deputy' });
     await started.h.app.idle();
