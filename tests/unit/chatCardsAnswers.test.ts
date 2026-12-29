@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { card, cardsNamed, checked, fakeClock, ok, pass, settled, world, type CardPage, type Result, type World, oneByOne } from '../helpers/cardWorld';
+import { card, cardsNamed, checked, fakeClock, item, ok, pass, settled, world, type CardPage, type Result, type World, oneByOne } from '../helpers/cardWorld';
 import type { Reply } from '../helpers/miniApp';
 
 fakeClock();
@@ -45,6 +45,37 @@ describe('what a press of a card can answer', () => {
 
     const written = page.doc.body.querySelectorAll('a, button, input').flatMap((node) => [node.getAttribute('href'), node.getAttribute('data-id'), node.getAttribute('value')]);
     expect([opened, [page.doc.body.textContent, ...written].filter((held) => held?.includes('secret-code'))]).toEqual([[share], []]);
+  });
+
+  const deletion = card('gone', 3, { kind: 'delete_tasks', doAll: false, title: 'Delete "Order the banners"?', items: [item('Delete "Order the banners"?', { what: 'Delete in Linear' })] });
+
+  it('asks Delete or Cancel on a card that deletes a task, then offers Undo for a minute', async () => {
+    const server = world([deletion]);
+    server.confirm = (body) => ok({ cards: [{ id: 'gone', state: 'done', ...('undo' in body ? {} : { undo: true }) }] });
+    const page = await oneByOne(server);
+    expect(controls(page).filter(Boolean)).toEqual(['Delete', 'Cancel']);
+
+    await page.tap('Delete');
+    await settled();
+    await page.press('Undo');
+    await settled();
+
+    expect(page.calls()).toEqual([{ own: 'gone' }, { undo: 'gone' }]);
+    expect([page.text(), page.kard().querySelectorAll('button').map((node) => node.textContent)]).toEqual(['Task restored', []]);
+  });
+
+  it('takes the Undo of a deleted task away after its minute', async () => {
+    const server = world([deletion]);
+    server.confirm = () => ok({ cards: [{ id: 'gone', state: 'done', undo: true }] });
+    const page = await oneByOne(server);
+    const offered = (): string[] => page.kard().querySelectorAll('button').map((node) => node.textContent);
+
+    await page.tap('Delete');
+    await settled();
+    expect(offered()).toEqual(['Undo']);
+    await pass(55_000);
+
+    expect([offered(), page.text()]).toEqual([[], 'Task deleted']);
   });
 
   it('tells the reader to press in Telegram for a refused saved fact', async () => {

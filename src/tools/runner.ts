@@ -75,6 +75,7 @@ import type { PeopleRefusal, PeopleRight } from '../linear/peopleRights';
 import { reasonShown, workspaceShown } from './peopleCards';
 import type { CardPerson } from './peopleSchemas';
 import { draftInvite, draftInviteChange, INVITE_FAILED, INVITE_LINK_PRIVATE_ONLY, INVITE_NOT_OWN_WORDS, POSITIONS_FAILED, POSITIONS_PRIVATE_ONLY, readPositions, type PositionToolDeps } from './positionTools';
+import { DELETE_MEANT_CANCEL, DELETE_NOT_ALLOWED, DELETE_NOT_ASKED, DELETE_PRIVATE_ONLY } from '../services/taskDeleteCard';
 import { draftPeopleCard, isCardPerson, meantPerson, namesAnother, onlyOwnWords, PEOPLE_NOT_OWN_WORDS, PEOPLE_PRIVATE_ONLY, type PeopleCall } from './peopleTools';
 import {
   inputSchemas,
@@ -427,6 +428,10 @@ const QUESTION_FAILED = 'Not proposed: the question could not be prepared. Tell 
 export const QUESTIONS_PRIVATE_ONLY = 'Not shown: questions and their answers are read and changed only in the private chat with Rais or in the app. Tell the person to ask there.';
 const QUESTIONS_FAILED = 'The questions could not be read or changed just now. Tell the person to try again later.';
 
+/** A person who says to cancel a task, in the languages of the chats, and no word of deleting it. */
+const SAYS_CANCEL = /cancel|отмен|bekor|бекор|stornier|absag/iu;
+const SAYS_DELETE = /delet|remov|trash|erase|lösch|entfern|удал|убер|o['ʻ’‘`]?chir|ўчир/iu;
+
 /** What the model hears back for a routine tool outside `mayPlanRoutines`. */
 export const ROUTINE_TURN_REFUSAL = 'Not done: routines are set only in the main private chat with Rais or in a chat of the app, and by leadership. Nothing was changed. Tell the person to ask there.';
 const ROUTINE_HOLDS_KEY = 'Not saved: a routine holds no access key of any feedback. Repeat nothing of it.';
@@ -437,8 +442,8 @@ const OWN_COUNTRY = 'Nobody can change the country of their own entry in the peo
 /** The tools that let the answer ping people; refused in a turn with a file or search results. */
 const PING_TOOLS: ReadonlySet<string> = new Set(['poll_non_voters', 'mention_people']);
 
-/** The tools whose card invites or emails people: none in a turn of a bare tag under somebody else's words. */
-const TAGGED_REFUSED: ReadonlySet<string> = new Set(['ask_people', 'change_question', 'invite_person', 'change_invite', 'linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting']);
+/** The tools whose card invites or emails people, or deletes: none in a turn of a bare tag under somebody else's words. */
+const TAGGED_REFUSED: ReadonlySet<string> = new Set(['ask_people', 'change_question', 'invite_person', 'change_invite', 'linear_invite', ...LINEAR_PEOPLE_TOOLS, 'create_meeting', 'update_meeting', 'delete_task']);
 
 /** What the model hears back for one of them. */
 export const TAGGED_TURN_REFUSAL =
@@ -1042,6 +1047,7 @@ export class ToolRunner {
       if (ROUTINE_TOOL_NAMES.has(name)) return await this.routineTool({ name, input: parsed.data } as RoutineCall, context);
       if (name === 'ask_people') return await this.askPeople(parsed.data as ToolInput<'ask_people'>, context);
       if (name === 'list_positions') return await this.listPositions(parsed.data as ToolInput<'list_positions'>, context);
+      if (name === 'delete_task') return await this.deleteTask(parsed.data as ToolInput<'delete_task'>, context);
       if (name === 'invite_person') return await this.proposeInviteLink({ name, input: parsed.data as ToolInput<'invite_person'> }, context, fileTurn);
       if (name === 'change_invite') return await this.proposeInviteLink({ name, input: parsed.data as ToolInput<'change_invite'> }, context, fileTurn);
       if (name === 'list_questions') return await this.listQuestions(parsed.data as ToolInput<'list_questions'>, context);
@@ -2442,6 +2448,26 @@ export class ToolRunner {
       return fail(drafted.refused);
     }
     return this.post(drafted.card, context);
+  }
+
+  /**
+   * delete_task: a card of its own in the private chat or the app, also when the words are clear and also when the turn
+   * read a text of others. Which tasks are meant and the right are asked of the service that deletes; the press asks again.
+   */
+  private async deleteTask(input: ToolInput<'delete_task'>, context: ToolContext): Promise<ToolOutcome> {
+    const { actions, logger } = this.options;
+    const refuse = (reason: string, message: string, line = false): ToolOutcome => {
+      logger.info({ event: 'task_delete_refused', reason }, 'no delete card');
+      return line ? { ...fail(message), fixedReply: message } : fail(message);
+    };
+    if (!inOwnPrivateChat(context)) return refuse('group', DELETE_PRIVATE_ONLY, true);
+    const said = (context.turn?.askerText ?? '').trim();
+    if (said === '') return refuse('not_asked', DELETE_NOT_ASKED);
+    if (SAYS_CANCEL.test(said) && !SAYS_DELETE.test(said)) return refuse('cancel', DELETE_MEANT_CANCEL);
+    if (context.tier !== 'exec') return refuse('not_allowed', DELETE_NOT_ALLOWED, true);
+    const draft = await actions.draftDeletion(context.asker.telegramId, { tasks: input.tasks, said, answering: context.turn?.askedBefore !== undefined });
+    if ('refused' in draft) return refuse(draft.reason, draft.refused, draft.line);
+    return this.post({ kind: 'delete_tasks', askerName: context.asker.name, tasks: draft.tasks }, context);
   }
 
   /** ask_people: the card of a question (`draftQuestion`). Everything is asked again at the press. */

@@ -371,6 +371,8 @@ export function createApp(options: AppOptions): App {
   const taskChanged = async (issueId: string): Promise<void> => reminders?.shared.update(issueId);
   const actions = new ActionService({
     taskChanged,
+    // Both are built further down, and asked only once a task is to be deleted.
+    deletion: () => ({ tasks, lock }),
     // Built further down, and asked only at a press.
     invites: { make: (userId, wish) => inviteDesk.make(userId, wish), share: (userId, id) => inviteDesk.share(userId, id), withdraw: (userId, id) => inviteDesk.withdraw(userId, id), shareOf: (place, code) => invites.shareOf(place, code) },
     questionStored: () => background(() => questions.tick()),

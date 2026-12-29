@@ -958,8 +958,9 @@ export function createChatApi(deps: ChatDeps): ChatApi {
    * The cards a call of `confirm` names: lists to run and to skip, each card once, or one card on its own, with the step
    * numbers to leave out of a card it runs, each once; null for anything else.
    */
-  const pressedCards = ({ cards, skip, own, without = {} }: Record<string, unknown>): PressedCards | null => {
+  const pressedCards = ({ cards, skip, own, undo, without = {} }: Record<string, unknown>): PressedCards | null => {
     const isId = (value: unknown): value is string => typeof value === 'string' && CARD_ID.test(value);
+    if (undo !== undefined) return isId(undo) && cards === undefined && skip === undefined && own === undefined ? { undo } : null;
     const isIds = (value: unknown): value is string[] => Array.isArray(value) && value.every(isId);
     const isSteps = (value: unknown): value is number[] =>
       Array.isArray(value) && value.length > 0 && new Set(value).size === value.length && value.every((step) => Number.isInteger(step) && step >= 1);

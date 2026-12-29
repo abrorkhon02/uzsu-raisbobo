@@ -8,7 +8,7 @@ import { commentText, shownName } from '../linear/comments';
 import { withShownLabels } from '../linear/identifier';
 import { LinearError, priorityLabel, type IssueUpdate, type FoundAfter, type LinearClient, type LinearIssue } from '../linear/types';
 import { WRITABLE_PROPERTY_TYPES } from '../notion/types';
-import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_NOTION_REMOVED_LINES, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, IDEA_SORTS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, NOTION_WRITE_TOOLS, REMINDER_REPEATS, type ToolName } from './definitions';
+import { MAX_LABEL_NAME_CHARS, MAX_MEETING_DESCRIPTION_CHARS, MAX_MEETING_INVITEES, MAX_MEETING_TITLE_CHARS, MAX_MEETING_MINUTES, MIN_MEETING_MINUTES, MAX_LABELS, MAX_NOTION_REMOVED_LINES, MAX_POLL_OPTION_CHARS, MAX_POLL_OPTIONS, MAX_POLL_QUESTION_CHARS, MAX_REMINDER_TEXT_CHARS, MAX_BATCH_CARD_STEPS, MAX_DELETE_TASKS, IDEA_SORTS, MAX_IDEA_SUMMARY_CHARS, MAX_IDEA_TITLE_CHARS, MAX_NOT_INCLUDED_CHARS, MAX_TITLE_CHARS, MIN_POLL_OPTIONS, NOTION_WRITE_TOOLS, REMINDER_REPEATS, type ToolName } from './definitions';
 import { PEOPLE_HEADERS, peopleCardLines, peoplePlaceFacts, peopleResultLines, reasonShown, workspaceShown, type PeoplePlaceResult } from './peopleCards';
 import { inviteCardSchemas, type InviteCardPayload } from './positionSchemas';
 import { isPeopleAction, peopleCardSchemas, type CardPerson, type PeoplePayload, type PeoplePlaceStep } from './peopleSchemas';
@@ -408,6 +408,30 @@ export const payloadSchema = z.discriminatedUnion('kind', [
       )
       .optional(),
   }),
+  /** Moves tasks of the asker to Linear's trash, each counted alone. */
+  z.object({
+    kind: z.literal('delete_tasks'),
+    askerName: z.string(),
+    tasks: z
+      .array(
+        z.object({
+          issueId: z.string().min(1),
+          identifier: z.string().min(1),
+          title: z.string(),
+          url: z.string().optional(),
+          /** The sub-tasks that go with it, as the card says; another number deletes nothing. */
+          subTasks: z.number().int().min(0),
+          /** Of the main task of a task for several people: whose parts go along. */
+          parts: z.array(z.string()).optional(),
+        }),
+      )
+      .min(1)
+      .max(MAX_DELETE_TASKS),
+    /** Set by the press: what became of each task, in order. */
+    outcomes: z
+      .array(z.object({ state: z.enum(['done', 'parts', 'gone', 'changed', 'limit', 'refused', 'failed', 'unsure', 'restored', 'restored_parts', 'kept']), failed: z.array(z.string()).optional() }))
+      .optional(),
+  }),
   /** Deletes a question of the asker with its answers; `text` is what was asked, to know it by. */
   z.object({ kind: z.literal('withdraw_question'), askerName: z.string(), questionId: z.uuid(), text: z.string().min(1).max(MAX_QUESTION_CHARS) }),
   z.object({
@@ -489,6 +513,37 @@ export const payloadSchema = z.discriminatedUnion('kind', [
 ]);
 
 export type ActionPayload = z.infer<typeof payloadSchema>;
+
+export type DeletePayload = Extract<ActionPayload, { kind: 'delete_tasks' }>;
+export type DeleteTarget = DeletePayload['tasks'][number];
+export type DeletionOutcome = NonNullable<DeletePayload['outcomes']>[number];
+
+/** What goes with a deleted task, in the words of the app's question: the parts by their people, then any other sub-task. */
+function goesWith({ subTasks, parts = [] }: DeleteTarget): string {
+  const others = (count: number): string => (count === 0 ? '' : count === 1 ? 'Its sub-task goes too.' : `Its ${count} sub-tasks go too.`);
+  if (parts.length === 0) return others(subTasks);
+  return [`${parts.length} ${parts.length === 1 ? 'part' : 'parts'}: ${parts.map((name) => shown(name)).join(', ')}.`, others(Math.max(0, subTasks - parts.length))].filter(Boolean).join(' ');
+}
+
+const deleteQuestion = ({ tasks }: DeletePayload): string => (tasks.length === 1 ? `Delete "${shown(tasks[0]!.title, MAX_TITLE_ON_CARD)}"?` : `Delete ${tasks.length} tasks?`);
+
+/** Why a task of a delete card is not as asked, for its line. */
+const DELETE_WORDS: Readonly<Record<DeletionOutcome['state'], string>> = {
+  done: 'Deleted',
+  parts: 'Deleted, but not every part',
+  gone: 'Already deleted',
+  changed: 'Changed meanwhile, left as it is',
+  limit: 'Daily limit of 10 deletions reached',
+  refused: 'You cannot delete this task, ask your executive',
+  failed: 'Linear did not answer, not deleted',
+  unsure: 'Couldn’t confirm, it may be deleted',
+  restored: 'Restored',
+  restored_parts: 'Restored, but not every part',
+  kept: 'Couldn’t restore it',
+};
+
+const deletionWords = ({ state, failed }: DeletionOutcome): string =>
+  failed === undefined || failed.length === 0 ? DELETE_WORDS[state] : `${DELETE_WORDS[state]} (${failed.map((name) => shown(name)).join(', ')})`;
 
 /** A linear_batch card. */
 export type BatchPayload = Extract<ActionPayload, { kind: 'linear_batch' }>;
@@ -645,6 +700,8 @@ export function payloadIdentifier(payload: ActionPayload): string | null {
     case 'meeting_update':
     case 'meeting_cancel':
       return null;
+    case 'delete_tasks':
+      return payload.tasks.length === 1 ? payload.tasks[0]!.identifier : null;
     default:
       return payload.identifier;
   }
@@ -1164,6 +1221,13 @@ function cardParts(payload: ActionPayload, today?: string, page?: BatchPage, sur
       };
     case 'withdraw_question':
       return { header: withdrawCard.header, issue: escapeHtml(textBlock(payload.text)), detail: escapeHtml(withdrawCard.note), block: null };
+    case 'delete_tasks': {
+      const [first] = payload.tasks;
+      const goes = (task: DeleteTarget): string[] => (goesWith(task) === '' ? [] : [escapeHtml(goesWith(task))]);
+      // The header names the one task, so its line is the number alone.
+      if (payload.tasks.length === 1) return { header: deleteQuestion(payload), issue: `<code>${escapeHtml(shown(first!.identifier, 32))}</code>`, detail: goes(first!).join('') || null, block: null };
+      return { header: deleteQuestion(payload), issue: payload.tasks.flatMap((task) => [issueLine(task), ...goes(task)]).join('\n'), detail: null, block: null };
+    }
     case 'invite_person':
     case 'change_invite':
       return { header: inviteHeader(payload), issue: escapeHtml(singleLine(payload.firstName)), detail: escapeHtml(inviteLines(payload, today).join('\n')), block: null };
@@ -1281,6 +1345,7 @@ export function runsWithOthers(payload: ActionPayload): boolean {
     case 'send_idea':
     case 'meeting_update':
     case 'meeting_cancel':
+    case 'delete_tasks':
       return false;
   }
 }
@@ -1423,6 +1488,8 @@ function withoutAddresses(payload: ActionPayload): ActionPayload {
     case 'linear_cancel_invite':
     case 'linear_invite':
       return payload;
+    case 'delete_tasks':
+      return { ...payload, tasks: payload.tasks.map((task) => ({ ...task, title: ruled(task.title) })) };
     case 'save_fact':
       return { ...payload, sourceChatTitle: payload.sourceChatTitle && ruled(payload.sourceChatTitle) };
     case 'forget_message':
@@ -1496,6 +1563,14 @@ function cardItem(payload: Exclude<ActionPayload, BatchPayload>, today: string, 
       return issueChangeItem(payload, { assigneeId: payload.assigneeId, assigneeName: payload.assigneeName, assigneeNameBefore: payload.assigneeNameBefore }, today);
     case 'update_issue':
       return issueChangeItem(payload, payload, today);
+    case 'delete_tasks': {
+      const [first] = payload.tasks;
+      const facts =
+        payload.tasks.length === 1
+          ? [...fact('Task', shown(first!.identifier, 32)), ...fact('With it', goesWith(first!) || null)]
+          : payload.tasks.flatMap((task) => fact(shown(task.identifier, 32), [shown(task.title, MAX_TITLE_ON_CARD), goesWith(task)].filter(Boolean).join('. ')));
+      return { what: 'Delete in Linear', title: deleteQuestion(payload), facts };
+    }
     case 'add_comment':
       return { what: 'Comment in Linear', title: singleLine(payload.title), ...textOf(commentText(payload.askerName, payload.body)), facts: fact('Task', shown(payload.identifier, 32)) };
     case 'create_issue':
@@ -1734,6 +1809,8 @@ function resultTarget(payload: ActionPayload): string {
     case 'ask_people':
     case 'withdraw_question':
       return escapeHtml(shown(payload.text, MAX_TITLE_ON_CARD));
+    case 'delete_tasks':
+      return escapeHtml(payload.tasks.map((task) => shown(task.identifier, 32)).join(', '));
     case 'invite_person':
     case 'change_invite':
       return escapeHtml(shown(payload.firstName, MAX_TITLE_ON_CARD));
@@ -1760,6 +1837,10 @@ export function cardResultText(
   if (state === 'replaced') return cardStatus.replaced;
   if (payload.kind === 'linear_batch') return batchResultText(payload, state, today, results, page);
   if (state === 'cancelled') return cardStatus.cancelled;
+  // A delete that ran says of each task what became of it.
+  if (payload.kind === 'delete_tasks' && payload.outcomes !== undefined) {
+    return payload.tasks.map((task, index) => `${escapeHtml(deletionWords(payload.outcomes![index]!))}: ${issueLine(task)}`).join('\n');
+  }
   const placed = placeResults(targets);
   // The lines name nobody, so the message of the result is headed as the card was.
   if (placed.length > 0 && isPeopleAction(payload)) return [resultTarget(payload), ...peopleResultLines(payload, placed)].join('\n');
@@ -1859,6 +1940,9 @@ export function cardResultText(
       return [meetingDone.update(escapeHtml(singleLine(payload.newTitle ?? payload.title))), ...(note === 'late' ? [meetingStatus.late] : [])].join('\n');
     case 'meeting_cancel':
       return [meetingDone.cancel(escapeHtml(singleLine(payload.title))), ...(note === 'late' ? [meetingStatus.late] : [])].join('\n');
+    // A card that ran holds what became of each task and is worded above.
+    case 'delete_tasks':
+      return `${resultTarget(payload)}: ${DELETE_WORDS.done}`;
   }
 }
 
@@ -1950,6 +2034,9 @@ export function singleIssueLink(payload: ActionPayload): { label: string; url: s
     case 'add_comment':
       ref = payload;
       break;
+    case 'delete_tasks':
+      if (payload.tasks.length === 1) ref = payload.tasks[0]!;
+      break;
     case 'linear_batch': {
       const only = payload.steps.length === 1 ? payload.steps[0] : undefined;
       if (only !== undefined && only.action !== 'create') ref = only;
@@ -2008,6 +2095,13 @@ export type CardRun =
 export function cardResults(payload: ActionPayload, run: CardRun, today: string): CardResult[] | null {
   if (payload.kind === 'forget_message') return null;
   const items = stepItems(payload, today);
+  if (payload.kind === 'delete_tasks' && payload.outcomes !== undefined) {
+    return payload.tasks.map((task, index) => {
+      const outcome = payload.outcomes![index]!;
+      const state = outcome.state === 'done' ? 'done' : outcome.state === 'unsure' ? 'unconfirmed' : 'failed';
+      return toldResult({ what: items[0]!.what, title: redactEmails(task.title), facts: [] }, state, task.identifier, null, state === 'done' ? null : deletionWords(outcome));
+    });
+  }
   if (payload.kind === 'linear_batch') {
     if (!('steps' in run)) return null;
     return payload.steps
@@ -2393,6 +2487,8 @@ export interface ExecutionResult {
   note?: CardNote;
   /** The outcome of each part of a card that has several; each is reported and audited alone. */
   targets?: TargetResult[];
+  /** What became of each task of a delete card, in order. */
+  deletions?: DeletionOutcome[];
   /** When the link of an invite stops working. */
   endsAt?: Date;
   /** A new invite to send on. It holds the code: it goes into the button and the answer of the press, and is never stored or logged. */
@@ -2615,5 +2711,7 @@ export async function executeAction(linear: LinearClient, payload: ActionPayload
     case 'invite_person':
     case 'change_invite':
       throw new Error('an invite is made by the action service, never through Linear');
+    case 'delete_tasks':
+      throw new Error('tasks are deleted by the action service, under its limit and Undo');
   }
 }

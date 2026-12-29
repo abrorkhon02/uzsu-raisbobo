@@ -45,9 +45,9 @@ import { DELETE_FAILED, navigation } from './menu.js?v=87f63b3259ec';
 import { asksElsewhere, byAge, mergeRows, placeUnsent, printed, watchChanges } from './sync.js?v=e5c2f525f7e7';
 import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer, voicePlayer, voiceRefusalLine, voiceRow } from './voice.js?v=8c3e358715f5';
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
-import { cardsView } from './cards.js?v=5802534efe90';
+import { cardsView } from './cards.js?v=3f092b49c084';
 import { passOn as sendInvite } from './inviteSheet.js?v=ac6c3f4fb115';
-import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=a027b730e2be';
+import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange, undoneCards } from './decks.js?v=ef8d280379d9';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
 import { joinWaiting, keepWaiting, keptWaiting, waitingRow } from './waiting.js?v=e891a301c013';
@@ -87,6 +87,8 @@ const NEXT_NOT_SENT = 'Next message not sent';
 const LOADING = 'Loading chat';
 const SEND_FAILED = 'Couldn’t send. Try again.';
 const CARD_NOTE = 'Rais sent the answer to your Telegram chat.';
+/** How long the page offers to take a delete back; the server holds it for a minute. */
+const UNDO_HELD_MS = 55_000;
 /** The answer of a turn that did not work, as the server words it, and the sentence of its card. */
 const FAILED_ANSWER = '⚠️ That did not work, and it is my fault. Try again in a bit.';
 const FAILED_SENTENCE = 'That did not work, and it is my fault.';
@@ -619,6 +621,20 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     // Without an answer of the server itself, the press may have run.
     const lost = reply.status === 200 || reply.status === 0 || (reply.status >= 500 && reply.body?.state !== 'busy');
     set({ decks: answeredCards(state.decks, ids, reply.status === 200 ? reply.body?.cards : undefined, lost) });
+    // The Undo of a delete stands for a minute.
+    for (const card of ids.map(cardById)) {
+      if (card?.undo === true) globalThis.setTimeout(() => changeCard(card.id, ({ undo: _, ...item }) => item), UNDO_HELD_MS);
+    }
+  };
+  /** Takes back what a card deleted; a second tap while the first is on its way does nothing. */
+  const undoCard = async (id) => {
+    const item = cardById(id);
+    if (state.phase !== 'ready' || item?.undo !== true || item.undoing === true) return;
+    changeCard(id, (card) => ({ ...card, undoing: true }));
+    const reply = await api.confirm({ undo: id });
+    if (state.phase !== 'ready' || locks(reply)) return;
+    mark = null;
+    set({ decks: undoneCards(state.decks, id, reply.status === 200 ? reply.body?.cards?.[0] : undefined) });
   };
   /**
    * Do it on one card ('own') or on those of a list ('cards'), or Cancel ('skip'). A card under way is not pressed a
@@ -1673,6 +1689,7 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     askFrom,
     outcomeOf,
     press,
+    undoCard,
     leaveCard: leave,
     savedCard,
     chooseStep: pickStep,
@@ -3188,6 +3205,10 @@ function boot() {
           },
           leave: own.leaveCard,
           choose: own.chooseStep,
+          undo: (id) => {
+            void own.undoCard(id);
+            watch.hurry();
+          },
           share: (invite) => void sendInvite(invite, { webApp: globalThis.Telegram?.WebApp ?? null, pressedAt: Date.now(), tell: say }),
           seen: own.seeCard,
           change: own.changeRequest,

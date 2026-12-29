@@ -508,6 +508,7 @@ html[data-scheme="dark"] .qpop{--accent:#2f2f2f;--on-accent:#ededed;box-shadow:0
   .turn .places dt{max-width:none}
   .turn .places dt:not(:first-child),.turn .places dd.aside{margin-top:10px}
 }
+.ui .turn .btns .takeback{display:flex;align-items:center;justify-content:center;gap:var(--s2)}
 .ui .turn .yes.danger{background:var(--danger);color:var(--on-danger)}
 .turn .kard .yes.danger[aria-busy="true"]::after{border-color:var(--on-danger);border-right-color:transparent}
 /* what was chosen for a step that waits for the others */

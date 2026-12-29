@@ -209,7 +209,7 @@ export function failure(logger: Logger, error: unknown): ChatOutcome {
 }
 
 export interface TaskCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'createRights' | 'createByPerson' | 'taskChanged' | 'officers'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'logger' | 'clock' | 'tasks' | 'createRights' | 'createByPerson' | 'taskChanged' | 'officers' | 'lock'>;
   /** Counts one call of this kind by this person; false over the limit. */
   mayCall: (action: TaskAction, userId: number) => boolean;
   /** Told of a status that was moved here, so that no held undo brings an older one back. */
