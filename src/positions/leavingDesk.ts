@@ -10,6 +10,7 @@ import { sendFailure } from '../reminders/privateSend';
 import { notModified } from '../services/batchPages';
 import type { Store } from '../store/types';
 import type { PersonLeftPayload } from '../tools/positionSchemas';
+import { UNNAMED_PERSON } from './directory';
 import { endedBy, type Departure } from './departures';
 import type { GroupLeavings } from './groupLeavings';
 import { questionText } from './groupLeavingTelegram';
@@ -27,7 +28,7 @@ export const LEFT_CALLBACK = /^left:(b|a):([0-9a-f-]{36})$/;
 export const isLeftPress = (data: string | undefined): boolean => data?.startsWith(PREFIX) === true;
 
 export interface LeavingDeskDeps {
-  store: Pick<Store, 'departures' | 'leavingCards' | 'chatTitles' | 'getMemberDetails'>;
+  store: Pick<Store, 'departures' | 'leavingCards' | 'chatTitles'>;
   leaving: Pick<Leaving, 'look' | 'leave' | 'retry' | 'takeBack' | 'groupsLeft'>;
   /** Null while nobody is asked about somebody who left a group. */
   groupLeavings: () => Pick<GroupLeavings, 'answer'> | null;
@@ -37,7 +38,8 @@ export interface LeavingDeskDeps {
   access: Pick<Access, 'freshTier'>;
   memory: Pick<ChatMemory, 'recordEdit'>;
   api: Pick<Api, 'editMessageText'>;
-  nameOf: (userId: number) => Promise<string>;
+  /** What people are called, as the People page and list_positions call them. */
+  names: (userIds: readonly number[]) => Promise<ReadonlyMap<number, string>>;
   clock: Clock;
   logger: Logger;
 }
@@ -109,8 +111,10 @@ export class LeavingDesk {
   /** "Take back" or "Try again" on the card; the words for a press that did nothing. Only a card of this very person takes one. */
   async act(actor: number, cardId: string, choice: 'back' | 'again'): Promise<{ state: 'done' | 'refused'; text?: string }> {
     const { leaving, store } = this.deps;
-    const card = (await store.leavingCards()).find(({ id, telegramUserId }) => id === cardId && telegramUserId === actor);
-    if (card === undefined) return { state: 'refused', text: leavingCopy.toastRefused };
+    const card = (await store.leavingCards()).find(({ id }) => id === cardId);
+    // After two days the card is no longer kept; what stopped is tried again by asking anew.
+    if (card === undefined) return { state: 'refused', text: leavingCopy.toastGone };
+    if (card.telegramUserId !== actor) return { state: 'refused', text: leavingCopy.toastRefused };
     const { outcome } = choice === 'back' ? await leaving.takeBack(actor, card.departure) : await leaving.retry(actor, card.departure);
     await this.redraw(card.departure);
     if (outcome === 'returning' || outcome === 'going_on') return { state: 'done' };
@@ -176,11 +180,12 @@ export class LeavingDesk {
       if (found.has(`${userId} ${each}`) || (await leaving.look(actor, userId, each)).outcome !== 'under_way') continue;
       found.set(`${userId} ${each}`, { userId, country: each, places: endedBy(departure, await positions.of(userId)) });
     }
+    const names = await this.deps.names([...new Set([...found.values()].map(({ userId }) => userId))]);
     const wanted = name.toLowerCase().split(/\s+/).filter(Boolean);
     const meant: { userId: number; name: string; country: PositionCountry; place: string }[] = [];
     for (const { userId, country: each, places } of found.values()) {
       if ((country !== undefined && each !== country) || (team !== undefined && !places.some((place) => place.team === team))) continue;
-      const called = await this.name(userId);
+      const called = names.get(userId) ?? UNNAMED_PERSON;
       const words = called.toLowerCase().split(/\s+/);
       if (wanted.length > 0 && wanted.every((word) => words.includes(word))) meant.push({ userId, name: called, country: each, place: leftWords(places, each) });
     }
@@ -188,7 +193,7 @@ export class LeavingDesk {
   }
 
   async name(userId: number): Promise<string> {
-    return (await this.deps.store.getMemberDetails(userId))?.fullName ?? (await this.deps.nameOf(userId));
+    return (await this.deps.names([userId])).get(userId) ?? UNNAMED_PERSON;
   }
 
   private async show(departure: Departure): Promise<LeavingShown> {
@@ -229,10 +234,11 @@ export class LeavingDesk {
         if ((await access.freshTier(telegramUserId)).kind !== 'exec') return;
         const shown = await this.show(departure);
         const text = leavingText(shown);
-        const keyboard = new InlineKeyboard();
-        if (shown.again) keyboard.text(leavingCopy.again, `${PREFIX}a:${id}`);
-        if (shown.back) keyboard.text(leavingCopy.back, `${PREFIX}b:${id}`);
-        const written = await editHtmlMessage(api, logger, chatId, cardMessageId, text, undefined, { reply_markup: keyboard }).catch((error: unknown) => {
+        const buttons = [
+          ...(shown.again ? [InlineKeyboard.text(leavingCopy.again, `${PREFIX}a:${id}`)] : []),
+          ...(shown.back ? [InlineKeyboard.text(leavingCopy.back, `${PREFIX}b:${id}`)] : []),
+        ];
+        const written = await editHtmlMessage(api, logger, chatId, cardMessageId, text, undefined, { reply_markup: InlineKeyboard.from(buttons.length === 0 ? [] : [buttons]) }).catch((error: unknown) => {
           if (notModified(error)) return null;
           throw error;
         });

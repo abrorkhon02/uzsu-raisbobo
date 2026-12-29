@@ -6,6 +6,7 @@ import { sendFailure } from '../reminders/privateSend';
 import { escapeHtml, HTML_OPTIONS } from '../text';
 import { onlyFor } from '../pages/pageAccess';
 import type { ActionService } from '../services/actions';
+import { UNNAMED_PERSON } from './directory';
 import type { AskLeft, GroupLeavings } from './groupLeavings';
 import type { LeavingDesk } from './leavingDesk';
 import { leavingCopy } from './leavingWords';
@@ -16,7 +17,7 @@ const CALLBACK = /^gone:(l|s):([0-9a-f-]{36})$/;
 const press = (choice: 'l' | 's', id: string): string => `${PREFIX}${choice}:${id}`;
 
 /** The question about somebody by the name Rais has for them. */
-export const questionText = (name: string): string => hasLeftText(name === questionCopy.someone ? null : name);
+export const questionText = (name: string): string => hasLeftText(name === questionCopy.someone || name === UNNAMED_PERSON ? null : name);
 
 /** Sends the question about somebody who left a group. A message whose end is unknown counts as arrived, so that nobody else is asked beside them. */
 export function askLeftOver({ api, nameOf, logger }: { api: Pick<Api, 'sendMessage'>; nameOf: (userId: number) => Promise<string>; logger: Logger }): AskLeft {

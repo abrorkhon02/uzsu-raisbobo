@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 import { toolList } from '../../src/tools/definitions';
 
-// Every column of the tables of positions, invites and pictures is either something a tool takes or answers with, or is
+// Every column of the tables of positions, invites, leaving and pictures is either something a tool takes or answers with, or is
 // left out for a written reason. A new column fails here until it has one or the other.
 
 /** The column, and where the chat has it: `tool.parameter` for one a tool takes, `list_positions answer` for one it says. */
@@ -23,6 +23,9 @@ const COVERED: Record<string, string> = {
   'PositionInvite.state': 'change_invite.action',
   'PositionInvite.createdAt': 'list_positions answer',
   'PositionInvite.endsAt': 'list_positions answer',
+  'Departure.telegramId': 'person_left.name',
+  'Departure.country': 'who_left.country',
+  'Departure.createdAt': 'who_left.since',
 };
 
 const ID = 'an internal id, which no page or answer shows';
@@ -31,6 +34,8 @@ const WHEN = 'the history of a decision, which the People page does not show';
 const CARD = 'the delivery of the claim card: claims are decided on that card or in the app, never by a tool';
 const CONTACT = 'an address or username kept for the linking of accounts, which no answer shows';
 const GROUP = 'the way into a Telegram group for the joiner alone, which no tool may show';
+const PROGRESS = 'how far a leaving has come, which its card shows to whoever pressed it; who_left names nobody who was taken back';
+const LEFT_GROUP = 'the one question to whoever is above, answered on its buttons and the card behind them';
 const PICTURE = 'a picture or avatar, chosen and looked at in the app alone';
 
 const EXEMPT: Record<string, string> = {
@@ -71,6 +76,28 @@ const EXEMPT: Record<string, string> = {
   'PositionInvite.groupChat': GROUP,
   'PositionInvite.groupLink': GROUP,
   'PositionInvite.groupUntil': GROUP,
+  'Departure.id': ID,
+  'Departure.startedBy': WHO,
+  'Departure.actor': WHO,
+  'Departure.state': PROGRESS,
+  'Departure.stopped': PROGRESS,
+  'Departure.steps': PROGRESS,
+  'Departure.backSteps': PROGRESS,
+  'Departure.changedAt': PROGRESS,
+  'Departure.backBy': WHO,
+  'Departure.backAt': PROGRESS,
+  'Departure.avatar': PICTURE,
+  'Departure.photo': PICTURE,
+  'Departure.thumb': PICTURE,
+  'Departure.pictureType': PICTURE,
+  'GroupLeaving.id': ID,
+  'GroupLeaving.telegramId': LEFT_GROUP,
+  'GroupLeaving.country': LEFT_GROUP,
+  'GroupLeaving.chatId': LEFT_GROUP,
+  'GroupLeaving.leftAt': LEFT_GROUP,
+  'GroupLeaving.state': LEFT_GROUP,
+  'GroupLeaving.askedTo': LEFT_GROUP,
+  'GroupLeaving.askedAt': LEFT_GROUP,
   'PersonPicture.telegramId': ID,
   'PersonPicture.avatar': PICTURE,
   'PersonPicture.photo': PICTURE,
@@ -80,9 +107,9 @@ const EXEMPT: Record<string, string> = {
   'PersonPicture.updatedAt': PICTURE,
 };
 
-const TABLES = ['Position', 'PositionRequest', 'PositionNotice', 'PositionInvite', 'PersonPicture'];
+const TABLES = ['Position', 'PositionRequest', 'PositionNotice', 'PositionInvite', 'Departure', 'GroupLeaving', 'PersonPicture'];
 
-describe('what the chat covers of positions, invites and pictures', () => {
+describe('what the chat covers of positions, invites, leaving and pictures', () => {
   it('covers or exempts with a reason every column of their tables, and names only parameters the tools have', () => {
     const columns = Prisma.dmmf.datamodel.models
       .filter(({ name }) => TABLES.includes(name))

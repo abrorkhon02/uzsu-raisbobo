@@ -510,13 +510,35 @@ describe('the card of somebody who left, asked for in words', () => {
   it('says what ends and ends nothing, then on the press how it went, and takes it back', async () => {
     const w = await world();
     await says(w, LENA, 'person_left', { name: 'Farida' });
-    const before = [cardOf(w, LENA).text, labels(cardOf(w, LENA)), await states(w, FARIDA)];
+    const card = cardOf(w, LENA);
+    const seen = async (): Promise<unknown[]> => {
+      const { text: words, buttons } = w.h.tg.message(LENA.id, card.messageId);
+      return [words.split('\n'), buttons.map(({ text: label }) => label), await states(w, FARIDA), [...w.de.inactive]];
+    };
+    const before = await seen();
     await press(w, LENA, 'Remove Farida');
-    const after = [cardOf(w, LENA).text, labels(cardOf(w, LENA)), await states(w, FARIDA)];
-    await press(w, LENA, 'Take back');
-    const back = [cardOf(w, LENA).text, labels(cardOf(w, LENA)), await states(w, FARIDA)];
-    console.log(JSON.stringify([before, after, back], null, 1));
-    expect(before).toEqual([]);
+    const after = await seen();
+    await press(w, LENA, 'Take back', w.h.tg.message(LENA.id, card.messageId));
+    const who = ['Farida Weber', 'Finance executive · Germany', ''];
+    const hand = 'By hand: Notion; remove from Telegram group Germany exec';
+    expect(before).toEqual([
+      ['Left UzSU', '', ...who.slice(0, 2), 'Ends: Position, reminders, routines, open questions, open invites, Linear account', 'Linear: DE_EXEC_IT: Found', 'Open tasks: None', hand, 'Undo: 24 hours. Invites and questions stay closed.'],
+      ['Remove Farida', 'Cancel'],
+      ['confirmed'],
+      [],
+    ]);
+    expect(after).toEqual([
+      [...who, 'Left UzSU', 'Position: Ended', 'Reminders and routines: Off', 'Linear: DE_EXEC_IT: Suspended', 'Open tasks: None', hand, '', 'Take back until 9 Nov 2026, 13:00 Berlin'],
+      ['Take back'],
+      ['ended'],
+      ['lu-farida'],
+    ]);
+    expect(await seen()).toEqual([
+      [...who, 'Back in UzSU', 'Position: Back', 'Reminders and routines: On again', 'Linear: DE_EXEC_IT: Active again', 'Stay closed: Invites and questions'],
+      [],
+      ['confirmed'],
+      [],
+    ]);
   });
 
   it('says that plain access ends with the group, where the group alone still gives it', async () => {
@@ -525,7 +547,10 @@ describe('the card of somebody who left, asked for in words', () => {
     const officer = cardOf(w, LENA).text;
     await says(w, LENA, 'person_left', { name: 'Farida' });
     const executive = cardOf(w, LENA).text;
-    expect([officer, executive].map((said) => said.split('\n').find((line) => line.startsWith('By hand')))).toEqual([]);
+    expect([officer, executive].map((said) => said.split('\n').find((line) => line.startsWith('By hand')))).toEqual([
+      'By hand: Notion; Linear DE_EXEC_IT; remove from Telegram group Germany members (ends plain access to Rais)',
+      'By hand: Notion; remove from Telegram group Germany exec',
+    ]);
   });
 
   it('ends nothing for somebody of the same rank or of another country, nor once the right is lost', async () => {
@@ -561,7 +586,11 @@ describe('the card of somebody who left, asked for in words', () => {
     const said = await says(w, LENA, 'person_left', { name: 'Timur' });
     const cards = w.h.tg.cardsIn(LENA.id).length;
     await says(w, LENA, 'person_left', { name: 'Timur Karimov' });
-    expect([said, cards, cardOf(w, LENA).text.split('\n').includes('Timur Karimov')]).toEqual(['', 0, true]);
+    expect([said, cards, cardOf(w, LENA).text.split('\n').includes('Timur Karimov')]).toEqual([
+      '{"error":"Not proposed: more than one fits: Timur Aliev (Finance executive · Germany); Timur Karimov (Finance officer · Germany). Ask in one line which one is meant. Nothing ended."}',
+      0,
+      true,
+    ]);
   });
 
   it('shows how it stands after a stop right behind the press, and no interruption', async () => {
@@ -573,12 +602,47 @@ describe('the card of somebody who left, asked for in words', () => {
     await h.rawStore.claimPending(row!.id, h.now.value);
     await h.app.leaving.leave(LENA.id, FARIDA.id, 'DE', row!.id);
     await h.app.idle();
-    const again = await createHarness({ register, people, store: h.rawStore, world: h.tg, clock: h.now, linearClient: new WorkspaceLinearClient([{ label: 'DE_IT', client: w.de }, { label: 'UK_OPS', client: w.uk }]) });
+    const again = await createHarness({ register, people, store: h.rawStore, world: h.tg.world, clock: h.now, linearClient: new WorkspaceLinearClient([{ label: 'DE_IT', client: w.de }, { label: 'UK_OPS', client: w.uk }]) });
+    again.tg.setStatus(GROUP_ID, LENA.id, 'member');
     await again.app.positions.load();
     await again.app.recover();
     await again.app.idle();
     const card = cardOf(w, LENA);
     expect([card.text.split('\n').slice(0, 4), labels(card)]).toEqual([['Farida Weber', 'Finance executive · Germany', '', 'Left UzSU'], ['Take back']]);
+  });
+
+  it('stands as stopped when a step did not work, and Try again finishes it', async () => {
+    const w = await world();
+    await furnish(w);
+    w.h.tg.failNext('revokeChatInviteLink', 400, 'Bad Request: not enough rights');
+    await says(w, LENA, 'person_left', { name: 'Farida' });
+    await press(w, LENA, 'Remove Farida');
+    const stopped = cardOf(w, LENA);
+    const before = [stopped.text.split('\n').filter((line) => /^(Stopped|Invites|Linear|Something)/.test(line)), labels(stopped)];
+    await press(w, LENA, 'Try again');
+    const after = cardOf(w, LENA);
+    expect([before, after.text.split('\n')[3], after.text.includes('group link'), labels(after)]).toEqual([
+      [['Stopped', 'Invites: A group link still works', 'Linear: DE_EXEC_IT: Suspended', 'Something did not work. What is done stays done. Take back until 9 Nov 2026, 13:00 Berlin'], ['Try again', 'Take back']],
+      'Left UzSU',
+      false,
+      ['Take back'],
+    ]);
+  });
+
+  it('is taken back until the 24 hours are over, and not from then on', async () => {
+    const w = await world();
+    const { h } = w;
+    await says(w, LENA, 'person_left', { name: 'Farida' });
+    await press(w, LENA, 'Remove Farida');
+    const pressed = cardOf(w, LENA);
+    later(h, DAY - 1);
+    await h.app.leavingDesk.tick();
+    const before = labels(cardOf(w, LENA));
+    later(h, 1);
+    await h.app.leavingDesk.tick();
+    const over = cardOf(w, LENA);
+    await press(w, LENA, 'Take back', pressed);
+    expect([before, labels(over), over.text.includes('Take back'), h.tg.toasts.at(-1), await states(w, FARIDA)]).toEqual([['Take back'], [], false, 'The 24 hours are over', ['ended']]);
   });
 
   it('tells who left to the leadership and executives of that country alone', async () => {
@@ -587,6 +651,10 @@ describe('the card of somebody who left, asked for in words', () => {
     await h.app.leaving.leave(LENA.id, MALIKA.id, 'DE');
     await h.app.idle();
     const [toLeader, toOther, toNobody] = [await says(w, FARIDA, 'who_left', {}), await says(w, OYBEK, 'who_left', { country: 'DE' }), await says(w, OYBEK, 'who_left', {})];
-    expect([JSON.parse(toLeader), toOther, JSON.parse(toNobody)]).toEqual([]);
+    expect([JSON.parse(toLeader), toOther, JSON.parse(toNobody)]).toEqual([
+      { countries: ['DE'], since: '2026-08-10', count: 1, left: [{ name: 'Malika', place: 'Finance officer · Germany', left: '2026-11-08' }] },
+      '{"error":"Not shown: who left is for the leadership and executives of that country, and this person is neither. Tell them so in one line."}',
+      { countries: ['UK'], since: '2026-08-10', count: 0, left: [] },
+    ]);
   });
 });

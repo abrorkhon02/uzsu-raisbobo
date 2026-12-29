@@ -5,7 +5,7 @@ import type { Clock } from '../clock';
 import type { Logger } from '../logger';
 import type { AnswerRank, Store } from '../store/types';
 import { telegramUser, type TelegramUser } from '../telegramUser';
-import { cachedNames, listedPositions, peopleDirectory, personKey, type DirectorySources, type PeopleDirectory } from './directory';
+import { cachedNames, listedPositions, namesOf, peopleDirectory, personKey, type DirectorySources, type PeopleDirectory } from './directory';
 import type { LivePositions } from './live';
 import { mayDecide, standing, wasRemoved, type PositionHolder } from './rules';
 import type { Position } from './types';
@@ -52,6 +52,12 @@ export class PeopleReader {
       return userId !== viewer && (viewer === owner || (places.length > 0 && mayDecide(decider, person, places)));
     };
     return peopleDirectory({ ...this.deps, telegramName: this.telegramName }, { viewer, faces: await store.pictures.faces(), mayRemove });
+  }
+
+  /** What each of these people is called, as the page calls them. */
+  async names(ids: readonly number[]): Promise<ReadonlyMap<number, string>> {
+    const { nameOf } = await namesOf({ ...this.deps, telegramName: this.telegramName }, ids);
+    return new Map(await Promise.all(ids.map(async (userId) => [userId, await nameOf(userId)] as const)));
   }
 
   /** The accounts behind the keys of everybody on the page now. A key of nobody there is like one that never was. */

@@ -144,22 +144,30 @@ export async function listedPositions({ store, positions }: { store: Pick<Store,
   return held;
 }
 
-/** The page of everybody who is listed. */
-export async function peopleDirectory(sources: DirectorySources, { viewer, faces, mayRemove }: DirectoryRequest): Promise<PeopleDirectory> {
-  const { store, people, botToken, telegramName } = sources;
-  const held = await listedPositions(sources);
-  const ids = [...held.keys()];
+export type NameSources = Pick<DirectorySources, 'people' | 'telegramName'> & { store: Pick<Store, 'listMemberDetails' | 'findRegisterPeople'> };
+
+/** What each of these people is called wherever positions are shown: their form first, then the register, the files and Telegram. */
+export async function namesOf({ store, people, telegramName }: NameSources, ids: readonly number[]): Promise<{ proven: ReadonlyMap<number, RegisterPerson>; nameOf: (userId: number) => Promise<string> }> {
   const forms = await formsOf(store, ids);
-  const entries = ids.length === 0 ? [] : await store.findRegisterPeople({ telegramIds: ids, limit: ids.length });
+  const entries = ids.length === 0 ? [] : await store.findRegisterPeople({ telegramIds: [...ids], limit: ids.length });
   // An entry tied to the account by a username alone may be somebody else's: it names nobody.
   const proven = new Map(entries.flatMap((entry) => (entry.telegramId === null || entry.telegramIdByUsername ? [] : [[entry.telegramId, entry] as const])));
-  const roles = await store.listStructureRoles();
   const nameOf = async (userId: number): Promise<string> =>
     clean(forms.get(userId)?.fullName) ??
     clean(proven.get(userId)?.name) ??
     clean(people.byTelegramId(userId)?.name) ??
     clean(await telegramName(userId).catch(() => null)) ??
     UNNAMED_PERSON;
+  return { proven, nameOf };
+}
+
+/** The page of everybody who is listed. */
+export async function peopleDirectory(sources: DirectorySources, { viewer, faces, mayRemove }: DirectoryRequest): Promise<PeopleDirectory> {
+  const { store, botToken } = sources;
+  const held = await listedPositions(sources);
+  const ids = [...held.keys()];
+  const { proven, nameOf } = await namesOf(sources, ids);
+  const roles = await store.listStructureRoles();
 
   const listed = await Promise.all(
     [...held].map(async ([userId, positions]): Promise<DirectoryPerson> => {

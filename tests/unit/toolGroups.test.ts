@@ -35,6 +35,7 @@ describe('where every tool stands', () => {
       google_files: ['read_google_file'],
       questions: ['ask_people', 'list_questions', 'change_question'],
       invites: ['invite_person', 'change_invite'],
+      leaving: ['person_left', 'who_left'],
       code: ['ask_code'],
       about: ['whats_new'],
     };
@@ -173,6 +174,12 @@ describe('words that load a group before the first call', () => {
     ['Что ты умеешь?', ['about']],
     ['Nima qila olasan?', ['about']],
     ['Read https://docs.google.com/document/d/abc/edit', ['google_files']],
+    ['Timur has left', ['leaving']],
+    ['Remove Timur from UzSU', ['leaving']],
+    ['Who left this month?', ['leaving']],
+    ['Timur hat UzSU verlassen', ['leaving']],
+    ['Тимур ушёл из UzSU', ['leaving']],
+    ['Timur UzSUdan chiqib ketdi', ['leaving']],
   ])('%s', (question, groups) => {
     expect(groupsNamedIn(question)).toEqual(groups);
   });
@@ -193,6 +200,8 @@ describe('words that load a group before the first call', () => {
     ['OPS-12 ni menga ber'],
     ["Don't forget this"],
     ['Where is the ping pong table?'],
+    ['How many days are left until the event?'],
+    ['Has Timur left the venue key with somebody?'],
   ])('loads nothing for: %s', (question) => {
     expect(groupsNamedIn(question)).toEqual([]);
   });

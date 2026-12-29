@@ -113,4 +113,5 @@ export const COMPARE_QUESTIONS: readonly CompareQuestion[] = [
   }),
   ask('questions-ask', 'anora', 'en', 'ask_people', 'ask Jahon whether the Friday rehearsal works for him'),
   ask('invites-person', 'anora', 'en', 'invite_person', 'invite Zarina as IT officer in the UK'),
+  ask('leaving-person', 'anora', 'en', 'person_left', 'Bahrom has left UzSU'),
 ];

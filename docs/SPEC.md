@@ -2819,6 +2819,7 @@ with `defer_loading`, so they stay outside the cached prefix until a `tool_refer
 | `details` | `open_my_details`, `update_person`, `list_missing_details` |
 | `mail` | `search_mail`, `get_mail` |
 | `invites` | `invite_person`, `change_invite` |
+| `leaving` | `person_left`, `who_left` |
 | `google_files`, `code` | `read_google_file`; `ask_code` |
 | `about` | `whats_new`, and the guide Rais introduces himself from |
 
@@ -3888,8 +3889,45 @@ turn without a file, forward, quote, edit or search. The card holds no code; the
 press asks every right again, and the card then carries one button, "Share link",
 which holds the link and is nowhere else: not in the text, the stored payload,
 chat memory, logs, recaps or anything a model reads. The app gets the link in the
-answer of the press alone and keeps it in memory only. No tool confirms, adjusts
-or ends a position; setting the own position is the form.
+answer of the press alone and keeps it in memory only. No tool confirms or adjusts
+a position; setting the own position is the form. One ends through `person_left`
+alone, as the next part says.
+
+**Leaving.** Somebody above ends everything a person has in one country with one
+press (`src/positions/leaving.ts`, table `departures`). Nobody removes themselves,
+nobody removes the owner, and the last leadership of a branch is removed by the
+owner alone. The positions end at the press; then, step by step and each checked
+against the right of whoever pressed, the open claims and invites, the open
+questions (the other side is told once), the reminders and routines, the picture,
+and the Linear account of the country. With a place in another country, only the
+positions, claims, invites and the Linear account of this one end. An account that
+is not proven to be theirs is left for somebody by hand, as are the Telegram
+groups and Notion; open tasks stay with the person. A step that did not work, or
+a right that was lost, stops it until "Try again"; after a restart it goes on
+where it stood. For 24 hours whoever started it, or somebody above them, may take
+it back: positions, reminders, routines, picture and Linear come back, while claims,
+invites and questions stay closed.
+
+**The card of a leaving.** `person_left` (exec tier) posts it in the private chat,
+only on the person's own words, as for an invite; when more than one person or
+country fits, it asks which is meant. The card says what ends, what stays, what
+Linear shows, how many tasks are open ("Not known" where Linear did not say) and
+what is left to do by hand, with the groups by name. Nothing ends before "Remove";
+the press asks every right again. From then on the card shows the stored state:
+under way, stopped with "Try again", or done with "Take back" until the day is
+over. It is drawn again at every step and once a minute where something changed,
+for its owner alone and only while they are exec. It is kept for two days; after
+that `person_left` tries again what stopped. `who_left` (exec tier, private
+chat and app) names who left since a day (90 days without one), with place and
+date, in the countries the person leads or is an executive of, all of them for the
+owner and the Global leadership. Whoever was taken back is not named. Logs hold
+the action, the outcome and counts.
+
+**Somebody leaves a group.** When a person with a position leaves a Telegram group
+of their country, the nearest person above them is asked after ten minutes "Has …
+left UzSU?", once more after two days, and never again after that. Nobody is asked
+when the person is back by then. "Still here" closes the question. "Left" ends
+nothing: it opens the card above, and the press there closes the question.
 
 ## Morning brief
 
