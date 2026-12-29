@@ -581,6 +581,17 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       'Leaders and execs invite somebody by a link with their name and position, on the People page or by asking Rais.',
     ],
   },
+  {
+    id: '2026-12-29-1',
+    version: '0.50',
+    date: '2026-12-29',
+    title: 'Remind and delete by asking Rais',
+    items: [
+      'Ask Rais to remind somebody of a task, now or at a time you name.',
+      'Leaders and execs who may delete a task can also ask Rais to do it, with Undo.',
+      'Tasks and reminders follow the team you are confirmed in.',
+    ],
+  },
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;

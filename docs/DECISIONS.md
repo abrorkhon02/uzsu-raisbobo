@@ -1559,14 +1559,14 @@ Decision: the Mini App has one page of the whole structure, as a list and as a d
 Decided by: owner, from the drawings ("overall, yes"; "the map looks good to me ... a bit boring, but it does the job"; "that's good enough ... Don't need anything else"; "The members aren't aligned here properly.").
 Overrules: the centred heads of the third drawing, on the computer. The layout on the phone stays.
 Rules out: further details on a person's page.
-Status: built, 2026-12-28, not released. Status of the decision: active.
+Status: built, 2026-12-28, released 2026-12-28 (#206). Status of the decision: active.
 
 ### D-212 2026-12-28 Pictures and avatars on the People page
 Decision: a person uploads an own photo or chooses an avatar. The avatars are painted pictures of Uzbek things and renders of the cat Mosh in several poses; dogs and cats are to be added. The rules of photos (size, hidden data, who sees them, removal) stand in D-209.
 Decided by: owner ("I like the drawings", with several different pictures of Mosh, a better tea bowl and teapot and more avatars; on the 26 drawn ones "really good"; then "definitely taking astra" for the painted set, and Mosh stays the 3D renders, "great because we're using the 3D object").
 Overrules: Rais keeps no pictures, for these small pictures only; and the drawn set of 26 vector avatars.
 Rules out: generated images of Mosh.
-Status: built, 2026-12-28, not released. 38 painted pictures, with dogs and cats, and 8 of Mosh are in the app. Status of the decision: active.
+Status: built, 2026-12-28, released 2026-12-28 (#206). 38 painted pictures, with dogs and cats, and 8 of Mosh are in the app. Status of the decision: active.
 
 ### D-213 2026-12-28 Invites by a link that carries the position
 Decision: whoever stands above a place makes a link with a first name and that place, on the People page or by asking Rais in words. The person who opens it gives the rest in the form and holds the position without a further confirmation when the place is unchanged.
@@ -1580,9 +1580,51 @@ In the chat: Rais answers who holds which position and what is vacant, in the pr
 Ruled for the sheet in the app: with more than one team to choose from, Team starts empty, so that nobody is invited into the first team by mistake.
 Overrules: only the owner decides about Global places (stage 1 of D-209), for confirming too.
 Rules out for now: many invites at once, Telegram groups made by Rais, a QR code for members.
-Status: built, 2026-12-28, not released. Status of the decision: active.
+Status: built, 2026-12-28, released 2026-12-28 (#206). Status of the decision: active.
 
 ### D-214 2026-12-28 A failed load shows one reload button
 Decision: where something could not be loaded, a round button with the reload icon stands in place of the words "Try again", the same everywhere in the app; the words stay as its name for screen readers.
 Decided by: owner, on a picture of the old button ("reload icon btn is enough").
-Status: built, 2026-12-28, not released. Status of the decision: active.
+Status: built, 2026-12-28, released 2026-12-28 (#206). Status of the decision: active.
+
+### D-215 2026-12-29 Asking somebody about a task
+Decision: "Remind Malika about OPS-12 tomorrow at ten" and Remind on the page of a task send the assignee one private line from Rais with the task. Builds D-203 A.
+Decided by: owner (reminders on tasks approved with D-203); the numbers below are rulings.
+- One a day per task and person, at most five asked ones a day per receiver, never to somebody above the asker, at most 60 days ahead. A pause of the receiver holds.
+- Sent from 8 to 21 of the receiver's time. One due at the very end goes until 21:10, else at 8 the next morning, and the card says when.
+- A waiting one can be taken back; the receiver is then never written to.
+Status: built, 2026-12-29, not released. Status of the decision: active.
+
+### D-216 2026-12-29 Deleting tasks by writing to Rais
+Decision: whoever may delete a task in the app (D-197) can also ask Rais for it in the own private chat. Extends D-197.
+- One card names the task, its sub-tasks and whose parts go; the press checks the right and the number of sub-tasks again.
+- Undo stands on the card for a minute; one that brought back only a part says so and can be pressed again. A restart ends it; Linear keeps deleted tasks for 30 days.
+- Nobody else gets a card: the answer is one fixed line.
+Status: built, 2026-12-29, not released. Status of the decision: active.
+
+### D-217 2026-12-29 Teams come from confirmed positions
+Decision: tasks, reminders and status posts find a person's team and place by their confirmed position. `config/departments.json` keeps the groups, boards and topics, and its member lists stay as the fallback.
+Decided by: owner ("I can't be backfilling all the data all the time myself.").
+- The lists win over positions read in from the files; only a claim somebody confirmed, or a position somebody above ended, moves a person. So nobody moves at the start.
+- A place shows and never gives a right. A Global position puts nobody into a branch.
+Overrules: the member lists as the source for people with a confirmed position.
+Status: built, 2026-12-29, not released. Status of the decision: active.
+
+### D-218 2026-12-29 Rais sends his stickers himself
+Decision: Rais sends one of his own stickers, silently and after the words, at fixed moments: the last open task of the week, the third task of a day, the first greeting of a newly confirmed person.
+Decided by: owner (best animations become animated stickers; Rais sends them); moments and limits are rulings.
+- At most one a day per chat and per person, never for an overdue task, never in an answer. Finishing on a card or in the app sends none.
+- Each person switches them off in Settings or by telling Rais, who reads and sets the asker's own switch only.
+- Without `config/stickers.json` nothing is sent and nothing is offered. The pack is published after the owner has seen it.
+Status: built, 2026-12-29, off until the pack exists. Status of the decision: active.
+
+### D-219 2026-12-29 Reading first, then a card
+Decision: once tasks, projects or mail that others wrote were read for an answer, asking for a status and forgetting a message wait on a card, and a routine is not stopped in that turn.
+Reason: words of others could otherwise start something nobody asked for.
+Status: built, 2026-12-29, not released. Status of the decision: active.
+
+### D-220 2026-12-29 "Confirmed" is news, not a standing card
+Decision: a position somebody confirmed is shown to its holder in one opening of the app, at most for a day. One read in from the files shows no card.
+Reason: reported by the owner as a bug ("why is this leadership confirmed stuck there?"); the rule itself is a ruling.
+Overrules: the card for a whole day of D-209.
+Status: built, 2026-12-29, not released. Status of the decision: active.
