@@ -2193,6 +2193,26 @@ button.pgtogarrow::after{content:"";position:absolute;inset:-8px}
 .ui .turn .kard.leave .pbtns button{flex:1 1 calc(50% - var(--s2));min-width:fit-content;height:auto;min-height:44px;padding-block:6px;white-space:normal}
 .turn .lundo{margin:var(--s2) 0 0;color:var(--muted);font:400 13px/18px var(--sans);text-align:center}
 .turn .kard.pcard:focus:not(:focus-visible){outline:0}
+/* The sheets of somebody who leaves: the card without a box of its own, and the hand-over of their tasks. */
+.sheet.leaver .sk-body{padding-bottom:var(--s4)}
+.ui .leavesheet .leaverow{margin:0;padding:0}
+.ui .leavesheet .kard.pcard{padding:0;background:none;box-shadow:none}
+.lvplaces{display:grid;gap:var(--s2)}
+.ui .lvplaces .mb{height:48px;border-radius:24px}
+.lvsaid{margin:var(--s2) 0;color:var(--danger);font:400 15px/22px var(--sans);text-align:center}
+.lvtasks{margin:0;padding:0;list-style:none}
+.lvtask{display:flex;align-items:flex-start;gap:12px;padding:var(--s3) 0}
+.lvtask+.lvtask{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent)}
+.lvtask>.tkmark{margin-top:0}
+.lvtask .tkline{margin-bottom:var(--s2)}
+.lvres{display:flex;align-items:center;gap:6px;margin:var(--s2) 0 0;color:var(--danger);font:400 14px/20px var(--sans)}
+.lvres[hidden],.lvall[hidden]{display:none}
+.lvres.done{margin-top:0;color:var(--muted)}
+.lvres svg{flex:none}
+.handsheet .primary[aria-busy="true"]{color:transparent;cursor:default;opacity:1}
+.handsheet .primary[aria-busy="true"]::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;border:2px solid var(--on-accent);border-right-color:transparent;animation:turn .8s linear infinite}
+.handsheet .rempty{min-height:0;padding:var(--s4) 0}
+@media (prefers-reduced-motion:reduce){.handsheet .primary[aria-busy="true"]::after{animation:none}}
 .ui .turn .kard .ktitle{margin:0 0 14px;font:650 17px/22px var(--sans)}
 .ph-head{display:flex;align-items:center;gap:12px;min-width:0}
 .pcard .ph-head+.ph-head{margin-top:var(--s3)}

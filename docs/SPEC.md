@@ -3850,7 +3850,8 @@ error class. Never a name, email, position or question text.
 
 Who holds which position is kept in Rais (D-209, D-211 to D-213). The code is
 `src/positions/`; the calls of the app are `src/web/positionCalls.ts`,
-`peopleCalls.ts`, `pictureCalls.ts` and `inviteCalls.ts`, and the chat tools
+`peopleCalls.ts`, `leavingCalls.ts`, `pictureCalls.ts` and `inviteCalls.ts`, and
+the chat tools
 `src/tools/positionTools.ts`.
 
 **Positions.** A position is a country (DE, UK, Global), one of five teams or the
@@ -3902,7 +3903,8 @@ questions (the other side is told once), the reminders and routines, the picture
 and the Linear account of the country. With a place in another country, only the
 positions, claims, invites and the Linear account of this one end. An account that
 is not proven to be theirs is left for somebody by hand, as are the Telegram
-groups and Notion; open tasks stay with the person. A step that did not work, or
+groups and Notion; open tasks stay with the person until somebody hands them
+over. A step that did not work, or
 a right that was lost, stops it until "Try again"; after a restart it goes on
 where it stood. For 24 hours whoever started it, or somebody above them, may take
 it back: positions, reminders, routines, picture and Linear come back, while claims,
@@ -3934,6 +3936,33 @@ and "Try again" go through `leaving_act`, for exec, from the private account the
 card was posted to, with the right asked at every press. A press that ended
 nothing says why on the card. It is listed for a day after the press, other cards
 for 30 minutes.
+
+**From the People page.** The page of a person ends on a red line, "Left UzSU"
+("Left Germany" with a place elsewhere), for those alone who may end that place
+now, and never on the own page; with more than one branch in reach it reads
+"Left a branch" and the sheet asks which. The right is read when the page of the
+person is read (`leave` of `people_person`). The line opens the same card in a
+sheet (`leaving_card`, made by `LeavingDesk.draft`), which posts and ends
+nothing. "Remove" (`leaving_press`) asks the right again, posts that card into the
+private chat and presses it there, so that "Take back" is in the sheet, in the app
+chat and in Telegram. The person leaves the list and the map without a reload.
+
+**Handing over the tasks.** Once somebody is out and nothing runs by itself, the
+card carries "Hand over 3 tasks" while open ones are there (`leavingTasks.ts`;
+counted anew after a minute, "Hand over tasks" where Linear did not say). The open
+tasks are those of the accounts proven to be theirs (D-205) in the workspaces of
+that country, suspended ones included, a task in review among them. The list shows
+title, date and status, one choice of a person for all and one per task, offering
+whom the task form offers for that task. Each chosen task changes its assignee as
+an assign card does: the exec right, the write gate right before the send, the line
+in Linear and the audit row; it is left alone when it was closed, removed or moved
+meanwhile. Each says how it ended, and what failed can be sent again. A part of a
+task for several people changes alone and the other parts stay. Nothing is
+reassigned by itself. Only the owner of the card, while exec and still above the
+person, reads or hands over the list. In Telegram the button opens it in the app
+(`target=hand-<card>`). In chat, `list_issues` finds the tasks of somebody whose
+account is suspended, so that Rais can say how many are left and hand them over by
+a card of changes.
 
 **Somebody leaves a group.** When a person with a position leaves a Telegram group
 of their country, the nearest person above them is asked after ten minutes "Has …

@@ -1,0 +1,248 @@
+import { createHmac } from 'node:crypto';
+import type { Access } from '../access';
+import { berlinDate, type Clock } from '../clock';
+import { KeyedLock } from '../keyedLock';
+import { workspaceCountry } from '../linear/country';
+import { CLOSED_STATE_TYPES, LinearError, type LinearClient, type LinearIssue } from '../linear/types';
+import { logError, type Logger } from '../logger';
+import type { People } from '../people';
+import { PERSON_ISSUE_LIMIT, isAssignedTo, isRemoved, orderTasks } from '../reminders/issues';
+import type { ActionService } from '../services/actions';
+import { shownTask, statusOfState } from '../web/taskCalls';
+import { teamPeople } from '../web/taskEdits';
+import type { Departure } from './departures';
+import type { LeavingLinear } from './leavingLinear';
+import type { LeavingRights } from './leavingRights';
+import { standing } from './rules';
+import type { PositionCountry, PositionStore } from './types';
+import { firstName } from './words';
+
+// The open tasks of somebody who left, and the hand-over of them. A suspended account is found by no listing by address,
+// so each account is looked up by itself. Nothing is reassigned unless somebody chose whom for.
+
+/** How long what a card says of the open tasks is trusted before it is asked again. */
+export const TASK_COUNT_TTL_MS = 60 * 1000;
+
+export interface LeavingTasksDeps {
+  linear: LinearClient;
+  accounts: Pick<LeavingLinear, 'addresses'>;
+  rights: LeavingRights;
+  positions: PositionStore;
+  access: Pick<Access, 'freshTier'>;
+  /** The change of assignee, with the rights and the line in Linear of the press on a card. */
+  actions: Pick<ActionService, 'assignByPerson' | 'createRights'>;
+  people: People;
+  doneStateName: string;
+  /** Told of a task that was handed over, so that what a group reads of it follows. */
+  taskChanged: (issueId: string) => Promise<void>;
+  botToken: string;
+  clock: Clock;
+  logger: Logger;
+}
+
+/** One account of somebody, in one workspace of the country. */
+export interface LeftAccount {
+  id: string;
+  email: string;
+  active: boolean;
+}
+
+/** A person the task form offers; `key` names them to the page, which never gets an address. */
+export interface Offered {
+  key: string;
+  name: string;
+}
+
+export interface LeftTask {
+  id: string;
+  title: string;
+  due: string | null;
+  late: number;
+  status: string;
+  /** The keys of those this task can go to. */
+  can: string[];
+}
+
+export interface HandOverList {
+  tasks: LeftTask[];
+  people: Offered[];
+}
+
+/** `gone`: done, removed or no longer theirs. `unsure`: Linear may have done it. */
+export type Handed = 'done' | 'gone' | 'refused' | 'not_member' | 'failed' | 'unsure';
+export interface HandedTask {
+  id: string;
+  state: Handed;
+  words: string;
+}
+
+const HANDED_WORDS: Record<Exclude<Handed, 'done'>, string> = {
+  gone: 'Changed meanwhile',
+  refused: 'Not allowed',
+  not_member: 'Not in this team',
+  failed: 'Not done',
+  unsure: 'Not confirmed',
+};
+
+/** One in review still waits for somebody; only a closed or removed one does not. */
+const stillOpen = (issue: LinearIssue): boolean => !isRemoved(issue) && !CLOSED_STATE_TYPES.includes(issue.state.type);
+
+/** Whether the tasks of this departure can be handed over: the person is out, and nothing runs by itself any more. */
+export const handable = ({ state, stopped }: Pick<Departure, 'state' | 'stopped'>): boolean => state === 'left' || (state === 'leaving' && stopped !== null);
+
+export class LeavingTasks {
+  private readonly runs = new KeyedLock();
+  /** By departure and reader. */
+  private readonly counts = new Map<string, { at: number; count: number | undefined }>();
+
+  constructor(private readonly deps: LeavingTasksDeps) {}
+
+  /** The accounts of the person in the workspaces of the country, suspended ones too. Fails when Linear does not answer. */
+  async accountsOf(userId: number, country: PositionCountry): Promise<LeftAccount[]> {
+    const { linear, accounts } = this.deps;
+    const { emails } = await accounts.addresses(userId);
+    const found = new Map<string, LeftAccount>();
+    for (const workspace of (linear.workspaceLabels?.() ?? []).filter((label) => workspaceCountry(label) === country)) {
+      for (const email of emails) {
+        const account = await linear.accountByEmail(email, workspace);
+        if (account !== null && !account.app) found.set(account.id, { id: account.id, email: account.email.toLowerCase(), active: account.active });
+      }
+    }
+    return [...found.values()];
+  }
+
+  /** The accounts of somebody who left that Linear lists under no address, in every country they left. */
+  async suspendedOf(userId: number, left: readonly PositionCountry[]): Promise<string[]> {
+    const ids: string[] = [];
+    for (const country of left) ids.push(...(await this.accountsOf(userId, country)).filter(({ active }) => !active).map(({ id }) => id));
+    return ids;
+  }
+
+  /**
+   * What the card of this person says of the open tasks: how many, null when Linear did not say, and nothing for somebody
+   * who may not hand them over. The card is read every few seconds, so both are asked at most once a minute; the list and
+   * the hand-over ask the right again each time.
+   */
+  async onCard(actor: number, departure: Departure): Promise<number | null | undefined> {
+    if (!handable(departure)) return undefined;
+    const now = this.deps.clock().getTime();
+    const key = `${departure.id}:${actor}`;
+    const known = this.counts.get(key);
+    if (known !== undefined && now - known.at < TASK_COUNT_TTL_MS) return known.count;
+    try {
+      const count = (await this.may(actor, departure)) ? (await this.open(departure)).length : undefined;
+      this.counts.set(key, { at: now, count });
+      return count;
+    } catch (error) {
+      logError(this.deps.logger, error, 'departure_tasks_failed');
+      return null;
+    }
+  }
+
+  /** Has the tasks counted anew at the next look. */
+  forget(departureId: string): void {
+    for (const key of this.counts.keys()) if (key.startsWith(`${departureId}:`)) this.counts.delete(key);
+  }
+
+  /** Whether this person may still see and hand over what the departed had: above them as when it ended, and an exec now. */
+  async may(actor: number, departure: Departure): Promise<boolean> {
+    const { access, rights, positions } = this.deps;
+    if ((await access.freshTier(actor)).kind !== 'exec') return false;
+    if ((await rights.stillMay(await rights.ask(actor), departure, positions)) !== 'allowed') return false;
+    // Back in the country, their tasks are theirs again.
+    return !standing(await rights.read(departure.userId, positions)).some((position) => position.country === departure.country);
+  }
+
+  /** The open tasks and who the task form offers for each; null for somebody who may not. Fails when Linear does not answer. */
+  async list(actor: number, departure: Departure): Promise<HandOverList | null> {
+    if (!handable(departure) || !(await this.may(actor, departure))) return null;
+    const issues = await this.open(departure);
+    this.forget(departure.id);
+    const teams = await this.teamsOf(departure, issues);
+    const offered = new Map<string, string>();
+    const today = berlinDate(this.deps.clock());
+    const tasks = issues.map((issue) => {
+      const members = teams.get(issue.team.id)!;
+      for (const { key, name } of members) offered.set(key, name);
+      const { id, title, due, late, status } = shownTask(issue, today, statusOfState(issue.state, this.deps.doneStateName) ?? 'todo');
+      return { id, title, due, late, status, can: members.map(({ key }) => key) };
+    });
+    return { tasks, people: [...offered].map(([key, name]) => ({ key, name })).sort((a, b) => a.name.localeCompare(b.name)) };
+  }
+
+  /**
+   * Gives each named task to its new person, one after the other. The right and the task are read again right before each
+   * write: one that was done, removed or moved meanwhile is left alone. Null for somebody who may not.
+   */
+  async hand(actor: number, departure: Departure, picks: readonly { task: string; to: string }[]): Promise<HandedTask[] | null> {
+    return this.runs.run(departure.id, async () => {
+      if (!handable(departure) || !(await this.may(actor, departure))) return null;
+      const open = new Map((await this.open(departure)).map((issue) => [issue.id, issue]));
+      const emails = new Set((await this.accountsOf(departure.userId, departure.country)).map(({ email }) => email));
+      const rights = await this.deps.actions.createRights(actor);
+      const results: HandedTask[] = [];
+      for (const { task, to } of picks) results.push(await this.handOne(actor, departure, rights?.askerName ?? '', emails, open.get(task), task, to));
+      this.forget(departure.id);
+      this.deps.logger.info({ event: 'departure_tasks_handed', tasks: results.length, done: results.filter(({ state }) => state === 'done').length }, 'tasks of a departure handed over');
+      return results;
+    });
+  }
+
+  private async handOne(actor: number, departure: Departure, askerName: string, emails: ReadonlySet<string>, listed: LinearIssue | undefined, task: string, to: string): Promise<HandedTask> {
+    const { linear, people, actions, logger } = this.deps;
+    const not = (state: Exclude<Handed, 'done'>): HandedTask => ({ id: task, state, words: HANDED_WORDS[state] });
+    const theirs = (issue: LinearIssue): boolean => [...emails].some((email) => isAssignedTo(issue, email));
+    try {
+      const issue = listed ?? (await linear.getIssue(task));
+      if (issue === null) return not('gone');
+      const target = (await teamPeople(linear, people, issue.team.id)).find((member) => this.keyOf(member.email) === to && !emails.has(member.email));
+      if (target === undefined) return not(listed === undefined ? 'gone' : 'not_member');
+      const done = (): HandedTask => ({ id: task, state: 'done', words: `Handed to ${firstName(target.name)}` });
+      // Handed over by an earlier press whose answer was lost.
+      if (listed === undefined) return isAssignedTo(issue, target.email) ? done() : not('gone');
+      const outcome = await actions.assignByPerson(
+        actor,
+        { kind: 'assign', askerName, issueId: issue.id, identifier: issue.identifier, title: issue.title, assigneeId: target.id, assigneeName: target.name },
+        async () => {
+          const fresh = await linear.getIssue(issue.id);
+          return fresh !== null && stillOpen(fresh) && theirs(fresh) && (await this.may(actor, departure));
+        },
+      );
+      if (outcome === 'refused') return not('refused');
+      if (outcome === 'changed') return not((await this.may(actor, departure)) ? 'gone' : 'refused');
+      await this.deps.taskChanged(issue.parentId ?? issue.id);
+      return done();
+    } catch (error) {
+      logError(logger, error, 'departure_hand_failed');
+      return not(error instanceof LinearError && error.mayHaveWritten ? 'unsure' : 'failed');
+    }
+  }
+
+  /** The open tasks of every account of theirs in the country, the longest waiting first. */
+  private async open({ userId, country }: Pick<Departure, 'userId' | 'country'>): Promise<LinearIssue[]> {
+    const { linear } = this.deps;
+    const found = new Map<string, LinearIssue>();
+    for (const { id } of await this.accountsOf(userId, country)) {
+      for (const issue of await linear.listIssues({ assigneeId: id, openOnly: true, limit: PERSON_ISSUE_LIMIT })) {
+        if (!isRemoved(issue)) found.set(issue.id, issue);
+      }
+    }
+    return orderTasks([...found.values()]);
+  }
+
+  /** The people of each of these teams, without the one who left. */
+  private async teamsOf({ userId }: Departure, issues: readonly LinearIssue[]): Promise<Map<string, (Offered & { id: string })[]>> {
+    const { linear, people, accounts } = this.deps;
+    const own = new Set((await accounts.addresses(userId)).emails);
+    const teams = new Map<string, (Offered & { id: string })[]>();
+    for (const teamId of new Set(issues.map((issue) => issue.team.id))) {
+      teams.set(teamId, (await teamPeople(linear, people, teamId)).filter(({ email }) => !own.has(email)).map(({ id, email, name }) => ({ id, name, key: this.keyOf(email) })));
+    }
+    return teams;
+  }
+
+  /** One key for a person in every workspace. */
+  private keyOf(email: string): string {
+    return createHmac('sha256', this.deps.botToken).update(`assignee:${email}`).digest('base64url').slice(0, 22);
+  }
+}

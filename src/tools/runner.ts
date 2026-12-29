@@ -1610,13 +1610,35 @@ export class ToolRunner {
     return null;
   }
 
+  /**
+   * The accounts to list for a name whose person left and whose account is suspended there, which no lookup by address
+   * finds; with the account they still have elsewhere. Null for anybody else.
+   */
+  private async leftAccounts(name: string): Promise<string[] | null> {
+    const reads = this.newReads();
+    const meant = await reads.assignees.meant(name);
+    if (!('person' in meant) || meant.person.telegramId === null) return null;
+    const suspended = (await this.options.positions?.suspendedTasksOf(meant.person.telegramId)) ?? [];
+    if (suspended.length === 0) return null;
+    try {
+      return [(await this.execAssignee(name, null, reads)).id, ...suspended];
+    } catch (error) {
+      if (error instanceof AssigneeError) return suspended;
+      throw error;
+    }
+  }
+
   private async listIssues(input: ToolInput<'list_issues'>, askerId: number, scope: OfficerScope | null) {
+    /** More than one account to list, for somebody who left. */
+    let accounts: string[] | null = null;
     const query: Parameters<LinearClient['listIssues']>[0] = { openOnly: input.state === 'open', limit: MAX_SCANNED_ISSUES };
     if (input.assignee !== undefined) {
       const wanted = input.assignee.toLowerCase();
       if (wanted === 'unassigned') query.unassigned = true;
       else if (scope !== null) query.assigneeId = await this.officerAssigneeFilter(input.assignee, scope);
-      else {
+      else if (wanted !== 'me' && (accounts = await this.leftAccounts(input.assignee)) !== null) {
+        // Listed account by account below.
+      } else {
         const own = wanted === 'me' ? this.options.people.byTelegramId(askerId) : undefined;
         // Whoever is not in people.json is known by the Linear account their register entry is linked to.
         const linked = wanted === 'me' && !own ? ((await this.options.officers?.forTelegram(askerId)) ?? null) : null;
@@ -1630,11 +1652,14 @@ export class ToolRunner {
       query.dueOnOrBefore = addDays(berlinDate(this.options.clock()), input.due_within_days);
     }
     const fetched =
-      scope === null || query.teamId !== undefined
-        ? [await this.options.linear.listIssues(query)]
+      accounts !== null
+        ? await Promise.all(accounts.map((assigneeId) => this.options.linear.listIssues({ ...query, assigneeId })))
+        : scope === null || query.teamId !== undefined
+          ? [await this.options.linear.listIssues(query)]
         : await Promise.all([...scope.teamIds].map((teamId) => this.options.linear.listIssues({ ...query, teamId })));
     const scanCapped = fetched.some((list) => list.length >= MAX_SCANNED_ISSUES);
-    let issues = fetched.flat();
+    // Two accounts of one person may be one and the same, found two ways.
+    let issues = accounts === null ? fetched.flat() : [...new Map(fetched.flat().map((issue) => [issue.id, issue])).values()];
     // An officer sees only issues of their own teams, whatever Linear answered.
     if (scope !== null) issues = issues.filter((issue) => scope.teamIds.has(issue.team.id));
     issues = await withoutMainTasks({ store: this.options.store, linear: this.options.linear, doneStateName: this.options.doneStateName, searched: input.query === undefined ? undefined : input.state }, issues);

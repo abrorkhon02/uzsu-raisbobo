@@ -76,6 +76,7 @@ import { GroupLeavings } from './positions/groupLeavings';
 import { askLeftOver, groupLeavingsComposer } from './positions/groupLeavingTelegram';
 import { Leaving } from './positions/leaving';
 import { LeavingDesk } from './positions/leavingDesk';
+import { LeavingTasks } from './positions/leavingTasks';
 import { leavingComposer } from './positions/leavingDeskTelegram';
 import { LeavingLinear } from './positions/leavingLinear';
 import { LeavingRights } from './positions/leavingRights';
@@ -383,11 +384,11 @@ export function createApp(options: AppOptions): App {
   const briefFacts: BriefFacts | null = options.brief === undefined || options.briefHour === undefined ? null : { gets: (userId) => register.brief.includes(userId), hour: options.briefHour };
   // The reminders, which keep tasks for several people, are built further down; nothing is changed before that.
   const taskChanged = async (issueId: string): Promise<void> => reminders?.shared.update(issueId);
-  const actions = new ActionService({
+  const actions: ActionService = new ActionService({
     taskChanged,
     // Built further down, and asked only at a press.
     invites: { make: (userId, wish) => inviteDesk.make(userId, wish), share: (userId, id) => inviteDesk.share(userId, id), withdraw: (userId, id) => inviteDesk.withdraw(userId, id), shareOf: (place, code) => invites.shareOf(place, code) },
-    leavings: { press: (userId, payload, cardId) => leavingDesk.press(userId, payload, cardId), begunBy: (cardId, payload) => leavingDesk.begunBy(cardId, payload), redraw: (departureId) => leavingDesk.redraw(departureId), view: (departureId) => leavingDesk.view(departureId) },
+    leavings: { press: (userId, payload, cardId) => leavingDesk.press(userId, payload, cardId), begunBy: (cardId, payload) => leavingDesk.begunBy(cardId, payload), redraw: (departureId) => leavingDesk.redraw(departureId), view: (departureId, userId) => leavingDesk.view(departureId, userId) },
     questionStored: () => background(() => questions.tick()),
     withdrawQuestion: (questionId, askerId) => questions.withdraw(questionId, askerId),
     store: options.store,
@@ -452,7 +453,7 @@ export function createApp(options: AppOptions): App {
   const tools = new ToolRunner({
     ideasInbox: ideasOn,
     // Built further down, and asked only while a turn runs.
-    positions: { standing: (userId, rank) => structure.standing(userId, rank), directory: (userId) => structure.directory(userId), own: (userId) => positionService.own(userId), places: (userId) => inviteDesk.places(userId), invites: (userId) => inviteDesk.list(userId), leaving: () => leavingDesk },
+    positions: { standing: (userId, rank) => structure.standing(userId, rank), directory: (userId) => structure.directory(userId), own: (userId) => positionService.own(userId), places: (userId) => inviteDesk.places(userId), invites: (userId) => inviteDesk.list(userId), leaving: () => leavingDesk, suspendedTasksOf: (userId) => leavingDesk.suspendedAccounts(userId) },
     questionRole: (userId) => questionRole(access, userId),
     questions,
     questionsChanged: () => background(() => questions.tick()),
@@ -619,7 +620,8 @@ export function createApp(options: AppOptions): App {
     options.askLeft !== true
       ? null
       : new GroupLeavings({ store: options.store.groupLeavings, positions, rights: leavingRights, leaving, groups, known: () => register.groups, execs: () => register.exec, owner: register.owner, ask: askLeftOver({ api: bot.api, nameOf: async (userId) => (await options.store.getMemberDetails(userId))?.fullName ?? (await questions.nameOf(userId)), logger }), clock, logger });
-  const leavingDesk = new LeavingDesk({ store: options.store, leaving, groupLeavings: () => groupLeavings, rights: leavingRights, linear: leavingLinear, positions, access, memory, api: bot.api, names: (userIds) => structure.names(userIds), clock, logger });
+  const leavingTasks: LeavingTasks = new LeavingTasks({ linear: options.linear, accounts: leavingLinear, rights: leavingRights, positions, access, actions, people: options.people, doneStateName: options.doneStateName, taskChanged, botToken: options.token, clock, logger });
+  const leavingDesk: LeavingDesk = new LeavingDesk({ store: options.store, leaving, groupLeavings: () => groupLeavings, rights: leavingRights, linear: leavingLinear, tasks: leavingTasks, button: (target) => questionLink(target, true), positions, access, memory, api: bot.api, names: (userIds) => structure.names(userIds), clock, logger });
   const structure = new PeopleReader({ store: options.store, positions, people: options.people, groups: register.groups, departments: options.departments ?? null, owner: register.owner, access, api: bot.api, botToken: options.token, clock, logger });
   const positionsTick = async (): Promise<void> => {
     await positions.refresh();
@@ -876,6 +878,6 @@ export function createApp(options: AppOptions): App {
 
   return {
     bot, register, positions, positionDesk, positionService, inviteDesk, invites, leaving, leavingDesk, groupLeavings, positionsTick, syncMenus, actions, questions, recover, sweep, idle, meetings, flushBursts: messages.flushBursts, shutdown, mailAccess: mail?.access ?? null, spend, access, delivery, memory, reminders, door: doorService, feedback, recaps, linkTargets, calendar, google, details,
-    answerDeps: { positionService, leavingDesk, inviteDesk, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
+    answerDeps: { positionService, leavingDesk, leavingTasks, leavingCards: { post: (payload, userId) => actions.proposeOnPage(payload, userId), read: (userId, cardId) => actions.ownLeavingCard(userId, cardId) }, inviteDesk, invites, structure, questionDesk: { sender: questions, changed: () => background(() => questions.tick()), api: bot.api, fetchFile: options.fetchFile ?? telegramFetcher(options.token), people: options.people, cards: actions }, questionMention: (userId) => questions.claimMention(userId), access, details, assistant, mentions, lock, logger, store: options.store, memory, clock, linkTargets, spend, work, tasks, taskChanged, officers, ...(notionView ? { notionView } : {}), briefRecipients: register.brief, ...(options.brief ? { brief: options.brief } : {}), confirmCards: confirm, openCards: (...asked) => actions.openCards(...asked), cardUnderChange: (...asked) => actions.cardUnderChange(...asked), createRights: (userId) => actions.createRights(userId), createByPerson: (userId, payload, ids, same) => actions.createByPerson(userId, payload, ids, same), routineCard, endSavedCard, ...(options.transcribe ? { transcribe: options.transcribe } : {}), ...(memberPage ? { memberPage } : {}), ...(options.pages ? { pages: options.pages } : {}) },
   };
 }

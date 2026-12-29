@@ -105,6 +105,21 @@ export interface LeavingShown {
   going: boolean;
   back: boolean;
   again: boolean;
+  /** Open tasks that can be handed over, null when Linear did not say; absent where nothing is handed over. */
+  tasks?: number | null;
+}
+
+/** The button that opens the list of their open tasks. */
+export const handLabel = (count: number | null): string => (count === null ? 'Hand over tasks' : `Hand over ${count > 50 ? '50+' : count} ${count === 1 ? 'task' : 'tasks'}`);
+
+/** The card with the tasks as they are now, in place of those counted when the account was suspended. */
+export function withOpenTasks(shown: LeavingShown, count: number | null): LeavingShown {
+  const counted = shown.facts.some(({ label }) => label === 'Open tasks');
+  // Nothing was said of tasks, and there is nothing to say.
+  if (count === null || (count === 0 && !counted)) return { ...shown, tasks: count };
+  const row = fact('Open tasks', tasksWords(count, shown.name));
+  const at = shown.facts.findIndex(({ label }) => label === (counted ? 'Open tasks' : 'By hand'));
+  return { ...shown, tasks: count, facts: at < 0 ? [...shown.facts, row] : shown.facts.toSpliced(at, counted ? 1 : 0, row) };
 }
 
 const LINEAR_WORDS: Record<LinearPlace['outcome'], string> = {
@@ -171,7 +186,7 @@ export function leavingText({ name, place, status, note, facts }: LeavingShown):
   return [`<b>${escapeHtml(singleLine(name))}</b>`, escapeHtml(place), '', `<b>${status}</b>`, ...rows, ...(note === null ? [] : ['', escapeHtml(note)])].join('\n');
 }
 
-export type LeavingButton = 'remove' | 'cancel' | 'back' | 'again';
+export type LeavingButton = 'remove' | 'cancel' | 'back' | 'again' | 'hand';
 
 /** The card as the app draws it, before the press and after it. */
 export interface LeavingView {
@@ -191,8 +206,12 @@ export function viewBefore({ name, place, title, facts, again }: { name: string;
   return { name, place, pill: title, alarm: true, facts, note: null, buttons: [{ press: 'remove', label: yes }, { press: 'cancel', label: leavingCopy.cancel }], going: false };
 }
 
-export function viewAfter({ name, place, status, alarm, note, facts, going, back, again }: LeavingShown): LeavingView {
-  const buttons: LeavingView['buttons'] = [...(again ? [{ press: 'again' as const, label: leavingCopy.again }] : []), ...(back ? [{ press: 'back' as const, label: leavingCopy.back }] : [])];
+export function viewAfter({ name, place, status, alarm, note, facts, going, back, again, tasks }: LeavingShown): LeavingView {
+  const buttons: LeavingView['buttons'] = [
+    ...(again ? [{ press: 'again' as const, label: leavingCopy.again }] : []),
+    ...(back ? [{ press: 'back' as const, label: leavingCopy.back }] : []),
+    ...(tasks === undefined || tasks === 0 ? [] : [{ press: 'hand' as const, label: handLabel(tasks) }]),
+  ];
   return { name, place, pill: status, alarm, facts, note, buttons, going };
 }
 

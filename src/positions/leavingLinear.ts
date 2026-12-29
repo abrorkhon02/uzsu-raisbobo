@@ -159,7 +159,7 @@ export class LeavingLinear {
   }
 
   /** The addresses that stand for this Telegram account in people.json, or in the entry it is proven for with a writer who is known. */
-  private async addresses(userId: number): Promise<{ emails: string[]; name: string; linked: string | null }> {
+  async addresses(userId: number): Promise<{ emails: string[]; name: string; linked: string | null }> {
     const { people, store } = this.deps;
     const listed = people.byTelegramId(userId);
     const entry = await store.findRegisterPersonByContact({ telegramId: userId });

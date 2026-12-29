@@ -14,10 +14,11 @@ import { UNNAMED_PERSON } from './directory';
 import { endedBy, type Departure } from './departures';
 import type { GroupLeavings } from './groupLeavings';
 import { questionText } from './groupLeavingTelegram';
+import type { LeavingTasks } from './leavingTasks';
 import type { Leaving } from './leaving';
 import type { LeavingLinear } from './leavingLinear';
 import type { LeavingRights } from './leavingRights';
-import { beforeFacts, isLate, leavingCopy, leavingText, leftTitle, leftWords, placesWords, shownLeaving, viewAfter, type GroupsFound, type LeavingShown, type LeavingView, type LeftNote } from './leavingWords';
+import { beforeFacts, handLabel, isLate, leavingCopy, leavingText, leftTitle, leftWords, placesWords, shownLeaving, viewAfter, withOpenTasks, type GroupsFound, type LeavingShown, type LeavingView, type LeftNote } from './leavingWords';
 import { standing } from './rules';
 import { POSITION_COUNTRIES, type Position, type PositionCountry, type PositionStore, type PositionTeam } from './types';
 import { COUNTRY_NAMES, positionCopy } from './words';
@@ -34,6 +35,10 @@ export interface LeavingDeskDeps {
   groupLeavings: () => Pick<GroupLeavings, 'answer'> | null;
   rights: LeavingRights;
   linear: Pick<LeavingLinear, 'found'>;
+  /** The open tasks of those who left. */
+  tasks: Pick<LeavingTasks, 'onCard' | 'forget' | 'suspendedOf'>;
+  /** The button that opens the app at what `target` names; null where the app has no address. */
+  button: (target: string) => { kind: 'web_app' | 'url'; url: string } | null;
   positions: PositionStore;
   access: Pick<Access, 'freshTier'>;
   memory: Pick<ChatMemory, 'recordEdit'>;
@@ -63,8 +68,23 @@ export class LeavingDesk {
   private readonly views = new Map<string, { sig: string; shown: LeavingShown }>();
   /** The state each card was drawn for; empty after a start, so that every card of the last day is drawn once again. */
   private readonly drawn = new Map<string, string>();
+  /** The cards drawn of each departure. */
+  private readonly drawnOf = new Map<string, Set<string>>();
 
   constructor(private readonly deps: LeavingDeskDeps) {}
+
+  /** The branches in which `actor` may end what this person holds, each with what the card would be headed; never for themself. */
+  async mayEnd(actor: number, userId: number): Promise<{ country: PositionCountry; label: string }[]> {
+    if (actor === userId) return [];
+    const places = standing(await this.deps.rights.read(userId, this.deps.positions));
+    const may: { country: PositionCountry; label: string }[] = [];
+    for (const country of POSITION_COUNTRIES) {
+      if (!places.some((place) => place.country === country)) continue;
+      if ((await this.deps.leaving.look(actor, userId, country)).outcome !== 'allowed') continue;
+      may.push({ country, label: leftTitle(country, places.some((place) => place.country !== country)) });
+    }
+    return may;
+  }
 
   /** The card for this person, or why there is none. Nothing ends by it. */
   async draft(actor: number, askerName: string, userId: number, country: PositionCountry, asks?: PersonLeftPayload['asks']): Promise<LeavingDrafted> {
@@ -127,20 +147,43 @@ export class LeavingDesk {
   async actInApp(actor: number, cardId: string, choice: 'back' | 'again'): Promise<{ state: 'done' | 'refused'; text?: string; leaving?: LeavingView }> {
     const result = await this.act(actor, cardId, choice);
     const card = (await this.deps.store.leavingCards()).find(({ id, telegramUserId }) => id === cardId && telegramUserId === actor);
-    const leaving = card === undefined ? null : await this.view(card.departure);
+    const leaving = card === undefined ? null : await this.view(card.departure, actor);
     return leaving === null ? result : { ...result, leaving };
   }
 
-  /** The card of a departure as the app draws it; null without one. */
-  async view(departureId: string): Promise<LeavingView | null> {
-    const shown = await this.shown(departureId);
-    return shown === null ? null : viewAfter(shown);
+  /** The accounts of somebody who left that no listing by address finds, so that Rais can still list their tasks. */
+  async suspendedAccounts(userId: number): Promise<string[]> {
+    const left: PositionCountry[] = [];
+    for (const country of POSITION_COUNTRIES) {
+      const state = (await this.deps.store.departures.latest(userId, country))?.state;
+      if (state === 'left' || state === 'leaving') left.push(country);
+    }
+    return left.length === 0 ? [] : this.deps.tasks.suspendedOf(userId, left);
   }
 
-  /** How a departure stands now, as its card says it; null without one. */
-  async shown(departureId: string): Promise<LeavingShown | null> {
+  /** The card of a departure as the app draws it for `actor`, whose card it is; null without one. */
+  async view(departureId: string, actor: number): Promise<LeavingView | null> {
     const departure = await this.deps.store.departures.find(departureId);
-    return departure === null ? null : this.show(departure);
+    return departure === null ? null : viewAfter(await this.withTasks(departure, await this.show(departure), actor));
+  }
+
+  /** The departure behind the person's own card; null for any other card. */
+  async departureOf(actor: number, cardId: string): Promise<Departure | null> {
+    const card = (await this.deps.store.leavingCards()).find(({ id, telegramUserId }) => id === cardId && telegramUserId === actor);
+    return card === undefined ? null : this.deps.store.departures.find(card.departure);
+  }
+
+  /** Counts the open tasks again and draws the cards of a departure anew, as after a hand-over. Never rejects. */
+  async tasksChanged(departureId: string): Promise<void> {
+    this.deps.tasks.forget(departureId);
+    for (const id of this.drawnOf.get(departureId) ?? []) this.drawn.delete(id);
+    await this.redraw(departureId);
+  }
+
+  /** The card with how many tasks wait for a new person, for whoever may hand them over. */
+  private async withTasks(departure: Departure, shown: LeavingShown, actor: number): Promise<LeavingShown> {
+    const count = await this.deps.tasks.onCard(actor, departure);
+    return count === undefined ? shown : withOpenTasks(shown, count);
   }
 
   /** Draws every card of a departure again. Never rejects. */
@@ -159,6 +202,7 @@ export class LeavingDesk {
     const [ids, departures] = [new Set(cards.map(({ id }) => id)), new Set(cards.map(({ departure }) => departure))];
     for (const id of this.drawn.keys()) if (!ids.has(id)) this.drawn.delete(id);
     for (const id of this.views.keys()) if (!departures.has(id)) this.views.delete(id);
+    for (const id of this.drawnOf.keys()) if (!departures.has(id)) this.drawnOf.delete(id);
   }
 
   /** Who left since a time, in the countries this person leads or is an executive of; null for anybody else. */
@@ -248,13 +292,17 @@ export class LeavingDesk {
         if (this.drawn.get(id) === sig) return;
         // Whoever is no exec any more is told nothing more about it.
         if ((await access.freshTier(telegramUserId)).kind !== 'exec') return;
-        const shown = await this.show(departure);
+        this.drawnOf.set(departureId, (this.drawnOf.get(departureId) ?? new Set()).add(id));
+        const shown = await this.withTasks(departure, await this.show(departure), telegramUserId);
         const text = leavingText(shown);
         const buttons = [
           ...(shown.again ? [InlineKeyboard.text(leavingCopy.again, `${PREFIX}a:${id}`)] : []),
           ...(shown.back ? [InlineKeyboard.text(leavingCopy.back, `${PREFIX}b:${id}`)] : []),
         ];
-        const written = await editHtmlMessage(api, logger, chatId, cardMessageId, text, undefined, { reply_markup: InlineKeyboard.from(buttons.length === 0 ? [] : [buttons]) }).catch((error: unknown) => {
+        const app = shown.tasks === undefined || shown.tasks === 0 ? null : this.deps.button(`hand-${id}`);
+        const hand = app === null ? [] : [app.kind === 'web_app' ? InlineKeyboard.webApp(handLabel(shown.tasks!), app.url) : InlineKeyboard.url(handLabel(shown.tasks!), app.url)];
+        const rows = [buttons, hand].filter((row) => row.length > 0);
+        const written = await editHtmlMessage(api, logger, chatId, cardMessageId, text, undefined, { reply_markup: InlineKeyboard.from(rows) }).catch((error: unknown) => {
           if (notModified(error)) return null;
           throw error;
         });

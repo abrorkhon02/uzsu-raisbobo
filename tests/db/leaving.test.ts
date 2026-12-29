@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../src/accessRegister';
+import { LinearError, type LinearIssue } from '../../src/linear/types';
 import { WorkspaceLinearClient } from '../../src/linear/workspaces';
 import { BACK_FOR_MS, type Departure } from '../../src/positions/departures';
 import type { LeavingStarted } from '../../src/positions/leaving';
@@ -9,7 +10,7 @@ import { startWebServer } from '../../src/web/server';
 import { MAX_MEMBER_REMINDERS } from '../../src/tools/definitions';
 import { send } from '../helpers/answerPageWeb';
 import { signed, TOKEN } from '../helpers/chatWeb';
-import { FakeLinear } from '../helpers/fakeLinear';
+import { FakeLinear, STATES, TEAMS } from '../helpers/fakeLinear';
 import { text, tool } from '../helpers/fakeModel';
 import { createHarness, GROUP_ID, MINUTE, submitDetails, testPrisma, type Harness } from '../helpers/harness';
 import { confirmed, FARIDA, KAMILA, LENA, MALIKA, MEMBERS, NODIR, OWNER, OYBEK, REGISTER, RUSTAM, UK_GROUP } from '../helpers/peopleWorld';
@@ -38,11 +39,12 @@ interface World {
 }
 
 /** Farida and Rustam are the executives of the finance of Germany, Malika and Nodir its officers. */
-async function world(listed = people): Promise<World> {
-  const users = [...listed, { name: 'Malika Weber', linearEmail: 'malika@uzsu.example' }].map(({ name, linearEmail: email }) => ({ id: `lu-${email.split('@')[0]!}`, name, email }));
+async function world(listed = people, pages?: { origin: string }): Promise<World> {
+  const malika = { name: 'Malika Weber', linearEmail: 'malika@uzsu.example' };
+  const users = [...listed, ...(listed.some(({ linearEmail }) => linearEmail === malika.linearEmail) ? [] : [malika])].map(({ name, linearEmail: email }) => ({ id: `lu-${email.split('@')[0]!}`, name, email }));
   const de = new FakeLinear({ users: [...users] });
   const uk = new FakeLinear({ users: [...users] });
-  const h = await createHarness({ register, people: listed, linearClient: new WorkspaceLinearClient([{ label: 'DE_IT', client: de }, { label: 'UK_OPS', client: uk }]) });
+  const h = await createHarness({ register, people: listed, linearClient: new WorkspaceLinearClient([{ label: 'DE_IT', client: de }, { label: 'UK_OPS', client: uk }]), ...(pages === undefined ? {} : { pages }) });
   for (const { id } of [OWNER, LENA, FARIDA, RUSTAM, KAMILA]) h.tg.setStatus(GROUP_ID, id, 'member');
   h.tg.setStatus(UK_GROUP, OYBEK.id, 'member');
   for (const { id } of [MALIKA, NODIR]) h.tg.setStatus(MEMBERS, id, 'member');
@@ -788,6 +790,171 @@ describe('the card of somebody who left, asked for in words', () => {
       await call(LENA, 'leaving_act', { id: waiting!.id, choice: 'back' });
       const [back] = await cards(LENA);
       expect([header, waiting!.view!.pill, status, gone!.view!.pill, back!.view!.pill]).toEqual(['Left Germany', 'Left Germany', 'Left Germany', 'Left Germany', 'Back in Germany']);
+    });
+
+    type Call = (who: Who, action: string, body?: Record<string, unknown>) => Promise<[number, Record<string, unknown>]>;
+    /** The key the People page knows somebody by. */
+    async function keyOf(call: Call, name: string): Promise<string> {
+      const [, body] = await call(LENA, 'people');
+      return (body.people as { key: string; name: string }[]).find((each) => each.name.split(' ')[0] === name)!.key;
+    }
+    const names = async (call: Call): Promise<string[]> => ((await call(LENA, 'people'))[1].people as { name: string }[]).map(({ name }) => name.split(' ')[0]!).sort();
+    const buttons = (card: Card): string[] => card.view!.buttons.map(({ press }) => press);
+
+    it('offers the way out on a person’s page to those above alone, never on their own', async () => {
+      const w = await world();
+      await confirmed(w.h, FARIDA, { country: 'UK', team: 'it', rank: 'officer' });
+      const { call } = await app(w);
+      const farida = await keyOf(call, 'Farida');
+      const offered = async (who: Who): Promise<unknown> => (await call(who, 'people_person', { person: farida }))[1].leave ?? 'none';
+      expect([await offered(LENA), await offered(RUSTAM), await offered(FARIDA), await offered(OWNER)]).toEqual([
+        [{ country: 'DE', label: 'Left Germany' }],
+        'none',
+        'none',
+        [
+          { country: 'DE', label: 'Left Germany' },
+          { country: 'UK', label: 'Left UK' },
+        ],
+      ]);
+    });
+
+    it('posts and ends nothing until the red button, then the person is off the list and the card takes it back', async () => {
+      const w = await world();
+      const { h } = w;
+      const { call, cards } = await app(w);
+      const about = { person: await keyOf(call, 'Farida'), country: 'DE' };
+      const posted = h.tg.cardsIn(LENA.id).length;
+      const [, drafted] = await call(LENA, 'leaving_card', about);
+      const before = [h.tg.cardsIn(LENA.id).length - posted, await states(w, FARIDA)];
+      const [, pressed] = await call(LENA, 'leaving_press', about);
+      const made = pressed.card as Card;
+      const card = (await call(LENA, 'leaving_view', { id: made.id }))[1].card as Card;
+      const after = [await names(call), await states(w, FARIDA), (await cards(LENA)).map(({ id }) => id), labels(cardOf(w, LENA))];
+      await call(LENA, 'leaving_act', { id: card.id, choice: 'back' });
+
+      expect(before).toEqual([0, ['confirmed']]);
+      expect([(drafted.leaving as Card['view'])!.pill, (drafted.leaving as Card['view'])!.buttons.map(({ label }) => label)]).toEqual(['Left UzSU', ['Remove Farida', 'Cancel']]);
+      expect([card.state, card.view!.pill, buttons(card)]).toEqual(['done', 'Left UzSU', ['back']]);
+      expect(after).toEqual([['Amina', 'Lena', 'Malika', 'Nodir', 'Oybek', 'Rustam'], ['ended'], [card.id], ['Take back']]);
+      expect([(await names(call)).includes('Farida'), await states(w, FARIDA)]).toEqual([true, ['confirmed']]);
+    });
+
+    it('ends nothing when the right is lost between the page and the press', async () => {
+      const w = await world();
+      const { call, cards } = await app(w);
+      const about = { person: await keyOf(call, 'Malika'), country: 'DE' };
+      const [, drafted] = await call(RUSTAM, 'leaving_card', about);
+      await moved(w, RUSTAM);
+      const [, pressed] = await call(RUSTAM, 'leaving_press', about);
+      expect([drafted.state, pressed, await states(w, MALIKA), await cards(RUSTAM)]).toEqual(['ok', { state: 'refused', text: 'Only somebody above can do this' }, ['confirmed'], []]);
+    });
+
+    it('makes one card of two presses at once', async () => {
+      const w = await world();
+      const { call, cards } = await app(w);
+      const about = { person: await keyOf(call, 'Farida'), country: 'DE' };
+      const answers = await Promise.all([call(LENA, 'leaving_press', about), call(LENA, 'leaving_press', about)]);
+      expect([answers.map(([, body]) => body.state).sort(), (await cards(LENA)).length]).toEqual([['ok', 'refused'], 1]);
+    });
+
+    describe('handing over their open tasks', () => {
+      const task = (n: number, title: string, of: string, state = 1): LinearIssue => ({
+        id: `issue-${n}`,
+        identifier: `OPS-${n}`,
+        title,
+        url: `https://linear.app/example/issue/OPS-${n}`,
+        dueDate: `2026-12-0${n}`,
+        updatedAt: '2026-11-01T10:00:00.000Z',
+        team: TEAMS[0]!,
+        state: STATES['team-ops']![state]!,
+        assigneeId: `lu-${of}`,
+        assigneeName: `${of} Weber`,
+        assigneeEmail: `${of}@uzsu.example`,
+        description: null,
+      });
+      /** Farida has three open tasks and a finished one; `who` takes them off the page. */
+      async function gone(who: Who = LENA, person = 'Farida', pages?: { origin: string }) {
+        const w = await world([...people, { name: 'Malika Weber', telegramId: MALIKA.id, linearEmail: 'malika@uzsu.example' }], pages);
+        const of = person.toLowerCase();
+        w.de.issues.push(task(1, 'Count the cash', of), task(2, 'Send the report', of, 2), task(3, 'Book the room', of), task(4, 'Old minutes', of, 4));
+        const web = await app(w);
+        const [, pressed] = await web.call(who, 'leaving_press', { person: await keyOf(web.call, person), country: 'DE' });
+        const id = (pressed.card as Card).id;
+        const card = async (): Promise<Card> => (await web.call(who, 'leaving_view', { id }))[1].card as Card;
+        type List = { tasks: { id: string; title: string; status: string; can: string[] }[]; people: { key: string; name: string }[] };
+        const list = async (): Promise<List> => (await web.call(who, 'leaving_tasks', { id }))[1] as unknown as List;
+        const hand = async (picks: [string, string][]): Promise<[number, unknown]> => {
+          const { people: offered } = await list();
+          const [status, body] = await web.call(who, 'leaving_hand', { id, picks: picks.map(([issue, name]) => ({ task: `DE_IT:${issue}`, to: offered.find((each) => each.name === name)?.key ?? 'nobody' })) });
+          return [status, (body.results as { words: string }[] | undefined)?.map(({ words }) => words) ?? body];
+        };
+        const held = (): (string | null)[] => ['issue-1', 'issue-2', 'issue-3'].map((issue) => w.de.issues.find((each) => each.id === issue)!.assigneeId);
+        return { w, ...web, id, card, list, hand, held };
+      }
+      const counted = (card: Card): unknown[] => [card.view!.buttons.map(({ label }) => label), card.view!.facts.find(({ label }) => label === 'Open tasks')?.items];
+
+      it('lists them for who pressed, hands each over, says which did not go and takes it on a second try', async () => {
+        const { w, card, list, hand, held } = await gone();
+        const before = counted(await card());
+        const shown = await list();
+        w.de.failOn.updateIssue = new LinearError('not allowed here', 'GRAPHQL');
+        const [, first] = await hand([['issue-1', 'Malika Weber'], ['issue-2', 'Lena Weber'], ['issue-3', 'Malika Weber']]);
+        const between = [held(), counted(await card())];
+        const [, second] = await hand([['issue-1', 'Malika Weber']]);
+
+        expect(before).toEqual([['Take back', 'Hand over 3 tasks'], ['3, stay with Farida for now']]);
+        expect(shown.tasks.map(({ title, status }) => [title, status])).toEqual([['Count the cash', 'todo'], ['Send the report', 'progress'], ['Book the room', 'todo']]);
+        expect(shown.people.map(({ name }) => name)).toEqual(['Lena Weber', 'Malika Weber', 'Oybek Weber']);
+        expect(first).toEqual(['Not done', 'Handed to Lena', 'Handed to Malika']);
+        expect(between).toEqual([['lu-farida', 'lu-lena', 'lu-malika'], [['Take back', 'Hand over 1 task'], ['1, stays with Farida for now']]]);
+        expect([second, held(), counted(await card())]).toEqual([['Handed to Malika'], ['lu-malika', 'lu-lena', 'lu-malika'], [['Take back'], ['None']]]);
+      });
+
+      it('leaves alone a task done meanwhile', async () => {
+        const { w, list, hand, held } = await gone();
+        await list();
+        w.de.issues.find(({ id }) => id === 'issue-1')!.state = STATES['team-ops']![4]!;
+        const writes = () => w.de.mutations.filter(({ method }) => method === 'updateIssue').length;
+        const [, results] = await hand([['issue-1', 'Malika Weber']]);
+        expect([results, held()[0], writes()]).toEqual([['Changed meanwhile'], 'lu-farida', 0]);
+      });
+
+      it('writes no further task once the right is lost on the way', async () => {
+        const { w, hand, held } = await gone(RUSTAM, 'Malika');
+        const write = w.de.updateIssue.bind(w.de);
+        vi.spyOn(w.de, 'updateIssue').mockImplementationOnce(async (...args) => {
+          await write(...args);
+          await moved(w, RUSTAM);
+        });
+        const [, results] = await hand([['issue-1', 'Lena Weber'], ['issue-2', 'Lena Weber']]);
+        expect([results, held().slice(0, 2)]).toEqual([['Handed to Lena', 'Not allowed'], ['lu-lena', 'lu-malika']]);
+      });
+
+      it('shows and hands over nothing to another exec, nor once the right is lost', async () => {
+        const { w, call, id, held } = await gone(RUSTAM, 'Malika');
+        const picks = [{ task: 'DE_IT:issue-1', to: 'somebody' }];
+        // Above Rustam, so the right is there and the card is not theirs.
+        const another = [(await call(LENA, 'leaving_tasks', { id }))[0], (await call(LENA, 'leaving_hand', { id, picks }))[0]];
+        await moved(w, RUSTAM);
+        const lost = [(await call(RUSTAM, 'leaving_tasks', { id }))[0], (await call(RUSTAM, 'leaving_hand', { id, picks }))[0]];
+        expect([another, lost, held()[0]]).toEqual([[403, 403], [403, 403], 'lu-malika']);
+      });
+
+      it('puts a button under the card in Telegram that opens the list in the app', async () => {
+        const { w, id } = await gone(LENA, 'Farida', { origin: 'rais.example' });
+        await w.h.app.leavingDesk.tick();
+        const button = cardOf(w, LENA).buttons.find(({ text: label }) => label === 'Hand over 3 tasks');
+        expect(button?.webApp).toBe(`https://rais.example/app?target=hand-${id}`);
+      });
+
+      it('lets Rais say how many are left and hand them over by the card of changes', async () => {
+        const { w, held } = await gone();
+        const listed = JSON.parse(await says(w, LENA, 'list_issues', { assignee: 'Farida' })) as { total: number; issues: { identifier: string }[] };
+        // Both fake workspaces have a team OPS, so each task is named with its workspace.
+        await says(w, LENA, 'linear_batch', { steps: listed.issues.map(({ identifier }) => ({ action: 'update', identifier: `DE_IT:${identifier.replace('DE_IT:', '')}`, person: 'Malika' })) });
+        await press(w, LENA, labels(cardOf(w, LENA))[0]!);
+        expect([listed.total, held()]).toEqual([3, ['lu-malika', 'lu-malika', 'lu-malika']]);
+      });
     });
   });
 

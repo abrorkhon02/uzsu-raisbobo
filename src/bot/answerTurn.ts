@@ -35,7 +35,9 @@ import { keepAnswer, type KeepInput, type KeepSummary, type KeptAnswer } from '.
 import type { LiveStatusHandle } from './liveStatus';
 import { SUMMARY_FOLLOW_UP_LINE, summaryLine } from '../summaries/summaryPage';
 import { openSummaryPages } from '../summaries/summaryRows';
-import type { ActionService, SavedRoutine } from '../services/actions';
+import type { ActionService, LeavingCard, SavedRoutine } from '../services/actions';
+import type { LeavingTasks } from '../positions/leavingTasks';
+import type { PersonLeftPayload } from '../tools/positionSchemas';
 import type { LeavingDesk } from '../positions/leavingDesk';
 import type { ConfirmOutcome, PressedCards } from '../services/confirmCards';
 import type { OfficerScopes } from '../linear/officerScope';
@@ -61,7 +63,11 @@ export async function askAssistant(deps: Pick<MessageHandlerOptions, 'assistant'
 export type AnswerTurnDeps = Pick<MessageHandlerOptions, 'access' | 'details' | 'assistant' | 'lock' | 'logger' | 'store' | 'memory' | 'clock' | 'linkTargets' | 'memberPage' | 'pages' | 'spend' | 'transcribe' | 'work' | 'brief' | 'briefRecipients'> & {
   /** Claims and decides positions, and says what the app shows of them. */
   positionService: PositionService;
-  leavingDesk: Pick<LeavingDesk, 'actInApp'>;
+  leavingDesk: Pick<LeavingDesk, 'actInApp' | 'draft' | 'mayEnd' | 'departureOf' | 'tasksChanged'>;
+  /** The open tasks of those who left. */
+  leavingTasks: Pick<LeavingTasks, 'list' | 'hand'>;
+  /** The card of a leaving made on the People page: posted into the person's own chat, and read by them alone. */
+  leavingCards: { post: (payload: PersonLeftPayload, userId: number) => Promise<string | null>; read: (userId: number, cardId: string) => Promise<LeavingCard | null> };
   /** Makes, shares, withdraws and lists invites by link. */
   inviteDesk: InviteDesk;
   /** Opens and takes invites by link. */

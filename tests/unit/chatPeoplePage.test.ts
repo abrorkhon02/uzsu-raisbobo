@@ -253,3 +253,82 @@ describe('the People page', () => {
     ]);
   });
 });
+
+describe('somebody who leaves, from their page', () => {
+  const CARD = '22222222-3333-4444-8555-666666666666';
+  const view = (over: Record<string, unknown> = {}) => ({
+    name: 'Lena Weber',
+    place: 'Finance executive · Germany',
+    pill: 'Left UzSU',
+    alarm: true,
+    facts: [{ label: 'Ends', items: ['Position'], as: 'ends' }],
+    note: null,
+    buttons: [{ press: 'remove', label: 'Remove Lena' }, { press: 'cancel', label: 'Cancel' }],
+    going: false,
+    ...over,
+  });
+  const DONE = { id: CARD, messageId: 9, state: 'done', view: view({ facts: [], buttons: [{ press: 'back', label: 'Take back' }] }) };
+  const sent = (page: Page, path: string) => page.requests.filter((request) => request.path === path).map((request) => request.body as Record<string, unknown>);
+  const sheet = (page: Page): FakeElement | null => page.doc.body.querySelector('.leavesheet');
+  const line = (page: Page): FakeElement | null => personPage(page).querySelector('.ppleft');
+  const press = (page: Page, action: string) => page.click(page.find(`[data-action="${action}"]`, sheet(page)!));
+  const leaveOf = (...countries: [string, string][]) => ok({ username: null, leave: countries.map(([country, label]) => ({ country, label })) });
+
+  it('has the red line only where the server offers it, and sends nothing until the red button', async () => {
+    let gone = false;
+    const page = await app(
+      {
+        '/api/chat/people_person': (body) => (body.person === 'lw' ? leaveOf(['DE', 'Left UzSU']) : ok({ username: null })),
+        '/api/chat/leaving_card': () => ok({ state: 'ok', leaving: view() }),
+        '/api/chat/leaving_press': () => {
+          gone = true;
+          return ok({ state: 'ok', card: DONE });
+        },
+        '/api/chat/leaving_act': () => {
+          gone = false;
+          return ok({ state: 'done' });
+        },
+        '/api/chat/leaving_view': () => ok({ state: 'ok', card: { ...DONE, view: view({ pill: 'Back', facts: [], buttons: [] }) } }),
+      },
+      () => ok(directory(gone ? [TIMUR, MALIKA] : [TIMUR, LENA, MALIKA])),
+    );
+    await openOne(page, 'tr');
+    const without = line(page);
+    await page.back();
+    await openOne(page, 'lw');
+    const offered = line(page)!.textContent;
+    await page.click(line(page)!);
+    const before = [sent(page, '/api/chat/leaving_press').length, sheet(page)!.querySelectorAll('.pbtns button').map((button) => button.textContent)];
+    await press(page, 'leave-remove');
+
+    expect([without, offered, before]).toEqual([null, 'Left UzSU', [0, ['Remove Lena', 'Cancel']]]);
+    expect(sent(page, '/api/chat/leaving_press')).toEqual([{ initData: 'query_id=TEST', person: 'lw', country: 'DE' }]);
+    expect([names(page), sheet(page)!.querySelectorAll('.pbtns button').map((button) => button.textContent)]).toEqual([['Timur Rakhimov', 'Malika Karimova', 'Vacant'], ['Take back']]);
+    await press(page, 'leave-back');
+    expect(sent(page, '/api/chat/leaving_act')).toEqual([{ initData: 'query_id=TEST', id: CARD, choice: 'back' }]);
+    expect([names(page), sheet(page)!.querySelector('.lpill')!.textContent]).toEqual([['Timur Rakhimov', 'Lena Weber', 'Malika Karimova', 'Vacant'], 'Back']);
+    // Their page was closed with them, so closing the sheet lands on their row, back in the list.
+    await page.back();
+    expect([page.doc.activeElement?.dataset.action, page.doc.activeElement?.dataset.id]).toEqual(['pp-open', 'lw']);
+  });
+
+  it('asks which branch where two are in reach, and Back closes the sheet onto the line', async () => {
+    const page = await app({
+      '/api/chat/people_person': () => leaveOf(['DE', 'Left Germany'], ['Global', 'Left Global']),
+      '/api/chat/leaving_card': () => ok({ state: 'ok', leaving: view({ pill: 'Left Global' }) }),
+    });
+    await openOne(page, 'lw');
+    const offered = line(page)!.textContent;
+    await page.click(line(page)!);
+    const asked = [sheet(page)!.querySelectorAll('[data-action="lv-place"]').map((button) => button.textContent), sent(page, '/api/chat/leaving_card').length];
+    await page.click(page.find('[data-action="lv-place"][data-id="Global"]', sheet(page)!));
+    const drawn = sheet(page)!.querySelector('.lpill')!.textContent;
+    // The sheet frame gives this class to a sheet on its way out.
+    const open = sheet(page)!.classList.contains('leaving');
+    await page.back();
+
+    expect([offered, asked, drawn]).toEqual(['Left a branch', [['Left Germany', 'Left Global'], 0], 'Left Global']);
+    expect(sent(page, '/api/chat/leaving_card')).toEqual([{ initData: 'query_id=TEST', person: 'lw', country: 'Global' }]);
+    expect([open, sheet(page)!.classList.contains('leaving'), isOpen(page, '.ppperson'), page.doc.activeElement === line(page)]).toEqual([false, true, true, true]);
+  });
+});

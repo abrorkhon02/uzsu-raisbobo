@@ -37,6 +37,9 @@ async function everyCall(started: Started, who: { id: number }, key: string): Pr
 const read = CALLS.map((action) => [action, 200, 'read']);
 const refused = CALLS.map((action) => [action, ...REFUSED]);
 
+/** What the owner is offered to end for an officer of Germany. */
+const LEAVE = [{ country: 'DE', label: 'Left UzSU' }];
+
 describe('who reads the People page', () => {
   it('answers everybody with a confirmed position, in the exec group or not, and an officer of the exec group without one', async () => {
     const started = await start();
@@ -157,11 +160,11 @@ describe('what the calls give away', () => {
     const { key } = (await listed(started, OWNER)).Nodir!;
     const username = () => call(started, OWNER, 'people_person', { person: key });
     h.tg.accounts.set(NODIR.id, { first_name: 'Nodir', username: 'nodir_old' });
-    expect(await username()).toEqual([200, { username: 'nodir_old' }]);
+    expect(await username()).toEqual([200, { username: 'nodir_old', leave: LEAVE }]);
     h.tg.accounts.set(NODIR.id, { first_name: 'Nodir', username: 'nodir_new' });
-    expect(await username()).toEqual([200, { username: 'nodir_new' }]);
+    expect(await username()).toEqual([200, { username: 'nodir_new', leave: LEAVE }]);
     h.tg.accounts.set(NODIR.id, { first_name: 'Nodir' });
-    expect(await username()).toEqual([200, { username: null }]);
+    expect(await username()).toEqual([200, { username: null, leave: LEAVE }]);
 
     h.tg.accounts.set(NODIR.id, { first_name: 'Nodir', username: 'nodir_new' });
     h.tg.failNext('getChat', 500, 'Internal Server Error');
@@ -178,7 +181,7 @@ describe('what the calls give away', () => {
     h.tg.accounts.set(NODIR.id, { first_name: 'Nodir', username: 'nodir' });
     const asked = async (): Promise<unknown[]> => {
       h.tg.calls.length = 0;
-      expect(await call(started, OWNER, 'people_person', { person: key })).toEqual([200, { username: 'nodir' }]);
+      expect(await call(started, OWNER, 'people_person', { person: key })).toEqual([200, { username: 'nodir', leave: LEAVE }]);
       return h.tg.calls.filter(({ method, payload }) => method === 'getChat' || (method === 'getChatMember' && payload.user_id === NODIR.id)).map(({ method, payload }) => [method, payload.chat_id]);
     };
 

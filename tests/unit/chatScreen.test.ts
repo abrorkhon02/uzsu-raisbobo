@@ -267,6 +267,7 @@ describe('chat screen: history', () => {
       'send',
       'sendVoice',
       'sendWaiting',
+      'stale',
       'startQuote',
       'startReply',
       'state',

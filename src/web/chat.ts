@@ -45,6 +45,7 @@ import { noteCalls, type NoteAction } from './noteCalls';
 import { isSettingsAction, settingsCalls, type SettingsAction } from './settingsCalls';
 import { isPositionAction, positionCalls, type PositionAction } from './positionCalls';
 import { isPeopleAction, peopleCalls, type PeopleAction } from './peopleCalls';
+import { isLeavingAction, leavingCalls, type LeavingAction } from './leavingCalls';
 import { inviteCalls, isInviteAction, type InviteAction } from './inviteCalls';
 import { isPictureAction, pictureCalls, type PictureAction, type PictureInput } from './pictureCalls';
 import { isLinkAction, linkCalls, type LinkAction } from './linkCalls';
@@ -68,7 +69,7 @@ export interface ChatDeps {
   now?: () => Date;
 }
 
-export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | SettingsAction | TaskAction | PageAction | LinkAction | ConversationAction | NoteAction | QuestionAction | PositionAction | PeopleAction | InviteAction | PictureAction;
+export type ChatAction = 'send' | 'history' | 'changes' | 'targets' | 'post' | 'confirm' | 'react' | 'unload' | MentionAction | RoutineAction | SettingsAction | TaskAction | PageAction | LinkAction | ConversationAction | NoteAction | QuestionAction | PositionAction | PeopleAction | InviteAction | PictureAction | LeavingAction;
 
 /** The result of one chat call: a body to send, a refusal that answers the one 403 body, the details form that comes first, a request over a limit, a reader whose access could not be checked, a thread whose answer no longer opens, files or a transcript no longer waiting, files refused, a note whose text breaks a rule, or a malformed request. */
 /** Nothing can be decided or run now. `crowded`: the person has RUNNING_MAX turns running already. */
@@ -392,6 +393,8 @@ export function createChatApi(deps: ChatDeps): ChatApi {
   const linkActions = linkCalls({ answer, mayCall: (userId) => mayLink(userId, now().getTime()) });
   const positions = positionCalls({ answer, mayCall: (action, userId) => mayPosition[action](userId, now().getTime()) });
   const people = peopleCalls({ answer, mayCall: (action, userId) => mayPeople[action](userId, now().getTime()) });
+  const mayLeaving = { leaving_card: perPerson(SETTINGS_LIMIT), leaving_press: perPerson(SETTINGS_LIMIT), leaving_view: perPerson(FACE_LIMIT), leaving_tasks: perPerson(SETTINGS_LIMIT), leaving_hand: taskWrites() };
+  const leavings = leavingCalls({ answer, mayCall: (action, userId) => mayLeaving[action](userId, now().getTime()) });
   const invitations = inviteCalls({ answer, mayCall: (action, userId) => mayInviteCall[action](userId, now().getTime()) });
   const pictures = pictureCalls({ answer, mayCall: (action, userId) => mayPicture[action](userId, now().getTime()) });
   const feedback = deps.feedback === undefined ? null : feedbackCalls({ answer, desk: deps.feedback, now, mayCall: (userId) => mayFeedback(userId, now().getTime()) });
@@ -1170,6 +1173,7 @@ export function createChatApi(deps: ChatDeps): ChatApi {
       if (isPageAction(action)) return pageActions[action](userId, body);
       if (isPositionAction(action)) return positions[action]({ userId, username }, body);
       if (isPeopleAction(action)) return people[action](userId, body);
+      if (isLeavingAction(action)) return leavings[action](userId, body);
       if (isInviteAction(action)) return invitations[action](userId, body);
       if (isPictureAction(action)) return pictures[action](userId, body);
       if (isLinkAction(action)) return linkActions[action](userId, body);

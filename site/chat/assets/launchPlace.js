@@ -49,6 +49,14 @@ const START_MAX = 64;
 const QUESTION_START = /^question-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
 const POSITION_START = /^position-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
 
+const HAND_START = /^hand-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+
+/** The card of a leaving whose tasks a start value asks to hand over; null for any other value. */
+export function startHandOver(value) {
+  const found = typeof value === 'string' ? HAND_START.exec(value) : null;
+  return found === null ? null : found[1];
+}
+
 /** The claim a start value asks to adjust; null for any other value. */
 export function startPosition(value) {
   const found = typeof value === 'string' ? POSITION_START.exec(value) : null;

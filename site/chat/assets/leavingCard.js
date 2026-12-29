@@ -6,7 +6,7 @@ import { el } from './common.js?v=4c34d4c7f64a';
 import { make } from './formSheet.js?v=e77db784ea3c';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
-const PRESSES = new Set(['remove', 'cancel', 'back', 'again']);
+const PRESSES = new Set(['remove', 'cancel', 'back', 'again', 'hand']);
 const LINES = { failed: 'Try again', limited: 'Too many for now. Try later', refused: 'You can’t do this' };
 
 const isView = (view) => typeof view?.name === 'string' && typeof view.place === 'string' && typeof view.pill === 'string' && Array.isArray(view.facts) && Array.isArray(view.buttons);
@@ -21,12 +21,17 @@ const readView = ({ name, place, pill, alarm, facts, note, buttons, going }) => 
   going: going === true,
 });
 
+/** One card as the server told it; null for what is none. */
+export function readCard(card) {
+  if (typeof card?.id !== 'string' || !Number.isSafeInteger(card.messageId) || typeof card.state !== 'string') return null;
+  const { id, messageId, state, view, line } = card;
+  return { id, messageId, state, ...(isView(view) ? { view: readView(view) } : {}), ...(typeof line === 'string' ? { line } : {}) };
+}
+
 /** The cards a check or a read brought; null when it says nothing about them, so that the shown ones stay. */
 export function readLeavings(body) {
   if (body === null || typeof body !== 'object' || body.cardsUnknown === true || body.unborn === true || typeof body.mark !== 'string') return null;
-  return (Array.isArray(body.leavings) ? body.leavings : [])
-    .filter((card) => typeof card?.id === 'string' && Number.isSafeInteger(card.messageId) && typeof card.state === 'string')
-    .map(({ id, messageId, state, view, line }) => ({ id, messageId, state, ...(isView(view) ? { view: readView(view) } : {}), ...(typeof line === 'string' ? { line } : {}) }));
+  return (Array.isArray(body.leavings) ? body.leavings : []).map(readCard).filter((card) => card !== null);
 }
 
 const open = (state) => state === 'waiting' || state === 'running';
@@ -96,7 +101,8 @@ export function leavingView({ press, say }) {
 
   const button = (card, { press: which, label }, wide) => {
     const busy = card.pending ?? (card.state === 'running' ? 'remove' : undefined);
-    const look = which === 'remove' ? 'yes danger' : which === 'again' ? 'yes' : 'no';
+    // One button carries the accent: what finishes the way out before what follows it.
+    const look = which === 'remove' ? 'yes danger' : which === 'again' || (which === 'hand' && !card.view.buttons.some(({ press }) => press === 'again')) ? 'yes' : 'no';
     const node = make('button', { type: 'button', class: wide ? `${look} wide` : look, 'data-action': `leave-${which}` }, label);
     node.disabled = busy !== undefined;
     if (busy === which) node.setAttribute('aria-busy', 'true');

@@ -51,6 +51,7 @@ import {
   cardResultPlain,
   cardResultLinks,
   executeAction,
+  logChange,
   isChatAction,
   isLeftOut,
   isMeetingAction,
@@ -824,7 +825,7 @@ export class ActionService {
    * more. The card is also stored
    * in the asker's short-term window, under the question it answers.
    */
-  async propose(proposed: ActionPayload, telegramUserId: number, placement: Placement, question?: CardQuestion): Promise<boolean> {
+  async propose(proposed: ActionPayload, telegramUserId: number, placement: Placement, question?: CardQuestion, onPage?: { posted: (id: string, stored: Promise<void>) => void }): Promise<boolean> {
     const { store, api, clock, logger } = this.options;
     const payload = withWriteIds(proposed);
     const role = await this.role(telegramUserId, placement.chatId, payload.kind, false);
@@ -900,7 +901,9 @@ export class ActionService {
       postedId = messageId;
       await store.setCardMessage(id, messageId);
       this.drawnFrom.set(id, { origins, postedAt: now });
-      if (question && this.options.memory) {
+      let kept = Promise.resolve();
+      // A card made on a page answers no message, so its row in the history names itself.
+      if ((question || onPage) && this.options.memory) {
         // Not awaited here: the turn awaits it before it ends, and the memory's per-message order keeps a later card
         // edit behind this insert. It never rejects.
         const memoryText = memoryCardText(payload, shown);
@@ -911,18 +914,20 @@ export class ActionService {
           conversationId: null,
           threadId: placement.threadId ?? null,
           messageId,
-          chatTitle: question.chatTitle,
+          chatTitle: question?.chatTitle ?? null,
           text: memoryText,
           ...(shownText === null ? {} : { shownText }),
-          replyTo: question.messageId,
+          replyTo: question?.messageId ?? null,
           askerId: telegramUserId,
           tier: role === 'exec' ? 'exec' : 'member',
           ...origins,
-          rank: origins.rank ?? question.rank,
+          rank: origins.rank ?? question?.rank ?? 'exec',
           card: true,
         });
-        question.stored?.push(recorded);
+        kept = recorded;
+        question?.stored?.push(recorded);
       }
+      onPage?.posted(id, kept);
       logger.info({ event: 'action_proposed', kind: payload.kind }, 'action proposed');
       if (question) {
         const pressed = await this.replaceCorrected({ id, messageId, payload, questionId: question.messageId, postedAt: now, origins }, corrected, telegramUserId, placement, question);
@@ -1246,18 +1251,83 @@ export class ActionService {
       const verdict = await judge(row.origins);
       if (verdict === 'unknown') return null;
       if (verdict === 'closed') continue;
-      const base = { id: row.id, messageId: row.cardMessageId };
-      const end = row.state === 'pending' && row.expiresAt <= now ? 'expired' : storedEnd(row);
-      if (end === null) {
-        const payload = parsePayload(row.payload);
-        if (payload?.kind === 'person_left') cards.push({ ...base, state: row.state === 'running' ? 'running' : 'waiting', view: viewBefore(payload) });
-        continue;
-      }
-      const departure = (row.payload as { departure?: unknown } | null)?.departure;
-      const view = typeof departure === 'string' ? await this.options.leavings?.view(departure) : null;
-      cards.push(view ? { ...base, state: end, view } : { ...base, state: end, line: leftLine(row, end) });
+      cards.push(await this.leftCard({ ...row, cardMessageId: row.cardMessageId }, now));
     }
     return cards;
+  }
+
+  /** One card of a leaving as it stands now. */
+  private async leftCard(row: PendingAction & { cardMessageId: number }, now: Date): Promise<LeavingCard> {
+    const base = { id: row.id, messageId: row.cardMessageId };
+    const end = row.state === 'pending' && row.expiresAt <= now ? 'expired' : storedEnd(row);
+    if (end === null) {
+      const payload = parsePayload(row.payload);
+      const view = payload?.kind === 'person_left' ? viewBefore(payload) : undefined;
+      return { ...base, state: row.state === 'running' ? 'running' : 'waiting', ...(view === undefined ? {} : { view }) };
+    }
+    const departure = (row.payload as { departure?: unknown } | null)?.departure;
+    const view = typeof departure === 'string' ? await this.options.leavings?.view(departure, row.telegramUserId) : null;
+    return view ? { ...base, state: end, view } : { ...base, state: end, line: leftLine(row, end) };
+  }
+
+  /** Posts the card of a leaving made on a page into the person's own chat; its id once its row is kept, null when none was posted. */
+  async proposeOnPage(payload: PersonLeftPayload, telegramUserId: number): Promise<string | null> {
+    let made: { id: string; stored: Promise<void> } | null = null;
+    await this.propose(payload, telegramUserId, { chatId: telegramUserId }, undefined, { posted: (id, stored) => void (made = { id, stored }) });
+    const posted = made as { id: string; stored: Promise<void> } | null;
+    await posted?.stored;
+    return posted?.id ?? null;
+  }
+
+  /** The person's own card of a leaving, as it stands; null for any other id, and for somebody who is no exec any more. */
+  async ownLeavingCard(telegramUserId: number, cardId: string): Promise<LeavingCard | null> {
+    const { store, clock } = this.options;
+    const row = await store.getPending(cardId);
+    if (row === null || row.telegramUserId !== telegramUserId || row.chatId !== telegramUserId || row.kind !== 'person_left' || row.cardMessageId === null) return null;
+    if ((await this.role(telegramUserId, telegramUserId, 'person_left', true)) === null) return null;
+    return this.leftCard({ ...row, cardMessageId: row.cardMessageId }, clock());
+  }
+
+  /**
+   * A change of assignee the person makes in the app without a card: the role, the gate right before every send, the line
+   * in Linear and the audit row of the press on an assign card. `holds` is asked right before the write, with the gate;
+   * `changed` when it says no. Rejects with the LinearError of a write that failed.
+   */
+  async assignByPerson(telegramUserId: number, payload: Extract<ActionPayload, { kind: 'assign' }>, holds: () => Promise<boolean>): Promise<'done' | 'refused' | 'changed'> {
+    const { store, linear, clock, logger, people } = this.options;
+    const lookups: LookupLog = { failed: false };
+    const role = await this.role(telegramUserId, telegramUserId, 'assign', true, lookups);
+    if (role === null) return 'refused';
+    const row = { id: this.newId(), telegramUserId, chatId: telegramUserId, kind: 'assign' as const };
+    const gate = writeGate(this.gateDeps(row, lookups), row, payload, role);
+    const log = async (outcome: ActionOutcome): Promise<void> => {
+      try {
+        await store.logAction({ at: clock(), telegramUserId, kind: 'assign', linearIdentifier: payload.identifier, outcome });
+      } catch (error) {
+        logError(logger, error, 'action_log_failed');
+        if (role === 'officer') recordUnloggedOfficerChange(store, clock, telegramUserId);
+      }
+    };
+    const assign = async (): Promise<'done' | 'refused' | 'changed'> => {
+      let changed = false;
+      try {
+        const before = await linear.getIssue(payload.issueId);
+        await linear.updateIssue(payload.issueId, { assigneeId: payload.assigneeId }, async () => {
+          if (!(await gate())) return false;
+          changed = !(await holds());
+          return !changed;
+        });
+        await log('done');
+        await logChange(linear, payload, before, gate, people);
+        return 'done';
+      } catch (error) {
+        if (changed) return 'changed';
+        if (error instanceof LinearRejection || (error instanceof LinearError && error.code === 'ACCESS_LAPSED')) return 'refused';
+        if (error instanceof LinearError && error.mayHaveWritten) await log('unconfirmed');
+        throw error;
+      }
+    };
+    return role === 'officer' ? withOfficerLock(telegramUserId, assign) : assign();
   }
 
   private async decked(initial: ListedCard[], rowsFor: (tier: ReaderTier) => Promise<ListedCard[]>, prove: () => ReturnType<Access['provenTier']>, reader: ReaderTier, judge: OriginsJudge, now: Date): Promise<OpenCards> {

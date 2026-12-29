@@ -377,4 +377,75 @@ describe('the card of a leaving', () => {
     expect(calls(page, '/api/chat/leaving_act')).toEqual([{ initData: 'query_id=TEST', id: CARD_ID, choice: 'again' }]);
     expect([texts(leave(page), '.lpill'), labels(page)]).toEqual([['Left UzSU'], [['Take back', false, null]]]);
   });
+
+  const PEOPLE = [{ key: 'm', name: 'Malika Karimova' }, { key: 'n', name: 'Nodir Aliev' }];
+  const TASKS = [
+    { id: 'T1', title: 'Count the cash', due: null, late: 0, status: 'todo', can: ['m', 'n'] },
+    { id: 'T2', title: 'Send the report', due: null, late: 0, status: 'progress', can: ['m'] },
+  ];
+  const HAND = gone({ buttons: [{ press: 'back', label: 'Take back' }, { press: 'hand', label: 'Hand over 2 tasks' }] });
+  const sheet = (page: Page): FakeElement => page.find('.handsheet');
+  const picks = (page: Page): string[] => texts(sheet(page), '.pick');
+  const choose = async (page: Page, field: string, name: string): Promise<void> => {
+    await page.click(page.find(`#${field}`, sheet(page)));
+    await page.click(page.doc.body.querySelectorAll('#lv-menu .opt').find((option) => option.textContent === name)!);
+  };
+  const send = async (page: Page): Promise<void> => {
+    fire(page.find('form', sheet(page)), 'submit');
+    await flush();
+  };
+
+  it('opens the list of their tasks without a press, hands over the chosen and shows how each ended', async () => {
+    let tries = 0;
+    const page = await app({
+      '/api/chat/history': () => ok(listed('done', HAND)),
+      '/api/chat/leaving_tasks': () => ok({ state: 'ok', tasks: TASKS, people: PEOPLE }),
+      '/api/chat/leaving_hand': () => {
+        tries += 1;
+        return ok({
+          state: 'ok',
+          results: tries === 1 ? [{ id: 'T1', state: 'done', words: 'Handed to Nodir' }, { id: 'T2', state: 'failed', words: 'Not done' }] : [{ id: 'T2', state: 'done', words: 'Handed to Malika' }],
+        });
+      },
+    });
+    await press(page, 'leave-hand');
+    const opened = [texts(sheet(page), '.tkname'), picks(page), calls(page, '/api/chat/confirm').length, calls(page, '/api/chat/leaving_act').length];
+    // Nodir is offered for the first task alone, so the second stays without anybody.
+    await choose(page, 'lv-all', 'Nodir Aliev');
+    const forAll = picks(page);
+    await choose(page, 'lv-1', 'Malika Karimova');
+    await send(page);
+    const after = [texts(sheet(page), '.lvres span'), sheet(page).querySelector('.primary')!.textContent];
+    await send(page);
+
+    expect(opened).toEqual([['Count the cash', 'Send the report'], ['Choose', 'Choose', 'Choose'], 0, 0]);
+    expect(forAll).toEqual(['Choose', 'Nodir Aliev', 'Choose']);
+    expect(after).toEqual([['Handed to Nodir', 'Not done'], 'Try again']);
+    expect(calls(page, '/api/chat/leaving_hand').map(({ picks: sent }) => sent)).toEqual([[{ task: 'T1', to: 'n' }, { task: 'T2', to: 'm' }], [{ task: 'T2', to: 'm' }]]);
+    expect([texts(sheet(page), '.lvres span'), sheet(page).querySelector('.primary')!.textContent]).toEqual([['Handed to Nodir', 'Handed to Malika'], 'Done']);
+  });
+
+  it('says that the list did not load, and reads it again at the button', async () => {
+    let up = false;
+    const page = await app({
+      '/api/chat/history': () => ok(listed('done', HAND)),
+      '/api/chat/leaving_tasks': () => (up ? ok({ state: 'ok', tasks: [], people: [] }) : { status: 500, body: null }),
+    });
+    await press(page, 'leave-hand');
+    const failed = [sheet(page).querySelector('[role="alert"]')!.textContent, sheet(page).querySelector('.reload')!.getAttribute('aria-label')];
+    up = true;
+    await page.click(page.find('[data-action="lv-retry"]', sheet(page)));
+
+    expect([failed, sheet(page).querySelector('.rempty')!.textContent]).toEqual([['Couldn’t load', 'Try again'], 'No open tasks']);
+  });
+
+  it('opens the list from the button of the Telegram message', async () => {
+    const page = await app(
+      { '/api/chat/leaving_tasks': () => ok({ state: 'ok', tasks: TASKS, people: PEOPLE }) },
+      { search: `?target=hand-${CARD_ID}`, authDate: '1796000000' },
+    );
+    await flush();
+
+    expect([calls(page, '/api/chat/leaving_tasks'), texts(sheet(page), '.tkname')]).toEqual([[{ initData: 'query_id=TEST', id: CARD_ID }], ['Count the cash', 'Send the report']]);
+  });
 });

@@ -230,14 +230,19 @@ export class FakeLinear implements LinearClient {
   findUserByEmail(email: string): Promise<LinearUser | null> {
     this.reads.push('findUserByEmail');
     this.check();
-    return Promise.resolve(this.users.find((u) => u.email.toLowerCase() === email.toLowerCase()) ?? null);
+    return Promise.resolve(this.activeByEmail(email));
+  }
+
+  /** Like the HTTP client, a lookup by address knows no deactivated account. */
+  private activeByEmail(email: string): LinearUser | null {
+    return this.users.find((u) => u.email.toLowerCase() === email.toLowerCase() && !this.inactive.includes(u.id)) ?? null;
   }
 
   /** A fake workspace is one workspace, so every team id belongs to it. */
   findUserInWorkspace(email: string): Promise<LinearUser | null> {
     this.reads.push('findUserInWorkspace');
     this.check();
-    return Promise.resolve(this.users.find((u) => u.email.toLowerCase() === email.toLowerCase()) ?? null);
+    return Promise.resolve(this.activeByEmail(email));
   }
 
   getIssue(idOrIdentifier: string): Promise<LinearIssue | null> {

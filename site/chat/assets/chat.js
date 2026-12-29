@@ -17,7 +17,7 @@ import { bubbleFiles, fileRecord, goesAlong, HEIC, paintProgress, refusalLine, r
 import { keyedList } from './list.js?v=eb5c6f10bdc3';
 import { appear, CALM_MS, CURVE, farewell, listMotion, rowSlot, wayOut, spendTap } from './motion.js?v=ffc0f527e727';
 import { longTexts } from './fold.js?v=ce1747597710';
-import { messageJump, startAddress, startQuestion, takePlace, takeSettings, startPosition, takeTarget } from './launchPlace.js?v=93a2f776b621';
+import { messageJump, startAddress, startHandOver, startQuestion, takePlace, takeSettings, startPosition, takeTarget } from './launchPlace.js?v=95f6bbfc09df';
 import { positionCards, positionSlot } from './positionCard.js?v=5d1bb9f9083c';
 import { askToWrite } from './writeAccess.js?v=c4fdb91ce0c9';
 import { readingPlace } from './place.js?v=cd97092d4cff';
@@ -36,7 +36,7 @@ import { feedbackForm } from './feedbackForm.js?v=5b0bd36ab564';
 import { feedbackCases } from './feedbackCases.js?v=0e33f7cbdc89';
 import { questionCards } from './questionCard.js?v=1e60ee3fbcae';
 import { questionsPage } from './questions.js?v=34f62a858f99';
-import { peoplePage } from './people.js?v=377cd3ecb349';
+import { peoplePage } from './people.js?v=35793d8b7fa2';
 import { chatCalls, conversationStore } from './conversations.js?v=a25909f6fcd7';
 import { threadViews } from './thread.js?v=4c4ca3fc9b2a';
 import { answeredPicks, droppedLine, feedbackWords, joinPicks, MAX_PICKS, mentionBox, pickBody, pickRow, PICKS_FULL, readPicks, roomFor, commandStart, skillStarting, suggestedName, wordsOf as typedWords } from './mention.js?v=c9cfac6c502a';
@@ -47,7 +47,8 @@ import { FINAL_REFUSALS, hearAndSend, storedVoice, transcriptLine, voiceComposer
 import { micAccess } from './micAccess.js?v=78b92dc1e101';
 import { cardsView } from './cards.js?v=5802534efe90';
 import { passOn as sendInvite } from './inviteSheet.js?v=ac6c3f4fb115';
-import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=8ee3fe6bf430';
+import { actAnswered, changeLeaving, leavingSlot, leavingsBusy, leavingView, nextLeavings, pressAnswered, readLeavings } from './leavingCard.js?v=8229b3ec38fc';
+import { leavingSheet } from './leavingSheet.js?v=911677ce2296';
 import { answeredCards, cardsBusy, changeCards, deckSpots, heirsOf, newestOf, nextDecks, pressable, readCards, seenCards, underChange } from './decks.js?v=a027b730e2be';
 import { chooseStep, fixed, leaveCard, wantStep } from './steps.js?v=e169a2903f80';
 import { nextRun, planOf, QUIET_MS, showsRun, workView } from './work.js?v=a35ea086be31';
@@ -1689,6 +1690,10 @@ export function createChat({ api, newId, now, urls = globalThis.URL, fits = () =
     outcomeOf,
     press,
     pressLeaving,
+    /** Has the next check read again, as after something changed that its mark does not name. */
+    stale: () => {
+      mark = null;
+    },
     leaveCard: leave,
     savedCard,
     chooseStep: pickStep,
@@ -2730,6 +2735,8 @@ function boot() {
   const paintLeavings = leavingView({
     say: (words) => say(words),
     press: (id, which) => {
+      // The list of their tasks opens over the chat and sends nothing by itself.
+      if (which === 'hand') return leavers.openTasks(id, () => msgs.querySelector(`.leaverow[data-id="leave-${id}"] [data-action="leave-hand"]`));
       void chat.pressLeaving(id, which);
       watch.hurry();
     },
@@ -4852,7 +4859,26 @@ function boot() {
     changed: () => watch.check(),
   });
 
+  /** The sheets of somebody who leaves, over whatever page or chat opened them. */
+  const leavers = leavingSheet({
+    root,
+    api: calls,
+    reduced,
+    webApp,
+    say: (words) => say(words),
+    moved: () => {
+      people.hold();
+      pageMoved();
+    },
+    changed: () => {
+      chat.stale();
+      watch.check();
+      void people.reread();
+    },
+  });
+
   const people = peoplePage({
+    leaving: leavers,
     root,
     behind: underPages,
     home,
@@ -5224,7 +5250,7 @@ function boot() {
   });
 
   holdPage = pageHold({
-    sheet: () => viewer.stops() ?? linkQuestion.stops() ?? sourcesLayer.stops() ?? cardQuestions.stops() ?? fullPages.reduce((stops, page) => stops ?? page.stops?.() ?? null, null) ?? skill.stops() ?? routineForm.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
+    sheet: () => leavers.stops() ?? viewer.stops() ?? linkQuestion.stops() ?? sourcesLayer.stops() ?? cardQuestions.stops() ?? fullPages.reduce((stops, page) => stops ?? page.stops?.() ?? null, null) ?? skill.stops() ?? routineForm.stops() ?? (chat.state.sheet === null ? null : [...(layer.querySelector('.sheet')?.querySelectorAll('button, [tabindex="0"]') ?? [])].filter((node) => !node.disabled)),
     menu: () => menu?.stops() ?? null,
     page: pageOpen,
     behindBoth: [root.querySelector('.hdr'), stage, composer],
@@ -5262,6 +5288,7 @@ function boot() {
       { open: skill.isOpen, close: skill.close },
       { open: routineForm.isOpen, close: routineForm.close },
       { open: cardQuestions.isOpen, close: () => cardQuestions.back() },
+      ...leavers.layers,
       { open: mention.isOpen, close: mention.close },
       { open: plusMenu.isOpen, close: () => plusMenu.back() },
       ...(menu === null ? [] : [menu.layers.popover, menu.layers.rename]),
@@ -5878,6 +5905,14 @@ function boot() {
     };
   }
   if (toForm) feedback.open({ from: text });
+  // The button under the card of a leaving in Telegram opens the list of their tasks; once, like the claim's.
+  const handing = startHandOver(tapped);
+  if (handing !== null) {
+    launchOpen = () => {
+      launchOpen = null;
+      globalThis.queueMicrotask(() => leavers.openTasks(handing, () => document.getElementById('menubtn') ?? text));
+    };
+  }
   // The button of a claim's message opens the page that adjusts it; the address named it, so it opens once.
   const claim = startPosition(tapped);
   if (claim !== null) {

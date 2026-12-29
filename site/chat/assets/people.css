@@ -42,6 +42,8 @@
 
 /* The one quiet action of another person's page. */
 .ui .ppage .ppremove{display:flex;margin:28px auto 0}
+.ui .ppage .ppleft{display:flex;margin:28px auto 0}
+.ui .ppage .ppremove+.ppleft{margin-top:var(--s2)}
 
 /* The sheet of one's picture: the preview and the two buttons stand still, the avatars scroll, Save stays in reach. */
 /* A strip of the dimmed page stays above it to tap. */
