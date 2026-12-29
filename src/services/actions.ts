@@ -610,6 +610,8 @@ export interface ActionServiceOptions {
   nudges?: () => Nudges | null;
   /** `QuestionSender.withdraw`, for the press on the card that deletes a question; false when the asker has no such one. */
   withdrawQuestion?: (questionId: string, askerId: number) => Promise<boolean>;
+  /** `ToolRunner.statusRoundPressed`, for the press on a status round card; how many messages were sent. */
+  statusRound?: (askerId: number, chatId: number, round: Extract<ActionPayload, { kind: 'status_round' }>, officer: boolean) => Promise<number>;
 }
 
 /** A new task as a create card holds it. */
@@ -759,7 +761,8 @@ export class ActionService {
     if (question) return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
     if (MEETING_KINDS.includes(kind)) return (await this.meetingMember(access, telegramUserId, chatId, fresh)) ? 'member' : null;
     if (IDEA_KINDS.includes(kind)) return (await this.memberHere(access, telegramUserId, chatId, fresh)) ? 'member' : null;
-    if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(kind)) return null;
+    // An officer asks their own teams for a status, which changes nothing in Linear.
+    if (officers === undefined || !(OFFICER_CHANGE_KINDS.includes(kind) || kind === 'status_round')) return null;
     return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
   }
 
@@ -1662,6 +1665,10 @@ export class ActionService {
     if (payload.kind === 'chat_reminder') return this.storeReminder(row, payload);
     if (payload.kind === 'save_routine') return this.storeRoutine(row, payload);
     if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
+    if (payload.kind === 'status_round') {
+      if (((await this.options.statusRound?.(row.telegramUserId, row.chatId, payload, role === 'officer')) ?? 0) === 0) throw new Error('nobody was asked for a status');
+      return { identifier: null };
+    }
     if (payload.kind === 'ask_people') return this.storeQuestion(row, payload);
     if (payload.kind === 'remind_task') return this.setNudges(row, payload);
     if (isInviteCard(payload)) return this.runInviteLink(row, payload);

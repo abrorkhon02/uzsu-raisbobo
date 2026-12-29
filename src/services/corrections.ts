@@ -102,6 +102,8 @@ function writesOf(payload: ActionPayload): { writes: Write[]; named: boolean } |
       return one(`withdraw-question:${payload.questionId}`);
     case 'remind_task':
       return one(`remind:${payload.issueId}`, payload.userIds.map(String), true);
+    case 'status_round':
+      return one('status-round', payload.issues.map(({ identifier }) => identifier), true);
     case 'invite_person':
       return one(`new-position-invite:${plain(payload.firstName)}`, [], true);
     case 'change_invite':
@@ -387,6 +389,7 @@ function thingOf(step: Step): string | null {
     case 'ask_people':
     case 'remind_task':
     case 'withdraw_question':
+    case 'status_round':
     case 'send_idea':
     case 'meeting_create':
     case 'invite_person':

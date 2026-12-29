@@ -169,6 +169,16 @@ describe('a routine said in the chat', () => {
     expect(await scheduleOf(server)).toEqual([{ name: 'Late tasks', enabled: true, paused: false, dueAt: MONDAY_9 }]);
   });
 
+  it.each(['list_issues', 'list_projects'])('is not stopped once %s was read in the turn', async (read) => {
+    const server = await start();
+    await keep(server, { title: 'Late tasks' });
+
+    server.h.model.script(tool(read, {}), tool('stop_routine', { name: 'Late tasks' }), text('Ask again.'));
+    await server.h.send(privateText(TG.amina, 'stop Late tasks'));
+
+    expect(await kept(server)).toMatchObject([{ title: 'Late tasks', enabled: true }]);
+  });
+
   it('is not proposed in a group, where the model hears to send the person to the private chat', async () => {
     const server = await start();
     server.h.model.script(tool('set_routine', recap), text('Ask me in private.'));

@@ -2,10 +2,10 @@
 // is withdrawn, and a new link to share, which ends the old one. A name reaches the page as text only.
 
 import { icon } from './common.js?v=4c34d4c7f64a';
-import { movement } from './feedbackShared.js?v=6d6645595df5';
-import { glyph, make, sheetFrame } from './formSheet.js?v=e77db784ea3c';
-import { linkField, passOn } from './inviteSheet.js?v=ac6c3f4fb115';
-import { mount } from './markdown.js?v=d7fb17a88e45';
+import { movement } from './feedbackShared.js?v=f164eeb75fc1';
+import { glyph, make, sheetFrame } from './formSheet.js?v=f2955527f1bd';
+import { linkField, passOn } from './inviteSheet.js?v=0bd0cda8fd47';
+import { mount } from './markdown.js?v=effb0055a0a2';
 import { initials } from './taskParts.js?v=100ac097b8ad';
 
 const OLD_ENDS = 'The old link stops working';

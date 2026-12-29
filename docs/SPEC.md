@@ -1149,7 +1149,10 @@ that person while they keep the exec tier, even after leaving one exec group.
 replies to in the current message is forgotten at once. A message named only by
 its ref: an exec gets a confirmation card (chat, date and sender, never the
 text) and nothing is deleted until the press; a member is asked to reply to the
-message instead. Anyone may forget their own message; an exec may also forget
+message instead. In a turn that has read a task or mail (`list_issues`,
+`get_issue`, `list_projects`, `get_project`, `search_mail`, `get_mail`), which others
+wrote, the replied-to message takes the card too, and a member is asked to reply with
+"forget this" alone. Anyone may forget their own message; an exec may also forget
 any message of an exec group they are in now and of their own private chat. A
 refusal and a missing message give the same answer. Only on the person's
 request.
@@ -2068,8 +2071,8 @@ when the words may ask for a routine, Rais says in one line to ask in the privat
   replaces the card with a new one; "also on Friday" changes the same card. The question is held in memory, so after a
   restart a reply to it is an ordinary message. In the app, Edit opens the form filled from the card; its Save makes the
   call and then cancels the card.
-- `stop_routine` switches a routine or the brief off at once, with no card. `list_routines` names them all, the brief
-  included.
+- `stop_routine` switches a routine or the brief off at once, with no card, and is refused in a turn that has read
+  words of others, a task, a project or a mail among them. `list_routines` names them all, the brief included.
 
 *Runs.* Every minute the due ones run, three at a time, as a question of their person in the main chat (the words of the
 routine, or `/name` of its skill), on Haiku.
@@ -4601,6 +4604,9 @@ private chat, the tool returns a refusal and sends nothing. The code is
   workflow state of the issue's own team, sorts by due date then identifier, and asks
   about at most 20 issues in one round; the rest are reported as truncated. An officer's
   filter and every asked issue are limited to the officer's own teams.
+- In a turn that has read a task or mail of others (the list under "Forget"), nothing is
+  sent at once: a card lists the issues, and the round goes out at the press, with the
+  rights read again.
 - One plain HTML message per assignee, posted in the forum topic whose name matches the
   assignee's team (their Structure roles first, the highest level deciding, else the
   register's team text; teams: leadership, operations, infocom, finance-coop, it,

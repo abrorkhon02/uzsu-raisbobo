@@ -3,8 +3,8 @@
 // numbers of people, nothing is measured to lay it out. A name reaches the page as text only.
 
 import { icon, keepsVertical } from './common.js?v=4c34d4c7f64a';
-import { glyph, make } from './formSheet.js?v=e77db784ea3c';
-import { mount } from './markdown.js?v=d7fb17a88e45';
+import { glyph, make } from './formSheet.js?v=f2955527f1bd';
+import { mount } from './markdown.js?v=effb0055a0a2';
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2;

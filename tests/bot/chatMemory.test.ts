@@ -150,6 +150,17 @@ describe('forget_message through the tool (invariant 4)', () => {
     expect(await stored(h, GROUP_ID, 501)).toBe(false);
   });
 
+  it('asks on a card to forget the replied-to message once tasks were read in the turn', async () => {
+    const h = await harness();
+    await seed(h);
+    h.model.script(tool('list_issues', {}), tool('forget_message', {}), text('Confirm the card.'));
+
+    await h.send(replyIn(TG.amina, GROUP_ID, 501, 'forget this'));
+
+    expect(await stored(h, GROUP_ID, 501)).toBe(true);
+    expect(h.tg.cardsIn(GROUP_ID)).toHaveLength(1);
+  });
+
   it('names the deletion when the model fails after it, and not the earlier answer that asked for a press', async () => {
     const h = await harness();
     await seed(h);
