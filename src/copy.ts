@@ -23,6 +23,9 @@ export const DO_IT_BUTTON = '✅ Do it';
 export const createButton = (steps: number): string => `✅ Create ${steps}`;
 export const doButton = (steps: number): string => `✅ Do ${steps}`;
 export const CANCEL_BUTTON = 'Cancel';
+/** The yes of a card that deletes tasks, and the button under its result that takes them back. */
+export const DELETE_BUTTON = 'Delete';
+export const UNDO_BUTTON = 'Undo';
 export const SAVE_BUTTON = 'Save';
 export const EDIT_BUTTON = 'Edit';
 export const SAVE_FOR_EXECS_BUTTON = 'Leadership only';
@@ -274,6 +277,7 @@ export const toast = {
   /** Telegram or the source message could not be looked up, so the card still waits. Also sent as a message, when the press was answered before that was known. */
   unchecked: 'I could not check the message just now. Press again in a moment.',
   noteGone: 'This note has changed since, or it is gone.',
+  undoLate: 'The minute to undo has passed.',
   notesFull: 'Memory is full. Delete a note first.',
 } as const;
 
@@ -730,6 +734,7 @@ export function statusToolVerbs(tool: string): readonly string[] {
     case 'ask_people':
     case 'list_questions':
     case 'change_question':
+    case 'remind_about_task':
       return peopleVerbs;
     default:
       return tool.startsWith('notion_') ? notionVerbs : statusVerbs;
@@ -786,6 +791,7 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   ask_people: 'Prepare a question',
   list_questions: 'Read the questions and their answers',
   change_question: 'Change a question',
+  remind_about_task: 'Prepare a task reminder',
   propose_idea: 'Prepare a message for the developer',
   propose_feedback: 'Prepare the feedback card',
   set_reminder: 'Prepare a reminder',
@@ -794,6 +800,7 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   set_routine: 'Prepare a routine',
   list_routines: 'List routines',
   stop_routine: 'Stop a routine',
+  sticker_switch: 'Use the sticker switch',
   remember: 'Update memory',
   forget_notes: 'Update memory',
   create_meeting: 'Prepare a meeting',
@@ -806,6 +813,7 @@ const workSteps: Readonly<Record<ToolName | 'web_search', string>> = {
   update_issue: 'Prepare changes to a Linear task',
   linear_batch: 'Prepare several Linear changes',
   add_comment: 'Prepare a Linear comment',
+  delete_task: 'Prepare deleting a task',
   create_issue: 'Prepare a Linear task',
   status_round: 'Ask people for their status',
   status_round_report: 'Read the answers of a status round',
@@ -1066,6 +1074,19 @@ export const withdrawCard = {
   note: 'Its answers are deleted and the messages taken back.',
   yes: 'Withdraw',
   no: 'Keep',
+} as const;
+
+/** The card of a status round that waits for a yes, as after tasks of others were read. */
+export const statusRoundCard = {
+  header: 'Ask for a status?',
+  what: 'Ask for a status',
+  note: 'Each assignee is asked in the topic of their team.',
+  done: '✅ Status asked.',
+  failed: '⚠️ Nobody was asked.',
+  notAsked: (skipped: readonly { identifier: string; assignee: string | null; reason: string }[]): string =>
+    `Not asked: ${skipped.map(({ identifier, assignee, reason }) => `${identifier} (${assignee === null ? '' : `${assignee}, `}${reason})`).join(', ')}.`,
+  truncated: (count: number, most: number): string => `${count} more issues matched and were not asked (at most ${most} per round).`,
+  interrupted: '⚠️ Interrupted, some may have been asked. Check the chat before asking again.',
 } as const;
 
 /** The cards of invites by link, made in the chat. */

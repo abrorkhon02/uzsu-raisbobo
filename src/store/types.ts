@@ -1,9 +1,11 @@
+import type { NudgeStore } from '../nudges/types';
 import type { MailWatchState } from '../mail/types';
 import type { BatchResult } from '../services/batchPages';
 import type { EndedRow } from '../services/cardEnd';
 import type { TokenCounts } from '../model/cost';
 import type { NoteStore } from '../notes/types';
 import type { RoutineStore, SkillStore } from '../skills/types';
+import type { StickerStore } from '../stickers/types';
 import type { ReminderStore } from '../reminders/storeTypes';
 import type { PositionInviteStore } from '../positions/invites';
 import type { PositionRequestStore } from '../positions/requests';
@@ -50,7 +52,7 @@ export interface ApplicationScanResult {
   firstDelivered: string[];
 }
 
-export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'linear_invite' | 'linear_remove' | 'linear_suspend' | 'linear_reactivate' | 'linear_cancel_invite' | 'update_issue' | 'update_issues' | 'linear_batch' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder' | 'save_routine' | 'ask_people' | 'withdraw_question' | 'invite_person' | 'change_invite' | 'send_idea' | 'meeting_create' | 'meeting_update' | 'meeting_cancel';
+export type PendingKind = 'set_due_date' | 'set_state' | 'assign' | 'add_comment' | 'create_issue' | 'linear_invite' | 'linear_remove' | 'linear_suspend' | 'linear_reactivate' | 'linear_cancel_invite' | 'update_issue' | 'update_issues' | 'linear_batch' | 'save_fact' | 'forget_message' | 'update_person' | 'notion_create_page' | 'notion_append' | 'notion_remove_text' | 'notion_change_text' | 'notion_update_property' | 'create_poll' | 'close_poll' | 'pin_message' | 'unpin_message' | 'chat_reminder' | 'save_routine' | 'ask_people' | 'withdraw_question' | 'status_round' | 'remind_task' | 'invite_person' | 'change_invite' | 'send_idea' | 'meeting_create' | 'meeting_update' | 'meeting_cancel' | 'delete_tasks';
 
 /** What the action log counts and records: the kinds of cards, and a task the app deletes without a card. */
 export type LoggedKind = PendingKind | 'delete_issue';
@@ -1044,10 +1046,14 @@ export interface Store extends ReminderStore {
   readonly notes: NoteStore;
   /** The skills people wrote. */
   readonly skills: SkillStore;
+  /** The stickers Rais sends on his own. */
+  readonly stickers: StickerStore;
   /** The work Rais does at a set time. */
   readonly routines: RoutineStore;
   /** The questions people send through Rais, and their answers. */
   readonly questions: QuestionStore;
+  /** The reminders of tasks people ask Rais to send. */
+  readonly nudges: NudgeStore;
   /** Who has which position in which country and team. */
   readonly positions: PositionStore;
   /** What claimed positions need beside themselves: addresses, who was told, the link to Linear. */
@@ -1107,6 +1113,8 @@ export interface Store extends ReminderStore {
    * True when this call changed the row.
    */
   finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult | EndedRow): Promise<boolean>;
+  /** What the row of a card that ran keeps, written anew once Undo changed what became of its actions. Its state and times stay. */
+  replaceResult(id: string, result: EndedRow): Promise<void>;
   /** pending -> cancelled when not expired at `now`, clearing the payload, with `kept` in its place: how the card ended, and the card that took its place. True when this call changed it. */
   cancelPending(id: string, now: Date, kept?: Pick<EndedRow, 'end' | 'by'>): Promise<boolean>;
   /** pending -> expired when expired at `now`, clearing the payload; true when this call changed it. */

@@ -5,7 +5,7 @@ import { maxRequestCostMicroUsd } from '../../src/model/spend';
 import { FOLLOW_UP_TOOLS, isToolName, memberToolList, toolList } from '../../src/tools/definitions';
 import { groupedTools, groupsNamedIn, TurnGroups } from '../../src/tools/groups';
 
-const EVERYTHING = toolList({ knowledge: true, calendar: true, code: true, ideas: true, details: true, mail: ['IT'] });
+const EVERYTHING = toolList({ knowledge: true, calendar: true, code: true, ideas: true, details: true, stickers: true, mail: ['IT'] });
 
 const call = (group: string, id = 'toolu_1'): Anthropic.ToolUseBlock => ({ type: 'tool_use', id, name: 'load_tools', input: { group }, caller: { type: 'direct' } });
 
@@ -22,10 +22,10 @@ describe('where every tool stands', () => {
     const always = groupedTools(EVERYTHING).filter((tool) => tool.defer_loading !== true).map((tool) => tool.name);
     const groups = {
       linear_lists: ['list_teams', 'list_people', 'list_team_members', 'list_projects', 'get_project', 'list_views'],
-      linear_changes: ['linear_invite', 'linear_remove', 'linear_suspend', 'linear_reactivate', 'linear_cancel_invite', 'set_due_date', 'set_state', 'assign', 'update_issue', 'linear_batch', 'add_comment', 'create_issue'],
+      linear_changes: ['linear_invite', 'linear_remove', 'linear_suspend', 'linear_reactivate', 'linear_cancel_invite', 'set_due_date', 'set_state', 'assign', 'update_issue', 'linear_batch', 'add_comment', 'delete_task', 'create_issue'],
       status: ['status_round', 'status_round_report'],
       meetings: ['create_meeting', 'list_meetings', 'update_meeting', 'cancel_meeting'],
-      reminders: ['set_reminder', 'list_reminders', 'cancel_reminder'],
+      reminders: ['set_reminder', 'list_reminders', 'cancel_reminder', 'remind_about_task', 'sticker_switch'],
       routines: ['set_routine', 'list_routines', 'stop_routine'],
       polls: ['mention_people', 'create_poll', 'close_poll', 'poll_results', 'poll_non_voters', 'pin_message', 'unpin_message'],
       notion_edit: ['notion_create_page', 'notion_append', 'notion_remove_text', 'notion_change_text', 'notion_update_property'],
@@ -91,7 +91,7 @@ describe('the cached part of a request', () => {
 describe('the rules of a group', () => {
   it('come beside the references, never inside the tool result', () => {
     const loaded = new TurnGroups(EVERYTHING, groupRules('exec', { notion: true })).load(call('reminders'));
-    expect(loaded.result.content).toEqual(['set_reminder', 'list_reminders', 'cancel_reminder'].map((name) => ({ type: 'tool_reference', tool_name: name })));
+    expect(loaded.result.content).toEqual(['set_reminder', 'list_reminders', 'cancel_reminder', 'remind_about_task', 'sticker_switch'].map((name) => ({ type: 'tool_reference', tool_name: name })));
     expect(loaded.rules).toHaveLength(1);
     expect(loaded.rules[0]).toContain('Reminders: set_reminder with target "me" sends a private message');
   });
@@ -127,6 +127,8 @@ describe('words that load a group before the first call', () => {
     ['Напомни мне завтра про отчёт', ['reminders']],
     ['Ertaga soat 9 da menga eslat', ['reminders']],
     ['Эртага менга эслатиб қўй', ['reminders']],
+    ['No more stickers', ['reminders']],
+    ['Больше не присылай стикеры', ['reminders']],
     ['Run /monday every Monday at 9', ['routines']],
     ['Schick mir jeden Freitag, was überfällig ist', ['routines']],
     ['Каждый понедельник присылай мне сводку', ['routines']],

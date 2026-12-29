@@ -16,9 +16,11 @@ import { PrismaPositionRequestStore } from '../positions/prismaRequestStore';
 import { noteLink, undoLink } from '../positions/prismaUnlink';
 import type { Place } from '../positions/types';
 import { PrismaPictureStore } from '../pictures/prismaPictureStore';
+import { PrismaNudgeStore } from '../nudges/prismaNudgeStore';
 import { PrismaQuestionStore } from '../questions/prismaQuestionStore';
 import { PrismaRoutineStore } from '../skills/prismaRoutineStore';
 import { PrismaSkillStore } from '../skills/prismaSkillStore';
+import { PrismaStickerStore } from '../stickers/prismaStickerStore';
 import { normalizeName } from '../people';
 import { PrismaReminderStore } from '../reminders/prismaReminderStore';
 import { fieldsAllowed, normalizeEmail, normalizeUsername } from '../register/fields';
@@ -278,8 +280,10 @@ const PENDING_MEMBER: Prisma.MemberWhereInput = { doneAt: null, leftAt: null };
 export class PrismaStore extends PrismaReminderStore implements Store {
   readonly notes: PrismaNoteStore;
   readonly skills: PrismaSkillStore;
+  readonly stickers: PrismaStickerStore;
   readonly routines: PrismaRoutineStore;
   readonly questions: PrismaQuestionStore;
+  readonly nudges: PrismaNudgeStore;
   readonly positions: PrismaPositionStore;
   readonly positionRequests: PrismaPositionRequestStore;
   readonly positionInvites: PrismaPositionInviteStore;
@@ -289,8 +293,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
     super(prisma);
     this.notes = new PrismaNoteStore(prisma);
     this.skills = new PrismaSkillStore(prisma);
+    this.stickers = new PrismaStickerStore(prisma);
     this.routines = new PrismaRoutineStore(prisma);
     this.questions = new PrismaQuestionStore(prisma);
+    this.nudges = new PrismaNudgeStore(prisma);
     this.positions = new PrismaPositionStore(prisma);
     this.positionRequests = new PrismaPositionRequestStore(prisma);
     this.positionInvites = new PrismaPositionInviteStore(prisma);
@@ -407,6 +413,10 @@ export class PrismaStore extends PrismaReminderStore implements Store {
 
   async clearPayload(id: string, end?: string): Promise<void> {
     await this.prisma.pendingAction.updateMany({ where: { id }, data: { payload: end === undefined ? CLEARED : { end } } });
+  }
+
+  async replaceResult(id: string, result: EndedRow): Promise<void> {
+    await this.prisma.pendingAction.updateMany({ where: { id, state: { in: ['done', 'failed'] } }, data: { payload: result } });
   }
 
   async finishWithResult(id: string, outcome: 'done' | 'failed' | 'interrupted', now: Date, result: BatchResult | EndedRow): Promise<boolean> {

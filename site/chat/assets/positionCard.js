@@ -4,11 +4,11 @@
 // what the card shows next. Names, titles and group names reach the page as text only; nothing of a claim is stored.
 
 import { el, reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { movement } from './feedbackShared.js?v=6d6645595df5';
+import { movement } from './feedbackShared.js?v=f164eeb75fc1';
 import { countryWord, fitted, LEADERSHIP, LEADERSHIP_TITLES, OTHER, positionWord, teamWord, TITLE_MAX, titleProblem } from './formRules.js?v=e3201741fad0';
-import { glyph, make } from './formSheet.js?v=e77db784ea3c';
+import { glyph, make } from './formSheet.js?v=f2955527f1bd';
 import { initials } from './taskParts.js?v=100ac097b8ad';
-import { mount } from './markdown.js?v=d7fb17a88e45';
+import { mount } from './markdown.js?v=effb0055a0a2';
 
 /** How long the claimant sees that their place was confirmed: the card is news, not a standing badge. */
 const NEWS_MS = 24 * 60 * 60 * 1000;
@@ -242,7 +242,7 @@ export function positionCards({ root, behind, api, reduced, webApp, toast, say, 
   const askCard = () => [make('p', { class: 'pask' }, ADD_LINE), make('div', { class: 'btns pbtns' }, press('yes wide', 'pos-add', 'Add your position', undefined, () => toForm()))];
 
   /** Whether the claimant's own card is shown: a confirmed one only while it is news, in one opening of the app. */
-  const ownShows = () => own !== null && (own.state !== 'confirmed' || (own.at !== null && own.at !== seenBefore && Date.now() - Date.parse(own.at) < NEWS_MS));
+  const ownShows = () => own !== null && (own.state !== 'confirmed' || (own.at !== null && (seenBefore === null || Date.parse(own.at) > Date.parse(seenBefore)) && Date.now() - Date.parse(own.at) < NEWS_MS));
   const ownKey = () => `own-${own.state}`;
   const keys = () => [...(ask && own === null ? ['ask'] : []), ...(ownShows() ? [ownKey()] : []), ...cards.keys()];
 

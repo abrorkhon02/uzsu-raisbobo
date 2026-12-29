@@ -2,8 +2,9 @@
 // memory while the app is open; nothing of it is stored or logged.
 
 import { el, icon, reloadButton } from './common.js?v=4c34d4c7f64a';
-import { dayOf } from './feedbackShared.js?v=6d6645595df5';
+import { dayOf } from './feedbackShared.js?v=f164eeb75fc1';
 import { openLink, webAddress } from './links.js?v=32f0c3e17614';
+import { LIMIT_LINE } from './taskParts.js?v=100ac097b8ad';
 
 /** A page read longer ago than this is read again when it is opened. */
 const FRESH_MS = 10 * 60_000;
@@ -19,7 +20,13 @@ const glyphOf = ({ icon: own, title }) => own || ([...title.trim()][0] ?? '').to
 export const iconTree = (card, cls = '') => el('span', { class: `pgicon${cls}`, 'aria-hidden': 'true' }, glyphOf(card));
 export const draftTree = () => el('span', { class: 'pgdraft' }, 'Draft');
 export const nothing = () => el('div', { class: 'rempty' }, el('p', null, 'Nothing found'));
-export const failure = () => el('div', { class: 'mcenter', role: 'alert' }, el('p', null, 'Notion did not answer'), reloadButton({ 'data-action': 'pg-retry' }));
+export const failure = (words) => el('div', { class: 'mcenter', role: 'alert' }, el('p', null, words), reloadButton({ 'data-action': 'pg-retry' }));
+/** What to say of a call that got no answer: our own limit, the check of the person in Telegram, a right that is gone, else Notion. */
+export const failureWords = ({ status, body }) => {
+  if (status === 429) return LIMIT_LINE;
+  if (status === 403) return 'Not available';
+  return status === 503 && body?.state === 'busy' ? 'Telegram did not answer' : 'Notion did not answer';
+};
 export const loading = (...trees) => el('div', { class: 'mloading pgwait', 'aria-busy': 'true', 'aria-label': 'Loading' }, ...trees);
 export const blanks = (cls, count) => Array.from({ length: count }, () => el('span', { class: cls }));
 
@@ -242,7 +249,7 @@ export function pageViews({ api, webApp, make, held }) {
 
     const trees = () => {
       if (page === undefined) {
-        if (missed !== null) return [missed === 'gone' ? nothing() : failure()];
+        if (missed !== null) return [missed === 'gone' ? nothing() : failure(missed)];
         return [el('div', { class: 'pgby' }), loading(...blanks('msk pgsk-row', 3))];
       }
       const props = page.props.filter(({ text }) => text !== '');
@@ -300,7 +307,7 @@ export function pageViews({ api, webApp, make, held }) {
           kept.delete(card.id);
           page = undefined;
           missed = 'gone';
-        } else missed = 'failed';
+        } else missed = failureWords({ status, body });
         if (live()) draw();
         sought = null;
       });

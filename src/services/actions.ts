@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { GrammyError, InlineKeyboard, type Api } from 'grammy';
 import { higherRank, rankReaches, TIER_RANK, type Access, type LookupLog, type Tier } from '../access';
 import { berlinDate, berlinDayStart, type Clock } from '../clock';
-import { CANCEL_BUTTON, EDIT_QUESTION, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, inviteCard, QUESTION_SEND_BUTTON, QUESTION_SKIP_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast, withdrawCard } from '../copy';
+import { CANCEL_BUTTON, DELETE_BUTTON, EDIT_QUESTION, IDEA_LATER_BUTTON, IDEA_SEND_BUTTON, inviteCard, QUESTION_SEND_BUTTON, QUESTION_SKIP_BUTTON, SAVE_FOR_EXECS_BUTTON, SAVE_FOR_MEMBERS_BUTTON, toast, UNDO_BUTTON, withdrawCard } from '../copy';
 import { editHtmlMessage, sendHtmlPart } from '../format/deliver';
 import { HELD_WRITTEN, redactAddresses, withHeldTitles } from '../format/cardAddresses';
 import { filterLinks, filterPlainLinks, linkAllowed, turnLinkSet, unaskedPolicy, type LinkPolicy, type TelegramTargets } from '../format/links';
@@ -10,6 +10,8 @@ import { truncate, TELEGRAM_MAX_TEXT } from '../text';
 import { LinearError, refusedByLinear, type Authorize, type LinearClient, type LinearIssue } from '../linear/types';
 import { OFFICER_CHANGE_KINDS, recordUnloggedOfficerChange, type OfficerScopes } from '../linear/officerScope';
 import type { KnowledgeIndex } from '../knowledge/index';
+import type { Nudges } from '../nudges/service';
+import { takeBackKeyboard, when } from '../nudges/words';
 import { questionRole } from '../questions/roles';
 import { dailyQuestions, mayAsk } from '../questions/rules';
 import type { QuestionFile } from '../questions/types';
@@ -68,6 +70,7 @@ import {
   type ActionPayload,
   type BatchPayload,
   cardPerson,
+  type DeletePayload,
   type CardItem,
   type CardState,
   type ChatActionPayload,
@@ -101,8 +104,9 @@ import { BatchPages, callbackData, notModified, pageCallbackData, pendingKeyboar
 import type { BriefFacts } from '../skills/briefRoutine';
 import { saveRoutine } from '../skills/saveRoutine';
 import type { Routine } from '../skills/types';
-import { builtResults, cardEnd, finishKeeping, keptResults, mayHaveLanded, pressedEnd, REPLACED, replacedBy, storedEnd, wasReplaced, WriteStands, type CardEnd, type CardResult, type EndedRow } from './cardEnd';
+import { builtResults, cardEnd, finishKeeping, keptResults, mayHaveLanded, pressedEnd, REPLACED, replacedBy, restoredBy, storedEnd, wasReplaced, WriteStands, type CardEnd, type CardResult, type EndedRow } from './cardEnd';
 import { judgeCard } from './confirmCards';
+import { chatDeletion, type ChatDeletion, type ChatDeletionDeps, type DeleteAsked, type DeleteDraft, type DeletedCard } from './taskDeleteCard';
 import type { ReplyMeans } from '../tools/definitions';
 import { correctedCards, takesReplied, type MeantCard, type NextCard, type PostedCard } from './corrections';
 import { failedIds, foundNote, LinearRejection, withWriteIds, writeGate, writeIdsFor, type AskerRole, type WriteGateDeps, type WriteIds } from './linearWrites';
@@ -162,6 +166,15 @@ class MeetingRejection extends Error {
 class QuestionRejection extends Error {
   constructor(readonly note: QuestionNote) {
     super(`question card rejected: ${note}`);
+  }
+}
+
+/** A reminder card the press sets nothing for; the asker is sent the reason. */
+class NudgeRejection extends Error {}
+/** A status round that asked nobody; the card says why. */
+class NobodyAsked extends Error {
+  constructor(readonly notAsked: string[]) {
+    super('nobody was asked for a status');
   }
 }
 
@@ -356,14 +369,17 @@ export function historyCutoff(now: Date): Date {
 /** Any action older than this is deleted, whatever its state. */
 export const MAX_ACTION_AGE_MS = 48 * 60 * 60 * 1000;
 
-const CALLBACK_PATTERN = /^act:(do|dm|no|ed):([0-9a-f-]{36})$/;
+const CALLBACK_PATTERN = /^act:(do|dm|no|ed|un):([0-9a-f-]{36})$/;
 /** The page buttons of a long card: the card's id and the page to show, counted from 1. 'act:pg:' + 36 + ':' + at most 3 digits is 47 bytes, inside Telegram's 64. */
 const PAGE_CALLBACK_PATTERN = /^act:pg:([0-9a-f-]{36}):([1-9]\d{0,2})$/;
 
-/** Do it (on a save card: leadership only), members too (save cards only), cancel, or show another page of a long card. */
-export type PressChoice = 'do' | 'dm' | 'no' | 'ed' | 'pg';
+/** Do it (on a save card: leadership only), members too (save cards only), cancel, take a delete back, or show another page of a long card. */
+export type PressChoice = 'do' | 'dm' | 'no' | 'ed' | 'un' | 'pg';
 
 export { callbackData, pageCallbackData };
+
+/** A delete card that ran, as its message words it now. The asker's name is not part of that. */
+const deletedPayload = ({ targets, outcomes }: DeletedCard): DeletePayload => ({ kind: 'delete_tasks', askerName: '', tasks: [...targets], outcomes });
 
 /** The Open buttons of a resolved card, one per row. */
 function resultKeyboard(links: readonly { label: string; url: string }[]): InlineKeyboard {
@@ -546,6 +562,8 @@ export interface LeftCard extends Pick<OpenCard, 'id' | 'messageId' | 'kind'> {
   replaced?: true;
   /** That card; absent when its row does not name it. */
   replacedBy?: string;
+  /** Of a card that deleted tasks: Undo brought back all of them, or a part. */
+  restored?: 'all' | 'part';
   /** One per action that was not left out; only for someone who may see an open card of this kind now and to whom the chats the card was drawn from are open, and absent when the run told none. */
   results?: CardResult[];
 }
@@ -590,12 +608,18 @@ export interface ActionServiceOptions {
   register?: RightsRegister;
   /** Told of a task a card changed. Never rejects. */
   taskChanged?: (issueId: string) => Promise<void>;
+  /** What a card that deletes tasks works with, shared with the app; asked only once a task is to be deleted. Absent, none is. */
+  deletion?: () => Pick<ChatDeletionDeps, 'tasks' | 'lock'>;
   /** The invite desk and the share address of its links, behind the cards of invites; absent, no such card runs. */
   invites?: Pick<InviteDesk, 'make' | 'share' | 'withdraw'> & Pick<InviteService, 'shareOf'>;
   /** Told that a press stored a question, so that it is sent at once. */
   questionStored?: () => void;
+  /** The reminders of tasks; null while reminders are off. Read at the press, as they are built later. */
+  nudges?: () => Nudges | null;
   /** `QuestionSender.withdraw`, for the press on the card that deletes a question; false when the asker has no such one. */
   withdrawQuestion?: (questionId: string, askerId: number) => Promise<boolean>;
+  /** `ToolRunner.statusRoundPressed`, for the press on a status round card; how many messages were sent, and who was not asked. */
+  statusRound?: (askerId: number, chatId: number, round: Extract<ActionPayload, { kind: 'status_round' }>, officer: boolean) => Promise<{ asked: number; notAsked: string[] }>;
 }
 
 /** A new task as a create card holds it. */
@@ -738,13 +762,15 @@ export class ActionService {
     lookups.failed = false;
     const access = this.options.access.watched(lookups);
     // A question is asked and sent in the private chat alone.
-    const question = kind === 'ask_people' || kind === 'withdraw_question';
-    if (question && chatId <= 0) return null;
+    const question = kind === 'ask_people' || kind === 'withdraw_question' || kind === 'remind_task';
+    // A question is asked, and a task deleted, in the private chat alone.
+    if ((question || kind === 'delete_tasks') && chatId <= 0) return null;
     if ((await access.execIn(telegramUserId, chatId, { fresh })) !== null) return 'exec';
     if (question) return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
     if (MEETING_KINDS.includes(kind)) return (await this.meetingMember(access, telegramUserId, chatId, fresh)) ? 'member' : null;
     if (IDEA_KINDS.includes(kind)) return (await this.memberHere(access, telegramUserId, chatId, fresh)) ? 'member' : null;
-    if (officers === undefined || !OFFICER_CHANGE_KINDS.includes(kind)) return null;
+    // An officer asks their own teams for a status, which changes nothing in Linear.
+    if (officers === undefined || !(OFFICER_CHANGE_KINDS.includes(kind) || kind === 'status_round')) return null;
     return (await access.officerIn(telegramUserId, chatId, { fresh })) ? 'officer' : null;
   }
 
@@ -753,7 +779,7 @@ export class ActionService {
     if (tier === 'exec') return 'exec';
     if (MEETING_KINDS.includes(kind)) return this.options.meetings === undefined ? null : 'member';
     if (IDEA_KINDS.includes(kind)) return 'member';
-    if (kind === 'ask_people' || kind === 'withdraw_question') return tier === 'officer' ? 'officer' : null;
+    if (kind === 'ask_people' || kind === 'withdraw_question' || kind === 'remind_task') return tier === 'officer' ? 'officer' : null;
     return tier === 'officer' && this.options.officers !== undefined && OFFICER_CHANGE_KINDS.includes(kind) ? 'officer' : null;
   }
 
@@ -849,6 +875,8 @@ export class ActionService {
           ? questionKeyboard(id)
           : payload.kind === 'withdraw_question'
           ? new InlineKeyboard().text(withdrawCard.yes, callbackData('do', id)).text(withdrawCard.no, callbackData('no', id))
+          : payload.kind === 'delete_tasks'
+          ? new InlineKeyboard().text(DELETE_BUTTON, callbackData('do', id)).text(CANCEL_BUTTON, callbackData('no', id))
           : isInviteCard(payload)
           ? pendingKeyboard(id, payload, 0, 1)
           : pendingKeyboard(id, payload, 0, starts?.length ?? 1);
@@ -1189,7 +1217,7 @@ export class ActionService {
     // A card past its time reads as expired before the sweep has ended it.
     const endOf = (row: PendingAction): CardEnd | null => (row.state === 'pending' && row.expiresAt <= now ? cardEnd({ state: 'expired' }) : storedEnd(row));
     const left = (row: ListedCard, state: CardEnd, told: { results?: CardResult[] } = {}): LeftCard[] =>
-      row.cardMessageId === null ? [] : [{ id: row.id, messageId: row.cardMessageId, kind: row.kind, state, ...replacement(row), ...told }];
+      row.cardMessageId === null ? [] : [{ id: row.id, messageId: row.cardMessageId, kind: row.kind, state, ...replacement(row), ...restoredBy(row), ...told }];
     const resultsFor = async (row: ListedCard, proven: ReaderTier): Promise<{ results?: CardResult[] }> => {
       const told = this.toldResults(row, proven);
       return told.results === undefined || (await judge(row.origins)) === 'open' ? told : {};
@@ -1346,6 +1374,8 @@ export class ActionService {
       if (input.choice !== 'pg') await this.log(input.fromId, row, payload, 'refused');
       return { toast: toast.notYours };
     }
+    // A card that ran holds no payload any more: its Undo goes by what the service keeps of it.
+    if (input.choice === 'un') return this.pressUndo(row);
     if (input.choice === 'pg') return this.pages.press(row, payload, input.page, role === 'exec', () => judgeCard(store, { ...row, cardMessageId: input.messageId }, this.judgeFor(input.fromId), this.drawnFrom.get(row.id)?.origins));
     if (row.state !== 'pending') return row.state === 'expired' ? { toast: toast.expired } : { toast: toast.handled, taken: true };
     if (!payload) return { toast: toast.stale };
@@ -1366,6 +1396,83 @@ export class ActionService {
     if (!(await (chosen === payload ? store.claimPending(row.id, now) : store.claimPending(row.id, now, chosen)))) return this.notPending(row.id, payload);
     const visibility: SavedFactVisibility = input.choice === 'dm' ? 'members' : 'exec';
     return { after: () => this.run(row, chosen.kind === 'save_fact' ? { ...chosen, visibility } : chosen, input.shared) };
+  }
+
+  /** Which tasks a delete card would hold, or why there is none; reads only. */
+  async draftDeletion(telegramUserId: number, asked: DeleteAsked): Promise<DeleteDraft> {
+    const deletions = this.taskDeletions();
+    if (deletions === null) return { reason: 'off', refused: 'Deleting tasks is not set up here. Nothing was proposed.' };
+    return deletions.draft(telegramUserId, asked);
+  }
+
+  /** Whether the tasks a card deleted may still be taken back. */
+  undoable(cardId: string): boolean {
+    return this.deletions?.undoable(cardId) === true;
+  }
+
+  private deletions: ChatDeletion | null = null;
+
+  private taskDeletions(): ChatDeletion | null {
+    const { deletion, access, store, clock, logger, taskChanged } = this.options;
+    if (this.deletions === null && deletion !== undefined) {
+      this.deletions = chatDeletion({ ...deletion(), access, store, clock, logger, ...(taskChanged === undefined ? {} : { taskChanged }) });
+    }
+    return this.deletions;
+  }
+
+  private pressUndo(row: PendingAction): PressResult {
+    if (row.kind !== 'delete_tasks' || row.cardMessageId === null) return { toast: toast.stale };
+    // Beside a run of Undo nothing is known yet: this press waits for it, and starts nothing of its own.
+    if (this.undoing.has(row.id)) return { after: () => this.afterUndo(row) };
+    if (!this.undoable(row.id)) return { toast: toast.undoLate, after: () => this.afterUndo(row) };
+    this.undoing.add(row.id);
+    return { after: () => this.undoDeletion(row).finally(() => this.undoing.delete(row.id)) };
+  }
+
+  /** The cards whose Undo is under way. */
+  private readonly undoing = new Set<string>();
+
+  /** A press that restores nothing: the button goes only where Undo can do nothing any more. */
+  private async afterUndo(row: PendingAction): Promise<CardEnd> {
+    if (this.undoable(row.id)) return 'failed';
+    await this.dropUndoButton(row.chatId, row.cardMessageId!);
+    return 'expired';
+  }
+
+  /** Takes back what a delete card deleted and says on it what became of each task. */
+  private async undoDeletion(row: PendingAction): Promise<CardEnd> {
+    const card = await this.deletions?.restore(row.telegramUserId, row.id);
+    // Another press took it first, or its minute ran out while this one waited.
+    if (!card) return 'expired';
+    const payload = deletedPayload(card);
+    const missed = card.outcomes.some(({ state }) => state === 'kept' || state === 'restored_parts');
+    // Kept on the row before the card edit, so that the app says it too.
+    if (card.outcomes.some(({ state }) => state === 'restored' || state === 'restored_parts')) await this.keepRestored(row, payload, missed ? 'part' : 'all');
+    await this.editCard(row, payload, 'done');
+    return missed ? 'failed' : 'done';
+  }
+
+  private async keepRestored(row: PendingAction, payload: DeletePayload, restored: 'all' | 'part'): Promise<void> {
+    const { clock, logger, store } = this.options;
+    const end = storedEnd(row) ?? 'done';
+    const results = builtResults(logger, () => cardResults(payload, { end, outcome: 'done' }, berlinDate(clock())));
+    await this.quietly('result_keep_failed', () => store.replaceResult(row.id, { end, restored, ...(results === null ? {} : { results }) }));
+  }
+
+  private async dropUndoButton(chatId: number, messageId: number): Promise<void> {
+    try {
+      await this.options.api.editMessageReplyMarkup(chatId, messageId);
+    } catch (error) {
+      if (!notModified(error)) logError(this.options.logger, error, 'card_edit_failed');
+    }
+  }
+
+  /** Runs a confirmed delete card. The service asks the right again for each task, right before it deletes it. */
+  private async runDeletion(row: PendingAction, payload: DeletePayload): Promise<ExecutionResult> {
+    const deletions = this.taskDeletions();
+    if (deletions === null || row.cardMessageId === null || row.chatId !== row.telegramUserId) throw new Error('tasks are deleted from the private chat of the asker alone');
+    const deleted = await deletions.run({ id: row.id, userId: row.telegramUserId, chatId: row.chatId, messageId: row.cardMessageId, targets: payload.tasks });
+    return { identifier: payloadIdentifier(payload), deletions: deleted };
   }
 
   /** Asks in the chat of a card what should change; the reply is a change of that card, as one from the page of the app is. */
@@ -1499,6 +1606,7 @@ export class ActionService {
       let created: CreatedIssue | undefined;
       let note: CardNote | undefined;
       let targets: TargetResult[] | undefined;
+      let parts: (TargetResult['outcome'] | 'unknown')[] | undefined;
       let share: InviteShare | undefined;
       let identifier = payloadIdentifier(payload);
       if (role === 'officer') {
@@ -1517,10 +1625,20 @@ export class ActionService {
         if (result.url !== undefined) created = { url: result.url, identifier: result.identifier ?? '' };
         if (result.note !== undefined) note = result.note;
         if (payload.kind === 'save_routine' && result.nextAt !== undefined) payload = { ...payload, nextAt: result.nextAt.toISOString() };
+        if (payload.kind === 'remind_task' && result.when !== undefined) payload = { ...payload, when: result.when };
+        if (payload.kind === 'status_round' && result.notAsked?.length) payload = { ...payload, notAsked: result.notAsked };
         if (isInviteCard(payload) && result.endsAt !== undefined) payload = { ...payload, endsAt: result.endsAt.toISOString() };
         share = result.share;
         note = foundNote(payload, ids, result) ?? note;
         if (result.targets !== undefined) targets = result.targets;
+        if (result.deletions !== undefined && payload.kind === 'delete_tasks') {
+          payload = { ...payload, outcomes: result.deletions };
+          const states = result.deletions.map(({ state }) => state);
+          if (!states.some((state) => state === 'done' || state === 'parts')) outcome = states.includes('unsure') ? 'unconfirmed' : 'failed';
+          if (states.every((state) => state === 'gone' || state === 'changed')) note = states.includes('changed') ? 'changed' : 'gone';
+          // A main task that went without one of its parts is done in part.
+          parts = states.flatMap((state) => (state === 'done' ? ['done' as const] : state === 'parts' ? (['done', 'failed'] as const) : state === 'unsure' ? ['unconfirmed' as const] : ['failed' as const]));
+        }
         if (result.partly !== undefined && payload.kind === 'notion_remove_text') payload = { ...payload, partly: result.partly };
         if (result.partial) {
           note = 'partial';
@@ -1530,6 +1648,7 @@ export class ActionService {
         // A sent write whose answer was lost may have landed: the card and the audit row say so, and it is not sent again.
         outcome = error instanceof LinearError && error.mayHaveWritten ? 'unconfirmed' : 'failed';
         unclear = mayHaveLanded(error);
+        if (payload.kind === 'status_round' && error instanceof NobodyAsked && error.notAsked.length > 0) payload = { ...payload, notAsked: error.notAsked };
         if (outcome === 'failed') ids = failedIds(ids, error);
         if (error instanceof AccessLapsed) lapsed = true;
         else if (error instanceof InviteTargetsFailed) {
@@ -1539,13 +1658,13 @@ export class ActionService {
           note = error.note;
           if (error.targets !== undefined) targets = error.targets;
         } else if (error instanceof NotionRejection || error instanceof PollRejection || error instanceof ReminderRejection || error instanceof RoutineRejection || error instanceof LinearRejection || error instanceof MeetingRejection || error instanceof QuestionRejection || error instanceof InviteLinkRejection) note = error.note;
-        else logError(logger, error, 'action_failed');
+        else if (!(error instanceof NudgeRejection)) logError(logger, error, 'action_failed');
       }
       // Access ended right before the card's first Linear write: nothing was written, and it ends like any other lapsed press.
       if (lapsed) {
         return dropCancelled(this.cancelDeps(), row, identifier, lookups);
       }
-      const end = cardEnd({ state: unclear ? 'unconfirmed' : outcome, note, parts: targets?.map((target) => target.outcome) });
+      const end = cardEnd({ state: unclear ? 'unconfirmed' : outcome, note, parts: parts ?? targets?.map((target) => target.outcome) });
       const results = builtResults(logger, () => cardResults(payload, { end, outcome, created, note, targets }, berlinDate(clock())));
       const kept = await finishKeeping(this.options, row.id, outcome === 'unconfirmed' ? 'failed' : outcome, { end, ...(results === null ? {} : { results }) });
       // Before the card edit, which can wait on Telegram: a restart in between must not lose the open id or the daily count.
@@ -1575,12 +1694,19 @@ export class ActionService {
 
   private async dispatch(row: PendingAction, payload: ActionPayload, role: AskerRole, lookups: LookupLog): Promise<ExecutionResult> {
     if (payload.kind === 'forget_message') return this.forget(row, payload);
+    if (payload.kind === 'delete_tasks') return this.runDeletion(row, payload);
     if (isNotionAction(payload)) return this.writeNotion(row, payload);
     if (isChatAction(payload)) return this.actInChat(row, payload);
     if (payload.kind === 'chat_reminder') return this.storeReminder(row, payload);
     if (payload.kind === 'save_routine') return this.storeRoutine(row, payload);
     if (payload.kind === 'send_idea') return this.storeIdea(row, payload);
+    if (payload.kind === 'status_round') {
+      const { asked, notAsked } = (await this.options.statusRound?.(row.telegramUserId, row.chatId, payload, role === 'officer')) ?? { asked: 0, notAsked: [] };
+      if (asked === 0) throw new NobodyAsked(notAsked);
+      return { identifier: null, notAsked };
+    }
     if (payload.kind === 'ask_people') return this.storeQuestion(row, payload);
+    if (payload.kind === 'remind_task') return this.setNudges(row, payload);
     if (isInviteCard(payload)) return this.runInviteLink(row, payload);
     if (payload.kind === 'withdraw_question') {
       // The store takes it from its asker alone.
@@ -1792,6 +1918,26 @@ export class ActionService {
     logger.info({ event: 'question_stored', id: row.id, count: payload.people.length }, 'question stored');
     this.options.questionStored?.();
     return { identifier: null };
+  }
+
+  /**
+   * Sets the reminders of a card, under its id, with everything asked again. What is due goes at once. Whatever cannot
+   * be set now is told to the asker in a line of its own.
+   */
+  private async setNudges(row: PendingAction, payload: Extract<ActionPayload, { kind: 'remind_task' }>): Promise<ExecutionResult> {
+    const nudges = this.options.nudges?.();
+    if (nudges == null || row.chatId !== row.telegramUserId) throw new NudgeRejection();
+    const { api, logger } = this.options;
+    const made = await nudges.create(row.telegramUserId, { issueId: payload.issueId, userIds: payload.userIds, at: payload.at === null ? null : new Date(payload.at) }, row.id, row.cardMessageId);
+    const told = 'refused' in made ? [made.refused] : made.notes.filter((note) => !(payload.notes ?? []).includes(note));
+    if (told.length > 0) await api.sendMessage(row.telegramUserId, told.join('\n')).catch((error: unknown) => logError(logger, error, 'nudge_notice_failed'));
+    if ('refused' in made || made.rows.every(({ state }) => state === 'dropped')) throw new NudgeRejection();
+    const waiting = made.rows.filter(({ state }) => state === 'waiting');
+    // What the card says of one that waits: when it really goes, which the press may have moved.
+    const now = this.options.clock();
+    const [later] = waiting.map(({ dueAt }) => dueAt).filter((dueAt) => dueAt > now).sort((a, b) => a.getTime() - b.getTime());
+    const goes = later === undefined ? {} : { when: when(later, now, await nudges.zone(row.telegramUserId)) };
+    return { identifier: payload.identifier, note: waiting.length > 0 ? 'nudge_waiting' : 'nudge_sent', ...goes };
   }
 
   /** Stores the idea of a card for the developer, as sent from the chat of the card. */
@@ -2497,6 +2643,7 @@ export class ActionService {
       if (payload && (await this.ownerAllowed(row))) await this.editCard(row, payload, 'expired');
       await this.log(row.telegramUserId, row, payload, 'expired');
     }
+    for (const card of this.deletions?.lapsed() ?? []) await this.dropUndoButton(card.chatId, card.messageId);
     const interrupted = await this.interruptStranded(new Date(now.getTime() - STRANDED_AFTER_MS));
     const purged = await store.purgePending(
       new Date(now.getTime() - RESOLVED_RETENTION_MS),
@@ -2702,7 +2849,15 @@ export class ActionService {
     const today = berlinDate(this.options.clock());
     const card = this.shownResult(payload, state, today, created, note, results, targets);
     const links = [...cardResultLinks(payload, state, created, results), ...(share === undefined ? [] : [{ label: inviteCard.share, url: share.share }])];
-    const replyMarkup = links.length === 0 ? undefined : { reply_markup: resultKeyboard(links) };
+    // A reminder that waits for its time can be taken back from its card.
+    const replyMarkup =
+      payload.kind === 'remind_task' && note === 'nudge_waiting'
+        ? { reply_markup: takeBackKeyboard(row.id) }
+        : payload.kind === 'delete_tasks' && this.undoable(row.id)
+          ? { reply_markup: new InlineKeyboard().text(UNDO_BUTTON, callbackData('un', row.id)) }
+          : links.length === 0
+            ? undefined
+            : { reply_markup: resultKeyboard(links) };
     // One line stands for a list that ended without results: the model still reads what the list held, by the link rule of the card.
     const titles = payload.kind === 'linear_batch' ? batchTitles(payload, state, results, this.pages.pageAt(payload, 0)) : null;
     const remembered = (shown: string): string =>

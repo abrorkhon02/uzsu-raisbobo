@@ -1071,6 +1071,22 @@ describe('the My tasks page', () => {
     expect({ list, task: isOpen(page, '.tdpage'), other: { asked: asked(page), note: noteShown(page) } }).toEqual({ list: failed, task: true, other: failed });
   });
 
+  it.each<[string, number]>([['the mouse', 1], ['the keyboard', 0]])('closes the menu at the pointer on Tab and puts the focus back on the dots, opened by %s', async (_how, detail) => {
+    const page = await toTasks(await chat({ '/api/chat/task_choices': () => ok(CHOICES) }));
+    // A wide window, where the menu stands at the pointer.
+    page.byId('root').setAttribute('data-side', 'open');
+    const dots = page.find('[aria-label="More for Call the venue"]');
+    const menus = () => page.doc.body.querySelectorAll('.ta-layer').filter((node) => !node.classList.contains('leaving')).length;
+
+    fire(dots, 'click', { detail });
+    await flush();
+    const open = menus();
+    fire(page.doc.activeElement, 'keydown', { key: 'Tab' });
+    await flush();
+
+    expect([open, menus(), page.doc.activeElement.getAttribute('aria-label')]).toEqual([1, 0, 'More for Call the venue']);
+  });
+
   it('opens a task’s menu after a long press or by its dots without opening the task, and not when the finger moves away', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const page = await toTasks(await chat({ '/api/chat/task_choices': () => ok(CHOICES), '/api/chat/task': () => ok(taskRead(null)) }));

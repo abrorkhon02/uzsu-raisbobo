@@ -1,10 +1,10 @@
 // The requests that wait for the person's own yes, as they are shown: one action as one card, more as one list, and both
 // one by one. `cardsView` builds and patches the nodes, every word of them set as text; what it shows is kept by decks.js.
-import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=a027b730e2be';
+import { closedDeck, holds, OPEN, pressable, TOLD } from './decks.js?v=f1325bc62fa7';
 import { kit, rehome } from './draw.js?v=69b85c810ad8';
-import { ACCESS_DONE, iconOf, itemNodes, measure, metaOf, placeResults, sayOf, shortOf, yesOf } from './items.js?v=bef54c6dbdc4';
+import { ACCESS_DONE, iconOf, itemNodes, measure, metaOf, placeResults, sayOf, shortOf, yesOf } from './items.js?v=592dee7f0ae4';
 import { linkAttributes, webAddress } from './links.js?v=32f0c3e17614';
-import { berlin, whenOf } from './routines.js?v=b4a481aee919';
+import { berlin, whenOf } from './routines.js?v=b8722e7133f2';
 import { allOut, cardOf, changeText, entriesOf, fixed, goes, going, isOut, leftOut, nextAt, stepped, toDecide, unsent } from './steps.js?v=e169a2903f80';
 
 /** Taps are ignored while a card is on its way, so a double tap never answers the next one. */
@@ -35,6 +35,9 @@ export const sentenceOf = (item) => {
   return item.half === undefined ? SENTENCES.again : [`Not everyone has ${item.half.identifier}`, ''];
 };
 
+/** Undo on deleted tasks brought back only some of it, in the words of the card in Telegram. */
+const RESTORED_PART = 'Restored, but not every part';
+
 /** Ended without a run: drawn with the lighter mark. */
 const UNTOUCHED = new Set(['changed', 'expired', 'ended']);
 /** Ended by a run whose results its message in Telegram lists. One that is not confirmed may have none. */
@@ -47,7 +50,7 @@ const DONE = {
   add_comment: 'Comment added in Linear', linear_invite: 'Person added in Linear', save_fact: 'Saved to the knowledge base', forget_message: 'Message forgotten',
   update_person: 'People register updated', notion_create_page: 'Page saved in Notion', notion_append: 'Added to a Notion page', notion_remove_text: 'Removed from a Notion page', notion_change_text: 'Text changed on a Notion page', notion_update_property: 'Notion page changed',
   create_poll: 'Poll posted', close_poll: 'Poll closed', pin_message: 'Message pinned', unpin_message: 'Message unpinned', chat_reminder: 'Reminder set',
-  save_routine: 'Routine saved', invite_person: 'Invite link ready', change_invite: 'Invite link ready', ask_people: 'Question sent', withdraw_question: 'Question withdrawn', send_idea: 'Idea sent to the developer', meeting_create: 'Meeting added to Google Calendar', meeting_update: 'Meeting changed in Google Calendar', meeting_cancel: 'Meeting cancelled',
+  save_routine: 'Routine saved', invite_person: 'Invite link ready', change_invite: 'Invite link ready', ask_people: 'Question sent', remind_task: 'Reminder set', withdraw_question: 'Question withdrawn', status_round: 'Status asked', send_idea: 'Idea sent to the developer', meeting_create: 'Meeting added to Google Calendar', meeting_update: 'Meeting changed in Google Calendar', meeting_cancel: 'Meeting cancelled', delete_tasks: 'Task deleted',
 };
 const TRIED = new Set(['done', 'failed', 'unconfirmed']);
 const PLACES = [[/Linear/, ' in Linear'], [/Notion/, ' in Notion'], [/meeting/i, ' in Google Calendar']];
@@ -69,8 +72,8 @@ const idle = (item) => item.results?.[0]?.did === 'nothing';
 const wordOf = (item) => {
   const did = item.results?.[0]?.did;
   if (did !== undefined) return DID[did];
-  // A question says to how many it was sent.
-  if (item.kind === 'ask_people' && item.results?.[0]?.state === 'done') return item.results[0].sentence?.replace(/\.$/, '') ?? DONE.ask_people;
+  // A question says to how many it was sent, a reminder whether it went or waits.
+  if ((item.kind === 'ask_people' || item.kind === 'remind_task') && item.results?.[0]?.state === 'done') return item.results[0].sentence?.replace(/\.$/, '') ?? DONE.ask_people;
   const part = item.parts?.[0];
   const acts = [part, ...(part?.facts ?? [])].map((said) => said?.act).filter((act) => act !== undefined);
   if (item.kind === 'linear_invite' && acts.length > 0) return acts.includes('invite') ? 'Invited' : 'Added';
@@ -103,8 +106,12 @@ export function doneLine(items) {
     const due = results.length === 1 ? berlin(results[0].next) : null;
     return due === null ? [] : [`next ${due.day} ${due.time}`];
   };
+  // What was taken back is not counted; alone, the line says that it is back.
+  const back = items.filter((item) => item.undone === true);
+  const rest = items.filter((item) => item.undone !== true);
+  if (rest.length === 0) return { mark: 'done', text: back.reduce((count, item) => count + (item.results?.length ?? 1), 0) > 1 ? 'Tasks restored' : 'Task restored', results: [] };
   // A card that found everything so already is neither done nor missed: it is not counted.
-  const acted = items.filter((item) => !idle(item));
+  const acted = rest.filter((item) => !idle(item));
   const all = acted.flatMap(outcomesOf);
   const tried = all.filter((entry) => TRIED.has(entry.state));
   const made = tried.filter((entry) => entry.state === 'done');
@@ -113,10 +120,15 @@ export function doneLine(items) {
   /** A card about somebody's Linear access says under its result what became of each place. */
   const placed = (item) => {
     const facts = item.results === undefined ? null : placeResults(item, item.parts[0]);
+    // A deleted task that was taken back is done and still has words about it.
+    if (item.kind === 'delete_tasks') return item.results?.map((result) => ({ ...result, told: true }));
     return facts === null ? item.results : [{ ...item.results[0], kind: item.kind, facts }];
   };
-  const results = items.flatMap((item) => (item.state === 'skipped' || item.state === 'left' ? [] : (placed(item) ?? [])));
-  const line = (mark, text) => ({ mark, text, results });
+  const results = rest.flatMap((item) => (item.state === 'skipped' || item.state === 'left' ? [] : (placed(item) ?? [])));
+  const line = (mark, text) => {
+    if (rest.some((item) => item.restored === 'part')) return { mark: 'failed', text: RESTORED_PART, results };
+    return rest.some((item) => item.undoFailed === true) ? { mark: 'failed', text: 'Couldn’t restore', results } : { mark, text, results };
+  };
   if (acted.length === 0) return line(items.every((item) => item.state === 'done') ? 'done' : 'changed', DID.nothing);
   if (tried.length === 0) {
     // What a cancelled routine card asked for may have been saved in the app beside it, so it does not say that nothing changed.
@@ -132,6 +144,7 @@ export function doneLine(items) {
   if (unsure && made.length === 0) text = `Not confirmed${placeOf(bad)}`;
   else if (tried.length === 1 && bad.length > 0) text = `${items.some((item) => item.state === 'partly') ? 'Partly done' : 'Not done'}${placeOf(bad)}`;
   else if (tried.every((entry) => entry.what === 'New task in Linear')) text = bad.length > 0 ? count('task', 'created in Linear') : tasksMade(made);
+  else if (tried.length > 1 && tried.every((entry) => entry.kind === 'delete_tasks')) text = count('task', 'deleted');
   else if (tried.length === 1) text = [tried[0].done, ...nextOf(results)].join(', ');
   else text = count('action', 'done');
   return line(unsure ? 'alert' : bad.length > 0 ? 'failed' : 'done', untouched.length > 0 ? `${text}, ${tallyOf(untouched)}` : text);
@@ -268,13 +281,17 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     const skipping = pressOf(item) === 'skip';
     // Saved in the form: the card gives way at once.
     if (inForm.has(item.id)) return [outcome('done', 'done', 'Saved', '')];
+    if (item.undone === true) return [outcome('done', 'done', 'Restored', '')];
+    if (item.restored === 'part') return [outcome('failed', markOf('failed'), RESTORED_PART, ''), ...(item.undo === true ? [undoButton(item)] : [])];
+    // Deleted tasks may be taken back for a minute.
+    if (item.undo === true) return [outcome(item.state === 'done' ? 'done' : 'failed', markOf(item.state), item.state === 'done' ? 'Deleted' : sentenceOf(item)[0], ''), undoButton(item)];
     if (item.state === 'waiting' || item.state === 'running' || item.state === 'left') {
       if (item.state === 'left' && !stepped(item)) return [stood(item, 'Left out', '', button('no bring', `bring-${key}`, {}, doc.createTextNode('Bring back')))];
       const chosen = (name) => (goes(entry) || isOut(entry) ? { 'aria-pressed': String(name === (goes(entry) ? 'yes' : 'no')) } : {});
       const danger = yesOf(item.kind, entry.part);
       const tick = (name) => (chosen(name)['aria-pressed'] === 'true' ? [svg('done', '16', '2.4', 'tick')] : []);
       const yes = off(button(`yes${danger === undefined ? '' : ' danger'}`, `yes-${key}`, { ...chosen('yes'), ...(!skipping && busy ? { 'aria-busy': 'true' } : {}) }, ...tick('yes'), doc.createTextNode(sayOf(item.kind, entry.part))), busy);
-      const no = off(button('no', `no-${key}`, { ...chosen('no'), ...(skipping ? { 'aria-busy': 'true' } : {}) }, ...tick('no'), doc.createTextNode('Skip')), busy);
+      const no = off(button('no', `no-${key}`, { ...chosen('no'), ...(skipping ? { 'aria-busy': 'true' } : {}) }, ...tick('no'), doc.createTextNode(item.kind === 'delete_tasks' ? 'Cancel' : 'Skip')), busy);
       const told = item.notSkipped === true ? [words('p', { class: 'unskipped' }, `${NOT_SKIPPED}. ${SENTENCES.again[1]}.`)] : [];
       if (item.kind === 'save_routine') return [...told, routineButtons(item, key, busy, skipping)];
       return [...told, field(key, busy), make('div', { class: 'btns' }, yes, no), ...(stepped(item) ? [button('yes sendmarks', `marks-${key}`, {})] : [])];
@@ -289,13 +306,15 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   };
   /** Opens the share sheet for an invite a press of this visit made. The link is held in memory and stands in no node. */
   const shareButton = (item) => make('div', { class: 'btns' }, button('yes share', `share-${item.id}`, { 'data-id': item.id }, doc.createTextNode('Share link')));
+  const undoButton = (item) =>
+    make('div', { class: 'btns' }, off(button('no takeback', `undo-${item.id}`, { 'data-id': item.id, ...(item.undoing === true ? { 'aria-busy': 'true' } : {}) }, svg('undo', '16', '2'), doc.createTextNode('Undo')), item.undoing === true));
   const outcome = (state, mark, word, small) =>
     make('div', { class: `outcome ${state}` }, make('span', { class: 'tile' }, svg(mark, '20')), make('span', {}, words('b', {}, word), ...(small === '' ? [] : [words('small', {}, small)])));
   const stood = (item, word, small, control) => make('div', { class: 'stood' }, outcome(item.state === 'left' ? 'skipped' : 'failed', markOf(item.state), word, small), control);
 
   /** What an answer block shows. A card sent and a card at work look the same, and so do two checks of one at work. */
   const phaseOf = (item) => (busyOf(item) && (item.state === 'waiting' || item.state === 'running') ? `busy ${pressOf(item) === 'skip'}` : `${item.state} ${item.pending ?? ''}`);
-  const answerSig = (entry) => `${phaseOf(entry.card)} ${entry.card.again === true} ${entry.card.asked === true} ${entry.card.notSkipped === true} ${isOut(entry)} ${goes(entry)}`;
+  const answerSig = (entry) => `${phaseOf(entry.card)} ${entry.card.undo === true} ${entry.card.undoing === true} ${entry.card.undone === true} ${entry.card.restored} ${entry.card.again === true} ${entry.card.asked === true} ${entry.card.notSkipped === true} ${isOut(entry)} ${goes(entry)}`;
 
   /** The clock line of a routine card: its days and time, what they were before a change, and whether it speaks always. */
   const whenOfCard = (card, part) => {
@@ -569,11 +588,11 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
   // The closing line
 
   /** One result under the closing line: a made one opens its page, one that was not made says why. */
-  const resultRow = ({ title, state, url, sentence, kind = '', facts }) => {
+  const resultRow = ({ title, state, url, sentence, kind = '', facts, told = false }) => {
     const done = state === 'done';
     const body = [
       slot(svg(done ? 'done' : state === 'unconfirmed' ? 'alert' : 'failed', '16', '2.2')),
-      make('span', { class: 'tx' }, titled('span', {}, kind, title), words('span', { class: 'vh' }, `, ${WORDS[state]}`), ...(facts !== undefined ? [factList(kind, facts)] : !done && sentence !== undefined ? [words('small', {}, sentence)] : [])),
+      make('span', { class: 'tx' }, titled('span', {}, kind, title), words('span', { class: 'vh' }, `, ${WORDS[state]}`), ...(facts !== undefined ? [factList(kind, facts)] : (!done || told) && sentence !== undefined ? [words('small', {}, sentence)] : [])),
     ];
     const link = done && webAddress(url) !== null;
     return make('li', { 'data-st': state }, link ? make('a', { class: 'dres', ...linkAttributes(url) }, ...body, svg('out', '16', '2')) : make('div', { class: 'dres' }, ...body));
@@ -589,7 +608,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
       done.hidden = !record.listOpen;
       record.card.replaceChildren(button('phead', 'closed', { 'aria-expanded': String(record.listOpen), ...bad }, ...head, chev()), done);
     }
-    record.card.append(...items.filter((item) => item.invite !== undefined).map(shareButton), ...items.flatMap(noteOf));
+    record.card.append(...items.filter((item) => item.invite !== undefined).map(shareButton), ...items.filter((item) => item.undo === true).map(undoButton), ...items.flatMap(noteOf));
     record.card.setAttribute('class', `kard ask${items.length > 1 ? ' batch' : ''} closed`);
     for (const name of ['role', 'aria-roledescription', 'aria-label']) record.card.removeAttribute(name);
   };
@@ -810,6 +829,7 @@ export function cardsView({ doc, reduced, say, inPlace, moved, intoView, act }) 
     const { id, part: key } = target.dataset;
     const row = key === undefined ? undefined : entriesOf(record.deck.items).find((one) => one.key === key);
     if (has('share')) act.share(record.deck.items.find((one) => one.id === id).invite);
+    else if (has('takeback')) act.undo(id);
     else if (has('phead')) {
       record.listOpen = inPlace(() => unfold(target, target.nextElementSibling));
       record.sig = signature(record);

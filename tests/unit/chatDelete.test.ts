@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fire, type FakeElement } from '../helpers/fakeDom';
+import { fire, pressDown, type FakeElement } from '../helpers/fakeDom';
 import { flush, openPage, type Page, type Reply } from '../helpers/miniApp';
 
 // Deleting a message: the real page takes it off at once, offers Undo, and asks the server only once that offer ends.
@@ -97,7 +97,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-const open = (server: ReturnType<typeof world>): Promise<Page> => openPage('index.html', { serve: server.serve });
+const open = (server: ReturnType<typeof world>, finePointer = false): Promise<Page> => openPage('index.html', { serve: server.serve, finePointer });
 
 const msgs = (page: Page): FakeElement => page.byId('msgs');
 /** The text of each message on screen, in order. */
@@ -119,7 +119,7 @@ const wait = async (ms: number): Promise<void> => {
 };
 
 /** Presses Delete on a message: in its action row or under More. */
-async function remove(page: Page, id: number, detail = 1): Promise<void> {
+async function remove(page: Page, id: number | string, detail = 1): Promise<void> {
   const control = () => msgs(page).querySelector(`[data-action="delete"][data-id="${id}"]`);
   if (control() === null) await page.click(page.find(`[data-action="more"][data-id="${id}"]`, msgs(page)));
   fire(control()!, 'click', { detail });
@@ -305,6 +305,48 @@ describe('deleting a message', () => {
     expect([...lasting]).toEqual([]);
   });
 
+  it.each<[string, Reply]>([
+    ['its answer', ok({ question: { id: 5, at: '2026-03-10T12:00:00.000Z' }, answer: { id: 6, at: '2026-03-10T12:00:00.000Z', markdown: 'The late answer.' } })],
+    ['a refusal', { status: 500, body: null }],
+    ['the line about the limit', ok({ notice: 'limit' })],
+  ])('keeps a question deleted while it was answered gone when %s arrives, and leaves the next one running', async (_what, late) => {
+    const server = world();
+    const turns = [held(), held()];
+    let sends = 0;
+    server.serve[SEND] = () => turns[sends++]!.reply;
+    server.removed = () => {
+      server.rows.main = server.rows.main!.filter((item) => item.id !== 5);
+      return ok({ removed: [5] });
+    };
+    const page = await open(server);
+    const send = async (words: string) => {
+      await page.type(page.byId('text'), words);
+      await page.click(page.byId('go'));
+    };
+    await send('First one');
+    // A check reads the question as stored, so it can be deleted while its answer is on the way.
+    server.rows.main = [...server.rows.main!, { ...row(5, 'user', 'First one'), clientId: bodies(page, SEND)[0]!.clientId } as Row];
+    server.mark = 'n';
+    await page.telegram('activated');
+    await send('Second one');
+
+    const bubble = msgs(page)
+      .querySelectorAll('.me[data-id]')
+      .find((node) => node.querySelector('p')?.textContent === 'First one')!;
+    await remove(page, bubble.getAttribute('data-id')!);
+    await wait(6000);
+    await turns[0]!.finish(late);
+
+    expect(shown(page)).toEqual([Q1, A1, Q2, A2, 'Second one']);
+    // The next question is still being answered, and nothing is said to have failed.
+    expect(msgs(page).querySelectorAll('.think')).toHaveLength(1);
+    expect(msgs(page).textContent).not.toContain('Try again');
+    expect(page.byId('text').value).toBe('');
+
+    await turns[1]!.finish(ok({ question: { id: 7, at: '2026-03-10T12:00:10.000Z' }, answer: { id: 8, at: '2026-03-10T12:00:10.000Z', markdown: 'The second answer.' } }));
+    expect(shown(page)).toEqual([Q1, A1, Q2, A2, 'Second one', 'The second answer.']);
+  });
+
   it('deletes an answer alone and leaves its question', async () => {
     const server = world();
     server.removed = () => ok({ removed: [4] });
@@ -319,14 +361,31 @@ describe('deleting a message', () => {
     expect(shown(page)).toEqual([Q1, A1, Q2]);
   });
 
-  it('does not hand the focus to the text field after a tap on Delete, which would call up the keyboard', async () => {
-    const page = await open(world());
+  it.each<[string, boolean, string]>([
+    ['the field on a computer', true, 'text'],
+    ['the chat on a phone, which calls up no keyboard', false, 'msgs'],
+  ])('rests the focus in %s after a press on Delete, and again when the Undo line is closed', async (_where, finePointer, rest) => {
+    const page = await open(world(), finePointer);
+    const focused = () => page.doc.activeElement.id;
     const control = page.find('[data-action="delete"][data-id="1"]', msgs(page));
-    control.focus();
 
-    await remove(page, 1);
+    pressDown(control);
+    fire(control, 'click', { detail: 1 });
+    await flush();
+    const afterDelete = focused();
+    const close = page.find('[data-nav="dismiss"]', toastBox(page)!);
+    pressDown(close);
+    await page.click(close);
 
-    expect((page.doc.activeElement as FakeElement | null)?.tagName).not.toBe('TEXTAREA');
+    expect([afterDelete, focused()]).toEqual([rest, rest]);
+
+    // Closed by keyboard or screen reader it rests in the same place.
+    await remove(page, 3, 0);
+    const again = page.find('[data-nav="dismiss"]', toastBox(page)!);
+    again.focus();
+    fire(again, 'click', { detail: 0 });
+    await flush();
+    expect(focused()).toBe(rest);
   });
 
   it('moves the focus to Undo after a delete by keyboard, and leaves it alone after a tap', async () => {

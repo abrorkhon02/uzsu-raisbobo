@@ -110,8 +110,13 @@ export function shownPeople(holders: readonly PartHolder[], doneStateName: strin
 export type SharedPost = { place: Place; messageId: number } | 'maybe-out' | 'try-again' | 'none';
 
 export interface SharedState {
+  main: LinearIssue;
   holders: PartHolder[];
   post: SharedPost;
+  /** Every part is done and the main task is closed. */
+  over: boolean;
+  /** The post that was there reads as the task stands now. */
+  written: boolean;
 }
 
 /** What the one reminder post of a day is about. */
@@ -252,6 +257,8 @@ export class SharedTasks {
   private readonly givenUp = new Set<string>();
   /** What each post says, so an unchanged one is not edited again. */
   private readonly shown = new Map<string, string>();
+  /** Tasks whose post Telegram would not take as it reads now: `shown` holds it all the same, so that it is not asked again. */
+  private readonly refused = new Set<string>();
   /** Counts the starts and ends of reads of single tasks; `readAt` holds the last one of each task. */
   private reads = 0;
   private readonly readAt = new Map<string, number>();
@@ -305,8 +312,11 @@ export class SharedTasks {
   }
 
   /** `refresh` for a caller that only wants the group and Linear brought up to date; never throws. */
-  async update(issueId: string, watched?: Watched): Promise<void> {
-    await this.lock.run(issueId, () => this.bringUpToDate(issueId, watched)).catch((error: unknown) => logError(this.options.logger, error, 'shared_task_failed'));
+  async update(issueId: string, watched?: Watched): Promise<SharedState | null> {
+    return this.lock.run(issueId, () => this.bringUpToDate(issueId, watched)).catch((error: unknown) => {
+      logError(this.options.logger, error, 'shared_task_failed');
+      return null;
+    });
   }
 
   /** What the shared read says of a task; undefined when it was read by itself since, or came after. Null: no answer. */
@@ -588,6 +598,7 @@ export class SharedTasks {
     const place = sharedPlace(this.options.config, main, counted, holders);
     let post: SharedPost = 'none';
     let current = true;
+    let edited = false;
     if (row.chatId === null) {
       if (place !== null && holders.length > 0 && !everyoneDone) post = await this.post(main, place, holders);
     } else if (row.messageId === null) {
@@ -596,9 +607,10 @@ export class SharedTasks {
       // A post left in a chat that may no longer show the task is not one to link to.
       if (place !== null && place.chatId === row.chatId) post = { place, messageId: row.messageId };
       current = await this.edit(row, main, place, counted, holders, over);
+      edited = current && !this.refused.has(issueId);
     }
     if (over && current) await this.tellAsker(row, main, holders.length).catch((error: unknown) => logError(logger, error, 'shared_task_tell_failed'));
-    return { holders, post };
+    return { main, holders, post, over, written: edited };
   }
 
   /** Nothing more is waited for, and the asker gets no line. */
@@ -817,6 +829,7 @@ export class SharedTasks {
     const { api, logger, raisUrl } = this.options;
     const key = shownKey(buttons, text);
     if (this.shown.get(row.issueId) === key) return true;
+    this.refused.delete(row.issueId);
     try {
       await api.editMessageText(row.chatId!, row.messageId!, text, { ...HTML_OPTIONS, ...(buttons ? { reply_markup: groupKeyboard(row.issueId, url, raisUrl()) } : {}) });
     } catch (error) {
@@ -825,6 +838,7 @@ export class SharedTasks {
         logError(logger, error, 'shared_task_edit_failed');
         // Telegram will not take this edit however often it is asked: the task goes on without it.
         if (!said) return false;
+        this.refused.add(row.issueId);
       }
     }
     this.shown.set(row.issueId, key);

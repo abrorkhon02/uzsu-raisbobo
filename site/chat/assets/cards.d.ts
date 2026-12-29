@@ -11,6 +11,7 @@ export function cardsView(options: {
   toggled(): void;
   act: {
     press(ids: string[], how: 'own' | 'cards' | 'skip'): void;
+    undo(id: string): void;
     leave(id: string, step?: number): void;
     choose(id: string, step: number, choice: 'go' | 'out' | 'back'): void;
     seen(id: string): void;

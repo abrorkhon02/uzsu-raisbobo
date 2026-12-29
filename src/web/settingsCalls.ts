@@ -8,18 +8,18 @@ import { admitted } from './noteCalls';
 import { briefHourOf } from './routineCalls';
 
 export interface SettingsCallDeps {
-  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'clock' | 'logger' | 'brief' | 'briefRecipients' | 'briefHour' | 'structure'>;
+  answer: Pick<AnswerTurnDeps, 'store' | 'access' | 'clock' | 'logger' | 'brief' | 'briefRecipients' | 'briefHour' | 'structure' | 'stickers'>;
   /** Counts one call by this person; false over the limit. */
   mayCall: (userId: number) => boolean;
 }
 
-export const SETTINGS_ACTIONS = ['settings'] as const;
+export const SETTINGS_ACTIONS = ['settings', 'stickerswitch'] as const;
 export type SettingsAction = (typeof SETTINGS_ACTIONS)[number];
 export const isSettingsAction = (action: string): action is SettingsAction => (SETTINGS_ACTIONS as readonly string[]).includes(action);
 
-/** The calls of the Settings page. Each answers about the signed-in person only and reads nothing from the body. */
-export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<SettingsAction, (userId: number) => Promise<ChatOutcome>> {
-  const { access, store, clock, logger, structure } = answer;
+/** The calls of the Settings page. Each acts on the signed-in person only. */
+export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<SettingsAction, (userId: number, body: Record<string, unknown>) => Promise<ChatOutcome>> {
+  const { access, store, clock, logger, structure, stickers } = answer;
 
   /** Whether the row People stands. While that cannot be told, the row is missing and the page stands without it. */
   const readsPeople = (userId: number, rank: AnswerRank): Promise<boolean> =>
@@ -37,13 +37,14 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
       admitted(access, userId, async (rank) => {
         if (!mayCall(userId)) return { kind: 'limited' };
         const hour = briefHourOf(answer, { userId, rank });
-        const [brief, routines, reminders, { enabled, notes }, skills, people] = await Promise.all([
+        const [brief, routines, reminders, { enabled, notes }, skills, people, off] = await Promise.all([
           hour === undefined ? undefined : briefState(store, userId, hour, clock()),
           rank === 'exec' ? store.routines.list(userId) : undefined,
           store.privateReminders(userId),
           store.notes.list(userId),
           store.skills.list(userId),
           readsPeople(userId, rank),
+          stickers === true ? store.stickers.isOff(userId) : undefined,
         ]);
         return {
           kind: 'ok',
@@ -54,8 +55,20 @@ export function settingsCalls({ answer, mayCall }: SettingsCallDeps): Record<Set
             notes: { enabled, count: notes.length },
             skills: skills.length,
             ...(people ? { people: true } : {}),
+            ...(off === undefined ? {} : { stickers: !off }),
           },
         };
       }),
+    /** The switch "Stickers from Rais". */
+    async stickerswitch(userId, { on }) {
+      if (typeof on !== 'boolean') return { kind: 'bad_request' };
+      return admitted(access, userId, async () => {
+        if (!mayCall(userId)) return { kind: 'limited' };
+        // Without a pack there is no switch to set.
+        if (stickers !== true) return { kind: 'refused' };
+        await store.stickers.setOff(userId, !on);
+        return { kind: 'ok', body: { on } };
+      });
+    },
   };
 }

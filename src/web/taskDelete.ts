@@ -279,5 +279,6 @@ export function taskDeletion(answer: Pick<TaskCallDeps['answer'], 'access' | 'st
     return said('ok');
   };
 
-  return { remove, restore, question, partNames };
+  // `ownOrRemoved` and `mayDeleteNow` are what the card of a delete asked for in the chat judges by too.
+  return { remove, restore, question, partNames, ownOrRemoved, mayDeleteNow };
 }

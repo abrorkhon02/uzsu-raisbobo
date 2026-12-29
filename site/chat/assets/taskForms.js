@@ -2,11 +2,11 @@
 // kept while the app is open, so that a sheet closed by mistake loses nothing. Nothing of it is stored or logged.
 
 import { reloadButton, reloading } from './common.js?v=4c34d4c7f64a';
-import { make, sheetFrame } from './formSheet.js?v=e77db784ea3c';
-import { mount } from './markdown.js?v=d7fb17a88e45';
+import { make, sheetFrame } from './formSheet.js?v=f2955527f1bd';
+import { mount } from './markdown.js?v=effb0055a0a2';
 import { outcomeOf } from './taskChanges.js?v=464574f6068e';
 import { GONE_LINE, LIMIT_LINE } from './taskParts.js?v=100ac097b8ad';
-import { chipNode } from './taskSurface.js?v=14d0e8bd12ce';
+import { chipNode } from './taskSurface.js?v=178718330219';
 
 const TITLE_MAX = 200;
 const TEXT_MAX = 10_000;
@@ -113,9 +113,10 @@ export function taskForms({ root, reduced, webApp, api, uuid, engine, surface, t
       const reply = await api.routine('task', { id });
       if (!here()) return null;
       const task = reply.status === 200 && reply.body?.state === 'ok' ? reply.body.task : null;
-      again.hidden = task !== null;
+      // Refused is an answer: there is no such task for this person, so there is nothing to load again.
+      again.hidden = task !== null || reply.status === 403;
       if (task === null) {
-        tell(reply.status === 429 ? LIMIT_LINE : 'Linear did not answer');
+        tell(reply.status === 429 ? LIMIT_LINE : reply.status === 403 ? GONE_LINE : 'Linear did not answer');
         return null;
       }
       const fresh = { title: task.title, text: task.text ?? '' };

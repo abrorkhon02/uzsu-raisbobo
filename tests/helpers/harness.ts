@@ -1,3 +1,4 @@
+import type { StickerConfig } from '../../src/stickers/config';
 import { Writable } from 'node:stream';
 import type { FeedbackOptions } from '../../src/feedback/service';
 import { PrismaClient } from '@prisma/client';
@@ -83,7 +84,7 @@ export function testPrisma(): PrismaClient {
 export async function truncateAll(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
     'TRUNCATE TABLE "pending_actions", "action_log", "usage_records", "member_daily_usage", "web_search_daily_usage", "job_runs", "knowledge_pages", "mail_cursors", "application_cursors", "application_alert_deliveries", ' +
-      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "member_details", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters", "conversation_memory", "conversations", "memory_notes", "memory_changes", "memory_settings", "skills", "skill_schedules", "routines", "feedback_cases", "feedback_senders", "feedback_events", "feedback_copies", "feedback_notices", "app_recaps", "shared_tasks", "questions", "question_people", "positions", "position_requests", "position_notices", "position_invites", "person_pictures"',
+      '"reminder_people", "sent_reminders", "issue_mutes", "seen_issues", "snoozes", "honks", "pings", "department_boards", "members", "scheduled_deletions", "chat_messages", "saved_facts", "register_people", "member_details", "polls", "poll_answers", "chat_reminders", "group_memberships", "structure_roles", "forum_topics", "status_asks", "calendar_links", "calendar_link_requests", "calendar_meetings", "ideas", "idea_proposal_daily_usage", "dev_messages", "answer_pages", "answer_page_tombstones", "chat_id_counters", "conversation_memory", "conversations", "memory_notes", "memory_changes", "memory_settings", "skills", "skill_schedules", "routines", "feedback_cases", "feedback_senders", "feedback_events", "feedback_copies", "feedback_notices", "app_recaps", "shared_tasks", "questions", "question_people", "positions", "position_requests", "position_notices", "position_invites", "person_pictures", "task_nudges", "sticker_offs", "sticker_sends", "sticker_finishes"',
   );
 }
 
@@ -205,6 +206,8 @@ export interface Harness {
 }
 
 export interface HarnessOptions {
+  /** The sticker pack of the bot; no sticker is sent without it. */
+  stickers?: StickerConfig;
   /** Entries of people.json beside the usual ones. */
   people?: readonly Person[];
   now?: Date;
@@ -298,6 +301,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
   const linear = new FakeLinear();
   const linearClient = options.linearClient ?? linear;
   const app = createApp({
+    ...(options.stickers === undefined ? {} : { stickers: options.stickers }),
     token: TEST_TOKEN,
     store,
     logger,

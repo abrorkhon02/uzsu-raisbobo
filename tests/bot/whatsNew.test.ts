@@ -12,10 +12,10 @@ const SECOND_PAGE = whatsNewPageFromCallback('wn:2')!;
 const FIRST_HTML = FIRST_PAGE.html;
 const SECOND_HTML = SECOND_PAGE.html;
 const NEWEST_NOTE_HTML = [
-  '<b>Rais 0.49</b> · 28 Dec 2026 · Positions, people and invites',
-  '<blockquote expandable>• Name your position in Your details, and whoever is above you confirms it.',
-  '• The People page in the app shows who is who, as a list and a map, with photos and avatars.',
-  '• Leaders and execs invite somebody by a link with their name and position, on the People page or by asking Rais.</blockquote>',
+  '<b>Rais 0.50</b> · 29 Dec 2026 · Remind and delete by asking Rais',
+  '<blockquote expandable>• Ask Rais to remind somebody of a task, now or at a time you name.',
+  '• Leaders and execs who may delete a task can also ask Rais to do it, with Undo.',
+  '• Tasks and reminders follow the team you are confirmed in.</blockquote>',
 ].join('\n');
 
 const VERSION_0_1_HTML = [
@@ -133,10 +133,10 @@ describe('/whatsnew', () => {
     expect(h.tg.messagesTo(DE_MEMBERS)).toHaveLength(1);
     expect(h.tg.message(DE_MEMBERS, messageId).html).toBe(SECOND_HTML);
     expect(h.tg.message(DE_MEMBERS, messageId).html.startsWith(`${HEADER} · 2/10\n\n`)).toBe(true);
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.44');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.40');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.45');
-    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.39');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.45');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).toContain('Rais 0.41');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.46');
+    expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.40');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.9<');
     expect(h.tg.message(DE_MEMBERS, messageId).html).not.toContain('Rais 0.1<');
     expect(buttonsOf(h, DE_MEMBERS, messageId)).toEqual([
@@ -219,9 +219,9 @@ describe('the whats_new tool', () => {
 
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.47","date":"28 Dec 2026"');
+    expect(result.content).toContain('"version":"0.48","date":"28 Dec 2026"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.49', '0.48', '0.47']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.50', '0.49', '0.48']);
     expect(result.json.notes![0]!.version).toBe(PATCH_NOTES.at(-1)!.version);
     expect(result.json.notes![0]!.date).toBe(formatNoteDate(PATCH_NOTES.at(-1)!.date));
     expect(result.json.notes![0]).toMatchObject({ title: PATCH_NOTES.at(-1)!.title, items: PATCH_NOTES.at(-1)!.items });
@@ -236,7 +236,7 @@ describe('the whats_new tool', () => {
     expect(result.isError).toBe(false);
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(2).map((note) => note.id));
     expect(Object.keys(result.json.notes![0]!).sort()).toEqual(['date', 'id', 'items', 'title', 'version']);
-    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.49', '0.48']);
+    expect(result.json.notes!.map((note) => note.version)).toEqual(['0.50', '0.49']);
   });
 
   it('returns one exact version when asked, with its date, and refuses an unknown version', async () => {
@@ -276,7 +276,7 @@ describe('the whats_new tool', () => {
     expect(offered).toContain('whats_new');
     const result = toolResult(h, 1);
     expect(result.isError).toBe(false);
-    expect(result.content).toContain('"version":"0.47","date":"28 Dec 2026"');
+    expect(result.content).toContain('"version":"0.48","date":"28 Dec 2026"');
     expect(result.json.notes!.map((note) => note.id)).toEqual(latestNotes(3).map((note) => note.id));
   });
 });

@@ -342,7 +342,7 @@ describe('the Pages page', () => {
       last: [['Week 2']],
       none: [['Nothing found']],
       waiting: [4, ['Nothing found']],
-      full: [5, ['Notion did not answer', 'Try again']],
+      full: [5, ['Too many at once, try later', 'Try again']],
       empty: [true, 5, ''],
     });
   });

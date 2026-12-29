@@ -278,6 +278,7 @@ describe('chat screen: history', () => {
       'toggleMoreReactions',
       'togglePicker',
       'typeOnCard',
+      'undoCard',
       'undoNote',
       'unsent',
       'voiceNote',

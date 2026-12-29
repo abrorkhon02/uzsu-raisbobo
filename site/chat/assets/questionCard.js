@@ -3,11 +3,11 @@
 // on. Each change goes to the server, which checks everything again and rewrites the card; until the check brings that
 // card, Send waits. A name is somebody's writing and reaches the page as text only.
 
-import { glyph, make } from './formSheet.js?v=e77db784ea3c';
+import { glyph, make } from './formSheet.js?v=f2955527f1bd';
 import { paintProgress } from './files.js?v=cfae48d0ae43';
-import { mount } from './markdown.js?v=d7fb17a88e45';
+import { mount } from './markdown.js?v=effb0055a0a2';
 import { cardFileTree, chosenFiles } from './questionFiles.js?v=e368cce8557e';
-import { taskSurface } from './taskSurface.js?v=14d0e8bd12ce';
+import { taskSurface } from './taskSurface.js?v=178718330219';
 
 const MOST_FILES = 5;
 /** A card that is not drawn anew this long after its change was taken can be pressed again. */
@@ -58,14 +58,24 @@ export function questionCards({ root, api, upload, reduced, webApp, say, changed
     record.files.clear();
     record.typing(record.id, false);
     paint(record);
+    // Back to the control that had the focus, unless the person has moved on.
+    const { held } = record;
+    record.held = null;
+    if (held !== null && document.activeElement === cardOf(record) && record.node.contains(held)) held.focus({ preventScroll: true });
   };
+
+  const cardOf = (record) => record.node.closest('.kard');
 
   const hold = (record) => {
     if (record.busy) return;
     record.busy = true;
+    // Its buttons are switched off now, which would drop the focus to the page: the card keeps it meanwhile.
+    const at = document.activeElement;
+    record.held = record.node.contains(at) ? at : null;
     tell(record, '');
     record.typing(record.id, true);
     paint(record);
+    if (record.held !== null) cardOf(record)?.focus({ preventScroll: true });
   };
 
   /** `people` and the kept file keys as they should stand, `uploads` the new files' ids. */
@@ -162,7 +172,7 @@ export function questionCards({ root, api, upload, reduced, webApp, say, changed
     const line = make('p', { class: 'qline' });
     line.hidden = true;
     const node = make('div', { class: 'qedit' }, make('dl', { class: 'facts to' }, make('dt', {}, 'To'), make('dd', {}, to)), left, make('div', { class: 'cardfiles' }, tray, plus, input), line);
-    const record = { id: card.id, node, names, to, left, tray, plus, line, data: card.question, sig: '', busy: false, off: false, timer: 0, typing: () => {} };
+    const record = { id: card.id, node, names, to, left, tray, plus, line, data: card.question, sig: '', busy: false, off: false, held: null, timer: 0, typing: () => {} };
     record.files = chosenFiles({
       upload: (blob, fileId, name, progress) =>
         upload(blob, fileId, name, (part) => {

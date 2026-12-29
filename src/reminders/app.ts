@@ -1,12 +1,14 @@
 import type { Api } from 'grammy';
 import { Composer } from 'grammy';
-import type { AccessStatus } from '../access';
+import type { Access, AccessStatus } from '../access';
 import type { AccessRegister } from '../accessRegister';
 import type { BotContext } from '../bot/context';
 import type { Clock } from '../clock';
 import { ConfigError, type Env } from '../config';
-import type { LinearClient } from '../linear/types';
+import type { LinearClient, LinearIssue } from '../linear/types';
 import type { DetailsService } from '../details/service';
+import type { OfficerScopes } from '../linear/officerScope';
+import { Nudges } from '../nudges/service';
 import { logError, type Logger } from '../logger';
 import type { People } from '../people';
 import type { Store } from '../store/types';
@@ -21,6 +23,7 @@ import type { ExecGate } from './members';
 import { NewTaskService } from './newTasks';
 import { SharedTasks } from './sharedTasks';
 import { TaskPosts } from './posts';
+import type { Stickers } from '../stickers/service';
 import { privateComposer } from './private';
 import { syncCommands } from './profile';
 import { ReminderService, type ReminderMode } from './reminders';
@@ -70,6 +73,8 @@ export interface RemindersDeps extends RemindersOptions {
   logger: Logger;
   clock: Clock;
   api: Api;
+  /** The groups with everybody placed by their position; the member lists alone when left out. */
+  placed?: (departments: DepartmentsConfig) => DepartmentsConfig;
   /** Decides whether a person fills in the details form before /tasks answers. */
   details: DetailsService;
   /**
@@ -81,6 +86,12 @@ export interface RemindersDeps extends RemindersOptions {
    * failure, which is tried again.
    */
   execGate?: ExecGate;
+  /** Who may remind whom; absent, nobody asks Rais for a reminder of a task. */
+  access?: Access;
+  /** The Linear teams of officers, for their asked reminders. */
+  officers?: OfficerScopes;
+  /** The stickers Rais sends on his own; a Done press may earn one. */
+  stickers?: Stickers;
 }
 
 /** The Goose takeover: reminder run, new-task notices, boards, honks, buttons and commands. */
@@ -91,6 +102,8 @@ export interface Reminders {
   service: ReminderService;
   boards: BoardService;
   newTasks: NewTaskService;
+  /** The reminders of tasks people ask for; null outside `all` mode. */
+  nudges: Nudges | null;
   /** Removes the group messages that are handled, replaced or closed. */
   honks: HonkService;
   /** The tasks for several people, told of a change made through the bot so that their parts and post follow at once. */
@@ -106,7 +119,7 @@ export interface Reminders {
 }
 
 export function createReminders(deps: RemindersDeps): Reminders {
-  const { store, linear, people, logger, clock, api, mode, owner, groupChatId, doneStateName, reminderHour, details, execGate, raisUrl, inApp, mayUse } = deps;
+  const { store, linear, people, logger, clock, api, mode, owner, groupChatId, doneStateName, reminderHour, details, execGate, raisUrl, inApp, mayUse, stickers } = deps;
   // Without topics nothing is ever posted in the group, which is what owner mode promises.
   const labels = deps.workspaces.flatMap((workspace) => workspace.workspaceLabels?.() ?? []);
   const configured = mode === 'all' ? (deps.departments ?? NO_GROUPS) : NO_GROUPS;
@@ -114,8 +127,10 @@ export function createReminders(deps: RemindersDeps): Reminders {
   for (const { boards } of configured.groups.filter((group) => !known.includes(group))) {
     logger.warn({ event: 'group_posts_off', reason: boards.length === 0 ? 'no_workspace' : 'unknown_workspace' }, 'nothing is posted in a group: config/departments.json names no known Linear workspace for it');
   }
-  const departments = known.length > 0 ? { ...configured, groups: known } : NO_GROUPS;
-  const chats = taskChats(departments);
+  const listed = known.length > 0 ? { ...configured, groups: known } : NO_GROUPS;
+  // Which chats and topics there are is the file's to say; only who stands in them follows the positions.
+  const chats = taskChats(listed);
+  const departments = deps.placed?.(listed) ?? listed;
   const inGroup = chats.length > 0;
   const shared = { store, linear, people, logger, doneStateName };
   const gate = execGate ? { execGate } : {};
@@ -136,7 +151,7 @@ export function createReminders(deps: RemindersDeps): Reminders {
 
   const composer = new Composer<BotContext>();
   const served = only === undefined ? composer : composer.filter((ctx) => ctx.from?.id === only);
-  served.use(actionsComposer({ ...shared, clock, departments, users, posts, shared: sharedTasks, ...(execGate ? { mayUse } : {}) }));
+  served.use(actionsComposer({ ...shared, clock, departments, users, posts, shared: sharedTasks, ...(execGate ? { mayUse } : {}), ...(stickers ? { stickers } : {}) }));
   if (inGroup) served.use(groupCommands({ config: departments, boards, members, logger, details, mayUse, ...gate }));
   served.use(privateComposer({ ...shared, clock, reminderHour, departments, details, mayUse, ...gate }));
 
@@ -149,11 +164,20 @@ export function createReminders(deps: RemindersDeps): Reminders {
     briefHour: deps.briefHour ?? 0,
     mayUse,
   });
+  const nudges =
+    mode === 'all' && deps.access !== undefined
+      ? new Nudges({
+          ...shared, users, access: deps.access, officers: deps.officers, api, posts, clock, mayUse,
+          exclusive: (work) => service.exclusive(work),
+        })
+      : null;
+  if (nudges !== null) served.use(nudges.composer());
   const newTasks = new NewTaskService({
     ...shared, posts, api, clock, departments, groupChatId, ...gate,
     users,
     shared: sharedTasks,
     ...(only === undefined ? {} : { only }),
+    ...(stickers ? { listed: (email: string, issues: readonly LinearIssue[]) => stickers.week.seen(email, issues, doneStateName) } : {}),
   });
 
   let polling: Promise<unknown> = Promise.resolve();
@@ -179,6 +203,7 @@ export function createReminders(deps: RemindersDeps): Reminders {
     composer,
     service,
     boards,
+    nudges,
     newTasks,
     honks,
     shared: sharedTasks,

@@ -41,6 +41,7 @@ import { purgeAnswerPages } from './pages/answerPages';
 import { scheduleEvery } from './scheduler';
 import { reminderOptions } from './reminders/app';
 import { loadDepartments } from './reminders/departments';
+import { loadStickers } from './stickers/config';
 import { findRecipient } from './reminders/directory';
 import { LinearUsers } from './reminders/dueReads';
 import { snoozedForToday, unreachedNames } from './reminders/morningBrief';
@@ -133,7 +134,10 @@ async function main(): Promise<void> {
   // The idea inbox belongs to the access register's owner only; the alert recipient never receives it.
   const ideasOwner = files.owner ?? null;
   const feedbackConfig = loadFeedback();
+  // A missing stickers file sends none; a malformed one stops the start.
+  const stickers = loadStickers();
   const app = createApp({
+    stickers,
     departments,
     briefHour: env.BRIEF_HOUR,
     linearUsers,
@@ -302,6 +306,8 @@ async function main(): Promise<void> {
   await seedRegisterFromPeople(store, people, systemClock(), logger).catch((error: unknown) => logError(logger, error, 'people_seed_failed'));
   // The rights of the files do not wait for their positions: a failure here is made up for at the next start.
   await app.positions.fill().catch((error: unknown) => logError(logger, error, 'positions_fill_failed'));
+  // Before the first board or post: who holds which address says whose tasks a position moves.
+  await app.places.refresh();
   // Nothing runs yet, so every action still marked running was cut off by the last stop.
   await app.recover();
   await app.bot.init();
@@ -375,6 +381,8 @@ async function main(): Promise<void> {
   const stopFeedback = feedback === null ? null : scheduleEvery(logger, 'feedback', FEEDBACK_TICK_MS, () => feedback.tick(), { runNow: true });
   const stopInvites = scheduleEvery(logger, 'position_invites', 60_000, () => app.invites.tick(), { runNow: true });
   const stopPositionNotices = scheduleEvery(logger, 'position_notices', 60_000, () => app.positionService.tick(), { runNow: true });
+  const nudges = app.reminders?.nudges ?? null;
+  const stopNudges = nudges === null ? (): void => {} : scheduleEvery(logger, 'nudges', 60_000, () => nudges.tick(), { runNow: true });
   const stopQuestions = scheduleEvery(logger, 'questions', 60_000, () => app.questions.tick(), { runNow: true });
   const stopIdeasDigest =
     ideasOwner === null
@@ -449,6 +457,7 @@ async function main(): Promise<void> {
     stopInvites();
     stopPositionNotices();
     stopQuestions();
+    stopNudges();
     stopConversationSweep();
     stopPagesPurge();
     void web?.close().catch((error: unknown) => logError(logger, error, 'http_close_failed'));
