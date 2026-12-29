@@ -22,7 +22,8 @@
     "import:toaster": "npm run -s build && node --env-file=.env dist/cli/importToaster.js",
     "calendar:probe": "npm run -s build && node --env-file=.env dist/cli/calendarProbe.js",
     "details:post": "npm run -s build && node --env-file=.env dist/cli/detailsPost.js",
-    "positions:dry-run": "npm run -s build && node --env-file=.env dist/cli/positionsDryRun.js"
+    "positions:dry-run": "npm run -s build && node --env-file=.env dist/cli/positionsDryRun.js",
+    "teams:dry-run": "npm run -s build && node --env-file=.env dist/cli/teamsDryRun.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.6.0",

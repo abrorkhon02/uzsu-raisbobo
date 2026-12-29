@@ -1,11 +1,16 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { AccessRegister } from '../../../src/accessRegister';
+import { dryPlaces, formatPlaceCounts } from '../../../src/cli/teamsDryRun';
+import { WorkspaceLinearClient } from '../../../src/linear/workspaces';
+import { parsePeople } from '../../../src/people';
+import type { TitledPlace } from '../../../src/positions/types';
+import { LinearUsers } from '../../../src/reminders/dueReads';
 import { homeTeam, parseDepartments, placeOf } from '../../../src/reminders/departments';
 import { postKey } from '../../../src/reminders/reminders';
-import { createHarness, jobStatus, LINEAR_IDS, makeIssue, press, seedLinear, STATES, testPrisma, TG, usingPrisma, type Harness } from '../../helpers/reminderHarness';
+import { createHarness, jobStatus, LINEAR_IDS, makeIssue, PEOPLE_CONFIG, press, seedLinear, STATES, testPrisma, TG, usingPrisma, type Harness } from '../../helpers/reminderHarness';
 import { FakeLinear } from '../../helpers/reminderLinear';
 import { text } from '../../helpers/fakeModel';
-import { BOT_MENTION, groupText } from '../../helpers/telegram';
+import { BOT_MENTION, groupText, plainText, user } from '../../helpers/telegram';
 
 afterAll(async () => {
   if (usingPrisma()) await testPrisma().$disconnect();
@@ -75,11 +80,11 @@ function join(h: Harness): void {
   h.tg.setStatus(UK_EXEC, TG.dilnoza.id, 'member');
 }
 
-async function world(departments: unknown = SETTINGS): Promise<World> {
+async function world(departments: unknown = SETTINGS, register: AccessRegister = REGISTER): Promise<World> {
   const de = seedLinear(new FakeLinear());
   const uk = seedLinear(new FakeLinear());
   uk.teamStates.set(EXEC_CIRCLE.id, Object.values(STATES));
-  const h = await createHarness({ register: REGISTER, departments, workspaces: { DE_IT: de, UK_EXEC: uk }, started: [TG.amina, TG.bek, TG.dilnoza] });
+  const h = await createHarness({ register, departments, workspaces: { DE_IT: de, UK_EXEC: uk }, started: [TG.amina, TG.bek, TG.dilnoza] });
   join(h);
   return { h, de, uk };
 }
@@ -384,5 +389,204 @@ describe('the one post of a task for several people', () => {
       const links = h.tg.messagesTo(who.id).map((call) => String(call.payload.text)).join('\n').match(/t\.me\/c\/\d+/g);
       expect([...new Set(links)]).toEqual(['t.me/c/1000000700']);
     }
+  });
+});
+
+// Somebody the files do not name at all: an entry of the people register, linked to a Linear account, in both exec groups.
+const NODIRA = user(7105, 'Nodira', 'nodira_t');
+const OLIM = user(7104, 'Olim', 'olim_t');
+const SECOND_DE = -1001000000900;
+/** A task of a newcomer: the task factory knows the addresses of the three users of the harness only. */
+const newcomers = (issue: ReturnType<typeof makeIssue>, linearId: 'lu-nodira' | 'lu-olim') => ({ ...issue, assigneeEmail: `${linearId.slice(3)}@example.org` });
+/** The owner decides every claim. */
+const OWNED: AccessRegister = { ...REGISTER, owner: TG.amina.id };
+
+async function newcomer(w: World, who: typeof NODIRA, name: string, linearId: string, entryEmail?: string): Promise<void> {
+  const email = `${linearId.slice(3)}@example.org`;
+  for (const linear of [w.de, w.uk]) linear.addUser({ id: linearId, name, email });
+  await w.h.store.insertRegisterPerson({ name, telegramId: who.id, email: entryEmail ?? `form.${email}`, linearId: `DE_IT:${linearId}`, source: 'card', now: w.h.now.value });
+  for (const chat of [DE_EXEC, UK_EXEC]) w.h.tg.setStatus(chat, who.id, 'member');
+}
+
+/** The world with Nodira in it, before the positions are read. */
+async function newWorld(departments: unknown = SETTINGS, register: AccessRegister = OWNED, entryEmail?: string): Promise<World> {
+  const w = await world(departments, register);
+  await newcomer(w, NODIRA, 'Nodira Testova', 'lu-nodira', entryEmail);
+  return w;
+}
+
+/** The start as main.ts runs it. */
+async function start({ h }: World): Promise<void> {
+  await h.full.positions.load();
+  await h.full.positions.fill();
+  await h.full.places.refresh();
+}
+
+/** Somebody claims a place a minute later, and the owner confirms it when `decided`. */
+async function position(h: Harness, userId: number, wish: Omit<TitledPlace, 'title'>, decided = true): Promise<string> {
+  h.now.value = new Date(h.now.value.getTime() + 60_000);
+  const claimed = await h.full.positionDesk.claim(userId, { ...wish, title: null });
+  if (claimed.outcome !== 'claimed') throw new Error(`not claimed: ${claimed.outcome}`);
+  if (decided) expect(await h.full.positionDesk.confirm(TG.amina.id, claimed.position.id)).toMatchObject({ outcome: 'confirmed' });
+  return claimed.position.id;
+}
+
+/** The tasks on each pinned board, after the minute's read of the positions and a poll. */
+async function boards(h: Harness): Promise<Record<string, string[]>> {
+  await h.full.positionsTick();
+  await h.app.poll();
+  const shown: Record<string, string[]> = {};
+  for (const [name, chatId, topicId] of [['ops', DE_EXEC, OPS_TOPIC], ['finance', DE_EXEC, 12], ['it', DE_EXEC, 13], ['events', DE_EXEC, 14], ['leadership', SUPREME_COUNCIL, undefined], ['ukOps', UK_EXEC, UK_OPS_TOPIC], ['second', SECOND_DE, 15]] as const) {
+    const post = h.tg.messagesTo(chatId).find((call) => String(call.payload.text).startsWith('📋') && call.payload.message_thread_id === topicId);
+    const text = post === undefined ? '' : plainText(h.tg.message(chatId, post.messageId!).html);
+    const titles = ['Order the badges', 'Book the hall', 'Count the chairs', 'Print the banner', 'Call the venue', 'Pay the deposit'].filter((title) => text.includes(title));
+    if (titles.length > 0) shown[name] = titles;
+  }
+  return shown;
+}
+
+describe('the place of somebody by their position', () => {
+  it('is the topic, post and reminder of the team from the confirmation on, without a restart, and nothing while it is only claimed', async () => {
+    const w = await newWorld();
+    w.de.setIssue(newcomers(deTask('i1', 'lu-nodira', 'Order the badges'), 'lu-nodira'));
+    await start(w);
+
+    const claim = await position(w.h, NODIRA.id, { country: 'DE', team: 'finance-coop', rank: 'executive' }, false);
+    expect(await boards(w.h)).toEqual({});
+
+    await w.h.full.positionDesk.confirm(TG.amina.id, claim);
+
+    expect(await boards(w.h)).toEqual({ finance: ['Order the badges'] });
+    expect(await w.h.app.reminders.run()).toMatchObject({ posted: 1, failures: 0 });
+    expect(w.h.tg.textsIn(DE_EXEC, 12).filter((text) => !text.startsWith('📋'))).toEqual([expect.stringContaining('Order the badges')]);
+  });
+
+  it('is the team of the confirmed position where the member lists name another, and moves no tasks of a third person whose address the entry holds by mistake', async () => {
+    // Nodira's entry holds Bek's address; the tasks of Nodira are those of the linked account.
+    const w = await newWorld(SETTINGS, OWNED, 'bekzod@example.org');
+    w.de.setIssue(deTask('i1', LINEAR_IDS.dilnoza, 'Count the chairs'));
+    w.de.setIssue(deTask('i2', LINEAR_IDS.bek, 'Book the hall'));
+    await start(w);
+    expect(await boards(w.h)).toEqual({ finance: ['Count the chairs'], ops: ['Book the hall'] });
+
+    await position(w.h, TG.dilnoza.id, { country: 'DE', team: 'operations', rank: 'executive' });
+    await position(w.h, NODIRA.id, { country: 'DE', team: 'finance-coop', rank: 'officer' });
+
+    expect(await boards(w.h)).toEqual({ ops: ['Book the hall', 'Count the chairs'] });
+  });
+
+  it('is nowhere once the position ended, though the member lists still name them', async () => {
+    const w = await newWorld();
+    w.de.setIssue(deTask('i1', LINEAR_IDS.dilnoza, 'Count the chairs'));
+    await start(w);
+    expect(await boards(w.h)).toEqual({ finance: ['Count the chairs'] });
+    const [own] = await w.h.store.positions.of(TG.dilnoza.id);
+
+    expect(await w.h.full.positionDesk.end(TG.amina.id, own!.id)).toEqual({ outcome: 'ended' });
+
+    expect(await boards(w.h)).toEqual({});
+  });
+
+  it('is in the country the position names, and a Global one puts nobody into a branch', async () => {
+    const w = await newWorld();
+    w.de.setIssue(newcomers(deTask('i1', 'lu-nodira', 'Order the badges'), 'lu-nodira'));
+    w.uk.setIssue(newcomers(ukTask('i2', 'lu-nodira'), 'lu-nodira'));
+    await start(w);
+
+    await position(w.h, NODIRA.id, { country: 'Global', team: 'operations', rank: 'executive' });
+    expect(await boards(w.h)).toEqual({});
+
+    await position(w.h, NODIRA.id, { country: 'UK', team: 'operations', rank: 'officer' });
+    expect(await boards(w.h)).toEqual({ ukOps: ['Call the venue'] });
+  });
+
+  it('is where it was for everybody when the positions are first read in from the files', async () => {
+    const lists = {
+      ...SETTINGS,
+      groups: [
+        {
+          ...SETTINGS.groups[0]!,
+          departments: [
+            ...SETTINGS.groups[0]!.departments,
+            { key: 'it', name: 'IT', emoji: 'x', topicId: 13, members: ['nobody@example.org'] },
+            { key: 'events', name: 'Events', emoji: 'x', topicId: 14, members: ['nodira@example.org'] },
+          ],
+          leadershipFor: ['olim@example.org'],
+        },
+        SETTINGS.groups[1]!,
+        // A second German group with a team Dilnoza leads, which does not list them.
+        { chatId: SECOND_DE, boards: [{ workspace: 'DE_IT', team: 'DEOP' }], departments: [{ key: 'finance-2', name: 'Finance', emoji: 'x', topicId: 15, members: ['nobody@example.org'] }] },
+      ],
+    };
+    // Bek is a leader by the files and listed in a team; Nodira stands in a department of no known team; Olim on the
+    // leadership list. The Structure page names Nodira and Olim officers of a team.
+    const w = await newWorld(lists, { ...OWNED, leaders: [{ telegramId: TG.bek.id, country: 'DE' }] });
+    await newcomer(w, OLIM, 'Olim Testov', 'lu-olim');
+    const officer = (name: string, team: 'it' | 'operations') => ({ name, branch: 'DE' as const, team, role: 'Officer', level: 'officer' as const, toConfirm: false });
+    await w.h.store.replaceStructureRoles('DE', [officer('Nodira Testova', 'it'), officer('Olim Testov', 'operations')], w.h.now.value, w.h.now.value);
+    for (const role of await w.h.store.listStructureRoles()) expect(role.registerPersonId).not.toBeNull();
+    w.de.setIssue(deTask('i1', LINEAR_IDS.bek, 'Book the hall'));
+    w.de.setIssue(newcomers(deTask('i2', 'lu-nodira', 'Order the badges'), 'lu-nodira'));
+    w.de.setIssue(newcomers(deTask('i3', 'lu-olim', 'Print the banner'), 'lu-olim'));
+    w.de.setIssue({ ...deTask('i4', LINEAR_IDS.dilnoza, 'Pay the deposit'), team: { id: 'team-deop', key: 'DEOP', name: 'Operations' } });
+    const before = { ops: ['Book the hall'], events: ['Order the badges'], leadership: ['Print the banner'] };
+    expect(await boards(w.h)).toEqual(before);
+
+    await start(w);
+
+    expect((await w.h.store.positions.all()).map(({ userId, rank, team }) => `${userId} ${rank} ${team}`).sort()).toEqual([
+      `${TG.bek.id} leadership null`,
+      `${TG.dilnoza.id} executive finance-coop`,
+      `${OLIM.id} officer operations`,
+      `${NODIRA.id} officer it`,
+    ].sort());
+    expect(await boards(w.h)).toEqual(before);
+  });
+
+  it('is counted beside the member lists by a dry run that writes nothing', async () => {
+    const w = await newWorld();
+    const clients = [['DE_IT', w.de], ['UK_EXEC', w.uk]] as const;
+    const users = new LinearUsers(clients.map(([label, client]) => new WorkspaceLinearClient([{ label, client }])), () => w.h.now.value);
+    const sources = { register: OWNED, people: parsePeople(JSON.stringify(PEOPLE_CONFIG)), departments: parseDepartments(SETTINGS) };
+    const count = async () => formatPlaceCounts(await dryPlaces(sources, w.h.store, users, () => w.h.now.value));
+    // Nothing is filled yet: what the start would fill moves nobody.
+    expect(await count()).toBe('dry run (nothing written)\nsame place: 7\nmoved: 0\nplaced anew: 0\nwithout a place: 0\n');
+    expect(await w.h.store.positions.all()).toEqual([]);
+
+    await start(w);
+    await position(w.h, TG.bek.id, { country: 'DE', team: 'finance-coop', rank: 'officer' });
+    await position(w.h, NODIRA.id, { country: 'DE', team: 'operations', rank: 'officer' });
+    const [own] = await w.h.store.positions.of(TG.dilnoza.id);
+    await w.h.full.positionDesk.end(TG.amina.id, own!.id);
+
+    expect(await count()).toBe('dry run (nothing written)\nsame place: 5\nmoved: 1\nplaced anew: 1\nwithout a place: 1\n');
+  });
+
+  it('stays as last read while the positions cannot be read', async () => {
+    const w = await newWorld();
+    w.de.setIssue(newcomers(deTask('i1', 'lu-nodira', 'Order the badges'), 'lu-nodira'));
+    w.de.setIssue(deTask('i2', LINEAR_IDS.dilnoza, 'Count the chairs'));
+    await start(w);
+    await position(w.h, NODIRA.id, { country: 'DE', team: 'operations', rank: 'officer' });
+    const [own] = await w.h.store.positions.of(TG.dilnoza.id);
+    await w.h.full.positionDesk.end(TG.amina.id, own!.id);
+    const read = vi.spyOn(w.h.store.positions, 'all').mockRejectedValue(new Error('down'));
+
+    expect(await boards(w.h)).toEqual({ ops: ['Order the badges'] });
+    expect(read).toHaveBeenCalled();
+    read.mockRestore();
+  });
+
+  it('comes from the member lists, said in one log line, where the positions were never read', async () => {
+    const w = await newWorld();
+    w.de.setIssue(deTask('i1', LINEAR_IDS.dilnoza, 'Count the chairs'));
+    const read = vi.spyOn(w.h.store.positions, 'all').mockRejectedValue(new Error('down'));
+
+    await w.h.full.positionsTick();
+    await w.h.full.positionsTick();
+
+    expect(await boards(w.h)).toEqual({ finance: ['Count the chairs'] });
+    expect(w.h.logs.filter((line) => line.includes('positions_unread_teams_from_lists'))).toHaveLength(1);
+    read.mockRestore();
   });
 });

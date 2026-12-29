@@ -4582,7 +4582,11 @@ private chat, the tool returns a refusal and sends nothing. The code is
 - One plain HTML message per assignee, posted in the forum topic whose name matches the
   assignee's team (their Structure roles first, the highest level deciding, else the
   register's team text; teams: leadership, operations, infocom, finance-coop, it,
-  strategy), or in the topic the request came from when no team topic matches. If the
+  strategy). In a chat of a country, a confirmed claim of an officer, executive or
+  leadership position there goes first; a position read in from the files counts only
+  where neither source names a team; and after an ended position in that country only
+  the positions still held there count. The ask goes to the topic found so, or to the
+  topic the request came from when no team topic matches. If the
   mapped topic is gone, the ask goes to the asking topic. The message mentions the person
   with a `tg://user` link, names each issue with its link, identifier, title and the
   first sentence of the description cut to 120 characters, and ends with the fixed line
@@ -4745,12 +4749,43 @@ converter (see "Answer format").
   group, is shown in no group. So is a task whose labels are not known in full:
   up to 50 are read, and one with more, or without labels in the answer, has no
   place. The boards and chats come from `config/departments.json`, not from the code.
+  Who stands in which place comes from the confirmed positions, below.
+- **Team and place by position.** `departments.json` says which groups, boards, topics
+  and leadership chats there are. Where a person stands in them is said by their
+  confirmed position (`src/positions/placement.ts`), country by country: the country of
+  a group is that of its boards, and a group with boards of two countries or of none
+  goes by its member lists alone. The team of a department is the one its key or name
+  says (Operations, InfoCom, Finance, IT, Strategy).
+  - An executive or officer position of a team puts the person in that team's
+    department, a leadership position on `leadershipFor`. With several positions in one
+    country the highest counts, among equals the newest. A group with no department for
+    the team of any of their positions, one of them a confirmed claim, shows the person
+    nowhere.
+  - A claimed position, a member position and a Global position place nobody and take
+    nobody off a list.
+  - A position that somebody above ended takes the person off every list of that
+    country, though the file still names them. The owner stays.
+  - The member lists stand for everybody without such a position. A position read in
+    from the files also leaves them as they are where they say what it cannot: a person
+    on `leadershipFor` or in a department of no known team, a leader of the files
+    listed in a department, and a group of the country that does not list somebody
+    whom another one does.
+  - A confirmation or an end counts at once. The Linear address of somebody who is not
+    in `people.json` is matched as the daily run matches it, and read again every
+    minute; boards follow at the next poll. An address that the register entry holds
+    and that is somebody else's in Linear moves nothing.
+  - While the table cannot be read, the positions last read stand. Where none was ever
+    read, the member lists stand and one `positions_unread_teams_from_lists` warning is
+    logged; the start itself still fails without the table.
+  - A place gives no right: posts in groups still go to execs only, so an officer shows
+    on the board and gets the private reminder. New-task notices still know only the
+    people of `people.json`.
 - `config/departments.json`, form for several groups: `groups`, each with
   `chatId`, `boards` (`{ workspace, team }`), `departments`
   (`{ key, name, emoji, topicId, members }`) and optionally `leadershipFor`; and
   `leadership`, per country `DE` or `UK` a `chatId` and optionally a `topicId`.
-  `members` and `leadershipFor` are Linear emails. Within a group a person is in
-  one place only. Keys are unique in the file. No chat and no board is listed
+  `members` and `leadershipFor` are Linear emails, the fallback for people without a
+  position. Within a group a person is in one place only. Keys are unique in the file. No chat and no board is listed
   twice, a leadership chat is none of the groups, and every chat is a group of
   kind `exec` in the access register, otherwise the start is refused.
 - A group with one `topic` for all its tasks in place of departments (a

@@ -248,6 +248,16 @@ console.log(file ? "valid, chats: " + taskChats(file).join(" ") : "no config/dep
 '
 ```
 
+**Teams by position.** Who stands in which department comes from the confirmed positions (SPEC, "People and departments"); the `members` and `leadershipFor` lists stay the fallback, so keep them filled. From then on a change of team is a confirmed position in Rais, not an edit of the lists: for somebody with a position in that country an edit of `members` moves them only in the cases SPEC names. Before the first start of the release that brings this, run as `raisbobo` in `~/app`:
+
+```sh
+npm run teams:dry-run
+```
+
+It builds first, so it writes `dist/`. It reads the database and the users of Linear, writes nothing and prints counts only, each person once a country: `same place`, `moved`, `placed anew`, `without a place`. It counts the positions as the next start leaves them. `moved` is 0 before the first filling; later it counts those whose position says another place than the lists. `without a place` counts holders of a position whom no group shows: nothing lists them and no Linear account or department fits, or their position ended. Read a number that nobody expects before the start.
+
+**Back to the member lists.** Release the build before this one; the change has no migration and writes no data. That build places everybody by `departments.json` alone, so somebody who moved or left by a position shows where the lists still name them: correct the lists first.
+
 **The owner's trial morning.** Set `REMINDERS_MODE=owner` in `.env` and restart RaisBobo before the reminder hour. The Goose keeps running for everybody else; the owner hears from both, and in this mode gets the reminder besides the morning brief. Nothing is posted in the group. When the start falls after the reminder hour, the first message comes the next morning. Check after the hour: the private message, its buttons (`Go through them` on a message with several tasks) and the `reminder_run` log line (`sent` 1, `failures` 0).
 
 **The switch to everybody, in this order, never both at once.** Stop the Goose the same morning as RaisBobo starts in `all` mode, before 09:00 Berlin time (or before `REMINDER_HOUR` when it is set otherwise), so that the Goose has not sent that day's reminders and RaisBobo does.

@@ -302,6 +302,8 @@ async function main(): Promise<void> {
   await seedRegisterFromPeople(store, people, systemClock(), logger).catch((error: unknown) => logError(logger, error, 'people_seed_failed'));
   // The rights of the files do not wait for their positions: a failure here is made up for at the next start.
   await app.positions.fill().catch((error: unknown) => logError(logger, error, 'positions_fill_failed'));
+  // Before the first board or post: who holds which address says whose tasks a position moves.
+  await app.places.refresh();
   // Nothing runs yet, so every action still marked running was cut off by the last stop.
   await app.recover();
   await app.bot.init();

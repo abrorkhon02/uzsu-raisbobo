@@ -69,6 +69,20 @@ export const standing = ({ files, positions }: PositionHolder): Position[] => po
 
 export const wasRemoved = (position: Position): boolean => position.endedWhy === 'removed';
 
+/** What says where somebody stands: the positions that count, and the countries where somebody above ended one. */
+export interface HeldPositions {
+  userId: number;
+  standing: readonly Position[];
+  removed: readonly PositionCountry[];
+}
+
+/** The owner's names stay, whatever was ended. */
+export const heldPositions = (holder: PositionHolder): HeldPositions => ({
+  userId: holder.userId,
+  standing: standing(holder),
+  removed: holder.files.owner ? [] : [...new Set(holder.positions.filter(wasRemoved).map(({ country }) => country))],
+});
+
 /**
  * What the files still say of somebody. An ended executive or leadership position takes the entries of its own country,
  * a Global one only that of its own rank and team, unless one from the files with the same rank still stands there. The
